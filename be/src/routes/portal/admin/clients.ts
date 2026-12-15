@@ -517,6 +517,7 @@ const app = new Hono()
         attended: attendance.attended,
         no_shows: attendance.noShows,
         late_cancels: attendance.lateCancels,
+        first_attended_at: attendance.firstAttendedAt,
         last_attended_at: attendance.lastAttendedAt,
       },
       payments: payments.map(paymentView),

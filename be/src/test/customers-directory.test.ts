@@ -41,6 +41,7 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
   let roomId!: string
   let bundleCatalogId!: string
   let trialCatalogId!: string
+  let workshopId: string | undefined
 
   const get = async <T>(path: string, headers: Record<string, string>) => {
     const res = await harness.app.request(`/api/v1/portal/admin/clients${path}`, { headers })
@@ -228,9 +229,14 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     if (!harness) return
     if (memberIds.length > 0) {
       const ids = sql.join(memberIds.map(id => sql`${id}::uuid`), sql`, `)
+      await harness.db.execute(sql`DELETE FROM check_ins WHERE booking_id IN (SELECT id FROM bookings WHERE client_id IN (${ids}))`)
       await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${ids})`)
       await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${ids})`)
       await harness.db.execute(sql`DELETE FROM clients WHERE id IN (${ids})`)
+    }
+    if (workshopId) {
+      await harness.db.execute(sql`DELETE FROM workshop_tiers WHERE workshop_id = ${workshopId}::uuid`)
+      await harness.db.execute(sql`DELETE FROM workshops WHERE id = ${workshopId}::uuid`)
     }
     if (classTypeId) await harness.db.execute(sql`DELETE FROM classes WHERE class_type_id = ${classTypeId}::uuid`)
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name LIKE ${`${PREFIX} %`}`)
@@ -321,7 +327,13 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     past_packages: { standing: string; paid_online: boolean }[]
     upcoming_bookings: { title: string; kind: string; instructor: string; location: string | null; package_name: string; state: string }[]
     past_bookings: { title: string; check_in_state: string }[]
-    attendance: { attended: number; no_shows: number; late_cancels: number; last_attended_at: string | null }
+    attendance: {
+      attended: number
+      no_shows: number
+      late_cancels: number
+      first_attended_at: string | null
+      last_attended_at: string | null
+    }
     payments: unknown[]
   }
 
@@ -353,6 +365,71 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     assert.ok(body.attendance.last_attended_at)
 
     assert.deepEqual(body.payments, [], 'nothing went through the payment provider')
+  })
+
+  test('CUS-37 first and last visit are the earliest and latest attended, and empty before any', async () => {
+    // Named apart from PREFIX, which the directory tests count.
+    const visitorId = await member(one.id, 61, { name: `Visitor ${run}` })
+    const bundle = await pkg(visitorId, { expiresAt: new Date(Date.now() + 20 * DAY) })
+    const ago = (days: number) => new Date(Date.now() - days * DAY)
+
+    // Booked and missed, or still to come: neither is a visit.
+    await booking(visitorId, await klass(ago(90)), bundle, { checkInState: 'no_show' })
+    await booking(visitorId, await klass(new Date(Date.now() + 3 * DAY)), bundle)
+    const before = await get<DetailBody>(`/${visitorId}`, adminOne.headers)
+    assert.equal(before.body.attendance.first_attended_at, null)
+    assert.equal(before.body.attendance.last_attended_at, null)
+
+    // Attended out of order, and every one recorded today, as an import does.
+    const dates = [ago(20), ago(60), ago(40)]
+    for (const at of dates) await booking(visitorId, await klass(at), bundle, { checkInState: 'attended' })
+    const classes = await get<DetailBody>(`/${visitorId}`, adminOne.headers)
+    assert.equal(classes.body.attendance.attended, 3)
+    assert.equal(classes.body.attendance.first_attended_at, dates[1]!.toISOString())
+    assert.equal(classes.body.attendance.last_attended_at, dates[0]!.toISOString())
+
+    // A workshop counts on the day they came, not the day they bought it.
+    const [workshop] = await harness.db
+      .insert(schema.workshops)
+      .values({
+        tenantId: one.id,
+        name: `${PREFIX} Workshop`,
+        locationId: fixturesLocationId,
+        createdByStaffId: instructorId,
+      })
+      .returning()
+    workshopId = workshop!.id
+    const [tier] = await harness.db
+      .insert(schema.workshopTiers)
+      .values({ tenantId: one.id, workshopId, ord: 1, name: 'Full', regularPriceSgd: '50.00' })
+      .returning()
+    const [place] = await harness.db
+      .insert(schema.bookings)
+      .values({
+        tenantId: one.id,
+        clientId: visitorId,
+        kind: 'workshop',
+        workshopId,
+        workshopTierId: tier!.id,
+        listPriceSgd: '50.00',
+        amountPaidSgd: '50.00',
+        checkInState: 'attended',
+        qrToken: randomUUID(),
+        code: `C${randomUUID().slice(0, 8)}`,
+        bookedAt: ago(100),
+      })
+      .returning()
+    const cameAt = ago(70)
+    await harness.db.insert(schema.checkIns).values({
+      tenantId: one.id,
+      bookingId: place!.id,
+      checkedInAt: cameAt,
+      checkedInByStaffId: instructorId,
+      method: 'manual',
+    })
+    const workshops = await get<DetailBody>(`/${visitorId}`, adminOne.headers)
+    assert.equal(workshops.body.attendance.first_attended_at, cameAt.toISOString())
+    assert.equal(workshops.body.attendance.last_attended_at, dates[0]!.toISOString())
   })
 
   test("TEN-06 another studio's admin cannot read the member, and neither way round", async () => {

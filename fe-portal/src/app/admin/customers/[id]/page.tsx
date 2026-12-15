@@ -199,6 +199,7 @@ interface ApiAttendance {
   attended: number;
   no_shows: number;
   late_cancels: number;
+  first_attended_at: string | null;
   last_attended_at: string | null;
 }
 
@@ -1144,28 +1145,25 @@ const GRID_PAGER = "mt-3 rounded-xl border border-border bg-card";
 /** Attendance over every booking ever — the backend counts, not the lists below. */
 function AttendanceStrip({ attendance }: { attendance: ApiAttendance }) {
   const timezone = useStudioZone();
+  const visit = (at: string | null) => (at ? formatDate(timezone, at, "d MMM yyyy") : "No visits yet");
   const cells = [
     { label: "Attended", value: String(attendance.attended), warn: false },
     { label: "No-shows", value: String(attendance.no_shows), warn: attendance.no_shows > 0 },
     { label: "Late cancels", value: String(attendance.late_cancels), warn: attendance.late_cancels > 0 },
-    {
-      label: "Last visit",
-      value: attendance.last_attended_at
-        ? formatDate(timezone, attendance.last_attended_at, "d MMM yyyy")
-        : "No visits yet",
-      warn: false,
-    },
+    { label: "First visit", value: visit(attendance.first_attended_at), warn: false },
+    { label: "Last visit", value: visit(attendance.last_attended_at), warn: false },
   ];
+  // The three counts over the two dates; all five in one row from lg up.
   return (
-    <dl className="grid grid-cols-2 border-t border-border bg-paper/50 sm:grid-cols-4">
+    <dl className="grid grid-cols-6 border-t border-border bg-paper/50 lg:grid-cols-5">
       {cells.map((c, i) => (
         <div
           key={c.label}
           className={cn(
-            "px-5 py-3 sm:px-6",
-            i % 2 === 1 && "border-l border-border",
-            i >= 2 && "border-t border-border sm:border-t-0",
-            i === 2 && "sm:border-l",
+            "py-3 pl-5 pr-2 sm:pl-6 lg:col-span-1",
+            i < 3 ? "col-span-2" : "col-span-3 border-t border-border lg:border-t-0",
+            i !== 0 && i !== 3 && "border-l border-border",
+            i === 3 && "lg:border-l",
           )}
         >
           <dt className="text-xs text-muted">{c.label}</dt>

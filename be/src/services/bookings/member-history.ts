@@ -392,6 +392,7 @@ interface AttendanceSummary {
   attended: number
   noShows: number
   lateCancels: number
+  firstAttendedAt: Date | null
   lastAttendedAt: Date | null
 }
 
@@ -399,10 +400,14 @@ export async function memberAttendanceSummary(
   tenantId: string,
   clientId: string,
 ): Promise<AttendanceSummary> {
+  // When they came. A workshop place has no one start time, so its check-in
+  // says; the booking date is the last resort, since it can be weeks earlier.
+  const visitedAt = sql`coalesce(c.starts_at, ps.starts_at, ci.checked_in_at, b.booked_at)`
   const rows = await db.execute<{
     attended: number
     no_shows: number
     late_cancels: number
+    first_attended_at: string | Date | null
     last_attended_at: string | Date | null
   }>(sql`
     select
@@ -410,10 +415,12 @@ export async function memberAttendanceSummary(
       count(*) filter (where b.check_in_state = 'no_show' or b.state = 'no_show')::int as no_shows,
       -- A Late cancel is a class's (be/CONTEXT.md): a private session's forfeit is not one.
       count(*) filter (where b.kind = 'class' and b.state = 'cancelled' and b.refund_outcome = 'forfeited')::int as late_cancels,
-      max(coalesce(c.starts_at, ps.starts_at, b.booked_at)) filter (where b.check_in_state = 'attended') as last_attended_at
+      min(${visitedAt}) filter (where b.check_in_state = 'attended') as first_attended_at,
+      max(${visitedAt}) filter (where b.check_in_state = 'attended') as last_attended_at
     from bookings b
     left join classes c on c.id = b.class_id
     left join pt_sessions ps on ps.id = b.pt_session_id
+    left join check_ins ci on ci.booking_id = b.id and ci.tenant_id = b.tenant_id
     where b.tenant_id = ${tenantId}::uuid and b.client_id = ${clientId}::uuid
   `)
   const r = rows[0]
@@ -421,6 +428,7 @@ export async function memberAttendanceSummary(
     attended: r?.attended ?? 0,
     noShows: r?.no_shows ?? 0,
     lateCancels: r?.late_cancels ?? 0,
+    firstAttendedAt: toDate(r?.first_attended_at ?? null),
     lastAttendedAt: toDate(r?.last_attended_at ?? null),
   }
 }
