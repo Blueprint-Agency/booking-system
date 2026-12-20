@@ -73,13 +73,22 @@ test("CPS-109 each step ticks on its own fact, and the current step is the first
   assert.deepEqual(states({ ...EVERYTHING_DONE, first_classpass_booking_at: null }).at(-1), ["test_booking", "current"]);
 });
 
-test("CPS-110 the location step is done only with a mapping and no review item waiting on an unmapped location", () => {
+test("CPS-109 forwarding counts as done once ClassPass's own mail arrives, even if Gmail's confirmation never reached us", () => {
+  const noConfirmation = { ...EVERYTHING_DONE, gmail_confirmation_received: false, gmail_confirmation_at: null };
+  assert.ok(setupGuide(noConfirmation).steps.every((s) => s.done), "a working setup is all green");
+  assert.equal(setupGuide(noConfirmation).complete, true);
+  // With neither, forwarding is still the step to do.
+  assert.equal(setupGuide({ ...NOTHING_DONE, enabled: true }).current, "forwarding");
+});
+
+test("CPS-110 the location step is done once one location is mapped; a new unmapped name later doesn't undo it", () => {
   const upToLocations = { ...EVERYTHING_DONE, first_classpass_booking_at: null };
   const locations = (setup: ClassPassSetup) => setupGuide(setup).steps.find((s) => s.key === "locations")?.done;
   assert.equal(locations({ ...upToLocations, location_mappings: 0 }), false);
-  assert.equal(locations({ ...upToLocations, location_mappings: 1, unmapped_location_reviews: 1 }), false);
+  assert.equal(locations({ ...upToLocations, location_mappings: 1, unmapped_location_reviews: 1 }), true);
   assert.equal(locations({ ...upToLocations, location_mappings: 1, unmapped_location_reviews: 0 }), true);
   assert.equal(setupGuide({ ...upToLocations, location_mappings: 0 }).current, "locations");
+  assert.equal(setupGuide({ ...EVERYTHING_DONE, unmapped_location_reviews: 2 }).complete, true);
 });
 
 test("CPS-112 the page offers Gmail's confirmation link to open only when it leads to Gmail's forwarding settings", () => {

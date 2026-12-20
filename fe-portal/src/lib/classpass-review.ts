@@ -66,6 +66,44 @@ export function reviewReasonLabel(reason: ClassPassReviewReason | null): string 
   }
 }
 
+/** The one action a review row leads with; the others stay as quiet text buttons. */
+export type ReviewPrimary = "map" | "book" | "dismiss";
+
+/**
+ * What a review row tells staff in one line, and which action it leads with:
+ * map an unmapped location (which imports it), book a booking the importer
+ * couldn't place, or dismiss what needs no booking (a repeat, a cancellation,
+ * a removed member, an email nothing can be read from).
+ */
+export function reviewNextStep(item: ClassPassReviewItem): { hint: string; primary: ReviewPrimary } {
+  if (item.kind === "cancellation") {
+    return { hint: "A cancellation we couldn’t match. Cancel the booking on its class, then dismiss this.", primary: "dismiss" };
+  }
+  const book: ReviewPrimary = canBook(item) ? "book" : "dismiss";
+  switch (item.reason) {
+    case "unmapped_location":
+      return item.location_name
+        ? { hint: `“${item.location_name}” isn’t linked to one of your locations yet.`, primary: "map" }
+        : { hint: "The email named no location. Pick the class they meant.", primary: book };
+    case "no_class":
+      return { hint: "No class at that time and location. Pick the class they meant.", primary: book };
+    case "ambiguous_class":
+      return { hint: "More than one class at that time. Pick the right one.", primary: book };
+    case "class_cancelled":
+      return { hint: "That class is cancelled. Book another, or dismiss.", primary: book };
+    case "already_booked":
+      return { hint: "Already booked on this class, so likely a repeat email.", primary: "dismiss" };
+    case "client_deleted":
+      return { hint: "This member was removed from the studio, so they can’t be booked.", primary: "dismiss" };
+    case "import_off":
+      return { hint: "Arrived while the import was off.", primary: book };
+    case "unparsed":
+      return { hint: "We couldn’t read this email. Check it, then book by hand or dismiss.", primary: book };
+    default:
+      return { hint: "This couldn’t be imported. Book it by hand, or dismiss.", primary: book };
+  }
+}
+
 /**
  * Whether "Book into a class" can be offered, as the backend books it: a
  * booking whose email named the reservation and the member (the picked class

@@ -91,6 +91,9 @@ export const NAV_ITEMS: NavItem[] = [
   // Corporate Requests is workspace-AGNOSTIC: no location_id until scheduled, so it is
   // NOT filtered by the workspace switcher (contrast PT Requests above).
   { group: "People", label: "Corporate Requests", href: "/admin/corporate-requests", icon: HandHeart, scope: "both", badgeKey: "corporateRequestsPending" },
+  // ClassPass bookings to review, and the import's setup. A review queue like the
+  // one above, so it sits here rather than in Settings. Studio-wide, not workspace-scoped.
+  { group: "People", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", badgeKey: "classpassPending" },
   // Admins manage all staff here: invite, edit, change role, archive, delete.
   { group: "People", label: "Staff", href: "/admin/staff", icon: UserCog, scope: "both" },
   // Leave is studio-wide and has no location, so it is not workspace-scoped.
@@ -110,8 +113,6 @@ export const NAV_ITEMS: NavItem[] = [
   // What the studio sells packages under (Yoga, Pilates).
   { group: "Settings", label: "Entities", href: "/admin/entities", icon: Shapes, scope: "global" },
   { group: "Settings", label: "Features", href: "/admin/feature-flags", icon: ToggleRight, scope: "global" },
-  // The studio's ClassPass address and the import of its ClassPass bookings.
-  { group: "Settings", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", badgeKey: "classpassPending" },
 ];
 
 export const NAV_GROUP_ORDER: NavGroup[] = ["Finance", "Config", "Packages", "People", "Settings"];

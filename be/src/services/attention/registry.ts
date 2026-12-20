@@ -15,7 +15,8 @@ import { refundIncomplete, refundUnconfirmed, workshopCancelledUnrefunded } from
 import { staffEmailChangeExpired, staffInvitationExpired, staffWithoutEmail } from './staff-logins'
 import { paymentsNotConfigured, studioTermEnding } from './studio-account'
 import { seriesEnding, seriesEndedClassKept } from './series-follow-ups'
-import type { AttentionKind, AttentionProvider } from './types'
+import { classpassUnconfirmed } from './classpass-unconfirmed'
+import type { AttentionKind, AttentionProvider, BadgeOnlyCounter } from './types'
 import { waitlistSeatFree } from './waitlist-seat-free'
 
 /**
@@ -48,6 +49,9 @@ export const providers: readonly AttentionProvider[] = [
   studioTermEnding,
   paymentsNotConfigured,
 ]
+
+/** Badge counts with no bell item behind them (`BadgeOnlyCounter`). */
+export const badgeOnlyCounters: readonly BadgeOnlyCounter[] = [classpassUnconfirmed]
 
 /**
  * Every kind in the registry, as the non-empty tuple `z.enum` takes: the route

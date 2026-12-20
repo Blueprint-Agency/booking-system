@@ -86,11 +86,16 @@ export function setupGuide(setup: ClassPassSetup): {
   complete: boolean;
   poll: boolean;
 } {
+  const classPassMailArrived = setup.first_classpass_email_at !== null;
   const facts: [SetupStepKey, boolean][] = [
     ["enable", setup.enabled],
-    ["forwarding", setup.gmail_confirmation_received],
-    ["filter", setup.first_classpass_email_at !== null],
-    ["locations", setup.location_mappings > 0 && setup.unmapped_location_reviews === 0],
+    // Forwarding works once ClassPass's own mail gets through, whether or not
+    // Gmail's confirmation ever reached us (forwarding set up before, or confirmed another way).
+    ["forwarding", setup.gmail_confirmation_received || classPassMailArrived],
+    ["filter", classPassMailArrived],
+    // Setup needs one mapping. A new name ClassPass writes later is a review item
+    // (mapped from the Bookings tab), not setup coming undone.
+    ["locations", setup.location_mappings > 0],
     ["test_booking", setup.first_classpass_booking_at !== null],
   ];
   const current = facts.find(([, done]) => !done)?.[0] ?? null;

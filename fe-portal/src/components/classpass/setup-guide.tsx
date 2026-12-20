@@ -45,6 +45,7 @@ export function ClassPassSetupGuide({
   onEnable,
   onCopy,
   onMapped,
+  onShowBookings,
   reviewRevision,
 }: {
   api: Api;
@@ -55,6 +56,8 @@ export function ClassPassSetupGuide({
   onCopy: (text: string, what: string) => void;
   /** A location was mapped from here: the page's mappings, review list and status are stale. */
   onMapped: () => void;
+  /** Switch to the Bookings tab, where items that couldn't be placed say why. */
+  onShowBookings: () => void;
   /** Bumped by the page when the review list may have changed. */
   reviewRevision: number;
 }) {
@@ -192,11 +195,11 @@ export function ClassPassSetupGuide({
         <UnmappedLocations api={api} locations={locations} busy={busy} onMapped={onMapped} revision={reviewRevision} />
         <p className="text-xs text-muted">
           {status.setup.location_mappings === 0 ? "None matched yet. " : `${status.setup.location_mappings} matched. `}
-          Manage them under{" "}
+          Add or change them under{" "}
           <a href="#classpass-locations" className="text-accent underline">
-            ClassPass locations
-          </a>
-          .
+            Locations
+          </a>{" "}
+          below.
         </p>
       </>
     ),
@@ -211,9 +214,9 @@ export function ClassPassSetupGuide({
         </ol>
         <p className="text-xs text-muted">
           Not there?{" "}
-          <a href="#classpass-review" className="text-accent underline">
-            For review
-          </a>{" "}
+          <button type="button" onClick={onShowBookings} className="text-accent underline">
+            Bookings
+          </button>{" "}
           says why.
         </p>
       </>

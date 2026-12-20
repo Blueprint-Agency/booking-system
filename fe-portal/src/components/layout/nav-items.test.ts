@@ -40,12 +40,12 @@ test("SCH-65 the sidebar offers Entities under Settings to an admin, and never t
   assert.equal(visibleToRole(entities, "instructor"), false);
 });
 
-// The ClassPass page holds the studio's private forwarding address.
-test("CPS-19 the sidebar offers ClassPass under Settings to an admin, and never to an instructor", () => {
+// The ClassPass page is a review queue first, so it sits with the other queues under People.
+test("CPS-19 the sidebar offers ClassPass under People to an admin, and never to an instructor", () => {
   const classpass = NAV_ITEMS.find((item) => item.href === "/admin/classpass");
   assert.ok(classpass, "ClassPass is in the nav");
   assert.equal(classpass.label, "ClassPass");
-  assert.equal(classpass.group, "Settings");
+  assert.equal(classpass.group, "People");
   assert.equal(visibleToRole(classpass, "admin"), true);
   assert.equal(visibleToRole(classpass, "instructor"), false);
 });

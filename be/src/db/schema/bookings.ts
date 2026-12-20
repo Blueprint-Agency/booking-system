@@ -58,6 +58,14 @@ export const bookings = pgTable(
     // ClassPass's own reservation ID, on a ClassPass booking only. Unique within
     // the Tenant, so the same ClassPass reservation books once.
     classpassReservationId: text('classpass_reservation_id'),
+    // When an Admin confirmed they have seen this ClassPass booking, and who.
+    // The import books straight onto the roster; until confirmed it is listed as
+    // New on the ClassPass page. One booked from ClassPass review is confirmed by
+    // the Admin who booked it. Null on every other booking.
+    classpassConfirmedAt: timestamp('classpass_confirmed_at', { withTimezone: true }),
+    classpassConfirmedByStaffId: uuid('classpass_confirmed_by_staff_id').references(() => staffUsers.id, {
+      onDelete: 'restrict',
+    }),
     // Workshop money, frozen at purchase (§15). Required for kind = 'workshop',
     // null for every other kind — class and PT bookings are paid for by a package
     // and their money stays on the client_packages row. A free workshop records a
@@ -88,6 +96,9 @@ export const bookings = pgTable(
     appliedPromoCodeIdFkIdx: index('bookings_applied_promo_code_id_fk_idx').on(table.appliedPromoCodeId),
     appliedPromotionIdFkIdx: index('bookings_applied_promotion_id_fk_idx').on(table.appliedPromotionId),
     classIdFkIdx: index('bookings_class_id_fk_idx').on(table.classId),
+    classpassConfirmedByStaffIdFkIdx: index('bookings_classpass_confirmed_by_staff_id_fk_idx').on(
+      table.classpassConfirmedByStaffId,
+    ),
     clientIdFkIdx: index('bookings_client_id_fk_idx').on(table.clientId),
     clientPackageIdFkIdx: index('bookings_client_package_id_fk_idx').on(table.clientPackageId),
     ptSessionIdFkIdx: index('bookings_pt_session_id_fk_idx').on(table.ptSessionId),

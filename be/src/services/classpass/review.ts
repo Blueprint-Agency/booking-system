@@ -3,6 +3,7 @@ import { db } from '../../db'
 import { classpassInboundEmails } from '../../db/schema'
 import type { ClassPassEmailKind, ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { confirmClassPassBookings } from './bookings'
 import { placeClassPassBooking } from './import-booking'
 import { mapClassPassLocationName, type ClassPassLocationMapping } from './locations'
 import { parseClassPassBooking } from './parse'
@@ -128,6 +129,8 @@ export async function bookClassPassReviewItem(
       : new ConflictError('classpass_client_deleted')
   }
   await recordPlaced(tenantId, id, placed, staffId)
+  // The Admin chose this class for this member: they have seen the booking, so it is never New.
+  if (placed.bookingId) await confirmClassPassBookings(tenantId, [placed.bookingId], staffId)
   return readItem(tenantId, id)
 }
 

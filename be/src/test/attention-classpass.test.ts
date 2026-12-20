@@ -138,7 +138,9 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
         classId,
         seat,
         source,
-        ...(source === 'classpass' ? { classpassReservationId: randomUUID() } : {}),
+        // Confirmed already, as an Admin would have: these tests are about
+        // overbooking, and a New (unconfirmed) one would add to the ClassPass badge too.
+        ...(source === 'classpass' ? { classpassReservationId: randomUUID(), classpassConfirmedAt: new Date() } : {}),
         code: randomUUID().slice(0, 8),
         qrToken: randomUUID(),
       })
@@ -288,7 +290,11 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
       200,
     )
 
-    assert.equal((await summary(admin)).by_group.classpass, 1, 'the mapped item and the one it re-ran both leave the count')
+    const after = await summary(admin)
+    assert.equal(after.needs_action, 1, 'the mapped item and the one it re-ran both leave the bell')
+    // The two bookings the mapping imported are New until an Admin confirms them:
+    // on the ClassPass badge (beside the one review item left), never in the bell.
+    assert.equal(after.by_group.classpass, 3)
     assert.deepEqual(
       itemsOf(await panel(admin)).map(i => i.id),
       [`classpass_review:${elsewhere.id}`],

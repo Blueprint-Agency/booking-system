@@ -4,6 +4,7 @@ import { z } from 'zod'
 import * as svc from '../../../services/classpass/settings'
 import * as locationSvc from '../../../services/classpass/locations'
 import * as reviewSvc from '../../../services/classpass/review'
+import * as bookingSvc from '../../../services/classpass/bookings'
 import { tenantId } from '../../../middleware/tenant'
 
 /**
@@ -22,6 +23,28 @@ const mappingSchema = z.object({
 const mappingPatchSchema = mappingSchema.partial()
 const bookSchema = z.object({ class_id: z.string().uuid() })
 const locationSchema = z.object({ location_id: z.string().uuid() })
+const bookingsQuery = z.object({ range: z.enum(['upcoming', 'past']).default('upcoming') })
+const confirmSchema = z.object({ booking_ids: z.array(z.string().uuid()).min(1).max(500) })
+
+function serializeBooking(row: bookingSvc.ClassPassBookingRow) {
+  return {
+    booking_id: row.bookingId,
+    client: row.client,
+    class: {
+      id: row.class.id,
+      name: row.class.name,
+      starts_at: row.class.startsAt,
+      ends_at: row.class.endsAt,
+      location_name: row.class.locationName,
+    },
+    state: row.state,
+    check_in_state: row.checkInState,
+    seat: row.seat,
+    booked_at: row.bookedAt,
+    confirmed_at: row.confirmedAt,
+    confirmed_by: row.confirmedBy,
+  }
+}
 
 function serializeReviewItem(item: reviewSvc.ClassPassReviewItem) {
   return {
@@ -162,6 +185,20 @@ const app = new Hono()
     const result = await reviewSvc.mapClassPassReviewLocation(tenantId(c), id, c.req.valid('json').location_id, c.get('staffUserId'))
     c.set('auditTarget', { table: 'classpass_location_mappings', id: result.mapping.id })
     return c.json({ mapping: serializeMapping(result.mapping), items: result.items.map(serializeReviewItem) })
+  })
+  // The ClassPass bookings themselves: upcoming or the last week's, and confirming the New ones.
+  .get('/bookings', zValidator('query', bookingsQuery), async c =>
+    c.json({
+      bookings: (await bookingSvc.listClassPassBookings(tenantId(c), c.req.valid('query').range)).map(serializeBooking),
+    }),
+  )
+  .post('/bookings/confirm', zValidator('json', confirmSchema), async c => {
+    const confirmed = await bookingSvc.confirmClassPassBookings(
+      tenantId(c),
+      c.req.valid('json').booking_ids,
+      c.get('staffUserId'),
+    )
+    return c.json({ confirmed })
   })
 
 export default app

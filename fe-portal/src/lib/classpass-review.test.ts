@@ -5,6 +5,7 @@ import {
   classChoices,
   classSearchWindow,
   mappedSummary,
+  reviewNextStep,
   reviewReasonLabel,
   unmappedLocations,
   type ClassPassReviewItem,
@@ -76,6 +77,23 @@ test("CPS-94 an item missing only its time, class or location can be booked: the
 test("CPS-95 an item for a removed member, or a cancellation, offers no booking", () => {
   assert.equal(canBook({ ...item, reason: "client_deleted" }), false);
   assert.equal(canBook({ ...item, kind: "cancellation", reason: "import_off" }), false);
+});
+
+test("CPS-117 each review row leads with the one action that fixes it, and says why in a line", () => {
+  const step = (over: Partial<ClassPassReviewItem>) => reviewNextStep({ ...item, ...over });
+  assert.deepEqual(step({ reason: "unmapped_location" }), {
+    hint: "“Northwind - Harbour” isn’t linked to one of your locations yet.",
+    primary: "map",
+  });
+  assert.equal(step({ reason: "unmapped_location", location_name: null }).primary, "book");
+  assert.equal(step({ reason: "no_class" }).primary, "book");
+  assert.equal(step({ reason: "ambiguous_class" }).primary, "book");
+  assert.equal(step({ reason: "import_off" }).primary, "book");
+  // Nothing to book: a repeat, a removed member, a cancellation, or an email naming no member.
+  assert.equal(step({ reason: "already_booked" }).primary, "dismiss");
+  assert.equal(step({ reason: "client_deleted" }).primary, "dismiss");
+  assert.equal(step({ kind: "cancellation", reason: "import_off" }).primary, "dismiss");
+  assert.equal(step({ reason: "unparsed", member_email: null }).primary, "dismiss");
 });
 
 test("an item kept while the import was off, or whose placing failed, reads as words", () => {

@@ -1,23 +1,21 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, Select } from "@/components/ui";
+import { Badge, Button, LoadFailure, RadioGroup, Select } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { mappableLocations } from "@/lib/classpass";
-import { reviewParam, withoutParams } from "@/lib/attention";
 import {
   bookClassPassReviewItem,
   canBook,
   dismissClassPassReviewItem,
   listClassesNear,
-  listClassPassReview,
   mapClassPassReviewLocation,
   mappedSummary,
+  reviewNextStep,
   reviewReasonLabel,
   type ClassPassReviewItem,
 } from "@/lib/classpass-review";
@@ -51,61 +49,35 @@ function refusal(err: unknown): string {
   }
 }
 
+type Locations = { id: string; name: string; archivedAt: string | null }[];
+
 /**
- * ClassPass review: every ClassPass email the importer couldn't place
- * (or kept while it was off), until an Admin books it into a class, dismisses
- * it, or (for an unmapped location) maps the location, which imports every open
- * item from it that now matches.
+ * ClassPass review: every ClassPass email the importer couldn't place (or kept
+ * while it was off), one row each, until an Admin books it into a class,
+ * dismisses it, or maps its location, which imports every open item from that
+ * location that now matches. The page loads the items; this lists and acts.
  */
 export function ClassPassReview({
   api,
+  items,
+  loadError,
   locations,
-  revision,
+  focusId,
+  onReload,
   onChanged,
 }: {
   api: Api;
-  locations: { id: string; name: string; archivedAt: string | null }[];
-  /** Bumped by the page when something elsewhere on it (a location mapping) may have changed the list. */
-  revision: number;
-  /** Something was booked, closed or mapped: the page's counts and mappings are stale. */
-  onChanged?: () => void;
+  /** Null while loading. */
+  items: ClassPassReviewItem[] | null;
+  loadError: boolean;
+  locations: Locations;
+  /** The item a bell link (`?review=<id>`) named: scrolled to, with its details open. */
+  focusId: string | null;
+  onReload: () => void;
+  /** Something was booked, closed or mapped: the list, mappings and counts are stale. */
+  onChanged: () => void;
 }) {
-  const [items, setItems] = useState<ClassPassReviewItem[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [version, setVersion] = useState(0);
-  const load = useCallback(() => setVersion((n) => n + 1), []);
-  // The item a bell link (`?review=<id>`) names: scrolled to and opened once the list has loaded.
-  // Read once, on arrival. An id that is no longer open (someone dealt with it) matches no item.
-  const [wanted] = useState(() => (typeof window === "undefined" ? null : reviewParam(window.location.search)));
-  const focusId = wanted && items?.some((i) => i.id === wanted) ? wanted : null;
-
-  useEffect(() => {
-    if (!wanted || items === null) return;
-    // Drop the param so closing the item and following the same link again opens it again.
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${withoutParams(window.location.search, ["review"])}${window.location.hash}`,
-    );
-  }, [wanted, items === null]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    let cancelled = false;
-    listClassPassReview(api).then(
-      (rows) => {
-        if (cancelled) return;
-        setItems(rows);
-        setLoadError(null);
-      },
-      (err) => {
-        if (!cancelled) setLoadError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, version, revision]);
 
   async function run<T>(work: () => Promise<T>, done: (result: T) => string): Promise<void> {
     if (busy) return;
@@ -113,36 +85,40 @@ export function ClassPassReview({
     try {
       const result = await work();
       toast.success(done(result));
-      onChanged?.();
     } catch (err) {
       toast.error(refusal(err));
     } finally {
-      load();
+      onChanged();
       setBusy(false);
     }
   }
 
-  return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-      <header className="mb-4">
-        <h2 className="text-base font-semibold text-ink">For review</h2>
-        <p className="mt-0.5 text-xs text-muted">
-          ClassPass bookings that couldn’t be placed on a class. Book each into the class it means, or dismiss it.
-        </p>
-      </header>
+  const count = items?.length ?? 0;
 
-      {loadError ? (
-        <LoadFailure what="the review list" variant="inline" onRetry={load} />
+  return (
+    <section aria-labelledby="classpass-review-heading">
+      <h2 id="classpass-review-heading" className="mb-3 text-base font-semibold text-ink">
+        Needs review{count > 0 && <span className="ml-1.5 font-normal text-muted">{count}</span>}
+      </h2>
+
+      {loadError && !items ? (
+        <LoadFailure what="the review list" variant="inline" onRetry={onReload} />
       ) : items === null ? (
         <div className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
       ) : items.length === 0 ? (
-        <p className="text-sm text-muted">Nothing to review.</p>
+        <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-5 shadow-soft">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-sage" aria-hidden />
+          <div className="text-sm">
+            <p className="font-medium text-ink">Nothing to review</p>
+            <p className="text-muted">ClassPass bookings are landing on your rosters by themselves.</p>
+          </div>
+        </div>
       ) : (
-        <ul className="space-y-3">
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {items.map((item) => (
-            <ReviewItem
+            <ReviewRow
               key={item.id}
               api={api}
               item={item}
@@ -162,7 +138,7 @@ export function ClassPassReview({
   );
 }
 
-function ReviewItem({
+function ReviewRow({
   api,
   item,
   locations,
@@ -174,76 +150,195 @@ function ReviewItem({
 }: {
   api: Api;
   item: ClassPassReviewItem;
-  locations: { id: string; name: string; archivedAt: string | null }[];
-  /** A bell link named this item: scroll to it and open the email. */
+  locations: Locations;
   focused: boolean;
   busy: boolean;
   onBook: (classId: string) => void;
   onDismiss: () => void;
   onMap: (locationId: string) => void;
 }) {
-  // The email is open for the item a bell link named, until the Admin says otherwise.
   const timezone = useStudioZone();
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const showEmail = chosen ?? focused;
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (!focused) return;
-    rowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (focused) rowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focused]);
+
+  const [detailsOpen, setDetailsOpen] = useState<boolean | null>(null);
+  const showDetails = detailsOpen ?? focused;
   const [classes, setClasses] = useState<ApiScheduleEntry[] | null>(null);
   const [picking, setPicking] = useState(false);
-  const [classId, setClassId] = useState("");
+  const [classId, setClassId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState("");
   const options = useMemo(() => mappableLocations(locations), [locations]);
   const locationName = (id: string | null) => locations.find((l) => l.id === id)?.name;
 
+  const { hint, primary } = reviewNextStep(item);
+  const bookable = canBook(item);
+  const who = item.member_name ?? item.member_email ?? "Unknown member";
+  const what = [
+    item.class_name,
+    item.starts_at ? formatDateTime(timezone, item.starts_at) : null,
+  ].filter(Boolean).join(" · ");
+
   async function pickClass() {
     setPicking(true);
+    setClasses(null);
     try {
       const found = await listClassesNear(api, item);
       setClasses(found);
-      setClassId(found[0]?.id ?? "");
+      setClassId(found[0]?.id ?? null);
     } catch (err) {
       toast.error(refusal(err));
       setPicking(false);
     }
   }
 
-  const fields: [string, string | null][] = [
-    ["Class", item.class_name],
-    ["When", item.starts_at ? formatDateTime(timezone, item.starts_at) : null],
-    ["Location", item.location_name],
-    ["Member", item.member_name && item.member_email ? `${item.member_name} · ${item.member_email}` : item.member_email],
-    ["Reservation ID", item.reservation_id],
-  ];
+  const bookButton = (variant: "primary" | "ghost") => (
+    <Button size="sm" variant={variant} disabled={busy} onClick={() => void pickClass()}>
+      Book into a class
+    </Button>
+  );
+  const dismissButton = (variant: "secondary" | "ghost") => (
+    <Button size="sm" variant={variant} disabled={busy} onClick={onDismiss}>
+      Dismiss
+    </Button>
+  );
 
   return (
     <li
       ref={rowRef}
       id={`classpass-review-${item.id}`}
-      className={`rounded-md border p-3 ${focused ? "border-accent" : "border-border"}`}
+      className={`scroll-mt-24 px-4 py-4 sm:px-5 ${focused ? "bg-accent/5" : ""}`}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0">
+          <p className="truncate font-medium text-ink">{who}</p>
+          {what && <p className="text-sm text-muted">{what}</p>}
+        </div>
         <Badge tone={item.reason === "unparsed" || item.reason === "import_error" ? "error" : "warning"}>
-          {reviewReasonLabel(item.reason)}
+          {item.kind === "cancellation" ? "Cancellation" : reviewReasonLabel(item.reason)}
         </Badge>
-        {item.kind === "cancellation" && <Badge tone="neutral">Cancellation</Badge>}
-        <span className="text-xs text-muted">Received {formatDateTime(timezone, item.received_at)}</span>
       </div>
-      <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[8rem_1fr]">
+      <p className="mt-2 text-sm text-ink">{hint}</p>
+
+      {picking ? (
+        <div className="mt-3 space-y-3">
+          {classes === null ? (
+            <span className="flex items-center gap-2 text-sm text-muted">
+              <Loader2 className="h-4 w-4 animate-spin" /> Finding classes…
+            </span>
+          ) : classes.length === 0 ? (
+            <p className="text-sm text-muted">No classes within a day of this booking.</p>
+          ) : (
+            <RadioGroup
+              label={`Class to book ${who} into`}
+              value={classId}
+              onValueChange={setClassId}
+              disabled={busy}
+              options={classes.map((c) => ({
+                value: c.id,
+                label: [c.label, formatDateTime(timezone, c.starts_at), locationName(c.location_id)]
+                  .filter(Boolean)
+                  .join(" · "),
+              }))}
+            />
+          )}
+          <div className="flex flex-wrap gap-2">
+            {classes && classes.length > 0 && (
+              <Button size="sm" disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
+                Book {item.member_name ?? "member"}
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicking(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {primary === "map" && (
+            <>
+              <Select
+                aria-label={`Location for ${item.location_name}`}
+                value={locationId}
+                disabled={busy}
+                onChange={(e) => setLocationId(e.target.value)}
+                className="h-9 w-auto min-w-48 py-1 sm:h-8"
+              >
+                <option value="">Choose a location…</option>
+                {options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </Select>
+              <Button size="sm" disabled={busy || !locationId} onClick={() => onMap(locationId)}>
+                Map location
+              </Button>
+              {bookable && bookButton("ghost")}
+              {dismissButton("ghost")}
+            </>
+          )}
+          {primary === "book" && (
+            <>
+              {bookButton("primary")}
+              {dismissButton("ghost")}
+            </>
+          )}
+          {primary === "dismiss" && (
+            <>
+              {dismissButton("secondary")}
+              {bookable && bookButton("ghost")}
+            </>
+          )}
+          <button
+            type="button"
+            aria-expanded={showDetails}
+            onClick={() => setDetailsOpen(!showDetails)}
+            className="ml-auto inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Details
+            <ChevronDown
+              aria-hidden
+              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${showDetails ? "rotate-180" : ""}`}
+            />
+          </button>
+        </div>
+      )}
+
+      {showDetails && <ReviewDetails item={item} />}
+    </li>
+  );
+}
+
+/** What the email said, and the email itself, for when the one-line hint isn't enough. */
+function ReviewDetails({ item }: { item: ClassPassReviewItem }) {
+  const timezone = useStudioZone();
+  const [emailOpen, setEmailOpen] = useState(false);
+  const fields: [string, string | null][] = [
+    ["Member email", item.member_email],
+    ["ClassPass location", item.location_name],
+    ["Reservation ID", item.reservation_id],
+    ["Received", formatDateTime(timezone, item.received_at)],
+  ];
+  return (
+    <div className="mt-3 rounded-lg bg-paper px-3 py-3 text-sm">
+      <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[9rem_1fr]">
         {fields.map(([label, value]) => (
           <div key={label} className="contents">
-            <dt className="text-xs text-muted sm:text-sm">{label}</dt>
-            <dd className="break-all text-ink">{value ?? <span className="text-muted">Not read</span>}</dd>
+            <dt className="text-muted">{label}</dt>
+            <dd className="break-all text-ink">{value ?? <span className="text-muted">Not in the email</span>}</dd>
           </div>
         ))}
       </dl>
-
-      <button type="button" className="mt-2 text-xs text-accent underline" onClick={() => setChosen(!showEmail)}>
-        {showEmail ? "Hide the email" : "Show the email"}
+      <button
+        type="button"
+        className="mt-2 text-sm text-accent underline-offset-2 hover:underline"
+        onClick={() => setEmailOpen(!emailOpen)}
+      >
+        {emailOpen ? "Hide the email" : "Show the email"}
       </button>
-      {showEmail &&
+      {emailOpen &&
         (item.html ? (
           // The email as it arrived, with its scripts and links disabled.
           <iframe
@@ -253,75 +348,10 @@ function ReviewItem({
             className="mt-2 h-80 w-full rounded-md border border-border bg-white"
           />
         ) : (
-          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-paper p-2 text-xs">
+          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-card p-2 text-xs">
             {item.text ?? "(empty)"}
           </pre>
         ))}
-
-      {item.reason === "unmapped_location" && item.location_name && (
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Select
-            aria-label={`Location for ${item.location_name}`}
-            value={locationId}
-            disabled={busy}
-            onChange={(e) => setLocationId(e.target.value)}
-            className="sm:w-64"
-          >
-            <option value="">Map this location to…</option>
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </Select>
-          <Button size="sm" variant="secondary" disabled={busy || !locationId} onClick={() => onMap(locationId)}>
-            Map location
-          </Button>
-        </div>
-      )}
-
-      {picking && (
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          {classes === null ? (
-            <span className="flex items-center gap-2 text-sm text-muted">
-              <Loader2 className="h-4 w-4 animate-spin" /> Finding classes…
-            </span>
-          ) : classes.length === 0 ? (
-            <span className="text-sm text-muted">No classes within a day of this booking.</span>
-          ) : (
-            <>
-              <Select
-                aria-label="Class to book into"
-                value={classId}
-                disabled={busy}
-                onChange={(e) => setClassId(e.target.value)}
-                className="sm:w-80"
-              >
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label} · {formatDateTime(timezone, c.starts_at)}
-                    {locationName(c.location_id) ? ` · ${locationName(c.location_id)}` : ""}
-                  </option>
-                ))}
-              </Select>
-              <Button size="sm" disabled={busy || !classId} onClick={() => onBook(classId)}>
-                Book
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        {canBook(item) && !picking && (
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void pickClass()}>
-            Book into a class
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>
-          Dismiss
-        </Button>
-      </div>
-    </li>
+    </div>
   );
 }

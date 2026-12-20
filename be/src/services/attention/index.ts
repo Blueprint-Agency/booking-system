@@ -4,7 +4,7 @@ import type { InstructorPermission, StaffRole } from '../../db/enums'
 import { locations } from '../../db/schema/catalog'
 import { now as clockNow } from '../../lib/clock'
 import { tenantTimezone } from '../tenants/tenants'
-import { providers } from './registry'
+import { badgeOnlyCounters, providers } from './registry'
 import { listUpdates, unreadUpdateCount, type UpdateView } from './updates'
 import {
   ATTENTION_GROUPS,
@@ -67,6 +67,15 @@ export async function attentionSummary(caller: AttentionCaller, locationId?: str
       const scoped = locationId ? await p.count(ctx, { locationId }) : all
       byGroup[p.badge] = (byGroup[p.badge] ?? 0) + scoped
     }),
+  )
+  // Badge-only work: on its sidebar badge, never in the bubble.
+  await Promise.all(
+    badgeOnlyCounters
+      .filter(c => c.appliesTo(ctx))
+      .map(async c => {
+        const n = await c.count(ctx, { locationId })
+        byGroup[c.badge] = (byGroup[c.badge] ?? 0) + n
+      }),
   )
   const unreadUpdates = await unreadUpdateCount(caller)
   return { needs_action: needsAction, unread_updates: unreadUpdates, total: needsAction + unreadUpdates, by_group: byGroup }

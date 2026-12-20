@@ -114,3 +114,15 @@ export interface AttentionProvider {
   /** What that page is called ("Leave"), to tell two "See all" links in one group apart. */
   seeAllLabel?: string
 }
+
+/**
+ * Work a sidebar badge counts that is too routine for the bell: it adds to
+ * `by_group` only, never to `needs_action`, and the panel never lists it.
+ * New ClassPass bookings are one: there can be many a day, and each is
+ * already on its roster.
+ */
+export interface BadgeOnlyCounter {
+  badge: AttentionBadgeKey
+  appliesTo(ctx: AttentionContext): boolean
+  count(ctx: AttentionContext, scope: CountScope): Promise<number>
+}

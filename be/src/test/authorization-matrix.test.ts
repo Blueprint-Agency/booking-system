@@ -321,6 +321,12 @@ const EXPECTATIONS: Record<string, Expectation> = {
     gate: STUDIO_ADMIN,
     probe: { body: { location_id: '00000000-0000-4000-8000-000000000000' } },
   },
+  // The ClassPass bookings, and confirming the New ones, admins only.
+  'GET /api/v1/portal/admin/classpass/bookings': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/bookings/confirm': {
+    gate: STUDIO_ADMIN,
+    probe: { body: { booking_ids: ['00000000-0000-4000-8000-000000000000'] } },
+  },
   // The bell: the counts and the panel, for both staff roles.
   'GET /api/v1/portal/attention/summary': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/attention': { gate: STUDIO_STAFF },
