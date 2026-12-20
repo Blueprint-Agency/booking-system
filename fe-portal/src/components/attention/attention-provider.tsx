@@ -11,16 +11,11 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { answeredElsewhere, reportableFailure } from "@/lib/failed-read";
-import { getPortalToken } from "@/lib/portal-auth";
 import { reportError } from "@/lib/report-error";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
-  autoOpenDecision,
-  autoOpenKey,
   heldSummary,
-  rememberAutoOpenDecided,
   summaryUnchecked,
-  wasAutoOpenDecided,
   type AttentionSummary,
   type HeldSummary,
 } from "@/lib/attention";
@@ -63,8 +58,8 @@ const AttentionContext = createContext<AttentionValue>(EMPTY);
  *
  * It reads on mount, every minute while the tab is visible, when the tab comes
  * back into view or focus, and on every route change; and again when the
- * workspace changes, since `by_group` follows it. The first answer after a
- * sign-in may open the panel (`autoOpenDecision`).
+ * workspace changes, since `by_group` follows it. The panel opens only when
+ * staff open it from the bell; a sign-in or reload never opens it.
  */
 export function AttentionProvider({ children }: { children: ReactNode }) {
   const { api, currentStaff, activeLocationId } = useWorkspace();
@@ -77,7 +72,6 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const key = activeLocationId ?? "";
   const summary = heldSummary(held, key);
-  const decided = useRef(false);
   // The latest request wins: a slow answer for the workspace just left must not overwrite this one.
   const latest = useRef(0);
 
@@ -94,18 +88,6 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
       if (mine !== latest.current) return;
       setHeld({ key: activeLocationId ?? "", summary: res });
       setFailedKey(null);
-      if (!decided.current) {
-        decided.current = true;
-        const token = await getPortalToken();
-        const store = typeof window === "undefined" ? null : safeSessionStorage();
-        const key = token ? autoOpenKey(token) : null;
-        const decision = autoOpenDecision({
-          needsAction: res.needs_action,
-          alreadyDecided: key ? wasAutoOpenDecided(store, key) : false,
-        });
-        if (decision.remember && key) rememberAutoOpenDecided(store, key);
-        if (decision.open) setPanelOpen(true);
-      }
     } catch (err) {
       // A missed poll leaves the last number up; the next one tries again. With
       // no number yet, the bell says it could not check rather than showing none.
@@ -149,14 +131,6 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
   );
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>;
-}
-
-function safeSessionStorage(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
 }
 
 export function useAttention(): AttentionValue {

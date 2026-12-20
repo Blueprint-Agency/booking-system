@@ -15,8 +15,6 @@ import {
   unreadCount,
   updatesTabLabel,
   type AttentionUpdate,
-  autoOpenDecision,
-  autoOpenKey,
   bellLabel,
   bubbleText,
   heldSummary,
@@ -25,22 +23,10 @@ import {
   type AttentionSummary,
   locationFromHref,
   locationParam,
-  rememberAutoOpenDecided,
   requestParam,
   reviewParam,
-  wasAutoOpenDecided,
   withoutParams,
-  type StorageLike,
 } from "./attention";
-
-const memoryStore = (): StorageLike & { data: Map<string, string> } => {
-  const data = new Map<string, string>();
-  return {
-    data,
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => void data.set(k, v),
-  };
-};
 
 test("ATN-11 the bubble is hidden at 0, shows the number up to 99 and reads 99+ above it; the bell says how many need attention", () => {
   assert.equal(bubbleText(0), null);
@@ -83,42 +69,6 @@ test("ATN-12 a deep link's request and location are read from the query; a malfo
   assert.equal(locationFromHref(`/admin/pt-requests?request=${id}&location=${loc}`), loc);
   assert.equal(locationFromHref("/admin/pt-requests"), null);
   assert.equal(locationFromHref(null), null);
-});
-
-test("ATN-13 the panel opens by itself once per sign-in, and only when something needs action", () => {
-  // The first answer after sign-in decides, whatever it is.
-  assert.deepEqual(autoOpenDecision({ needsAction: 2, alreadyDecided: false }), { open: true, remember: true });
-  assert.deepEqual(autoOpenDecision({ needsAction: 0, alreadyDecided: false }), { open: false, remember: true });
-  // Later answers in the same sign-in never reopen it.
-  assert.deepEqual(autoOpenDecision({ needsAction: 5, alreadyDecided: true }), { open: false, remember: false });
-
-  const a = autoOpenKey("session-token-aaaaaaaaaaaa");
-  const b = autoOpenKey("session-token-bbbbbbbbbbbb");
-  assert.notEqual(a, b, "a new sign-in is a new decision");
-  assert.ok(!a.includes("session-token-aaaaaaaaaaaa"), "the token itself is not written into a storage key");
-  assert.equal(autoOpenKey("session-token-aaaaaaaaaaaa"), a);
-});
-
-test("ATN-14 the auto-open memory survives a blocked sessionStorage: reads say 'not yet', writes are dropped, nothing throws", () => {
-  const store = memoryStore();
-  const key = autoOpenKey("session-token-aaaaaaaaaaaa");
-  assert.equal(wasAutoOpenDecided(store, key), false);
-  rememberAutoOpenDecided(store, key);
-  assert.equal(wasAutoOpenDecided(store, key), true);
-  assert.equal(wasAutoOpenDecided(store, autoOpenKey("session-token-bbbbbbbbbbbb")), false);
-
-  const blocked: StorageLike = {
-    getItem: () => {
-      throw new Error("SecurityError");
-    },
-    setItem: () => {
-      throw new Error("SecurityError");
-    },
-  };
-  assert.equal(wasAutoOpenDecided(blocked, key), false);
-  assert.doesNotThrow(() => rememberAutoOpenDecided(blocked, key));
-  assert.equal(wasAutoOpenDecided(null, key), false);
-  assert.doesNotThrow(() => rememberAutoOpenDecided(null, key));
 });
 
 const update = (id: string, read_at: string | null = null): AttentionUpdate => ({

@@ -148,58 +148,6 @@ export function needsActionTabLabel(count: number | null): string {
   return count === null ? "Needs action" : `Needs action (${count})`;
 }
 
-// ── Auto-open: once per sign-in ─────────────────────────────────────────────
-
-/** The two `Storage` methods this needs, so a test can stand in for it. */
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-/**
- * Where "the panel already had its chance this sign-in" is remembered. Derived
- * from the session token so a new sign-in is a new decision, and shortened so
- * the token itself is never written into a storage key.
- */
-export function autoOpenKey(sessionToken: string): string {
-  let hash = 5381;
-  for (let i = 0; i < sessionToken.length; i++) {
-    hash = ((hash << 5) + hash + sessionToken.charCodeAt(i)) | 0;
-  }
-  return `rt.attention.autoOpen.${(hash >>> 0).toString(36)}`;
-}
-
-/**
- * What the first answer after sign-in does. It decides once, whatever the count:
- * a quiet sign-in must not open the panel on a request that arrives an hour
- * later.
- */
-export function autoOpenDecision(input: {
-  needsAction: number;
-  alreadyDecided: boolean;
-}): { open: boolean; remember: boolean } {
-  if (input.alreadyDecided) return { open: false, remember: false };
-  return { open: input.needsAction > 0, remember: true };
-}
-
-/** Whether this sign-in has been through `autoOpenDecision`. Blocked storage reads as "no". */
-export function wasAutoOpenDecided(store: StorageLike | null, key: string): boolean {
-  try {
-    return store?.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/** Remember it. Blocked storage drops the write: the panel may open again on a reload, which is harmless. */
-export function rememberAutoOpenDecided(store: StorageLike | null, key: string): void {
-  try {
-    store?.setItem(key, "1");
-  } catch {
-    // Storage blocked (a locked-down profile or private window).
-  }
-}
-
 // ── Deep links ──────────────────────────────────────────────────────────────
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -87,9 +87,8 @@ export function AttentionPanel({
 
   // Escape closes it; focus moves in on open and returns to the bell on close.
   // A press outside the panel closes it too. It is a listener, not a backdrop,
-  // so the press still reaches what was pressed (the panel opens by itself at
-  // sign-in and must never stand between the page and the person), and focus is
-  // left where the press put it. The bell is left to its own click, which toggles.
+  // so the press still reaches what was pressed (the panel must never stand
+  // between the page and the person), and focus is left where the press put it. The bell is left to its own click, which toggles.
   const close = useRef(onClose);
   const pressedOutside = useRef(false);
   useEffect(() => {

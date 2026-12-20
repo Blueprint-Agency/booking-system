@@ -6,7 +6,8 @@ import { signInStaff, studio, studioTimezone } from '../src/studio'
  * Journey: the bell tells an admin what is waiting, and the click lands on it.
  *
  * A member asks for a private session. The admin signs in and the bell already
- * counts it, the panel opens by itself with the request in a sentence, and
+ * counts it, but the panel stays closed, on sign-in and on reload, until the
+ * admin opens it from the bell. There the request reads as a sentence, and
  * clicking it lands on PT Requests with that request's drawer open. Scheduling
  * it takes it off the admin's list, and the bubble is one lower. The studio is
  * shared with the other journeys, so the journey follows its own request rather
@@ -16,7 +17,7 @@ import { signInStaff, studio, studioTimezone } from '../src/studio'
  * own call, signed in as the studio's holder); the journey is about what the
  * admin sees, and the form has its own coverage.
  */
-test('ATN-16 a member requests a private session, the admin sees the bell and the panel, opens the request from it and schedules it, and the bell empties', async ({
+test('ATN-16, ATN-13 a member requests a private session, the admin sees the bell, opens the closed panel from it, opens the request and schedules it, and the bell empties', async ({
   browser,
   request,
 }) => {
@@ -77,15 +78,12 @@ test('ATN-16 a member requests a private session, the admin sees the bell and th
   })
   expect(requested.status(), await requested.text()).toBe(201)
 
-  // The admin signs in: the bell already counts it, and the panel is open.
+  // The admin signs in: the bell already counts it, and the panel stays closed.
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await signInStaff(page, staff.admin)
   await page.waitForURL(/\/admin/)
   const bell = page.getByTestId('attention-bell')
   const panel = page.getByTestId('attention-panel')
-  await expect(panel).toBeVisible()
-  const item = panel.getByRole('link', { name: new RegExp(`${profile.name} asked for a 1-on-1 session`) })
-  await expect(item).toBeVisible()
   // The studio is shared with the other journeys, so the bell may already count
   // things they left (a member's team-session request, say): the journey follows its own
   // request, not a number. The bubble reads what the bell says, and the bell
@@ -94,9 +92,20 @@ test('ATN-16 a member requests a private session, the admin sees the bell and th
     const label = (await bell.getAttribute('aria-label')) ?? ''
     return Number(/^Notifications, (\d+) need attention$/.exec(label)?.[1] ?? 0)
   }
+  await expect.poll(countOf, { message: 'the bell counts the request' }).toBeGreaterThanOrEqual(1)
   const counted = await countOf()
-  expect(counted, 'the bell counts the request').toBeGreaterThanOrEqual(1)
   if (counted <= 99) await expect(page.getByTestId('attention-bubble')).toHaveText(String(counted))
+  // Something needs action, yet neither the sign-in nor a reload opens the panel.
+  await expect(panel).toBeHidden()
+  await page.reload()
+  await expect.poll(countOf).toBe(counted)
+  await expect(panel).toBeHidden()
+
+  // The admin opens it from the bell, and the request is there in a sentence.
+  await bell.click()
+  await expect(panel).toBeVisible()
+  const item = panel.getByRole('link', { name: new RegExp(`${profile.name} asked for a 1-on-1 session`) })
+  await expect(item).toBeVisible()
 
   // Clicking it closes the panel and opens PT Requests on that request.
   await item.click()
