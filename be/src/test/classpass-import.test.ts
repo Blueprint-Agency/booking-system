@@ -481,6 +481,30 @@ describe('importing a ClassPass booking email', { skip: integrationTestsEnabled 
     assert.deepEqual(sent.splice(0).map(m => m.to), [])
   })
 
+  test("CPS-123 the member's initial ClassPass shows in a round avatar before their name is not read as the name: the member is created, and the email kept, under their full name", async () => {
+    const startsAt = nextStart()
+    const classId = await addClass(one, startsAt)
+    const email = emailFor('avatar-new')
+
+    const booked = await receive(one, bookingEmail(one, startsAt, { memberName: 'Lena Avatar', memberEmail: email, avatar: true }))
+
+    assert.deepEqual([booked.outcome, booked.reason], ['imported', null])
+    assert.equal((await clientByEmail(one, email))?.name, 'Lena Avatar')
+    assert.equal((await roster(one, classId)).length, 1)
+
+    // One the importer can't place is kept for review under the full name too.
+    const unplaced = await receive(
+      one,
+      bookingEmail(one, nextStart(), { memberName: 'Kai Avatar', memberEmail: emailFor('avatar-review'), avatar: true }),
+    )
+    assert.deepEqual([unplaced.outcome, unplaced.reason], ['review', 'no_class'])
+    const [kept] = await harness.db
+      .select({ memberName: schema.classpassInboundEmails.memberName })
+      .from(schema.classpassInboundEmails)
+      .where(eq(schema.classpassInboundEmails.id, unplaced.id))
+    assert.equal(kept?.memberName, 'Kai Avatar')
+  })
+
   test('CPS-34 two classes at the Location and time: the one whose Class Type name matches, whatever its case, is booked', async () => {
     const startsAt = nextStart()
     const stretch = await addClass(one, startsAt)

@@ -42,6 +42,12 @@ export type ClassPassEmailOptions = {
   time?: string
   memberName?: string
   memberEmail?: string
+  /**
+   * The 2026 layout's round avatar: the member's initial, in its own cell,
+   * just before their name. ClassPass shows it on most booking emails since
+   * late 2026; off by default, so a test that needs it names it.
+   */
+  avatar?: boolean
   /** The studio's own mailbox, which Gmail forwarding leaves on To:. */
   to?: string
   receivedAt?: Date
@@ -69,6 +75,7 @@ export function classPassEmail(options: ClassPassEmailOptions = {}): InboundEmai
     time: '1:30 PM',
     memberName: 'Placeholder Member',
     memberEmail: 'member@classpass-member.test',
+    avatar: false,
     to: 'frontdesk@northwind.test',
     ...options,
   }
@@ -146,7 +153,12 @@ function body(o: Filled): { text: string | null; html: string | null } {
     row('Reservation ID', o.reservationId),
     '</table>',
     '<h2>Member information</h2>',
-    `<p>${o.memberName}</p>`,
+    o.avatar
+      ? '<table><tr>' +
+        `<td><div style="width:40px;height:40px;border-radius:50%;background:#e8e8f5;text-align:center">${o.memberName.trim().charAt(0).toUpperCase()}</div></td>` +
+        `<td><p>${o.memberName}</p></td>` +
+        '</tr></table>'
+      : `<p>${o.memberName}</p>`,
     `<p><a href="mailto:${o.memberEmail}">${o.memberEmail}</a></p>`,
     '<p>Returning customer</p>',
     '<h2>Schedule details</h2>',

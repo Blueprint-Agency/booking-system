@@ -11,6 +11,7 @@
  * Location           <Studio>-<Location>
  * Reservation ID     76ada2434e044c31b181fa605321a07f
  * Member information
+ *   <M>                  (the round avatar: the member's initial, on most emails)
  *   <Member Name>
  *   <member@example.com>
  * ```
@@ -134,13 +135,22 @@ function when(value: string | null): { localDate: string; localTime: string } | 
 const NOT_A_NAME = /^(returning|new) customer$/i
 const SECTION_END = /^schedule details$/i
 
+/**
+ * The round avatar ClassPass draws before the name: the member's initial on
+ * its own, so one or two letters that the name after it begins with.
+ */
+const isAvatar = (piece: string, next: string | undefined) =>
+  /^\p{L}{1,2}$/u.test(piece) && next !== undefined && next.length > piece.length &&
+  next.charAt(0).toLowerCase() === piece.charAt(0).toLowerCase()
+
 function member(pieces: string[]): { memberName: string | null; memberEmail: string | null } {
   const at = pieces.findIndex(p => label(p) === 'member information')
   if (at < 0) return { memberName: null, memberEmail: null }
   const end = pieces.findIndex((p, i) => i > at && SECTION_END.test(p))
   const section = pieces.slice(at + 1, end < 0 ? undefined : end)
   const email = section.find(p => EMAIL.test(p)) ?? null
-  const name = section.find(p => !EMAIL.test(p) && !NOT_A_NAME.test(p)) ?? null
+  const names = section.filter(p => !EMAIL.test(p) && !NOT_A_NAME.test(p))
+  const name = names.find((p, i) => !isAvatar(p, names[i + 1])) ?? null
   return { memberName: name, memberEmail: email?.toLowerCase() ?? null }
 }
 
