@@ -205,4 +205,43 @@ describe('Confirming ClassPass bookings', { skip: integrationTestsEnabled ? fals
     await json(await send('/portal/admin/classpass/bookings', teacher.headers), 403)
     await json(await send('/portal/admin/classpass/bookings/confirm', teacher.headers, 'POST', { booking_ids: [placed.bookingId] }), 403)
   })
+
+  test('CPS-160 the bookings list, waitlisted members included, and the ClassPass badge follow the location asked for', async () => {
+    const studio = await freshStudio()
+    const [annex] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: studio.id, name: `${studio.slug} Annex`, address: '2 Test Street' })
+      .returning({ id: schema.locations.id })
+    await harness.db
+      .insert(schema.classpassLocationMappings)
+      .values({ tenantId: studio.id, locationName: 'northwind - annex', locationId: annex!.id })
+    const startsAt = slot(3)
+    await futureClass(studio, startsAt)
+    const annexClass = await futureClass({ ...studio, locationId: annex!.id }, startsAt)
+    await harness.db.update(schema.classes).set({ capacityOnline: 1 }).where(eq(schema.classes.id, annexClass))
+    const receive = (who: string, location?: string, at = startsAt) =>
+      receiveSvc.receiveClassPassEmail(studio.id, emailFor(studio, at, who, location))
+    assert.equal((await receive('Maya Tan')).outcome, 'imported')
+    assert.equal((await receive('Lee Wei', 'Northwind - Annex')).outcome, 'imported')
+    assert.equal((await receive('Ana Lim', 'Northwind - Annex')).outcome, 'waitlisted')
+    // For review: two at the first location, one at no location yet.
+    assert.equal((await receive('Bo Chen', undefined, slot(4))).reason, 'no_class')
+    assert.equal((await receive('Cy Koh', undefined, slot(4))).reason, 'no_class')
+    assert.equal((await receive('Di Ong', 'Northwind - Nowhere')).reason, 'unmapped_location')
+
+    const names = async (locationId: string) =>
+      (await json(await send(`/portal/admin/classpass/bookings?location_id=${locationId}`, studio.admin.headers), 200)).bookings.map(
+        (b: Record<string, any>) => b.client.name,
+      )
+    assert.deepEqual(await names(studio.locationId), ['Maya Tan'])
+    assert.deepEqual(await names(annex!.id), ['Lee Wei', 'Ana Lim'])
+    assert.equal((await listed(studio.admin)).length, 3, 'every location with none asked for')
+
+    const badge = async (locationId: string) => {
+      const s = await json(await send(`/portal/attention/summary?location_id=${locationId}`, studio.admin.headers), 200)
+      return [s.by_group.classpass, s.needs_action]
+    }
+    assert.deepEqual(await badge(studio.locationId), [4, 3], 'its New booking, its two review items, and the unmapped one')
+    assert.deepEqual(await badge(annex!.id), [2, 3], 'its New booking and the unmapped one; the bell does not move')
+  })
 })

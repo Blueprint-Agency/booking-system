@@ -55,10 +55,14 @@ const PAST_DAYS = 7
 
 const confirmer = alias(staffUsers, 'classpass_confirmer')
 
+/** On a class at `locationId`; any class with none given. */
+const classAt = (locationId: string | undefined) => (locationId ? eq(classes.locationId, locationId) : undefined)
+
 /** A ClassPass booking New on the page: live, unconfirmed, on a class that hasn't ended. */
-function unconfirmedWhere(tenantId: string) {
+function unconfirmedWhere(tenantId: string, locationId: string | undefined) {
   return and(
     eq(bookings.tenantId, tenantId),
+    classAt(locationId),
     eq(bookings.source, 'classpass'),
     eq(bookings.state, 'confirmed'),
     isNull(bookings.classpassConfirmedAt),
@@ -76,16 +80,22 @@ const LIMIT = 500
  * With them, in the same order, the ClassPass waiting entries that never got a
  * seat: `upcoming` those still waiting, `past` every one on a class that ended
  * in the last week, however it left the line.
+ *
+ * With `locationId`, only those on classes at that location.
  */
 export async function listClassPassBookings(
   tenantId: string,
   range: ClassPassBookingRange,
+  locationId?: string,
 ): Promise<ClassPassBookingRow[]> {
   const now = clockNow()
   const upcoming = range === 'upcoming'
-  const when = upcoming
-    ? gt(classes.endsAt, now)
-    : and(lte(classes.endsAt, now), gt(classes.endsAt, new Date(now.getTime() - PAST_DAYS * 24 * 60 * 60 * 1000)))
+  const when = and(
+    classAt(locationId),
+    ...(upcoming
+      ? [gt(classes.endsAt, now)]
+      : [lte(classes.endsAt, now), gt(classes.endsAt, new Date(now.getTime() - PAST_DAYS * 24 * 60 * 60 * 1000))]),
+  )
   const booked = await listBookingRows(tenantId, when, upcoming)
   const waiting = await listWaitlistRows(tenantId, when, upcoming, now)
   // Within a start: those with a seat first, by name, then the line in its order.
@@ -208,13 +218,13 @@ async function listWaitlistRows(
   })
 }
 
-/** How many ClassPass bookings are New: the ClassPass sidebar badge's share. */
-export async function countUnconfirmedClassPassBookings(tenantId: string): Promise<number> {
+/** How many ClassPass bookings are New, at one location when given: the ClassPass sidebar badge's share. */
+export async function countUnconfirmedClassPassBookings(tenantId: string, locationId?: string): Promise<number> {
   const [row] = await db
     .select({ n: count() })
     .from(bookings)
     .innerJoin(classes, eq(classes.id, bookings.classId))
-    .where(unconfirmedWhere(tenantId))
+    .where(unconfirmedWhere(tenantId, locationId))
   return Number(row?.n ?? 0)
 }
 

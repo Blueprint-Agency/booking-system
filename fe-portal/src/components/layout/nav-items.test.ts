@@ -40,12 +40,13 @@ test("SCH-65 the sidebar offers Entities under Settings to an admin, and never t
   assert.equal(visibleToRole(entities, "instructor"), false);
 });
 
-// The ClassPass page is a review queue first, so it sits with the other queues under People.
-test("CPS-19 the sidebar offers ClassPass under People to an admin, and never to an instructor", () => {
+// The ClassPass page shows the active location's bookings, so it sits with the other location pages.
+test("CPS-19 the sidebar offers ClassPass to an admin among the active location's pages, right under PT Requests, and never to an instructor", () => {
   const classpass = NAV_ITEMS.find((item) => item.href === "/admin/classpass");
   assert.ok(classpass, "ClassPass is in the nav");
   assert.equal(classpass.label, "ClassPass");
-  assert.equal(classpass.group, "People");
+  const here = NAV_ITEMS.filter((item) => item.workspaceScoped).map((item) => item.label);
+  assert.equal(here[here.indexOf("PT Requests") + 1], "ClassPass");
   assert.equal(visibleToRole(classpass, "admin"), true);
   assert.equal(visibleToRole(classpass, "instructor"), false);
 });

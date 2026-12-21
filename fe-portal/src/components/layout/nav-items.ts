@@ -55,6 +55,9 @@ export const NAV_ITEMS: NavItem[] = [
   // (the client picks a studio), so both this list and the pending badge filter by the
   // active workspace. Contrast Corporate below, which has no location until scheduled.
   { group: "Settings", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", workspaceScoped: true, badgeKey: "ptRequestsPending" },
+  // ClassPass: its review queue and bookings are the active location's, and so is its
+  // badge. Its Setup tab is the studio's.
+  { group: "Settings", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", workspaceScoped: true, badgeKey: "classpassPending" },
   { group: "Settings", label: "Rooms", href: "/admin/rooms", icon: DoorOpen, scope: "both", workspaceScoped: true },
 
   // --- Finance (operations surface; both roles view records + edit pay) ---
@@ -91,9 +94,6 @@ export const NAV_ITEMS: NavItem[] = [
   // Corporate Requests is workspace-AGNOSTIC: no location_id until scheduled, so it is
   // NOT filtered by the workspace switcher (contrast PT Requests above).
   { group: "People", label: "Corporate Requests", href: "/admin/corporate-requests", icon: HandHeart, scope: "both", badgeKey: "corporateRequestsPending" },
-  // ClassPass bookings to review, and the import's setup. A review queue like the
-  // one above, so it sits here rather than in Settings. Studio-wide, not workspace-scoped.
-  { group: "People", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", badgeKey: "classpassPending" },
   // Admins manage all staff here: invite, edit, change role, archive, delete.
   { group: "People", label: "Staff", href: "/admin/staff", icon: UserCog, scope: "both" },
   // Leave is studio-wide and has no location, so it is not workspace-scoped.

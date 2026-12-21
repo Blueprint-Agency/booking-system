@@ -215,7 +215,26 @@ describe('ClassPass review', { skip: integrationTestsEnabled ? false : SKIP_REAS
     return (await reviewList(at)).find(i => i.id === id)
   }
 
-  function act(at: Studio, id: string, action: 'book' | 'dismiss' | 'location', body: Record<string, unknown> = {}, staff = at.admin) {
+  /** The ids of `ours` the open list shows at a location, in the list's order. */
+  async function openAt(at: Studio, locationId: string, ours: string[]) {
+    const body = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/classpass/review?location_id=${locationId}`, { headers: at.admin.headers }),
+      200,
+    )
+    return (body.items as Record<string, any>[]).map(i => i.id as string).filter(id => ours.includes(id))
+  }
+
+  async function dismissedList(at: Studio, query: Record<string, string> = {}): Promise<{ items: Record<string, any>[]; total: number }> {
+    const body = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/classpass/review/dismissed?${new URLSearchParams({ page_size: '100', ...query })}`, {
+        headers: at.admin.headers,
+      }),
+      200,
+    )
+    return body as { items: Record<string, any>[]; total: number }
+  }
+
+  function act(at: Studio, id: string, action: 'book' | 'dismiss' | 'location' | 'restore', body: Record<string, unknown> = {}, staff = at.admin) {
     return harness.app.request(`/api/v1/portal/admin/classpass/review/${id}/${action}`, {
       method: 'POST',
       headers: { ...staff.headers, ...json },
@@ -274,6 +293,7 @@ describe('ClassPass review', { skip: integrationTestsEnabled ? false : SKIP_REAS
     await harness.db.execute(sql`DELETE FROM email_log WHERE recipient_email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM credit_movements WHERE client_id IN (${clients})`)
+    await harness.db.execute(sql`DELETE FROM waitlist_entries WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staff})`)
@@ -615,5 +635,169 @@ describe('ClassPass review', { skip: integrationTestsEnabled ? false : SKIP_REAS
 
     assert.equal((await itemOf(one, held.id))?.reason, 'import_off')
     assert.equal((await roster(one, classId)).length, 1)
+  })
+
+  test('CPS-155 a dismissed item is listed as dismissed, naming who, and restoring it puts it back for review as it was, once', async () => {
+    const startsAt = nextStart()
+    const item = await receive(one, bookingEmail(one, startsAt, { memberName: 'Restored Placeholder' }))
+    await expectStatus(await act(one, item.id, 'restore'), 409, 'classpass_review_not_dismissed')
+    await expectStatus(await act(one, item.id, 'dismiss'), 200)
+
+    const listed = (await dismissedList(one)).items.find(i => i.id === item.id)
+    assert.equal(listed?.member_name, 'Restored Placeholder')
+    assert.equal(listed?.dismissed_by, 'admin')
+    assert.equal(listed?.cancelled_on_classpass, false)
+    assert.ok(listed?.resolved_at)
+    assert.equal((await dismissedList(two)).items.some(i => i.id === item.id), false)
+    await expectStatus(await act(two, item.id, 'restore'), 404, 'classpass_review_not_found')
+
+    const back = await expectStatus(await act(one, item.id, 'restore'), 200)
+
+    assert.equal(back.resolved_at, null)
+    assert.equal((await itemOf(one, item.id))?.reason, 'no_class')
+    assert.deepEqual(await resolution(item.id), { resolvedAt: null, by: null })
+    assert.equal((await dismissedList(one)).items.some(i => i.id === item.id), false)
+    await expectStatus(await act(one, item.id, 'restore'), 409, 'classpass_review_not_dismissed')
+  })
+
+  test('CPS-156 restoring an item whose class has been made since books the member at once, or puts them in the line when it is full', async () => {
+    const startsAt = nextStart()
+    const first = await receive(one, bookingEmail(one, startsAt))
+    const second = await receive(one, bookingEmail(one, startsAt))
+    for (const i of [first, second]) await expectStatus(await act(one, i.id, 'dismiss'), 200)
+    const classId = await addClass(one, startsAt, { capacityOnline: 1 })
+
+    const booked = await expectStatus(await act(one, first.id, 'restore'), 200)
+    const queued = await expectStatus(await act(one, second.id, 'restore'), 200)
+
+    assert.equal(booked.outcome, 'imported')
+    assert.equal(queued.outcome, 'waitlisted')
+    const attendees = await roster(one, classId)
+    assert.deepEqual(attendees.map(a => a.booking_id), [booked.booking_id])
+    assert.equal((await resolution(first.id)).by, one.admin.id)
+    assert.equal(await itemOf(one, first.id), undefined)
+    assert.equal((await dismissedList(one)).items.some(i => i.id === first.id || i.id === second.id), false)
+  })
+
+  test('CPS-157 a dismissed booking the member has cancelled on ClassPass says so and cannot be restored', async () => {
+    const startsAt = nextStart()
+    const reservationId = newReservationId()
+    const item = await receive(one, bookingEmail(one, startsAt, { reservationId }))
+    await expectStatus(await act(one, item.id, 'dismiss'), 200)
+    await receive(one, bookingEmail(one, startsAt, { kind: 'cancellation', reservationId }))
+    const classId = await addClass(one, startsAt)
+
+    assert.equal((await dismissedList(one)).items.find(i => i.id === item.id)?.cancelled_on_classpass, true)
+    await expectStatus(await act(one, item.id, 'restore'), 409, 'classpass_review_cancelled')
+
+    assert.deepEqual(await roster(one, classId), [])
+    assert.equal(await itemOf(one, item.id), undefined)
+  })
+
+  test('CPS-158 restoring books nothing by itself while the import is off, for a class already past, or for a booking kept because the import was off', async () => {
+    const startsAt = nextStart()
+    const past = shifted(nextStart(), -30 * DAY)
+    const [whileOff, ended] = [await receive(one, bookingEmail(one, startsAt)), await receive(one, bookingEmail(one, past))]
+    assert.deepEqual([whileOff.reason, ended.reason], ['no_class', 'no_class'])
+    await setImport(one, false)
+    let kept
+    try {
+      kept = await receive(one, bookingEmail(one, startsAt))
+      for (const i of [whileOff, ended, kept]) await expectStatus(await act(one, i.id, 'dismiss'), 200)
+      await expectStatus(await act(one, whileOff.id, 'restore'), 200)
+    } finally {
+      await setImport(one, true)
+    }
+    // One whose placing failed is kept with no start of its own: the email still names it.
+    const failed = await receive(one, bookingEmail(one, past))
+    await expectStatus(await act(one, failed.id, 'dismiss'), 200)
+    await harness.db
+      .update(schema.classpassInboundEmails)
+      .set({ reviewReason: 'import_error', startsAt: null })
+      .where(eq(schema.classpassInboundEmails.id, failed.id))
+    const [soonClass, pastClass] = [await addClass(one, startsAt), await addClass(one, past)]
+
+    await expectStatus(await act(one, ended.id, 'restore'), 200)
+    await expectStatus(await act(one, failed.id, 'restore'), 200)
+    await expectStatus(await act(one, kept.id, 'restore'), 200)
+
+    for (const i of [whileOff, ended, failed, kept]) assert.ok(await itemOf(one, i.id), 'open again')
+    assert.equal((await itemOf(one, kept.id))?.reason, 'import_off')
+    assert.deepEqual(await roster(one, soonClass), [])
+    assert.deepEqual(await roster(one, pastClass), [])
+  })
+
+  test('CPS-165 a booking restored after its location was mapped is booked, and a restored cancellation is only put back', async () => {
+    const name = `Northwind - Late Map ${run}`
+    const startsAt = nextStart()
+    const classId = await addClass(one, startsAt, { locationId: one.otherLocationId })
+    const item = await receive(one, bookingEmail(one, startsAt, { location: name }))
+    assert.equal(item.reason, 'unmapped_location')
+    await setImport(one, false)
+    let cancellation
+    try {
+      cancellation = await receive(one, bookingEmail(one, startsAt, { kind: 'cancellation' }))
+    } finally {
+      await setImport(one, true)
+    }
+    for (const i of [item, cancellation]) await expectStatus(await act(one, i.id, 'dismiss'), 200)
+    await harness.db
+      .insert(schema.classpassLocationMappings)
+      .values({ tenantId: one.id, locationName: name.toLowerCase(), locationId: one.otherLocationId })
+
+    const booked = await expectStatus(await act(one, item.id, 'restore'), 200)
+    const back = await expectStatus(await act(one, cancellation.id, 'restore'), 200)
+
+    assert.equal(booked.outcome, 'imported')
+    assert.deepEqual((await roster(one, classId)).map(a => a.booking_id), [booked.booking_id])
+    assert.deepEqual([back.kind, back.reason, back.resolved_at], ['cancellation', 'import_off', null])
+  })
+
+  test('CPS-159 the open and dismissed items follow the location asked for; one with no live location of its own shows at every location', async () => {
+    const annex = `Northwind - Scoped Annex ${run}`
+    const closed = `Northwind - Scoped Closed ${run}`
+    const [shut] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: one.id, name: `${LOCATION} closed`, archivedAt: new Date() })
+      .returning({ id: schema.locations.id })
+    await harness.db.insert(schema.classpassLocationMappings).values([
+      { tenantId: one.id, locationName: annex.toLowerCase(), locationId: one.otherLocationId },
+      { tenantId: one.id, locationName: closed.toLowerCase(), locationId: shut!.id },
+    ])
+    const startsAt = nextStart()
+    const ids: string[] = []
+    for (const location of [CLASSPASS_LOCATION, annex, closed, `Northwind - Scoped Nowhere ${run}`, '']) {
+      ids.push((await receive(one, bookingEmail(one, startsAt, { location }))).id)
+    }
+    const [here, there, archived, unmapped, unread] = ids as [string, string, string, string, string]
+
+    assert.deepEqual(await openAt(one, one.locationId, ids), [here, archived, unmapped, unread])
+    assert.deepEqual(await openAt(one, one.otherLocationId, ids), [there, archived, unmapped, unread])
+    assert.equal((await reviewList(one)).filter(i => ids.includes(i.id)).length, 5, 'and all of them with none asked for')
+
+    for (const id of ids) await expectStatus(await act(one, id, 'dismiss'), 200)
+    const dismissedAt = async (locationId: string) =>
+      (await dismissedList(one, { location_id: locationId })).items.map(i => i.id as string).filter(id => ids.includes(id))
+    // Latest dismissed first.
+    assert.deepEqual(await dismissedAt(one.locationId), [unread, unmapped, archived, here])
+    assert.deepEqual(await dismissedAt(one.otherLocationId), [unread, unmapped, archived, there])
+  })
+
+  test('CPS-163 the dismissed items come a page at a time, latest first, with how many there are at the location', async () => {
+    const startsAt = nextStart()
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const { id } = await receive(one, bookingEmail(one, startsAt))
+      await expectStatus(await act(one, id, 'dismiss'), 200)
+      ids.unshift(id)
+    }
+    const at = { location_id: one.locationId, page_size: '2' }
+    const [first, second] = [await dismissedList(one, at), await dismissedList(one, { ...at, page: '2' })]
+
+    assert.deepEqual([...first.items, ...second.items].slice(0, 3).map(i => i.id), ids)
+    assert.equal(first.items.length, 2)
+    assert.equal(first.total, (await dismissedList(one, { location_id: one.locationId })).items.length)
+    const beyond = await dismissedList(one, { ...at, page: '999' })
+    assert.deepEqual([beyond.items.length, beyond.total], [0, first.total])
   })
 })

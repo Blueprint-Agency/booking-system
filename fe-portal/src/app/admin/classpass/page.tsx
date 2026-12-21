@@ -1,9 +1,19 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { Button, LoadFailure, PageHeader, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import {
+  Button,
+  LoadFailure,
+  PageHeader,
+  Pagination,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  usePaged,
+} from "@/components/ui";
 import { useAttention } from "@/components/attention/attention-provider";
 import { ClassPassBookings } from "@/components/classpass/bookings-list";
 import { ClassPassLocationMappings } from "@/components/classpass/location-mappings";
@@ -14,8 +24,10 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDateTime } from "@/lib/formatters";
 import { reviewParam, withoutParams } from "@/lib/attention";
+import { listClassPassBookings, newBookingIds } from "@/lib/classpass-bookings";
 import { listClassPassReview, type ClassPassReviewItem } from "@/lib/classpass-review";
 import {
+  differencesAt,
   getClassPass,
   outcomeRows,
   regenerateClassPassAddress,
@@ -23,6 +35,7 @@ import {
   setClassPassEnabled,
   SETUP_POLL_MS,
   setupGuide,
+  type ClassPassRosterDifference,
   type ClassPassSettings,
   type ClassPassStatus,
 } from "@/lib/classpass";
@@ -30,11 +43,23 @@ import {
 type Tab = "bookings" | "setup";
 
 /** The tab the address names (`?tab=`), or the Bookings tab for a bell link to a review item. */
-function tabFromUrl(): Tab | null {
-  if (typeof window === "undefined") return null;
-  const tab = new URLSearchParams(window.location.search).get("tab");
-  if (tab === "bookings" || tab === "setup") return tab;
-  return reviewParam(window.location.search) ? "bookings" : null;
+function tabFromSearch(search: string): Tab | null {
+  if (reviewParam(search)) return "bookings";
+  const tab = new URLSearchParams(search).get("tab");
+  return tab === "bookings" || tab === "setup" ? tab : null;
+}
+
+/** The tab in front: the one chosen, else Setup until the guide is complete and Bookings after. */
+const tabShown = (chosen: Tab | null, status: ClassPassStatus): Tab =>
+  chosen ?? (setupGuide(status.setup).complete ? "bookings" : "setup");
+
+// `useSearchParams` (the bell's `?review=` link) needs a Suspense boundary.
+export default function ClassPassPage() {
+  return (
+    <Suspense fallback={null}>
+      <ClassPassView />
+    </Suspense>
+  );
 }
 
 /**
@@ -43,28 +68,49 @@ function tabFromUrl(): Tab | null {
  * person (review items, new bookings, roster differences), and Setup
  * (the guide, the import switch, the address, location names, what arrived).
  * Setup opens first until the guide is complete, Bookings after.
+ * Bookings follows the workspace switcher; Setup is the whole studio's.
  * Admins only; the backend refuses instructors.
  */
-export default function ClassPassPage() {
-  const { api, locations } = useWorkspace();
+function ClassPassView() {
+  const { api, locations, accessibleLocations, activeLocation, loading: workspaceLoading } = useWorkspace();
+  const locationId = activeLocation?.id;
+  const search = `?${useSearchParams().toString()}`;
   const [status, setStatus] = useState<ClassPassStatus | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [answered, setAnswered] = useState<number | null>(null);
   const loading = answered !== attempt;
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Tab | null>(tabFromUrl);
+  const [tab, setTab] = useState<Tab | null>(() => tabFromSearch(search));
 
-  const [items, setItems] = useState<ClassPassReviewItem[] | null>(null);
-  const [reviewFailed, setReviewFailed] = useState(false);
+  // Each answer is held with the location it was read for: after a switch, the
+  // one just left must not be drawn or counted as the one now in front.
+  const [review, setReview] = useState<{ at: string | undefined; items: ClassPassReviewItem[] | null } | null>(null);
+  const items = review?.at === locationId ? (review?.items ?? null) : null;
+  const reviewFailed = review !== null && review.at === locationId && review.items === null;
   const [reviewVersion, setReviewVersion] = useState(0);
   const [mappingsRevision, setMappingsRevision] = useState(0);
   const [bookingsRevision, setBookingsRevision] = useState(0);
   // New ClassPass bookings, as the bookings list last read them; null before it has.
-  const [newCount, setNewCount] = useState<number | null>(null);
+  const [counted, setCounted] = useState<{ at: string | undefined; n: number } | null>(null);
+  const newCount = counted?.at === locationId ? (counted?.n ?? 0) : 0;
+  const onNewCount = useCallback((n: number) => setCounted({ at: locationId, n }), [locationId]);
   const attention = useAttention();
-  // The item a bell link (`?review=<id>`) names, read once on arrival.
-  const [wanted] = useState(() => (typeof window === "undefined" ? null : reviewParam(window.location.search)));
+  // The item the last bell link (`?review=<id>`) named. Kept once the param is
+  // dropped, and read again whenever a link brings one, also while already here.
+  const linked = reviewParam(search);
+  const [seenLink, setSeenLink] = useState(linked);
+  const [wanted, setWanted] = useState(linked);
+  // Counts the links followed, so the same one followed again is news to the list.
+  const [linkNo, setLinkNo] = useState(0);
+  if (seenLink !== linked) {
+    setSeenLink(linked);
+    if (linked) {
+      setWanted(linked);
+      setLinkNo(linkNo + 1);
+      setTab("bookings");
+    }
+  }
   const focusId = wanted && items?.some((i) => i.id === wanted) ? wanted : null;
 
   useEffect(() => {
@@ -89,32 +135,51 @@ export default function ClassPassPage() {
   }, [api, attempt]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || workspaceLoading) return;
     let cancelled = false;
-    listClassPassReview(api).then(
+    listClassPassReview(api, locationId).then(
       (rows) => {
-        if (cancelled) return;
-        setItems(rows);
-        setReviewFailed(false);
+        if (!cancelled) setReview({ at: locationId, items: rows });
       },
       () => {
-        if (!cancelled) setReviewFailed(true);
+        // A failed re-read keeps the items already shown.
+        if (!cancelled) setReview((was) => (was?.at === locationId && was?.items ? was : { at: locationId, items: null }));
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [api, reviewVersion]);
+  }, [api, workspaceLoading, locationId, reviewVersion]);
 
   // Drop `?review=` once the list has loaded, so following the same bell link again opens it again.
+  // Not before the shell has switched to the link's `?location=` and dropped that
+  // (`LocationParamSync`): it rewrites the address it read, `?review=` included.
+  const settled = items !== null && !new URLSearchParams(search).has("location");
   useEffect(() => {
-    if (!wanted || items === null) return;
+    if (!linked || !settled) return;
+    // `null`, not the current state: with that, Next leaves its own search params as they were.
     window.history.replaceState(
-      window.history.state,
+      null,
       "",
       `${window.location.pathname}${withoutParams(window.location.search, ["review"])}${window.location.hash}`,
     );
-  }, [wanted, items === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [linked, settled]);
+
+  // On Setup the bookings list isn't drawn, so its New ones are counted here for the Bookings tab.
+  const onSetup = status !== null && tabShown(tab, status) === "setup";
+  useEffect(() => {
+    if (!api || workspaceLoading || !onSetup) return;
+    let cancelled = false;
+    listClassPassBookings(api, "upcoming", locationId).then(
+      (rows) => {
+        if (!cancelled) onNewCount(newBookingIds(rows).length);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, workspaceLoading, onSetup, locationId, bookingsRevision, onNewCount]);
 
   const refreshStatus = useCallback(() => {
     if (api) void getClassPass(api).then(setStatus, () => undefined);
@@ -190,8 +255,13 @@ export default function ClassPassPage() {
   }
 
   const guide = setupGuide(status.setup);
-  const shown: Tab = tab ?? (guide.complete ? "bookings" : "setup");
-  const toDo = (items?.length ?? 0) + status.roster_check.differences.length + (newCount ?? 0);
+  const shown = tabShown(tab, status);
+  const differences = differencesAt(
+    status.roster_check.differences,
+    locationId,
+    accessibleLocations.map((l) => l.id),
+  );
+  const toDo = (items?.length ?? 0) + differences.length + newCount;
   const doneSteps = guide.steps.filter((s) => s.done).length;
 
   function choose(next: string) {
@@ -199,7 +269,7 @@ export default function ClassPassPage() {
     setTab(t);
     const params = new URLSearchParams(withoutParams(window.location.search, ["tab"]));
     params.set("tab", t);
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params.toString()}`);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
   }
 
   // A mapping re-runs the review items from its location, and mapping from an item adds a mapping:
@@ -216,7 +286,11 @@ export default function ClassPassPage() {
     <div className="mx-auto max-w-3xl">
       <PageHeader
         title="ClassPass"
-        description="Bookings ClassPass members make, placed on your rosters from ClassPass’s emails."
+        description={
+          shown === "bookings" && activeLocation
+            ? `ClassPass bookings for ${activeLocation.name}. Switch location to see another’s.`
+            : "Bookings ClassPass members make, placed on your rosters from ClassPass’s emails."
+        }
         actions={<ImportState enabled={status.enabled} />}
       />
 
@@ -237,27 +311,31 @@ export default function ClassPassPage() {
       </Tabs>
 
       {shown === "bookings" ? (
-        <div className="space-y-8">
+        // Keyed on the location, so a switch starts each list at its first page.
+        <div key={locationId ?? "all"} className="space-y-8">
           <ClassPassReview
             api={api}
             items={items}
             loadError={reviewFailed}
+            locationId={locationId}
             locations={locations}
             focusId={focusId}
+            linkNo={linkNo}
             onReload={reloadReview}
             onChanged={afterReviewChange}
           />
           <ClassPassBookings
             api={api}
+            locationId={locationId}
             revision={bookingsRevision}
-            onNewCount={setNewCount}
+            onNewCount={onNewCount}
             onConfirmed={attention.refresh}
             onRemoved={() => {
               refreshStatus();
               attention.refresh();
             }}
           />
-          <RosterCheck status={status} />
+          <RosterCheck differences={differences} unchecked={status.roster_check.unchecked} />
         </div>
       ) : (
         <div className="space-y-6">
@@ -306,9 +384,17 @@ function ImportState({ enabled }: { enabled: boolean }) {
 }
 
 /** ClassPass's Daily Roster from the last week against the ClassPass bookings on the rosters. Changes nothing. */
-function RosterCheck({ status }: { status: ClassPassStatus }) {
+function RosterCheck({
+  differences,
+  unchecked,
+}: {
+  /** The active location's. */
+  differences: ClassPassRosterDifference[];
+  /** Rosters no location could be worked out for, so at every location. */
+  unchecked: ClassPassStatus["roster_check"]["unchecked"];
+}) {
   const timezone = useStudioZone();
-  const { differences, unchecked } = status.roster_check;
+  const { visible, pagination } = usePaged(differences);
   return (
     <section aria-labelledby="classpass-roster-heading">
       <h2 id="classpass-roster-heading" className="text-base font-semibold text-ink">
@@ -321,37 +407,40 @@ function RosterCheck({ status }: { status: ClassPassStatus }) {
           : "Where ClassPass’s Daily Roster and your roster disagree. Book or cancel by hand where needed."}
       </p>
       {differences.length > 0 && (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          {differences.map((d) => {
-            const body = (
-              <>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium text-ink">{d.member_name}</span>
-                  <span className="block text-sm text-muted">
-                    {d.class_name} · {formatDateTime(timezone, d.starts_at)}
-                    {!d.class_id && " · no matching class"}
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+          <ul className="divide-y divide-border">
+            {visible.map((d) => {
+              const body = (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-ink">{d.member_name}</span>
+                    <span className="block text-sm text-muted">
+                      {d.class_name} · {formatDateTime(timezone, d.starts_at)}
+                      {!d.class_id && " · no matching class"}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 text-sm text-ink">{ROSTER_DIFFERENCE_LABELS[d.difference]}</span>
-              </>
-            );
-            const key = `${d.difference}-${d.class_id ?? d.class_name}-${d.starts_at}-${d.member_name}-${d.booking_id ?? ""}`;
-            return (
-              <li key={key}>
-                {d.class_id ? (
-                  <Link
-                    href={`/admin/schedule/class/${d.class_id}`}
-                    className="flex items-center gap-3 px-4 py-3 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
-                  >
-                    {body}
-                  </Link>
-                ) : (
-                  <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  <span className="shrink-0 text-sm text-ink">{ROSTER_DIFFERENCE_LABELS[d.difference]}</span>
+                </>
+              );
+              const key = `${d.difference}-${d.class_id ?? d.class_name}-${d.starts_at}-${d.member_name}-${d.booking_id ?? ""}`;
+              return (
+                <li key={key}>
+                  {d.class_id ? (
+                    <Link
+                      href={`/admin/schedule/class/${d.class_id}`}
+                      className="flex items-center gap-3 px-4 py-3 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
+                    >
+                      {body}
+                    </Link>
+                  ) : (
+                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <Pagination {...pagination} noun="roster differences" />
+        </div>
       )}
       {unchecked.length > 0 && (
         <p role="status" className="mt-3 text-sm text-warning">

@@ -8,7 +8,7 @@ import { ManageLocationsDialog } from "./manage-locations-dialog";
 
 /** Surfaces whose data re-scopes with the active location — the `workspaceScoped`
  * nav items shown in the sidebar's "This location" zone. Keep in sync with nav-items.ts. */
-const SCOPED_SURFACES = ["Schedule", "Check-in", "PT Requests", "Rooms"];
+const SCOPED_SURFACES = ["Schedule", "Check-in", "PT Requests", "ClassPass", "Rooms"];
 
 /**
  * Small "(i)" affordance next to the switcher that explains what a location

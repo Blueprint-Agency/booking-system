@@ -228,9 +228,13 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const one = byId[`classpass_review:${ids.no_class}`]
     assert.equal(one.kind, 'classpass_review')
     assert.match(one.detail, /^Received 3 h ago · book, map or dismiss it$/)
-    assert.equal(one.href, `/admin/classpass?review=${ids.no_class}`)
+    // The page shows one location at a time, so the link names the item's own.
+    assert.equal(one.href, `/admin/classpass?review=${ids.no_class}&location=${studio.locationId}`)
     assert.equal(one.dismissable, false)
-    assert.equal(one.location, null)
+    assert.equal(one.location.id, studio.locationId)
+    const unread = byId[`classpass_review:${ids.unparsed}`]
+    assert.equal(unread.href, `/admin/classpass?review=${ids.unparsed}`, 'one with no location opens wherever the Admin is')
+    assert.equal(unread.location, null)
   })
 
   test('ATN-81 a review item leaves the list once it is dismissed or booked', async () => {

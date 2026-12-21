@@ -7,7 +7,7 @@ import { now as clockNow } from '../../lib/clock'
 import { lockClass } from '../bookings/book'
 import { cancelBooking } from '../bookings/cancel'
 import { textPieces } from './parse'
-import { closeCancelledReview } from './review-items'
+import { closeCancelledReview, lockReviewItemsFor } from './review-items'
 
 /**
  * Placing a ClassPass cancellation email: `ClassPass reservation
@@ -55,6 +55,8 @@ export type PlacedCancellation = {
 
 export async function placeClassPassCancellation(tenantId: string, reservationId: string | null): Promise<PlacedCancellation> {
   if (!reservationId) return { outcome: 'unparsed', bookingId: null, clientId: null }
+  // A restore of a dismissed item for it may be booking it right now: wait for that.
+  await lockReviewItemsFor(tenantId, reservationId)
   // Each look can race a promotion turning the entry into a booking, or a
   // re-run placing the review item: whichever this waited for has committed by
   // the time it finds nothing left to change, so the booking is looked up again.

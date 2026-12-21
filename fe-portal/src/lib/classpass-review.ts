@@ -181,9 +181,42 @@ export function classChoices(entries: ApiScheduleEntry[], item: ClassPassReviewI
     );
 }
 
-export async function listClassPassReview(api: Api): Promise<ClassPassReviewItem[]> {
-  const res = await api.get<{ items: ClassPassReviewItem[] }>("/portal/admin/classpass/review");
+/**
+ * The open items at `locationId`, with the ones no location can be worked out
+ * for (they show at every location); every open item with none given.
+ */
+export async function listClassPassReview(api: Api, locationId?: string): Promise<ClassPassReviewItem[]> {
+  const res = await api.get<{ items: ClassPassReviewItem[] }>("/portal/admin/classpass/review", {
+    location_id: locationId,
+  });
   return res.items;
+}
+
+/** A review item an Admin dismissed, which can be restored. */
+export interface DismissedClassPassReviewItem extends ClassPassReviewItem {
+  /** Who dismissed it; null when their account is gone. */
+  dismissed_by: string | null;
+  /** The member has cancelled on ClassPass: there is nothing to restore. */
+  cancelled_on_classpass: boolean;
+}
+
+export interface DismissedClassPassReviewPage {
+  items: DismissedClassPassReviewItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** One page of the dismissed items, latest first, at the location as the open list is. */
+export function listDismissedClassPassReview(
+  api: Api,
+  opts: { locationId?: string; page: number; pageSize: number },
+): Promise<DismissedClassPassReviewPage> {
+  return api.get<DismissedClassPassReviewPage>("/portal/admin/classpass/review/dismissed", {
+    location_id: opts.locationId,
+    page: String(opts.page),
+    page_size: String(opts.pageSize),
+  });
 }
 
 export async function listClassesNear(api: Api, item: ClassPassReviewItem): Promise<ApiScheduleEntry[]> {
@@ -200,6 +233,24 @@ export function bookClassPassReviewItem(api: Api, id: string, classId: string): 
 
 export function dismissClassPassReviewItem(api: Api, id: string): Promise<ClassPassReviewItem> {
   return api.post<ClassPassReviewItem>(`/portal/admin/classpass/review/${id}/dismiss`);
+}
+
+/** Opens a dismissed item again; a class that matches it by now is booked at once. */
+export function restoreClassPassReviewItem(api: Api, id: string): Promise<ClassPassReviewItem> {
+  return api.post<ClassPassReviewItem>(`/portal/admin/classpass/review/${id}/restore`);
+}
+
+/** The toast after restoring an item: what became of it. */
+export function restoredSummary(item: ClassPassReviewItem): string {
+  if (!item.resolved_at) return "Back in Needs review.";
+  switch (item.outcome) {
+    case "imported":
+      return "Restored and booked onto its class.";
+    case "waitlisted":
+      return "Restored. The class is full, so they’re on its waitlist.";
+    default:
+      return "This reservation has already been dealt with.";
+  }
 }
 
 export function mapClassPassReviewLocation(

@@ -113,6 +113,8 @@ export type RosterDifferenceKind = "on_classpass_not_on_roster" | "on_roster_not
 
 export interface ClassPassRosterDifference {
   difference: RosterDifferenceKind;
+  /** The Location the roster's listing is mapped to. */
+  location_id: string;
   /** Null when no class at the Location and time is the one the roster lists. */
   class_id: string | null;
   class_name: string;
@@ -127,6 +129,20 @@ export interface ClassPassRosterCheck {
   differences: ClassPassRosterDifference[];
   /** Rosters whose listing has no ClassPass location mapping, newest first. */
   unchecked: { location_name: string | null; received_at: string }[];
+}
+
+/**
+ * The differences to show with `locationId` active: that location's, and any at
+ * a location that can't be made active (`liveIds` are the ones that can), which
+ * would otherwise show nowhere. The backend scopes review items the same way.
+ */
+export function differencesAt(
+  differences: ClassPassRosterDifference[],
+  locationId: string | undefined,
+  liveIds: readonly string[],
+): ClassPassRosterDifference[] {
+  if (!locationId) return differences;
+  return differences.filter((d) => d.location_id === locationId || !liveIds.includes(d.location_id));
 }
 
 /**

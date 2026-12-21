@@ -1,14 +1,15 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db'
-import { classpassInboundEmails, classpassLocationMappings, locations } from '../../db/schema'
+import { classpassInboundEmails, classpassLocationMappings, locations, staffUsers } from '../../db/schema'
 import type { ClassPassEmailKind, ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { confirmClassPassBookings } from './bookings'
 import { placeClassPassBooking } from './import-booking'
 import { normaliseClassPassLocation } from './location-name'
+import { reviewLocations, showsAt } from './location-scope'
 import { mapClassPassLocationName, type ClassPassLocationMapping } from './locations'
 import { parseClassPassBooking } from './parse'
-import { isOpen, OPEN_OUTCOMES, recordPlaced } from './review-items'
+import { cancelledOnClassPass, isDismissed, isOpen, OPEN_OUTCOMES, recordPlaced, rerunRestored } from './review-items'
 
 /**
  * ClassPass review: the ClassPass emails the importer could not place,
@@ -20,7 +21,8 @@ import { isOpen, OPEN_OUTCOMES, recordPlaced } from './review-items'
  * Admin closes it by booking it into a class they pick (through the same
  * ClassPass booking path as the importer), by dismissing it, or by mapping its
  * location, which re-runs the import on every open item from that location.
- * Closing records who and when.
+ * Closing records who and when. A dismissed item can be restored, which opens
+ * it again.
  */
 
 export type ClassPassReviewItem = {
@@ -85,14 +87,66 @@ const columns = {
   resolvedByStaffId: classpassInboundEmails.resolvedByStaffId,
 }
 
-/** Every open item, oldest first. */
-export async function listClassPassReview(tenantId: string): Promise<ClassPassReviewItem[]> {
+/** Every open item, oldest first; with `locationId`, those that show at that location (`showsAt`). */
+export async function listClassPassReview(tenantId: string, locationId?: string): Promise<ClassPassReviewItem[]> {
   const rows = await db
     .select(columns)
     .from(classpassInboundEmails)
     .where(and(eq(classpassInboundEmails.tenantId, tenantId), isOpen))
     .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
-  return withMappedLocations(tenantId, rows)
+  const locationOf = await reviewLocations(tenantId)
+  return withMappedLocations(
+    tenantId,
+    rows.filter(r => showsAt(locationOf(r.locationName), locationId)),
+  )
+}
+
+export type DismissedClassPassReviewItem = ClassPassReviewItem & {
+  /** The Admin who dismissed it; null when their account is gone. */
+  dismissedBy: string | null
+  /** The member has cancelled on ClassPass, so there is nothing to restore. */
+  cancelledOnClassPass: boolean
+}
+
+/** One page of the dismissed items, latest dismissed first, narrowed to a location as the open list is. */
+export async function listDismissedClassPassReview(
+  tenantId: string,
+  opts: { locationId?: string | undefined; page: number; pageSize: number },
+): Promise<{ rows: DismissedClassPassReviewItem[]; total: number }> {
+  // Which location an item is at needs its name normalised, so two light
+  // columns are read for them all, and the emails only for the page asked for.
+  const all = await db
+    .select({ id: classpassInboundEmails.id, locationName: classpassInboundEmails.locationName })
+    .from(classpassInboundEmails)
+    .where(and(eq(classpassInboundEmails.tenantId, tenantId), isDismissed))
+    .orderBy(desc(classpassInboundEmails.resolvedAt), asc(classpassInboundEmails.id))
+  const locationOf = await reviewLocations(tenantId)
+  const here = all.filter(r => showsAt(locationOf(r.locationName), opts.locationId)).map(r => r.id)
+  const ids = here.slice((opts.page - 1) * opts.pageSize, opts.page * opts.pageSize)
+  if (ids.length === 0) return { rows: [], total: here.length }
+
+  const found = await db
+    .select({ item: columns, dismissedBy: staffUsers.name })
+    .from(classpassInboundEmails)
+    .leftJoin(staffUsers, eq(staffUsers.id, classpassInboundEmails.resolvedByStaffId))
+    .where(and(eq(classpassInboundEmails.tenantId, tenantId), inArray(classpassInboundEmails.id, ids)))
+    .orderBy(desc(classpassInboundEmails.resolvedAt), asc(classpassInboundEmails.id))
+  const cancelled = await cancelledOnClassPass(
+    tenantId,
+    found.flatMap(({ item }) => (item.kind === 'booking' && item.reservationId ? [item.reservationId] : [])),
+  )
+  const items = await withMappedLocations(
+    tenantId,
+    found.map(f => f.item),
+  )
+  return {
+    rows: items.map((item, i) => ({
+      ...item,
+      dismissedBy: found[i]!.dismissedBy,
+      cancelledOnClassPass: item.kind === 'booking' && item.reservationId !== null && cancelled.has(item.reservationId),
+    })),
+    total: here.length,
+  }
 }
 
 async function readItem(tenantId: string, id: string): Promise<ClassPassReviewItem> {
@@ -171,6 +225,37 @@ export async function dismissClassPassReviewItem(tenantId: string, id: string, s
     .update(classpassInboundEmails)
     .set({ resolvedAt: new Date(), resolvedByStaffId: staffId })
     .where(and(eq(classpassInboundEmails.tenantId, tenantId), eq(classpassInboundEmails.id, id)))
+  return readItem(tenantId, id)
+}
+
+/**
+ * Undoes a dismissal: the item is open again, and the import runs on it once
+ * more (`rerunRestored`), so a class that matches it by now is booked at once.
+ * Returns what became of it. Refused when it was not dismissed
+ * (`classpass_review_not_dismissed`), or the member has cancelled the
+ * reservation on ClassPass (`classpass_review_cancelled`).
+ */
+export async function restoreClassPassReviewItem(tenantId: string, id: string, staffId: string): Promise<ClassPassReviewItem> {
+  const [row] = await db
+    .select({
+      kind: classpassInboundEmails.kind,
+      outcome: classpassInboundEmails.outcome,
+      resolvedAt: classpassInboundEmails.resolvedAt,
+      reservationId: classpassInboundEmails.reservationId,
+    })
+    .from(classpassInboundEmails)
+    .where(and(eq(classpassInboundEmails.tenantId, tenantId), eq(classpassInboundEmails.id, id)))
+    .for('update')
+  if (!row) throw new NotFoundError('classpass_review_not_found')
+  if (!row.resolvedAt || !OPEN_OUTCOMES.includes(row.outcome)) throw new ConflictError('classpass_review_not_dismissed')
+  if (row.kind === 'booking' && row.reservationId && (await cancelledOnClassPass(tenantId, [row.reservationId])).size > 0) {
+    throw new ConflictError('classpass_review_cancelled')
+  }
+  await db
+    .update(classpassInboundEmails)
+    .set({ resolvedAt: null, resolvedByStaffId: null })
+    .where(and(eq(classpassInboundEmails.tenantId, tenantId), eq(classpassInboundEmails.id, id)))
+  await rerunRestored(tenantId, id, staffId)
   return readItem(tenantId, id)
 }
 

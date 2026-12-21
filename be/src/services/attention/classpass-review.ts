@@ -3,8 +3,9 @@ import { db } from '../../db'
 import { classes, classpassInboundEmails, classpassLocationMappings } from '../../db/schema'
 import type { ClassPassReviewReason } from '../../db/enums'
 import { normaliseClassPassLocation } from '../classpass/location-name'
-import { isOpen } from '../classpass/review-items'
-import { formatAge, formatWhen } from './format'
+import { reviewLocations } from '../classpass/location-scope'
+import { countOpenReview, isOpen } from '../classpass/review-items'
+import { formatAge, formatWhen, withLocation } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -12,7 +13,9 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  * page's open review list (`isOpen`: outcome `review` or `unparsed`, no
  * `resolved_at`), so it goes when an Admin books it, dismisses it or maps its
  * location (which closes it, or changes its reason, when the import re-runs).
- * Admins only; a review item is about the studio, not a location.
+ * Admins only. An item is at the location its ClassPass location is mapped to,
+ * and its link opens the page there; one with no such location is at them all
+ * (`location-scope.ts`).
  */
 type Row = typeof classpassInboundEmails.$inferSelect
 
@@ -85,13 +88,7 @@ export const classpassReview: AttentionProvider = {
   badge: 'classpass',
   dismissable: false,
   appliesTo: ctx => ctx.role === 'admin',
-  count: async ctx => {
-    const [row] = await db
-      .select({ n: count() })
-      .from(classpassInboundEmails)
-      .where(and(eq(classpassInboundEmails.tenantId, ctx.tenantId), isOpen))
-    return Number(row?.n ?? 0)
-  },
+  count: (ctx, scope) => countOpenReview(ctx.tenantId, scope.locationId),
   list: async (ctx, limit) => {
     const rows = await db
       .select()
@@ -100,16 +97,19 @@ export const classpassReview: AttentionProvider = {
       .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
       .limit(limit)
     const matching = await matchingClasses(ctx.tenantId, rows)
-    return rows.map(
-      (r): ProviderItem => ({
+    const locationOf = await reviewLocations(ctx.tenantId)
+    return rows.map((r): ProviderItem => {
+      const at = locationOf(r.locationName)
+      const href = `/admin/classpass?review=${r.id}`
+      return {
         subjectId: r.id,
-        location: null,
+        location: at,
         occurredAt: r.receivedAt,
         title: titleFor(ctx, r, matching.get(r.id) ?? null),
         detail: `Received ${formatAge(r.receivedAt, ctx.now)} · book, map or dismiss it`,
-        href: `/admin/classpass?review=${r.id}`,
-      }),
-    )
+        href: at ? withLocation(href, at.id) : href,
+      }
+    })
   },
   seeAllHref: () => '/admin/classpass',
   seeAllLabel: 'ClassPass',

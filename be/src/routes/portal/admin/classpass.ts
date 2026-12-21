@@ -23,7 +23,13 @@ const mappingSchema = z.object({
 const mappingPatchSchema = mappingSchema.partial()
 const bookSchema = z.object({ class_id: z.string().uuid() })
 const locationSchema = z.object({ location_id: z.string().uuid() })
-const bookingsQuery = z.object({ range: z.enum(['upcoming', 'past']).default('upcoming') })
+// The page follows the workspace switcher: with `location_id`, only what belongs to that location.
+const locationQuery = z.object({ location_id: z.string().uuid().optional() })
+const bookingsQuery = locationQuery.extend({ range: z.enum(['upcoming', 'past']).default('upcoming') })
+const dismissedQuery = locationQuery.extend({
+  page: z.coerce.number().int().min(1).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(25),
+})
 const confirmSchema = z.object({ booking_ids: z.array(z.string().uuid()).min(1).max(500) })
 
 /** A booking row, or a ClassPass waiting entry's (`kind: 'waitlist'`: `id` is the entry's, a booking's fields null). */
@@ -123,6 +129,7 @@ function serializePage(page: svc.ClassPassPage) {
     roster_check: {
       differences: page.rosterCheck.differences.map(d => ({
         difference: d.difference,
+        location_id: d.locationId,
         class_id: d.classId,
         class_name: d.className,
         starts_at: d.startsAt,
@@ -174,7 +181,29 @@ const app = new Hono()
     return c.body(null, 204)
   })
   // ClassPass review: the booking emails the importer could not place, and closing each one.
-  .get('/review', async c => c.json({ items: (await reviewSvc.listClassPassReview(tenantId(c))).map(serializeReviewItem) }))
+  .get('/review', zValidator('query', locationQuery), async c =>
+    c.json({
+      items: (await reviewSvc.listClassPassReview(tenantId(c), c.req.valid('query').location_id)).map(serializeReviewItem),
+    }),
+  )
+  .get('/review/dismissed', zValidator('query', dismissedQuery), async c => {
+    const q = c.req.valid('query')
+    const { rows, total } = await reviewSvc.listDismissedClassPassReview(tenantId(c), {
+      locationId: q.location_id,
+      page: q.page,
+      pageSize: q.page_size,
+    })
+    return c.json({
+      items: rows.map(r => ({
+        ...serializeReviewItem(r),
+        dismissed_by: r.dismissedBy,
+        cancelled_on_classpass: r.cancelledOnClassPass,
+      })),
+      total,
+      page: q.page,
+      page_size: q.page_size,
+    })
+  })
   .post('/review/:id/book', zValidator('param', idParam), zValidator('json', bookSchema), async c => {
     const { id } = c.req.valid('param')
     const item = await reviewSvc.bookClassPassReviewItem(tenantId(c), id, c.req.valid('json').class_id, c.get('staffUserId'))
@@ -187,6 +216,12 @@ const app = new Hono()
     c.set('auditTarget', { table: 'classpass_inbound_emails', id })
     return c.json(serializeReviewItem(item))
   })
+  .post('/review/:id/restore', zValidator('param', idParam), async c => {
+    const { id } = c.req.valid('param')
+    const item = await reviewSvc.restoreClassPassReviewItem(tenantId(c), id, c.get('staffUserId'))
+    c.set('auditTarget', { table: 'classpass_inbound_emails', id })
+    return c.json(serializeReviewItem(item))
+  })
   .post('/review/:id/location', zValidator('param', idParam), zValidator('json', locationSchema), async c => {
     const { id } = c.req.valid('param')
     const result = await reviewSvc.mapClassPassReviewLocation(tenantId(c), id, c.req.valid('json').location_id, c.get('staffUserId'))
@@ -194,11 +229,10 @@ const app = new Hono()
     return c.json({ mapping: serializeMapping(result.mapping), items: result.items.map(serializeReviewItem) })
   })
   // The ClassPass bookings themselves: upcoming or the last week's, and confirming the New ones.
-  .get('/bookings', zValidator('query', bookingsQuery), async c =>
-    c.json({
-      bookings: (await bookingSvc.listClassPassBookings(tenantId(c), c.req.valid('query').range)).map(serializeBooking),
-    }),
-  )
+  .get('/bookings', zValidator('query', bookingsQuery), async c => {
+    const { range, location_id } = c.req.valid('query')
+    return c.json({ bookings: (await bookingSvc.listClassPassBookings(tenantId(c), range, location_id)).map(serializeBooking) })
+  })
   .post('/bookings/confirm', zValidator('json', confirmSchema), async c => {
     const confirmed = await bookingSvc.confirmClassPassBookings(
       tenantId(c),

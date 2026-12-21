@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  differencesAt,
   mappableLocations,
   outcomeRows,
   gmailConfirmationHref,
   ROSTER_DIFFERENCE_LABELS,
   setupGuide,
+  type ClassPassRosterDifference,
   type ClassPassSetup,
 } from "./classpass";
 
@@ -127,6 +129,25 @@ test("the import status lists every outcome, a missing one as 0, and totals them
   assert.equal(rows.find((r) => r.outcome === "refused")?.count, 1);
   assert.equal(rows.find((r) => r.outcome === "imported")?.count, 0);
   assert.equal(total, 5);
+});
+
+test("CPS-162 the roster check shows the active location's differences, and at every location those of one that can't be made active", () => {
+  const at = (location_id: string): ClassPassRosterDifference => ({
+    difference: "on_classpass_not_on_roster",
+    location_id,
+    class_id: null,
+    class_name: "Yoga Stretch",
+    starts_at: "2026-10-03T09:00:00Z",
+    member_name: "Placeholder Member",
+    booking_id: null,
+    roster_received_at: "2026-10-03T00:00:00Z",
+  });
+  const all = [at("harbour"), at("annex"), at("archived")];
+  const live = ["harbour", "annex"];
+  const shown = (locationId?: string) => differencesAt(all, locationId, live).map((d) => d.location_id);
+  assert.deepEqual(shown("harbour"), ["harbour", "archived"]);
+  assert.deepEqual(shown("annex"), ["annex", "archived"]);
+  assert.deepEqual(shown(), ["harbour", "annex", "archived"]);
 });
 
 test("CPS-81, CPS-82 the ClassPass page names each roster difference by where the member is and isn't", () => {

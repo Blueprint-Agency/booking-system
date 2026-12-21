@@ -772,6 +772,43 @@ describe('ClassPass on a full class', { skip: integrationTestsEnabled ? false : 
     }
   })
 
+  test('CPS-164 a ClassPass cancellation that arrives while its dismissed booking is being restored cancels the booking the restore made', async () => {
+    const startsAt = nextStart()
+    const kim = await classPass(one, startsAt, 'kim-restoring')
+    assert.equal(kim.outcome, 'review')
+    await expectStatus(await api(`/portal/admin/classpass/review/${kim.id}/dismiss`, one.admin.headers, 'POST', {}), 200)
+    const classId = await addClass(one, startsAt)
+
+    // The class held, so the restore stops part-way, its item reopened but not committed.
+    const holder = postgres(TEST_DATABASE_URL!, { max: 1 })
+    let letGo!: () => void
+    const released = new Promise<void>(resolve => (letGo = resolve))
+    let locked!: () => void
+    const held = new Promise<void>(resolve => (locked = resolve))
+    const holding = holder.begin(async tx => {
+      await tx`SELECT id FROM classes WHERE id = ${classId} FOR UPDATE`
+      locked()
+      await released
+    })
+    try {
+      await Promise.race([held, holding])
+      const restoring = Promise.resolve(api(`/portal/admin/classpass/review/${kim.id}/restore`, one.admin.headers, 'POST', {}))
+      await untilLockWaiters(1)
+      const cancelling = cancelOnClassPass(one, kim.reservationId)
+      await untilLockWaiters(2)
+      letGo()
+      const [restored, cancelled] = await Promise.all([restoring, cancelling])
+
+      assert.equal((await expectStatus(restored, 200)).outcome, 'imported')
+      const booking = await bookingFor(one, kim.reservationId)
+      assert.deepEqual([cancelled.outcome, cancelled.bookingId], ['cancelled', booking?.id])
+      assert.equal(booking?.state, 'cancelled')
+    } finally {
+      letGo()
+      await holding.finally(() => holder.end({ timeout: 5 }))
+    }
+  })
+
   async function untilLockWaiters(n: number) {
     const deadline = Date.now() + 10_000
     for (;;) {

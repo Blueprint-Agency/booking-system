@@ -117,17 +117,25 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
     };
   }, [signedIn, read]);
 
+  // Always the read for the workspace in front, even called from something made
+  // before a switch (a toast's Undo): its answer would be for the one just left.
+  const current = useRef(read);
+  useEffect(() => {
+    current.current = read;
+  }, [read]);
+  const refresh = useCallback(() => void current.current(), []);
+
   const value = useMemo<AttentionValue>(
     () => ({
       summary,
       total: summary?.total ?? 0,
       byGroup: summary?.by_group ?? {},
       unchecked: summaryUnchecked(held, key, failedKey),
-      refresh: () => void read(),
+      refresh,
       panelOpen,
       setPanelOpen,
     }),
-    [summary, held, key, failedKey, read, panelOpen],
+    [summary, held, key, failedKey, refresh, panelOpen],
   );
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>;

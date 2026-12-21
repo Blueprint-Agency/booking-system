@@ -317,6 +317,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
     probe: { body: { class_id: '00000000-0000-4000-8000-000000000000' } },
   },
   'POST /api/v1/portal/admin/classpass/review/:id/dismiss': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/classpass/review/dismissed': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/review/:id/restore': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/classpass/review/:id/location': {
     gate: STUDIO_ADMIN,
     probe: { body: { location_id: '00000000-0000-4000-8000-000000000000' } },

@@ -122,6 +122,8 @@ export type RosterDifferenceKind = 'on_classpass_not_on_roster' | 'on_roster_not
 
 export type RosterDifference = {
   difference: RosterDifferenceKind
+  /** The Location the roster's listing is mapped to. */
+  locationId: string
   /** Null when no class at the Location and time is the one the roster lists. */
   classId: string | null
   className: string
@@ -202,12 +204,12 @@ export async function checkClassPassRosters(tenantId: string): Promise<RosterChe
   )
 
   const differences: RosterDifference[] = []
-  for (const { cls, startsAt, receivedAt, classId } of matched) {
+  for (const { locationId, cls, startsAt, receivedAt, classId } of matched) {
     // Held for this roster: live now, or cancelled only after ClassPass wrote it.
     const held = (booked.get(classId ?? '') ?? []).filter(
       b => b.state !== 'cancelled' || (b.cancelledAt !== null && b.cancelledAt > receivedAt),
     )
-    const base = { classId, className: cls.className, startsAt, rosterReceivedAt: receivedAt }
+    const base = { locationId, classId, className: cls.className, startsAt, rosterReceivedAt: receivedAt }
 
     const unmatched = [...held]
     for (const name of cls.members) {

@@ -3,7 +3,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, Dialog, DialogFooter, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogFooter,
+  LoadFailure,
+  Pagination,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  usePaged,
+} from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDate, formatTime } from "@/lib/formatters";
@@ -24,9 +35,11 @@ import {
   type ClassPassBookingRange,
 } from "@/lib/classpass-bookings";
 
+const NO_ROWS: ClassPassBooking[] = [];
+
 /**
- * The studio's ClassPass bookings, by day: upcoming (soonest first) or the
- * last week's. The import puts each straight on its roster; until an Admin
+ * The location's ClassPass bookings, by day: upcoming (soonest first) or the
+ * last week's. The page gives it a `key` per location, so a switch starts afresh. The import puts each straight on its roster; until an Admin
  * confirms it a booking is New, with Confirm beside it and Confirm all above.
  * A live booking can be removed here (ClassPass still has to be told). A
  * ClassPass member put on a full class's waitlist is listed too, for reading
@@ -34,12 +47,15 @@ import {
  */
 export function ClassPassBookings({
   api,
+  locationId,
   revision,
   onNewCount,
   onConfirmed,
   onRemoved,
 }: {
   api: Api;
+  /** The active location: only bookings on its classes. */
+  locationId: string | undefined;
   /** Bumped by the page when a review action may have added a booking. */
   revision: number;
   /** How many upcoming bookings are New, for the tab's count. */
@@ -59,7 +75,7 @@ export function ClassPassBookings({
 
   useEffect(() => {
     let cancelled = false;
-    listClassPassBookings(api, range).then(
+    listClassPassBookings(api, range, locationId).then(
       (found) => {
         if (cancelled) return;
         setRows(found);
@@ -73,9 +89,11 @@ export function ClassPassBookings({
     return () => {
       cancelled = true;
     };
-  }, [api, range, version, revision, onNewCount]);
+  }, [api, range, locationId, version, revision, onNewCount]);
 
+  // Counted, and confirmed by Confirm all, across every page.
   const fresh = newBookingIds(rows ?? []);
+  const { visible, pagination } = usePaged(rows ?? NO_ROWS, range, { keepPage: true });
   const [removing, setRemoving] = useState<ClassPassBooking | null>(null);
 
   async function confirm(ids: string[], key: string | "all") {
@@ -141,7 +159,7 @@ export function ClassPassBookings({
         </p>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          {groupByDay(rows, timezone, (iso) => formatDate(timezone, iso, "EEE d MMM")).map((group) => (
+          {groupByDay(visible, timezone, (iso) => formatDate(timezone, iso, "EEE d MMM")).map((group) => (
             <div key={group.day}>
               <h3 className="border-b border-border bg-paper px-4 py-1.5 text-xs font-medium text-muted sm:px-5">
                 {group.label}
@@ -159,6 +177,7 @@ export function ClassPassBookings({
               </ul>
             </div>
           ))}
+          <Pagination {...pagination} noun="bookings" />
         </div>
       )}
       <RemoveBookingDialog

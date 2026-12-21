@@ -78,8 +78,16 @@ export async function removeClassPassBooking(api: Api, bookingId: string): Promi
   await api.post(staffCancelPath("admin", bookingId), { credit: "return" });
 }
 
-export async function listClassPassBookings(api: Api, range: ClassPassBookingRange): Promise<ClassPassBooking[]> {
-  const res = await api.get<{ bookings: ClassPassBooking[] }>("/portal/admin/classpass/bookings", { range });
+/** The bookings on classes at `locationId`; at every location with none given. */
+export async function listClassPassBookings(
+  api: Api,
+  range: ClassPassBookingRange,
+  locationId?: string,
+): Promise<ClassPassBooking[]> {
+  const res = await api.get<{ bookings: ClassPassBooking[] }>("/portal/admin/classpass/bookings", {
+    range,
+    location_id: locationId,
+  });
   return res.bookings;
 }
 

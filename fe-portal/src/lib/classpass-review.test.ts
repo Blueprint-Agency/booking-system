@@ -7,6 +7,7 @@ import {
   createClassHref,
   classSearchWindow,
   mappedSummary,
+  restoredSummary,
   reviewNextStep,
   reviewReasonLabel,
   reviewWhatLine,
@@ -183,6 +184,15 @@ test("mapping a location from a review item says how many it imported and how ma
   // Closed because the member had cancelled on ClassPass: not imported, and not still open.
   const cancelled = { ...done, outcome: "noop" as const };
   assert.equal(mappedSummary([done, cancelled]), "Location mapped. 1 booking imported.");
+});
+
+test("CPS-161 restoring a dismissed item says what became of it: back for review, booked, waitlisted, or already dealt with", () => {
+  assert.equal(restoredSummary(item), "Back in Needs review.");
+  const closed = (outcome: ClassPassReviewItem["outcome"]) =>
+    restoredSummary({ ...item, outcome, resolved_at: "2026-09-10T03:00:00Z" });
+  assert.equal(closed("imported"), "Restored and booked onto its class.");
+  assert.equal(closed("waitlisted"), "Restored. The class is full, so they’re on its waitlist.");
+  assert.equal(closed("noop"), "This reservation has already been dealt with.");
 });
 
 test("CPS-110 the setup guide lists each unmapped ClassPass location name once, with how many items wait on it", () => {
