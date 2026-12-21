@@ -9,7 +9,9 @@ import { fetchApi } from "@/lib/api-url";
 import { cn } from "@/lib/utils";
 import { reportError } from "@/lib/report-error";
 import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
+import { PaymentWayPicker } from "./payment-way-picker";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
 import { BillToSheet } from "./bill-to-sheet";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -86,7 +88,10 @@ export function BuyButton({
   const [error, setError] = useState<string | null>(null);
   // The direct path asks who the purchase is billed to before it buys.
   const [askingBillTo, setAskingBillTo] = useState(false);
-  const onlinePayments = useOnlinePayments();
+  const paymentWays = usePaymentWays();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
+  const way = payingBy(paymentWays, pickedWay);
   const free = Number(priceSgd) <= 0;
 
   async function start(billingDetailsId: string) {
@@ -101,7 +106,7 @@ export function BuyButton({
           : target.kind === "merch"
             ? { merch_id: target.merchId }
             : { package_kind: target.packageKind, package_id: target.packageId };
-      const body = { ...item, billing_details_id: billingDetailsId };
+      const body = { ...item, billing_details_id: billingDetailsId, ...paidBy(way) };
 
       const res = await fetchApi(endpoint, {
         method: "POST",
@@ -147,13 +152,15 @@ export function BuyButton({
         return;
       }
 
-      if (!data.url) {
+      const next = nextPaymentStep(data);
+      if (!next) {
         setError("Could not start checkout. Please try again.");
         setBusy(false);
         setAskingBillTo(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch (err) {
       reportError(err, { scope: "checkout", kind: target.kind });
       setError("Network error. Please try again.");
@@ -223,7 +230,9 @@ export function BuyButton({
           busy={busy}
           onConfirm={(id) => void start(id)}
           onClose={() => setAskingBillTo(false)}
-        />
+        >
+          {!free && <PaymentWayPicker ways={paymentWays} value={way} onChange={setPickedWay} className="mt-5" />}
+        </BillToSheet>
       )}
       {gate}
     </>

@@ -485,6 +485,18 @@ The ClassPass page (#409): the studio's **ClassPass address**, the switch for it
 
 The mail itself arrives at `POST /api/v1/webhooks/resend` as Resend's `email.received`, behind the same Svix signature check as the delivery outcomes. The handler reads the token from the envelope recipient (`received_for`, then `to`) on the inbound domain, finds the studio through `tenant_for_classpass_token` (migration 0122), fetches the message from Resend, and hands it to `receiveClassPassEmail` (`services/classpass/receive.ts`) in that studio's Tenant context. Mail to no studio's address is acknowledged and dropped.
 
+### `paynow.ts` (gated `requireRole('admin')`)
+PayNow paid to the studio's own QR (be/docs/adr/0016): the payments an Admin confirms, and the studio's settings for it.
+
+| Method | Path | Body / params | Effect |
+|---|---|---|---|
+| GET | `/paynow/payments` | — | `{ pending, decided }`: submitted payments, longest waiting first, and the last 50 confirmed or not received. The same `pending` rows are `paynow_pending` on `GET /clients/:id`, count on the `paynow` sidebar badge and are `paynow_pending` items in the bell. |
+| POST | `/paynow/payments/:id/confirm` | — | Records the payment (`stripe_payments.provider = 'paynow'`), grants the Purchase on its frozen terms, issues the Receipt and emails the member. Also takes one marked not received. `409 paynow_payment_not_pending` when already decided. A grant that cannot be made (`workshop_full`, `already_booked`, `trial_already_used`, `workshop_tier_not_found`, `cross_location_already_added`) is a 409 whose `message` says what to do, and records nothing. |
+| POST | `/paynow/payments/:id/reject` | `{ reason }` | Not received: grants nothing, frees a held Promo Code, and shows the member the reason. |
+| POST | `/paynow/payments/:id/refund` | `{ reason }` | Records money the studio has sent back, and unwinds the sale. For Merch, Add-Ons and corporate packages; a package or workshop place is refunded from the member's page, where `refund_by_hand` says the same. |
+| GET, PUT | `/paynow/settings` | `{ enabled, whatsapp_number, whatsapp_message }` | The switch, the number and the message (`{package}`, `{price}`, `{name}`; blank is the default wording). `400 paynow_incomplete` when switched on without a QR or a number. |
+| POST | `/paynow/settings/qr` | multipart `file` | The QR picture: JPG, PNG or WebP, up to 5 MB, stored under a new key each time. |
+
 ---
 
 ## 3. Portal-driven business flows

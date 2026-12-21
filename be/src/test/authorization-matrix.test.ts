@@ -215,6 +215,9 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/pt-sessions/partner-lookup': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/pt-sessions/request': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/pt-sessions/:id/cancel': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/paynow': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/paynow/:id': { gate: MEMBER_OF_THE_STUDIO },
+  'POST /api/v1/me/paynow/:id/submit': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/purchases/open': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/receipts': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/receipts/:id': { gate: MEMBER_OF_THE_STUDIO },
@@ -329,6 +332,16 @@ const EXPECTATIONS: Record<string, Expectation> = {
     gate: STUDIO_ADMIN,
     probe: { body: { booking_ids: ['00000000-0000-4000-8000-000000000000'] } },
   },
+  // PayNow: the payments staff confirm, and where the studio's money goes.
+  'GET /api/v1/portal/admin/paynow/payments': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/payments/:id/confirm': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/payments/:id/reject': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Not found' } } },
+  'POST /api/v1/portal/admin/paynow/payments/:id/refund': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Sent back' } } },
+  'GET /api/v1/portal/admin/paynow/settings': { gate: STUDIO_ADMIN },
+  // A body the validator refuses: a saved one would name the admin who saved it, and outlive them.
+  'PUT /api/v1/portal/admin/paynow/settings': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/settings/qr': { gate: STUDIO_ADMIN },
+
   // The bell: the counts and the panel, for both staff roles.
   'GET /api/v1/portal/attention/summary': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/attention': { gate: STUDIO_STAFF },
@@ -403,7 +416,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
 const UNDER_THE_MATRIX =
-  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/attention|portal\/admin\/schedule|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {

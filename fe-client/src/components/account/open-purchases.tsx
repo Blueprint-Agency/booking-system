@@ -25,7 +25,7 @@ import {
 } from "@/lib/open-purchases";
 import { checkoutErrorMessage, type CheckoutErrorBody } from "@/lib/checkout-messages";
 import { PartPaymentUnchecked } from "@/components/checkout/part-payment-unchecked";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
 export function OpenPurchases({
@@ -77,7 +77,9 @@ function OpenPurchaseCard({
 }) {
   const tz = useStudioZone();
   const api = useApi();
-  const onlinePayments = useOnlinePayments();
+  // The rest of a partial payment is by card only, whatever else the studio takes.
+  const ways = usePaymentWays();
+  const onlinePayments = ways && ways.card;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Splitting the *remainder* again is only offered where the studio offers

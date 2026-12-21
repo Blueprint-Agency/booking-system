@@ -273,6 +273,31 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
   'other',
 ])
 
+/**
+ * Who took a payment. `stripe` is the studio's own Stripe account. `paynow` is
+ * the studio itself: the member paid its PayNow QR, and staff confirmed the
+ * money arrived. No provider holds a `paynow` payment, so nothing may ask one
+ * about it, a Refund included.
+ */
+export const paymentProviderEnum = pgEnum('payment_provider', ['stripe', 'paynow'])
+
+/**
+ * Where a PayNow Payment has got to.
+ *
+ * `awaiting` — the member was shown the QR and has not said they paid.
+ * `submitted` — the member says they paid. Pending confirmation by staff.
+ * `confirmed` — staff saw the money: recorded, and what was bought is granted.
+ * `rejected` — staff found no such payment. Nothing was granted.
+ * `cancelled` — replaced by a later checkout before the member said they paid.
+ */
+export const paynowPaymentStatusEnum = pgEnum('paynow_payment_status', [
+  'awaiting',
+  'submitted',
+  'confirmed',
+  'rejected',
+  'cancelled',
+])
+
 // Content
 export const emailRecipientKindEnum = pgEnum('email_recipient_kind', ['client', 'staff'])
 // Spec §4j uses `email_log` with a `status` column. The pgEnum is named `email_log_status` per

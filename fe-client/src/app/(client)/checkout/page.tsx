@@ -13,7 +13,9 @@ import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
+import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
 import { cancelledNotice } from "@/lib/checkout-return";
 import { useInstructors, useLocations } from "@/lib/classes";
 import { CrossLocationBlock } from "@/components/checkout/cross-location-block";
@@ -72,7 +74,7 @@ function CheckoutContent() {
   const packageId = searchParams.get("package");
   const kindParam = searchParams.get("kind");
   const packageKind: PackageKind = isPackageKind(kindParam) ? kindParam : "class";
-  // A corporate package is card only at its price: no Promo Code, no part payment (§6.2).
+  // A corporate package is paid whole at its price: no Promo Code, no part payment (§6.2).
   const isCorporate = packageKind === "corporate";
   const workshopId = searchParams.get("workshop");
   const tierId = searchParams.get("tier");
@@ -117,9 +119,12 @@ function CheckoutContent() {
   // unless the studio offers it. `partAmount` is a string because it is what
   // the member is typing; the server decides whether it is allowed.
   const partPayment = usePartPaymentOptions();
-  // Whether this studio takes card payments online at all. A total above
-  // zero at a studio that takes none gets a sentence instead of a Pay button.
-  const onlinePayments = useOnlinePayments();
+  // How this studio takes payment: by card, by its own PayNow QR, or not at
+  // all. A total above zero at a studio that takes neither gets a sentence
+  // instead of a Pay button.
+  const paymentWays = usePaymentWays();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
   const [partChecked, setPartChecked] = useState(false);
   const [partAmount, setPartAmount] = useState("");
   const isUnlimited = pkg?._kind === "class" && pkg.kind === "unlimited";
@@ -250,7 +255,7 @@ function CheckoutContent() {
   // price — which is every checkout that leaves Part Payment unticked. It is
   // passed in rather than read from state because the total it was typed
   // against is only computed further down, past the loading and sign-in gates.
-  async function handleProceed(partSgd: number | null) {
+  async function handleProceed(partSgd: number | null, way: PaymentWay) {
     setRedirecting(true);
     setCheckoutError(null);
     try {
@@ -288,7 +293,7 @@ function CheckoutContent() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, ...paidBy(way) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -322,12 +327,14 @@ function CheckoutContent() {
         }
         return;
       }
-      if (!data.url) {
+      const next = nextPaymentStep(data);
+      if (!next) {
         setCheckoutError("Could not start checkout. Please try again.");
         setRedirecting(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch {
       setCheckoutError("Network error. Please try again.");
       setRedirecting(false);
@@ -443,6 +450,8 @@ function CheckoutContent() {
   // promising them that nothing would be granted until they paid the rest.
   const payingNow = splitting && partIsValid ? typedPart : null;
   const partBlocked = splitting && !partIsValid;
+  const way = payingBy(paymentWays, pickedWay, splitting);
+  const showWays = grandTotal > 0 && Boolean(paymentWays?.paynow);
 
   return (
     <div id="checkout">
@@ -693,14 +702,26 @@ function CheckoutContent() {
               )}
             </div>
 
+            {/* Card or PayNow, where the studio takes both. */}
+            {showWays && (
+              <PaymentWayPicker
+                ways={paymentWays}
+                value={way}
+                onChange={setPickedWay}
+                cardOnly={splitting}
+                className="mt-4"
+              />
+            )}
+
             {/* Part Payment — under the total, because it is a decision
                 about how to pay a price the member has already read. Nothing
                 renders where the studio has not turned it on, and a free
-                purchase has nothing to split. */}
-            {grandTotal > 0 && !isCorporate && partPayment.couldntCheck && (
+                purchase has nothing to split. By card only, so it goes while
+                PayNow is chosen. */}
+            {grandTotal > 0 && !isCorporate && way === "card" && partPayment.couldntCheck && (
               <PartPaymentUnchecked onRetry={partPayment.retry} className="mt-4 mb-1" />
             )}
-            {grandTotal > 0 && !isCorporate && (
+            {grandTotal > 0 && !isCorporate && way === "card" && (
               <PartPaymentBlock
                 enabled={partPayment.enabled}
                 checked={partChecked}
@@ -758,7 +779,7 @@ function CheckoutContent() {
             <p className="text-sm text-muted text-center">{NO_ONLINE_PAYMENTS}</p>
           ) : (
             <PayButton
-              onClick={() => handleProceed(payingNow)}
+              onClick={() => handleProceed(payingNow, way)}
               busy={redirecting}
               disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked}
               label={
@@ -776,12 +797,12 @@ function CheckoutContent() {
                         ? "Confirm your free purchase"
                         : // The button names the charge, never the price, so a part
                           // payment cannot be mistaken for settling the whole thing.
-                          `Pay ${formatCurrency(payingNow ?? grandTotal)}`
+                          `Pay ${formatCurrency(payingNow ?? grandTotal)}${way === "paynow" ? " by PayNow" : ""}`
               }
             />
           )}
 
-          {totalCents > 0 && onlinePayments !== false && <StripeFootnote />}
+          {totalCents > 0 && onlinePayments !== false && way === "card" && <StripeFootnote />}
         </div>
       </CheckoutFrame>
     </div>

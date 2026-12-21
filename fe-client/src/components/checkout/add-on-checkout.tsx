@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertCircle } from "lucide-react";
 import { getMemberToken } from "@/lib/member-auth";
 import { formatCurrency } from "@/lib/utils";
@@ -9,12 +10,14 @@ import { CheckoutFrame, checkoutCardClass } from "./checkout-frame";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { useLocations } from "@/lib/classes";
 import { useClientPackages, type LivePackage } from "@/lib/use-client-packages";
 import { addMonthsUtc, roundsUpAPartMonth, wholeDaysUtc } from "@/lib/add-on-months";
 import { CrossLocationBlock, type AddOnDisabledReason } from "./cross-location-block";
 import { PayButton, StripeFootnote } from "./pay-button";
+import { PaymentWayPicker } from "./payment-way-picker";
 import { BillingDetailsPicker } from "./billing-details-picker";
 import { billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
 import { formatExpiryDate } from "@/lib/studio-time";
@@ -74,6 +77,10 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
   // Who the Add-On is billed to: one of the member's Billing details.
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null);
   const [billToStatus, setBillToStatus] = useState<BillToStatus>("loading");
+  const router = useRouter();
+  const paymentWays = usePaymentWays();
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
+  const way = payingBy(paymentWays, pickedWay);
 
   useEffect(() => {
     if (!planId) return;
@@ -123,22 +130,28 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
       const res = await fetchApi("/me/checkout/cross-location", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ client_package_id: planId, billing_details_id: billingDetailsId ?? undefined }),
+        body: JSON.stringify({
+          client_package_id: planId,
+          billing_details_id: billingDetailsId ?? undefined,
+          ...paidBy(way),
+        }),
       });
       const data = await res.json();
-      if (!res.ok || !data.url) {
+      const next = res.ok ? nextPaymentStep(data) : null;
+      if (!next) {
         setError(checkoutErrorMessage(res.ok ? null : data, "Could not start checkout. Please try again.", tz));
         setRedirecting(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch {
       setError("Network error. Please try again.");
       setRedirecting(false);
     }
   }
 
-  const onlinePayments = useOnlinePayments();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
   const plan: LivePackage | null = packages.find((p) => p.id === planId) ?? null;
   const otherLocations = (locations ?? [])
     .filter((l) => l.id !== plan?.location?.id)
@@ -192,6 +205,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
             {quote && (
               <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
             )}
+            {quote && <PaymentWayPicker ways={paymentWays} value={way} onChange={setPickedWay} className="mt-4" />}
           </div>
 
           {error && (
@@ -212,10 +226,10 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
                 disabled={!billingDetailsId}
                 label={
                   billToPayLabel(billToStatus, Boolean(billingDetailsId)) ??
-                  `Pay ${formatCurrency(Number(quote.price_sgd))}`
+                  `Pay ${formatCurrency(Number(quote.price_sgd))}${way === "paynow" ? " by PayNow" : ""}`
                 }
               />
-              <StripeFootnote />
+              {way === "card" && <StripeFootnote />}
             </>
           ) : (
             <Link

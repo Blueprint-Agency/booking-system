@@ -170,6 +170,8 @@ export interface PurchasePayment {
   paymentIntentId: string
   amountSgd: string
   status: 'pending' | 'succeeded' | 'refunded' | 'failed'
+  /** Who took it. A `paynow` payment is returned by the studio itself, never by a provider call. */
+  provider: 'stripe' | 'paynow'
   /**
    * The account this payment was taken on; null is the platform's own.
    *
@@ -202,6 +204,7 @@ export async function paymentsForPurchase(
       paymentIntentId: stripePayments.paymentIntentId,
       amountSgd: stripePayments.amountSgd,
       status: stripePayments.status,
+      provider: stripePayments.provider,
       providerAccountId: stripePayments.providerAccountId,
       refundRequestedAt: stripePayments.refundRequestedAt,
     })

@@ -137,6 +137,8 @@ export interface RefundState {
   upcomingBookingCount: number
   /** The Promo Code the Refund hands back, or null when none was used. */
   promoCode: string | null
+  /** The admin has to send the money back themselves — see `HeldPayments`. */
+  byHand: boolean
 }
 
 /**
@@ -212,6 +214,7 @@ export async function refundStatesFor(
       addOnIncluded: r.crossLocationPaidSgd == null ? null : !separateAddOns.has(r.id),
       upcomingBookingCount: upcoming.get(r.id) ?? 0,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
+      byHand: h?.byHand ?? false,
     }
   }
   return out
@@ -222,6 +225,12 @@ export interface HeldPayments {
   /** How many payments a Refund will return — one line each on the statement. */
   count: number
   progress: RefundProgress
+  /**
+   * Some of it was paid by PayNow, straight to the studio. No provider can
+   * return that, so the admin sends it back from the studio's own bank and the
+   * Refund only records it. The dialog says so before they press.
+   */
+  byHand: boolean
 }
 
 /**
@@ -252,6 +261,7 @@ export async function heldPaymentsFor(
       held: sql<number>`count(*) filter (where ${held})::int`,
       heldRequested: sql<number>`count(*) filter (where ${held} and ${stripePayments.refundRequestedAt} > ${inFlightSince})::int`,
       refunded: sql<number>`count(*) filter (where ${stripePayments.status} = 'refunded')::int`,
+      byHand: sql<boolean>`coalesce(bool_or(${held} and ${stripePayments.provider} = 'paynow'), false)`,
     })
     .from(stripePayments)
     .where(
@@ -269,7 +279,7 @@ export async function heldPaymentsFor(
         heldRequested: Number(r.heldRequested ?? 0),
         refunded: Number(r.refunded ?? 0),
       }
-      return [r.purchaseId, { count: counts.held, progress: refundProgress(counts) }]
+      return [r.purchaseId, { count: counts.held, progress: refundProgress(counts), byHand: r.byHand }]
     }),
   )
 }
@@ -552,6 +562,8 @@ export interface WorkshopPurchase {
   refundAmountSgd: string
   /** The Promo Code the Refund hands back, or null when none was used. */
   promoCode: string | null
+  /** The admin has to send the money back themselves — see `HeldPayments`. */
+  byHand: boolean
 }
 
 /** A place in a cancelled Workshop whose money has not come back: the Purchase still holds money. */
@@ -704,6 +716,7 @@ export async function listWorkshopPurchases(
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       refundAmountSgd: r.purchasePaidSgd ?? '0.00',
+      byHand: h?.byHand ?? false,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
       bookingId: r.bookingId,
       purchaseId: r.purchaseId,
@@ -818,6 +831,8 @@ export interface IssuedRefund {
    */
   requestedCount: number
   complete: boolean
+  /** The studio has to send this money back itself: it was paid by PayNow (see `HeldPayments`). */
+  byHand: boolean
 }
 
 /** A Refund aimed at a plan or a booking, which carries the studio-rule override. */
@@ -854,12 +869,20 @@ async function returnEveryPayment(
   // account cannot be returned from here, and finding that out on the
   // second payment would leave the first already returned — a Refund half-done
   // on purpose. The admin is told where it can be issued instead.
-  if (toReturn.some(p => p.providerAccountId == null)) throw paymentOnPlatformAccount()
+  if (toReturn.some(p => p.provider === 'stripe' && p.providerAccountId == null)) throw paymentOnPlatformAccount()
 
   const covered = held.length + payments.filter(p => p.status === 'refunded').length
   const alreadyAsked = covered - toReturn.length
   const paymentIntentIds: string[] = []
   for (const payment of toReturn) {
+    // Paid straight to the studio by PayNow: there is no provider to ask, and
+    // no `charge.refunded` will come. The admin sends the money back from the
+    // studio's own bank, as the dialog tells them, and the unwind runs now.
+    if (payment.provider === 'paynow') {
+      await unwindRefundForTenant(payment.paymentIntentId)
+      paymentIntentIds.push(payment.paymentIntentId)
+      continue
+    }
     try {
       await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId)
     } catch (err) {
@@ -882,6 +905,7 @@ async function returnEveryPayment(
     paymentCount: covered,
     requestedCount,
     complete: requestedCount === covered,
+    byHand: toReturn.some(p => p.provider === 'paynow'),
   }
 }
 

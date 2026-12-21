@@ -7,7 +7,7 @@ export interface AttentionSummary {
   unread_updates: number;
   total: number;
   by_group: Partial<
-    Record<"pt_requests" | "corporate_requests" | "leave" | "check_in" | "classpass", number>
+    Record<"pt_requests" | "corporate_requests" | "leave" | "check_in" | "classpass" | "paynow", number>
   >;
 }
 

@@ -11,5 +11,6 @@ export function issuedRefundView(r: IssuedRefund) {
     complete: r.complete,
     requested_count: r.requestedCount,
     covered_payment_count: r.paymentCount,
+    by_hand: r.byHand,
   }
 }

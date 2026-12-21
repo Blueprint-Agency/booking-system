@@ -2,7 +2,7 @@
 
 **Question.** How can each studio (Tenant) take PayNow into its own bank account, with no Stripe involved, so it no longer pays [Stripe's 1.3% PayNow fee](https://stripe.com/en-sg/pricing/local-payment-methods)? The studio enters its PayNow details in the staff portal. Our checkout shows a PayNow QR made for that one sale, with the amount and a unique reference. The sale is confirmed once the money is seen.
 
-**Status:** draft for human review. Researched 20 December 2026. Code references are to `staging` at `53a1dfa2`.
+**Status:** a smaller version is built: the studio uploads its own QR picture and staff confirm each payment (`be/docs/adr/0016-paynow-is-paid-to-the-studio-and-confirmed-by-staff.md`). The per-sale QR, the bank alerts and the bank APIs below are not built. Researched 20 December 2026. Code references are to `staging` at `53a1dfa2`.
 
 **Builds on** [`research-paynow-custom-payment-method.md`](research-paynow-custom-payment-method.md) (17 December 2026), called "the prior research" below. It already covers why not to use a Stripe custom payment method, who can register PayNow Corporate, UEN suffixes, bank fees, the surcharge ban, refunds, "never accept a screenshot", the bank API options, and what our code does today. This spec does not repeat that work. It fills the gaps the prior research left open: the QR field codes, how confirmation can be automated, the regulatory position, the UX, and a design for our codebase.
 

@@ -42,6 +42,8 @@ import {
   PackageSetBalanceDialog,
 } from "@/components/clients/package-set-balance-dialog";
 import { RefundDialog } from "@/components/clients/refund-dialog";
+import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
+import type { PaynowPayment } from "@/lib/paynow";
 import { REFUND_REFUSALS } from "@/lib/refund-refusals";
 import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
@@ -132,6 +134,8 @@ interface ApiPackage {
   refund_upcoming_booking_count: number;
   /** The Promo Code the Refund frees, or null. */
   refund_promo_code: string | null;
+  /** Paid by PayNow: the admin sends the money back themselves. */
+  refund_by_hand?: boolean;
   /** Backend-derived; decides which list the package is in and its badge. */
   standing: PackageStanding;
   /**
@@ -237,6 +241,8 @@ interface ApiWorkshopPurchase {
   refund_progress: RefundProgress;
   refund_amount_sgd: string;
   refund_promo_code: string | null;
+  /** Paid by PayNow: the admin sends the money back themselves. */
+  refund_by_hand?: boolean;
 }
 
 /**
@@ -302,6 +308,8 @@ interface ApiProfile {
   payments: ApiPayment[];
   workshop_purchases: ApiWorkshopPurchase[];
   open_purchases: ApiOpenPurchase[];
+  /** Optional: a backend not yet redeployed does not send it. */
+  paynow_pending?: PaynowPayment[];
 }
 
 /**
@@ -651,6 +659,13 @@ export default function ClientProfilePage({
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
             <div className="min-w-0 space-y-6">
+              {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
+              {canEdit && (profile.paynow_pending ?? []).length > 0 && (
+                <Section title="PayNow payments to confirm" count={profile.paynow_pending!.length}>
+                  <PendingPaynowPayments payments={profile.paynow_pending!} onChanged={load} />
+                </Section>
+              )}
+
               {/* Unfinished purchases — money held against nothing granted.
                   First, because it is the thing a member's arrival at the front
                   desk turns into a question. */}
@@ -914,6 +929,7 @@ export default function ClientProfilePage({
           }}
           notice={refundFor.refund_notice}
           paymentCount={refundFor.refund_payment_count}
+          byHand={refundFor.refund_by_hand}
           onConfirm={(reason) =>
             runRefund("package", () =>
               api!.post<ApiRefundReply>(
@@ -936,6 +952,7 @@ export default function ClientProfilePage({
           }}
           notice={workshopRefundFor.refund_notice}
           paymentCount={workshopRefundFor.refund_payment_count}
+          byHand={workshopRefundFor.refund_by_hand}
           onConfirm={(reason) =>
             runRefund("workshop", () =>
               api!.post<ApiRefundReply>(

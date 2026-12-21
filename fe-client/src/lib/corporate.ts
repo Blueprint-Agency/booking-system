@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMemberSession } from "./member-auth";
 import { ApiError, publicApi, useApi } from "./api";
+import { whatsappHref } from "./whatsapp";
 
 // ── Wire types (snake_case as returned by BE) ────────────────────────────────
 
@@ -118,13 +119,6 @@ export function useCorporatePackages(entity: string | null | undefined): {
  * Digits only, country code first and no `+` — WhatsApp's own deep-link format.
  */
 export const WHATSAPP_COPY_KEY = "contact.whatsapp";
-
-function whatsappHref(phone: string | null | undefined, message: string): string | null {
-  const digits = (phone ?? "").replace(/\D/g, "");
-  if (!digits) return null;
-  const text = encodeURIComponent(message);
-  return `https://api.whatsapp.com/send/?phone=${digits}&text=${text}&type=phone_number&app_absent=0`;
-}
 
 /** The deep link used to arrange a purchased corporate package. */
 export function corporateWhatsappHref(

@@ -9,6 +9,7 @@ import {
   creditMovementActorEnum,
   creditMovementCauseEnum,
   offlinePaymentMethodEnum,
+  paymentProviderEnum,
   purchaseKindEnum,
   purchaseStatusEnum,
   stripePaymentKindEnum,
@@ -335,6 +336,13 @@ export const stripePayments = pgTable(
      * to that question. This column is the right one.
      */
     providerAccountId: text('provider_account_id'),
+    /**
+     * Who took the money. A `paynow` row is a PayNow Payment staff confirmed:
+     * its `payment_intent_id` is this platform's own, no provider knows it, and
+     * it has no `provider_account_id`. This column is what tells it from a
+     * payment on the platform's former account, which has none either.
+     */
+    provider: paymentProviderEnum('provider').notNull().default('stripe'),
     receiptUrl: text('receipt_url'),
     /**
      * How this payment was paid, copied off the provider's charge when it

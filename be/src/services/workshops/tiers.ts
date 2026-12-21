@@ -265,13 +265,15 @@ export async function deleteTier(
       })
     }
 
-    const { unpaid, partPaid } = await payableSalesOfWorkshopTier(tenantId, tierId)
-    const unfinished = unpaid + partPaid
+    const { unpaid, partPaid, paynow } = await payableSalesOfWorkshopTier(tenantId, tierId)
+    const unfinished = unpaid + partPaid + paynow
     if (unfinished > 0) {
       const clears =
         partPaid > 0
           ? 'A part-paid purchase holds it until it is paid in full or refunded.'
-          : 'The hold clears within a day if the member does not pay.'
+          : paynow > 0
+            ? 'A PayNow payment holds it until you confirm it or mark it as not received.'
+            : 'The hold clears within a day if the member does not pay.'
       throw new ConflictError('workshop_tier_has_open_purchases', {
         purchases: unfinished,
         message: `This tier has ${unfinished} unfinished purchase${unfinished === 1 ? '' : 's'} a member can still pay, so it can't be removed. ${clears}`,

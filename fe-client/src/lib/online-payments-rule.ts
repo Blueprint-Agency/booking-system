@@ -10,6 +10,48 @@
  */
 export const NO_ONLINE_PAYMENTS = "This studio isn't taking online payments yet.";
 
+/** The ways a studio takes payment: a card on its Stripe account, and its own PayNow QR. */
+export interface PaymentWays {
+  card: boolean;
+  paynow: boolean;
+}
+
+export type PaymentWay = "card" | "paynow";
+
+/**
+ * How this purchase will be paid: what the member picked, held to what the
+ * studio takes. A card until they pick otherwise, and PayNow where it is the
+ * only way. A part payment is by card only, so it overrides a PayNow pick.
+ */
+export function payingBy(ways: PaymentWays | null, picked: PaymentWay, partPayment = false): PaymentWay {
+  if (!ways?.paynow || partPayment) return "card";
+  return ways.card ? picked : "paynow";
+}
+
+/**
+ * The checkout request's word for it. Nothing for a card, which is what a
+ * request that does not say is: a backend from before the choice refuses the
+ * field on a corporate package.
+ */
+export const paidBy = (way: PaymentWay): { payment_method?: PaymentWay } =>
+  way === "paynow" ? { payment_method: way } : {};
+
+/** A PayNow checkout's own page, where the member pays and says so. */
+export const paynowHref = (id: string): string => `/checkout/paynow/${id}`;
+
+/**
+ * Where a started checkout sends the member next, off the server's answer:
+ * the studio's PayNow page in this app, or Stripe's own. Null when it is neither.
+ */
+export function nextPaymentStep(
+  data: { url?: string | null; outcome?: string; paynow_payment_id?: string } | null,
+): { way: PaymentWay; href: string } | null {
+  if (data?.outcome === "paynow" && data.paynow_payment_id) {
+    return { way: "paynow", href: paynowHref(data.paynow_payment_id) };
+  }
+  return data?.url ? { way: "card", href: data.url } : null;
+}
+
 /**
  * Is this purchase blocked because the studio takes no online payments?
  *

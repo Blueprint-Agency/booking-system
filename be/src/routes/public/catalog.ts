@@ -18,6 +18,7 @@ import { tenantId } from '../../middleware/tenant'
 import { entityQuery, explainEntityQuery } from '../entity-fields'
 import { entityFieldsFor, type EntityFields } from '../../services/catalog/entities'
 import { takesOnlinePayments } from '../../lib/stripe'
+import { paynowOffered } from '../../services/paynow/settings'
 
 function serializeClassPackage(
   r: classSvc.ClassPackageRow,
@@ -171,7 +172,9 @@ const app = new Hono()
   // because the catalogue is. Not cached: a studio whose credentials have just
   // been entered should be able to sell on the next page load.
   .get('/online-payments', async c => {
-    return c.json({ online_payments: await takesOnlinePayments(tenantId(c)) })
+    const [card, paynow] = await Promise.all([takesOnlinePayments(tenantId(c)), paynowOffered(tenantId(c))])
+    // `paynow`: the studio's own QR, which needs no payment account.
+    return c.json({ online_payments: card, paynow })
   })
   // Corporate catalogue for signed-out browsing (no promotions, no entitlements).
   .get('/corporate-packages', zValidator('query', entityQuery, explainEntityQuery), async c => {

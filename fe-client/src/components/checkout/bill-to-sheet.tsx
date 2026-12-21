@@ -32,6 +32,7 @@ export function BillToSheet({
   item,
   confirmLabel,
   busy = false,
+  children,
   onConfirm,
   onClose,
 }: {
@@ -40,6 +41,8 @@ export function BillToSheet({
   /** The button that buys it: "Confirm your free purchase", "Continue to payment". */
   confirmLabel: string;
   busy?: boolean;
+  /** Anything else to settle before buying: how a paid item is paid for. */
+  children?: React.ReactNode;
   onConfirm: (billingDetailsId: string) => void;
   onClose: () => void;
 }) {
@@ -75,6 +78,7 @@ export function BillToSheet({
           </p>
 
           <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} />
+          {children}
 
           <div className={SHEET_ACTIONS}>
             <button type="button" onClick={onClose} disabled={busy} className={BTN_SECONDARY}>

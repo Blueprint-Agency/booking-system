@@ -13,6 +13,7 @@ import { AccountPageHeader } from "@/components/account/account-page-header";
 import { SegmentedTabs } from "@/components/account/segmented-tabs";
 import { StickyFilters } from "@/components/ui/sticky-filters";
 import { OpenPurchases } from "@/components/account/open-purchases";
+import { PaynowPayments } from "@/components/account/paynow-payments";
 import { CreditHistoryDisclosure } from "@/components/account/credit-history";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -91,6 +92,7 @@ export default function YourPackagesPage() {
 
       {/* Money paid that has granted nothing yet. */}
       <div className="mb-6 empty:hidden [&>*:first-child]:mt-0">
+        <PaynowPayments />
         <OpenPurchases purchases={openPurchases} partPayment={partPayment} failed={openPurchasesFailed} />
       </div>
 

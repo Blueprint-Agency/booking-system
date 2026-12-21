@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decisionTag, messagePreview, paymentParam, refundedHere } from "./paynow";
+import { refundIntro, refundReplyToast } from "./refund-copy";
+
+test("PAY-98 a payment is refunded from the PayNow page only where nothing else refunds it, and only once", () => {
+  assert.equal(refundedHere({ kind: "merch", status: "confirmed", refunded: false }), true);
+  assert.equal(refundedHere({ kind: "corporate_package", status: "confirmed", refunded: false }), true);
+  assert.equal(refundedHere({ kind: "class_package", status: "confirmed", refunded: false }), false);
+  assert.equal(refundedHere({ kind: "workshop", status: "confirmed", refunded: false }), false);
+  assert.equal(refundedHere({ kind: "merch", status: "confirmed", refunded: true }), false);
+  assert.equal(refundedHere({ kind: "merch", status: "rejected", refunded: false }), false);
+});
+
+test("PAY-98 each decision reads as what happened", () => {
+  assert.equal(decisionTag({ status: "confirmed", refunded: false }).label, "Confirmed");
+  assert.equal(decisionTag({ status: "confirmed", refunded: true }).label, "Refunded");
+  assert.equal(decisionTag({ status: "rejected", refunded: false }).label, "Not received");
+});
+
+test("PAY-98 refunding a PayNow payment tells the admin to send the money themselves, and never to wait for Stripe", () => {
+  assert.match(refundIntro(true), /send the full amount back yourself/);
+  const toast = refundReplyToast("package", {
+    complete: true,
+    requested_count: 1,
+    covered_payment_count: 1,
+    by_hand: true,
+  });
+  assert.equal(toast.tone, "success");
+  assert.doesNotMatch(toast.message + refundIntro(true), /Stripe/);
+  assert.match(refundIntro(false), /Stripe confirms/);
+});
+
+test("PAY-98 the settings page previews the message, and reads the payment a bell link names", () => {
+  assert.equal(messagePreview("Paid {price} for {package}, {name}"), "Paid S$180.00 for 10-class pack, Mei Tan");
+  assert.equal(paymentParam("?payment=abc"), "abc");
+  assert.equal(paymentParam(""), null);
+});

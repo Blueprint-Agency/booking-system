@@ -212,11 +212,11 @@ describe('payments on the studio’s own account only', { skip: integrationTests
   })
 
   test('PAY-31 the member app can read whether the studio takes online payments', async () => {
-    assert.deepEqual(await onlinePayments(), { online_payments: false })
+    assert.deepEqual(await onlinePayments(), { online_payments: false, paynow: false })
 
     fake.credentials(tenantId, { accountId: 'acct_own_account_only' })
     try {
-      assert.deepEqual(await onlinePayments(), { online_payments: true })
+      assert.deepEqual(await onlinePayments(), { online_payments: true, paynow: false })
     } finally {
       fake.restore()
       fake = (await import('./stripe-fake')).installStripeFake()

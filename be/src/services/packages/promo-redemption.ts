@@ -18,9 +18,10 @@
  * one row per member and code, so a second checkout takes it over, and the
  * checkout it was taken from has to stop being payable at the discount.
  */
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { purchases } from '../../db/schema/ledger'
+import { paynowPayments } from '../../db/schema/paynow'
 import {
   classPackages,
   promoCodeProducts,
@@ -332,6 +333,7 @@ async function endEarlierCheckouts(
   promoCodeId: string,
   productName: string,
 ): Promise<void> {
+  await endEarlierPaynowPayments(tx, tenantId, clientId, promoCodeId, productName)
   const earlier = await tx
     .select({ id: purchases.id, checkoutSessionId: purchases.checkoutSessionId })
     .from(purchases)
@@ -387,6 +389,76 @@ async function endEarlierCheckouts(
     if (status === 'complete') refuse('already_redeemed', productName)
     if (status !== 'expired') busy(new Error(`checkout session is ${status}`), id, sessionId)
   }
+}
+
+/**
+ * The same rule for a checkout paid by the studio's PayNow QR, which has no
+ * page at the provider to end. One the member has said they paid is a use of
+ * the code, waiting on staff; one they have not is cancelled, so it can no
+ * longer be submitted at the discount.
+ */
+async function endEarlierPaynowPayments(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  promoCodeId: string,
+  productName: string,
+): Promise<void> {
+  const earlier = await tx
+    .select({ id: paynowPayments.id, status: paynowPayments.status })
+    .from(paynowPayments)
+    .innerJoin(purchases, eq(purchases.id, paynowPayments.purchaseId))
+    .where(
+      and(
+        eq(paynowPayments.tenantId, tenantId),
+        eq(purchases.clientId, clientId),
+        inArray(paynowPayments.status, ['awaiting', 'submitted']),
+        sql`${purchases.metadata}->>'promo_code_id' = ${promoCodeId}`,
+      ),
+    )
+    .for('update', { of: paynowPayments })
+  if (earlier.some(p => p.status === 'submitted')) refuse('already_redeemed', productName)
+  if (earlier.length === 0) return
+  await tx
+    .update(paynowPayments)
+    .set({ status: 'cancelled' })
+    .where(
+      and(
+        eq(paynowPayments.tenantId, tenantId),
+        inArray(paynowPayments.id, earlier.map(p => p.id)),
+      ),
+    )
+}
+
+/** How long a paid PayNow Payment keeps its code's place while staff look for the money. */
+const PAYNOW_REVIEW_DAYS = 14
+
+/** Keep the member's place on a code while their PayNow Payment waits for staff. */
+export const keepPromoCodeHold = (args: { tenantId: string; promoCodeId: string; clientId: string }): Promise<void> =>
+  setHeldUntil(args, new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000))
+
+/** Give the place back at once: the PayNow Payment it was kept for was rejected. */
+export const releasePromoCodeHold = (args: {
+  tenantId: string
+  promoCodeId: string
+  clientId: string
+}): Promise<void> => setHeldUntil(args, clockNow())
+
+async function setHeldUntil(
+  args: { tenantId: string; promoCodeId: string; clientId: string },
+  heldUntil: Date,
+): Promise<void> {
+  await db
+    .update(promoCodeRedemptions)
+    .set({ heldUntil, updatedAt: new Date() })
+    .where(
+      and(
+        eq(promoCodeRedemptions.tenantId, args.tenantId),
+        eq(promoCodeRedemptions.promoCodeId, args.promoCodeId),
+        eq(promoCodeRedemptions.clientId, args.clientId),
+        eq(promoCodeRedemptions.status, 'held'),
+      ),
+    )
 }
 
 /**

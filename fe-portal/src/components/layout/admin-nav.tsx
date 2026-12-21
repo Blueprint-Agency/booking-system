@@ -170,6 +170,8 @@ function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: (
     corporateRequestsPending: corporatePending,
     // Review items and new ClassPass bookings both file under the ClassPass page.
     classpassPending: isAdmin ? byGroup.classpass || undefined : undefined,
+    // PayNow payments members say they made, waiting to be confirmed.
+    paynowPending: isAdmin ? byGroup.paynow || undefined : undefined,
   };
 
   const visibleItems = NAV_ITEMS.filter((item) => visibleToRole(item, role));

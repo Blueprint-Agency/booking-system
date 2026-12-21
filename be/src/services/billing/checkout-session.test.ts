@@ -75,29 +75,36 @@ const sessionInput = (over: Partial<CheckoutSessionInput> = {}): CheckoutSession
   ...over,
 })
 
-test('an ordinary sale is untouched — every line, every payment method', () => {
+test('an ordinary sale charges every line as it stands', () => {
   const params = checkoutSessionParams(sessionInput())
   assert.equal(params.line_items?.length, 2)
   assert.deepEqual(
     params.line_items!.map(l => l.price_data!.unit_amount),
     [600_00, 180_00],
   )
-  assert.equal(params.payment_method_types, undefined)
 })
 
-test('a part payment is ONE line for the instalment, and cards only', () => {
+test('PAY-86 Stripe is asked for cards only on every sale, so PayNow is never offered there', () => {
+  const kinds = ['class_package', 'pt_package', 'workshop', 'merch', 'cross_location_add_on', 'corporate_package']
+  for (const kind of kinds) {
+    const metadata = { kind, client_id: 'c-1' }
+    for (const over of [{}, { customerId: 'cus_1' }, { customerId: 'cus_1', saveCard: true }, { partPaymentCents: 300_00 }]) {
+      const params = checkoutSessionParams(sessionInput({ metadata, ...over }))
+      assert.deepEqual(params.payment_method_types, ['card'], `${kind} ${JSON.stringify(over)}`)
+    }
+  }
+})
+
+test('a part payment is ONE line for the instalment', () => {
   const params = checkoutSessionParams(
     sessionInput({ partPaymentCents: 300_00 }))
   assert.equal(params.line_items?.length, 1)
   assert.equal(params.line_items![0]!.price_data!.unit_amount, 300_00)
-  // PayNow and the other one-shot methods settle outside the session; a balance
-  // being closed by a second instalment cannot wait on that.
-  assert.deepEqual(params.payment_method_types, ['card'])
 })
 
-test('CORP-02 a sale asked to be paid by card is cards only, with every line intact', () => {
+test('CORP-02 a corporate sale keeps every line intact, and keeps no card unasked', () => {
   const params = checkoutSessionParams(
-    sessionInput({ cardsOnly: true, metadata: { kind: 'corporate_package', client_id: 'c-1' } }))
+    sessionInput({ metadata: { kind: 'corporate_package', client_id: 'c-1' } }))
   assert.deepEqual(params.payment_method_types, ['card'])
   assert.equal(params.line_items?.length, 2)
   assert.equal(params.payment_intent_data?.setup_future_usage, undefined, 'consent to keep the card is still the member’s')
@@ -158,32 +165,6 @@ test('a part payment still carries the Customer — that is the whole point of i
     sessionInput({ customerId: 'cus_1', partPaymentCents: 300_00 }))
   assert.equal(params.customer, 'cus_1')
   assert.deepEqual(params.payment_method_types, ['card'])
-})
-
-test('keeping the card makes a full-price checkout cards-only, and says so here', () => {
-  // `setup_future_usage` makes the provider drop every method it cannot save,
-  // so this would happen anyway — pinned here so it is a stated rule with a
-  // matching sentence on our own page, rather than PayNow quietly vanishing.
-  const keeping = checkoutSessionParams(
-    sessionInput({ customerId: 'cus_1', saveCard: true }))
-  assert.deepEqual(keeping.payment_method_types, ['card'])
-})
-
-test('PayNow survives a full payment that keeps no card — the default', () => {
-  // PayNow never appears on a Part Payment,
-  // and does appear on a full one. An untouched `payment_method_types` is what
-  // lets the studio's own enabled methods through.
-  const plain = checkoutSessionParams(sessionInput({ customerId: 'cus_1' }))
-  assert.equal(plain.payment_method_types, undefined)
-
-  const declined = checkoutSessionParams(
-    sessionInput({ customerId: 'cus_1', saveCard: false }))
-  assert.equal(declined.payment_method_types, undefined)
-})
-
-test('consent with no Customer narrows nothing — it was never going to save', () => {
-  const params = checkoutSessionParams(sessionInput({ saveCard: true }))
-  assert.equal(params.payment_method_types, undefined)
 })
 
 test('the metadata a saved card rides in on is still the tenant-stamped one', () => {

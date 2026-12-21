@@ -21,7 +21,7 @@ export type AttentionGroupKey = (typeof ATTENTION_GROUPS)[number]['key']
  * page a badge points at. Finer than the panel's groups, because one group
  * (Requests) is several pages.
  */
-export type AttentionBadgeKey = 'pt_requests' | 'corporate_requests' | 'leave' | 'check_in' | 'classpass'
+export type AttentionBadgeKey = 'pt_requests' | 'corporate_requests' | 'leave' | 'check_in' | 'classpass' | 'paynow'
 
 /** The Attention item kinds, each the `kind` of one provider. */
 export type AttentionKind =
@@ -37,6 +37,7 @@ export type AttentionKind =
   | 'classpass_review'
   | 'classpass_overbooked'
   | 'instructor_pay_missing'
+  | 'paynow_pending'
   | 'part_payment_silent'
   | 'refund_incomplete'
   | 'refund_unconfirmed'

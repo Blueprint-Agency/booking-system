@@ -24,6 +24,7 @@ import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
 import { clients } from '../../db/schema/identity'
 import { purchases, stripePayments } from '../../db/schema/ledger'
+import { paynowPayments } from '../../db/schema/paynow'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
 import { reportError } from '../../shared/logger'
@@ -70,7 +71,7 @@ export interface OpenPurchaseView {
   refundProgress: RefundProgress
 }
 
-const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none' }
+const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none', byHand: false }
 
 /**
  * The Balance, recomputed from the payment rows rather than read off the
@@ -495,19 +496,23 @@ const PAYMENT_PAGE_LIFETIME_MS = 24 * 60 * 60 * 1000
 
 /**
  * Open workshop Purchases for this tier that a member can still pay into:
- * unpaid ones whose payment page may still be live, and part-paid ones.
+ * unpaid ones whose payment page may still be live, part-paid ones, and ones
+ * the member says they paid by PayNow, which wait on staff however long that is.
  */
 export async function payableSalesOfWorkshopTier(
   tenantId: string,
   workshopTierId: string,
-): Promise<{ unpaid: number; partPaid: number }> {
+): Promise<{ unpaid: number; partPaid: number; paynow: number }> {
   const pageOpenSince = new Date(clockNow().getTime() - PAYMENT_PAGE_LIFETIME_MS).toISOString()
+  const paynow = sql`${paynowPayments.status} is not distinct from 'submitted'`
   const [row] = await db
     .select({
-      unpaid: sql<number>`count(*) filter (where ${purchases.partPaidAt} is null and ${purchases.createdAt} > ${pageOpenSince}::timestamptz)`,
+      unpaid: sql<number>`count(*) filter (where not (${paynow}) and ${purchases.partPaidAt} is null and ${purchases.createdAt} > ${pageOpenSince}::timestamptz)`,
       partPaid: sql<number>`count(*) filter (where ${purchases.partPaidAt} is not null)`,
+      paynow: sql<number>`count(*) filter (where ${paynow})`,
     })
     .from(purchases)
+    .leftJoin(paynowPayments, eq(paynowPayments.purchaseId, purchases.id))
     .where(
       and(
         eq(purchases.tenantId, tenantId),
@@ -516,7 +521,7 @@ export async function payableSalesOfWorkshopTier(
         sql`lower(${purchases.metadata}->>'workshop_tier_id') = lower(${workshopTierId})`,
       ),
     )
-  return { unpaid: Number(row?.unpaid ?? 0), partPaid: Number(row?.partPaid ?? 0) }
+  return { unpaid: Number(row?.unpaid ?? 0), partPaid: Number(row?.partPaid ?? 0), paynow: Number(row?.paynow ?? 0) }
 }
 
 /**
@@ -627,6 +632,7 @@ export async function listSilentPartPaidPurchases(
       ...view(row.purchase, outstanding, held.get(row.purchase.id) ?? {
         count: Number(row.paymentCount ?? 0),
         progress: 'none',
+        byHand: false,
       }),
       clientId: row.purchase.clientId,
       clientName: row.clientName,

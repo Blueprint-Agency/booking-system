@@ -31,6 +31,7 @@ import purchases from './purchases'
 import receipts from './receipts'
 import settings from './settings'
 import classpass from './classpass'
+import paynow from './paynow'
 
 /**
  * Role gating for the portal /admin subtree: a studio's admins run the whole
@@ -78,5 +79,7 @@ const app = new Hono()
   .route('/settings', settings)
   // ClassPass import: the studio's ClassPass address and what arrives at it.
   .route('/classpass', classpass)
+  // PayNow paid to the studio's own QR: payments to confirm, and its settings.
+  .route('/paynow', paynow)
 
 export default app

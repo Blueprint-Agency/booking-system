@@ -28,6 +28,8 @@ import {
 import { staffCancelPreviewJson } from '../../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../../services/bookings/cancellation-summary'
 import { issuedRefundView } from './refund-view'
+import { paynowPaymentView } from './paynow-view'
+import { listPendingPaynowPayments } from '../../../services/paynow/payments'
 import { listMemberPayments, type MemberPaymentView } from '../../../services/billing/member-payments'
 import {
   adjustBalance,
@@ -249,6 +251,8 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     refund_includes_add_on: refund?.addOnIncluded ?? null,
     refund_upcoming_booking_count: refund?.upcomingBookingCount ?? 0,
     refund_promo_code: refund?.promoCode ?? null,
+    // Paid by PayNow: the admin sends the money back, and this only records it.
+    refund_by_hand: refund?.byHand ?? false,
     id: p.id,
     kind: p.kind,
     is_trial: p.isTrial,
@@ -366,6 +370,7 @@ function workshopPurchaseView(w: WorkshopPurchase) {
     refund_progress: w.progress,
     refund_amount_sgd: w.refundAmountSgd,
     refund_promo_code: w.promoCode,
+    refund_by_hand: w.byHand,
   }
 }
 
@@ -484,6 +489,7 @@ const app = new Hono()
       cancelled,
       attendance,
       payments,
+      paynowPending,
     ] = await Promise.all([
       listClientPackages(tid, id, false),
       listRecentAdjustments(tid, id),
@@ -495,6 +501,7 @@ const app = new Hono()
       listCancelledMemberBookings(tid, id),
       memberAttendanceSummary(tid, id),
       listMemberPayments(tid, id),
+      listPendingPaynowPayments(tid, { clientId: id }),
     ])
     const { current, past: pastPackages } = splitWallet(wallet)
     return c.json({
@@ -526,6 +533,9 @@ const app = new Hono()
       // Money held against nothing granted. Separate from `packages` on
       // purpose — see `openPurchaseView`.
       open_purchases: openPurchases.map(openPurchaseView),
+      // What the member says they paid by PayNow, waiting on staff. Nothing is
+      // granted for it yet either.
+      paynow_pending: paynowPending.map(paynowPaymentView),
     })
   })
   // One package's Credit history — the profile's per-package history.

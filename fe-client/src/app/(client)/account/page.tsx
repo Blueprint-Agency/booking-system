@@ -8,6 +8,7 @@ import { AccountHeader } from "@/components/account/account-header";
 import { ACCOUNT_SECTIONS } from "@/components/account/account-nav-items";
 import { SignOutButton } from "@/components/account/sign-out-button";
 import { OpenPurchases } from "@/components/account/open-purchases";
+import { PaynowPayments } from "@/components/account/paynow-payments";
 import { CancelledBanner } from "@/components/checkout/cancelled-banner";
 import { CARD } from "@/components/ui/styles";
 import { useHoldLoader } from "@/lib/loading-store";
@@ -40,6 +41,7 @@ export default function AccountHome() {
       <CancelledBanner className="mb-6" />
 
       <div className="mb-6 empty:hidden [&>*:first-child]:mt-0">
+        <PaynowPayments />
         <OpenPurchases purchases={openPurchases} partPayment={partPayment} failed={openPurchasesFailed} />
       </div>
 

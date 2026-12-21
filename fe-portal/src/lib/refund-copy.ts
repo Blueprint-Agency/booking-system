@@ -65,6 +65,8 @@ export interface RefundReply {
   complete: boolean;
   requested_count: number;
   covered_payment_count: number;
+  /** Paid by PayNow: the studio sends the money back itself, and the Refund is already recorded. */
+  by_hand?: boolean;
 }
 
 /** The toast after a Refund button's reply: a warning when Stripe stopped part-way. */
@@ -79,8 +81,20 @@ export function refundReplyToast(
       message: incompleteRefundMessage(reply.requested_count, reply.covered_payment_count),
     };
   }
+  if (reply.by_hand) return { tone: "success", message: REFUND_RECORDED_BY_HAND };
   const issued = refundIssuedMessage(kind);
   return { tone: "success", message: lead ? `${lead}. ${issued}` : issued };
+}
+
+/** The toast after a PayNow Refund: Stripe has no part in it, so nothing is left to wait for but the transfer. */
+export const REFUND_RECORDED_BY_HAND =
+  "Refund recorded. Send the money back from your bank now if you haven't already.";
+
+/** What the dialog says before anything else: when the money moves, and who moves it. */
+export function refundIntro(byHand: boolean): string {
+  return byHand
+    ? "This was paid to your own account by PayNow, so you send the full amount back yourself, from your bank. Refunding here records it and undoes what they bought."
+    : "This is the full amount. It lands once Stripe confirms.";
 }
 
 export type RefundKind = "package" | "workshop" | "unfinished";
@@ -137,7 +151,9 @@ export type RefundFacts =
       promoCode: string | null;
     }
   | { kind: "workshop"; amountSgd: string; promoCode: string | null }
-  | { kind: "unfinished"; amountSgd: string; promoCode?: null };
+  | { kind: "unfinished"; amountSgd: string; promoCode?: null }
+  /** Anything else sold: Merch, a Cross-Location Add-On, a corporate package. */
+  | { kind: "sale"; amountSgd: string; promoCode?: null };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -154,6 +170,10 @@ export function refundEffects(f: RefundFacts): string[] {
     lines.push(
       "Nothing was ever issued on it, so there is no package to stop and no booking to cancel. The purchase is closed.",
     );
+    return lines;
+  }
+  if (f.kind === "sale") {
+    lines.push("The sale and its Receipt are marked refunded.");
     return lines;
   }
   if (f.kind === "workshop") {

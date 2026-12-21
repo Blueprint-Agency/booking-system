@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  BadgeCheck,
   Tag,
   Ticket,
   DoorOpen,
@@ -40,7 +41,7 @@ export interface NavItem {
    * from `scope`, which is about role visibility.
    */
   workspaceScoped?: boolean;
-  badgeKey?: "ptRequestsPending" | "corporateRequestsPending" | "checkInUnfinished" | "leavePending" | "classpassPending";
+  badgeKey?: "ptRequestsPending" | "corporateRequestsPending" | "checkInUnfinished" | "leavePending" | "classpassPending" | "paynowPending";
 }
 
 export type NavGroup = "Finance" | "Config" | "Packages" | "People" | "Settings";
@@ -67,6 +68,9 @@ export const NAV_ITEMS: NavItem[] = [
   // the page exists to be acted on. Both roles see the list; only a superadmin
   // refunds, gated at the backend the same way every other Refund is.
   { group: "Finance", label: "Partial payments", href: "/admin/purchases", icon: HandCoins, scope: "both" },
+  // Payments members say they made to the studio's own PayNow QR, for an admin to
+  // confirm. Its settings are a page of their own, under Settings.
+  { group: "Finance", label: "PayNow payments", href: "/admin/paynow", icon: BadgeCheck, scope: "global", badgeKey: "paynowPending" },
   // Every Receipt in the studio. The studio's money, so admins only:
   // the backend refuses an instructor every receipt route.
   { group: "Finance", label: "Receipts", href: "/admin/receipts", icon: ReceiptText, scope: "global" },
@@ -108,6 +112,8 @@ export const NAV_ITEMS: NavItem[] = [
   // What the studio's business documents say: its Business name,
   // the details its Receipts print and their number prefix.
   { group: "Settings", label: "Business details", href: "/admin/business-details", icon: ReceiptText, scope: "global" },
+  // PayNow at checkout: on or off, the studio's QR, and its WhatsApp number and message.
+  { group: "Settings", label: "PayNow", href: "/admin/paynow-settings", icon: QrCode, scope: "global" },
   // Which of the studio's emails go out: a switch each, locked ones shown.
   { group: "Settings", label: "Emails", href: "/admin/emails", icon: Send, scope: "global" },
   // What the studio sells packages under (Yoga, Pilates).

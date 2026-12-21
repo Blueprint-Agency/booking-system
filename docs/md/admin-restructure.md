@@ -1071,4 +1071,12 @@ The page opens on Setup until the guide is complete, and on Bookings after. A be
 
 Still to come behind the same page: the ClassPass badge on the roster (§10) and the member's profile (§15b).
 
+## 22. PayNow (`/admin/paynow`, `/admin/paynow-settings`)
+
+PayNow paid to the studio's own QR, confirmed by an admin (be/docs/adr/0016). Admins only.
+
+- **PayNow payments** (Finance, with a sidebar badge). **To confirm**: each payment a member says they made, longest waiting first. **Confirm payment** opens a confirmation screen with the customer, the purchase and the amount, and says to check the bank first because a screenshot isn't proof. **Not received** asks for a reason, which the member sees. **Past payments** below lists what was decided and by whom, can still confirm one whose money turned up late, and records the refund of Merch, an Add-On or a corporate package. The same payments show on the customer's page (§15b) and in the bell.
+- **PayNow** (Settings). The switch, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
+- **Refunds.** A package or workshop place paid by PayNow is refunded where any other is. The dialog says the admin sends the money back themselves.
+
 ---

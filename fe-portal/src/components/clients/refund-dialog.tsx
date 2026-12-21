@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
-import { refundEffects, splitPaymentLines, type RefundFacts } from "@/lib/refund-copy";
+import { refundEffects, refundIntro, splitPaymentLines, type RefundFacts } from "@/lib/refund-copy";
 
 /**
  * Refund one purchase (§14). A Refund is always the **full amount**, so there is
@@ -24,6 +24,7 @@ export function RefundDialog({
   facts,
   notice,
   paymentCount = 1,
+  byHand = false,
   onConfirm,
   onClose,
 }: {
@@ -43,6 +44,8 @@ export function RefundDialog({
    * press it rather than by a bookkeeper a week later.
    */
   paymentCount?: number;
+  /** Paid by PayNow: the admin sends the money back themselves, and is told so first. */
+  byHand?: boolean;
   onConfirm: (reason: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -56,7 +59,7 @@ export function RefundDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Refund ${packageName}?`}
-      description="This is the full amount. It lands once Stripe confirms."
+      description={refundIntro(byHand)}
     >
       <form
         className="space-y-4"
