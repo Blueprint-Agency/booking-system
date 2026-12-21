@@ -1,15 +1,12 @@
 import { and, eq, sql } from 'drizzle-orm'
-import { afterCommit, db } from '../../db'
-import { bookings, classes, classpassLocationMappings, classTypes, clients } from '../../db/schema'
+import { db } from '../../db'
+import { bookings, classes, classpassLocationMappings, classTypes, clients, waitlistEntries } from '../../db/schema'
 import type { ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { AppError, ConflictError, NotFoundError } from '../../shared/errors'
 import { classPassBookClass } from '../bookings/book'
 import { createClient } from '../clients/manage'
-import { emailEveryAdmin } from '../notifications/send'
-import { sessionTimeFormat } from '../notifications/send-booking-email'
 import { zonedInstant } from '../schedule/series-dates'
 import { tenantTimezone } from '../tenants/tenants'
-import { requireTenantUrl } from '../tenants/urls'
 import { normaliseClassPassLocation } from './location-name'
 import { isComplete, type ClassPassBookingFields } from './parse'
 
@@ -23,8 +20,10 @@ import { isComplete, type ClassPassBookingFields } from './parse'
  *   is ClassPass's class name, ignoring case.
  * - The member is found by email at this studio, or created with no phone and
  *   sent nothing.
- * - The booking is a ClassPass booking (`classPassBookClass`). One that took an
- *   Overbook seat emails every Admin once the transaction commits.
+ * - The booking is a ClassPass booking (`classPassBookClass`): an Online seat,
+ *   else a Buffer seat, else the class is full and the member goes into its
+ *   line as a ClassPass waiting entry (`waitlisted`). Never an Overbook seat,
+ *   and nobody is emailed.
  *
  * What it can't place it books nothing for, and says why (`reason`), for
  * ClassPass review. Runs in the caller's Tenant transaction.
@@ -158,6 +157,18 @@ export async function placeClassPassBooking(
     .from(bookings)
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classpassReservationId, reservationId)))
   if (held && options.classId) throw new ConflictError('classpass_reservation_taken', { booking_id: held.id })
+  // ...or a ClassPass waiting entry in a full class's line, live or not: one
+  // staff removed, or the member cancelled, is not queued again by a repeat of
+  // its email, as a cancelled booking is not. An Admin's pick may queue it again.
+  const entries = held
+    ? []
+    : await db
+        .select({ id: waitlistEntries.id, clientId: waitlistEntries.clientId, status: waitlistEntries.status })
+        .from(waitlistEntries)
+        .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.classpassReservationId, reservationId)))
+  const waiting = entries.find(e => e.status === 'waiting')
+  const queued = waiting ?? entries[0]
+  if (waiting && options.classId) throw new ConflictError('classpass_reservation_taken', { entry_id: waiting.id })
 
   let match: ClassMatch
   if (options.classId) {
@@ -168,6 +179,7 @@ export async function placeClassPassBooking(
     const timezone = await tenantTimezone(tenantId)
     placed.startsAt = zonedInstant(fields.localDate, fields.localTime, timezone)
     if (held) return { ...placed, clientId: held.clientId, bookingId: held.id, outcome: 'noop', reason: null }
+    if (queued) return { ...placed, clientId: queued.clientId, outcome: 'noop', reason: null }
     match = await classFor(tenantId, fields, { localDate: fields.localDate, localTime: fields.localTime, timezone })
   }
   if ('reason' in match) return review(match.reason)
@@ -187,33 +199,8 @@ export async function placeClassPassBooking(
     if (err instanceof AppError && err.code === 'already_booked') return review('already_booked')
     throw err
   }
+  // A full class: the member waits in its line, for staff or a freed seat.
+  if (booked.placed === 'waitlisted') return { ...placed, outcome: 'waitlisted', reason: null }
   placed.bookingId = booked.bookingId
-
-  if (booked.seat === 'overbook') {
-    const classId = match.classId
-    // Invariant: set above from the class or the email before anything is booked.
-    const startsAt = placed.startsAt!
-    afterCommit(() =>
-      emailEveryAdmin(
-        tenantId,
-        'classpass_overbooked',
-        async () => {
-          const [cls] = await db
-            .select({ name: classTypes.name })
-            .from(classes)
-            .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
-            .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
-          return {
-            client_name: memberName,
-            class_name: cls?.name ?? fields.className ?? '',
-            date: (await sessionTimeFormat(tenantId)).format(startsAt),
-            classpass_url: `${await requireTenantUrl('portal', tenantId)}/admin/classpass`,
-          }
-        },
-        { scope: 'classpass-overbooked', classId },
-      ),
-    )
-  }
-
   return { ...placed, outcome: 'imported', reason: null }
 }

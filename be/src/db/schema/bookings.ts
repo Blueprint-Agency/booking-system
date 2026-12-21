@@ -232,8 +232,18 @@ export const waitlistEntries = pgTable(
     bookingId: uuid('booking_id').references(() => bookings.id, { onDelete: 'restrict' }),
     /** Who resolved it, for the audit trail: `system`, `client`, or a staff id. */
     resolvedBy: text('resolved_by'),
+    /**
+     * Set on a ClassPass waiting entry: a ClassPass booking that found the
+     * class full and was put in its line instead. ClassPass's reservation ID,
+     * which the booking it becomes on promotion carries. Null on a member's own.
+     */
+    classpassReservationId: text('classpass_reservation_id'),
   },
   table => ({
+    // One live ClassPass waiting entry per reservation in a studio.
+    classpassReservationUnique: uniqueIndex('waitlist_entries_classpass_reservation_unique')
+      .on(table.tenantId, table.classpassReservationId)
+      .where(sql`${table.status} = 'waiting' AND ${table.classpassReservationId} IS NOT NULL`),
     bookingIdFkIdx: index('waitlist_entries_booking_id_fk_idx').on(table.bookingId),
     classIdFkIdx: index('waitlist_entries_class_id_fk_idx').on(table.classId),
     clientIdFkIdx: index('waitlist_entries_client_id_fk_idx').on(table.clientId),

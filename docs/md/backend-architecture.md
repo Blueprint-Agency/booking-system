@@ -575,8 +575,9 @@ A member's place in a class's line (`spec-waitlist.md` §3). Not a booking: it h
 | resolved_at | timestamptz | when status left `waiting` |
 | booking_id | uuid | FK → bookings.id; set exactly when `promoted` (CHECK) |
 | resolved_by | text | `system`, `client`, or a staff id |
+| classpass_reservation_id | text | nullable (migration 0154). Set on a **ClassPass waiting entry** (be/CONTEXT.md): a ClassPass booking that found the class full, written by `classPassBookClass` in `services/bookings/book.ts`. Promotion books it as a ClassPass booking with this reservation ID |
 
-The line is `waiting` rows of one class ordered by `(joined_at, id)`; a position is counted at read time, never stored. A `waiting` row on a class that has started reads as expired before the sweep reaches it. **Indexes:** partial unique `(tenant_id, class_id, client_id) WHERE status = 'waiting'`; `(tenant_id, class_id, status, joined_at)`; `(tenant_id, client_id, status)`.
+The line is `waiting` rows of one class ordered by `(joined_at, id)`; a position is counted at read time, never stored. A `waiting` row on a class that has started reads as expired before the sweep reaches it. **Indexes:** partial unique `(tenant_id, class_id, client_id) WHERE status = 'waiting'`; partial unique `(tenant_id, classpass_reservation_id) WHERE status = 'waiting' AND classpass_reservation_id IS NOT NULL`; `(tenant_id, class_id, status, joined_at)`; `(tenant_id, client_id, status)`.
 
 **Indexes:** `(starts_at)` for timetable range queries, `(instructor_id, starts_at)`, `(location_id, starts_at)`, `(class_type_id)`, `(lifecycle, starts_at)`.
 
@@ -1000,7 +1001,7 @@ purchase_receipt                       # Merch (paid or free) and a standalone C
 | `admin_cancel_workshop` | `services/workshops/cancel.ts` | every attendee | `amount_paid` in `sgdText` form; nothing is refunded automatically (#272), so it says the refund is being arranged |
 | `pt_request_cancelled` | `services/pt-sessions/cancel.ts`, a member's request cancelled before or after scheduling by the member, an admin or the instructor (not an expiry or a Remove) | the requester, and a 2-on-1 partner | `session_line`, and `refund_line` only when sessions came back |
 | `checkin_nag` | the `sendCheckInNags` job (§5) | the Instructor, each active Admin copied | the session, its date and the members still unmarked |
-| `classpass_overbooked` | `services/classpass/import-booking.ts`, a ClassPass booking that took an Overbook seat (#411; migration 0124 for older studios) | every active Admin | the ClassPass member, the class and its time; links the ClassPass page (`classpass_url`) |
+| `classpass_overbooked` | Nothing sends it now: a ClassPass booking on a full class waits in its line instead of taking an Overbook seat (#411; migration 0124 for older studios) | every active Admin | the ClassPass member, the class and its time; links the ClassPass page (`classpass_url`) |
 | `credit_expiry_reminder` | `services/packages/expire.ts:sendLapsingAlerts` | the member | `remaining_line`, composed with `notifications/purchase-email.ts:contentsLine` |
 
 A staff cancel of one booking (`/bookings/:id/cancel`) sends nothing (#320).

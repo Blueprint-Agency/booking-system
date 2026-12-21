@@ -186,11 +186,10 @@ export async function readClassPassPage(tenantId: string): Promise<ClassPassPage
 
 /**
  * The one rule for an overbooked ClassPass booking: confirmed, in an overbook
- * seat, on an active class that has not ended. The page's list and the bell's
- * count both read it, so they cannot drift. `locationId` narrows it to one
- * location's classes.
+ * seat, on an active class that has not ended. The status's list and the bell's
+ * count both read it, so they cannot drift.
  */
-function overbookedWhere(tenantId: string, locationId?: string) {
+function overbookedWhere(tenantId: string) {
   return and(
     eq(bookings.tenantId, tenantId),
     eq(bookings.source, 'classpass'),
@@ -198,17 +197,16 @@ function overbookedWhere(tenantId: string, locationId?: string) {
     eq(bookings.seat, 'overbook'),
     eq(classes.lifecycle, 'active'),
     gt(classes.endsAt, clockNow()),
-    locationId ? eq(classes.locationId, locationId) : undefined,
   )
 }
 
 /** How many classes have an overbooked ClassPass booking, in SQL: the bell's count. */
-export async function countOverbookedClassPassClasses(tenantId: string, locationId?: string): Promise<number> {
+export async function countOverbookedClassPassClasses(tenantId: string): Promise<number> {
   const [row] = await db
     .select({ n: countDistinct(classes.id) })
     .from(bookings)
     .innerJoin(classes, eq(classes.id, bookings.classId))
-    .where(overbookedWhere(tenantId, locationId))
+    .where(overbookedWhere(tenantId))
   return Number(row?.n ?? 0)
 }
 

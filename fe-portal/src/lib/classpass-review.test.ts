@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canBook,
+  canCreateClass,
   classChoices,
+  createClassHref,
   classSearchWindow,
   mappedSummary,
   reviewNextStep,
   reviewReasonLabel,
+  reviewWhatLine,
   unmappedLocations,
   type ClassPassReviewItem,
 } from "./classpass-review";
@@ -22,6 +25,7 @@ const item: ClassPassReviewItem = {
   reservation_id: "76ada2434e044c31b181fa605321a07f",
   class_name: "Yoga Stretch",
   location_name: "Northwind - Harbour",
+  mapped_location: null,
   starts_at: "2026-09-18T05:30:00Z",
   member_name: "Placeholder Member",
   member_email: "member@example.test",
@@ -86,7 +90,8 @@ test("CPS-117 each review row leads with the one action that fixes it, and says 
     primary: "map",
   });
   assert.equal(step({ reason: "unmapped_location", location_name: null }).primary, "book");
-  assert.equal(step({ reason: "no_class" }).primary, "book");
+  // No class at that time leads with Create class (CPS-142).
+  assert.equal(step({ reason: "no_class" }).primary, "create");
   assert.equal(step({ reason: "ambiguous_class" }).primary, "book");
   assert.equal(step({ reason: "import_off" }).primary, "book");
   // Nothing to book: a repeat, a removed member, a cancellation, or an email naming no member.
@@ -94,6 +99,52 @@ test("CPS-117 each review row leads with the one action that fixes it, and says 
   assert.equal(step({ reason: "client_deleted" }).primary, "dismiss");
   assert.equal(step({ kind: "cancellation", reason: "import_off" }).primary, "dismiss");
   assert.equal(step({ reason: "unparsed", member_email: null }).primary, "dismiss");
+});
+
+test("CPS-141 a review row names the class, its time and its location: the mapped Location, else ClassPass's name", () => {
+  const when = (iso: string) => `at ${iso}`;
+  assert.equal(reviewWhatLine(item, when), "Yoga Stretch · at 2026-09-18T05:30:00Z · Northwind - Harbour");
+  assert.equal(
+    reviewWhatLine({ ...item, mapped_location: { id: "loc-1", name: "Harbour" } }, when),
+    "Yoga Stretch · at 2026-09-18T05:30:00Z · Harbour",
+  );
+  assert.equal(reviewWhatLine({ ...item, location_name: null, starts_at: null }, when), "Yoga Stretch");
+});
+
+test("CPS-142 a booking with no class at that time leads with Create class, and falls back to picking one without a time", () => {
+  assert.deepEqual(reviewNextStep(item), {
+    hint: "No class at that time and location. Create it, or pick another class.",
+    primary: "create",
+  });
+  assert.equal(canCreateClass(item), true);
+  assert.equal(reviewNextStep({ ...item, starts_at: null }).primary, "book");
+  assert.equal(canCreateClass({ ...item, starts_at: null }), false);
+  // Nothing to book, so nothing to create a class for.
+  assert.equal(reviewNextStep({ ...item, member_email: null }).primary, "dismiss");
+});
+
+test("CPS-143 Create class opens the new-class form on the booking's day and time on the studio's clock, an hour long, with its location and class name", () => {
+  const href = createClassHref({ ...item, mapped_location: { id: "loc-1", name: "Harbour" } }, "Asia/Singapore");
+  assert.ok(href);
+  const url = new URL(href, "https://portal.example.test");
+  assert.equal(url.pathname, "/admin/schedule/new/class");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    date: "2026-09-18",
+    start: "13:30",
+    end: "14:30",
+    location: "loc-1",
+    class_type: "Yoga Stretch",
+    from: "classpass",
+  });
+  // Unmapped: no location. Late in the day: it ends at 23:59, not past midnight.
+  const late = new URL(
+    createClassHref({ ...item, starts_at: "2026-09-18T15:30:00Z" }, "Asia/Singapore")!,
+    "https://portal.example.test",
+  );
+  assert.equal(late.searchParams.get("location"), null);
+  assert.equal(late.searchParams.get("start"), "23:30");
+  assert.equal(late.searchParams.get("end"), "23:59");
+  assert.equal(createClassHref({ ...item, starts_at: null }, "Asia/Singapore"), null);
 });
 
 test("an item kept while the import was off, or whose placing failed, reads as words", () => {
@@ -126,9 +177,12 @@ test("the class picker offers live classes only, nearest the email's time first"
 });
 
 test("mapping a location from a review item says how many it imported and how many are still open", () => {
-  const done = { ...item, resolved_at: "2026-09-10T03:00:00Z" };
+  const done = { ...item, outcome: "imported" as const, resolved_at: "2026-09-10T03:00:00Z" };
   assert.equal(mappedSummary([done]), "Location mapped. 1 booking imported.");
   assert.equal(mappedSummary([done, done, item]), "Location mapped. 2 bookings imported, 1 still for review.");
+  // Closed because the member had cancelled on ClassPass: not imported, and not still open.
+  const cancelled = { ...done, outcome: "noop" as const };
+  assert.equal(mappedSummary([done, cancelled]), "Location mapped. 1 booking imported.");
 });
 
 test("CPS-110 the setup guide lists each unmapped ClassPass location name once, with how many items wait on it", () => {

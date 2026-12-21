@@ -100,10 +100,14 @@ export function classSeatsJson(d: ClassDetail) {
       position: w.position,
       client: w.client,
       joined_at: w.joinedAt.toISOString(),
+      // `classpass` on a ClassPass waiting entry, which the panel badges.
+      source: w.source,
       payment_status:
         w.paymentStatus.status === 'pending'
           ? { status: 'pending', package_name: w.paymentStatus.packageName }
-          : { status: 'cannot_pay', reason: w.paymentStatus.reason },
+          : w.paymentStatus.status === 'classpass'
+            ? { status: 'classpass' }
+            : { status: 'cannot_pay', reason: w.paymentStatus.reason },
     })),
   }
 }

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -8,15 +9,18 @@ import { ERROR_CODES } from "@/lib/error-codes";
 import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { mappableLocations } from "@/lib/classpass";
+import { displayName } from "@/lib/person-name";
 import {
   bookClassPassReviewItem,
   canBook,
+  createClassHref,
   dismissClassPassReviewItem,
   listClassesNear,
   mapClassPassReviewLocation,
   mappedSummary,
   reviewNextStep,
   reviewReasonLabel,
+  reviewWhatLine,
   type ClassPassReviewItem,
 } from "@/lib/classpass-review";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
@@ -174,11 +178,10 @@ function ReviewRow({
 
   const { hint, primary } = reviewNextStep(item);
   const bookable = canBook(item);
-  const who = item.member_name ?? item.member_email ?? "Unknown member";
-  const what = [
-    item.class_name,
-    item.starts_at ? formatDateTime(timezone, item.starts_at) : null,
-  ].filter(Boolean).join(" · ");
+  const createHref = primary === "create" ? createClassHref(item, timezone) : null;
+  const memberName = item.member_name ? displayName(item.member_name) : null;
+  const who = memberName ?? item.member_email ?? "Unknown member";
+  const what = reviewWhatLine(item, (iso) => formatDateTime(timezone, iso));
 
   async function pickClass() {
     setPicking(true);
@@ -193,9 +196,9 @@ function ReviewRow({
     }
   }
 
-  const bookButton = (variant: "primary" | "ghost") => (
+  const bookButton = (variant: "primary" | "ghost", label = "Book into a class") => (
     <Button size="sm" variant={variant} disabled={busy} onClick={() => void pickClass()}>
-      Book into a class
+      {label}
     </Button>
   );
   const dismissButton = (variant: "secondary" | "ghost") => (
@@ -246,7 +249,7 @@ function ReviewRow({
           <div className="flex flex-wrap gap-2">
             {classes && classes.length > 0 && (
               <Button size="sm" disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
-                Book {item.member_name ?? "member"}
+                Book {memberName ?? "member"}
               </Button>
             )}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicking(false)}>
@@ -276,6 +279,18 @@ function ReviewRow({
                 Map location
               </Button>
               {bookable && bookButton("ghost")}
+              {dismissButton("ghost")}
+            </>
+          )}
+          {primary === "create" && createHref && (
+            <>
+              <Link
+                href={createHref}
+                className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 sm:h-8"
+              >
+                Create class
+              </Link>
+              {bookButton("ghost", "Pick another class")}
               {dismissButton("ghost")}
             </>
           )}

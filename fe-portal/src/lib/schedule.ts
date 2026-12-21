@@ -28,6 +28,36 @@ export function slotFromParams(params: URLSearchParams): Slot | null {
   return { date, start, end };
 }
 
+/**
+ * What else the new-class form was opened with, beyond the slot: a Location to
+ * preselect (only one of the studio's live Locations, else none), a class type
+ * to preselect (the active one whose name matches, case and spaces at the ends
+ * aside, else none), and whether it came from a ClassPass review item, which
+ * sends staff back to the ClassPass page once the class is made.
+ */
+export function classPrefillFromParams(
+  params: URLSearchParams,
+  locations: { id: string; archivedAt?: string | null }[],
+  classTypes: { id: string; name: string }[],
+): { locationId: string | null; classTypeId: string | null; fromClassPass: boolean } {
+  const location = params.get("location");
+  const locationId =
+    location && locations.some((l) => l.id === location && !l.archivedAt) ? location : null;
+  const wanted = params.get("class_type")?.trim().toLowerCase();
+  const classTypeId = wanted ? (classTypes.find((c) => c.name.trim().toLowerCase() === wanted)?.id ?? null) : null;
+  return { locationId, classTypeId, fromClassPass: params.get("from") === "classpass" };
+}
+
+/** Where the new-class form goes once a class is made, and what it says. */
+export function afterClassCreated(fromClassPass: boolean): { href: string; toast: string | null } {
+  return fromClassPass
+    ? {
+        href: "/admin/classpass?tab=bookings",
+        toast: "Class created. Any ClassPass bookings for it have been booked in.",
+      }
+    : { href: "/admin/schedule", toast: null };
+}
+
 // The portal's schedule surface: reading, editing and cancelling a scheduled
 // event, plus the one mapping from a backend error code to the sentence an
 // admin reads. Shapes mirror be/src/routes/portal/{class-detail,timetable-read,

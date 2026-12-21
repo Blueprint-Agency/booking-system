@@ -5,6 +5,7 @@
 
 import type { Api } from "@/lib/api";
 import type { ClassPassLocationMapping, ClassPassOutcome } from "@/lib/classpass";
+import { localClock, localDate } from "@/lib/studio-time";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
 
 export type ClassPassReviewReason =
@@ -30,6 +31,8 @@ export interface ClassPassReviewItem {
   class_name: string | null;
   /** As ClassPass wrote it. */
   location_name: string | null;
+  /** The studio's Location that ClassPass name is mapped to; null while unmapped. */
+  mapped_location: { id: string; name: string } | null;
   starts_at: string | null;
   member_name: string | null;
   member_email: string | null;
@@ -67,13 +70,14 @@ export function reviewReasonLabel(reason: ClassPassReviewReason | null): string 
 }
 
 /** The one action a review row leads with; the others stay as quiet text buttons. */
-export type ReviewPrimary = "map" | "book" | "dismiss";
+export type ReviewPrimary = "map" | "create" | "book" | "dismiss";
 
 /**
  * What a review row tells staff in one line, and which action it leads with:
- * map an unmapped location (which imports it), book a booking the importer
- * couldn't place, or dismiss what needs no booking (a repeat, a cancellation,
- * a removed member, an email nothing can be read from).
+ * map an unmapped location (which imports it), create the class a booking
+ * names when there is none at that time, book a booking the importer couldn't
+ * place, or dismiss what needs no booking (a repeat, a cancellation, a removed
+ * member, an email nothing can be read from).
  */
 export function reviewNextStep(item: ClassPassReviewItem): { hint: string; primary: ReviewPrimary } {
   if (item.kind === "cancellation") {
@@ -86,7 +90,9 @@ export function reviewNextStep(item: ClassPassReviewItem): { hint: string; prima
         ? { hint: `“${item.location_name}” isn’t linked to one of your locations yet.`, primary: "map" }
         : { hint: "The email named no location. Pick the class they meant.", primary: book };
     case "no_class":
-      return { hint: "No class at that time and location. Pick the class they meant.", primary: book };
+      return canCreateClass(item)
+        ? { hint: "No class at that time and location. Create it, or pick another class.", primary: "create" }
+        : { hint: "No class at that time and location. Pick the class they meant.", primary: book };
     case "ambiguous_class":
       return { hint: "More than one class at that time. Pick the right one.", primary: book };
     case "class_cancelled":
@@ -115,6 +121,45 @@ export function canBook(item: ClassPassReviewItem): boolean {
     item.reason !== "client_deleted" &&
     Boolean(item.reservation_id && item.member_email && item.member_name)
   );
+}
+
+/** Whether "Create class" can be offered: a booking whose email gave the class's time. */
+export function canCreateClass(item: ClassPassReviewItem): boolean {
+  return canBook(item) && Boolean(item.starts_at);
+}
+
+/** How long a class created from a review item runs, until staff change it. */
+const CREATED_CLASS_MINUTES = 60;
+
+/**
+ * The new-class form's address, filled in from a review item: its day and
+ * start time on the studio's clock, an hour long (ending at 23:59 rather than
+ * past midnight), its mapped Location when there is one, and ClassPass's class
+ * name for the form to match to a class type. `from=classpass` sends staff back
+ * here once the class is made. Null when the email gave no time.
+ */
+export function createClassHref(item: ClassPassReviewItem, timezone: string): string | null {
+  if (!item.starts_at) return null;
+  const start = localClock(timezone, item.starts_at);
+  const [h, m] = start.split(":").map(Number);
+  const endMinutes = Math.min(h! * 60 + m! + CREATED_CLASS_MINUTES, 23 * 60 + 59);
+  const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
+  const params = new URLSearchParams({ date: localDate(timezone, item.starts_at), start, end });
+  if (item.mapped_location) params.set("location", item.mapped_location.id);
+  if (item.class_name?.trim()) params.set("class_type", item.class_name.trim());
+  params.set("from", "classpass");
+  return `/admin/schedule/new/class?${params.toString()}`;
+}
+
+/** Where the booking was for, in one line: class · day and time · location. */
+export function reviewWhatLine(item: ClassPassReviewItem, formatWhen: (iso: string) => string): string {
+  return [
+    item.class_name,
+    item.starts_at ? formatWhen(item.starts_at) : null,
+    item.mapped_location?.name ?? item.location_name,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The day around the email's time (or its arrival) to look for classes in. */
@@ -184,8 +229,9 @@ export function unmappedLocations(items: ClassPassReviewItem[]): { name: string;
 
 /** The toast after mapping a location from a review item. */
 export function mappedSummary(items: ClassPassReviewItem[]): string {
-  const imported = items.filter((i) => i.resolved_at).length;
-  const open = items.length - imported;
+  // One closed because the member had cancelled on ClassPass is neither.
+  const imported = items.filter((i) => i.outcome === "imported" || i.outcome === "waitlisted").length;
+  const open = items.filter((i) => !i.resolved_at).length;
   const booked = imported === 1 ? "1 booking imported" : `${imported} bookings imported`;
   return open === 0 ? `Location mapped. ${booked}.` : `Location mapped. ${booked}, ${open} still for review.`;
 }

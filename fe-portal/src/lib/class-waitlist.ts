@@ -27,13 +27,17 @@ export type SelectionRefusal =
 /** Whether the member's packages could pay if they were added now. */
 export type WaitlistPaymentStatus =
   | { status: "pending"; package_name: string }
-  | { status: "cannot_pay"; reason: SelectionRefusal };
+  | { status: "cannot_pay"; reason: SelectionRefusal }
+  /** A ClassPass booking for a full class: ClassPass pays, no package is asked. */
+  | { status: "classpass" };
 
 export interface WaitlistRow {
   entry_id: string;
   position: number;
   client: { id: string; name: string };
   joined_at: string;
+  /** How the member joined: on their own, or through a ClassPass booking for a full class. */
+  source: "member" | "classpass";
   payment_status: WaitlistPaymentStatus;
 }
 
@@ -52,11 +56,17 @@ const CANNOT_PAY: Record<SelectionRefusal, string> = {
   not_accepted: NOT_ACCEPTED_REASON,
 };
 
-/** "Pending: <package>" or "Can't pay: <reason>". */
+/** "Pending: <package>", "Can't pay: <reason>", or "Booked through ClassPass". */
 export function paymentStatusLine(p: WaitlistPaymentStatus): string {
+  if (p.status === "classpass") return "Booked through ClassPass";
   return p.status === "pending"
     ? `Pending: ${p.package_name}`
     : `Can't pay: ${CANNOT_PAY[p.reason] ?? p.reason}`;
+}
+
+/** Whether the row's payment is settled: a package can pay, or ClassPass does. */
+export function waitlistCanPay(p: WaitlistPaymentStatus): boolean {
+  return p.status !== "cannot_pay";
 }
 
 /** The session page's "Waitlist N / M" stat. */

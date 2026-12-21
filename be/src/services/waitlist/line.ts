@@ -29,8 +29,18 @@ export const waitlistEnabled = (tenantId: string): boolean => isEnabled(tenantId
 
 type Reader = typeof db | Tx
 
+/**
+ * A place in a class's live line. `classpassReservationId` is set on a
+ * ClassPass waiting entry: a ClassPass booking that found the class full,
+ * booked as a ClassPass booking when it gets a seat.
+ */
+export interface WaitingEntry extends LineEntry {
+  classId: string
+  classpassReservationId: string | null
+}
+
 /** The `waiting` rows of these classes that are still live, in no order. */
-async function liveWaiting(reader: Reader, tenantId: string, classIds: string[], now: Date) {
+async function liveWaiting(reader: Reader, tenantId: string, classIds: string[], now: Date): Promise<WaitingEntry[]> {
   if (classIds.length === 0) return []
   return reader
     .select({
@@ -38,6 +48,7 @@ async function liveWaiting(reader: Reader, tenantId: string, classIds: string[],
       classId: waitlistEntries.classId,
       clientId: waitlistEntries.clientId,
       joinedAt: waitlistEntries.joinedAt,
+      classpassReservationId: waitlistEntries.classpassReservationId,
     })
     .from(waitlistEntries)
     .innerJoin(classes, and(eq(classes.tenantId, waitlistEntries.tenantId), eq(classes.id, waitlistEntries.classId)))
@@ -59,7 +70,7 @@ export async function waitingCounts(tenantId: string, classIds: string[], now: D
 }
 
 /** A class's live line, in queue order. Pass the transaction holding the class lock. */
-export async function waitingLine(reader: Reader, tenantId: string, classId: string, now: Date): Promise<LineEntry[]> {
+export async function waitingLine(reader: Reader, tenantId: string, classId: string, now: Date): Promise<WaitingEntry[]> {
   return inLine(await liveWaiting(reader, tenantId, [classId], now))
 }
 
@@ -197,6 +208,8 @@ export interface ClassWaitlistEntry {
   clientName: string
   joinedAt: Date
   position: number
+  /** Set on a ClassPass waiting entry. */
+  classpassReservationId: string | null
 }
 
 /** Several classes' live lines with who is in them, in queue order — the check-in desk's. A class with no line is absent. */
@@ -227,6 +240,7 @@ export async function listForClasses(
         clientName: nameOf.get(e.clientId) ?? '',
         joinedAt: e.joinedAt,
         position: i + 1,
+        classpassReservationId: e.classpassReservationId,
       })),
     )
   }
@@ -260,6 +274,7 @@ export async function listForClass(
     clientName: nameOf.get(e.clientId) ?? '',
     joinedAt: e.joinedAt,
     position: i + 1,
+    classpassReservationId: e.classpassReservationId,
   }))
 }
 

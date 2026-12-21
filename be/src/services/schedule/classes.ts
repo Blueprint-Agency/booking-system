@@ -21,6 +21,7 @@ import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './p
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
 import { sendPromotionEmails } from '../waitlist/promote'
 import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
 
 /** What an instructor would notice changing about a class row. */
 const snapshotOf = (c: Pick<typeof classes.$inferSelect, 'startsAt' | 'endsAt' | 'locationId' | 'roomId'>) => ({
@@ -83,7 +84,7 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
   await assertClassTypeInStudio(tenantId, input.classTypeId)
 
-  return db.transaction(async tx => {
+  const created = await db.transaction(async tx => {
     await assertAvailable(
       tx,
       tenantId,
@@ -155,6 +156,9 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
     )
     return row
   })
+  // A ClassPass booking kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, [created.id], input.createdByStaffId)
+  return created
 }
 
 export interface UpdateClassInput {

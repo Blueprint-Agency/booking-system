@@ -172,8 +172,16 @@ describe('a ClassPass booking', { skip: integrationTestsEnabled ? false : SKIP_R
 
   /* ── acting ─────────────────────────────────────────────────────────── */
 
-  const classPassBook = (at: Studio, who: Member, classId: string, id = reservationId()) =>
+  const classPassPlace = (at: Studio, who: Member, classId: string, id = reservationId()) =>
     bookSvc.classPassBookClass(at.id, { clientId: who.clientId, classId, reservationId: id })
+
+  /** A ClassPass booking that must take a seat. */
+  async function classPassBook(at: Studio, who: Member, classId: string, id = reservationId()) {
+    const placed = await classPassPlace(at, who, classId, id)
+    assert.equal(placed.placed, 'booked', 'the ClassPass booking took a seat')
+    if (placed.placed !== 'booked') throw new Error('unreachable')
+    return placed
+  }
 
   async function memberBook(who: Member, classId: string): Promise<string> {
     const res = await harness.app.request('/api/v1/me/bookings/class', {
@@ -325,15 +333,16 @@ describe('a ClassPass booking', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.deepEqual(afterwards.rows, before.rows)
   })
 
-  test('CPS-03 a ClassPass booking takes Online, then Buffer, then an Overbook seat, and is never refused for capacity', async () => {
+  test('CPS-03 a ClassPass booking takes Online, then Buffer, then goes onto the waiting list, never an Overbook seat', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY), { capacityOnline: 1, capacityBuffer: 1 })
-    const seats: string[] = []
+    const placed: string[] = []
     for (const name of ['dee-seat', 'eve-seat', 'fay-seat']) {
-      seats.push((await classPassBook(one, await member(one, name), classId)).seat)
+      const p = await classPassPlace(one, await member(one, name), classId)
+      placed.push(p.placed === 'booked' ? p.seat : p.placed)
     }
-    assert.deepEqual(seats, ['online', 'buffer', 'overbook'])
+    assert.deepEqual(placed, ['online', 'buffer', 'waitlisted'])
 
     const roster = await adminRoster(one, classId)
     assert.deepEqual(
@@ -341,8 +350,11 @@ describe('a ClassPass booking', { skip: integrationTestsEnabled ? false : SKIP_R
       [
         ['buffer', 'classpass'],
         ['online', 'classpass'],
-        ['overbook', 'classpass'],
       ],
+    )
+    assert.deepEqual(
+      (roster.waitlist as Record<string, any>[]).map(w => w.source),
+      ['classpass'],
     )
   })
 

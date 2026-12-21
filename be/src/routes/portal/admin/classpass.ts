@@ -26,9 +26,13 @@ const locationSchema = z.object({ location_id: z.string().uuid() })
 const bookingsQuery = z.object({ range: z.enum(['upcoming', 'past']).default('upcoming') })
 const confirmSchema = z.object({ booking_ids: z.array(z.string().uuid()).min(1).max(500) })
 
+/** A booking row, or a ClassPass waiting entry's (`kind: 'waitlist'`: `id` is the entry's, a booking's fields null). */
 function serializeBooking(row: bookingSvc.ClassPassBookingRow) {
   return {
+    kind: row.kind,
+    id: row.id,
     booking_id: row.bookingId,
+    reservation_id: row.reservationId,
     client: row.client,
     class: {
       id: row.class.id,
@@ -43,6 +47,7 @@ function serializeBooking(row: bookingSvc.ClassPassBookingRow) {
     booked_at: row.bookedAt,
     confirmed_at: row.confirmedAt,
     confirmed_by: row.confirmedBy,
+    waitlist: row.waitlist,
   }
 }
 
@@ -65,6 +70,8 @@ function serializeReviewItem(item: reviewSvc.ClassPassReviewItem) {
     booking_id: item.bookingId,
     resolved_at: item.resolvedAt,
     resolved_by_staff_id: item.resolvedByStaffId,
+    // The studio Location its ClassPass location maps to; null when unmapped.
+    mapped_location: item.mappedLocation,
   }
 }
 

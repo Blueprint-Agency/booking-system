@@ -1,10 +1,11 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db'
-import { classpassInboundEmails } from '../../db/schema'
+import { classpassInboundEmails, classpassLocationMappings, locations } from '../../db/schema'
 import type { ClassPassEmailKind, ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { confirmClassPassBookings } from './bookings'
 import { placeClassPassBooking } from './import-booking'
+import { normaliseClassPassLocation } from './location-name'
 import { mapClassPassLocationName, type ClassPassLocationMapping } from './locations'
 import { parseClassPassBooking } from './parse'
 import { isOpen, OPEN_OUTCOMES, recordPlaced } from './review-items'
@@ -40,6 +41,28 @@ export type ClassPassReviewItem = {
   bookingId: string | null
   resolvedAt: Date | null
   resolvedByStaffId: string | null
+  /** The studio Location the item's ClassPass location maps to; null when it is unmapped. */
+  mappedLocation: { id: string; name: string } | null
+}
+
+type ItemRow = Omit<ClassPassReviewItem, 'mappedLocation'>
+
+/** Each item with the Location its ClassPass location name maps to, read once for them all. */
+async function withMappedLocations(tenantId: string, rows: ItemRow[]): Promise<ClassPassReviewItem[]> {
+  if (rows.length === 0) return []
+  const mappings = await db
+    .select({ name: classpassLocationMappings.locationName, id: locations.id, locationName: locations.name })
+    .from(classpassLocationMappings)
+    .innerJoin(
+      locations,
+      and(eq(locations.tenantId, classpassLocationMappings.tenantId), eq(locations.id, classpassLocationMappings.locationId)),
+    )
+    .where(eq(classpassLocationMappings.tenantId, tenantId))
+  const byName = new Map(mappings.map(m => [m.name, { id: m.id, name: m.locationName }]))
+  return rows.map(r => ({
+    ...r,
+    mappedLocation: (r.locationName && byName.get(normaliseClassPassLocation(r.locationName))) || null,
+  }))
 }
 
 const columns = {
@@ -64,11 +87,12 @@ const columns = {
 
 /** Every open item, oldest first. */
 export async function listClassPassReview(tenantId: string): Promise<ClassPassReviewItem[]> {
-  return db
+  const rows = await db
     .select(columns)
     .from(classpassInboundEmails)
     .where(and(eq(classpassInboundEmails.tenantId, tenantId), isOpen))
     .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
+  return withMappedLocations(tenantId, rows)
 }
 
 async function readItem(tenantId: string, id: string): Promise<ClassPassReviewItem> {
@@ -77,7 +101,8 @@ async function readItem(tenantId: string, id: string): Promise<ClassPassReviewIt
     .from(classpassInboundEmails)
     .where(and(eq(classpassInboundEmails.tenantId, tenantId), eq(classpassInboundEmails.id, id)))
   if (!row) throw new NotFoundError('classpass_review_not_found')
-  return row
+  const [item] = await withMappedLocations(tenantId, [row])
+  return item!
 }
 
 /** The open item, locked so two Admins cannot both close it; refused when it is not open. */
@@ -102,7 +127,8 @@ async function lockOpenItem(tenantId: string, id: string) {
 
 /**
  * Books the item's member into the class the Admin picked, as a ClassPass
- * booking with the email's reservation ID. Booking needs only what the class
+ * booking with the email's reservation ID; a full class puts them in its line
+ * as a ClassPass waiting entry instead, and the item closes `waitlisted`. Booking needs only what the class
  * does not give: the reservation ID and the member's name and email; the time
  * and location are the class's. The member is found by email or created, as
  * the importer does. Refused when the item is not a booking
@@ -128,9 +154,13 @@ export async function bookClassPassReviewItem(
       ? new ConflictError('already_booked')
       : new ConflictError('classpass_client_deleted')
   }
+  // A full class puts the member in its line (`waitlisted`), which closes the
+  // item as a booking does.
   await recordPlaced(tenantId, id, placed, staffId)
   // The Admin chose this class for this member: they have seen the booking, so it is never New.
-  if (placed.bookingId) await confirmClassPassBookings(tenantId, [placed.bookingId], staffId)
+  if (placed.outcome === 'imported' && placed.bookingId) {
+    await confirmClassPassBookings(tenantId, [placed.bookingId], staffId)
+  }
   return readItem(tenantId, id)
 }
 
@@ -167,5 +197,5 @@ export async function mapClassPassReviewLocation(
         .where(and(eq(classpassInboundEmails.tenantId, tenantId), inArray(classpassInboundEmails.id, rerun)))
         .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
     : []
-  return { mapping, items }
+  return { mapping, items: await withMappedLocations(tenantId, items) }
 }

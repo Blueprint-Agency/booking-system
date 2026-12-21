@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowRight, Copy, Loader2, RefreshCw } from "lucide-react";
+import { Copy, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button, LoadFailure, PageHeader, Tabs, TabsList, TabsTrigger } from "@/components/ui";
 import { useAttention } from "@/components/attention/attention-provider";
@@ -18,13 +18,11 @@ import { listClassPassReview, type ClassPassReviewItem } from "@/lib/classpass-r
 import {
   getClassPass,
   outcomeRows,
-  overbookedHeadline,
   regenerateClassPassAddress,
   ROSTER_DIFFERENCE_LABELS,
   setClassPassEnabled,
   SETUP_POLL_MS,
   setupGuide,
-  type ClassPassOverbooked,
   type ClassPassSettings,
   type ClassPassStatus,
 } from "@/lib/classpass";
@@ -42,7 +40,7 @@ function tabFromUrl(): Tab | null {
 /**
  * ClassPass: the bookings ClassPass members make, imported from the emails the
  * studio forwards to its ClassPass address. Two tabs: Bookings, what needs a
- * person (review items, overbooked classes, roster differences), and Setup
+ * person (review items, new bookings, roster differences), and Setup
  * (the guide, the import switch, the address, location names, what arrived).
  * Setup opens first until the guide is complete, Bookings after.
  * Admins only; the backend refuses instructors.
@@ -193,11 +191,7 @@ export default function ClassPassPage() {
 
   const guide = setupGuide(status.setup);
   const shown: Tab = tab ?? (guide.complete ? "bookings" : "setup");
-  const toDo =
-    (items?.length ?? 0) +
-    overbookedClasses(status.overbooked).length +
-    status.roster_check.differences.length +
-    (newCount ?? 0);
+  const toDo = (items?.length ?? 0) + status.roster_check.differences.length + (newCount ?? 0);
   const doneSteps = guide.steps.filter((s) => s.done).length;
 
   function choose(next: string) {
@@ -253,12 +247,15 @@ export default function ClassPassPage() {
             onReload={reloadReview}
             onChanged={afterReviewChange}
           />
-          <Overbooked overbooked={status.overbooked} />
           <ClassPassBookings
             api={api}
             revision={bookingsRevision}
             onNewCount={setNewCount}
             onConfirmed={attention.refresh}
+            onRemoved={() => {
+              refreshStatus();
+              attention.refresh();
+            }}
           />
           <RosterCheck status={status} />
         </div>
@@ -305,52 +302,6 @@ function ImportState({ enabled }: { enabled: boolean }) {
       <span aria-hidden className={`h-2 w-2 rounded-full ${enabled ? "bg-sage" : "bg-border"}`} />
       {enabled ? "Import on" : "Import off"}
     </span>
-  );
-}
-
-/** The ClassPass bookings in Overbook seats, one row per class: who to expect beyond its seats. */
-function overbookedClasses(overbooked: ClassPassOverbooked[]) {
-  const byClass = new Map<string, { classId: string; className: string; startsAt: string; names: string[] }>();
-  for (const o of overbooked) {
-    const row = byClass.get(o.class_id) ?? { classId: o.class_id, className: o.class_name, startsAt: o.starts_at, names: [] };
-    row.names.push(o.client_name);
-    byClass.set(o.class_id, row);
-  }
-  return [...byClass.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-}
-
-function Overbooked({ overbooked }: { overbooked: ClassPassOverbooked[] }) {
-  const timezone = useStudioZone();
-  const rows = overbookedClasses(overbooked);
-  if (rows.length === 0) return null;
-  return (
-    <section aria-labelledby="classpass-overbooked-heading">
-      <h2 id="classpass-overbooked-heading" className="text-base font-semibold text-ink">
-        Over capacity<span className="ml-1.5 font-normal text-muted">{rows.length}</span>
-      </h2>
-      <p className="mb-3 mt-0.5 text-sm text-muted">{overbookedHeadline(overbooked)} Make room, or contact the member.</p>
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-        {rows.map((r) => (
-          <li key={r.classId}>
-            <Link
-              href={`/admin/schedule/class/${r.classId}`}
-              className="flex items-center gap-3 px-4 py-3 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
-            >
-              <AlertTriangle aria-hidden className="h-4 w-4 shrink-0 text-warning" />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium text-ink">
-                  {r.className} · {formatDateTime(timezone, r.startsAt)}
-                </span>
-                <span className="block text-sm text-muted">
-                  {r.names.length} over: {r.names.join(", ")}
-                </span>
-              </span>
-              <ArrowRight aria-hidden className="h-4 w-4 shrink-0 text-muted" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

@@ -349,6 +349,7 @@ describe('importing a ClassPass booking email', { skip: integrationTestsEnabled 
     await harness.db.execute(sql`DELETE FROM check_ins WHERE booking_id IN (SELECT id FROM bookings WHERE class_id IN (${ourClasses}))`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM credit_movements WHERE client_id IN (${clients})`)
+    await harness.db.execute(sql`DELETE FROM waitlist_entries WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
@@ -544,7 +545,7 @@ describe('importing a ClassPass booking email', { skip: integrationTestsEnabled 
     assert.equal((await roster(two, classId)).length, 1)
   })
 
-  test('CPS-36 a full class takes an Overbook seat, every Admin is emailed, and the ClassPass page flags it', async () => {
+  test('CPS-36 a full class puts the member on its waiting list as a ClassPass waiting entry, takes no Overbook seat, and emails nobody', async () => {
     const startsAt = nextStart()
     const classId = await addClass(one, startsAt, { capacityOnline: 1, capacityBuffer: 0 })
     await receive(one, bookingEmail(one, startsAt))
@@ -552,19 +553,24 @@ describe('importing a ClassPass booking email', { skip: integrationTestsEnabled 
     sent.splice(0)
     const eve = await member(one, 'eve-overbook')
 
-    await receive(one, bookingEmail(one, startsAt, { memberName: eve.name, memberEmail: eve.email }))
+    const result = await receive(one, bookingEmail(one, startsAt, { memberName: eve.name, memberEmail: eve.email }))
 
-    const seat = (await roster(one, classId)).find(a => a.client.id === eve.clientId)?.seat
-    assert.equal(seat, 'overbook')
-    const mail = sent.splice(0)
-    assert.ok(
-      mail.some(m => m.to === one.admin.email && /overbooked/i.test(m.subject)),
-      `an Admin is emailed: ${JSON.stringify(mail.map(m => [m.to, m.subject]))}`,
+    assert.deepEqual([result.outcome, result.reason, result.bookingId], ['waitlisted', null, null])
+    assert.equal((await roster(one, classId)).some(a => a.client.id === eve.clientId), false, 'no seat is taken')
+    const detail = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, { headers: one.admin.headers }),
+      200,
     )
-    assert.equal(mail.some(m => m.to === eve.email), false, 'the member is not')
-    const flagged = (await status(one)).overbooked as Record<string, any>[]
-    assert.equal(flagged.length, flaggedBefore + 1)
-    assert.ok(flagged.some(f => f.class_id === classId && f.client_name === eve.name))
+    assert.deepEqual(
+      (detail.waitlist as Record<string, any>[]).map(w => [w.client.id, w.source]),
+      [[eve.clientId, 'classpass']],
+    )
+    assert.deepEqual(
+      sent.splice(0).map(m => [m.to, m.subject]),
+      [],
+      'neither an Admin nor the member is emailed',
+    )
+    assert.equal(((await status(one)).overbooked as unknown[]).length, flaggedBefore, 'nothing is flagged overbooked')
   })
 
   test('CPS-37 the same email twice, and the same reservation in a second email, book once; the second is no change', async () => {

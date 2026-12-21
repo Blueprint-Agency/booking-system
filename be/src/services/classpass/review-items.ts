@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
-import { db } from '../../db'
-import { classpassInboundEmails } from '../../db/schema'
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { afterCommit, db } from '../../db'
+import { classes, classpassInboundEmails, classpassLocationMappings, classpassSettings } from '../../db/schema'
 import type { ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { reportError } from '../../shared/logger'
+import { tenantTimezone } from '../tenants/tenants'
 import { placeClassPassBooking } from './import-booking'
 import { normaliseClassPassLocation } from './location-name'
 import { parseClassPassBooking } from './parse'
@@ -71,35 +72,187 @@ export async function recordPlaced(tenantId: string, id: string, placed: Placed,
  * normalises to one of `names`, after its mapping changed. Each one that now
  * places is booked and closed in `staffId`'s name; the rest stay open with
  * their new reason. A booking kept while the import was off is left for the
- * Admin to decide on. Returns the ids it re-ran, oldest first.
+ * Admin to decide on, and one whose reservation ClassPass has since cancelled
+ * is closed, not booked. Returns the ids it re-ran, oldest first.
+ *
+ * `starts`, given when classes were created, narrows it to the items for one
+ * of those starts.
  */
-export async function rerunOpenReviewAt(tenantId: string, names: string[], staffId: string | null): Promise<string[]> {
-  const open = await db
+export async function rerunOpenReviewAt(
+  tenantId: string,
+  names: string[],
+  staffId: string | null,
+  starts?: ClassStart[],
+): Promise<string[]> {
+  const candidates = await db
+    .select({
+      id: classpassInboundEmails.id,
+      locationName: classpassInboundEmails.locationName,
+      startsAt: classpassInboundEmails.startsAt,
+    })
+    .from(classpassInboundEmails)
+    .where(rerunnable(tenantId))
+  const ids = candidates
+    .filter(c => c.locationName && names.includes(normaliseClassPassLocation(c.locationName)))
+    .filter(c => !starts || mayStartAt(c.startsAt, starts))
+    .map(c => c.id)
+  if (ids.length === 0) return []
+
+  // Read again under the lock: another request may have closed one since.
+  const locked = await db
     .select({
       id: classpassInboundEmails.id,
       text: classpassInboundEmails.text,
       html: classpassInboundEmails.html,
-      locationName: classpassInboundEmails.locationName,
+      reservationId: classpassInboundEmails.reservationId,
     })
     .from(classpassInboundEmails)
-    .where(
-      and(
-        eq(classpassInboundEmails.tenantId, tenantId),
-        isOpen,
-        eq(classpassInboundEmails.kind, 'booking'),
-        or(isNull(classpassInboundEmails.reviewReason), ne(classpassInboundEmails.reviewReason, 'import_off')),
-      ),
-    )
+    .where(and(rerunnable(tenantId), inArray(classpassInboundEmails.id, ids)))
     .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
     .for('update')
-  const fromThere = open.filter(o => o.locationName && names.includes(normaliseClassPassLocation(o.locationName)))
+  const items = starts ? locked.filter(o => namesStart(o, starts)) : locked
+  const cancelled = await cancelledOnClassPass(
+    tenantId,
+    items.flatMap(o => (o.reservationId ? [o.reservationId] : [])),
+  )
 
-  for (const o of fromThere) {
+  for (const o of items) {
+    if (o.reservationId && cancelled.has(o.reservationId)) {
+      await closeCancelledReview(tenantId, o.reservationId)
+      continue
+    }
     const placed = await placeIsolated(() => placeClassPassBooking(tenantId, parseClassPassBooking(o)), {
       tenantId,
       inboundEmailId: o.id,
     })
     await recordPlaced(tenantId, o.id, placed, staffId)
   }
-  return fromThere.map(o => o.id)
+  return items.map(o => o.id)
+}
+
+const rerunnable = (tenantId: string) =>
+  and(
+    eq(classpassInboundEmails.tenantId, tenantId),
+    isOpen,
+    eq(classpassInboundEmails.kind, 'booking'),
+    or(isNull(classpassInboundEmails.reviewReason), ne(classpassInboundEmails.reviewReason, 'import_off')),
+  )
+
+/** When a class starts: the instant, and `YYYY-MM-DD HH:MM:SS` on the studio's clock. */
+type ClassStart = { startsAt: Date; wallTime: string }
+
+/**
+ * Whether an item's stored start is near enough to one of `starts` to read its
+ * email. Deliberately wide: the stored instant can differ from the class's by
+ * a daylight-saving shift, or by any zone change since. An item with no stored
+ * start (its placing failed) is always read. `namesStart` then decides.
+ */
+const NEAR_MS = 27 * 60 * 60 * 1000
+const mayStartAt = (stored: Date | null, starts: ClassStart[]) =>
+  !stored || starts.some(s => Math.abs(s.startsAt.getTime() - stored.getTime()) <= NEAR_MS)
+
+/** Whether the email names one of `starts` on the studio's clock, as the import matches a class. */
+function namesStart(message: { text: string | null; html: string | null }, starts: ClassStart[]): boolean {
+  try {
+    const { localDate, localTime } = parseClassPassBooking(message)
+    return !!localDate && !!localTime && starts.some(s => s.wallTime === `${localDate} ${localTime}:00`)
+  } catch {
+    // Unreadable: no class created can be the one it means.
+    return false
+  }
+}
+
+/** Which of these reservations ClassPass has cancelled: a trusted cancellation email for it was kept, whatever came of it. */
+async function cancelledOnClassPass(tenantId: string, reservationIds: string[]): Promise<Set<string>> {
+  if (reservationIds.length === 0) return new Set()
+  const rows = await db
+    .select({ reservationId: classpassInboundEmails.reservationId })
+    .from(classpassInboundEmails)
+    .where(
+      and(
+        eq(classpassInboundEmails.tenantId, tenantId),
+        eq(classpassInboundEmails.kind, 'cancellation'),
+        ne(classpassInboundEmails.outcome, 'refused'),
+        inArray(classpassInboundEmails.reservationId, reservationIds),
+      ),
+    )
+  return new Set(rows.flatMap(r => (r.reservationId ? [r.reservationId] : [])))
+}
+
+/**
+ * Closes the open booking items for a reservation the member cancelled on
+ * ClassPass: `noop`, since the booking email changed nothing here, and
+ * resolved by nobody. Returns whether there was one.
+ */
+export async function closeCancelledReview(tenantId: string, reservationId: string): Promise<boolean> {
+  const closed = await db
+    .update(classpassInboundEmails)
+    .set({ outcome: 'noop', reviewReason: null, resolvedAt: new Date(), resolvedByStaffId: null })
+    .where(
+      and(
+        eq(classpassInboundEmails.tenantId, tenantId),
+        isOpen,
+        eq(classpassInboundEmails.kind, 'booking'),
+        eq(classpassInboundEmails.reservationId, reservationId),
+      ),
+    )
+    .returning({ id: classpassInboundEmails.id })
+  return closed.length > 0
+}
+
+/**
+ * Runs the import again on the open booking items these new classes could
+ * place: those whose ClassPass location maps to a class's Location and that
+ * name a class's start. Nothing while the import is off, when nothing is
+ * booked without an Admin.
+ */
+async function rerunOpenReviewForClasses(tenantId: string, classIds: string[], staffId: string): Promise<void> {
+  const [settings] = await db
+    .select({ enabled: classpassSettings.enabled })
+    .from(classpassSettings)
+    .where(eq(classpassSettings.tenantId, tenantId))
+  if (!settings?.enabled) return
+  const timezone = await tenantTimezone(tenantId)
+  const created = await db
+    .select({
+      locationId: classes.locationId,
+      startsAt: classes.startsAt,
+      wallTime: sql<string>`to_char(${classes.startsAt} at time zone ${timezone}, 'YYYY-MM-DD HH24:MI:SS')`,
+    })
+    .from(classes)
+    .where(and(eq(classes.tenantId, tenantId), inArray(classes.id, classIds)))
+  if (created.length === 0) return
+  const names = await db
+    .select({ name: classpassLocationMappings.locationName })
+    .from(classpassLocationMappings)
+    .where(
+      and(
+        eq(classpassLocationMappings.tenantId, tenantId),
+        inArray(classpassLocationMappings.locationId, [...new Set(created.map(c => c.locationId))]),
+      ),
+    )
+  if (names.length === 0) return
+  await rerunOpenReviewAt(
+    tenantId,
+    names.map(n => n.name),
+    staffId,
+    created,
+  )
+}
+
+/**
+ * After classes are created, once the request has committed: the open
+ * ClassPass review they could place is run again in the creator's name, once
+ * for all the classes the request made. Never fails the class creation: a fault is
+ * logged and the items stay open.
+ */
+export function rerunReviewAfterClassesCreated(tenantId: string, classIds: string[], staffId: string): void {
+  if (classIds.length === 0) return
+  afterCommit(async () => {
+    try {
+      await rerunOpenReviewForClasses(tenantId, classIds, staffId)
+    } catch (err) {
+      reportError(err, 'classpass review: re-run after a class was created failed', { scope: 'classpass-import', tenantId })
+    }
+  })
 }

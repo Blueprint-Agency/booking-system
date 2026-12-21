@@ -311,7 +311,9 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const extra1 = await book(studio, classId, 'c', 'overbook', 'classpass')
     const extra2 = await book(studio, classId, 'd', 'overbook', 'classpass')
 
-    assert.equal((await summary(admin)).by_group.classpass, 1)
+    const counted = await summary(admin)
+    assert.equal(counted.needs_action, 1)
+    assert.equal(counted.by_group.classpass ?? 0, 0, 'the ClassPass page does not list it, so its badge does not count it')
     const item = itemsOf(await panel(admin))[0]!
     assert.equal(item.id, `classpass_overbooked:${classId}`)
     assert.equal(item.kind, 'classpass_overbooked')
@@ -328,10 +330,14 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const past = await futureClass(studio, 1, new Date(Date.now() - 3 * HOUR))
     await book(studio, past, 'e', 'overbook', 'classpass')
     // (An ended class may still owe a check-in; that is another kind, so look at ClassPass only.)
-    assert.equal((await summary(admin)).by_group.classpass ?? 0, 0, 'a class that has ended is not listed')
+    assert.deepEqual(
+      itemsOf(await panel(admin)).filter(i => i.kind === 'classpass_overbooked'),
+      [],
+      'a class that has ended is not listed',
+    )
   })
 
-  test('ATN-194 the ClassPass badge counts only the open location’s overbooked classes, while the bubble counts them all and a review item with no location counts at both', async () => {
+  test('ATN-194 the ClassPass badge counts a review item at every location and no overbooked class, while the bubble counts them all', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')
     const [second] = await harness.db
@@ -349,9 +355,9 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const at = async (locationId?: string) =>
       json(await send(`/portal/attention/summary${locationId ? `?location_id=${locationId}` : ''}`, admin.headers), 200)
     assert.equal((await at()).needs_action, 4, 'three overbooked classes and one review item, across the studio')
-    assert.equal((await at()).by_group.classpass, 4)
-    assert.equal((await at(studio.locationId)).by_group.classpass, 2, 'one class here, plus the review item that belongs to no location')
-    assert.equal((await at(annex.locationId)).by_group.classpass, 3, 'two classes at the annex, plus the review item')
+    assert.equal((await at()).by_group.classpass, 1, 'the review item only: the ClassPass page lists no overbooked class')
+    assert.equal((await at(studio.locationId)).by_group.classpass, 1, 'the review item belongs to no location')
+    assert.equal((await at(annex.locationId)).by_group.classpass, 1, 'so it counts here too')
     assert.equal((await at(annex.locationId)).needs_action, 4, 'the bubble does not move with the workspace')
   })
 

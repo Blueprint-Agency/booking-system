@@ -15,10 +15,10 @@
  * client's package rows are locked too so a double-click can't double-debit —
  * and so a Dormant package has exactly one writer at Activation.
  */
-import { and, eq, inArray, isNull, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { classes } from '../../db/schema/schedule'
-import { bookings } from '../../db/schema/bookings'
+import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
 import { classPackages, clientPackages } from '../../db/schema/packages'
 import { classTypes, locations } from '../../db/schema/catalog'
@@ -29,7 +29,7 @@ import type { Tx } from '../schedule/roster'
 import { debitCredits } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
 import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
-import { lineState, settleWaitingOnBooking } from '../waitlist/line'
+import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
 import { clashError, lockMemberTime, memberClash, type HeldWindow } from './member-time'
 import { readClassRule } from '../schedule/package-rules'
 import type { PackageRuleMode } from '../../db/enums'
@@ -194,36 +194,46 @@ export interface ClassPassBookClassInput {
 }
 
 /**
+ * What a ClassPass booking became: a seat (`booked`, with the booking), or a
+ * ClassPass waiting entry in the full class's line (`waitlisted`).
+ */
+export type ClassPassBookResult =
+  | ({ placed: 'booked' } & BookClassResult)
+  | { placed: 'waitlisted'; entryId: string; position: number }
+
+/**
  * A ClassPass booking: a seat ClassPass already sold the member, so it
  * is recorded rather than asked for. The same booking as any other — the class
  * lock, the seat count, the roster — with the ClassPass payer in `payAndBook`:
  *
  * - no package pays and no credit is spent;
- * - seats go in the staff order, Online → Buffer → Overbook, and it never
- *   refuses: past both it takes an Overbook seat, which is the record that it
- *   overbooked (`seat` on the result);
+ * - seats go in the staff order, Online → Buffer, and past both it never takes
+ *   an Overbook seat: the member goes into the class's line as a ClassPass
+ *   waiting entry (`waitlisted`), whatever the line's own rules say — the
+ *   studio switch, the Cancellation Window, the line's size, a package or a
+ *   clash. ClassPass already promised the member a spot, so staff decide;
  * - a class that has started still takes it (the email can arrive late), and a
  *   clashing booking of the member's does not stop it;
  * - it withdraws the member's waiting Waitlist entry for the class, as their
  *   own booking does, and sends the member nothing.
  *
- * A reservation ID the studio already holds is `classpass_reservation_taken`,
- * decided by the unique index. Inside a Tenant context `db.transaction` is a
- * savepoint, so that refusal leaves the caller's transaction usable.
+ * A reservation ID the studio already holds as a booking or a live ClassPass
+ * waiting entry is `classpass_reservation_taken`, decided by the unique
+ * indexes. Inside a Tenant context `db.transaction` is a savepoint, so that
+ * refusal leaves the caller's transaction usable.
  */
-export async function classPassBookClass(tenantId: string, input: ClassPassBookClassInput): Promise<BookClassResult> {
+export async function classPassBookClass(tenantId: string, input: ClassPassBookClassInput): Promise<ClassPassBookResult> {
   const now = clockNow()
   try {
-    return await db.transaction(async tx => {
+    return await db.transaction(async (tx): Promise<ClassPassBookResult> => {
       const cls = await lockClass(tx, tenantId, input.classId)
       if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
       await assertStudioMember(tx, tenantId, input.clientId)
       if (await holdsSeat(tx, tenantId, input.clientId, input.classId)) throw new ConflictError('already_booked')
 
-      // An admin asking to overbook takes exactly the ClassPass order, and is
-      // never refused.
-      const decision = seatFor(await countSeats(tx, tenantId, input.classId), cls, 'admin', true)
-      if (!decision.ok) throw new Error('invariant: an overbooking admin is always seated')
+      // Staff's order without the overbook seat: Online, then Buffer.
+      const decision = seatFor(await countSeats(tx, tenantId, input.classId), cls, 'admin', false)
+      if (!decision.ok) return { placed: 'waitlisted', ...(await waitClassPass(tx, tenantId, cls.id, input, now)) }
 
       const paid = await payAndBook(tx, tenantId, cls, {
         clientId: input.clientId,
@@ -248,14 +258,106 @@ export async function classPassBookClass(tenantId: string, input: ClassPassBookC
         })
       }
 
-      return paid.booking
+      return { placed: 'booked', ...paid.booking }
     })
   } catch (err) {
-    if (isUniqueViolation(err, 'bookings_classpass_reservation_unique')) {
+    if (
+      isUniqueViolation(err, 'bookings_classpass_reservation_unique') ||
+      isUniqueViolation(err, 'waitlist_entries_classpass_reservation_unique')
+    ) {
       throw new ConflictError('classpass_reservation_taken')
     }
     throw err
   }
+}
+
+/**
+ * Seats a ClassPass waiting entry on the class it waits on, which the caller
+ * has locked: a ClassPass booking with the entry's reservation ID — no package,
+ * no credits, never confirmed by an Admin yet, so New on the ClassPass page —
+ * and a clash never stops it, as on import. Null, writing nothing, when the
+ * reservation is already a booking here.
+ */
+export async function bookClassPassEntry(
+  tx: Tx,
+  tenantId: string,
+  cls: LockedClass,
+  entry: { clientId: string; reservationId: string },
+  seat: BookingSeat,
+  now: Date,
+): Promise<BookClassResult | null> {
+  const [taken] = await tx
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classpassReservationId, entry.reservationId)))
+    .limit(1)
+  if (taken) return null
+  const paid = await payAndBook(tx, tenantId, cls, {
+    clientId: entry.clientId,
+    seat,
+    clientPackageId: null,
+    classPass: { reservationId: entry.reservationId },
+    allowClash: true,
+    now,
+    by: 'system',
+  })
+  if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
+  return paid.booking
+}
+
+/**
+ * Puts a ClassPass booking that found the class full into its line, at the
+ * back. A member already waiting there by their own join keeps their place, and
+ * the place becomes the ClassPass reservation's; one already waiting for
+ * another ClassPass reservation on this class is `already_booked`.
+ */
+async function waitClassPass(
+  tx: Tx,
+  tenantId: string,
+  classId: string,
+  input: ClassPassBookClassInput,
+  now: Date,
+): Promise<{ entryId: string; position: number }> {
+  const [own] = await tx
+    .select({ id: waitlistEntries.id, classpassReservationId: waitlistEntries.classpassReservationId })
+    .from(waitlistEntries)
+    .where(
+      and(
+        eq(waitlistEntries.tenantId, tenantId),
+        eq(waitlistEntries.classId, classId),
+        eq(waitlistEntries.clientId, input.clientId),
+        eq(waitlistEntries.status, 'waiting'),
+      ),
+    )
+    .for('update')
+    .limit(1)
+  let entryId: string
+  if (own) {
+    if (own.classpassReservationId) throw new ConflictError('already_booked')
+    await tx
+      .update(waitlistEntries)
+      .set({ classpassReservationId: input.reservationId })
+      .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, own.id)))
+    entryId = own.id
+  } else {
+    const [entry] = await tx
+      .insert(waitlistEntries)
+      // `clock_timestamp()`, as a member's join: the line is in arrival order.
+      .values({
+        tenantId,
+        clientId: input.clientId,
+        classId,
+        status: 'waiting',
+        joinedAt: sql`clock_timestamp()`,
+        classpassReservationId: input.reservationId,
+      })
+      .returning({ id: waitlistEntries.id })
+    entryId = entry!.id
+  }
+  // A class that has started has no live line: the entry is past it, and the
+  // expiry sweep marks it `expired` (spec-waitlist.md §6).
+  const line = await waitingLine(tx, tenantId, classId, now)
+  return { entryId, position: line.findIndex(e => e.id === entryId) + 1 || line.length + 1 }
 }
 
 /** An instructor reaches their own classes only — the same rule as check-in. */

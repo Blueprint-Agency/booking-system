@@ -12,12 +12,13 @@ import { Badge, Button } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import type { StaffRole } from "@/lib/class-seats";
+import { sourceBadge, type StaffRole } from "@/lib/class-seats";
 import {
   addToClassRefusal,
   paymentStatusLine,
   promoteWaitlistEntry,
   removeWaitlistEntry,
+  waitlistCanPay,
   type AddToClassRefusal,
   type ClassWaitlist,
   type WaitlistRow,
@@ -110,7 +111,8 @@ function WaitlistEntry({
   const [busy, setBusy] = useState<"add" | "remove" | null>(null);
   const [refusal, setRefusal] = useState<AddToClassRefusal | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const canPay = row.payment_status.status === "pending";
+  const canPay = waitlistCanPay(row.payment_status);
+  const badge = sourceBadge(row.source === "classpass" ? "classpass" : "direct");
 
   async function add(overbook = false) {
     if (!api || busy) return;
@@ -150,13 +152,16 @@ function WaitlistEntry({
             #{row.position}
           </span>
           <div className="min-w-0 break-words">
-            {role === "admin" ? (
-              <Link href={`/admin/customers/${row.client.id}`} className="text-ink hover:text-accent">
-                {row.client.name}
-              </Link>
-            ) : (
-              <span className="text-ink">{row.client.name}</span>
-            )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {role === "admin" ? (
+                <Link href={`/admin/customers/${row.client.id}`} className="text-ink hover:text-accent">
+                  {row.client.name}
+                </Link>
+              ) : (
+                <span className="text-ink">{row.client.name}</span>
+              )}
+              {badge && <Badge tone="accent">{badge}</Badge>}
+            </div>
             <div className="text-xs text-muted">Joined {formatDateTime(timezone, row.joined_at)}</div>
           </div>
         </div>

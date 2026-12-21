@@ -297,6 +297,11 @@ export const emailLogStatusEnum = pgEnum('email_log_status', [
 // ClassPass import. What a forwarded email turned out to be, and what
 // became of it. `gmail_confirmation` is Gmail's own email asking the studio to
 // confirm the forwarding address; `other` is anything that is neither.
+// Outcomes: `imported` booked the member; `waitlisted` found the class full and
+// put them in its line as a ClassPass waiting entry; `cancelled` cancelled the
+// booking (or withdrew the waiting entry, or closed the open review item) a
+// cancellation names; `noop` changed nothing, a booking closed in review because
+// ClassPass had cancelled it included; `review` / `unparsed` are kept for ClassPass review.
 export const classpassEmailKindEnum = pgEnum('classpass_email_kind', [
   'booking',
   'cancellation',
@@ -313,6 +318,7 @@ export const classpassEmailOutcomeEnum = pgEnum('classpass_email_outcome', [
   'refused',
   'unparsed',
   'review',
+  'waitlisted',
 ])
 
 // Why a ClassPass email was not placed: kept with an outcome of

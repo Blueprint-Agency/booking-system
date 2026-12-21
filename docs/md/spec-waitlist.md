@@ -105,7 +105,9 @@ waitlist_entries
   resolved_at   timestamptz               -- when status left 'waiting'
   booking_id    uuid → bookings           -- set on 'promoted'
   resolved_by   text                      -- 'system' | 'client' | staff id, for the audit trail
+  classpass_reservation_id text           -- set on a ClassPass waiting entry (§7a)
   unique (class_id, client_id) where status = 'waiting'
+  unique (tenant_id, classpass_reservation_id) where status = 'waiting' and classpass_reservation_id is not null
 ```
 
 Order is `joined_at, id`. Position is `1 + count(waiting rows for the class with (joined_at, id) < mine)`. Nothing stores position. Class only in v1; workshops keep their column and their seeded template (§11).
@@ -165,8 +167,15 @@ The promoted booking is a normal booking: it cancels under the normal policy and
 | Staff "Add member" | Online seat → buffer seat → overbook (admin only) → else `class_full` with the waitlist fields |
 | Staff "Add to class" from the waitlist | Online seat → buffer seat → overbook (admin only) |
 | Automatic promotion | Online seat only |
+| ClassPass booking (§7a) | Online seat → buffer seat → else a ClassPass waiting entry. Never overbook |
 
 Raising `capacity_online` on an existing class does **not** auto-promote (Mindbody: "expanding the capacity … does not automatically add people from the waitlist"). Staff use Add to class. Lowering `capacity_waitlist` below the line length is allowed; it only blocks new joins. Lowering `capacity_online` below `online_used` stays refused as today (`capacity_below_bookings`).
+
+### 7a. ClassPass waiting entries
+
+A ClassPass booking (be/CONTEXT.md) takes an online seat, else a buffer seat, and never an overbook seat. Past both, the member goes onto the class's line as a **ClassPass waiting entry** (`classpass_reservation_id` set; the ClassPass email's outcome is `waitlisted`). ClassPass already promised the member a spot, so none of §4's checks apply: not the studio switch, the window, `capacity_waitlist`, a package or a clash. A member already waiting on the class by their own join keeps their place, which becomes the reservation's. Nobody is emailed. The same happens when an Admin books a ClassPass review item into a full class.
+
+In the line it is an entry like any other, in arrival order: the panel (§10) shows it with `source: classpass` and payment status `classpass`, and staff Add it to the class or Remove it as any entry. When it gets a seat — automatic promotion (§5) or Add to class (§7) — it becomes a ClassPass booking with its reservation ID: no package, no credits, `classpass_confirmed_at` null so it is New on the ClassPass page, and no `class_waitlist_promoted` email (the member is ClassPass's, not the app's). The window rule of §5 still holds: inside the window nobody, a ClassPass entry included, is moved automatically. ClassPass's cancellation email for a reservation still waiting withdraws the entry (`withdrawn`, `resolved_by` `client`); one that arrives while the entry is being promoted cancels the booking the promotion made. A repeat of the booking email never queues again an entry that has left the line, however it left; an Admin booking it from ClassPass review can.
 
 ### 8. Studio switch
 

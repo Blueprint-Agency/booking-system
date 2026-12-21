@@ -3,16 +3,23 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import { Badge, Button, Dialog, DialogFooter, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDate, formatTime } from "@/lib/formatters";
+import { displayName } from "@/lib/person-name";
+import { staffCancelRefusal } from "@/lib/staff-cancel";
 import {
   bookingStatus,
+  canRemove,
   confirmClassPassBookings,
   groupByDay,
   isNew,
   listClassPassBookings,
+  newBookingIds,
+  removeClassPassBooking,
+  removeCopy,
+  rowKey,
   type ClassPassBooking,
   type ClassPassBookingRange,
 } from "@/lib/classpass-bookings";
@@ -21,12 +28,16 @@ import {
  * The studio's ClassPass bookings, by day: upcoming (soonest first) or the
  * last week's. The import puts each straight on its roster; until an Admin
  * confirms it a booking is New, with Confirm beside it and Confirm all above.
+ * A live booking can be removed here (ClassPass still has to be told). A
+ * ClassPass member put on a full class's waitlist is listed too, for reading
+ * only: staff work the line on the class page.
  */
 export function ClassPassBookings({
   api,
   revision,
   onNewCount,
   onConfirmed,
+  onRemoved,
 }: {
   api: Api;
   /** Bumped by the page when a review action may have added a booking. */
@@ -35,6 +46,8 @@ export function ClassPassBookings({
   onNewCount: (n: number) => void;
   /** Something was confirmed: the sidebar badge is stale. */
   onConfirmed: () => void;
+  /** A booking was removed: the page's status and the sidebar badge are stale. */
+  onRemoved: () => void;
 }) {
   const timezone = useStudioZone();
   const [range, setRange] = useState<ClassPassBookingRange>("upcoming");
@@ -51,7 +64,7 @@ export function ClassPassBookings({
         if (cancelled) return;
         setRows(found);
         setFailed(false);
-        if (range === "upcoming") onNewCount(found.filter((b) => isNew(b)).length);
+        if (range === "upcoming") onNewCount(newBookingIds(found).length);
       },
       () => {
         if (!cancelled) setFailed(true);
@@ -62,7 +75,8 @@ export function ClassPassBookings({
     };
   }, [api, range, version, revision, onNewCount]);
 
-  const fresh = (rows ?? []).filter((b) => isNew(b));
+  const fresh = newBookingIds(rows ?? []);
+  const [removing, setRemoving] = useState<ClassPassBooking | null>(null);
 
   async function confirm(ids: string[], key: string | "all") {
     if (busy || ids.length === 0) return;
@@ -94,7 +108,7 @@ export function ClassPassBookings({
               size="sm"
               variant="secondary"
               disabled={busy !== null}
-              onClick={() => void confirm(fresh.map((b) => b.booking_id), "all")}
+              onClick={() => void confirm(fresh, "all")}
             >
               {busy === "all" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
               Confirm all {fresh.length}
@@ -135,10 +149,11 @@ export function ClassPassBookings({
               <ul className="divide-y divide-border border-b border-border last:border-b-0">
                 {group.rows.map((b) => (
                   <BookingRow
-                    key={b.booking_id}
+                    key={rowKey(b)}
                     booking={b}
                     busy={busy}
-                    onConfirm={() => void confirm([b.booking_id], b.booking_id)}
+                    onConfirm={() => b.booking_id && void confirm([b.booking_id], b.booking_id)}
+                    onRemove={() => setRemoving(b)}
                   />
                 ))}
               </ul>
@@ -146,7 +161,77 @@ export function ClassPassBookings({
           ))}
         </div>
       )}
+      <RemoveBookingDialog
+        api={api}
+        booking={removing}
+        onClose={() => setRemoving(null)}
+        onRemoved={() => {
+          setRemoving(null);
+          reload();
+          onRemoved();
+        }}
+      />
     </section>
+  );
+}
+
+/** Remove a ClassPass booking from its class, with the reminder that ClassPass still holds it. */
+function RemoveBookingDialog({
+  api,
+  booking,
+  onClose,
+  onRemoved,
+}: {
+  api: Api;
+  /** Open while set. */
+  booking: ClassPassBooking | null;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!booking) return null;
+  const copy = removeCopy(displayName(booking.client.name), booking.class.name);
+
+  async function remove() {
+    if (!booking?.booking_id || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await removeClassPassBooking(api, booking.booking_id);
+      toast.success(`${displayName(booking.client.name)} removed.`);
+      onRemoved();
+    } catch (e) {
+      setErr(staffCancelRefusal(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const close = () => {
+    if (busy) return;
+    setErr(null);
+    onClose();
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && close()} title={copy.title}>
+      <p className="text-sm text-muted">{copy.body}</p>
+      {err && (
+        <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+          {err}
+        </p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={close} disabled={busy}>
+          Keep
+        </Button>
+        <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy}>
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          {copy.confirm}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -154,15 +239,19 @@ function BookingRow({
   booking: b,
   busy,
   onConfirm,
+  onRemove,
 }: {
   booking: ClassPassBooking;
   busy: string | null;
   onConfirm: () => void;
+  onRemove: () => void;
 }) {
   const timezone = useStudioZone();
   const status = bookingStatus(b);
   const fresh = isNew(b);
-  const cancelled = b.state === "cancelled";
+  const waitlisted = b.kind === "waitlist";
+  const cancelled = b.state === "cancelled" || (waitlisted && b.waitlist !== null && b.waitlist.status !== "waiting");
+  const name = displayName(b.client.name);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1">
@@ -170,7 +259,7 @@ function BookingRow({
           href={`/admin/customers/${b.client.id}`}
           className={`block truncate font-medium hover:text-accent ${cancelled ? "text-muted line-through" : "text-ink"}`}
         >
-          {b.client.name}
+          {name}
         </Link>
         <Link href={`/admin/schedule/class/${b.class.id}`} className="block truncate text-sm text-muted hover:text-ink">
           {formatTime(timezone, b.class.starts_at)} · {b.class.name}
@@ -179,8 +268,9 @@ function BookingRow({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {b.seat === "overbook" && !cancelled && <Badge tone="warning">Overbook seat</Badge>}
-        {status.label !== "Confirmed" && <Badge tone={status.tone}>{status.label}</Badge>}
-        {status.label === "Confirmed" && (
+        {status.detail && <span className="text-xs tabular-nums text-muted">{status.detail}</span>}
+        {(waitlisted || status.label !== "Confirmed") && <Badge tone={status.tone}>{status.label}</Badge>}
+        {!waitlisted && status.label === "Confirmed" && (
           <span
             className="inline-flex items-center gap-1 text-xs text-muted"
             title={b.confirmed_by ? `Confirmed by ${b.confirmed_by}` : undefined}
@@ -189,8 +279,19 @@ function BookingRow({
           </span>
         )}
         {fresh && (
-          <Button size="sm" disabled={busy !== null} onClick={onConfirm} aria-label={`Confirm ${b.client.name}’s booking`}>
+          <Button size="sm" disabled={busy !== null} onClick={onConfirm} aria-label={`Confirm ${name}’s booking`}>
             {busy === b.booking_id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm"}
+          </Button>
+        )}
+        {canRemove(b) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy !== null}
+            onClick={onRemove}
+            aria-label={`Remove ${name} from ${b.class.name}`}
+          >
+            Remove
           </Button>
         )}
       </div>

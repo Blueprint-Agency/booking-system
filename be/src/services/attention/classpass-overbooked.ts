@@ -7,19 +7,20 @@ import type { AttentionProvider, ProviderItem } from './types'
 
 /**
  * An upcoming class that ClassPass booked over capacity: one item per class,
- * from the same query the ClassPass page lists (`overbookedClassPassBookings`:
- * confirmed ClassPass bookings in an overbook seat on an active class that has
- * not ended). It goes when the class ends or those bookings are cancelled.
- * Admins only.
+ * from `overbookedClassPassBookings` (confirmed ClassPass bookings in an
+ * overbook seat on an active class that has not ended). It goes when the class
+ * ends or those bookings are cancelled. Admins only.
+ *
+ * In the bell, linked to the class, and nowhere else: the ClassPass page does
+ * not list these, so they count on no sidebar badge and have no "See all".
  */
 export const classpassOverbooked: AttentionProvider = {
   kind: 'classpass_overbooked',
   group: 'classpass',
-  badge: 'classpass',
   dismissable: false,
   appliesTo: ctx => ctx.role === 'admin',
-  // A SQL count over the same rule the list reads, narrowed to a location when the badge asks.
-  count: (ctx, scope) => countOverbookedClassPassClasses(ctx.tenantId, scope.locationId),
+  // A SQL count over the same rule the list reads.
+  count: ctx => countOverbookedClassPassClasses(ctx.tenantId),
   list: async (ctx, limit) => {
     const perClass = new Map<string, { className: string; startsAt: Date; over: number }>()
     for (const b of await overbookedClassPassBookings(ctx.tenantId)) {
@@ -60,6 +61,5 @@ export const classpassOverbooked: AttentionProvider = {
       }
     })
   },
-  seeAllHref: () => '/admin/classpass',
-  seeAllLabel: 'ClassPass',
+  seeAllHref: () => null,
 }

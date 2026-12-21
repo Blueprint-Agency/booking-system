@@ -11,7 +11,9 @@ export type ClassPassOutcome =
   | "ignored"
   | "refused"
   | "unparsed"
-  | "review";
+  | "review"
+  /** A booking for a full class, put on its waitlist. */
+  | "waitlisted";
 
 export interface ClassPassStatus {
   /** Null where the deployment has no inbound domain. */
@@ -144,20 +146,13 @@ export interface ClassPassOverbooked {
   client_name: string;
 }
 
-/** The flag over the list of ClassPass bookings that took an Overbook seat. */
-export function overbookedHeadline(overbooked: ClassPassOverbooked[]): string {
-  const n = overbooked.length;
-  return n === 1
-    ? "1 ClassPass booking took an Overbook seat on an upcoming class."
-    : `${n} ClassPass bookings took an Overbook seat on upcoming classes.`;
-}
-
 /** The sender a studio's Gmail filter forwards. */
 export const CLASSPASS_SENDER = "noreply@info.classpass.com";
 
 /** In the order the page lists them, with the words it uses. */
 export const OUTCOME_LABELS: { outcome: ClassPassOutcome; label: string }[] = [
   { outcome: "imported", label: "Imported" },
+  { outcome: "waitlisted", label: "Waitlisted" },
   { outcome: "cancelled", label: "Cancelled" },
   { outcome: "review", label: "For review" },
   { outcome: "unparsed", label: "Unreadable" },

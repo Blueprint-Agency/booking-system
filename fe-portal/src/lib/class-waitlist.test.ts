@@ -7,6 +7,7 @@ import {
   staffBookingPrompt,
   staffJoinRefusal,
   waitingTag,
+  waitlistCanPay,
   waitlistFieldLabel,
   waitlistStat,
 } from "./class-waitlist";
@@ -14,6 +15,13 @@ import { FEATURE_FLAGS } from "./feature-flags";
 
 // The studio's zone, which the clash sentences read their times in.
 const SG = "Asia/Singapore";
+
+test("CPS-149 a ClassPass member waiting on a class reads as booked through ClassPass, not as a package that can't pay", () => {
+  assert.strictEqual(paymentStatusLine({ status: "classpass" }), "Booked through ClassPass");
+  assert.strictEqual(waitlistCanPay({ status: "classpass" }), true);
+  assert.strictEqual(waitlistCanPay({ status: "pending", package_name: "10-Class Pack" }), true);
+  assert.strictEqual(waitlistCanPay({ status: "cannot_pay", reason: "insufficient_credits" }), false);
+});
 
 test("WTL-17 a waiting member who could pay names the package that would", () => {
   assert.strictEqual(

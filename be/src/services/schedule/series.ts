@@ -38,6 +38,7 @@ import { cancelClassInTx } from '../bookings/cancel-class'
 import { eventSubjects, findClash, lockOccupancy, type SubjectClash } from './occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, exec, replaceRoster, type Tx } from './roster'
+import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
 import {
   ACCEPTS_ALL,
   nameRule,
@@ -200,6 +201,8 @@ export async function createSeries(
     )
     return { id: row.id, classIds }
   })
+  // ClassPass bookings kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, created.classIds, input.createdByStaffId)
   return { series: await getSeries(tenantId, created.id), classIds: created.classIds }
 }
 
@@ -266,6 +269,8 @@ export async function extendSeries(
     )
     return createClasses(tx, tenantId, seriesId, plan.template, plan.occurrences, input.actorStaffId)
   })
+  // ClassPass bookings kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, classIds, input.actorStaffId)
   return { series: await getSeries(tenantId, seriesId), classIds }
 }
 
