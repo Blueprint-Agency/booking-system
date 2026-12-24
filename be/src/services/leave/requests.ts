@@ -8,6 +8,7 @@ import { globalPolicy } from '../../db/schema/policy'
 import { staffUsers } from '../../db/schema/identity'
 import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase, lockOccupancy } from '../schedule/occupancy'
 import type { Tx } from '../schedule/roster'
+import { formatDateRange } from '../attention/format'
 import { recordUpdate } from '../attention/updates'
 import { emailEveryAdmin, sendTemplatedEmail } from '../notifications/send'
 import { reportError } from '../../shared/logger'
@@ -21,7 +22,9 @@ import {
 import { deleteUnreferencedObject, r2Bucket, putObject, signedObjectUrl } from '../../lib/r2'
 import { tenantKey } from '../../lib/object-key'
 import { now as clockNow } from '../../lib/clock'
-import { localDate, zoneFormat } from '../../lib/studio-time'
+import { localDate } from '../../lib/studio-time'
+import { emailWhen } from '../notifications/email-dates'
+import { requireTenantUrl } from '../tenants/urls'
 import { tenantTimezone } from '../tenants/tenants'
 import * as rules from './rules'
 
@@ -1298,6 +1301,9 @@ async function emailAdminsOfSubmission(
       instructor_name: await staffName(tenantId, row.staffUserId, 'A staff member'),
       leave_type: row.type,
       dates: formatDates(row),
+      // For the subject: "18–20 Aug", with the year only when it is another one.
+      short_dates:
+        formatDateRange(row.startDate, row.endDate, (await studioToday(tenantId)).slice(0, 4)) + HALF_DAY_LABEL[row.halfDay],
       days: String(Number(row.days)),
       reason: row.reason,
       cap_warning: capWarning,
@@ -1307,12 +1313,9 @@ async function emailAdminsOfSubmission(
   )
 }
 
-/** "…on 10 August 2026 at 15:42" on the studio's clock — a revocation is a
- *  moment, not just a day: someone may lose and refile leave inside one afternoon. */
-const revokedAtFormat = (timezone: string) => zoneFormat(timezone, 'en-GB', { dateStyle: 'long', timeStyle: 'short' })
-
 /** Approved, rejected or revoked — one recipient, one shape. `revokedBy` is set
- *  on a revocation only, and is what that template's extra two lines render. */
+ *  on a revocation only. It names the time as well as the day: someone may lose
+ *  and refile leave inside one afternoon. */
 async function emailApplicantOfDecision(
   tenantId: string,
   row: LeaveRequestRow,
@@ -1321,11 +1324,13 @@ async function emailApplicantOfDecision(
 ): Promise<void> {
   try {
     const [staff] = await db
-      .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email })
+      .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email, role: staffUsers.role })
       .from(staffUsers)
       .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, row.staffUserId)))
       .limit(1)
     if (!staff) return
+    // Where each role keeps its own leave: an admin's `/admin/leave` is the queue.
+    const leavePage = staff.role === 'admin' ? '/admin/my-leave' : '/instructor/leave'
 
     await sendTemplatedEmail({
       tenantId,
@@ -1342,10 +1347,11 @@ async function emailApplicantOfDecision(
         dates: formatDates(row),
         days: String(Number(row.days)),
         reason,
+        leave_url: `${await requireTenantUrl('portal', tenantId)}${leavePage}`,
         ...(revokedBy
           ? {
               revoked_by: await staffName(tenantId, revokedBy.staffId, 'An admin'),
-              revoked_at: revokedAtFormat(await tenantTimezone(tenantId)).format(revokedBy.at),
+              revoked_at: emailWhen(await tenantTimezone(tenantId)).format(revokedBy.at),
             }
           : {}),
       },

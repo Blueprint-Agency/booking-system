@@ -11,14 +11,13 @@ import { platformPasswordResetEmail, platformTwoFactorEmail, type PlatformEmail 
  * password resets, for the three pools in `./better-auth.ts`.
  *
  * **A studio pool's mail is that studio's mail.** It goes through
- * `sendTemplatedEmail` like every other message, so it is worded by the
- * Tenant's own `email_templates` row, wears the
- * Tenant's display name and `Reply-To`, leaves on the platform's one envelope
+ * `sendTemplatedEmail` like every other message, so it wears the Tenant's
+ * display name, logo and `Reply-To`, leaves on the platform's one envelope
  * address ahead of any everyday mail at the send gate, and files an `email_log` row. The Tenant is the one whose
  * context the request opened: `/api/v1/auth/{client,staff}/*` runs behind
  * `resolveTenant`, so a code is always sent on behalf of the studio whose
  * hostname asked for it. No context means a caller bug, and it throws rather
- * than send another studio's words.
+ * than send in another studio's name.
  *
  * Codes and reset links are credentials, so they go in `secretVariables`: the
  * recipient gets them and `email_log` keeps them redacted.
@@ -50,8 +49,7 @@ export async function mailClientCode(email: string, code: string): Promise<void>
 
 /**
  * A member's set-password link — the same mail whether they have never
- * had a password or forgot theirs, worded by the studio's `password_reset`
- * template.
+ * had a password or forgot theirs (`password_reset`).
  *
  * **Only a member of this studio gets one.** The login is this studio's,
  * but a login is not a membership: one can outlive its `clients` row, or
@@ -99,7 +97,7 @@ export async function mailStaffPasswordReset(user: MailUser, resetUrl: string): 
 
 /*
  * The super portal has no Tenant, so its mail has no studio to speak for: no
- * template row to word it, no studio name to wear, and no `email_log` to file
+ * studio name to wear, and no `email_log` to file
  * it under (`tenant_id` is `NOT NULL` there). It is platform mail — the
  * platform's name on the platform's envelope, in copy that lives in
  * `./platform-mail.ts` because it belongs to no studio.

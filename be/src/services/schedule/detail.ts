@@ -85,7 +85,7 @@ export interface ClassDetail {
   creditCost: number
   /** Which packages may pay for the class, each named. */
   packageRule: NamedPackageRule
-  /** Every confirmed booking — the same number as `seats.attending`. */
+  /** Every booking holding a seat, no-shows included — the same number as `seats.attending`. */
   bookedCount: number
   /** Online plus buffer seats; the waitlist is not a seat. */
   attendanceCapacity: number

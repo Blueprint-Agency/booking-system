@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle } from "lucide-react";
 import { getMemberToken } from "@/lib/member-auth";
-import { formatCurrency } from "@/lib/utils";
+import { formatSgd } from "@/lib/utils";
 import { CheckoutFrame, checkoutCardClass } from "./checkout-frame";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -226,7 +226,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
                 disabled={!billingDetailsId}
                 label={
                   billToPayLabel(billToStatus, Boolean(billingDetailsId)) ??
-                  `Pay ${formatCurrency(Number(quote.price_sgd))}${way === "paynow" ? " by PayNow" : ""}`
+                  `Pay ${formatSgd(Number(quote.price_sgd))}${way === "paynow" ? " by PayNow" : ""}`
                 }
               />
               {way === "card" && <StripeFootnote />}

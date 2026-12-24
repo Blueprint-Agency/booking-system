@@ -25,7 +25,7 @@ import { countSeats } from '../bookings/seats'
 import { sendTemplatedEmail } from '../notifications/send'
 import { tenantTimezone } from '../tenants/tenants'
 import { reportError } from '../../shared/logger'
-import { zoneFormat } from '../../lib/studio-time'
+import { emailWhen } from '../notifications/email-dates'
 import { beforeWindow, nextToPromote, waitlistClosesAt, type PromotionOutcome } from './rules'
 import { waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
@@ -166,13 +166,10 @@ export async function sendPromotionEmails(tenantId: string, all: readonly Promot
   if (promotions.length === 0) return
   // One window for every class: read once, on the first email that needs it.
   let windowHours: number | undefined
-  // The studio's clock and the formats on it, once for every email.
-  let date: Intl.DateTimeFormat
-  let time: Intl.DateTimeFormat
+  // The studio's clock, once for every email.
+  let when: Intl.DateTimeFormat
   try {
-    const timezone = await tenantTimezone(tenantId)
-    date = zoneFormat(timezone, 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-    time = zoneFormat(timezone, 'en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })
+    when = emailWhen(await tenantTimezone(tenantId))
   } catch (err) {
     reportError(err, 'waitlist promotion email failed', { scope: 'waitlist' })
     return
@@ -206,11 +203,10 @@ export async function sendPromotionEmails(tenantId: string, all: readonly Promot
         variables: {
           client_name: row.clientName,
           class_name: row.className,
-          date: date.format(row.startsAt),
-          time: time.format(row.startsAt),
-          location_name: row.locationName,
+          date: when.format(row.startsAt),
+          location: row.locationName,
           instructor_name: row.instructorName || 'your instructor',
-          cancel_by: `${date.format(cancelBy)}, ${time.format(cancelBy)}`,
+          cancel_by: when.format(cancelBy),
         },
       })
     } catch (err) {

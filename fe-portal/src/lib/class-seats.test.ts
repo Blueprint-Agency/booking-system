@@ -4,6 +4,7 @@ import { ApiError } from "./api";
 import { capacityLine } from "./capacity";
 import {
   addedMemberLine,
+  bookingsToCancel,
   memberSearchNotice,
   packagePick,
   seatTag,
@@ -38,6 +39,12 @@ test("the session stats read people over attendance capacity, and the seats by k
 
 test("an overbooked class says how many", () => {
   assert.strictEqual(seatsSummary({ ...CLASS, overbook_used: 2, attending: 10 }).overbooked, "2 overbooked");
+});
+
+test("SEAT-07 cancelling a class counts everyone booked but the no-shows, whose bookings it leaves", () => {
+  const roster = [{ check_in_state: "pending" }, { check_in_state: "attended" }, { check_in_state: "no_show" }];
+  assert.strictEqual(bookingsToCancel(roster), 2);
+  assert.strictEqual(bookingsToCancel([]), 0);
 });
 
 test("CPS-05 a ClassPass booking carries a ClassPass badge; a direct booking carries none", () => {

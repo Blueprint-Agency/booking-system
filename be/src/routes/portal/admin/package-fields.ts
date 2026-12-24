@@ -1,26 +1,14 @@
 import { z } from 'zod'
 import type { PromotionWriteInput } from '../../../services/packages/promotions'
 import { MAX_VALIDITY_DAYS } from '../../../services/packages/validity'
-import { BadRequestError } from '../../../shared/errors'
 import { dateTime } from '../../../shared/date-time'
+import { editedPriceField } from '../../../shared/sale-price'
 import { endsAfterStart } from '../parse'
 
 /**
  * The fields a class package and a PT package share, each with the sentence
  * `explainInvalid` hands an admin when it is refused.
  */
-
-const PRICE_MESSAGE = 'A price must be a number of dollars, like 120.00.'
-
-// SGD prices come in as either a string ("120.00") or a number (120).
-// Normalise to a 2dp string for the numeric column.
-export const priceField = z
-  .union([z.string(), z.number()], { errorMap: () => ({ message: PRICE_MESSAGE }) })
-  .transform(v => {
-    const n = typeof v === 'string' ? Number(v) : v
-    if (!Number.isFinite(n) || n < 0) throw new BadRequestError('invalid_price')
-    return n.toFixed(2)
-  })
 
 export const nameField = z
   .string({ message: 'A name must be text.' })
@@ -56,7 +44,7 @@ export const promotionInputSchema = z
       .max(160, 'A promotion label can be at most 160 characters.'),
     kind: z.enum(['percent', 'special_price'], { message: 'A promotion is a percent off or a special price.' }),
     percent_off: z.number({ message: PERCENT_MESSAGE }).int(PERCENT_MESSAGE).min(1, PERCENT_MESSAGE).max(99, PERCENT_MESSAGE).nullish(),
-    special_price_sgd: priceField.nullish(),
+    special_price_sgd: editedPriceField.nullish(),
     starts_at: promotionDate,
     ends_at: promotionDate,
   })

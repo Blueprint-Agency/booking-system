@@ -145,7 +145,8 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
       const [item] = group.items
       assert.equal(item.id, `leave_request_pending:${id}`)
       assert.equal(item.kind, 'leave_request_pending')
-      assert.match(item.title, /^anna asked for annual leave, \d{1,2} \w{3}( \d{4})? to \d{1,2} \w{3}( \d{4})?$/)
+      assert.equal(item.title, 'Leave request: anna')
+      assert.match(item.detail, /^Annual · \d{1,2}( \w{3}( \d{4})? – |–)\d{1,2} \w{3}( \d{4})?$/)
       assert.equal(item.href, `/admin/leave?request=${id}`)
       assert.equal(item.location, null)
       assert.equal(item.dismissable, false)
@@ -174,7 +175,7 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     assert.equal((await summary(anna)).needs_action, 1, 'an archived admin does not count as someone else who can decide')
   })
 
-  test('ATN-32 the detail says how many days and when it starts, or that it started n days ago', async () => {
+  test('ATN-32 the detail says the type, the dates and when leave this week starts, or that it started n days ago', async () => {
     const studio = await freshStudio()
     await archiveOwner(studio)
     const anna = await staffAt(studio, 'anna')
@@ -185,11 +186,11 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     const today = await requestLeave(studio, anna, { start: sgToday(new Date()), days: '1.0' })
 
     const byId = new Map((await leaveItems(bruno)).map(i => [i.id, i]))
-    assert.equal(byId.get(`leave_request_pending:${soon}`)!.detail, '2 days · starts in 3 days')
-    assert.equal(byId.get(`leave_request_pending:${started}`)!.detail, '2 days · started 2 days ago')
-    assert.equal(byId.get(`leave_request_pending:${half}`)!.detail, '0.5 days · starts in 1 day')
-    assert.equal(byId.get(`leave_request_pending:${today}`)!.detail, '1 day · starts today')
-    assert.match(byId.get(`leave_request_pending:${half}`)!.title, /annual leave, \d{1,2} \w{3}( \d{4})? \(morning\)$/)
+    const detail = (id: string) => byId.get(`leave_request_pending:${id}`)!.detail
+    assert.match(detail(soon), /^Annual · .+ · starts in 3 days$/)
+    assert.match(detail(started), /^Medical · .+ · started 2 days ago$/)
+    assert.match(detail(half), /^Annual · \d{1,2} \w{3}( \d{4})? \(morning\) · starts in 1 day$/)
+    assert.match(detail(today), /^Annual · \d{1,2} \w{3} · starts today$/)
   })
 
   test('TEN-75 "starts today" and "starts in n days" count the studio\'s calendar days: at 00:30 in Sydney a request for that day starts today, where it starts tomorrow in Singapore', async () => {
@@ -197,8 +198,8 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     harness.clock.set(new Date('2026-10-15T14:30:00Z'))
     try {
       for (const [timezone, expected] of [
-        ['Australia/Sydney', '1 day · starts today'],
-        ['Asia/Singapore', '1 day · starts in 1 day'],
+        ['Australia/Sydney', 'Annual · 16 Oct · starts today'],
+        ['Asia/Singapore', 'Annual · 16 Oct · starts in 1 day'],
       ] as const) {
         const studio = await freshStudio(timezone)
         await archiveOwner(studio)
@@ -206,8 +207,7 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
         const bruno = await staffAt(studio, 'bruno')
         const id = await requestLeave(studio, anna, { start: '2026-10-16', days: '1.0' })
         const item = (await leaveItems(bruno)).find(i => i.id === `leave_request_pending:${id}`)!
-        assert.equal(item.detail, expected, timezone)
-        assert.match(item.title, /annual leave, 16 Oct$/, 'the date is the plain date the request names')
+        assert.equal(item.detail, expected, `${timezone}: the date is the plain date the request names`)
 
         // Two requests filed at the same moment are ordered by the start of their first day: the
         // later-starting one is inserted first, so only the deadline can put the earlier one ahead.
@@ -237,13 +237,13 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     const clean = await requestLeave(studio, lee, { type: 'annual', start: dayOffset(40) })
 
     const byId = () => leaveItems(admin).then(items => new Map(items.map(i => [i.id, i])))
-    assert.equal((await byId()).get(`leave_request_pending:${overCap}`)!.detail, '1 day · starts in 20 days · over the study cap')
-    assert.equal((await byId()).get(`leave_request_pending:${clean}`)!.detail, '1 day · starts in 40 days')
+    assert.match((await byId()).get(`leave_request_pending:${overCap}`)!.detail, /^Study · \d{1,2} \w{3}( \d{4})? · over the study cap$/)
+    assert.match((await byId()).get(`leave_request_pending:${clean}`)!.detail, /^Annual · \d{1,2} \w{3}( \d{4})?$/)
 
     const [a, b] = [tara.id, lee.id].sort()
     await harness.db.insert(schema.leaveConflicts).values({ tenantId: studio.id, instructorAId: a!, instructorBId: b! })
     const overlap = await requestLeave(studio, lee, { type: 'medical', start: date })
-    assert.equal((await byId()).get(`leave_request_pending:${overlap}`)!.detail, "1 day · starts in 20 days · clashes with tara's leave")
+    assert.match((await byId()).get(`leave_request_pending:${overlap}`)!.detail, /^Medical · \d{1,2} \w{3}( \d{4})? · clashes with tara$/)
   })
 
   test('ATN-34 the item disappears when the request is approved, rejected or withdrawn, and the badge follows', async () => {

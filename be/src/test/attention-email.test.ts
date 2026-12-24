@@ -5,8 +5,8 @@ import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from
 import { connectPayments, usePaymentKey } from './attention-payments'
 
 /**
- * Staff attention, email: `members_without_email` and
- * `email_bouncing`, read over HTTP. Outcomes reach the log the way they do in
+ * Staff attention, email: `email_bouncing`, and the two Customers filters
+ * for members email can't reach, read over HTTP. Outcomes reach the log the way they do in
  * production, through Resend's webhook handler. Every test makes a studio of
  * its own, so a count says only what it filed.
  */
@@ -104,11 +104,10 @@ describe('Staff attention: email', { skip: integrationTestsEnabled ? false : SKI
 
   const panel = async (who: Staff) => json(await send('/portal/attention', who.headers), 200)
   const summary = async (who: Staff) => json(await send('/portal/attention/summary', who.headers), 200)
-  const KINDS = ['members_without_email', 'email_bouncing']
-  const items = async (who: Staff, kind?: string) =>
+  const items = async (who: Staff, kind = 'email_bouncing') =>
     ((await panel(who)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
       .flatMap(g => g.items)
-      .filter(i => (kind ? i.kind === kind : KINDS.includes(i.kind)))
+      .filter(i => i.kind === kind)
 
   before(async () => {
     harness = await startTestApp()
@@ -127,28 +126,57 @@ describe('Staff attention: email', { skip: integrationTestsEnabled ? false : SKI
     await harness?.close()
   })
 
-  test('ATN-120 members on a placeholder address are one members_without_email item, one row in the bubble; real-address and blocked members are not counted; it clears when none is left', async () => {
+  test('ATN-120 members on a placeholder address are not in the bell; the Customers No email filter lists them, less the blocked ones', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna')
     await memberAt(studio, 'Real')
     const a = await memberAt(studio, 'Aya', `aya-${run}@imported.INVALID`)
-    const bo = await memberAt(studio, 'Bo',`bo-${run}@imported.invalid`)
+    const bo = await memberAt(studio, 'Bo', `bo-${run}@imported.invalid`)
     const blocked = await memberAt(studio, 'Cy', `cy-${run}@imported.invalid`)
     await harness.db.update(schema.clients).set({ deletedAt: new Date() }).where(eq(schema.clients.id, blocked.id))
 
-    const found = await items(admin, 'members_without_email')
-    assert.equal(found.length, 1)
-    assert.equal(found[0]!.title, '2 members have no email address')
-    assert.equal(found[0]!.detail, "They can't sign in or get receipts")
-    assert.equal(found[0]!.href, '/admin/customers?filter=no_email')
-    assert.equal(found[0]!.dismissable, false)
-    assert.equal((await summary(admin)).needs_action, 1, 'two members are one row in the bubble')
-
-    await harness.db.update(schema.clients).set({ email: `aya@${studio.slug}.test` }).where(eq(schema.clients.id, a.id))
-    assert.equal((await items(admin, 'members_without_email'))[0]!.title, '1 member has no email address')
-    await harness.db.update(schema.clients).set({ email: `bo@${studio.slug}.test` }).where(eq(schema.clients.id, bo.id))
-    assert.deepEqual(await items(admin), [])
+    assert.deepEqual((await panel(admin)).needs_action.groups, [])
     assert.equal((await summary(admin)).needs_action, 0)
+    const listed = await json(await send('/portal/admin/clients?filter=no_email', admin.headers), 200)
+    assert.deepEqual(listed.clients.map((c: any) => c.id).sort(), [a.id, bo.id].sort())
+  })
+
+  test('ATN-212 members whose email bounces are one row, opening Customers on its Bouncing filter, which lists the same members with why and since when', async () => {
+    const studio = await freshStudio()
+    const other = await freshStudio()
+    const admin = await staffAt(studio, 'anna')
+    const teacher = await staffAt(studio, 'teacher', 'instructor')
+    const ada = await memberAt(studio, 'Ada')
+    const bea = await memberAt(studio, 'Bea')
+    const fine = await memberAt(studio, 'Fay')
+    const theirs = await memberAt(other, 'Tia')
+    harness.clock.set(new Date(START.getTime() + 5 * DAY))
+    await mail(studio, { ...bea, kind: 'client' }, 'email.complained', new Date(START.getTime() + DAY))
+    await mail(studio, { ...ada, kind: 'client' }, 'email.bounced', START)
+    await mail(studio, { ...fine, kind: 'client' }, 'email.delivered', START)
+    await mail(other, { ...theirs, kind: 'client' }, 'email.bounced', START)
+    // A staff member stays a row of their own: their sign-in codes go there too.
+    await mail(studio, { id: teacher.id, email: teacher.email, kind: 'staff' }, 'email.bounced', START)
+
+    const found = await items(admin, 'email_bouncing')
+    assert.deepEqual(found.map(i => i.id).sort(), ['email_bouncing:members', `email_bouncing:${teacher.id}`].sort())
+    const row = found.find(i => i.id === 'email_bouncing:members')!
+    assert.equal(row.title, '2 member emails bouncing')
+    assert.equal(row.detail, `Latest ${bea.email}`)
+    assert.equal(row.href, '/admin/customers?filter=bouncing')
+    assert.equal((await summary(admin)).needs_action, 2)
+
+    const listed = await json(await send('/portal/admin/clients?filter=bouncing&sort=name', admin.headers), 200)
+    assert.equal(listed.total, 2)
+    assert.deepEqual(
+      listed.clients.map((c: any) => [c.id, c.email_problem.status, c.email_problem.at]),
+      [
+        [ada.id, 'bounced', START.toISOString()],
+        [bea.id, 'complained', new Date(START.getTime() + DAY).toISOString()],
+      ],
+    )
+    const all = await json(await send('/portal/admin/clients', admin.headers), 200)
+    assert.ok(all.clients.every((c: any) => c.email_problem === null), 'read only under the filter')
   })
 
   test('ATN-121 Customers filters to members on a placeholder address with ?filter=no_email, leaving out members with a real address and blocked ones', async () => {
@@ -173,11 +201,10 @@ describe('Staff attention: email', { skip: integrationTestsEnabled ? false : SKI
     await mail(studio, to(ada), 'email.bounced', new Date(START.getTime() + 2 * DAY))
     await mail(studio, to(bea), 'email.delivered', new Date(START.getTime() + 2 * DAY))
     await mail(studio, to(bea), 'email.bounced', new Date(START.getTime() + 3 * DAY))
-    assert.deepEqual((await items(admin, 'email_bouncing')).map(i => i.id).sort(), [
-      `email_bouncing:${ada.id}`,
-      `email_bouncing:${bea.id}`,
-    ].sort())
-    assert.equal((await summary(admin)).needs_action, 2, 'one row per person, however many emails')
+    assert.deepEqual((await items(admin, 'email_bouncing')).map(i => [i.id, i.title]), [
+      ['email_bouncing:members', '2 member emails bouncing'],
+    ])
+    assert.equal((await summary(admin)).needs_action, 1, 'one row for the members, however many emails')
 
     await mail(studio, to(ada), 'email.delivered', new Date(START.getTime() + 4 * DAY))
     assert.deepEqual((await items(admin, 'email_bouncing')).map(i => i.id), [`email_bouncing:${bea.id}`])
@@ -216,21 +243,22 @@ describe('Staff attention: email', { skip: integrationTestsEnabled ? false : SKI
     assert.deepEqual(await items(admin, 'email_bouncing'), [])
   })
 
-  test('ATN-125 the email_bouncing wording says bounced, marked our email as spam, or is blocked', async () => {
+  test('ATN-125 the email_bouncing wording says bouncing, marked our email as spam, or blocked', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna')
-    const a = await memberAt(studio, 'Ada')
-    const b = await memberAt(studio, 'Bea')
-    const c = await memberAt(studio, 'Cat')
+    // Staff, who are a row each.
+    const a = await staffAt(studio, 'ada', 'instructor')
+    const b = await staffAt(studio, 'bea', 'instructor')
+    const c = await staffAt(studio, 'cat', 'instructor')
     harness.clock.set(new Date(START.getTime() + DAY))
-    await mail(studio, { ...a, kind: 'client' }, 'email.bounced', START)
-    await mail(studio, { ...b, kind: 'client' }, 'email.complained', START)
-    await mail(studio, { ...c, kind: 'client' }, 'email.suppressed', START)
+    await mail(studio, { id: a.id, email: a.email, kind: 'staff' }, 'email.bounced', START)
+    await mail(studio, { id: b.id, email: b.email, kind: 'staff' }, 'email.complained', START)
+    await mail(studio, { id: c.id, email: c.email, kind: 'staff' }, 'email.suppressed', START)
     const byId = new Map((await items(admin, 'email_bouncing')).map(i => [i.id, i]))
-    assert.equal(byId.get(`email_bouncing:${a.id}`)!.title, "Emails to Ada aren't being delivered")
-    assert.equal(byId.get(`email_bouncing:${a.id}`)!.detail, `${a.email} bounced on Sun 1 Nov. Check the address with them`)
-    assert.equal(byId.get(`email_bouncing:${b.id}`)!.detail, `${b.email} marked our email as spam on Sun 1 Nov. Check the address with them`)
-    assert.equal(byId.get(`email_bouncing:${c.id}`)!.detail, `${c.email} is blocked on Sun 1 Nov. Check the address with them`)
+    assert.equal(byId.get(`email_bouncing:${a.id}`)!.title, "ada's email is bouncing")
+    assert.equal(byId.get(`email_bouncing:${b.id}`)!.title, 'bea marked our email as spam')
+    assert.equal(byId.get(`email_bouncing:${c.id}`)!.title, "cat's email is blocked")
+    assert.equal(byId.get(`email_bouncing:${a.id}`)!.detail, `${a.email} · Sun 1 Nov`)
     assert.equal(byId.get(`email_bouncing:${a.id}`)!.dismissable, false)
   })
 
@@ -256,18 +284,17 @@ describe('Staff attention: email', { skip: integrationTestsEnabled ? false : SKI
     assert.equal((await summary(admin)).needs_action, 0)
   })
 
-  test('ATN-128 both items are for admins only, and never cross studios', async () => {
+  test('ATN-128 email_bouncing is for admins only, and never crosses studios', async () => {
     const studio = await freshStudio()
     const other = await freshStudio()
     const admin = await staffAt(studio, 'anna')
     const otherAdmin = await staffAt(other, 'olga')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
     const ada = await memberAt(studio, 'Ada')
-    await memberAt(studio, 'Nomail', `n-${run}@imported.invalid`)
     harness.clock.set(new Date(START.getTime() + DAY))
     await mail(studio, { ...ada, kind: 'client' }, 'email.bounced', START)
 
-    assert.equal((await items(admin)).length, 2)
+    assert.equal((await items(admin)).length, 1)
     assert.deepEqual(await items(teacher), [])
     assert.deepEqual(await items(otherAdmin), [])
     assert.equal((await summary(teacher)).needs_action, 0)

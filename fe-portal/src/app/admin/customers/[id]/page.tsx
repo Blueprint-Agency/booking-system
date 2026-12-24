@@ -984,6 +984,7 @@ export default function ClientProfilePage({
             setCancelBookingFor(null);
             void load();
           }}
+          onRefused={() => void load()}
         />
       )}
 

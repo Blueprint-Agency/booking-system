@@ -25,8 +25,8 @@
  * never touching the other attendee's balance. A seat whose session Activated
  * its package, cancelled in time, returns the package to Dormant.
  */
-import { and, asc, eq, notInArray } from 'drizzle-orm'
-import { db, retryingTransaction } from '../../db'
+import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import { afterCommit, db, retryingTransaction } from '../../db'
 import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
 import { clients, staffUsers } from '../../db/schema/identity'
@@ -39,12 +39,14 @@ import type { CancelSource, RefundOutcome as BookingRefundOutcome } from '../boo
 import { now as clockNow } from '../../lib/clock'
 import { tenantTimezone } from '../tenants/tenants'
 import type { PtCancelMail } from '../notifications/send-booking-email'
+import { sendPtSessionApprovedEmail } from '../notifications/send-pt-request-email'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
 import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors } from '../schedule/roster'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
+import { SEAT_HOLDING_STATES } from '../bookings/seats'
 import { ptSessionCost, type PtSessionType } from './cost'
 import { refuseOnceStarted, refuseTypeChangeOnceStarted } from './started'
 import {
@@ -243,16 +245,16 @@ async function seatMember(
   await assertMember(tx, tenantId, member.clientId)
 
   const seated = await tx
-    .select({ clientId: bookings.clientId })
+    .select({ clientId: bookings.clientId, state: bookings.state })
     .from(bookings)
     .where(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.ptSessionId, session.id),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )
-  if (seated.some(b => b.clientId === member.clientId)) throw new ConflictError('already_booked')
+  if (seated.some(b => b.clientId === member.clientId && b.state === 'confirmed')) throw new ConflictError('already_booked')
   if (seated.length >= session.capacityOnline) throw new ConflictError('session_full')
 
   // One body, one session at a time — unless staff were warned and went ahead.
@@ -342,7 +344,7 @@ export async function createManualPtSession(
 
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
 
-  return db.transaction(async tx => {
+  const created = await db.transaction(async tx => {
     await assertAvailable(tx, tenantId, eventSubjects(input.roomId, [input.instructorId]), {
       startsAt: input.startsAt,
       endsAt: input.endsAt,
@@ -424,20 +426,26 @@ export async function createManualPtSession(
     )
     return { ptSessionId: session!.id, ptRequestId: req!.id }
   })
+  // Staff booked them in: each member is told their session is confirmed.
+  afterCommit(() => sendPtSessionApprovedEmail(tenantId, created.ptSessionId))
+  return created
 }
 
 export async function addManualPtSessionMember(
   tenantId: string,
   input: AddManualPtSessionMemberInput,
 ): Promise<{ bookingId: string; clientPackageId: string }> {
-  return db.transaction(async tx => {
+  const seat = await db.transaction(async tx => {
     // Locked, as class booking locks the class: two adds for the last seat
     // are decided one after the other.
     const { session, req } = await lockManualSession(tx, tenantId, input.ptSessionId, input.requireOwnInstructorId)
-    const seat = await seatMember(tx, tenantId, session, input, input)
+    const seated = await seatMember(tx, tenantId, session, input, input)
     await followRoster(tx, tenantId, session.id, req)
-    return seat
+    return seated
   })
+  // The member who joined is told, and only they are.
+  afterCommit(() => sendPtSessionApprovedEmail(tenantId, input.ptSessionId, [input.clientId.toLowerCase()]))
+  return seat
 }
 
 /**

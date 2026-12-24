@@ -6,14 +6,14 @@
  * **Nothing here can throw.** Every function runs AFTER the booking or the
  * cancellation it announces has committed, so nothing here may undo — or fail
  * — that work. `sendTemplatedEmail` already records an SMTP fault as a failed
- * `email_log` row, but it throws on a missing template row, and the reads
- * before it can fail too; each is reported (shared/logger.ts) rather than
+ * `email_log` row, but it throws where the studio has no address to link to,
+ * and the reads before it can fail too; each is reported (shared/logger.ts) rather than
  * thrown, so a swallowed email is never a silent one.
  */
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings } from '../../db/schema/bookings'
-import { classes, ptSessions, workshops } from '../../db/schema/schedule'
+import { classes, ptSessions, workshopDays, workshops, workshopTierDays } from '../../db/schema/schedule'
 import { purchases } from '../../db/schema/ledger'
 import { toCents, toSgd } from '../../shared/money'
 import { amountPaid, presentedKind } from './purchase-email'
@@ -21,31 +21,36 @@ import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { classPackages, clientPackages } from '../../db/schema/packages'
 import { tenantTimezone } from '../tenants/tenants'
-import { zoneFormat } from '../../lib/studio-time'
+import { emailWhen } from './email-dates'
 import { requireTenantUrl } from '../tenants/urls'
 import { reportError } from '../../shared/logger'
 import { NotFoundError } from '../../shared/errors'
-import { WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, privateSessionLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
+import { CLASSPASS_CANCEL_LINE, WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
 import { forfeitLine, type EvaluateResult } from '../policy/evaluate-cancellation'
 import type { PurchasedKind } from './purchase-email'
 import type { PtRequestExpiredNotice } from './send-pt-request-email'
 
-/**
- * "Thu, 8 Oct 2026, 9:00 am" in the studio's own zone — how a session's time
- * reads in every email about it: the booking and cancellation emails here, and
- * the check-in nag (../bookings/check-in-nag.ts).
- */
+/** When something is, as every email writes it (`./email-dates.ts`), on this studio's clock. */
 export async function sessionTimeFormat(tenantId: string): Promise<Intl.DateTimeFormat> {
-  return zoneFormat(await tenantTimezone(tenantId), 'en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  })
+  return emailWhen(await tenantTimezone(tenantId))
+}
+
+/**
+ * The first day each workshop tier covers, by tier: the date its ticket holder
+ * needs. The rest are on their bookings page.
+ */
+export async function firstWorkshopDays(tenantId: string, tierIds: ReadonlyArray<string | null>): Promise<Map<string, Date>> {
+  const ids = [...new Set(tierIds.filter(id => id !== null))]
+  if (!ids.length) return new Map()
+  const rows = await db
+    .select({ tierId: workshopTierDays.workshopTierId, startsAt: workshopDays.startsAt })
+    .from(workshopTierDays)
+    .innerJoin(workshopDays, eq(workshopDays.id, workshopTierDays.workshopDayId))
+    .where(and(eq(workshopTierDays.tenantId, tenantId), inArray(workshopTierDays.workshopTierId, ids)))
+    .orderBy(desc(workshopDays.startsAt))
+  // Latest first, so the earliest day of each tier is the one left standing.
+  return new Map(rows.map(r => [r.tierId, r.startsAt]))
 }
 
 /** The member's own studio's app, per send — never a platform-wide origin. */
@@ -117,10 +122,6 @@ export async function sendClassBookingEmail(tenantId: string, bookingId: string,
           used,
           remaining: kind === 'unlimited' ? null : row.remaining,
         }),
-        // Read by a studio's own wording written before `credits_line`
-        // existed; harmless to the default, which does not use them.
-        credits_used: String(used),
-        credits_remaining: kind === 'unlimited' ? 'Unlimited' : String(row.remaining ?? 0),
       },
     })
   } catch (err) {
@@ -138,6 +139,7 @@ async function readCancelledBookings(tenantId: string, bookingIds: readonly stri
     .select({
       id: bookings.id,
       kind: bookings.kind,
+      source: bookings.source,
       used: bookings.creditsOrSessionsUsed,
       clientId: clients.id,
       clientName: clients.name,
@@ -173,7 +175,6 @@ export async function sendMemberCancelReturnedEmail(tenantId: string, bookingId:
   try {
     const row = found(await readCancelledBookings(tenantId, [bookingId]), bookingId)
     const when = await sessionTimeFormat(tenantId)
-    const returned = String(row.used ?? 0)
     const recipient = { email: row.clientEmail, userId: row.clientId, userKind: 'client' as const }
     if (row.kind === 'class') {
       await sendTemplatedEmail({
@@ -184,9 +185,7 @@ export async function sendMemberCancelReturnedEmail(tenantId: string, bookingId:
           client_name: row.clientName,
           class_name: row.className ?? 'Your class',
           date: row.classStartsAt ? when.format(row.classStartsAt) : '',
-          credits_returned: returned,
           refund_line: classRefundLine(row.used ?? 0),
-          classes_url: await clientUrl(tenantId, '/classes'),
         },
       })
     } else if (row.kind === 'pt') {
@@ -198,9 +197,7 @@ export async function sendMemberCancelReturnedEmail(tenantId: string, bookingId:
           client_name: row.clientName,
           instructor_name: row.ptInstructorName || 'your instructor',
           starts_at: row.ptStartsAt ? when.format(row.ptStartsAt) : '',
-          sessions_returned: returned,
           refund_line: sessionsRefundLine(row.used ?? 0),
-          account_url: await clientUrl(tenantId, '/account/private-sessions'),
         },
       })
     }
@@ -275,7 +272,6 @@ export interface StudioCancelNotice {
 export async function sendClassCancelledByStudioEmails(tenantId: string, notices: readonly StudioCancelNotice[]): Promise<void> {
   const batch = await cancelledBatch(tenantId, notices.map(n => n.bookingId))
   if (!batch) return
-  const classesUrl = `${batch.base}/classes`
   for (const n of notices) {
     try {
       const row = found(batch.rows, n.bookingId)
@@ -287,9 +283,7 @@ export async function sendClassCancelledByStudioEmails(tenantId: string, notices
           client_name: row.clientName,
           class_name: row.className ?? 'Your class',
           date: row.classStartsAt ? batch.when.format(row.classStartsAt) : '',
-          refund_line: classRefundLine(n.returned),
-          classes_url: classesUrl,
-          credits_returned: String(n.returned),
+          refund_line: row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : classRefundLine(n.returned),
         },
       })
     } catch (err) {
@@ -318,7 +312,6 @@ export async function sendClassCancelledToWaitlistEmails(tenantId: string, class
       className: cls.className,
       date: (await sessionTimeFormat(tenantId)).format(cls.startsAt),
       clients: new Map(rows.map(r => [r.id, r])),
-      classesUrl: await clientUrl(tenantId, '/classes'),
     }
   } catch (err) {
     reportError(err, 'cancellation email failed', { scope: 'booking-email', tenantId, classId })
@@ -337,8 +330,6 @@ export async function sendClassCancelledToWaitlistEmails(tenantId: string, class
           class_name: shared.className,
           date: shared.date,
           refund_line: WAITLIST_CANCEL_LINE,
-          classes_url: shared.classesUrl,
-          credits_returned: '0',
         },
       })
     } catch (err) {
@@ -354,7 +345,6 @@ export async function sendClassCancelledToWaitlistEmails(tenantId: string, class
 async function sendPtCancelledByStudioEmails(tenantId: string, notices: readonly StudioCancelNotice[]): Promise<void> {
   const batch = await cancelledBatch(tenantId, notices.map(n => n.bookingId))
   if (!batch) return
-  const accountUrl = `${batch.base}/account/private-sessions`
   for (const n of notices) {
     try {
       const row = found(batch.rows, n.bookingId)
@@ -367,7 +357,6 @@ async function sendPtCancelledByStudioEmails(tenantId: string, notices: readonly
           instructor_name: row.ptInstructorName || 'your instructor',
           starts_at: row.ptStartsAt ? batch.when.format(row.ptStartsAt) : '',
           refund_line: sessionsRefundLine(n.returned),
-          account_url: accountUrl,
         },
       })
     } catch (err) {
@@ -378,7 +367,7 @@ async function sendPtCancelledByStudioEmails(tenantId: string, notices: readonly
 
 /**
  * What every email of one cancellation shares, read once before its loop: the
- * affected bookings, the studio's time format and its member app's origin.
+ * affected bookings and the studio's time format.
  * Null — reported, never thrown — when there is nothing to send or the reads
  * fail.
  */
@@ -388,7 +377,6 @@ async function cancelledBatch(tenantId: string, bookingIds: readonly string[]) {
     return {
       rows: await readCancelledBookings(tenantId, bookingIds),
       when: await sessionTimeFormat(tenantId),
-      base: await requireTenantUrl('client', tenantId),
     }
   } catch (err) {
     reportError(err, 'cancellation email failed', { scope: 'booking-email', tenantId, bookingIds })
@@ -463,7 +451,6 @@ async function sendPtRequestCancelledEmails(tenantId: string, notices: readonly 
       clients: new Map(clientRows.map(c => [c.id, c])),
       sessions: new Map(sessionRows.map(s => [s.id, s])),
       when: await sessionTimeFormat(tenantId),
-      accountUrl: await clientUrl(tenantId, '/account/private-sessions'),
     }
   } catch (err) {
     reportError(err, 'cancellation email failed', { scope: 'booking-email', tenantId })
@@ -480,11 +467,10 @@ async function sendPtRequestCancelledEmails(tenantId: string, notices: readonly 
         recipient: { email: client.email, userId: n.clientId, userKind: 'client' },
         variables: {
           client_name: client.name,
-          session_line: privateSessionLine(
-            session ? { instructorName: session.instructorName || 'your instructor', startsAt: shared.when.format(session.startsAt) } : null,
-          ),
+          // Both empty for a request that was never scheduled: the copy names it as one.
+          instructor_name: session ? session.instructorName || 'your instructor' : '',
+          starts_at: session ? shared.when.format(session.startsAt) : '',
           refund_line: sessionsRefundLine(n.sessionsReturned),
-          account_url: shared.accountUrl,
         },
       })
     } catch (err) {
@@ -512,6 +498,7 @@ export async function sendWorkshopCancelledEmails(tenantId: string, bookingIds: 
         clientName: clients.name,
         clientEmail: clients.email,
         workshopName: workshops.name,
+        tierId: bookings.workshopTierId,
         purchasePaidSgd: purchases.amountPaidSgd,
         bookingPaidSgd: bookings.amountPaidSgd,
       })
@@ -520,7 +507,8 @@ export async function sendWorkshopCancelledEmails(tenantId: string, bookingIds: 
       .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
       .leftJoin(purchases, eq(purchases.id, bookings.purchaseId))
       .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.id, [...bookingIds]), eq(bookings.kind, 'workshop')))
-    shared = { rows: new Map(rows.map(r => [r.id, r])), workshopsUrl: await clientUrl(tenantId, '/workshops') }
+    const firstDays = await firstWorkshopDays(tenantId, rows.map(r => r.tierId))
+    shared = { rows: new Map(rows.map(r => [r.id, r])), firstDays, when: await sessionTimeFormat(tenantId) }
   } catch (err) {
     reportError(err, 'cancellation email failed', { scope: 'booking-email', tenantId, bookingIds })
     return
@@ -532,6 +520,7 @@ export async function sendWorkshopCancelledEmails(tenantId: string, bookingIds: 
       // The sale's figure, as the purchase confirmation states it.
       const paidCents = toCents(row.purchasePaidSgd ?? row.bookingPaidSgd ?? '0.00')
       const paid = toSgd(paidCents)
+      const firstDay = row.tierId ? shared.firstDays.get(row.tierId) : undefined
       await sendTemplatedEmail({
         tenantId,
         slug: 'admin_cancel_workshop',
@@ -539,9 +528,8 @@ export async function sendWorkshopCancelledEmails(tenantId: string, bookingIds: 
         variables: {
           client_name: row.clientName,
           workshop_name: row.workshopName,
+          date: firstDay ? shared.when.format(firstDay) : '',
           refund_line: workshopRefundLine(amountPaid(paid), paidCents),
-          workshops_url: shared.workshopsUrl,
-          refund_sgd: paid,
         },
       })
     } catch (err) {

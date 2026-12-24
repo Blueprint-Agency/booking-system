@@ -2,13 +2,14 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { ptPackages } from '../../db/schema/packages'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 import {
   assertEntityUsable,
   entityForNewPackage,
   entityMoveOf,
   entityScopeForSlug,
 } from '../catalog/entities'
-import { replacePromotionsForParent, type PromotionWriteInput } from './promotions'
+import { keepPromotionsChargeable, replacePromotionsForParent, type PromotionWriteInput } from './promotions'
 
 export type PtPackageRow = typeof ptPackages.$inferSelect
 export type PtSessionType = '1on1' | '2on1'
@@ -71,6 +72,7 @@ export async function createPtPackage(
   tenantId: string,
   input: CreatePtPackageInput,
 ): Promise<PtPackageRow> {
+  assertChargeablePrice(input.priceSgd)
   const entityId = await entityForNewPackage(tenantId, input.entityId)
   const [row] = await db
     .insert(ptPackages)
@@ -140,6 +142,7 @@ export async function updatePtPackage(
   patch: UpdatePtPackageInput,
 ): Promise<PtPackageRow> {
   const current = await getPtPackage(tenantId, id)
+  assertChargeablePrice(patch.priceSgd, current.priceSgd)
   const moveTo = await entityMoveOf(tenantId, current, patch)
   const changes = {
     ...(moveTo !== undefined ? { entityId: moveTo } : {}),
@@ -174,7 +177,7 @@ export async function updatePtPackageWithPromotions(
   promotions: PromotionWriteInput[] | undefined,
   actorStaffId: string,
 ): Promise<PtPackageRow> {
-  return db.transaction(async () => {
+  return keepPromotionsChargeable(tenantId, 'pt_package', id, async () => {
     const row = await updatePtPackage(tenantId, id, patch)
     if (promotions !== undefined) {
       await replacePromotionsForParent(tenantId, 'pt_package', id, promotions, actorStaffId)

@@ -121,7 +121,7 @@ export async function issueReceipt(
         .limit(1)
     : []
 
-  const paid = await tx
+  const recorded = await tx
     .select({
       method: stripePayments.method,
       cardBrand: stripePayments.cardBrand,
@@ -129,6 +129,7 @@ export async function issueReceipt(
       wallet: stripePayments.wallet,
       amountSgd: stripePayments.amountSgd,
       createdAt: stripePayments.createdAt,
+      refundedAt: stripePayments.refundedAt,
     })
     .from(stripePayments)
     .where(
@@ -139,6 +140,13 @@ export async function issueReceipt(
       ),
     )
     .orderBy(asc(stripePayments.createdAt))
+  // The payments that paid it. One given back before the Purchase settled — a
+  // card the studio returned from the provider's dashboard while another was
+  // still held — paid nothing towards it: the Balance counted it for nothing
+  // and the member paid that much again. One refunded since (the backfill
+  // issues Receipts for sales already refunded) did pay it, and stays.
+  const settledAt = purchase.settledAt
+  const paid = recorded.filter(p => !(p.refundedAt && settledAt && p.refundedAt < settledAt))
   const payments: ReceiptPayment[] = paid.map(p => ({
     method: p.method,
     cardBrand: p.cardBrand,

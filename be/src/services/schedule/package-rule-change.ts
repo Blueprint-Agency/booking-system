@@ -29,7 +29,8 @@ import { packageDisplayName } from '../bookings/book'
 import type { Promotion } from '../waitlist/promote'
 import { sendTemplatedEmail } from '../notifications/send'
 import { tenantTimezone } from '../tenants/tenants'
-import { zoneFormat } from '../../lib/studio-time'
+import { classRefundLine } from '../notifications/booking-email'
+import { emailWhen } from '../notifications/email-dates'
 import { reportError } from '../../shared/logger'
 import { writeClassRule } from './package-rules'
 import type { Tx } from './roster'
@@ -124,15 +125,7 @@ export async function applyRuleChange(
  */
 export async function sendRuleCancelledEmails(tenantId: string, cancellations: readonly RuleCancellation[]): Promise<void> {
   if (cancellations.length === 0) return
-  const date = zoneFormat(await tenantTimezone(tenantId), 'en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  })
+  const date = emailWhen(await tenantTimezone(tenantId))
   for (const c of cancellations) {
     try {
       const [row] = await db
@@ -157,7 +150,7 @@ export async function sendRuleCancelledEmails(tenantId: string, cancellations: r
           class_name: row.className,
           date: date.format(row.startsAt),
           package_name: c.packageName,
-          credits_returned: String(c.creditsReturned),
+          refund_line: classRefundLine(c.creditsReturned),
         },
       })
     } catch (err) {

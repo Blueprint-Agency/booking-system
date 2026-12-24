@@ -4,6 +4,7 @@ import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { tenantId } from '../../../middleware/tenant'
 import { ERROR_CODES } from '../../../shared/error-codes'
+import { providerAccountStatus } from '../../../services/billing/provider-credentials'
 import {
   PAYNOW_QR_MAX_BYTES,
   PAYNOW_QR_TOO_LARGE,
@@ -31,11 +32,13 @@ const settingsBody = z.object({
   whatsapp_message: z.string().max(2000).nullable(),
 })
 
-const settingsView = (s: PaynowSettings) => ({
+const settingsView = async (tid: string, s: PaynowSettings) => ({
   enabled: s.enabled,
   qr_url: s.qrUrl,
   whatsapp_number: s.whatsappNumber,
   whatsapp_message: s.whatsappMessage,
+  // Whether members can pay by card as well: the page says which ways of paying the studio has.
+  card_payments: (await providerAccountStatus(tid)).configured,
 })
 
 /**
@@ -69,7 +72,7 @@ const app = new Hono()
     c.set('auditTarget', { table: 'paynow_payments', id })
     return c.json({ refunded: true })
   })
-  .get('/settings', async c => c.json(settingsView(await readPaynowSettings(tenantId(c)))))
+  .get('/settings', async c => c.json(await settingsView(tenantId(c), await readPaynowSettings(tenantId(c)))))
   .put('/settings', zValidator('json', settingsBody), async c => {
     const body = c.req.valid('json')
     const saved = await savePaynowSettings(
@@ -78,7 +81,7 @@ const app = new Hono()
       c.get('staffUserId'),
     )
     c.set('auditTarget', { table: 'tenant_paynow_settings', id: tenantId(c) })
-    return c.json(settingsView(saved))
+    return c.json(await settingsView(tenantId(c), saved))
   })
   .post(
     '/settings/qr',
@@ -94,7 +97,7 @@ const app = new Hono()
         c.get('staffUserId'),
       )
       c.set('auditTarget', { table: 'tenant_paynow_settings', id: tenantId(c) })
-      return c.json(settingsView(saved))
+      return c.json(await settingsView(tenantId(c), saved))
     },
   )
 

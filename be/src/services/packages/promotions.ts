@@ -1,7 +1,11 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm'
 import { db } from '../../db'
-import { promotions } from '../../db/schema/packages'
+import { classPackages, promotions, ptPackages } from '../../db/schema/packages'
+import { workshopTiers } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
+import { toCents } from '../../shared/money'
+import { assertChargeablePrice, isChargeable, refusePrice } from '../../shared/sale-price'
+import type { Tx } from '../schedule/roster'
 
 export type PromotionRow = typeof promotions.$inferSelect
 type PromotionParent = 'class_package' | 'pt_package' | 'workshop'
@@ -137,6 +141,74 @@ export interface PromotionWriteInput {
   endsAt: Date
 }
 
+/** What a parent is sold at before any Promotion: a package's price, or each of a workshop's tiers. */
+async function parentPrices(
+  tenantId: string,
+  parentType: PromotionParent,
+  parentId: string,
+): Promise<{ id: string; priceSgd: string }[]> {
+  if (parentType === 'workshop') {
+    return db
+      .select({ id: workshopTiers.id, priceSgd: workshopTiers.regularPriceSgd })
+      .from(workshopTiers)
+      .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.workshopId, parentId)))
+  }
+  const table = parentType === 'class_package' ? classPackages : ptPackages
+  return db
+    .select({ id: table.id, priceSgd: table.priceSgd })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, parentId)))
+}
+
+/** Each price a parent's Promotions bring down to one no card can be charged, keyed by the Promotion, what it lowers and the result. */
+async function unchargeablePromotions(
+  tenantId: string,
+  parentType: PromotionParent,
+  parentId: string,
+): Promise<Map<string, { label: string; priceSgd: string; promotedSgd: string }>> {
+  const now = clockNow()
+  const promos = ((await listManagedPromotionsFor(tenantId, parentType, [parentId]))[parentId] ?? []).filter(
+    p => p.endsAt > now,
+  )
+  const out = new Map<string, { label: string; priceSgd: string; promotedSgd: string }>()
+  if (promos.length === 0) return out
+  const prices = await parentPrices(tenantId, parentType, parentId)
+  for (const p of promos) {
+    for (const { id, priceSgd } of prices) {
+      const { effectivePriceSgd: promotedSgd, appliedPromotionId } = bestPrice(priceSgd, [p])
+      if (appliedPromotionId === null || isChargeable(toCents(promotedSgd))) continue
+      out.set(`${p.id}:${id}:${promotedSgd}`, { label: p.label, priceSgd, promotedSgd })
+    }
+  }
+  return out
+}
+
+/**
+ * Runs a save of a parent, its prices or its Promotions, and refuses it whole
+ * when a Promotion would then sell something at a price no card can be charged.
+ * Judged on what the save leaves, so a price and its Promotions may change
+ * together. One that already sold at that price is let through: the form sends
+ * every Promotion back, and it must not stop another field being changed.
+ */
+export async function keepPromotionsChargeable<T>(
+  tenantId: string,
+  parentType: PromotionParent,
+  parentId: string,
+  save: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async tx => {
+    const before = await unchargeablePromotions(tenantId, parentType, parentId)
+    const saved = await save(tx)
+    for (const [key, low] of await unchargeablePromotions(tenantId, parentType, parentId)) {
+      if (before.has(key)) continue
+      refusePrice(
+        `The promotion "${low.label}" would bring S$${low.priceSgd} down to S$${low.promotedSgd}. The least a card can be charged is S$0.50.`,
+      )
+    }
+    return saved
+  })
+}
+
 /**
  * Replace the set of active promotions attached to a parent (class_package /
  * pt_package / workshop). Diff semantics:
@@ -157,7 +229,7 @@ export async function replacePromotionsForParent(
   items: PromotionWriteInput[],
   actorStaffId: string,
 ): Promise<PromotionRow[]> {
-  return db.transaction(async tx => {
+  return keepPromotionsChargeable(tenantId, parentType, parentId, async tx => {
     const existing = await tx
       .select()
       .from(promotions)
@@ -175,6 +247,9 @@ export async function replacePromotionsForParent(
     const incomingActiveIds = new Set<string>()
     for (const it of items) {
       if (it.id && existingActiveById.has(it.id)) incomingActiveIds.add(it.id)
+      if (it.kind === 'special_price') {
+        assertChargeablePrice(it.specialPriceSgd, it.id ? existingActiveById.get(it.id)?.specialPriceSgd : null)
+      }
     }
 
     const now = new Date()

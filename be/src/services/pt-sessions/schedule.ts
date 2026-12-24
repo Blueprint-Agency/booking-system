@@ -19,6 +19,7 @@
 import { and, eq, ne } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { sendPtSessionApprovedEmail } from '../notifications/send-pt-request-email'
+import { sendPtSessionEditedEmails } from '../notifications/send-notices'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
@@ -524,7 +525,7 @@ export async function updatePtSession(
   id: string,
   patch: UpdatePtSessionInput,
 ): Promise<PtSessionRow> {
-  return db.transaction(async tx => {
+  const { row: saved, before } = await db.transaction(async tx => {
     // Locks in the order every PT path takes them (cancelPtRequest, a manual
     // seat), so two edits cannot deadlock: the request, the session, then the
     // room and instructors, then the members, the joining partner among them,
@@ -543,6 +544,11 @@ export async function updatePtSession(
     const [existing] = await tx.select().from(ptSessions).where(sessionWhere).for('update').limit(1)
     if (!existing) throw new NotFoundError('pt_session_not_found')
     if (existing.lifecycle !== 'active') throw new ConflictError('session_cancelled')
+    // Who held a seat before the edit, for the emails it may owe them.
+    const seatsBefore = await tx
+      .select({ bookingId: bookings.id, clientId: bookings.clientId })
+      .from(bookings)
+      .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, id), eq(bookings.state, 'confirmed')))
 
     const newRoomId = patch.roomId ?? existing.roomId
     const newLocationId = patch.locationId ?? existing.locationId
@@ -748,6 +754,9 @@ export async function updatePtSession(
       before: { ...snapshotOf(existing), ...instructorsBefore },
       after: { ...snapshotOf(row), ...(await readInstructors(tenantId, 'pt', id)) },
     })
-    return row
+    return { row, before: { startsAt: existing.startsAt, locationId: existing.locationId, seats: seatsBefore } }
   })
+  // Its members are told of a move, a partner that they joined or left. Never throws.
+  afterCommit(() => sendPtSessionEditedEmails(tenantId, id, before))
+  return saved
 }

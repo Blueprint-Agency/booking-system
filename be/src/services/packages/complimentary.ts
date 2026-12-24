@@ -10,21 +10,23 @@
  * second trial is refused, an Unlimited Plan names its Home Location and an
  * Instructor-Bound PT package names its instructor.
  *
- * Nothing is emailed. The admin comping a class tells the member; a templated
- * "your purchase is confirmed" for something nobody bought is not that message.
+ * Giving one emails nobody. The admin comping a class tells the member; a
+ * templated "your purchase is confirmed" for something nobody bought is not that
+ * message. Removing one does, when it cancels bookings: those were the member's.
  */
 import { and, asc, eq, inArray } from 'drizzle-orm'
-import { db, retryingTransaction } from '../../db'
+import { afterCommit, db, retryingTransaction } from '../../db'
 import { isRetryableAbort } from '../../db/retryable-abort'
 import { bookings } from '../../db/schema/bookings'
 import { auditLog, manualAdjustments } from '../../db/schema/ledger'
 import { clients } from '../../db/schema/identity'
-import { clientPackages } from '../../db/schema/packages'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
 import { cancelBooking } from '../bookings/cancel'
 import { lockForCancel } from '../bookings/lock-for-cancel'
+import { sendComplimentaryRemovedEmail, type ComplimentaryRemoval } from '../notifications/send-notices'
 import { cancelPtRequest } from '../pt-sessions/cancel'
 import { removalRefusal } from './complimentary-removal'
 import { recordAdjustment, type Tx } from './ledger'
@@ -157,7 +159,10 @@ export async function removeComplimentaryPackage(
   if (!reason) throw new BadRequestError('reason_required')
   // One unit: a deadlock in any of its cancels starts the whole Remove over,
   // rather than leaving the cancels before it standing under a refusal.
-  return retryingTransaction('Complimentary Remove', tx => removeUntouched(tx, tenantId, input, reason))
+  const { result, removal } = await retryingTransaction('Complimentary Remove', tx => removeUntouched(tx, tenantId, input, reason))
+  // The member is told what it cancelled, once it has committed. Never throws.
+  afterCommit(() => sendComplimentaryRemovedEmail(tenantId, removal))
+  return result
 }
 
 async function removeUntouched(
@@ -165,7 +170,7 @@ async function removeUntouched(
   tenantId: string,
   input: RemoveComplimentaryInput,
   reason: string,
-): Promise<RemoveComplimentaryResult> {
+): Promise<{ result: RemoveComplimentaryResult; removal: ComplimentaryRemoval }> {
   const [pkg] = await db
     .select()
     .from(clientPackages)
@@ -188,6 +193,8 @@ async function removeUntouched(
     ptRequestIds: await openPtRequestsOn(tenantId, input.clientPackageId),
     bookingIds: await liveBookingsOn(tenantId, input.clientPackageId),
   })
+  // Read before anything is cancelled: afterwards nothing links them to the package.
+  const removal = await removalNotice(tenantId, pkg.id, input.clientId)
 
   // PT first: cancelling a request cancels the session and the booking under
   // it, so doing the bookings first would leave a request pointing at a class
@@ -287,7 +294,44 @@ async function removeUntouched(
     })
   })
 
-  return { cancelledBookings }
+  return { result: { cancelledBookings }, removal }
+}
+
+/**
+ * What the member is told the removal cancelled: the bookings the package pays
+ * for, the seats on the private sessions it pays for (a 2-on-1 partner's among
+ * them), and the requests nobody has scheduled yet.
+ */
+async function removalNotice(tenantId: string, clientPackageId: string, clientId: string): Promise<ComplimentaryRemoval> {
+  const [named] = await db
+    .select({ classPackage: classPackages.name, ptPackage: ptPackages.name })
+    .from(clientPackages)
+    .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
+    .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
+    .limit(1)
+  const requestIds = await openPtRequestsOn(tenantId, clientPackageId)
+  const requests = requestIds.length
+    ? await db
+        .select({ status: ptRequests.status })
+        .from(ptRequests)
+        .where(and(eq(ptRequests.tenantId, tenantId), inArray(ptRequests.id, requestIds)))
+    : []
+  const seats = requestIds.length
+    ? await db
+        .select({ id: bookings.id })
+        .from(bookings)
+        .innerJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
+        .where(
+          and(eq(bookings.tenantId, tenantId), eq(bookings.state, 'confirmed'), inArray(ptSessions.ptRequestId, requestIds)),
+        )
+    : []
+  return {
+    clientId,
+    packageName: named?.classPackage ?? named?.ptPackage ?? 'Complimentary package',
+    bookingIds: [...new Set([...(await liveBookingsOn(tenantId, clientPackageId)), ...seats.map(s => s.id)])],
+    pendingRequests: requests.filter(r => r.status === 'pending').length,
+  }
 }
 
 type Handle = typeof db | Tx

@@ -1,5 +1,5 @@
 "use client";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { Ban } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
@@ -14,7 +14,9 @@ import {
   LoadingDetail,
   type DetailBack,
 } from "@/components/schedule/event-detail";
-import { InstructorCancelClassDialog } from "@/components/schedule/instructor-cancel-class-dialog";
+import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
+import { bookingsToCancel } from "@/lib/class-seats";
+import { useClassDetail } from "@/lib/use-class-detail";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
@@ -25,6 +27,15 @@ import { fetchInstructorClass, type InstructorClassDetail } from "@/lib/schedule
 import { ruleSentence } from "@/lib/package-rule";
 
 const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My schedule" };
+
+function classError(err: unknown): string {
+  // A switch's refusal is a 403 too, so it is named before ownership is.
+  const refused = permissionRefusal(err);
+  if (refused) return refused;
+  if (!(err instanceof ApiError)) return "Network error";
+  if (err.status === 403) return "This class is not one you are teaching.";
+  return err.status === 404 ? "Class not found." : `HTTP ${err.status}`;
+}
 
 /**
  * An instructor's own class (spec-waitlist.md §10), drawn as the Admin's class
@@ -37,42 +48,15 @@ const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My sche
  */
 export default function InstructorClassPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { api } = useWorkspace();
-  const [data, setData] = useState<InstructorClassDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, firstLoad, error, changed } = useClassDetail({
+    id,
+    read: fetchInstructorClass,
+    describeError: classError,
+  });
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await fetchInstructorClass(api, id));
-    } catch (err) {
-      setError(
-        // A switch's refusal is a 403 too, so it is named before ownership is.
-        permissionRefusal(err) ??
-        (!(err instanceof ApiError)
-          ? "Network error"
-          : err.status === 403
-            ? "This class is not one you are teaching."
-            : err.status === 404
-              ? "Class not found."
-              : `HTTP ${err.status}`),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // Only the first read shows the spinner; a re-read after an action keeps the page.
-  if (loading && !data) return <LoadingDetail back={BACK} label="class" />;
+  if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
-  return <ClassPage data={data} onChanged={load} />;
+  return <ClassPage data={data} onChanged={changed} />;
 }
 
 function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged: () => void | Promise<void> }) {
@@ -116,10 +100,11 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
         }
       />
 
-      <InstructorCancelClassDialog
+      <CancelClassDialog
+        role="instructor"
         target={
           cancelOpen
-            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: data.attendees.length }
+            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: bookingsToCancel(data.attendees), waitingCount: data.waiting }
             : null
         }
         onClose={() => setCancelOpen(false)}
@@ -151,6 +136,7 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
       <ClassRoster
         role="instructor"
         classId={data.id}
+        startsAt={data.starts_at}
         attendees={data.attendees}
         cancelledBookings={data.cancelled_bookings}
         cancelled={data.lifecycle === "cancelled"}

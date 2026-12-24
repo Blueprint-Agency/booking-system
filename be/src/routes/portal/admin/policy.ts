@@ -4,6 +4,7 @@ import { z } from 'zod'
 import * as svc from '../../../services/policy/update'
 import { explainInvalid } from '../../explain-invalid'
 import { tenantId } from '../../../middleware/tenant'
+import { isWholeCents, PRICE_CENTS_MESSAGE } from '../../../shared/sale-price'
 
 // A Leave Cap is a headcount of instructors on study leave at once, not a number
 // of days: at least 1 (zero would make study leave unobtainable) and at most 99,
@@ -46,6 +47,7 @@ const globalPatch = z.object({
     .number({ message: 'The Add-On rate must be a number.' })
     .min(0, 'The Add-On rate must be between $0 and $9999.')
     .max(9999, 'The Add-On rate must be between $0 and $9999.')
+    .refine(isWholeCents, PRICE_CENTS_MESSAGE)
     .optional(),
   // Part Payment. Off unless the studio says otherwise; turning it off
   // hides the checkbox and leaves every Purchase already open resumable.

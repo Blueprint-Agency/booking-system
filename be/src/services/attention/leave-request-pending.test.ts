@@ -40,6 +40,18 @@ test('TEN-76 a pending leave request\'s deadline is the start of its first day o
 
 test('TEN-77 "starts today" counts the studio\'s calendar days: 00:30 in Sydney is the evening before in Singapore', () => {
   const now = '2026-10-15T14:30:00Z'
-  assert.strictEqual(toItem(context('Australia/Sydney', now), request()).detail, '1 day · starts today')
-  assert.strictEqual(toItem(context('Asia/Singapore', now), request()).detail, '1 day · starts in 1 day')
+  assert.strictEqual(toItem(context('Australia/Sydney', now), request()).detail, 'Annual · 16 Oct · starts today')
+  assert.strictEqual(toItem(context('Asia/Singapore', now), request()).detail, 'Annual · 16 Oct · starts in 1 day')
+})
+
+test('ATN-220 a leave request names the person, then its type and dates in one short range, and says when it starts only within a week', () => {
+  const ctx = context('Asia/Singapore', '2026-10-01T04:00:00Z')
+  const item = (over: Partial<PendingLeaveForDecision>) => toItem(ctx, request(over))
+  assert.strictEqual(item({}).title, 'Leave request: Anna')
+  assert.strictEqual(item({ startDate: '2026-10-18', endDate: '2026-10-20' }).detail, 'Annual · 18–20 Oct')
+  assert.strictEqual(item({ startDate: '2026-10-30', endDate: '2026-11-02' }).detail, 'Annual · 30 Oct – 2 Nov')
+  assert.strictEqual(item({ startDate: '2026-12-30', endDate: '2027-01-02' }).detail, 'Annual · 30 Dec – 2 Jan 2027')
+  assert.strictEqual(item({ startDate: '2027-01-05', endDate: '2027-01-06' }).detail, 'Annual · 5–6 Jan 2027')
+  assert.strictEqual(item({ startDate: '2026-10-08', endDate: '2026-10-08' }).detail, 'Annual · 8 Oct · starts in 7 days')
+  assert.strictEqual(item({ startDate: '2026-10-09', endDate: '2026-10-09' }).detail, 'Annual · 9 Oct')
 })

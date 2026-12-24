@@ -29,6 +29,7 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
         clientPackageId: bookings.clientPackageId,
         used: bookings.creditsOrSessionsUsed,
         state: bookings.state,
+        checkInState: bookings.checkInState,
         kind: bookings.kind,
         classId: bookings.classId,
         ptSessionId: bookings.ptSessionId,
@@ -40,6 +41,11 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
     if (!bk) throw new NotFoundError('booking_not_found')
     if (bk.state !== 'confirmed') throw new ConflictError('not_confirmed')
     if (bk.kind === 'workshop') throw new BadRequestError('workshop_no_show_unsupported')
+    // Attendance keeps state='confirmed', so the check above would let a member
+    // who was checked in be marked absent too, their check-in left standing
+    // beside the no-show. Untick the roster first if the check-in was the
+    // mistake: the same rule a cancel of an attended booking keeps (cancel.ts).
+    if (bk.checkInState === 'attended') throw new ConflictError('booking_attended')
 
     // A no-show is only meaningful once the session has actually started.
     let startsAt: Date

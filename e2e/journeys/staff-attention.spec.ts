@@ -7,7 +7,7 @@ import { signInStaff, studio, studioTimezone } from '../src/studio'
  *
  * A member asks for a private session. The admin signs in and the bell already
  * counts it, but the panel stays closed, on sign-in and on reload, until the
- * admin opens it from the bell. There the request reads as a sentence, and
+ * admin opens it from the bell. There the request is named by the member, and
  * clicking it lands on PT Requests with that request's drawer open. Scheduling
  * it takes it off the admin's list, and the bubble is one lower. The studio is
  * shared with the other journeys, so the journey follows its own request rather
@@ -90,7 +90,7 @@ test('ATN-16, ATN-13 a member requests a private session, the admin sees the bel
   // counts the request: it is at least 1, and one lower once it is scheduled.
   const countOf = async () => {
     const label = (await bell.getAttribute('aria-label')) ?? ''
-    return Number(/^Notifications, (\d+) need attention$/.exec(label)?.[1] ?? 0)
+    return Number(/^Notifications, (\d+) to do/.exec(label)?.[1] ?? 0)
   }
   await expect.poll(countOf, { message: 'the bell counts the request' }).toBeGreaterThanOrEqual(1)
   const counted = await countOf()
@@ -101,10 +101,10 @@ test('ATN-16, ATN-13 a member requests a private session, the admin sees the bel
   await expect.poll(countOf).toBe(counted)
   await expect(panel).toBeHidden()
 
-  // The admin opens it from the bell, and the request is there in a sentence.
+  // The admin opens it from the bell, and the request is there by the member's name.
   await bell.click()
   await expect(panel).toBeVisible()
-  const item = panel.getByRole('link', { name: new RegExp(`${profile.name} asked for a 1-on-1 session`) })
+  const item = panel.getByRole('link', { name: new RegExp(`PT request: ${profile.name}`) })
   await expect(item).toBeVisible()
 
   // Clicking it closes the panel and opens PT Requests on that request.
@@ -130,11 +130,17 @@ test('ATN-16, ATN-13 a member requests a private session, the admin sees the bel
   // is one lower (gone, if the request was all there was), and the request has
   // left the panel.
   const remaining = counted - 1
-  await expect(bell).toHaveAttribute('aria-label', remaining > 0 ? `Notifications, ${remaining} need attention` : 'Notifications')
+  // Other journeys may leave this admin unread Updates, which the label says after the count.
+  await expect(bell).toHaveAttribute(
+    'aria-label',
+    remaining > 0 ? new RegExp(`^Notifications, ${remaining} to do(,|$)`) : /^Notifications(, \d+ new updates?)?$/,
+  )
   if (remaining === 0) await expect(page.getByTestId('attention-bubble')).toHaveCount(0)
   await bell.click()
   const reopened = page.getByTestId('attention-panel')
   await expect(reopened).toBeVisible()
-  await expect(reopened.getByRole('link', { name: new RegExp(`${profile.name} asked for a 1-on-1 session`) })).toHaveCount(0)
-  if (remaining === 0) await expect(reopened.getByText('Nothing needs your attention')).toBeVisible()
+  // With nothing to do and something unread the panel opens on Updates, so name the tab.
+  await reopened.getByRole('tab', { name: /^To do/ }).click()
+  await expect(reopened.getByRole('link', { name: new RegExp(`PT request: ${profile.name}`) })).toHaveCount(0)
+  if (remaining === 0) await expect(reopened.getByText("You're all caught up.")).toBeVisible()
 })

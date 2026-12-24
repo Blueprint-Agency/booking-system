@@ -183,6 +183,8 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
   const updatesOf = async (who: Staff) =>
     (await json(await send('/portal/attention', who.headers), 200)).updates.items as Array<Record<string, any>>
   const assigned = async (who: Staff) => (await updatesOf(who)).filter(u => u.kind === 'session_assigned')
+  /** An Update's two lines, as the row shows them. */
+  const said = (u: Record<string, any> | undefined) => `${u?.title} | ${u?.detail}`
 
   before(async () => {
     harness = await startTestApp()
@@ -203,10 +205,10 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
     const [u] = await assigned(ada)
     assert.equal((await assigned(ada)).length, 1)
-    assert.equal(u!.title, `boss scheduled you to teach Vinyasa on ${WHEN}`)
+    assert.equal(said(u), `New class: Vinyasa | ${WHEN} · by boss`)
     assert.equal(u!.href, `/instructor/schedule/class/${res.id}`)
     assert.equal(u!.read_at, null)
-    // The admin is told nothing of the scheduling (a newcomer's staff_joined is a different kind).
+    // The admin is told nothing of the scheduling.
     assert.deepEqual((await updatesOf(admin)).filter(x => x.kind === 'session_assigned'), [])
   })
 
@@ -221,9 +223,9 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
     )
 
     const [main] = await assigned(ada)
-    assert.equal(main!.title, `boss scheduled you to teach Vinyasa on ${WHEN}`)
+    assert.equal(said(main), `New class: Vinyasa | ${WHEN} · by boss`)
     const [support] = await assigned(ben)
-    assert.equal(support!.title, `boss scheduled you to teach Vinyasa on ${WHEN} as a supporting instructor`)
+    assert.equal(said(support), `New class: Vinyasa | ${WHEN} · supporting · by boss`)
     assert.equal(support!.href, `/instructor/schedule/class/${res.id}`)
     assert.equal((await assigned(ada)).length, 1)
     assert.equal((await assigned(ben)).length, 1)
@@ -247,12 +249,12 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
     const mine = await assigned(ada)
     assert.equal(mine.length, 1, 'one update for the series, not one per class')
-    assert.equal(mine[0]!.title, 'boss scheduled you to teach Vinyasa every Tuesday at 7:00 pm from Tue 10 Jun')
+    assert.equal(said(mine[0]), 'New weekly class: Vinyasa | Tuesdays 7:00 pm from Tue 10 Jun · by boss')
     assert.equal(mine[0]!.href, `/instructor/schedule/class/${res.class_ids[0]}`)
 
     const theirs = await assigned(ben)
     assert.equal(theirs.length, 1)
-    assert.equal(theirs[0]!.title, 'boss scheduled you to teach Vinyasa every Tuesday at 7:00 pm from Tue 10 Jun as a supporting instructor')
+    assert.equal(said(theirs[0]), 'New weekly class: Vinyasa | Tuesdays 7:00 pm from Tue 10 Jun · supporting · by boss')
 
     // Extending the series adds classes to a series they already teach: nothing new to tell.
     await json(await send(`/portal/admin/schedule/series/${res.series.id}/extend`, admin.headers, 'POST', { last_date: '2031-07-08' }), 200)
@@ -292,7 +294,7 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
       .where(eq(schema.ptSessions.ptRequestId, req!.id))
 
     const [u] = await assigned(ada)
-    assert.equal(u!.title, `boss scheduled you to teach a private session on ${WHEN}`)
+    assert.equal(said(u), `New PT session | ${WHEN} · by boss`)
     assert.equal(u!.href, `/instructor/schedule/pt/${session!.id}`)
   })
 
@@ -312,7 +314,7 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
     const mine = await assigned(ada)
     assert.equal(mine.length, 1)
-    assert.equal(mine[0]!.title, `boss scheduled you to teach a private session on ${WHEN}`)
+    assert.equal(said(mine[0]), `New PT session | ${WHEN} · by boss`)
     assert.equal(mine[0]!.href, `/instructor/schedule/pt/${session!.id}`)
   })
 
@@ -342,10 +344,10 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
     )
 
     const [main] = await assigned(ada)
-    assert.equal(main!.title, `boss scheduled you to teach Backbend Intensive on ${WHEN}`)
+    assert.equal(said(main), `New workshop: Backbend Intensive | ${WHEN} · by boss`)
     assert.equal(main!.href, '/instructor/schedule?date=2031-06-10')
     const [support] = await assigned(ben)
-    assert.equal(support!.title, `boss scheduled you to teach Backbend Intensive on ${WHEN} as a supporting instructor`)
+    assert.equal(said(support), `New workshop: Backbend Intensive | ${WHEN} · supporting · by boss`)
     assert.equal(support!.href, '/instructor/schedule?date=2031-06-10')
   })
 
@@ -357,6 +359,8 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
     const dual = await instructorAt(studio, admin, 'dual')
 
     const res = await json(await send('/portal/admin/schedule/classes', admin.headers, 'POST', classBody(studio, dual)), 201)
+    // Far enough apart to be two rows, not one burst (ATN-213): each has its own link.
+    harness.clock.advance(11 * 60 * 1000)
     await json(
       await send('/portal/admin/workshops', admin.headers, 'POST', {
         name: 'Backbend Intensive',
@@ -375,6 +379,7 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
       }),
       201,
     )
+    harness.clock.reset()
     await harness.db.update(schema.staffUsers).set({ role: 'admin' }).where(eq(schema.staffUsers.id, dual.id))
 
     const mine = await assigned(dual)
@@ -418,10 +423,10 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
     )
 
     const [main] = await assigned(ada)
-    assert.equal(main!.title, `boss scheduled you to teach a corporate session for Mia on ${WHEN}`)
+    assert.equal(said(main), `New corporate session | Mia · ${WHEN} · by boss`)
     assert.equal(main!.href, '/instructor/schedule?date=2031-06-10')
     const [support] = await assigned(ben)
-    assert.equal(support!.title, `boss scheduled you to teach a corporate session for Mia on ${WHEN} as a supporting instructor`)
+    assert.equal(said(support), `New corporate session | Mia · ${WHEN} · supporting · by boss`)
   })
 
   test('ATN-177 adding a supporting instructor to a class, or making someone its main, tells that person; saving without a change tells no one', async () => {
@@ -435,7 +440,7 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
     await json(await send(url, admin.headers, 'PATCH', { supporting_instructor_ids: [ben.id] }), 200)
     const [added] = await assigned(ben)
-    assert.equal(added!.title, `boss scheduled you to teach Vinyasa on ${WHEN} as a supporting instructor`)
+    assert.equal(said(added), `New class: Vinyasa | ${WHEN} · supporting · by boss`)
     assert.equal(added!.href, `/instructor/schedule/class/${made.id}`)
 
     // The same roster again, and a move of the room: ben is already on it.
@@ -445,7 +450,7 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
     await json(await send(url, admin.headers, 'PATCH', { main_instructor_id: cat.id }), 200)
     const [taken] = await assigned(cat)
-    assert.equal(taken!.title, `boss scheduled you to teach Vinyasa on ${WHEN}`)
+    assert.equal(said(taken), `New class: Vinyasa | ${WHEN} · by boss`)
   })
 
   test('ATN-178 an instructor who schedules their own class, series or private session is told nothing', async () => {

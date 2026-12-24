@@ -5,14 +5,13 @@
  * Two halves:
  *
  *  - **Content helpers** (`emailHeading`, `emailParagraph`, `emailButton`,
- *    `emailDetails`, …) build a body *fragment*. They take HTML, not text: the
- *    fragments they are fed are either copy written in this repo or a stored
- *    template whose `{{var}}` values `renderTemplate` has already escaped. Any
- *    other runtime value must go through `escapeHtml` first.
+ *    `emailDetails`, …) build a body *fragment*. They take HTML, not text, so
+ *    every value must go through `escapeHtml` first. Emails do not call them:
+ *    `services/notifications/render.ts` does, in the one order every email has.
  *  - **`renderEmail`** wraps a fragment in the shell — preheader, header band
  *    with the brand, the card, the footer — and returns the HTML together with
- *    its plain-text fallback. The brand, preheader, footer note and reason are
- *    plain text and are escaped here, so a studio's name can never be markup.
+ *    its plain-text fallback. The brand, preheader and reason are plain text
+ *    and are escaped here, so a studio's name can never be markup.
  *
  * Table-based and inline-styled on purpose: Gmail strips `<style>` in some
  * views, Outlook renders with Word, and a table is the one layout primitive all
@@ -114,74 +113,12 @@ export function emailCode(html: string): string {
 }
 
 /**
- * A line the layout lifts out of the body and prints in the footer — a
- * studio's premises, stored with its copy. Plain text only.
+ * A studio's premises, as a stored template body carried them. Nothing renders
+ * it any more: it is what old `email_templates` rows hold, for the migration
+ * tests that rebuild them, and goes when that table does.
  */
 export function emailFooterNote(text: string): string {
   return `<p data-email-footer-note style="display:none;">${escapeHtml(text)}</p>`
-}
-
-/* ── Stored bodies ───────────────────────────────────────────────────────── */
-
-/**
- * The palette of the shell stored template bodies used to carry whole. Rows
- * written before the shell moved into this module still hold it; their content
- * is lifted out and recoloured so they wear the same design as everything else.
- */
-const LEGACY_COLORS: Record<string, string> = {
-  '#c97a4a': C.primary,
-  '#4a4742': C.ink,
-  '#1f1d1b': C.ink,
-  '#7a7670': C.muted,
-  '#9b9590': C.muted,
-  '#e9e4dd': C.border,
-  '#f7f5f2': C.page,
-}
-
-const decodeBasic = (s: string) =>
-  s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-
-/**
- * A stored template body as a fragment the layout can wrap, plus any footer
- * note it carries.
- *
- * Three shapes are accepted: a fragment (what is seeded now); a fragment with
- * an `emailFooterNote`; and a
- * whole document from the old shell, whose header and footer are dropped (the
- * layout draws its own) and whose premises line becomes the footer note.
- */
-export function templateBodyFragment(stored: string): { bodyHtml: string; footerNote: string | null } {
-  let body = stored
-  let footerNote: string | null = null
-
-  if (/<html[\s>]|<body[\s>]/i.test(body)) {
-    const h1 = body.search(/<h1[\s>]/i)
-    const hr = body.lastIndexOf('<hr')
-    if (h1 >= 0 && hr > h1) {
-      // The old shell: `<h1>` opens the content and `<hr>` closes it; the one
-      // paragraph after the rule is "Name — premises".
-      const footer = body.slice(hr).match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? ''
-      const dash = footer.indexOf(' — ')
-      if (dash >= 0) footerNote = decodeBasic(footer.slice(dash + 3).replace(/<[^>]+>/g, '').trim()) || null
-      body = body.slice(h1, hr)
-    } else {
-      body = body.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? body
-    }
-    body = body.replace(/#[0-9a-f]{6}\b/gi, hex => LEGACY_COLORS[hex.toLowerCase()] ?? hex)
-  }
-
-  body = body.replace(/<p data-email-footer-note[^>]*>([\s\S]*?)<\/p>/gi, (_m, inner: string) => {
-    footerNote = decodeBasic(inner.replace(/<[^>]+>/g, '').trim()) || footerNote
-    return ''
-  })
-
-  return { bodyHtml: body.trim(), footerNote }
 }
 
 /* ── Plain text ──────────────────────────────────────────────────────────── */
@@ -213,7 +150,6 @@ export function htmlToText(html: string, { withUrls = true }: { withUrls?: boole
   let s = html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(style|head|title|script)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<p data-email-footer-note[^>]*>[\s\S]*?<\/p>/gi, '')
     // As a browser reads it: a newline in the source is a space. Line breaks
     // come only from the tags below.
     .replace(/\s+/g, ' ')
@@ -262,10 +198,25 @@ export interface EmailLayoutInput {
   subject?: string
   /** The inbox preview line. Plain text; derived from the body when omitted. */
   preheader?: string
-  /** A second footer line under the brand — a studio's premises. Plain text. */
-  footerNote?: string | null
+  /**
+   * The studio's logo (`tenant_settings.logo_url`). Shown in the header in
+   * place of the initials mark when it is an http(s) address; anything else is
+   * ignored, so a bad value costs the logo and never the email.
+   */
+  logoUrl?: string | null
   /** Why the recipient got this. Plain text. */
   reason: string
+}
+
+/**
+ * A logo address safe to put in `src`: absolute http(s) only. An SVG is left
+ * out too: Gmail and Outlook do not draw one, which would leave an empty tile
+ * where the initials read fine.
+ */
+function headerLogo(url: string | null | undefined): string | null {
+  const value = url?.trim()
+  if (value && /\.svg(?:[?#]|$)/i.test(value)) return null
+  return value && /^https?:\/\/[^\s"'<>]+$/i.test(value) ? value : null
 }
 
 export interface RenderedEmail {
@@ -293,8 +244,12 @@ function derivePreheader(bodyHtml: string): string {
 export function renderEmail(input: EmailLayoutInput): RenderedEmail {
   const brand = input.brandName.trim() || '·'
   const name = escapeHtml(brand)
-  const mark = escapeHtml(brandInitials(brand))
-  const footerNote = input.footerNote?.trim() || ''
+  const logo = headerLogo(input.logoUrl)
+  // The logo sits on a white tile, as the initials do, so a dark logo still
+  // reads on the blue band.
+  const mark = logo
+    ? `<td height="36" align="center" valign="middle" bgcolor="#ffffff" style="height:36px;background:#ffffff;border-radius:8px;padding:0 6px;"><img src="${escapeHtml(logo)}" alt="" height="28" style="display:block;height:28px;width:auto;max-width:120px;border:0;outline:none;text-decoration:none;" /></td>`
+    : `<td width="36" height="36" align="center" valign="middle" bgcolor="#ffffff" style="width:36px;height:36px;background:#ffffff;border-radius:8px;font-family:${FONT};font-size:14px;font-weight:700;line-height:36px;color:${C.primary};text-align:center;">${escapeHtml(brandInitials(brand))}</td>`
   const preheader = (input.preheader ?? derivePreheader(input.bodyHtml)).trim()
   const title = escapeHtml(input.subject ?? brand)
   // Pads the preview so the client does not fill it with the body's first words.
@@ -326,7 +281,7 @@ export function renderEmail(input: EmailLayoutInput): RenderedEmail {
             <td class="email-pad" bgcolor="${C.primary}" style="background:${C.primary};border-bottom:4px solid ${C.deep};border-radius:12px 12px 0 0;padding:20px 32px;">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td width="36" height="36" align="center" valign="middle" bgcolor="#ffffff" style="width:36px;height:36px;background:#ffffff;border-radius:8px;font-family:${FONT};font-size:14px;font-weight:700;line-height:36px;color:${C.primary};text-align:center;">${mark}</td>
+                  ${mark}
                   <td style="padding-left:12px;font-family:${FONT};font-size:16px;font-weight:600;letter-spacing:-0.01em;color:#ffffff;">${name}</td>
                 </tr>
               </table>
@@ -339,7 +294,7 @@ ${input.bodyHtml}
           </tr>
           <tr>
             <td class="email-pad" align="center" style="padding:20px 32px 8px;font-family:${FONT};font-size:12px;line-height:1.6;color:${C.muted};text-align:center;">
-              <strong style="color:${C.ink};font-weight:600;">${name}</strong>${footerNote ? `<br />${escapeHtml(footerNote)}` : ''}<br />
+              <strong style="color:${C.ink};font-weight:600;">${name}</strong><br />
               ${escapeHtml(input.reason)}
             </td>
           </tr>
@@ -357,7 +312,7 @@ ${input.bodyHtml}
     htmlToText(input.bodyHtml),
     '',
     '--',
-    footerNote ? `${brand} — ${footerNote}` : brand,
+    brand,
     input.reason,
   ].join('\n')
 

@@ -515,7 +515,7 @@ export function WorkshopEditor({
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label>Supporting instructors</Label>
+          <Label htmlFor="ws-add-supporting">Supporting instructors</Label>
           <div className="space-y-2">
             {supportingInstructorIds.map((sid) => {
               const ins = catalog.instructors.find((i) => i.id === sid);
@@ -551,6 +551,7 @@ export function WorkshopEditor({
             })}
             {availableForSupporting.length > 0 && (
               <select
+                id="ws-add-supporting"
                 value=""
                 onChange={(e) => {
                   const v = e.target.value;

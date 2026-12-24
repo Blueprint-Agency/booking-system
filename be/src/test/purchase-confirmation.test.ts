@@ -5,6 +5,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { refuseMail } from './refuse-mail'
 import type { OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -508,11 +509,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
   })
 
   test('NTF-03, NTF-07 when the corporate confirmation cannot be sent, the request stands and the failure is logged', async () => {
-    // Take studio two's template away, so the send fails after the commit.
-    const where = and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, 'corporate_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template, 'a studio has the corporate confirmation')
-    await harness.db.delete(schema.emailTemplates).where(where)
+    const restore = await refuseMail(harness, 'corporate_purchase_confirmed')
     try {
       const ada = await member(two)
       harness.logs.clear()
@@ -529,7 +526,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
         `the failure is logged: ${JSON.stringify(harness.logs.lines().map(l => l.msg))}`,
       )
     } finally {
-      await harness.db.insert(schema.emailTemplates).values(template)
+      await restore()
     }
   })
 
@@ -596,7 +593,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
     const mail = mailTo(max.email)
     assert.equal(mail.length, 2, 'the purchase confirmation, then this one')
     const resent = textOf(mail[1]!)
-    assert.ok(resent.includes('Expires 14 Feb 2027'), `it prints the end date the package carries: ${resent}`)
+    assert.ok(resent.includes('Expires Sun, 14 Feb 2027'), `it prints the end date the package carries: ${resent}`)
     assert.ok(!/activat/i.test(resent), 'and does not promise an Activation that already happened')
     assert.ok(resent.includes('S$150.00'), 'the amount paid is unchanged')
   })

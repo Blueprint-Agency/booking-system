@@ -2,12 +2,13 @@ import { formatDistanceToNow, parseISO } from "date-fns";
 import { localDay } from "./local-day";
 import { formatInZone, formatPlain, localClock } from "./studio-time";
 
+/** Money as `S$1,234.50`. `Intl`'s own SGD style prints a bare `$` in this locale. */
 export function formatSgd(amount: number): string {
-  return new Intl.NumberFormat("en-SG", {
-    style: "currency",
-    currency: "SGD",
+  const digits = Math.abs(amount).toLocaleString("en-SG", {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
-  }).format(amount);
+    maximumFractionDigits: 2,
+  });
+  return `${amount < 0 ? "-" : ""}S$${digits}`;
 }
 
 /** A bare `YYYY-MM-DD` (a date column, a birthday) names a day, not a moment. */

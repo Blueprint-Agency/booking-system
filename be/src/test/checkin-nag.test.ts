@@ -13,7 +13,8 @@ const HOUR = 60 * 60 * 1000
 /**
  * The check-in nag (NTF-18, admin-restructure §11 and §16b): a session
  * whose check-in is still `pending` 24 hours after it ended emails its
- * Instructor, with every active Admin of that studio copied — once.
+ * Instructor — once. The Admins are not copied (their bell lists it); they are
+ * emailed only when the Instructor is archived and cannot act on it.
  *
  * Fired as a cron tick fires it (`scheduledJobs.sendCheckInNags`: the fan-out
  * over every Tenant included) at an instant held on the app's clock. The
@@ -268,9 +269,8 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test('NTF-18 a class still pending 24 hours after it ended emails its Instructor with every active Admin copied, once, and no other studio\'s staff', async () => {
+  test('NTF-18 a class still pending 24 hours after it ended emails its Instructor alone, once, and no Admin or other studio\'s staff', async () => {
     harness.clock.set(NOW)
-    const archived = await staffAt(one.id, 'admin', 'archived')
     const nagged = await classEnded(one, 25 * HOUR, ['pending', 'pending', 'attended'])
     sent.splice(0)
 
@@ -280,19 +280,12 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     // The class started 26 h before NOW; its day is the studio's own, not UTC's.
     const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
     const deskQuery = `\\?date=${day}&(amp;)?session=class:${nagged}`
-    const expected = [one.instructor.email, ...(await activeAdmins(one)).filter(e => e !== one.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected, 'the Instructor and each active Admin of the studio, one email each')
-    for (const m of nags) {
-      assert.match(m.subject, new RegExp(`${NAME} Hatha ${one.slug}`))
-      assert.match(m.text ?? '', /2 member\(s\) on it are still unmarked/)
-      assert.ok((m.text ?? '').includes(one.instructor.name), 'the Instructor is named')
-    }
-    const toInstructor = nags.find(m => m.to === one.instructor.email)!
-    assert.match(toInstructor.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in${deskQuery}"`))
-    const toAdmin = nags.find(m => m.to === one.admin.email)!
-    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in${deskQuery}"`))
-    assert.ok(!nags.some(m => m.to === two.admin.email || m.to === two.instructor.email), 'no other studio\'s staff')
-    assert.ok(!nags.some(m => m.to === archived.email), 'no archived Admin')
+    assert.deepEqual(nags.map(m => m.to), [one.instructor.email], 'the Instructor alone, one email')
+    const [toInstructor] = nags
+    assert.match(toInstructor!.subject, new RegExp(`${NAME} Hatha ${one.slug}`))
+    assert.match(toInstructor!.text ?? '', /Not marked: 2 members$/m)
+    assert.ok((toInstructor!.text ?? '').includes(one.instructor.name), 'the Instructor is named')
+    assert.match(toInstructor!.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in${deskQuery}"`))
 
     // The next tick, and one an hour on: the session has had its nag.
     await jobs.scheduledJobs.sendCheckInNags()
@@ -300,6 +293,23 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'exactly once')
     harness.clock.set(NOW)
+  })
+
+  test('NTF-18 a class whose Instructor has been archived nags every active Admin instead, at the admin check-in desk, and no archived Admin', async () => {
+    harness.clock.set(NOW)
+    const gone = await staffAt(one.id, 'instructor', 'archived')
+    const archivedAdmin = await staffAt(one.id, 'admin', 'archived')
+    const nagged = await classEnded({ ...one, instructor: gone }, 25 * HOUR, ['pending'])
+    sent.splice(0)
+
+    await jobs.scheduledJobs.sendCheckInNags()
+
+    const nags = drainNags()
+    assert.deepEqual(nags.map(m => m.to).sort(), (await activeAdmins(one)).sort(), 'each active Admin, one email each')
+    assert.ok(!nags.some(m => m.to === gone.email || m.to === archivedAdmin.email), 'nobody archived')
+    const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
+    const toAdmin = nags.find(m => m.to === one.admin.email)!
+    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in\\?date=${day}&(amp;)?session=class:${nagged}"`))
   })
 
   test('NTF-18 a session is not nagged before 24 hours have passed, nor when its check-in is complete or it was cancelled', async () => {
@@ -317,9 +327,8 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     harness.clock.set(new Date(NOW.getTime() + 2 * HOUR))
     await jobs.scheduledJobs.sendCheckInNags()
     const nags = drainNags()
-    const expected = [two.instructor.email, ...(await activeAdmins(two)).filter(e => e !== two.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected)
-    assert.ok(nags.every(m => /1 member\(s\) on it are still unmarked/.test(m.text ?? '')))
+    assert.deepEqual(nags.map(m => m.to), [two.instructor.email])
+    assert.ok(nags.every(m => /Not marked: 1 member$/m.test(m.text ?? '')))
     const [row] = await harness.db.select({ sentAt: schema.classes.checkinNagSentAt }).from(schema.classes).where(eq(schema.classes.id, early))
     assert.ok(row!.sentAt, 'the class records that it has had its nag')
     harness.clock.set(NOW)
@@ -334,8 +343,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     await jobs.scheduledJobs.sendCheckInNags()
 
     const nags = drainNags()
-    const expected = [one.instructor.email, ...(await activeAdmins(one)).filter(e => e !== one.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected)
+    assert.deepEqual(nags.map(m => m.to), [one.instructor.email])
     assert.ok(nags.every(m => /Private session/.test(m.subject)))
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'exactly once')
@@ -365,7 +373,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
 
     const nags = drainNags()
     assert.ok(nags.length > 0, 'a session the desk reads as pending is nagged')
-    assert.ok(nags.every(m => /1 member\(s\) on it are still unmarked/.test(m.text ?? '')), 'the member with no booking row is the one unmarked')
+    assert.ok(nags.every(m => /Not marked: 1 member$/m.test(m.text ?? '')), 'the member with no booking row is the one unmarked')
   })
 
   test('NTF-18 one session\'s failed nag costs no other session its claim, and the next tick re-sends nothing', async () => {
@@ -449,7 +457,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal(row!.sentAt, null, 'the class is not claimed')
   })
 
-  test('NTF-37 the nag about an ended private session links the Instructor and an Admin to that session on the check-in desk, on its studio-local day', async () => {
+  test('NTF-37 the nag about an ended private session links the Instructor to that session on the check-in desk, on its studio-local day', async () => {
     harness.clock.set(NOW)
     const session = await ptSessionEnded(one, 25 * HOUR)
     sent.splice(0)
@@ -461,8 +469,6 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     const deskQuery = `\\?date=${day}&(amp;)?session=pt:${session}`
     const toInstructor = nags.find(m => m.to === one.instructor.email)!
     assert.match(toInstructor.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in${deskQuery}"`))
-    const toAdmin = nags.find(m => m.to === one.admin.email)!
-    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in${deskQuery}"`))
   })
 
   test('NTF-30 a private session whose member is checked in while the nag job runs, before it claims the session, is not nagged', async () => {

@@ -131,7 +131,9 @@ export function PtSessionMembers({
                   <span className="text-ink">{cl.name}</span>
                 )}
                 <div className="break-words text-xs text-muted">
-                  {[cl.code && `Code ${cl.code}`, paidFrom(cl)].filter(Boolean).join(" · ")}
+                  {cl.code && <span className="whitespace-nowrap">Code {cl.code}</span>}
+                  {cl.code && paidFrom(cl) && " · "}
+                  {paidFrom(cl)}
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">

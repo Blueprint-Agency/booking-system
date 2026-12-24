@@ -4,6 +4,7 @@ import {
   LATE_CANCEL_LINE,
   canCancelClass,
   cancelDeadlineLine,
+  classBookingNotice,
   classBookingPolicy,
   classCancelNotice,
   classCancelResult,
@@ -93,6 +94,45 @@ test("CXL-39 the booking sentence says a later cancel is allowed but late", () =
   assert.match(classBookingPolicy(policy()), /late cancellation: allowed until the class starts, but the credit isn't returned/);
   // With no window every cancel before the start is in time: there is no "later".
   assert.doesNotMatch(classBookingPolicy(policy({ class_window_hours: 0 })), /late/);
+});
+
+test("CXL-73 booking a class already inside its window says plainly that a cancel won't return the credit", () => {
+  const now = Date.parse("2026-09-25T10:00:00Z");
+  const startsIn = (hours: number, credit_cost = 1) => ({
+    starts_at: new Date(now + hours * 3_600_000).toISOString(),
+    credit_cost,
+  });
+
+  assert.equal(
+    classBookingNotice(policy(), startsIn(2), false, now),
+    "This class starts within 24 hours, so cancelling this booking won't return your credit.",
+  );
+  assert.match(classBookingNotice(policy(), startsIn(2, 3), false, now), /won't return your 3 credits\.$/);
+  // Exactly at the deadline is in time, as the server judges it.
+  assert.equal(classBookingNotice(policy(), startsIn(24), false, now), classBookingPolicy(policy()));
+  // With no window nothing is late before the start.
+  const noWindow = policy({ class_window_hours: 0 });
+  assert.equal(classBookingNotice(noWindow, startsIn(0.1), false, now), classBookingPolicy(noWindow));
+  // No package picked yet: the general rule.
+  assert.equal(classBookingNotice(policy(), startsIn(2), null, now), classBookingPolicy(policy()));
+});
+
+test("CXL-73 on an Unlimited plan the notice never says a credit comes back or is lost", () => {
+  const now = Date.parse("2026-09-25T10:00:00Z");
+  const soon = { starts_at: new Date(now + 3_600_000).toISOString(), credit_cost: 1 };
+  const later = { starts_at: new Date(now + 48 * 3_600_000).toISOString(), credit_cost: 1 };
+
+  assert.equal(
+    classBookingNotice(capOff, soon, true, now),
+    "This class starts within 24 hours, so cancelling this booking would be a late cancellation. " +
+      "Your Unlimited plan isn't charged a credit for it, so there's none to lose.",
+  );
+  assert.equal(
+    classBookingNotice(policy(), later, true, now),
+    "Cancel up to 24 hours before it starts to avoid a late cancellation. " +
+      "Your Unlimited plan isn't charged a credit for it, so there's none to lose. " +
+      "Cancelling still counts toward your 10 cancellations every 30 days.",
+  );
 });
 
 test("CXL-43 an upcoming booking says until when a cancel is in time", () => {

@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { corporatePackages } from '../../db/schema/packages'
 import { BadRequestError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 import {
   assertEntityUsable,
   entityForNewPackage,
@@ -64,6 +65,7 @@ export async function createCorporatePackage(
   tenantId: string,
   input: CreateCorporatePackageInput,
 ): Promise<CorporatePackageRow> {
+  assertChargeablePrice(input.priceSgd)
   const entityId = await entityForNewPackage(tenantId, input.entityId)
   const [row] = await db
     .insert(corporatePackages)
@@ -95,6 +97,7 @@ export async function updateCorporatePackage(
 ): Promise<CorporatePackageRow | null> {
   const existing = await getCorporatePackage(tenantId, id)
   if (!existing) return null
+  assertChargeablePrice(patch.priceSgd, existing.priceSgd)
 
   const setValues: Record<string, unknown> = {}
   const moveTo = await entityMoveOf(tenantId, existing, patch)

@@ -21,6 +21,8 @@ interface ApiMerchOrder {
   title: string;
   amount_sgd: string;
   purchased_at: string;
+  /** The studio gave the money back, so there is nothing left to collect. */
+  refunded: boolean;
 }
 
 export default function AccountMerchPage() {
@@ -90,7 +92,15 @@ export default function AccountMerchPage() {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold text-ink">{order.title}</p>
-                <p className="text-xs text-muted">Bought {formatDate(tz, order.purchased_at)}</p>
+                <p className="text-xs text-muted">
+                  Bought {formatDate(tz, order.purchased_at)}
+                  {order.refunded && (
+                    <>
+                      {" · "}
+                      <span className="font-semibold text-error">Refunded</span>
+                    </>
+                  )}
+                </p>
               </div>
               <span className="whitespace-nowrap text-sm font-bold text-ink tabular-nums">
                 {formatSgd(order.amount_sgd)}

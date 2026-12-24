@@ -295,6 +295,18 @@ async function setUp(): Promise<Shared> {
   }
 
   const client = postgres(TEST_DATABASE_URL!, { max: 1 })
+  try {
+    return await setUpOn(client)
+  } catch (err) {
+    // The connection holds the run lock. Left open, the next file's own attempt
+    // would wait for ever on a lock its own process holds, and every other run
+    // on this database behind it.
+    await client.end({ timeout: 5 })
+    throw err
+  }
+}
+
+async function setUpOn(client: Shared['client']): Promise<Shared> {
   const db = drizzle(client, { schema })
 
   // The database is this run's until its last file has finished. The files

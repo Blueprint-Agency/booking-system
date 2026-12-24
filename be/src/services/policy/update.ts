@@ -4,6 +4,7 @@ import { globalPolicy, ptBookingConfig } from '../../db/schema/policy'
 import { instructors, leaveConflicts } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 
 export type GlobalPolicyRow = typeof globalPolicy.$inferSelect
 export type PtBookingConfigRow = typeof ptBookingConfig.$inferSelect
@@ -104,6 +105,13 @@ export async function updateGlobalPolicy(
 ): Promise<GlobalPolicyRow> {
   const { leaveConflictPairs, ...columns } = patch
   return db.transaction(async tx => {
+    if (columns.crossLocationRateSgd !== undefined) {
+      const [stored] = await tx
+        .select({ rate: globalPolicy.crossLocationRateSgd })
+        .from(globalPolicy)
+        .where(eq(globalPolicy.tenantId, tenantId))
+      assertChargeablePrice(columns.crossLocationRateSgd, stored?.rate)
+    }
     const [row] = await tx
       .update(globalPolicy)
       .set({ ...columns, updatedAt: new Date(), updatedByStaffId: staffId })

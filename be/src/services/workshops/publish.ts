@@ -13,6 +13,7 @@ import { assertOwnObjectKeys } from '../../lib/object-key'
 import { readRoster, readRosters, replaceRoster, type RosterAssignment } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { readInstructors, recordSessionChanged, workshopFacts } from '../attention/session-updates'
+import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopRow = typeof workshops.$inferSelect
 
@@ -150,11 +151,23 @@ export async function updateWorkshop(
   patch: UpdateWorkshopInput,
   opts: {
     /**
-     * False when the caller tells the instructors this edit adds, after it has
-     * written the rest of the save and the workshop's first day is final.
+     * False when the caller tells the instructors this edit adds, and the ticket
+     * holders it moves, after it has written the rest of the save and the
+     * workshop's days are final.
      */
     announceAdded?: boolean
   } = {},
+): Promise<WorkshopRow> {
+  // As one part of a larger save, that save tells the ticket holders, once.
+  if (opts.announceAdded === false) return writeWorkshop(tenantId, id, patch, opts)
+  return tellingAttendees(tenantId, id, () => writeWorkshop(tenantId, id, patch, opts))
+}
+
+async function writeWorkshop(
+  tenantId: string,
+  id: string,
+  patch: UpdateWorkshopInput,
+  opts: { announceAdded?: boolean },
 ): Promise<WorkshopRow> {
   const existing = await getWorkshop(tenantId, id)
   if (existing.lifecycle === 'cancelled') {

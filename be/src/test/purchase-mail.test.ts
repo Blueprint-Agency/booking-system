@@ -5,6 +5,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { refuseMail } from './refuse-mail'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.purchase-mail.test`
@@ -199,11 +200,7 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
   })
 
   test('NTF-07 when the confirmation cannot be sent, the purchase is still granted', async () => {
-    // Take the studio's template away, so the send fails after the grant.
-    const where = and(eq(schema.emailTemplates.tenantId, one.id), eq(schema.emailTemplates.slug, 'trial_pass_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template)
-    await harness.db.delete(schema.emailTemplates).where(where)
+    const restore = await refuseMail(harness, 'trial_pass_purchase_confirmed')
     try {
       const ivy = await member(one)
       const granted = await expectStatus(await buy(ivy, one.freeTrialId), 201)
@@ -217,7 +214,7 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
       assert.equal(held?.creditsOrSessionsRemaining, 1)
       assert.equal(held?.active, true)
     } finally {
-      await harness.db.insert(schema.emailTemplates).values(template)
+      await restore()
     }
   })
 })

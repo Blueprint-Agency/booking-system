@@ -3,6 +3,10 @@
  * with the booking it was for and who made it. One read for both readers — the
  * member's My packages and the staff profile — which differ only in what the
  * route lets out (a staff member's name and note are staff-only).
+ *
+ * The ledger keeps every No-show ever marked; the history shows the one that
+ * stands. A mark staff took back, or one the member's check-in cleared, forfeited
+ * nothing, and one marked again is still one No-show.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -67,6 +71,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
       staffName: staffUsers.name,
       bookingId: bookings.id,
       bookingKind: bookings.kind,
+      checkInState: bookings.checkInState,
       classTitle: classTypes.name,
       classStartsAt: classes.startsAt,
       ptStartsAt: ptSessions.startsAt,
@@ -91,10 +96,18 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
     .orderBy(desc(creditMovements.createdAt), desc(creditMovements.id))
 
   const opening = rows.find(r => r.cause === 'opening')
+  // Newest first, so the first No-show met on a booking is the one that stands.
+  const noShowShown = new Set<string>()
+  const superseded = (r: (typeof rows)[number]): boolean => {
+    if (r.cause !== 'no_show' || !r.bookingId) return false
+    if (r.checkInState !== 'no_show' || noShowShown.has(r.bookingId)) return true
+    noShowShown.add(r.bookingId)
+    return false
+  }
   return {
     historyFrom: opening?.at ?? pkg.purchasedAt,
     movements: rows.flatMap(r =>
-      r.cause === 'opening'
+      r.cause === 'opening' || superseded(r)
         ? []
         : [
             {

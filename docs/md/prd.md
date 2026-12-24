@@ -453,6 +453,12 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 | `booking-cancelled` (client-initiated, in window) | Client cancel within window | Client | ✓ |
 | `booking-cancelled` (client-initiated, out of window) | Client cancel outside window | Client | ✓ |
 | `class-cancelled` (admin-initiated) | Admin cancels class instance | All booked clients, and every member still on its waitlist | ✓ |
+| `booking-cancelled` (staff-initiated) | Admin or instructor cancels one member's booking (Return or Keep credit) | That client | ✓ |
+| `class-changed` | Staff move a class, a private session or a workshop to another time or Location | Every client booked on it | ✓ |
+| `complimentary-removed` | Staff remove a complimentary package, cancelling bookings | The client | ✓ |
+| `purchase-refunded` | A refund lands, whatever was bought | The client | ✓ |
+| `paynow-not-received` | Staff mark a PayNow payment as not received | The paying client (with staff's reason) | ✓ |
+| `account-email-changed` | Admin changes a client's email | The client's old address | ✓ |
 | `workshop-confirmed` | Workshop purchased | Client | ✓ |
 | `private-request-received` | Client submits request | Client (acknowledgment) | ✓ |
 | `private-request-approved` | Instructor or admin approves | Client | ✓ |
@@ -468,7 +474,7 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 
 ### 7.3 Email switches (#467)
 
-- A studio's wording is not editable. Each studio is seeded its copy of every email when it is created (`email_templates`); there is no template editor, factory library or override.
+- A studio's wording is not editable. Every studio's emails are the same words, rendered on each send with its own name, logo and links; there is no template editor, factory library or override.
 - **Studio admin** switches individual emails on or off for the whole studio, on the portal's **Emails** page (`admin-restructure.md` §16). Every switch starts on.
 - **Some emails are locked on**: sign-in and account mail, money (purchase confirmations, receipts, refunds), and anything staff or the system did to a member's booking. They are listed but cannot be switched off.
 - **A booking staff made always confirms.** Switching off the class booking confirmation stops it for the bookings members make themselves; a booking an admin or instructor made for a member is confirmed all the same.

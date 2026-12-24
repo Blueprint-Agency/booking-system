@@ -333,7 +333,70 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(theirs.waitlist, detail.waitlist)
   })
 
+  test('WTL-51 each row says what Add to class would spend: the class’s credits, none on an Unlimited plan, unknown when no package can pay', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    await harness.db.update(schema.classes).set({ creditCost: 2 }).where(eq(schema.classes.id, classId))
+    const onBundle = await member(one)
+    await joined(onBundle, classId)
+    const onPlan = await member(one, false)
+    await harness.db.insert(schema.clientPackages).values({
+      tenantId: one.id,
+      clientId: onPlan.clientId,
+      kind: 'unlimited',
+      locationId: one.locationId,
+      durationMonths: 1,
+      expiresAt: new Date(Date.now() + 20 * DAY),
+      active: true,
+      amountPaidSgd: '300.00',
+      listPriceSgd: '300.00',
+    })
+    await joined(onPlan, classId)
+    const broke = await member(one)
+    await joined(broke, classId)
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ creditsOrSessionsRemaining: 0 })
+      .where(eq(schema.clientPackages.clientId, broke.clientId))
+
+    const detail = await adminDetail(one, classId)
+    assert.deepEqual(
+      detail.waitlist.map((w: any) => [w.client.id, w.credits_to_spend]),
+      [
+        [onBundle.clientId, 2],
+        [onPlan.clientId, 0],
+        [broke.clientId, null],
+      ],
+    )
+  })
+
   /* ── Add to class ────────────────────────────────────────────────── */
+
+  test('WTL-52 staff adding a waiting member inside the window sends them the booking confirmation, once, even with that email switched off', async () => {
+    const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
+    const head = await member(one)
+    const entry = await joined(head, classId)
+    const slug = 'class_booking_confirmed'
+    await harness.db.insert(schema.emailSwitches).values({ tenantId: one.id, slug, enabled: false })
+    harness.clock.set(new Date(Date.now() + 3 * DAY - 20 * HOUR))
+    try {
+      const cancelled = await send('POST', `/portal/admin/bookings/${seated[0]!.bookingId}/cancel`, one.admin.headers, { credit: 'return' })
+      assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+      const res = await addToClass(one.admin, 'admin', classId, entry.entry_id)
+      assert.equal(res.status, 201, JSON.stringify(res.body))
+    } finally {
+      harness.clock.reset()
+      await harness.db
+        .delete(schema.emailSwitches)
+        .where(and(eq(schema.emailSwitches.tenantId, one.id), eq(schema.emailSwitches.slug, slug)))
+    }
+
+    const mail = await harness.db
+      .select({ slug: schema.emailLog.templateSlug, status: schema.emailLog.status, body: schema.emailLog.bodyRendered })
+      .from(schema.emailLog)
+      .where(eq(schema.emailLog.recipientEmail, head.email))
+    assert.deepEqual(mail.map(m => [m.slug, m.status]), [[slug, 'sent']])
+    assert.ok(mail[0]!.body.includes(CLASS_TYPE_NAME))
+  })
 
   test('WTL-09 inside the window a cancel promotes nobody, and staff Add to class books the head of the line', async () => {
     const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })

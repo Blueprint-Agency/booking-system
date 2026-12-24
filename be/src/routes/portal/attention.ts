@@ -2,10 +2,10 @@ import { Hono, type Context } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { tenantId } from '../../middleware/tenant'
-import { attentionPanel, attentionSummary, type AttentionCaller } from '../../services/attention'
+import { attentionLines, attentionPanel, attentionSummary, type AttentionCaller } from '../../services/attention'
 import { isUpdatesCursor, markAllUpdatesRead, markUpdateRead } from '../../services/attention/updates'
 import { requireRole } from '../../middleware/require-role'
-import { dismissItem } from '../../services/attention/dismissals'
+import { dismissItem, undoDismissal } from '../../services/attention/dismissals'
 import { attentionKinds } from '../../services/attention/registry'
 import { explainInvalid } from '../explain-invalid'
 
@@ -29,7 +29,12 @@ const listQuery = z.object({
 })
 // A known kind that cannot be dismissed still gets the service's 422 not_dismissable.
 const dismissalBody = z.object({ kind: z.enum(attentionKinds), subject_id: z.string().uuid() })
-const idParam =z.object({ id: z.string().uuid() })
+// The two halves of a row's id: `workshop_cancelled_unrefunded:{workshop id}`, `check_in_unfinished:all`.
+const linesQuery = z.object({
+  kind: z.enum(attentionKinds),
+  subject: z.union([z.literal('all'), z.string().uuid()]),
+})
+const idParam = z.object({ id: z.string().uuid() })
 const explain = explainInvalid('That attention request is not valid.')
 
 const caller = (c: Context): AttentionCaller => ({
@@ -52,11 +57,21 @@ const app = new Hono()
       }),
     )
   })
+  // What a row that stands for several (`lines`) opens into, by the row's own id.
+  .get('/lines', zValidator('query', linesQuery, explain), async c =>
+    c.json(await attentionLines(caller(c), c.req.valid('query'))),
+  )
   // An admin's studio-wide "do nothing is fine" on a dismissable item. The service
   // files its own audit row (this route is outside the audit prefixes).
   .post('/dismissals', requireRole('admin'), zValidator('json', dismissalBody, explain), async c => {
     const { kind, subject_id } = c.req.valid('json')
     await dismissItem(caller(c), { kind, subjectId: subject_id })
+    return c.body(null, 204)
+  })
+  // The panel's Undo: the caller's own dismissal, a moment after they made it.
+  .post('/dismissals/undo', requireRole('admin'), zValidator('json', dismissalBody, explain), async c => {
+    const { kind, subject_id } = c.req.valid('json')
+    await undoDismissal(caller(c), { kind, subjectId: subject_id })
     return c.body(null, 204)
   })
   // Static before the :id route, or "read-all" would be read as an id.

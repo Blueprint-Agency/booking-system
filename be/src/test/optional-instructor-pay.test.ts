@@ -329,6 +329,110 @@ describe('optional instructor pay', { skip: integrationTestsEnabled ? false : SK
     assert.deepEqual(listedFor(await needsPay(), created.id), [[omar.id, null, true]])
   })
 
+  test('PAYR-20 a pay past what the money column holds is refused 400 on every scheduling and roster path, and nothing is written', async () => {
+    const tooMuch = 100_000_000 // the columns are numeric(10,2): S$99,999,999.99 at most
+    const before = await harness.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.classes)
+      .where(eq(schema.classes.classTypeId, classTypeId))
+
+    await json(await api('/schedule/classes', admin.headers, 'POST', classBody(at(6), { instructor_pay_sgd: tooMuch })), 400)
+    await json(
+      await api('/schedule/classes', admin.headers, 'POST', classBody(at(6), {
+        supporting_instructors: [{ instructor_id: omar.id, pay_sgd: tooMuch }],
+      })),
+      400,
+    )
+    const start = at(14).toISOString().slice(0, 10)
+    const monday = addDays(start, (1 - isoWeekday(start) + 7) % 7)
+    await json(
+      await api('/schedule/series', admin.headers, 'POST', {
+        class_type_id: classTypeId,
+        main_instructor_id: tara.id,
+        instructor_pay_sgd: tooMuch,
+        location_id: locationId,
+        room_id: roomId,
+        weekday: 1,
+        start_time: '07:00',
+        end_time: '08:00',
+        capacity_online: 10,
+        credit_cost: 1,
+        first_date: monday,
+        last_date: monday,
+      }),
+      400,
+    )
+    const after = await harness.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.classes)
+      .where(eq(schema.classes.classTypeId, classTypeId))
+    assert.equal(after[0]!.n, before[0]!.n, 'no class was made')
+
+    // An existing class keeps its pay when the edit asks for too much.
+    const created = await json(
+      await api('/schedule/classes', admin.headers, 'POST', classBody(at(6), { instructor_pay_sgd: 40 })),
+      201,
+    )
+    await json(await api(`/schedule/classes/${created.id}`, admin.headers, 'PATCH', { instructor_pay_sgd: tooMuch }), 400)
+    await json(
+      await api(`/schedule/classes/${created.id}`, admin.headers, 'PATCH', {
+        supporting_instructors: [{ instructor_id: omar.id, pay_sgd: tooMuch }],
+      }),
+      400,
+    )
+    assert.equal(await classPay(created.id), '40.00')
+    assert.deepEqual(await classSupportingPay([created.id]), [])
+
+    const [request] = await harness.db
+      .insert(schema.ptRequests)
+      .values({ tenantId: one.id, clientId, classTypeId, locationId, sessionType: '1on1', status: 'pending', expiresAt: at(7, 0) })
+      .returning({ id: schema.ptRequests.id })
+    const startsAt = at(7)
+    await json(
+      await api(`/pt-sessions/${request!.id}/schedule`, admin.headers, 'POST', {
+        instructor_id: tara.id,
+        location_id: locationId,
+        room_id: roomId,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        instructor_pay_sgd: tooMuch,
+      }),
+      400,
+    )
+    const scheduled = await harness.db
+      .select({ id: schema.ptSessions.id })
+      .from(schema.ptSessions)
+      .where(eq(schema.ptSessions.ptRequestId, request!.id))
+    assert.deepEqual(scheduled, [], 'no session was scheduled')
+
+    for (const body of [
+      { main_instructor_pay_sgd: tooMuch },
+      { main_instructor_pay_sgd: null, supporting_instructors: [{ instructor_id: omar.id, pay_sgd: tooMuch }] },
+    ]) {
+      await json(
+        await api('/workshops', admin.headers, 'POST', {
+          name: WORKSHOP_NAME,
+          location_id: locationId,
+          main_instructor_id: tara.id,
+          ...body,
+        }),
+        400,
+      )
+    }
+    const workshops = await harness.db
+      .select({ id: schema.workshops.id })
+      .from(schema.workshops)
+      .where(and(eq(schema.workshops.tenantId, one.id), eq(schema.workshops.name, WORKSHOP_NAME)))
+    // The SCH-06 workshop test may have run first and made one of its own.
+    for (const w of workshops) {
+      const pays = await harness.db
+        .select({ pay: schema.workshopInstructors.paySgd })
+        .from(schema.workshopInstructors)
+        .where(eq(schema.workshopInstructors.workshopId, w.id))
+      assert.ok(pays.every(p => p.pay === null), JSON.stringify(pays))
+    }
+  })
+
   test('SCH-06 an explicit 0 is a price: the class is priced at zero and does not show under Needs pay', async () => {
     const created = await json(
       await api('/schedule/classes', admin.headers, 'POST', classBody(at(5), { instructor_pay_sgd: 0 })),

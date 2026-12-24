@@ -260,15 +260,15 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     for (const admin of [first, second]) {
       const told = await ofKind(admin, 'class_cancelled_by_instructor')
       assert.equal(told.length, 1)
-      assert.equal(told[0]!.title, `ada cancelled ${studio.classTypeName} on ${studioWhen(cls.startsAt)}`)
-      assert.equal(told[0]!.detail, '“Down with flu” · 2 bookings refunded')
+      assert.equal(told[0]!.title, `Class cancelled: ${studio.classTypeName}`)
+      assert.equal(told[0]!.detail, `${studioWhen(cls.startsAt)} · by ada · credits returned to 2 members · “Down with flu”`)
       assert.equal(told[0]!.href, `/admin/schedule/class/${cls.id}`)
       assert.equal(told[0]!.read_at, null)
     }
     assert.equal((await updatesOf(ada)).length, 0)
   })
 
-  test('ATN-161 one booking reads "1 booking refunded", and a class nobody booked says none were', async () => {
+  test('ATN-161 one booking reads "credits returned to 1 member", and a class nobody booked says nothing about credits', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const ada = await join(studio, admin, 'ada', 'instructor')
@@ -280,7 +280,10 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     await json(await instructorCancelClass(ada, none.id, 'Sick again'), 200)
 
     const details = (await ofKind(admin, 'class_cancelled_by_instructor')).map(u => u.detail).sort()
-    assert.deepEqual(details, ['“Sick again” · No bookings to refund', '“Sick” · 1 booking refunded'].sort())
+    assert.deepEqual(
+      details,
+      [`${studioWhen(none.startsAt)} · by ada · “Sick again”`, `${studioWhen(one.startsAt)} · by ada · credits returned to 1 member · “Sick”`].sort(),
+    )
   })
 
   test('ATN-162 an admin cancelling a class writes no update; an admin who teaches and cancels it as the instructor tells the other admin, not themselves', async () => {
@@ -304,7 +307,8 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     assert.equal((await ofKind(owner, 'class_cancelled_by_instructor')).length, 0)
     const told = await ofKind(other, 'class_cancelled_by_instructor')
     assert.equal(told.length, 1)
-    assert.equal(told[0]!.title, `boss cancelled ${studio.classTypeName} on ${studioWhen(own.startsAt)}`)
+    assert.equal(told[0]!.title, `Class cancelled: ${studio.classTypeName}`)
+    assert.equal(told[0]!.detail, `${studioWhen(own.startsAt)} · by boss · “Conference”`)
   })
 
   test('ATN-163 a refused cancel writes no update, and the instructor_cancel_class email to the admins still goes out unchanged on a good one', async () => {
@@ -341,38 +345,34 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     for (const admin of [first, second]) {
       const told = await ofKind(admin, 'pt_session_cancelled_by_instructor')
       assert.equal(told.length, 1)
-      assert.equal(told[0]!.title, `ada cancelled the private session with dee on ${studioWhen(byInstructor.startsAt)}`)
-      assert.equal(told[0]!.detail, null)
+      assert.equal(told[0]!.title, 'PT session cancelled')
+      assert.equal(told[0]!.detail, `dee · ${studioWhen(byInstructor.startsAt)} · by ada`)
       assert.equal(told[0]!.href, `/admin/schedule/pt/${byInstructor.sessionId}`)
     }
     // Scheduling ada to teach the sessions told her; her own cancel told her nothing.
     assert.equal((await ofKind(ada, 'pt_session_cancelled_by_instructor')).length, 0)
   })
 
-  test('ATN-165 an invited instructor accepting tells every active admin "{Name} joined as instructor", linking their staff row; the newcomer and pending admins are told nothing', async () => {
+  test('ATN-165 someone joining tells nobody in the bell: the Staff page shows them active; an Update written before that is neither listed nor counted', async () => {
     const studio = await freshStudio()
     const first = await adminAt(studio, 'first')
     const second = await adminAt(studio, 'second')
     const ada = await join(studio, first, 'ada', 'instructor')
+    await join(studio, first, 'newbie', 'admin')
+    // As the bell used to write one.
+    await harness.db.insert(schema.staffUpdates).values({
+      tenantId: studio.id,
+      recipientStaffId: first.id,
+      kind: 'staff_joined',
+      payload: { staffId: ada.id, name: 'ada', role: 'instructor' },
+    })
 
-    for (const admin of [first, second]) {
-      const told = await ofKind(admin, 'staff_joined')
-      assert.equal(told.length, 1)
-      assert.equal(told[0]!.title, 'ada joined as instructor')
-      assert.equal(told[0]!.href, `/admin/staff?staff=${ada.id}`)
+    for (const who of [first, second, ada]) {
+      assert.deepEqual(await updatesOf(who), [])
+      assert.equal((await json(await send('/portal/attention/summary', who.headers), 200)).unread_updates, 0)
     }
-    assert.equal((await updatesOf(ada)).length, 0)
-  })
-
-  test('ATN-166 a new admin joining tells the other admins and not themselves', async () => {
-    const studio = await freshStudio()
-    const first = await adminAt(studio, 'first')
-    const newcomer = await join(studio, first, 'newbie', 'admin')
-
-    const told = await ofKind(first, 'staff_joined')
-    assert.equal(told.length, 1)
-    assert.equal(told[0]!.title, 'newbie joined as admin')
-    assert.equal((await ofKind(newcomer, 'staff_joined')).length, 0)
+    const staff = (await json(await send('/portal/admin/staff', first.headers), 200)).staff as Array<Record<string, any>>
+    assert.equal(staff.find(s => s.id === ada.id)!.status, 'active')
   })
 
   test('ATN-167 an admin changing an instructor’s permissions tells that instructor what they can now and no longer do, linking their profile; the admin is told nothing', async () => {
@@ -387,9 +387,12 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     const told = await ofKind(ada, 'permissions_changed')
     assert.equal(told.length, 2)
     // Newest first.
-    assert.equal(told[0]!.title, 'admin changed what you can do: you can now take PT bookings and no longer manage rosters')
-    assert.equal(told[1]!.title, 'admin changed what you can do: you can no longer take PT bookings')
-    for (const u of told) assert.equal(u.href, '/instructor/profile')
+    assert.equal(told[0]!.detail, "Can now take PT bookings · can't manage rosters")
+    assert.equal(told[1]!.detail, "Can't take PT bookings")
+    for (const u of told) {
+      assert.equal(u.title, 'Your permissions changed')
+      assert.equal(u.href, '/instructor/profile')
+    }
     assert.equal((await updatesOf(admin)).filter(u => u.kind === 'permissions_changed').length, 0)
   })
 

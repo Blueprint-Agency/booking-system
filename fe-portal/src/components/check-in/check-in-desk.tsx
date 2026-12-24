@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import { Avatar, Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
+import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
 import { QrScanner } from "@/components/check-in/qr-scanner";
 import { ApiError } from "@/lib/api";
 import {
@@ -39,15 +40,15 @@ import {
   type DeskParams,
   type CheckInRosterRow,
   type CheckInSession,
-  type CheckInState,
   type ScanResult,
   type SessionPhase,
 } from "@/lib/check-in";
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
-import { untickConfirmCopy } from "@/lib/untick-confirm";
+import { markedStates, offersNoShow } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useAttention } from "@/components/attention/attention-provider";
 
 /**
  * The check-in desk — one component for both audiences. The admin desk
@@ -154,6 +155,8 @@ function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
 
 function Desk({ audience, params }: { audience: CheckInAudience; params: DeskParams }) {
   const { api, accessibleLocations, activeLocationId } = useWorkspace();
+  // A mark can finish a session the bell counts, so the bell is read again too.
+  const { refresh: refreshAttention } = useAttention();
   const timezone = useStudioZone();
   const base = checkInBase(audience);
 
@@ -183,6 +186,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
 
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
+  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
 
   // The latest request wins: a slow answer for the old location must not
   // overwrite the new one. `loading` is raised by whoever asks for a visible
@@ -254,6 +258,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         setBanner(scanBanner(timezone, res));
         setPickedKey(sessionKey(res.session));
         void load({ quiet: true });
+        refreshAttention();
         return true;
       } catch (err) {
         setBanner(refusalBanner(err));
@@ -263,7 +268,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         setScanning(false);
       }
     },
-    [api, base, load, timezone],
+    [api, base, load, refreshAttention, timezone],
   );
 
   const onQrToken = useCallback(
@@ -287,40 +292,43 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     else codeRef.current?.select();
   }
 
+  /** Draw a mark that went through at once, then read the day again behind it. */
+  function showMarked(bookingId: string, to: "attended" | "pending" | "no_show") {
+    const attended = to === "attended";
+    setDay((prev) =>
+      prev
+        ? {
+            ...prev,
+            sessions: prev.sessions.map((s) => ({
+              ...s,
+              roster: s.roster.map((r) =>
+                r.booking_id === bookingId
+                  ? {
+                      ...r,
+                      ...markedStates(to),
+                      method: attended ? "manual" : null,
+                      checked_in_at: attended ? new Date().toISOString() : null,
+                    }
+                  : r,
+              ),
+            })),
+          }
+        : prev,
+    );
+    void load({ quiet: true });
+    refreshAttention();
+  }
+
   async function mark(row: CheckInRosterRow, attended: boolean) {
     if (!api || busyBookingId) return;
     setBusyBookingId(row.booking_id);
     setRosterError(null);
     try {
-      const res = await api.post<{ check_in_state: CheckInState }>(`${base}/manual`, {
-        booking_id: row.booking_id,
-        attended,
-      });
-      setDay((prev) =>
-        prev
-          ? {
-              ...prev,
-              sessions: prev.sessions.map((s) => ({
-                ...s,
-                roster: s.roster.map((r) =>
-                  r.booking_id === row.booking_id
-                    ? {
-                        ...r,
-                        check_in_state: res.check_in_state,
-                        method: attended ? "manual" : null,
-                        checked_in_at: attended ? new Date().toISOString() : null,
-                      }
-                    : r,
-                ),
-              })),
-            }
-          : prev,
-      );
-      void load({ quiet: true });
+      await api.post(`${base}/manual`, { booking_id: row.booking_id, attended });
+      showMarked(row.booking_id, attended ? "attended" : "pending");
     } catch (err) {
-      setRosterError(
-        `${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo the check-in")}`,
-      );
+      setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo that")}`);
+      void load({ quiet: true });
     } finally {
       setBusyBookingId(null);
     }
@@ -508,11 +516,25 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 phase={sessionPhase(selected, now)}
                 busyBookingId={busyBookingId}
                 error={rosterError}
+                now={now}
                 onMark={(row, attended) => void mark(row, attended)}
+                onNoShow={(row) => {
+                  setRosterError(null);
+                  setNoShowFor({ bookingId: row.booking_id, name: row.name });
+                }}
               />
             )}
           </div>
         )}
+        <NoShowDialog
+          target={noShowFor}
+          onClose={() => setNoShowFor(null)}
+          onMarked={(t) => {
+            setNoShowFor(null);
+            showMarked(t.bookingId, "no_show");
+          }}
+          onRefused={() => void load({ quiet: true })}
+        />
       </div>
     </div>
   );
@@ -837,14 +859,18 @@ function Roster({
   phase,
   busyBookingId,
   error,
+  now,
   onMark,
+  onNoShow,
 }: {
   audience: CheckInAudience;
   session: CheckInSession;
   phase: SessionPhase;
   busyBookingId: string | null;
   error: string | null;
+  now: Date;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
+  onNoShow: (row: CheckInRosterRow) => void;
 }) {
   const timezone = useStudioZone();
   const [query, setQuery] = useState("");
@@ -924,6 +950,8 @@ function Roster({
               busy={busyBookingId === r.booking_id}
               locked={busyBookingId !== null || notOpen}
               onMark={onMark}
+              onNoShow={offersNoShow(audience, r, session.starts_at, now) ? onNoShow : undefined}
+              canUndoNoShow={audience === "admin"}
             />
           ))}
         </ul>
@@ -1026,12 +1054,17 @@ function RosterRow({
   busy,
   locked,
   onMark,
+  onNoShow,
+  canUndoNoShow,
 }: {
   row: CheckInRosterRow;
   href: string | null;
   busy: boolean;
   locked: boolean;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
+  /** Set where this row may be marked a no-show (`offersNoShow`). */
+  onNoShow?: (row: CheckInRosterRow) => void;
+  canUndoNoShow: boolean;
 }) {
   const timezone = useStudioZone();
   const state = row.check_in_state;
@@ -1078,97 +1111,57 @@ function RosterRow({
         </div>
       </MemberName>
       {state === "attended" ? (
-        <UndoButton row={row} busy={busy} locked={locked} onUndo={() => onMark(row, false)} />
+        <UndoButton
+          name={row.name}
+          bookingId={row.booking_id}
+          busy={busy}
+          locked={locked}
+          onUndo={() => onMark(row, false)}
+        />
       ) : state === "n_a" ? null : (
-        <Button
-          type="button"
-          className="h-11 w-40 px-4"
-          disabled={locked}
-          onClick={() => onMark(row, true)}
-          data-testid="check-in-tick"
-          aria-label={`Mark ${row.name} as attended`}
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          Mark as attended
-        </Button>
+        // Stacked on a phone, so the name beside them keeps its room.
+        <div className="flex shrink-0 flex-col-reverse items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
+          {onNoShow && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 px-3"
+              disabled={locked}
+              onClick={() => onNoShow(row)}
+              data-testid="check-in-no-show"
+              aria-label={`Mark ${row.name} as a no-show`}
+            >
+              No-show
+            </Button>
+          )}
+          {state === "no_show" && canUndoNoShow && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 px-3"
+              disabled={locked}
+              onClick={() => onMark(row, false)}
+              data-testid="check-in-undo-no-show"
+              aria-label={`Undo the no-show for ${row.name}`}
+            >
+              <Undo2 className="h-4 w-4" />
+              Undo no-show
+            </Button>
+          )}
+          <Button
+            type="button"
+            className="h-11 w-40 px-4"
+            disabled={locked}
+            onClick={() => onMark(row, true)}
+            data-testid="check-in-tick"
+            aria-label={`Mark ${row.name} as attended`}
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+            Mark as attended
+          </Button>
+        </div>
       )}
     </li>
   );
 }
 
-/** How long "Undo?" waits for its second tap before settling back to Attended. */
-const UNDO_ARMED_MS = 4000;
-
-/**
- * An attended member's button. Unmarking takes two taps on the same spot:
- * the first turns "Attended" into "Undo?", the second sends it. Tapping
- * elsewhere, or waiting, leaves them attended.
- */
-function UndoButton({
-  row,
-  busy,
-  locked,
-  onUndo,
-}: {
-  row: CheckInRosterRow;
-  busy: boolean;
-  locked: boolean;
-  onUndo: () => void;
-}) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = window.setTimeout(() => setArmed(false), UNDO_ARMED_MS);
-    return () => window.clearTimeout(t);
-  }, [armed]);
-
-  const hintId = `undo-hint-${row.booking_id}`;
-  return (
-    <div className="relative shrink-0">
-      <Button
-        type="button"
-        variant="secondary"
-        className={`h-11 w-40 px-3 ${
-          armed
-            ? "border-error/40 bg-error/10 text-error hover:bg-error/15"
-            : "border-sage/40 bg-sage/10 text-sage hover:bg-sage/15"
-        }`}
-        disabled={locked}
-        onClick={() => {
-          if (armed) {
-            setArmed(false);
-            onUndo();
-          } else {
-            setArmed(true);
-          }
-        }}
-        onBlur={() => setArmed(false)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setArmed(false);
-        }}
-        data-testid="check-in-undo"
-        data-armed={armed}
-        aria-label={armed ? `Undo check-in for ${row.name}? Tap again to confirm` : `${row.name} is attended. Tap to undo`}
-        aria-describedby={armed ? hintId : undefined}
-      >
-        {busy ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : armed ? (
-          <Undo2 className="h-4 w-4" />
-        ) : (
-          <Check className="h-4 w-4" />
-        )}
-        {armed ? "Undo?" : "Attended"}
-      </Button>
-      {armed && (
-        <p
-          id={hintId}
-          role="status"
-          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] leading-snug text-muted shadow-soft animate-fade-in"
-        >
-          {untickConfirmCopy(row.name).body}
-        </p>
-      )}
-    </div>
-  );
-}

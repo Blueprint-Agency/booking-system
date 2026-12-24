@@ -30,8 +30,15 @@ const MEMBER_LOCKED = [
   'pt_session_approved',
   'pt_request_expired',
   'class_waitlist_promoted',
+  'booking_cancelled_by_studio',
+  'class_changed',
+  'pt_session_changed',
+  'workshop_changed',
+  'complimentary_removed',
+  'paynow_payment_rejected',
+  'client_email_changed_notice',
 ]
-const STAFF_SWITCHABLE = ['checkin_nag', 'instructor_cancel_class', 'classpass_overbooked', 'leave_request_submitted', 'leave_approved', 'leave_rejected', 'leave_revoked']
+const STAFF_SWITCHABLE = ['checkin_nag', 'instructor_cancel_class', 'leave_request_submitted', 'leave_approved', 'leave_rejected', 'leave_revoked']
 const STAFF_LOCKED = ['staff_two_factor_code', 'staff_password_reset', 'admin_invite', 'instructor_invite', 'staff_email_change_link', 'staff_email_changed_notice']
 
 const sorted = (slugs: Iterable<string>) => [...slugs].sort()
@@ -62,7 +69,7 @@ test('NTF-38 every classified email has a plain-language name of its own, not it
   assert.equal(new Set(names).size, names.length, 'two emails share a name')
 })
 
-test('NTF-38 every template a studio is seeded is a classified email that something sends, so a template no code sends cannot ship', () => {
+test('NTF-38 every email whose variables are declared is a classified email, so one no code sends cannot ship', () => {
   const classified = new Set(Object.keys(STUDIO_EMAILS))
   assert.deepEqual(sorted(Object.keys(TEMPLATE_VARIABLES).filter(slug => !classified.has(slug))), [])
 })

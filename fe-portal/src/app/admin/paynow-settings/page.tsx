@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageUp, Loader2, QrCode, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
+import { Badge, Button, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
 import {
+  checkoutSummary,
   getPaynowSettings,
   messagePreview,
   savePaynowSettings,
@@ -102,11 +103,7 @@ export default function PaynowSettingsPage() {
         <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-ink">Offer PayNow at checkout</h2>
-            <p className="mt-0.5 text-sm text-muted">
-              {settings.enabled
-                ? "On. Customers choose between card and PayNow."
-                : "Off. Customers pay by card only. Add your QR and WhatsApp number to turn it on."}
-            </p>
+            <p className="mt-0.5 text-sm text-muted">{checkoutSummary(settings)}</p>
           </div>
           <button
             type="button"
@@ -127,6 +124,20 @@ export default function PaynowSettingsPage() {
               }`}
             />
           </button>
+        </section>
+
+        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-ink">Card payments</h2>
+            <p className="mt-0.5 text-sm text-muted">
+              {settings.card_payments
+                ? "Taken through your Stripe account."
+                : "Contact ReserveToday to connect your Stripe account. You can sell by PayNow without it."}
+            </p>
+          </div>
+          <Badge tone={settings.card_payments ? "sage" : "neutral"} className="mt-0.5 shrink-0">
+            {settings.card_payments ? "Connected" : "Not set up"}
+          </Badge>
         </section>
 
         <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">

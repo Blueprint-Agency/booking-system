@@ -255,13 +255,20 @@ export async function markAttendance(
       return { checkInState: 'attended' }
     }
 
-    // Undo: remove the check-in and reset to pending.
+    // Undo: remove the check-in and reset to pending. A no-show taken back is
+    // undone whole: the booking is held and undecided again, as one never
+    // marked is, so no count reads it as a no-show and nothing as forfeited.
+    // The credit it spent stays spent either way.
     await tx
       .delete(checkIns)
       .where(and(eq(checkIns.tenantId, tenantId), eq(checkIns.bookingId, bk.id)))
     await tx
       .update(bookings)
-      .set({ checkInState: 'pending' })
+      .set(
+        bk.state === 'no_show'
+          ? { checkInState: 'pending', state: 'confirmed', refundOutcome: 'n_a' }
+          : { checkInState: 'pending' },
+      )
       .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
     return { checkInState: 'pending' }
   })

@@ -17,7 +17,7 @@ import { ptSessionDetailJson } from '../pt-session-detail'
 import { plainDate } from '../../../shared/plain-date'
 import { classSeriesCreateRoutes, explainSeries, previewJson, seriesRow } from '../class-series'
 import { dateTime } from '../../../shared/date-time'
-import { idParam, supportingInstructorSchema, toAssignments } from '../parse'
+import { idParam, paySgdSchema, supportingInstructorSchema, toAssignments } from '../parse'
 import { timetableRoutes } from '../timetable-read'
 
 /**
@@ -49,7 +49,7 @@ const updateClassSchema = z.object({
   capacity_waitlist: z.number().int().min(0).optional(),
   capacity_buffer: z.number().int().min(0).optional(),
   credit_cost: z.number().int().min(0).optional(),
-  instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  instructor_pay_sgd: paySgdSchema.optional(),
   // Omitted = unchanged. Saving one cancels the bookings paid by a package it
   // no longer accepts, so the portal previews first.
   package_rule: packageRuleSchema.optional(),

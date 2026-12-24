@@ -4,6 +4,7 @@ import {
   NO_ENTITY,
   UNATTRIBUTED,
   createManualEntry,
+  downloadFinanceCsv,
   entityFilterOptions,
   entityScopeName,
   fetchFinance,
@@ -113,6 +114,44 @@ test("FIN-65 the Entity filter is sent to the ledger, the overview and the expor
   await fetchFinanceOverview(spyApi(blankOverview), SG, null, "");
   assert.ok(!("entity" in (blank.query as object)));
   assert.ok(!("entity" in (blankOverview.query as object)));
+});
+
+test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark included, for the filters on screen", async t => {
+  const seen: { url?: string; saved?: Blob; name?: string } = {};
+  const link = { href: "", download: "", click: () => void (seen.name = link.download), remove: () => {} };
+  const page = globalThis as { document?: unknown };
+  const documentBefore = page.document;
+  page.document = { createElement: () => link, body: { appendChild: () => {} } };
+  t.after(() => {
+    page.document = documentBefore;
+  });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    seen.url = url;
+    return new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65]));
+  });
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => {
+    seen.saved = blob;
+    return "blob:finance";
+  });
+
+  await downloadFinanceCsv(async () => "token", SG, {
+    type: "",
+    entity: NO_ENTITY,
+    range: { from: "2026-08-01", to: "2026-08-31" },
+  });
+
+  assert.deepStrictEqual(
+    [...new Uint8Array(await seen.saved!.arrayBuffer())],
+    [0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65],
+  );
+  assert.strictEqual(seen.name, "finance-2026-08-01-to-2026-08-31.csv");
+  const url = new URL(seen.url!);
+  assert.ok(url.pathname.endsWith("/portal/admin/finance/export"), url.pathname);
+  assert.deepStrictEqual(Object.fromEntries(url.searchParams), {
+    from: "2026-07-31T16:00:00.000Z",
+    to: "2026-08-31T15:59:59.999Z",
+    entity: "none",
+  });
 });
 
 test("FIN-65 the Entity filter offers each Entity and No entity, and the figures name the one chosen", () => {

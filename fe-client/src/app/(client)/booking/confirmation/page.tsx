@@ -453,7 +453,11 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
           </div>
           {outcome.kind !== "syncing" && (
             <p className="text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">
-              {done ? "Part payment received" : confirmationEyebrow(unsettled ?? "pending")}
+              {outcome.kind === "settled"
+                ? "Payment received"
+                : done
+                  ? "Part payment received"
+                  : confirmationEyebrow(unsettled ?? "pending")}
             </p>
           )}
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">

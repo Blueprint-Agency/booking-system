@@ -58,7 +58,7 @@ export interface PendingLeaveForDecision {
   flag: LeaveFlag | null
 }
 
-/** The oldest `limit` requests waiting for `deciderId`, each with its risk flag. */
+/** The `limit` requests waiting for `deciderId` whose leave starts soonest, each with its risk flag. */
 export async function listPendingLeaveForDecision(
   tenantId: string,
   deciderId: string,
@@ -70,7 +70,7 @@ export async function listPendingLeaveForDecision(
     .from(leaveRequests)
     .innerJoin(staffUsers, eq(staffUsers.id, leaveRequests.staffUserId))
     .where(pendingFor(tenantId, deciderId, onlyAdmin))
-    .orderBy(asc(leaveRequests.createdAt), asc(leaveRequests.startDate))
+    .orderBy(asc(leaveRequests.startDate), asc(leaveRequests.createdAt))
     .limit(limit)
   if (rows.length === 0) return []
 

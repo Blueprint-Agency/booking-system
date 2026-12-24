@@ -90,8 +90,8 @@ test('ADM-02 when the notification summary cannot be read, the bell says it coul
     await bell.click()
     const dialog = page.getByRole('dialog', { name: 'Notifications' })
     await expect(dialog.getByText("Couldn't load notifications.")).toBeVisible()
-    await expect(dialog.getByRole('tab', { name: 'Needs action', exact: true })).toBeVisible()
-    await expect(dialog.getByText(/Needs action \(0\)/)).toHaveCount(0)
+    await expect(dialog.getByRole('tab', { name: 'To do', exact: true })).toBeVisible()
+    await expect(dialog.getByText(/To do \(0\)/)).toHaveCount(0)
     expect(panel.served(), 'the journey served the 500 to the panel read').toBeGreaterThan(0)
 
     await summary.stop()

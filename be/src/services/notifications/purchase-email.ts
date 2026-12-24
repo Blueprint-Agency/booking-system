@@ -1,21 +1,18 @@
 /**
  * The sentences a purchase confirmation is made of (§13).
  *
- * The renderer is `{{var}}` substitution with HTML-escaping and **no
- * conditionals**, so a template cannot say two things. Any fragment-shaped
- * variable therefore produces a wrong sentence for some package kind — a bare
- * credit count reads as nothing at all on an Unlimited Plan, and a bare date is
- * a lie on one bought Dormant. Every variable here is a whole composed
- * sentence, which is what keeps ONE template correct for four kinds without
- * touching the renderer.
+ * A fragment is a wrong sentence for some package kind — a bare credit count
+ * reads as nothing at all on an Unlimited Plan, and a bare date is a lie on one
+ * bought Dormant. Every variable here is a whole composed phrase or sentence,
+ * which is what keeps ONE email correct for four kinds.
  *
- * Pure on purpose: it imports the studio-time formatters and nothing else, so
+ * Pure on purpose: it imports the date formatters and nothing else, so
  * the copy that promises Activation can be checked without a database, an SMTP
  * server or a payment provider. The studio's zone is handed in.
  */
-import { zoneFormat } from '../../lib/studio-time'
 import { sgdText, toCents } from '../../shared/money'
 import { isDormant } from '../packages/validity'
+import { emailDay } from './email-dates'
 
 /**
  * A package as the member is told of it. `trial` is a Credit Bundle trial,
@@ -28,10 +25,6 @@ export type PurchasedKind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
 export function presentedKind(kind: 'credit_bundle' | 'unlimited' | 'trial' | 'pt', isTrial: boolean): PurchasedKind {
   return kind === 'credit_bundle' && isTrial ? 'trial' : kind
 }
-
-/** "14 Feb 2027" — a date a member reads, on the studio's clock. */
-const studioDate = (timezone: string) =>
-  zoneFormat(timezone, 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** Both forms are spelled out — four nouns do not need an English pluraliser. */
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -100,7 +93,7 @@ export function validityLine(
         : ['your first class', 'when you make your first booking']
     return `Valid ${length} from ${first} — your package activates ${when}.`
   }
-  return expiresAt ? `Expires ${studioDate(timezone).format(expiresAt)}` : 'See your account for the expiry date'
+  return expiresAt ? `Expires ${emailDay(timezone).format(expiresAt)}` : 'See your account for the expiry date'
 }
 
 /**

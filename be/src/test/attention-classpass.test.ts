@@ -163,7 +163,7 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     await harness?.close()
   })
 
-  test('ATN-80 every review reason reads as its own sentence in the ClassPass group, linked to the review item, and counts on the ClassPass badge', async () => {
+  test('ATN-80 every review reason reads as its own phrase in the ClassPass group, linked to the review item, and counts on the ClassPass badge', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')
     const startsAt = new Date(Date.now() + 2 * DAY)
@@ -214,20 +214,22 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const all = await json(await send('/portal/attention?limit_per_group=50', admin.headers), 200)
     const byId = Object.fromEntries(itemsOf(all).map(i => [i.id, i]))
     const titleOf = (key: keyof typeof ids) => byId[`classpass_review:${ids[key]}`]?.title
-    assert.equal(titleOf('unparsed'), "A ClassPass email couldn't be read")
-    assert.equal(titleOf('unmapped_location'), `ClassPass location "Orchard Studio" isn't linked to one of your locations`)
-    assert.equal(titleOf('no_class'), `No class matches Maya Tan's ClassPass booking for ${at}`)
-    assert.equal(titleOf('ambiguous_class'), `2 classes match Maya Tan's ClassPass booking for ${at}`)
-    assert.equal(titleOf('class_cancelled'), 'Maya Tan booked a cancelled class through ClassPass')
-    assert.equal(titleOf('client_deleted'), 'A ClassPass booking came in for Maya Tan, who was deleted')
-    assert.equal(titleOf('already_booked'), "Maya Tan is already booked on Hatha, but ClassPass sent another booking")
-    assert.equal(titleOf('import_off'), 'A ClassPass booking for Maya Tan arrived while the import was off')
-    assert.equal(titleOf('import_off_cancel'), 'A ClassPass cancellation for Maya Tan arrived while the import was off')
-    assert.equal(titleOf('import_error'), "Maya Tan's ClassPass booking couldn't be imported")
+    assert.equal(titleOf('unparsed'), 'ClassPass: email unreadable')
+    assert.equal(titleOf('unmapped_location'), 'ClassPass: location not linked')
+    assert.equal(titleOf('no_class'), 'ClassPass: no matching class')
+    assert.equal(titleOf('ambiguous_class'), 'ClassPass: several classes match')
+    assert.equal(titleOf('class_cancelled'), 'ClassPass: booked a cancelled class')
+    assert.equal(titleOf('client_deleted'), 'ClassPass: booked by a deleted member')
+    assert.equal(titleOf('already_booked'), 'ClassPass: member already booked')
+    assert.equal(titleOf('import_off'), 'ClassPass: booking while import was off')
+    assert.equal(titleOf('import_off_cancel'), 'ClassPass: cancellation while import was off')
+    assert.equal(titleOf('import_error'), 'ClassPass: booking not imported')
+    assert.equal(byId[`classpass_review:${ids.unmapped_location}`].detail, '“Orchard Studio” · 1 booking')
+    assert.match(byId[`classpass_review:${ids.unparsed}`].detail, /^Received \w{3} \d{1,2} \w{3}$/)
 
     const one = byId[`classpass_review:${ids.no_class}`]
     assert.equal(one.kind, 'classpass_review')
-    assert.match(one.detail, /^Received 3 h ago · book, map or dismiss it$/)
+    assert.equal(one.detail, `Maya Tan · ${at}`)
     // The page shows one location at a time, so the link names the item's own.
     assert.equal(one.href, `/admin/classpass?review=${ids.no_class}&location=${studio.locationId}`)
     assert.equal(one.dismissable, false)
@@ -235,6 +237,25 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const unread = byId[`classpass_review:${ids.unparsed}`]
     assert.equal(unread.href, `/admin/classpass?review=${ids.unparsed}`, 'one with no location opens wherever the Admin is')
     assert.equal(unread.location, null)
+  })
+
+  test('ATN-209 emails waiting on one ClassPass location to be linked are one row, however the name is spelt; another location is another row, and the badge counts every email', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'admin', 'admin')
+    const first = await reviewItem(studio, 'unmapped_location', {
+      locationName: 'Northwind - Annex',
+      receivedAt: new Date(Date.now() - 5 * HOUR),
+    })
+    await reviewItem(studio, 'unmapped_location', { locationName: 'northwind–annex' })
+    const elsewhere = await reviewItem(studio, 'unmapped_location', { locationName: 'Northwind - Pier' })
+
+    const counts = await summary(admin)
+    assert.equal(counts.needs_action, 2)
+    assert.equal(counts.by_group.classpass, 3, 'the page lists three')
+    const items = itemsOf(await panel(admin))
+    assert.deepEqual(items.map(i => i.id), [`classpass_review:${first}`, `classpass_review:${elsewhere}`])
+    assert.equal(items[0]!.detail, '“Northwind - Annex” · 2 bookings')
+    assert.equal(items[0]!.href, `/admin/classpass?review=${first}`)
   })
 
   test('ATN-81 a review item leaves the list once it is dismissed or booked', async () => {
@@ -321,13 +342,13 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     const item = itemsOf(await panel(admin))[0]!
     assert.equal(item.id, `classpass_overbooked:${classId}`)
     assert.equal(item.kind, 'classpass_overbooked')
-    assert.match(item.title, /^atncp-.+ Hatha on \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m is over capacity: ClassPass booked 2 more people than it has seats$/)
-    assert.equal(item.detail, 'Expect 4 people')
+    assert.match(item.title, /^atncp-.+ Hatha overbooked by 2$/)
+    assert.match(item.detail, /^\w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m · expect 4$/)
     assert.equal(item.href, `/admin/schedule/class/${classId}?location=${studio.locationId}`)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
 
     await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, extra1))
-    assert.match(itemsOf(await panel(admin))[0]!.title, /ClassPass booked 1 more person than it has seats$/)
+    assert.match(itemsOf(await panel(admin))[0]!.title, / overbooked by 1$/)
     await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, extra2))
     assert.equal((await summary(admin)).needs_action, 0)
 

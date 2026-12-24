@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.checkin.test`
@@ -375,7 +376,7 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.ok(past.body.message)
   })
 
-  test("a manual tick still works on a past day's roster, where a scan is closed", async () => {
+  test("CHK-14 a manual tick still works on a past day's roster, where a scan is closed", async () => {
     const gil = await member(one, 'Gil Cleanup')
     const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
     const { bookingId, code } = await book(gil, classId)
@@ -385,6 +386,62 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     const res = await tick(adminAtOne, bookingId, true)
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.equal((await bookingRow(bookingId)).checkInState, 'attended')
+  })
+
+  test('CHK-12 an instructor scanning or ticking their own class before its window opens is refused, and the booking stays pending', async () => {
+    const hal = await member(one, 'Hal Early')
+    const { bookingId, code, qrToken } = await book(hal, await addClass(one, 3 * DAY, teacherAtOne))
+
+    for (const res of [
+      await scan(teacherAtOne, { code }, 'instructor'),
+      await scan(teacherAtOne, { qr_token: qrToken }, 'instructor'),
+      await tick(teacherAtOne, bookingId, true, 'instructor'),
+    ]) {
+      assert.equal(res.status, 422, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'check_in_not_open')
+    }
+    assert.equal((await bookingRow(bookingId)).checkInState, 'pending')
+    assert.equal((await checkInsOf(bookingId)).length, 0)
+  })
+
+  test('CHK-13 a booking scanned, undone, then ticked reads attended once, by the latest method and time', async () => {
+    const ida = await member(one, 'Ida Again')
+    const { bookingId, code } = await book(ida, await addClass(one, 5 * MINUTE, teacherAtOne))
+
+    assert.equal((await scan(teacherAtOne, { code }, 'instructor')).body.outcome, 'checked_in')
+    const [first] = await checkInsOf(bookingId)
+    assert.equal(first?.method, 'code')
+    assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+    assert.equal((await tick(teacherAtOne, bookingId, true, 'instructor')).status, 200)
+
+    const rows = await checkInsOf(bookingId)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.method, 'manual')
+    assert.ok(rows[0]!.checkedInAt > first!.checkedInAt, 'the time is the second check-in’s')
+    const onRoster = (await today(teacherAtOne, 'instructor')).sessions.flatMap(s => s.roster).filter(r => r.booking_id === bookingId)
+    assert.deepEqual(
+      onRoster.map(r => [r.check_in_state, r.method]),
+      [['attended', 'manual']],
+    )
+  })
+
+  test('CHK-26 two staff scanning one booking at the same moment: one checks it in, the other is told it already is, one row', async () => {
+    const jon = await member(one, 'Jon Twice')
+    const { bookingId, code } = await book(jon, await addClass(one, 5 * MINUTE, teacherAtOne))
+
+    const results = await inFlightTogether(harness.db, sql`SELECT id FROM bookings WHERE id = ${bookingId}`, [
+      () => scan(adminAtOne, { code }),
+      () => scan(teacherAtOne, { code }, 'instructor'),
+    ])
+
+    assert.deepEqual(
+      results.map(r => [r.status, r.body.outcome]),
+      [
+        [200, 'checked_in'],
+        [200, 'already_checked_in'],
+      ],
+    )
+    assert.equal((await checkInsOf(bookingId)).length, 1)
   })
 
   test('CHK-25 a PT session is checked in the same way, and listed with the day', async () => {

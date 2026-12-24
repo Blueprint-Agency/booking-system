@@ -131,7 +131,7 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     await harness?.close()
   })
 
-  test('ATN-140 approving an instructor’s leave gives them one unread update that links to their Leave page, and counts in the bubble', async () => {
+  test('ATN-140 approving an instructor’s leave gives them one unread update that links to their Leave page, and is no part of the bell’s number', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const ada = await instructorAt(studio, admin, 'ada')
@@ -141,22 +141,18 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     const s = await summary(ada)
     assert.equal(s.unread_updates, 1)
     assert.equal(s.needs_action, 0)
-    assert.equal(s.total, 1)
+    assert.equal(s.total, 0, 'the red number is work only')
 
     const [u] = await updatesOf(ada)
     assert.equal(u!.kind, 'leave_decided')
-    assert.match(u!.title, /^Your annual leave, \d+ \w+ \d{4}, was approved$/)
+    assert.match(u!.title, /^Leave approved: \d{1,2} \w{3}$/)
     assert.equal(u!.href, `/instructor/leave?request=${id}`)
     assert.equal(u!.read_at, null)
     assert.ok(u!.created_at)
 
-    // The admin who decided it is told nothing.
-    // (Ada joining did tell the admin, `staff_joined`; the leave is not it.)
-    assert.deepEqual(
-      (await updatesOf(admin)).map(x => x.kind),
-      ['staff_joined'],
-    )
-    assert.equal((await summary(admin)).unread_updates, 1)
+    // The admin who decided it is told nothing, nor that Ada joined.
+    assert.deepEqual(await updatesOf(admin), [])
+    assert.equal((await summary(admin)).unread_updates, 0)
   })
 
   test('ATN-141 declining leave gives the applicant the reason and the admin’s name; an admin applicant is linked to My leave', async () => {
@@ -167,7 +163,7 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     await json(await decide(admin, id, 'reject', 'Too many away that week'), 200)
 
     const [u] = await updatesOf(other)
-    assert.match(u!.title, /^Your medical leave, \d+ \w+ \d{4}, was declined$/)
+    assert.match(u!.title, /^Leave declined: \d{1,2} \w{3}$/)
     assert.equal(u!.detail, '“Too many away that week” · boss')
     assert.equal(u!.href, `/admin/my-leave?request=${id}`)
   })
@@ -183,8 +179,9 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     const items = await updatesOf(ada)
     assert.equal(items.length, 2)
     // Newest first.
-    assert.match(items[0]!.title, /^boss cancelled your approved study leave, \d+ \w+ \d{4}$/)
-    assert.match(items[1]!.title, /was approved$/)
+    assert.match(items[0]!.title, /^Leave cancelled: \d{1,2} \w{3}$/)
+    assert.equal(items[0]!.detail, 'By boss')
+    assert.match(items[1]!.title, /^Leave approved: /)
     assert.equal((await summary(ada)).unread_updates, 2)
   })
 
@@ -238,6 +235,146 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     assert.equal((await summary(stranger)).unread_updates, 0)
     await json(await send(`/portal/attention/updates/${u!.id}/read`, stranger.headers, 'POST'), 404)
     assert.equal((await summary(ada)).unread_updates, 1)
+  })
+
+  test('ATN-213 assignments by one person close together are one row, counted once, read together, never split by a page and never folded into what was already read', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const ada = await instructorAt(studio, admin, 'ada')
+    const MIN = 60 * 1000
+    const t0 = harness.clock.now().getTime()
+    const assigned = (minute: number, actorName: string, extra: Record<string, unknown> = {}) => ({
+      tenantId: studio.id,
+      recipientStaffId: ada.id,
+      kind: 'session_assigned' as const,
+      createdAt: new Date(t0 + minute * MIN),
+      payload: {
+        sessionKind: 'class', sessionId: crypto.randomUUID(), actorName, what: 'Hatha',
+        when: 'Tue 28 Oct, 7:00 pm', date: '2026-10-28', supporting: false, series: null, ...extra,
+      },
+    })
+    const leave = (minute: number) => ({
+      tenantId: studio.id,
+      recipientStaffId: ada.id,
+      kind: 'leave_decided' as const,
+      createdAt: new Date(t0 + minute * MIN),
+      payload: { leaveRequestId: crypto.randomUUID(), outcome: 'approved', leaveType: 'annual', range: '18 Aug 2026 – 20 Aug 2026', reason: null, actorName: 'boss' },
+    })
+    await harness.db.insert(schema.staffUpdates).values([
+      // Twenty-five by boss over 24 minutes, each within ten of the last.
+      ...Array.from({ length: 25 }, (_, i) => assigned(i, 'boss', i === 3 ? { date: '2026-10-20' } : {})),
+      // Someone else, then boss again after a longer gap.
+      assigned(25, 'cara'),
+      assigned(26, 'boss'),
+      assigned(37, 'boss', { sessionKind: 'pt' }),
+      assigned(38, 'boss'),
+      ...Array.from({ length: 19 }, (_, i) => leave(40 + i)),
+    ])
+
+    assert.equal((await summary(ada)).unread_updates, 23, '19 leave, and four rows for 29 assignments')
+    const first = (await panel(ada)).updates
+    assert.equal(first.items.length, 20)
+    assert.equal(first.items[0].title, 'Leave approved: 18–20 Aug')
+    const two = first.items[19]
+    assert.equal(two.title, '2 sessions added to your schedule', 'not all of them classes')
+    const second = (await panel(ada, `?updates_before=${encodeURIComponent(first.next_cursor)}`)).updates
+    assert.deepEqual(
+      second.items.map((u: any) => u.title),
+      ['New class: Hatha', 'New class: Hatha', '25 classes added to your schedule'],
+    )
+    const burst = second.items[2]
+    assert.equal(burst.detail, 'By boss')
+    assert.equal(burst.href, '/instructor/schedule?date=2026-10-20', 'the schedule, on the first of them')
+    assert.equal(second.next_cursor, null)
+
+    // Opening the row reads all twenty-five, and nothing else.
+    await json(await send(`/portal/attention/updates/${burst.id}/read`, ada.headers, 'POST'), 204)
+    assert.equal((await summary(ada)).unread_updates, 22)
+
+    // The newest pair is read, then one more comes in beside it: it is news of its own.
+    await json(await send(`/portal/attention/updates/${two.id}/read`, ada.headers, 'POST'), 204)
+    await harness.db.insert(schema.staffUpdates).values(assigned(39, 'boss'))
+    const again = (await panel(ada, `?updates_before=${encodeURIComponent(`${new Date(t0 + 39.5 * MIN).toISOString()}_${burst.id}`)}`)).updates.items
+    assert.deepEqual(
+      again.slice(0, 2).map((u: any) => [u.title, u.read_at === null]),
+      [['New class: Hatha', true], ['2 sessions added to your schedule', false]],
+    )
+
+    // A series is many classes, so a burst holding one doesn't put a number on them.
+    await harness.db.insert(schema.staffUpdates).values([
+      assigned(70, 'boss', { series: { weekday: 'Tuesday', time: '7:00 pm', from: 'Tue 28 Oct' } }),
+      assigned(71, 'boss'),
+    ])
+    assert.equal((await panel(ada)).updates.items[0].title, 'New classes on your schedule')
+  })
+
+  test('ATN-224 classes one person moves or changes close together are one row, counted once and read together; being removed, or a new lead, is always a row of its own', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const ada = await instructorAt(studio, admin, 'ada')
+    const MIN = 60 * 1000
+    const t0 = harness.clock.now().getTime()
+    const changed = (minute: number, change: string, extra: Record<string, unknown> = {}) => ({
+      tenantId: studio.id,
+      recipientStaffId: ada.id,
+      kind: 'session_changed' as const,
+      createdAt: new Date(t0 + minute * MIN),
+      payload: {
+        sessionKind: 'class', sessionId: crypto.randomUUID(), actorName: 'boss', subject: 'Hatha', change,
+        when: 'Wed 28 Oct, 7:00 pm', date: '2026-10-28', from: change === 'moved' ? 'Wed 28 Oct, 6:00 pm' : null,
+        otherInstructor: null, ...(change === 'changed' ? { parts: ['room'] } : {}), ...extra,
+      },
+    })
+    const twice = crypto.randomUUID()
+    await harness.db.insert(schema.staffUpdates).values([
+      // Six in one sitting. Three share a day: the first of them is the earliest by the clock.
+      changed(0, 'moved'),
+      changed(1, 'moved', { when: 'Tue 20 Oct, 1:00 pm', date: '2026-10-20' }),
+      changed(2, 'changed', { when: 'Tue 20 Oct, 9:30 am', date: '2026-10-20' }),
+      changed(3, 'changed', { when: 'Tue 20 Oct, 12:15 pm', date: '2026-10-20' }),
+      changed(4, 'changed'),
+      changed(5, 'moved'),
+      // Told on their own, whatever is beside them, and each ends the run.
+      changed(6, 'removed'),
+      changed(7, 'removed'),
+      changed(8, 'moved'),
+      changed(9, 'instructor_changed', { otherInstructor: 'Cy' }),
+      changed(10, 'handed_over', { otherInstructor: 'Cy' }),
+      // Someone else's change, then two of boss's, one of them a private session.
+      changed(11, 'moved', { actorName: 'cara' }),
+      changed(12, 'moved'),
+      changed(13, 'moved', { sessionKind: 'pt', subject: 'the private session with Mia' }),
+      // One class moved twice and its room changed is one class, not three.
+      changed(30, 'moved', { sessionId: twice, from: 'Wed 28 Oct, 6:00 pm', when: 'Wed 28 Oct, 7:00 pm' }),
+      changed(31, 'moved', { sessionId: twice, from: 'Wed 28 Oct, 7:00 pm', when: 'Wed 28 Oct, 8:00 pm' }),
+      changed(32, 'changed', { sessionId: twice, when: 'Wed 28 Oct, 8:00 pm' }),
+    ])
+
+    const items = await updatesOf(ada)
+    assert.deepEqual(
+      items.map(u => u.title),
+      [
+        'Class moved: Hatha',
+        '2 sessions changed',
+        'Class moved: Hatha',
+        'Removed from Hatha',
+        'New lead: Hatha',
+        'Class moved: Hatha',
+        'Removed from Hatha',
+        'Removed from Hatha',
+        '6 classes changed',
+      ],
+    )
+    assert.equal((await summary(ada)).unread_updates, items.length, 'the count and the list are one rule')
+    assert.equal(items[0]!.detail, 'now Wed 28 Oct, 8:00 pm (was 6:00 pm) · by boss')
+    assert.equal(items[0]!.href, `/instructor/schedule/class/${twice}`)
+    const six = items.at(-1)!
+    assert.equal(six.detail, 'Tue 20 Oct, 9:30 am and 5 more · by boss')
+    assert.equal(six.href, '/instructor/schedule?date=2026-10-20')
+
+    await json(await send(`/portal/attention/updates/${six.id}/read`, ada.headers, 'POST'), 204)
+    assert.equal((await summary(ada)).unread_updates, items.length - 1)
+    assert.ok((await updatesOf(ada)).at(-1)!.read_at, 'all six were read')
   })
 
   test('ATN-146 the Updates tab pages newest first with a cursor', async () => {
@@ -308,7 +445,6 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     const left = await harness.db
       .select({ subject: schema.staffUpdates.subjectClientId })
       .from(schema.staffUpdates)
-      // Not the admin's `staff_joined` for Ada, which names no member either.
       .where(and(eq(schema.staffUpdates.tenantId, studio.id), eq(schema.staffUpdates.recipientStaffId, ada.id)))
     assert.deepEqual(left, [{ subject: null }], 'only the update that named no one is left')
   })

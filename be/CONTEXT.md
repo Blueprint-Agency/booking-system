@@ -24,7 +24,7 @@ The formal name a studio trades under: `tenant_settings.business_name`, a row th
 _Avoid_: legal name, company name, studio name
 
 **Display name**:
-The everyday name a studio is known by: `tenant_settings.display_name`. Its member app and portal show it, and every email the studio sends goes out under it: the From name (on mail to members; mail to the studio's own staff is From **ReserveToday**, the platform whose portal they work in), the studio named in the email's frame, and in its subject and body, where templates say `{{studio_name}}` and the name is filled in when the email is sent, so a rename reaches the next email (#400, migration 0120). Set when the studio is created (the Domain name when left blank) and changed beside the Business name on **Business details**. Never blank once saved, at most 200 characters; a studio with none (an old archive) is called by its Domain name.
+The everyday name a studio is known by: `tenant_settings.display_name`. Its member app and portal show it, and every email the studio sends goes out under it: the From name (on mail to members; mail to the studio's own staff is From **ReserveToday**, the platform whose portal they work in), the studio named in the email's frame, and in its subject and body, where the name is read when the email is sent, so a rename reaches the next email (#400, migration 0120). Set when the studio is created (the Domain name when left blank) and changed beside the Business name on **Business details**. Never blank once saved, at most 200 characters; a studio with none (an old archive) is called by its Domain name.
 _Avoid_: brand name, studio name
 
 **Business details**:
@@ -133,15 +133,15 @@ One of a fixed, small set of switches an Admin sets per Instructor, each grantin
 _Avoid_: role, access level, capability, grant (the leave word), per-feature toggle
 
 **Attention item**:
-One thing waiting on a particular staff member, shown in the portal bell's Needs action tab. It is derived on read from the studio's live rows: no table holds the list, an item exists exactly while its predicate holds, and it disappears by itself when someone resolves the situation, so it has no read state. Its identity is its kind plus its subject (`pt_request_pending:<pt request id>`). Each kind is one provider in `services/attention/` — a count, a list and whether it is dismissable — filtered by the caller's role, Instructor Permissions and locations; its title and detail are written in the backend in the studio's timezone. Served at `/api/v1/portal/attention`. See `be/docs/adr/0015-staff-attention-is-derived-updates-are-per-recipient.md`.
+Work waiting on a particular staff member, shown in the portal bell's To do tab and counted in its red number. It is something that arose and can be finished, not how the studio is set up. One item can stand for several situations of a kind ("12 sessions need check-in"): it counts once, and opens a list of them. It is derived on read from the studio's live rows: no table holds the list, an item exists exactly while its predicate holds, and it disappears by itself when someone resolves the situation, so it has no read state. Its identity is its kind plus its subject (`pt_request_pending:<pt request id>`). Each kind is one provider in `services/attention/` — a count, a list and whether it is dismissable — filtered by the caller's role, Instructor Permissions and locations; its title and detail are written in the backend in the studio's timezone. Served at `/api/v1/portal/attention`. See `be/docs/adr/0015-staff-attention-is-derived-updates-are-per-recipient.md`.
 _Avoid_: inbox, alert, notification (in this codebase "notification" means email)
 
 **Update**:
-Something that happened which a staff member should know but need not act on ("Your annual leave was approved"), shown in the bell's Updates tab. Unlike an Attention item it is stored, written in the same transaction as the act, one row per recipient with a snapshot payload, and never for the staff member who did the act; it counts until the recipient reads it and is deleted after 90 days. Arrives with the `staff_updates` table. See ADR 0015.
+Something that happened which a staff member should know but need not act on ("Leave approved: 18–20 Aug"), shown in the bell's Updates tab. Unlike an Attention item it is stored, written in the same transaction as the act, one row per recipient with a snapshot payload, and never for the staff member who did the act; until the recipient reads it, it shows as a dot on the bell, never in its number, and it is deleted after 90 days. Arrives with the `staff_updates` table. See ADR 0015.
 _Avoid_: inbox item, alert, notification
 
 **Dismissal**:
-An admin's studio-wide decision that a dismissable Attention item (one where doing nothing is a legitimate answer) should stop counting. One row per kind and subject, not per person, so it clears the item for every admin; audited with the dismissing admin's name; never undone. Arrives with the first dismissable kind. See ADR 0015.
+An admin's studio-wide decision that a dismissable Attention item (one where doing nothing is a legitimate answer) should stop counting. One row per kind and subject, not per person, so it clears the item for every admin; audited with the dismissing admin's name. That admin can undo it for a few minutes; after that it stands. Arrives with the first dismissable kind. See ADR 0015.
 _Avoid_: read, mute, snooze
 
 **Last-admin guard**:
@@ -236,7 +236,7 @@ The one instructor a **purchased** PT Package's sessions are with. It is a singl
 _Avoid_: owner, assigned instructor, coach, trainer, preferred instructor
 
 **Credit movement**:
-One entry in a package's **Credit history** (`credit_movements`, #353): a change to its balance — booked, returned, a staff adjustment, a PT request's debit or the sessions it returns — or a forfeit that left it unchanged so the booking stays traceable — a **Late cancel**, an over-cap cancel, a **Staff cancel**'s Keep credit, a **No-show** — or an expiry. Each names the package, the booking it was for when there is one, its cause, who made it (the member, a named staff member, or the system) and the balance after. Written only by the credit ledger (`services/packages/ledger.ts`), in the same transaction as the change, so the newest balance after is always the package's. It starts at migration 0103: nothing earlier is invented, and a package held then carries an `opening` row the history reads "History from" — a package bought later starts at its purchase. The member reads it on My packages; staff on the profile, with the staff member's name and reason. `manual_adjustments` is still written beside it as the staff edits' free-text audit.
+One entry in a package's **Credit history** (`credit_movements`, #353): a change to its balance — booked, returned, a staff adjustment, a PT request's debit or the sessions it returns — or a forfeit that left it unchanged so the booking stays traceable — a **Late cancel**, an over-cap cancel, a **Staff cancel**'s Keep credit, a **No-show** — or an expiry. Each names the package, the booking it was for when there is one, its cause, who made it (the member, a named staff member, or the system) and the balance after. Written only by the credit ledger (`services/packages/ledger.ts`), in the same transaction as the change, so the newest balance after is always the package's. It starts at migration 0103: nothing earlier is invented, and a package held then carries an `opening` row the history reads "History from" — a package bought later starts at its purchase. A No-show is written each time one is marked and never removed; the history shows the one that stands, once, and none after staff take it back or check the member in. The member reads it on My packages; staff on the profile, with the staff member's name and reason. `manual_adjustments` is still written beside it as the staff edits' free-text audit.
 _Avoid_: transaction, ledger entry, adjustment (for a movement no staff made), refund (a credit is returned, never refunded)
 
 ### Merch
@@ -256,11 +256,11 @@ What a product cost on the day it was bought, before any Promotion or Promo Code
 _Avoid_: original price, full price, RRP, catalogue price, price
 
 **Promotion**:
-A price cut the studio publishes on one product. It applies itself at purchase while its window is open, and the member types nothing. Contrast a **Promo Code**, which the member must type.
+A price cut the studio publishes on one product. It applies itself at purchase while its window is open, and the member types nothing. It may take the price to S$0, or leave at least S$0.50, the least a card can be charged; one that would leave less is refused when it is saved, as is a price change that would make it so. Contrast a **Promo Code**, which the member must type.
 _Avoid_: promo, sale, offer, deal, discount
 
 **Promo Code**:
-A price cut the member must type at checkout to receive. One code reaches across products, and it may be capped in total and is always capped at one use per member. Its text is unique **per Tenant**, not across the platform: two studios each running a code called SUMMER is normal, and a member typing it always gets their own studio's terms. Contrast a **Promotion**, which applies itself.
+A price cut the member must type at checkout to receive. One code reaches across products, and it may be capped in total and is always capped at one use per member. Its text is unique **per Tenant**, not across the platform: two studios each running a code called SUMMER is normal, and a member typing it always gets their own studio's terms. A code that would leave a product at S$0.01 to S$0.49 is refused for that product, when it is typed and at checkout. Contrast a **Promotion**, which applies itself.
 _Avoid_: promo, coupon, voucher, discount code
 
 **Redemption**:
@@ -268,7 +268,7 @@ One member's single use of one Promo Code. It is Held when their checkout begins
 _Avoid_: use, usage, claim, application
 
 **Hold**:
-The claim a Redemption places on a Promo Code while a checkout is in progress. It occupies one of the code's places, and it lapses by itself when the checkout is abandoned. Nothing releases it by hand. A member's second checkout on the same code — another tab, or coming back — takes their Hold over, and the earlier checkout's payment page is expired first, so a code discounts one paid sale per member however many pages were opened; one already paid is refused as "already used".
+The claim a Redemption places on a Promo Code while a checkout is in progress. It occupies one of the code's places, and it lapses by itself when the checkout is abandoned. Nothing releases it by hand. A member's second checkout on the same code — another tab, or coming back — takes their Hold over, and the earlier checkout's payment page is expired first, so a code discounts one paid sale per member however many pages were opened; one already paid is refused as "already used". A **PayNow Payment** is the one sale a lapsed Hold never costs the member: they press "I've made the payment" after the money has left, so it is always accepted at the discounted price, and the place is kept while staff look for the money. If the code's last place went to someone else meanwhile, the code goes one over its cap.
 _Avoid_: reservation, lock, pending, soft-booked
 
 ### Refunds
@@ -426,7 +426,7 @@ A weekly repeating class, defined once — Class Type, weekday, start and end ti
 _Avoid_: recurring class, repeating event, template, schedule rule, recurrence
 
 **Online Seat** / **Buffer Seat**:
-A class's two kinds of seat (`bookings.seat`, counted only by `services/bookings/seats.ts`). An Online Seat is one of `capacity_online`, taken by a member booking themselves, by a Promotion, or by staff booking a member while one is free — even with members waiting; a staff booking in an Online Seat is an ordinary one, and cancelling it frees an Online Seat that promotes as usual. A Buffer Seat is one of `capacity_buffer`, filled only by staff booking a member once every Online Seat is taken — the studio's reserve for a full class. Staff "Add member" and the Waitlist's "Add to class" take seats in the same order: Online, then Buffer, then (admin only) Overbook. **Attendance Capacity** is their sum — the most people the roster holds. An **Overbook** is an admin's booking past both. The waitlist is not a seat.
+A class's two kinds of seat (`bookings.seat`, counted only by `services/bookings/seats.ts`). An Online Seat is one of `capacity_online`, taken by a member booking themselves, by a Promotion, or by staff booking a member while one is free — even with members waiting; a staff booking in an Online Seat is an ordinary one, and cancelling it frees an Online Seat that promotes as usual. A Buffer Seat is one of `capacity_buffer`, filled only by staff booking a member once every Online Seat is taken — the studio's reserve for a full class. Staff "Add member" and the Waitlist's "Add to class" take seats in the same order: Online, then Buffer, then (admin only) Overbook. **Attendance Capacity** is their sum — the most people the roster holds. An **Overbook** is an admin's booking past both. A **No-show** keeps the seat they were booked in: it was held for them, so it still counts. The waitlist is not a seat.
 _Avoid_: max capacity, total capacity, spots (outside the member app, where `spots_left` means free Online Seats)
 
 **Cancellation Window**:

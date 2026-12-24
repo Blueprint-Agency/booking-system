@@ -352,9 +352,15 @@ describe('class Cancellation Window', { skip: integrationTestsEnabled ? false : 
       .where(eq(schema.tenants.id, one.id))
     const timeZone = tenant!.timezone
     const cancelBy = new Date(cls.startsAt.getTime() - STUDIO_HOURS * HOUR)
-    const date = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-    const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true })
-    const expected = `${date.format(cancelBy)}, ${time.format(cancelBy)}`
+    const expected = new Intl.DateTimeFormat('en-SG', {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(cancelBy)
     assert.ok(mail.body.includes(expected), `expected the cancel-by "${expected}" in: ${mail.body}`)
 
     // Class 12h out: inside the studio's 24h, nobody is moved.

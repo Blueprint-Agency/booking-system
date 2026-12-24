@@ -17,7 +17,7 @@ import {
 } from '../../db/schema'
 import { computeEventState, type EventState } from '../policy/event-state'
 import { combinedInstructorIds } from './lineup'
-import { attendanceCapacity, countSeatsByClass, seatsOf, type SeatCounts } from '../bookings/seats'
+import { attendanceCapacity, countSeatsByClass, SEAT_HOLDING_STATES, seatsOf, type SeatCounts } from '../bookings/seats'
 import { waitingCounts } from '../waitlist/line'
 import { now as clockNow } from '../../lib/clock'
 
@@ -366,8 +366,9 @@ export async function listSchedule(
             ),
           )
       : []
-    // The seats still booked, as a class counts its confirmed seats: a cancelled
-    // session reads 0 of its places, and a 2on1 whose partner left reads 1 of 2.
+    // The seats still held, as a class counts its own: a cancelled session reads
+    // 0 of its places, a 2on1 whose partner left reads 1 of 2, and one whose
+    // partner never came still reads 2.
     // The names above stay as the session was made, so its label still says who
     // it was for.
     const bookedRows = ids.length
@@ -378,7 +379,7 @@ export async function listSchedule(
             and(
               eq(bookings.tenantId, tenantId),
               inArray(bookings.ptSessionId, ids),
-              eq(bookings.state, 'confirmed'),
+              inArray(bookings.state, SEAT_HOLDING_STATES),
             ),
           )
           .groupBy(bookings.ptSessionId)

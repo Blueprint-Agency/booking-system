@@ -1,10 +1,14 @@
 // Staff attention: the bell's wire shapes and the rules around them that need no
 // React. Mirrors be/src/services/attention (`/portal/attention`).
+import { formatDate } from "./formatters";
 
 /** `GET /portal/attention/summary`. `by_group` keys are the sidebar badges'. */
 export interface AttentionSummary {
+  /** The rows of the To do tab. */
   needs_action: number;
+  /** The unread rows of the Updates tab: a dot on the bell, never part of its number. */
   unread_updates: number;
+  /** The bell's red number: work only. */
   total: number;
   by_group: Partial<
     Record<"pt_requests" | "corporate_requests" | "leave" | "check_in" | "classpass" | "paynow", number>
@@ -20,7 +24,19 @@ export interface AttentionItem {
   href: string | null;
   location: { id: string; name: string } | null;
   occurred_at: string;
+  /** Whether the row says how old it is; if not, its detail carries the date that matters. */
+  shows_age: boolean;
+  /** How many situations the row stands for, when opening it lists them in the panel. */
+  lines: number | null;
   dismissable: boolean;
+  /** What dismissing it means ("Keep class"): the button's words. */
+  dismiss_label: string | null;
+}
+
+/** `GET /portal/attention/lines`: what a row that stands for several opens into, the first of `count`. */
+export interface AttentionLines {
+  count: number;
+  items: AttentionItem[];
 }
 
 /** A page that lists items the panel cut short: one per page a group's kinds link to. */
@@ -109,10 +125,37 @@ export function bubbleText(total: number, unchecked = false): string | null {
   return total > 99 ? "99+" : String(total);
 }
 
-/** What a screen reader hears for the bell: the real count, not the capped one. */
-export function bellLabel(total: number, unchecked = false): string {
+/** Unread news alone is a dot with no number; beside a number it stays on its tab. */
+export function showsDot(toDo: number, unread: number, unchecked = false): boolean {
+  return unread > 0 && bubbleText(toDo, unchecked) === null;
+}
+
+/** What a screen reader hears for the bell: the real counts, not the capped one. */
+export function bellLabel(toDo: number, unread = 0, unchecked = false): string {
   if (unchecked) return "Notifications, couldn't check what needs attention";
-  return total > 0 ? `Notifications, ${total} need attention` : "Notifications";
+  return [
+    "Notifications",
+    ...(toDo > 0 ? [`${toDo} to do`] : []),
+    ...(unread > 0 ? [`${unread} new ${unread === 1 ? "update" : "updates"}`] : []),
+  ].join(", ");
+}
+
+/** The tab the panel opens on: the work, unless there is none and there is news. */
+export function openingTab(summary: Pick<AttentionSummary, "needs_action" | "unread_updates"> | null): "to_do" | "updates" {
+  return summary !== null && summary.needs_action === 0 && summary.unread_updates > 0 ? "updates" : "to_do";
+}
+
+const MINUTE_MS = 60_000;
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago", and after a week the day itself. */
+export function rowAge(timezone: string, iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / MINUTE_MS));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days <= 7 ? `${days} d ago` : formatDate(timezone, iso, "d MMM");
 }
 
 /** A summary and the workspace it was read for ("" for the studio-wide view). */
@@ -143,9 +186,9 @@ export function summaryUnchecked(
   return heldSummary(held, key) === null && failedKey === key;
 }
 
-/** The Needs action tab: a count only once the summary has been read. */
-export function needsActionTabLabel(count: number | null): string {
-  return count === null ? "Needs action" : `Needs action (${count})`;
+/** The To do tab: a count only once the summary has been read. */
+export function toDoTabLabel(count: number | null): string {
+  return count === null ? "To do" : `To do (${count})`;
 }
 
 // ── Deep links ──────────────────────────────────────────────────────────────
@@ -192,6 +235,18 @@ export function isWantedPurchase(purchaseId: string | null, wanted: string | nul
 export function dismissalBody(itemId: string): { kind: string; subject_id: string } {
   const at = itemId.indexOf(":");
   return { kind: itemId.slice(0, at), subject_id: itemId.slice(at + 1) };
+}
+
+/** The query of `GET /portal/attention/lines` for a row's id. */
+export function linesQuery(itemId: string): { kind: string; subject: string } {
+  const { kind, subject_id } = dismissalBody(itemId);
+  return { kind, subject: subject_id };
+}
+
+/** One of an opened row's lines, dismissed: gone at once, and the count with it. */
+export function removeLineLocally(lines: AttentionLines, itemId: string): AttentionLines {
+  const items = lines.items.filter((i) => i.id !== itemId);
+  return { count: lines.count - (lines.items.length - items.length), items };
 }
 
 /** A dismissed item leaves the panel at once; its group's count follows, and an empty group goes. */

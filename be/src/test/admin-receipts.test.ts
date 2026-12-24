@@ -287,6 +287,14 @@ describe('a studio admin reads every Receipt in the studio', { skip: integration
     await expectStatus(await harness.app.request('/api/v1/portal/admin/receipts/export.csv?kind=gift_card', { headers: adminOfOne }), 400)
   })
 
+  test('FIN-78 the Receipts export starts with a UTF-8 byte-order mark, as Finance\'s does', async () => {
+    const res = await harness.app.request('/api/v1/portal/admin/receipts/export.csv', { headers: adminOfOne })
+    assert.equal(res.status, 200)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf])
+    assert.equal(new TextDecoder().decode(bytes.slice(3, 14)), 'number,date', 'then the header, once')
+  })
+
   test('INV-83 a member name a spreadsheet would run as a formula is exported as text', async () => {
     const eve = await member(one, `=HYPERLINK("http://x.test","Eve ${run}")`)
     const receipt = await made.issueFor(one.id, eve.clientId)

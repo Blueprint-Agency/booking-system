@@ -35,7 +35,7 @@ import { packagesHref } from "@/lib/entities";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
-import { classBookingPolicy } from "@/lib/cancellation-copy";
+import { classBookingNotice } from "@/lib/cancellation-copy";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
@@ -234,7 +234,9 @@ export function ConfirmBookingSheet({
           )}
 
           {policy && (
-            <p className={SHEET_TEXT}>{classBookingPolicy(policy)}</p>
+            <p className={SHEET_TEXT}>
+              {classBookingNotice(policy, cls, pickedPkg && pickedPkg.kind === "unlimited")}
+            </p>
           )}
           <div className={SHEET_ACTIONS}>
             <button type="button" onClick={close} disabled={booking} className={BTN_SECONDARY}>

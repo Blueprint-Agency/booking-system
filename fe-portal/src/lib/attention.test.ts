@@ -18,8 +18,13 @@ import {
   bellLabel,
   bubbleText,
   heldSummary,
-  needsActionTabLabel,
+  linesQuery,
+  openingTab,
+  removeLineLocally,
+  rowAge,
+  showsDot,
   summaryUnchecked,
+  toDoTabLabel,
   type AttentionSummary,
   locationFromHref,
   locationParam,
@@ -28,16 +33,56 @@ import {
   withoutParams,
 } from "./attention";
 
-test("ATN-11 the bubble is hidden at 0, shows the number up to 99 and reads 99+ above it; the bell says how many need attention", () => {
+test("ATN-11 the bubble is hidden at 0, shows the number up to 99 and reads 99+ above it; the bell says how many there are to do", () => {
   assert.equal(bubbleText(0), null);
   assert.equal(bubbleText(-3), null);
   assert.equal(bubbleText(1), "1");
   assert.equal(bubbleText(99), "99");
   assert.equal(bubbleText(100), "99+");
   assert.equal(bubbleText(4000), "99+");
-  assert.equal(bellLabel(3), "Notifications, 3 need attention");
-  assert.equal(bellLabel(150), "Notifications, 150 need attention", "the label is the real count, not the capped one");
+  assert.equal(bellLabel(3), "Notifications, 3 to do");
+  assert.equal(bellLabel(150), "Notifications, 150 to do", "the label is the real count, not the capped one");
   assert.equal(bellLabel(0), "Notifications");
+});
+
+test("ATN-214 unread news is a dot, never a number: alone it shows the dot, beside work only the number, and the bell's name says both", () => {
+  assert.equal(showsDot(0, 2), true);
+  assert.equal(showsDot(4, 2), false, "the number is already there");
+  assert.equal(showsDot(0, 0), false);
+  assert.equal(showsDot(0, 2, true), false, "the ! is already there");
+  assert.equal(bellLabel(4, 2), "Notifications, 4 to do, 2 new updates");
+  assert.equal(bellLabel(0, 1), "Notifications, 1 new update");
+});
+
+test("ATN-215 the panel opens on To do, and on Updates only when there is nothing to do and something new", () => {
+  assert.equal(openingTab({ needs_action: 2, unread_updates: 5 }), "to_do");
+  assert.equal(openingTab({ needs_action: 0, unread_updates: 5 }), "updates");
+  assert.equal(openingTab({ needs_action: 0, unread_updates: 0 }), "to_do");
+  assert.equal(openingTab(null), "to_do", "no counts read yet");
+});
+
+test("ATN-216 a row's age is short, and after a week it is the day on the studio's clock", () => {
+  const now = Date.parse("2026-10-27T17:00:00Z");
+  const ago = (ms: number) => rowAge("Asia/Singapore", new Date(now - ms).toISOString(), now);
+  const [min, hour, day] = [60_000, 3_600_000, 86_400_000];
+  assert.equal(ago(20_000), "just now");
+  assert.equal(ago(-5 * min), "just now", "a clock slightly ahead is not a negative age");
+  assert.equal(ago(5 * min), "5 min ago");
+  assert.equal(ago(3 * hour), "3 h ago");
+  assert.equal(ago(2 * day), "2 d ago");
+  assert.equal(ago(7 * day), "7 d ago");
+  // 17:00 UTC on the 19th is already the 20th in Singapore.
+  assert.equal(ago(8 * day), "20 Oct");
+});
+
+test("ATN-217 a row that stands for several asks for its lines by its own id, and dismissing one takes it off the list and the count", () => {
+  const id = "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f";
+  assert.deepEqual(linesQuery("check_in_unfinished:all"), { kind: "check_in_unfinished", subject: "all" });
+  assert.deepEqual(linesQuery(`workshop_cancelled_unrefunded:${id}`), { kind: "workshop_cancelled_unrefunded", subject: id });
+  const line = (n: string) => ({ id: n }) as AttentionItem;
+  const after = removeLineLocally({ count: 60, items: [line("a"), line("b")] }, "a");
+  assert.deepEqual(after, { count: 59, items: [line("b")] });
+  assert.deepEqual(removeLineLocally(after, "gone"), after);
 });
 
 test("ATN-84 the ClassPass page's ?review= is read only when it is an id", () => {
@@ -119,7 +164,10 @@ test("ATN-57 a dismissal is posted with the item's kind and subject, the row goe
     href: null,
     location: null,
     occurred_at: "2026-10-26T00:00:00.000Z",
+    shows_age: true,
+    lines: null,
     dismissable: true,
+    dismiss_label: "Keep waiting",
   });
   const groups: AttentionGroup[] = [
     { key: "payments_refunds", label: "Payments & refunds", count: 2, see_all_href: null, see_all: [], items: [item("a"), item("b")] },
@@ -170,10 +218,10 @@ test("ATN-99 the member page lists the wanted purchase first, whichever field ca
 test("ADM-02 a bell whose summary could not be read says so, instead of showing no bubble", () => {
   assert.equal(bubbleText(0, true), "!");
   assert.equal(bubbleText(7, true), "!");
-  assert.equal(bellLabel(0, true), "Notifications, couldn't check what needs attention");
+  assert.equal(bellLabel(0, 0, true), "Notifications, couldn't check what needs attention");
   // A summary that did load is unchanged.
   assert.equal(bubbleText(0, false), null);
-  assert.equal(bellLabel(3, false), "Notifications, 3 need attention");
+  assert.equal(bellLabel(3, 0, false), "Notifications, 3 to do");
 });
 
 test("ADM-02 a summary read for one workspace is never shown for another: a failed read at B does not show A's counts", () => {
@@ -196,8 +244,8 @@ test("ADM-02 the bell is unchecked when the workspace in front has no summary an
   assert.equal(summaryUnchecked(null, "loc-b", "loc-a"), false);
 });
 
-test("ADM-02 the Needs action tab shows a count only when the summary loaded", () => {
-  assert.equal(needsActionTabLabel(0), "Needs action (0)");
-  assert.equal(needsActionTabLabel(4), "Needs action (4)");
-  assert.equal(needsActionTabLabel(null), "Needs action");
+test("ADM-02 the To do tab shows a count only when the summary loaded", () => {
+  assert.equal(toDoTabLabel(0), "To do (0)");
+  assert.equal(toDoTabLabel(4), "To do (4)");
+  assert.equal(toDoTabLabel(null), "To do");
 });

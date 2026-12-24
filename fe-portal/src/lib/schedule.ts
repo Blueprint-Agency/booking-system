@@ -148,7 +148,7 @@ export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
   credit_cost: number;
   /** Which class packages may pay for this class, named. */
   package_rule: NamedPackageRule;
-  /** Every confirmed booking — the same number as `attending`. */
+  /** Every booking holding a seat, no-shows included — the same number as `attending`. */
   booked_count: number;
   attendees: ScheduleClassAttendee[];
   /** Bookings cancelled off the class, newest first; apart from the roster, never checked in. */
@@ -308,23 +308,24 @@ export function changedTimes(
   return out;
 }
 
+/** An edit of a class: a field left out is left as it is. `classPatch` picks the ones to send. */
 export interface ClassPatch {
-  class_type_id: string;
-  main_instructor_id: string;
-  instructor_pay_sgd: number | null;
-  supporting_instructors: SupportingPay[];
-  location_id: string;
-  room_id: string;
-  /** Left out when the date and times were not changed (`changedTimes`). */
+  class_type_id?: string;
+  main_instructor_id?: string;
+  instructor_pay_sgd?: number | null;
+  /** The whole list; one without a `pay_sgd` keeps the pay recorded for them. */
+  supporting_instructors?: { instructor_id: string; pay_sgd?: number | null }[];
+  location_id?: string;
+  room_id?: string;
   starts_at?: string;
   ends_at?: string;
-  /** Sent only when changed: online can't drop below the members booked online. */
+  /** Online can't drop below the members booked online. */
   capacity_online?: number;
   capacity_waitlist?: number;
   capacity_buffer?: number;
   /**
-   * Sent only when changed. Saving it cancels the bookings paid by a package
-   * the class no longer accepts — `previewClassRule` counts them first.
+   * Saving it cancels the bookings paid by a package the class no longer
+   * accepts — `previewClassRule` counts them first.
    */
   package_rule?: PackageRuleInput;
 }
@@ -389,8 +390,45 @@ export function patchCorporateSession(
 export const CLASS_CANCEL_CONFIRM =
   "Cancel this class? Every attendee's booking is cancelled, and the credits each one spent go back to their package, unless that package has been refunded.";
 
+/**
+ * What the whole-class cancel dialog says before staff confirm, a sentence or
+ * two to a line: who is on it, what happens to their credits, and what follows.
+ */
+export function classCancelLines(role: "admin" | "instructor", booked: number, waiting: number): string[] {
+  const who =
+    booked === 0 ? "Nobody is booked on it." : booked === 1 ? "1 member is booked on it." : `${booked} members are booked on it.`;
+  const line =
+    waiting === 0
+      ? ""
+      : ` ${waiting === 1 ? "1 member is" : `${waiting} members are`} on its waitlist and will be taken off.`;
+  return [
+    who + line,
+    ...(booked > 0 ? [CLASS_CANCEL_CONFIRM, "A member on an Unlimited plan spent no credit, so they only lose the place."] : []),
+    `This can't be undone.${role === "instructor" ? " All admins are told." : ""}`,
+  ];
+}
+
 export function cancelClass(api: Api, classId: string): Promise<unknown> {
   return api.post(`/portal/admin/schedule/classes/${classId}/cancel`);
+}
+
+/**
+ * A refused whole-class cancel, admin's or instructor's, in words about
+ * cancelling: the schedule copy speaks of editing, which is not what was asked.
+ */
+const CLASS_CANCEL_ERROR_COPY: Record<string, string> = {
+  class_completed: "This class has ended, so it can no longer be cancelled.",
+  class_not_active: "This class is already cancelled. Reload to see it.",
+  not_main_instructor: "Only the class's main instructor can cancel it.",
+  reason_required: "Give a reason for cancelling the class.",
+};
+
+export function classCancelErrorMessage(err: unknown, timezone: string): string {
+  if (err instanceof ApiError) {
+    const code = (err.body as { error?: unknown } | null)?.error;
+    if (typeof code === "string" && CLASS_CANCEL_ERROR_COPY[code]) return CLASS_CANCEL_ERROR_COPY[code];
+  }
+  return scheduleErrorMessage(err, "Couldn't cancel the class", timezone);
 }
 
 // A private session is cancelled against its PT *request*, with the staff's

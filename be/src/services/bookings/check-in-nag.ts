@@ -1,7 +1,7 @@
 /**
  * The check-in nag (admin-restructure §11, §16b #19; NTF-18): a session whose
- * check-in is still `pending` 24 hours after it ended emails its Instructor,
- * with every active Admin of the studio copied.
+ * check-in is still `pending` 24 hours after it ended emails its Instructor.
+ * The Admins are not copied: their bell lists the unfinished check-in already.
  *
  * A session's check-in is `pending` while any row on its roster is undecided
  * (./session-check-in.ts) — nothing flips a row by itself, so without this a
@@ -184,10 +184,14 @@ async function claimPtSessions(endedBy: Date, endedAfter: Date, now: Date): Prom
 }
 
 /**
- * Email the Instructor, then every active Admin but them (an Instructor who is
- * also an Admin gets one email). Each link opens the recipient's own check-in
- * desk, opened on the session's studio-local day with that session selected
- * (the `?date=&session=` link the desk reads). Never throws: the claim is already committed.
+ * Email the Instructor alone. Admins are not copied: their bell lists the
+ * unfinished check-in from an hour after the session, and a copy to each of
+ * them turned one forgotten roster into several emails. Only when the
+ * Instructor can no longer act on it (archived, or gone) does it go to every
+ * active Admin instead, so the reminder still reaches someone. The link opens
+ * the recipient's own check-in desk, on the session's studio-local day with
+ * that session selected (the `?date=&session=` link the desk reads). Never
+ * throws: the claim is already committed.
  */
 async function nag(c: Claimed): Promise<void> {
   try {
@@ -212,16 +216,14 @@ async function nag(c: Claimed): Promise<void> {
         tenantId: c.tenantId,
         slug: 'checkin_nag',
         recipient: { email: instructor.email, userId: instructor.id, userKind: 'staff' },
-        variables: variables('/instructor/check-in'),
+        variables: { ...variables('/instructor/check-in'), recipient_name: instructor.name },
       })
+      return
     }
-    await emailEveryAdmin(
-      c.tenantId,
-      'checkin_nag',
-      async () => variables('/admin/check-in'),
-      { scope: 'check-in-nag', instructorId: c.instructorId },
-      { exceptStaffId: c.instructorId },
-    )
+    await emailEveryAdmin(c.tenantId, 'checkin_nag', async () => variables('/admin/check-in'), {
+      scope: 'check-in-nag',
+      instructorId: c.instructorId,
+    })
   } catch (err) {
     reportError(err, 'check-in nag failed', { scope: 'check-in-nag', tenantId: c.tenantId, instructorId: c.instructorId })
   }

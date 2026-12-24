@@ -104,6 +104,21 @@ const lines = (csv: string) => csv.split('\r\n')
   assert.ok(body.some(l => l.includes('Parkside Studio')))
 }
 
+// -- a name typed as a formula stays text; a negative amount stays a number --
+// A member names themselves, and their name must not run on the bookkeeper's
+// machine. A Refund's figure is the studio's own, and must still add up.
+{
+  const csv = financeCsv(
+    summarizeFinance([
+      ev({ kind: 'refund', type: 'refund', party: '=HYPERLINK("http://x.test")', variant: '+Mat', paidSgd: '-45.00' }),
+    ]),
+  )
+  const row = lines(csv)[1]
+  assert.ok(row?.includes(`"'=HYPERLINK(""http://x.test"")"`), row)
+  assert.ok(row?.includes(",'+Mat,"), row)
+  assert.ok(row?.includes(',-45,'), row)
+}
+
 // -- the export is exactly the rows it was given, in the same order ----------
 {
   const summary = summarizeFinance([

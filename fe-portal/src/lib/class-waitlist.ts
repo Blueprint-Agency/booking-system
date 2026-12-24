@@ -39,6 +39,8 @@ export interface WaitlistRow {
   /** How the member joined: on their own, or through a ClassPass booking for a full class. */
   source: "member" | "classpass";
   payment_status: WaitlistPaymentStatus;
+  /** Credits Add to class would spend now; 0 on an Unlimited plan, null when no package can pay. */
+  credits_to_spend: number | null;
 }
 
 /** The waitlist fields of a class's session read. */
@@ -62,6 +64,18 @@ export function paymentStatusLine(p: WaitlistPaymentStatus): string {
   return p.status === "pending"
     ? `Pending: ${p.package_name}`
     : `Can't pay: ${CANNOT_PAY[p.reason] ?? p.reason}`;
+}
+
+/**
+ * What Add to class would cost the member, read beside the button before staff
+ * press it. Null when there is nothing to say: no package can pay, which the
+ * row already says, or ClassPass paid.
+ */
+export function addToClassCost(row: Pick<WaitlistRow, "payment_status" | "credits_to_spend">): string | null {
+  const { payment_status: p, credits_to_spend: n } = row;
+  if (p.status !== "pending" || n == null) return null;
+  if (n === 0) return `Adding them spends no credit: ${p.package_name} covers it.`;
+  return `Adding them spends ${n} ${n === 1 ? "credit" : "credits"} from ${p.package_name}.`;
 }
 
 /** Whether the row's payment is settled: a package can pay, or ClassPass does. */

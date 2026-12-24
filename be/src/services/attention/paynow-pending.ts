@@ -1,6 +1,5 @@
-import { sgdText, toCents } from '../../shared/money'
 import { countPendingPaynowPayments, listPendingPaynowPayments } from '../paynow/payments'
-import { formatAge } from './format'
+import { formatMoney, joinParts } from './format'
 import type { AttentionProvider, ProviderItem } from './types'
 
 const PAGE = '/admin/paynow'
@@ -13,7 +12,7 @@ export const paynowPending: AttentionProvider = {
   kind: 'paynow_pending',
   group: 'payments_refunds',
   badge: 'paynow',
-  dismissable: false,
+  showsAge: true,
   appliesTo: ctx => ctx.role === 'admin',
   count: ctx => countPendingPaynowPayments(ctx.tenantId),
   list: async (ctx, limit) =>
@@ -22,8 +21,8 @@ export const paynowPending: AttentionProvider = {
         subjectId: p.id,
         location: null,
         occurredAt: p.submittedAt ?? p.createdAt,
-        title: `${p.clientName} paid ${sgdText(toCents(p.amountSgd))} by PayNow for ${p.itemName}: confirm it arrived`,
-        detail: `Sent ${formatAge(p.submittedAt ?? p.createdAt, ctx.now)}`,
+        title: `PayNow to confirm: ${p.clientName}`,
+        detail: joinParts(formatMoney(p.amountSgd), p.itemName),
         href: `${PAGE}?payment=${p.id}`,
       }),
     ),

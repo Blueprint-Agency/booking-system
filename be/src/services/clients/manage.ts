@@ -9,6 +9,8 @@ import { manualAdjustments } from '../../db/schema/ledger'
 import { endClientSessionsAt, ensureAuthUser } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
 import { requireTenantUrl } from '../tenants/urls'
+import { now as clockNow } from '../../lib/clock'
+import { listBouncing, type BouncingPerson } from '../notifications/bouncing'
 import { sendTemplatedEmail } from '../notifications/send'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { clientPhone } from './phone'
@@ -43,17 +45,18 @@ export type ClientListRow = ClientRow & {
    * before trying a new class is already converted.
    */
   converted: boolean
+  /** Why mail isn't reaching them. Only read under the `bouncing` filter; null under any other. */
+  emailProblem: Pick<BouncingPerson, 'status' | 'at'> | null
 }
 
-export type ClientDirectoryFilter = 'active' | 'trials' | 'blocked' | 'no_email'
+export type ClientDirectoryFilter = 'active' | 'trials' | 'blocked' | 'no_email' | 'bouncing'
 
 /**
  * A member who cannot be written to: not blocked, and on a placeholder address
  * (the reserved `.invalid` TLD, `isPlaceholderEmail` in services/auth/account-access.ts).
- * The Customers `no_email` filter and the bell's `members_without_email` item
- * both read this, so the bell's count and the list it links to cannot differ.
+ * The Customers `no_email` filter.
  */
-export const memberWithoutEmail = (tenantId: string): SQL =>
+const memberWithoutEmail = (tenantId: string): SQL =>
   and(
     eq(clients.tenantId, tenantId),
     isNull(clients.deletedAt),
@@ -166,6 +169,13 @@ export async function listClientsPage(
   else if (opts.filter === 'active' || !opts.includeDeleted) conds.push(isNull(clients.deletedAt))
   if (opts.filter === 'trials') conds.push(hasTrial(sql`${clients.id}`, entity))
   if (opts.filter === 'no_email') conds.push(memberWithoutEmail(tenantId))
+  // The bell's own list of members whose mail is bouncing, so its count and this page agree.
+  const bouncing = new Map(
+    opts.filter === 'bouncing'
+      ? (await listBouncing(tenantId, clockNow())).filter(p => p.kind === 'client').map(p => [p.id, p])
+      : [],
+  )
+  if (opts.filter === 'bouncing') conds.push(inArray(clients.id, [...bouncing.keys()]))
   if (opts.status) conds.push(eq(clients.status, opts.status))
   const term = opts.q?.trim()
   if (term) {
@@ -230,6 +240,7 @@ export async function listClientsPage(
       trialStartedAt: facts.get(m.id)?.trialStartedAt ?? null,
       attended: facts.get(m.id)?.attended ?? 0,
       converted: facts.get(m.id)?.converted ?? false,
+      emailProblem: bouncing.get(m.id) ?? null,
     })),
     total: countRow[0]?.n ?? 0,
     funnel,

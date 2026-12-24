@@ -3,6 +3,7 @@ import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { billed } from './billing-details-fixture'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.credits.test`
@@ -822,6 +823,55 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await assertLedger(bundle)
   })
 
+  test('CXL-34 an Admin cancelling a class whose credit cost was edited after the booking returns what the booking spent, not the new cost', async () => {
+    const ned = await member(one, 'ned-cost')
+    const bundle = await give(one, ned, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one, { creditCost: 1 })
+    const bookingId = await bookOk(ned, classId)
+    await harness.db.update(schema.classes).set({ creditCost: 3 }).where(eq(schema.classes.id, classId))
+
+    await expectStatus(await adminCancelClass(one.admin.headers, classId), 200)
+
+    assert.equal(await balanceOf(bundle), 5)
+    assert.deepEqual((await adjustmentsOf(bundle)).map(a => a.delta), [1])
+    assert.equal((await bookingRow(bookingId)).refundOutcome, 'credit_returned')
+    await assertLedger(bundle)
+  })
+
+  test('CXL-71 a class that has ended cannot be cancelled, by an Admin or its instructor, and nothing is returned', async () => {
+    const oli = await member(one, 'oli-ended')
+    const bundle = await give(one, oli, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one)
+    const bookingId = await bookOk(oli, classId)
+    await moveClassTo(classId, new Date(Date.now() - 2 * HOUR))
+
+    await expectStatus(await adminCancelClass(one.admin.headers, classId), 409, 'class_completed')
+    await expectStatus(await instructorCancelClass(one.instructor.headers, classId, 'Unwell'), 409, 'class_completed')
+
+    assert.equal((await bookingRow(bookingId)).state, 'confirmed')
+    assert.equal(await balanceOf(bundle), 4)
+    assert.equal((await cancellationsOf(bookingId)).length, 0)
+    await assertLedger(bundle)
+  })
+
+  test('BKG-53 staff adding a walk-in to a class that has started or ended are refused as the member would be, and nothing is debited', async () => {
+    const wes = await member(one, 'wes-walkin')
+    const bundle = await give(one, wes, 'credit_bundle', { credits: 5 })
+    for (const startsIn of [-10 * 60 * 1000, -2 * HOUR]) {
+      const classId = await addClass(one, { startsIn, capacityBuffer: 2 })
+      for (const [audience, as] of [['admin', one.admin], ['instructor', one.instructor]] as const) {
+        const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/bookings`, {
+          method: 'POST',
+          headers: { ...as.headers, ...json },
+          body: JSON.stringify({ client_id: wes.clientId }),
+        })
+        await expectStatus(res, 400, 'class_already_started')
+      }
+      assert.equal((await bookingsOf(wes, classId)).length, 0)
+    }
+    assert.equal(await balanceOf(bundle), 5)
+  })
+
   test('CRD-05, CRD-10 a PT request debits the package with a ledger row; cancelling it returns the session and the package is usable again', async () => {
     const bea = await member(one, 'bea')
     const pack = await givePt(one, bea, '1on1', 1)
@@ -1048,6 +1098,32 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
       assert.equal(row?.actedByStaffId, one.admin.id)
       await assertLedger(p)
     }
+  })
+
+  test('CRD-30 an adjustment or a set balance made while the member books with the same bundle loses neither: the balance is every movement’s sum', async () => {
+    const joy = await member(one, 'joy')
+    const bundle = await give(one, joy, 'credit_bundle', { credits: 10 })
+    const held = sql`SELECT id FROM client_packages WHERE id = ${bundle}`
+
+    // The booking queues for the bundle first, the Admin's edit behind it.
+    const [classOne, classTwo] = [await addClass(one), await addClass(one)]
+    const [booked, adjusted] = await inFlightTogether(harness.db, held, [
+      () => book(joy, classOne),
+      () => adjust(one.admin.headers, joy, bundle, { delta: 2, reason: 'Goodwill' }),
+    ])
+    await expectStatus(booked!, 201)
+    assert.equal((await expectStatus(adjusted!, 200)).credits_or_sessions_remaining, 11)
+    assert.equal(await balanceOf(bundle), 11, 'one spent, two added')
+    await assertLedger(bundle)
+
+    const [bookedAgain, set] = await inFlightTogether(harness.db, held, [
+      () => book(joy, classTwo),
+      () => setBalance(one.admin.headers, joy, bundle, { balance: 5, reason: 'Corrected' }),
+    ])
+    await expectStatus(bookedAgain!, 201)
+    assert.equal((await expectStatus(set!, 200)).credits_or_sessions_remaining, 5)
+    assert.equal(await balanceOf(bundle), 5)
+    await assertLedger(bundle)
   })
 
   test('CRD-15 an adjustment below zero, or a negative balance, is refused and the balance is unchanged', async () => {

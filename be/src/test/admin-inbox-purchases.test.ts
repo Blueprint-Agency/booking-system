@@ -419,6 +419,30 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
     assert.equal(fake.callsTo('refunds.create').length, from + 2)
   })
 
+  test('RFD-07 the member of an abandoned Purchase paid by two cards is told everything they paid came back, not the last card alone', async () => {
+    const rue = await member(one, 'Rue Both Cards')
+    const held = await partPaid(one, rue, { payments: ['60.00', '40.00'], daysAgo: 21 })
+    await ok(refundPurchase(adminAtOne, held.purchaseId))
+    for (const [i, intent] of held.intents.entries()) {
+      const delivered = await deliverRefund(intent, i === 0 ? 6000 : 4000)
+      assert.equal(delivered.status, 200, JSON.stringify(delivered.body))
+    }
+    assert.equal((await purchaseRow(held.purchaseId)).status, 'abandoned')
+
+    const told = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(
+        and(
+          eq(schema.emailLog.recipientEmail, emailFor(`Rue Both Cards-${one.slug}`)),
+          eq(schema.emailLog.templateSlug, 'purchase_refunded'),
+        ),
+      )
+    assert.equal(told.length, 1, 'one email, once both cards are back')
+    assert.match(told[0]!.bodyRendered, />S\$100\.00</, 'the whole amount, both cards together')
+    assert.match(told[0]!.bodyRendered, /What you had paid towards this purchase has been returned in full/)
+  })
+
   test('RFD-25 one payment of a silent Purchase returned from the provider’s dashboard: the list and the money held count only the other, and it stays open', async () => {
     const quil = await member(one, 'Quil Partly')
     const held = await partPaid(one, quil, { payments: ['60.00', '40.00'], daysAgo: 21 })

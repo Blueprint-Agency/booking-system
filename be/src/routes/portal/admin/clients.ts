@@ -89,7 +89,7 @@ const listQuery = z.object({
   // Stringly-typed because Hono query params are strings; only "true" enables.
   include_deleted: z.enum(['true', 'false']).optional(),
   // The Customers page's pills. Absent is "all".
-  filter: z.enum(['active', 'trials', 'blocked', 'no_email']).optional(),
+  filter: z.enum(['active', 'trials', 'blocked', 'no_email', 'bouncing']).optional(),
   sort: z.enum(['joined', 'name']).optional(),
   // An Entity id: the Trials filter and its funnel read for that Entity. Ignored
   // under any other filter.
@@ -214,6 +214,8 @@ function clientListRow(c: ClientListRow) {
     trial_started_at: c.trialStartedAt,
     attended: c.attended,
     converted: c.converted,
+    // Why mail isn't reaching them, and since when. Null under any other filter.
+    email_problem: c.emailProblem && { status: c.emailProblem.status, at: c.emailProblem.at },
   }
 }
 

@@ -2,21 +2,18 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
-import { instantAt, localDate } from '../lib/studio-time'
+import { instantAt } from '../lib/studio-time'
 
 // The studios here are provisioned on Singapore, the zone every fresh studio starts with.
-const SINGAPORE = 'Asia/Singapore'
-const sgInstant = (date: string, time: string) => instantAt(SINGAPORE, date, time)
-const sgToday = (now: Date) => localDate(SINGAPORE, now)
+const sgInstant = (date: string, time: string) => instantAt('Asia/Singapore', date, time)
 import { connectPayments, usePaymentKey } from './attention-payments'
 
 /**
- * Staff attention, instructor pay: `instructor_pay_missing`, one
- * aggregated line for admins counting completed sessions with no instructor pay
- * since the first day of the previous month. Every test makes a studio of its
- * own and holds the clock at one instant.
+ * Completed sessions with no instructor pay: a standing backlog, so Finance's
+ * Needs pay says it and the bell does not. Every test makes a studio of its own
+ * and holds the clock at one instant.
  */
-describe('Staff attention: instructor pay missing', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+describe('Staff attention: instructor pay stays in Finance', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   usePaymentKey()
   let harness!: TestApp
   let schema!: typeof import('../db/schema')
@@ -95,17 +92,11 @@ describe('Staff attention: instructor pay missing', { skip: integrationTestsEnab
     return cls!.id
   }
 
-  const summary = async (who: Staff) => json(await send('/portal/attention/summary', who.headers), 200)
-  const panel = async (who: Staff) => json(await send('/portal/attention', who.headers), 200)
-  const payItems = async (who: Staff) =>
-    ((await panel(who)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
-      .flatMap(g => g.items)
-      .filter(i => i.kind === 'instructor_pay_missing')
-
-  /** The first day of the month before the one `today` is in. */
-  const firstOfPreviousMonth = (today: string) => {
-    const [y, m] = today.split('-').map(Number) as [number, number]
-    return m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01`
+  /** Finance on its Needs pay filter, over September and October to the 15th. */
+  const needsPay = async (admin: Staff) => {
+    const from = sgInstant('2026-09-01', '00:00').toISOString()
+    const to = sgInstant('2026-10-15', '23:59').toISOString()
+    return json(await send(`/portal/admin/finance?needs_pay=true&from=${from}&to=${to}`, admin.headers), 200)
   }
 
   before(async () => {
@@ -118,7 +109,7 @@ describe('Staff attention: instructor pay missing', { skip: integrationTestsEnab
     await harness?.close()
   })
 
-  test('ATN-100 an admin sees one line counting the unpriced completed sessions, linked to Finance filtered to them, and the bubble counts it as one', async () => {
+  test('ATN-100 completed sessions with no instructor pay are not in the bell, for an admin or the instructor; Finance counts and lists them', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
@@ -126,42 +117,17 @@ describe('Staff attention: instructor pay missing', { skip: integrationTestsEnab
     const now = harness.clock.now()
     for (const daysAgo of [1, 2, 3]) await classEnded(studio, teacher, new Date(now.getTime() - daysAgo * 24 * HOUR))
 
-    const counts = await summary(admin)
-    assert.equal(counts.needs_action, 1, 'three sessions are one line in the bubble')
+    for (const who of [admin, teacher]) {
+      assert.equal((await json(await send('/portal/attention/summary', who.headers), 200)).needs_action, 0)
+      assert.deepEqual((await json(await send('/portal/attention', who.headers), 200)).needs_action.groups, [])
+    }
 
-    const items = await payItems(admin)
-    assert.equal(items.length, 1)
-    const item = items[0]!
-    assert.equal(item.id, 'instructor_pay_missing:window')
-    assert.equal(item.title, '3 completed sessions have no instructor pay')
-    assert.equal(item.detail, 'Since Tue 1 Sep. Set pay so Finance is right', 'the first day of last month, in the spec’s date style')
-    assert.equal(item.href, '/admin/finance?needs_pay=1&from=2026-09-01&to=2026-10-15')
-    assert.equal(item.location, null)
-    assert.equal(item.dismissable, false)
+    const finance = await needsPay(admin)
+    assert.equal(finance.unpriced_count, 3)
+    assert.equal(finance.rows.length, 3)
   })
 
-  test('ATN-101 the line says "1 completed session has" for one, and the count is the Finance page\'s unpriced count for the same range', async () => {
-    const studio = await freshStudio()
-    const admin = await staffAt(studio, 'admin', 'admin')
-    const teacher = await staffAt(studio, 'teacher', 'instructor')
-    harness.clock.set(new Date('2026-10-15T08:00:00Z'))
-    const now = harness.clock.now()
-    await classEnded(studio, teacher, new Date(now.getTime() - 24 * HOUR))
-
-    const item = (await payItems(admin))[0]!
-    assert.equal(item.title, '1 completed session has no instructor pay')
-
-    const from = sgInstant('2026-09-01', '00:00').toISOString()
-    const to = sgInstant('2026-10-15', '23:59').toISOString()
-    const finance = await json(
-      await send(`/portal/admin/finance?needs_pay=true&from=${from}&to=${to}`, admin.headers),
-      200,
-    )
-    assert.equal(finance.unpriced_count, 1)
-    assert.equal(finance.rows.length, 1)
-  })
-
-  test('ATN-199 the SQL count covers all five pay sources, main and supporting, and is the Finance page’s own unpriced count for the same range', async () => {
+  test('ATN-199 Finance’s unpriced count covers all five pay sources, main and supporting', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
@@ -233,85 +199,19 @@ describe('Staff attention: instructor pay missing', { skip: integrationTestsEnab
     await workshop('Done', ended)
     await workshop('Later', new Date(harness.clock.now().getTime() + 48 * HOUR))
 
-    const item = (await payItems(admin))[0]!
-    assert.equal(item.title, '5 completed sessions have no instructor pay')
-    const from = sgInstant('2026-09-01', '00:00').toISOString()
-    const to = sgInstant('2026-10-15', '23:59').toISOString()
-    const finance = await json(
-      await send(`/portal/admin/finance?needs_pay=true&from=${from}&to=${to}`, admin.headers),
-      200,
-    )
-    assert.equal(finance.unpriced_count, 5, 'the Finance page counts the same five')
+    assert.equal((await needsPay(admin)).unpriced_count, 5)
   })
 
-  test('ATN-102 only sessions since the first of the previous month count, and priced ones never do', async () => {
-    const studio = await freshStudio()
-    const admin = await staffAt(studio, 'admin', 'admin')
-    const teacher = await staffAt(studio, 'teacher', 'instructor')
-    harness.clock.set(new Date('2026-10-15T08:00:00Z'))
-    const now = harness.clock.now()
-    assert.equal(firstOfPreviousMonth(sgToday(now)), '2026-09-01')
-    await classEnded(studio, teacher, sgInstant('2026-09-01', '09:00')) // first day of the window: in
-    await classEnded(studio, teacher, sgInstant('2026-08-31', '09:00')) // the day before: out
-    await classEnded(studio, teacher, new Date(now.getTime() - 24 * HOUR), '40.00') // priced: out
-    await classEnded(studio, teacher, new Date(now.getTime() + 24 * HOUR)) // not yet completed: out
-
-    const item = (await payItems(admin))[0]!
-    assert.equal(item.title, '1 completed session has no instructor pay')
-  })
-
-  test('TEN-74 the window covers the studio\'s own days: at Sydney a session ending at 01:00 on 1 September is in, where Singapore is still on 31 August, and the link names the studio\'s today', async () => {
-    // 00:30 on 16 October 2026 in Sydney (UTC+11, daylight saving): 22:30 on the 15th in Singapore.
-    harness.clock.set(new Date('2026-10-15T14:30:00Z'))
-    const sydney = await freshStudio('Australia/Sydney')
-    const singapore = await freshStudio('Asia/Singapore')
-    for (const studio of [sydney, singapore]) {
-      const teacher = await staffAt(studio, 'teacher', 'instructor')
-      // Ending at 01:00 on 1 September and at 23:00 on 31 August in Sydney (UTC+10); both are still 31 August in Singapore.
-      await classEnded(studio, teacher, new Date('2026-08-31T15:00:00Z'))
-      await classEnded(studio, teacher, new Date('2026-08-31T13:00:00Z'))
-      await classEnded(studio, teacher, new Date('2026-10-10T03:00:00Z'))
-    }
-    const sydneyItem = (await payItems(await staffAt(sydney, 'admin', 'admin')))[0]!
-    assert.equal(sydneyItem.title, '2 completed sessions have no instructor pay')
-    assert.match(sydneyItem.href, /from=2026-09-01&to=2026-10-16$/)
-    const singaporeItem = (await payItems(await staffAt(singapore, 'admin', 'admin')))[0]!
-    assert.equal(singaporeItem.title, '1 completed session has no instructor pay')
-    assert.match(singaporeItem.href, /from=2026-09-01&to=2026-10-15$/)
-  })
-
-  test('ATN-103 the line disappears once every session in the window is priced', async () => {
+  test('ATN-103 a session leaves Finance’s count once it is priced', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
     harness.clock.set(new Date('2026-10-15T08:00:00Z'))
     const id = await classEnded(studio, teacher, new Date(harness.clock.now().getTime() - 24 * HOUR))
-    assert.equal((await summary(admin)).needs_action, 1)
+    assert.equal((await needsPay(admin)).unpriced_count, 1)
 
     await harness.db.update(schema.classes).set({ instructorPaySgd: '35.00' }).where(eq(schema.classes.id, id))
 
-    assert.equal((await summary(admin)).needs_action, 0)
-    assert.deepEqual(await payItems(admin), [])
-  })
-
-  test('ATN-104 an instructor is never shown the line', async () => {
-    const studio = await freshStudio()
-    const teacher = await staffAt(studio, 'teacher', 'instructor')
-    harness.clock.set(new Date('2026-10-15T08:00:00Z'))
-    await classEnded(studio, teacher, new Date(harness.clock.now().getTime() - 24 * HOUR))
-
-    assert.equal((await summary(teacher)).needs_action, 0)
-    assert.deepEqual(await payItems(teacher), [])
-  })
-
-  test('ATN-105 the line is the same in every workspace: switching location does not narrow it', async () => {
-    const studio = await freshStudio()
-    const admin = await staffAt(studio, 'admin', 'admin')
-    const teacher = await staffAt(studio, 'teacher', 'instructor')
-    harness.clock.set(new Date('2026-10-15T08:00:00Z'))
-    await classEnded(studio, teacher, new Date(harness.clock.now().getTime() - 24 * HOUR))
-
-    const counts = await json(await send(`/portal/attention/summary?location_id=${studio.locationId}`, admin.headers), 200)
-    assert.equal(counts.needs_action, 1)
+    assert.equal((await needsPay(admin)).unpriced_count, 0)
   })
 })

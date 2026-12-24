@@ -640,6 +640,148 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(pkg.creditsOrSessionsRemaining, 10, 'the credit came back once, before the Void')
   })
 
+  test('RFD-41 a package whose Refund is asked for but has not landed keeps paying until it lands; then a booking made and a credit returned in between are undone with it, and nothing pays from it again', async () => {
+    const kit = await member(one, 'Kit Pending')
+    const paid = await buy(one, kit, 'bundle')
+    const first = await book(kit, await addClass(one, 3 * DAY + 3 * HOUR))
+    assert.equal(first.status, 201, JSON.stringify(first.body))
+    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 9)
+
+    const from = refundCalls().length
+    assert.equal((await refundPackage(adminAtOne, kit, paid)).status, 200)
+    // Asked for, not landed: the provider has the request and nothing here has moved.
+    const asked = await packageRow(paid.clientPackageId)
+    assert.equal(asked.active, true)
+    assert.equal(asked.creditsOrSessionsRemaining, 9)
+    assert.equal((await purchaseRow(paid.purchaseId)).status, 'paid')
+
+    // In that window the package still pays, and a cancel still returns its credit.
+    const during = await book(kit, await addClass(one, 4 * DAY + 3 * HOUR))
+    assert.equal(during.status, 201, JSON.stringify(during.body))
+    const cancelled = await reply(
+      await harness.app.request(`/api/v1/me/bookings/${first.body.booking_id}`, { method: 'DELETE', headers: kit.headers }),
+    )
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+    assert.equal(cancelled.body.refund_outcome, 'credit_returned')
+    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 9)
+
+    // The Refund lands. The whole package is Voided, the credit that came back
+    // while it was pending with it, and the booking made in the window is cancelled
+    // returning nothing: the member has their money and no class on it.
+    await settle(from)
+    await assertRefunded(paid.purchaseId)
+    assert.equal((await packageRow(paid.clientPackageId)).active, false)
+    const dropped = await bookingRow(during.body.booking_id)
+    assert.equal(dropped.state, 'cancelled')
+    assert.equal(dropped.refundOutcome, 'n_a')
+    assert.equal((await cancellationsOf(during.body.booking_id))[0]?.source, 'system')
+
+    const later = await book(kit, await addClass(one, 5 * DAY + 3 * HOUR))
+    assert.notEqual(later.status, 201, 'a Voided package pays for nothing, whatever balance it was left holding')
+    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 9)
+  })
+
+  test('RFD-42 a Refund that lands, and is delivered again, is one negative row in Finance and one refunded payment on the member’s page', async () => {
+    const name = `Ned Once ${run}`
+    const ned = await member(one, name)
+    const paid = await buy(one, ned, 'bundle')
+    const [payment] = await harness.db
+      .select({ id: schema.stripePayments.id })
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.paymentIntentId, paid.intents[0]!))
+    const from = refundCalls().length
+    assert.equal((await refundPackage(adminAtOne, ned, paid)).status, 200)
+    await settle(from)
+    // The provider delivers the same news twice more: as a retry, and under a fresh event id.
+    assert.equal((await deliverRefund(paid.intents[0]!)).status, 200)
+    assert.equal((await deliverRefund(paid.intents[0]!)).status, 200)
+    await assertRefunded(paid.purchaseId)
+
+    const window = new URLSearchParams({
+      from: new Date(Date.now() - DAY).toISOString(),
+      to: new Date(Date.now() + DAY).toISOString(),
+      q: name,
+    })
+    const finance = await reply(await harness.app.request(`/api/v1/portal/admin/finance?${window}`, { headers: adminAtOne.headers }))
+    assert.equal(finance.status, 200, JSON.stringify(finance.body))
+    const rows = (finance.body.rows as { kind: string; id: string; paid_sgd: number; refunded?: boolean }[]).filter(
+      r => r.id === payment!.id || r.id === paid.clientPackageId,
+    )
+    const refunds = rows.filter(r => r.kind === 'refund')
+    assert.equal(refunds.length, 1, `one Refund row: ${JSON.stringify(rows)}`)
+    assert.equal(refunds[0]!.paid_sgd, -200)
+    const sale = rows.filter(r => r.kind === 'purchase')
+    assert.equal(sale.length, 1, 'the sale is still listed, once')
+    assert.equal(sale[0]!.refunded, true)
+
+    const page = await reply(await harness.app.request(`/api/v1/portal/admin/clients/${ned.clientId}`, { headers: adminAtOne.headers }))
+    assert.equal(page.status, 200, JSON.stringify(page.body))
+    const payments = page.body.payments as { id: string; status: string; amount_sgd: string; refund_processing: boolean }[]
+    assert.deepEqual(
+      payments.map(p => [p.id, p.status, p.amount_sgd, p.refund_processing]),
+      [[payment!.id, 'refunded', '200.00', false]],
+    )
+  })
+
+  test('FIN-79 a Purchase paid by two cards and refunded is one sale and one negative row per card in Finance, returning exactly what was paid, once', async () => {
+    const name = `Olu Twocards ${run}`
+    const olu = await member(one, name)
+    const own = ownAccountId(one)
+    const paid = await buy(one, olu, 'bundle', [own, own])
+    const cards = [
+      { intent: paid.intents[0]!, amountSgd: '120.35' },
+      { intent: paid.intents[1]!, amountSgd: '79.65' },
+    ]
+    for (const { intent, amountSgd } of cards) {
+      await harness.db.update(schema.stripePayments).set({ amountSgd }).where(eq(schema.stripePayments.paymentIntentId, intent))
+    }
+
+    const financeRows = async () => {
+      const window = new URLSearchParams({
+        from: new Date(Date.now() - DAY).toISOString(),
+        to: new Date(Date.now() + DAY).toISOString(),
+        q: name,
+      })
+      const res = await reply(await harness.app.request(`/api/v1/portal/admin/finance?${window}`, { headers: adminAtOne.headers }))
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return res.body.rows as { kind: string; paid_sgd: number; refunded?: boolean }[]
+    }
+    assert.deepEqual((await financeRows()).map(r => [r.kind, r.paid_sgd]), [['purchase', 200]], 'two cards are one sale')
+
+    assert.equal((await refundPackage(adminAtOne, olu, paid)).status, 200)
+    // Each card's return lands, and the provider then says both again.
+    for (const { intent, amountSgd } of [...cards, ...cards]) {
+      assert.equal((await deliverRefund(intent, { captured: Math.round(Number(amountSgd) * 100) })).status, 200)
+    }
+    await assertRefunded(paid.purchaseId)
+
+    const rows = await financeRows()
+    const sales = rows.filter(r => r.kind === 'purchase')
+    assert.deepEqual(sales.map(r => [r.paid_sgd, r.refunded]), [[200, true]])
+    const refunds = rows.filter(r => r.kind === 'refund').map(r => r.paid_sgd)
+    assert.deepEqual([...refunds].sort((a, b) => a - b), [-120.35, -79.65], JSON.stringify(rows))
+    assert.equal(refunds.reduce((cents, sgd) => cents + Math.round(sgd * 100), 0), -20000, 'exactly what was paid')
+  })
+
+  test('RFD-41 a Refund the provider accepted and never confirmed leaves the member exactly what they had', async () => {
+    const lou = await member(one, 'Lou Unconfirmed')
+    const paid = await buy(one, lou, 'bundle')
+    const booked = await book(lou, await addClass(one, 3 * DAY + 4 * HOUR))
+    assert.equal(booked.status, 201, JSON.stringify(booked.body))
+    const packageBefore = await packageRow(paid.clientPackageId)
+    const bookingBefore = await bookingRow(booked.body.booking_id)
+
+    assert.equal((await refundPackage(adminAtOne, lou, paid)).status, 200)
+    // No `charge.refunded` ever comes: the provider failed the Refund after accepting it.
+
+    assert.deepEqual(await packageRow(paid.clientPackageId), packageBefore)
+    assert.deepEqual(await bookingRow(booked.body.booking_id), bookingBefore)
+    const purchase = await purchaseRow(paid.purchaseId)
+    assert.equal(purchase.status, 'paid')
+    assert.equal(purchase.amountPaidSgd, '200.00')
+    assert.deepEqual((await paymentsOf(paid.purchaseId)).map(p => p.status), ['succeeded'])
+  })
+
   test('SCH-42 an Admin ending a Class Series while the Refund of a package booked on two of its classes unwinds: both go through, one after the other', async () => {
     const una = await member(one, 'Una Series')
     const paid = await buy(one, una, 'bundle')
@@ -1133,8 +1275,8 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     const told = await refundMail(emailFor(`Una Told-${one.slug}`))
     assert.equal(told.length, 1, 'one email, however many deliveries')
     assert.equal(told[0]!.tenantId, one.id)
-    assert.match(told[0]!.bodyRendered, new RegExp(`${BUNDLE_NAME} has been refunded in full \\(S\\$200\\.00\\)`))
-    assert.match(told[0]!.bodyRendered, /no longer covers any bookings/)
+    assert.match(told[0]!.bodyRendered, />S\$200\.00</)
+    assert.match(told[0]!.bodyRendered, new RegExp(`${BUNDLE_NAME} no longer covers any bookings`))
     assert.match(told[0]!.bodyRendered, new RegExp(`cancelled 1 upcoming booking: ${CLASS_TYPE_NAME} on`))
 
     // From the provider's dashboard, with nothing booked.
@@ -1145,6 +1287,51 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     const alsoTold = await refundMail(emailFor(`Vic Told-${one.slug}`))
     assert.equal(alsoTold.length, 1)
     assert.match(alsoTold[0]!.bodyRendered, /You had no upcoming bookings on it, so nothing was cancelled\./)
+  })
+
+  test('NTF-69 a refunded workshop place emails the member once, however many deliveries, naming the amount returned and that the place has ended', async () => {
+    const wes = await member(one, 'Wes Workshop Told')
+    const bought = await buyWorkshop(one, wes)
+    const from = refundCalls().length
+    assert.equal((await refundWorkshop(adminAtOne, wes, bought.bookingId)).status, 200)
+    await settle(from)
+    assert.equal((await deliverRefund(bought.intent)).status, 200)
+
+    const told = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(
+        sql`${schema.emailLog.recipientEmail} = ${emailFor(`Wes Workshop Told-${one.slug}`)} AND ${schema.emailLog.templateSlug} = 'purchase_refunded'`,
+      )
+    assert.deepEqual(told.map(t => [t.tenantId, t.status]), [[one.id, 'sent']])
+    const [purchase] = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.id, bought.purchaseId))
+    assert.ok(told[0]!.bodyRendered.includes(`>S$${purchase!.totalSgd}<`), told[0]!.bodyRendered)
+    assert.match(told[0]!.bodyRendered, /Your payment has been refunded in full\./)
+    assert.match(told[0]!.bodyRendered, /You no longer have a place on this workshop\./)
+  })
+
+  test('RFD-16 a member whose Purchase was paid in two payments is told the whole amount came back, not the last payment alone', async () => {
+    const own = ownAccountId(one)
+    try {
+      const wyn = await member(one, 'Wyn Split Told')
+      // S$200.00 in two payments of S$100.00: a Part Payment and its balance.
+      const paid = await buy(one, wyn, 'bundle', [own, own])
+      const from = refundCalls().length
+      assert.equal((await refundPackage(adminAtOne, wyn, paid)).status, 200)
+      await settle(from)
+      await assertRefunded(paid.purchaseId)
+
+      const told = await harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(
+          sql`${schema.emailLog.recipientEmail} = ${emailFor(`Wyn Split Told-${one.slug}`)} AND ${schema.emailLog.templateSlug} = 'purchase_refunded'`,
+        )
+      assert.equal(told.length, 1, 'one email, once both payments are back')
+      assert.match(told[0]!.bodyRendered, />S\$200\.00</)
+    } finally {
+      backOnOwnAccount(one)
+    }
   })
 
   test('RFD-15 a refund whose Void cancels a scheduled private session settles its request and session, which the member no longer sees scheduled and is never completed as attended', async () => {

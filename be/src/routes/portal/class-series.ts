@@ -7,7 +7,7 @@ import { namedRuleJson } from '../../services/schedule/package-rules'
 import { tenantId } from '../../middleware/tenant'
 import { explainInvalid } from '../explain-invalid'
 import { plainDate } from '../../shared/plain-date'
-import { type BodyOf, supportingInstructorSchema } from './parse'
+import { type BodyOf, paySgdSchema, supportingInstructorSchema } from './parse'
 import type { Surface } from './surface'
 
 /**
@@ -147,7 +147,7 @@ const surfaces: Record<Surface, Hono> = {
       main_instructor_id: z.string().uuid(),
       // Optional, as on a single class: blank leaves every class of the series
       // Unpriced for that instructor.
-      instructor_pay_sgd: z.number().min(0).nullable().optional(),
+      instructor_pay_sgd: paySgdSchema.optional(),
       supporting_instructors: z.array(supportingInstructorSchema).default([]),
     }),
     staffing: b => ({

@@ -1,5 +1,6 @@
 import { daysBetween, instantAt, localDate } from '../../lib/studio-time'
 import { countPendingLeaveForDecision, listPendingLeaveForDecision, type PendingLeaveForDecision } from '../leave/pending'
+import { formatDateRange, joinParts } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -10,37 +11,25 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  */
 const LEAVE_PAGE = '/admin/leave'
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** Leave starting this soon says so; further off, the dates say enough. */
+const SOON_DAYS = 7
 
-/** "18 Aug", with the year only when it is not this one. */
-function day(date: string, thisYear: string): string {
-  const year = date.slice(0, 4)
-  return `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}${year === thisYear ? '' : ` ${year}`}`
-}
+const TYPE = { annual: 'Annual', medical: 'Medical', study: 'Study' } as const
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
+/** "starts today", "starts in 3 days", "started 2 days ago"; nothing when it is a while off. */
+function startTiming(untilStart: number): string | null {
+  if (untilStart > SOON_DAYS) return null
+  if (untilStart === 0) return 'starts today'
+  return untilStart > 0 ? `starts in ${plural(untilStart, 'day')}` : `started ${plural(-untilStart, 'day')} ago`
+}
+
 export function toItem(ctx: AttentionContext, r: PendingLeaveForDecision): ProviderItem {
   const today = localDate(ctx.timezone, ctx.now)
-  const thisYear = today.slice(0, 4)
-  const range =
-    r.startDate === r.endDate
-      ? day(r.startDate, thisYear)
-      : `${day(r.startDate, thisYear)} to ${day(r.endDate, thisYear)}`
   const half = r.halfDay === 'none' ? '' : ` (${r.halfDay})`
-
-  const untilStart = daysBetween(today, r.startDate)
-  const timing =
-    untilStart > 0
-      ? `starts in ${plural(untilStart, 'day')}`
-      : untilStart === 0
-        ? 'starts today'
-        : `started ${plural(-untilStart, 'day')} ago`
-  const flag = !r.flag
-    ? null
-    : r.flag.kind === 'study_cap'
-      ? 'over the study cap'
-      : `clashes with ${r.flag.withName}'s leave`
+  const flag =
+    r.flag && (r.flag.kind === 'study_cap' ? 'over the study cap' : `clashes with ${r.flag.withName}`)
 
   return {
     subjectId: r.id,
@@ -48,8 +37,13 @@ export function toItem(ctx: AttentionContext, r: PendingLeaveForDecision): Provi
     occurredAt: r.createdAt,
     // The start of its first day on the studio's clock.
     deadlineAt: instantAt(ctx.timezone, r.startDate, '00:00'),
-    title: `${r.applicantName} asked for ${r.type} leave, ${range}${half}`,
-    detail: [plural(r.days, 'day'), timing, flag].filter(Boolean).join(' · '),
+    title: `Leave request: ${r.applicantName}`,
+    detail: joinParts(
+      TYPE[r.type],
+      formatDateRange(r.startDate, r.endDate, today.slice(0, 4)) + half,
+      flag,
+      startTiming(daysBetween(today, r.startDate)),
+    ),
     href: `${LEAVE_PAGE}?request=${r.id}`,
   }
 }
@@ -58,7 +52,6 @@ export const leaveRequestPending: AttentionProvider = {
   kind: 'leave_request_pending',
   group: 'requests',
   badge: 'leave',
-  dismissable: false,
   appliesTo: ctx => ctx.role === 'admin',
   count: ctx => countPendingLeaveForDecision(ctx.tenantId, ctx.staffId),
   list: async (ctx, limit) => (await listPendingLeaveForDecision(ctx.tenantId, ctx.staffId, limit)).map(r => toItem(ctx, r)),

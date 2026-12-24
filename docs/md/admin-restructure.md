@@ -555,7 +555,7 @@ Every scheduled item (class, workshop, PT) is clickable on the Schedule timetabl
 - Per-row booking actions where applicable
 
 **Class detail page additions:**
-- Each roster row shows a read-only **Checked in** tag once the member is attended (or **No-show**). Attendance is not marked here — that is the check-in desk's alone (§11)
+- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; an Admin also marks a **No-show** and undoes one. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
 - Cancel-this-instance action (admin) → triggers full credit refund
 - **Cancel** on each confirmed, not-attended roster row (admin on any class; instructor on a class they lead) → the staff cancel dialog, Return credit or Keep credit (§12)
 - **Cancelled (n)** (#352) — a collapsed section under the roster, on the admin page and the instructor's session page alike: each booking cancelled off the class with the member's name (linked to their profile for an admin), when it was cancelled and by whom (Member / the staff member's name / Automatic / Studio), and where the credit went in the profile's words; a Late cancel reads "Late cancel · credit not returned", marked as a warning. These rows carry no check-in and no Cancel. A cancelled class shows who was booked here, open from the start, instead of "No bookings yet."
@@ -588,9 +588,9 @@ Per-booking codes are **unique** — the system resolves both client identity an
 
 | Surface | Methods available | Use case |
 |---|---|---|
-| Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place attendance is marked. Front-desk daily driver |
+| Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place a member is checked in. Front-desk daily driver |
 
-The class session page shows each member's check-in but does not change it.
+The class session page shows each member's check-in and can take it back, and an Admin marks a no-show there, but it does not check anyone in. (Reversed: it used to change no attendance at all. Staff are on the class page when they find a wrong mark, so it is put right there; see § Class detail page additions.)
 
 Both admin and instructor can perform check-in (instructor scoped to own sessions).
 
@@ -604,6 +604,8 @@ There is no location filter on the desk: it follows the workspace switcher's loc
 **Marking and unmarking.** A member not yet in has **Mark as attended** — one tap. Once attended the button reads **Attended**; tapping it turns it into **Undo?**, with the note "Their check-in is removed. The credit stays spent — to return it, cancel the booking afterwards." beside it, and a second tap unmarks them. Tapping elsewhere, pressing Escape or waiting four seconds leaves them attended.
 
 Unmarking only removes the check-in; it never returns the credit the booking spent.
+
+**No-show.** On the admin desk and the admin's class page, a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
 
 **State machines:**
 
@@ -620,7 +622,7 @@ No automatic no-show flip. Forfeits only fire when admin/instructor manually mar
 **Pending check-in surfacing:**
 - Dashboard alert chip: "N sessions need check-in finalised" → links to filtered list.
 - Schedule timetable visual cue: completed event with pending check-in shows an amber dot.
-- 24h email nag: if a session's check-in is still `pending` 24h after event end, email assigned instructor (cc admin).
+- 24h email nag: if a session's check-in is still `pending` 24h after event end, email the assigned instructor. Admins are not copied (their bell lists the unfinished check-in from an hour after the session); they are emailed instead only when that instructor has been archived.
 
 ---
 
@@ -666,7 +668,7 @@ Every staff cancel asks, in one shared dialog, with **neither option pre-selecte
 - A staff cancel **never counts toward the member's Cancellation Cap** (§4).
 - A booking marked attended is refused (`booking_attended`) until it is unticked (§11); a workshop is refunded, not cancelled; a private session is cancelled as a PT request.
 - A freed online seat goes to the head of the waitlist under the usual rules and the class's effective window.
-- No member email.
+- The member is emailed (`booking_cancelled_by_studio`, locked): the studio cancelled their booking, the class still runs, and whether what it used was returned or kept; on a ClassPass booking, to ask ClassPass about its credits. (Reversed: this used to send nothing.)
 
 **Refund inbox: does not exist.** All refunds (credit, session, money) are automated, and there is no admin Inbox (§13).
 
@@ -677,6 +679,16 @@ Every staff cancel asks, in one shared dialog, with **neither option pre-selecte
 > **Not being built** (product decision, 2026-10-24; #237 closed as not planned). There is no `/admin/inbox` page, no unread count and no `/portal/admin/inbox` route. A cancellation shows on the session's roster and the member's profile. PT request triage has its own page (`/admin/pt-requests`, §9).
 
 > **The bell is a different thing** (#476). Both portal shells carry a notification bell for work waiting on the signed-in person and the few changes they need to hear about. It is not this Inbox: it is not a shared feed of cancellations, and nothing in it is shared read state. See `be/docs/adr/0015-staff-attention-is-derived-updates-are-per-recipient.md` and `be/CONTEXT.md` § Staff (Attention item, Update, Dismissal).
+
+**What the bell shows.**
+
+- **The bell.** Its red number is the rows under To do and nothing else ("99+" past 99). Unread Updates with nothing to do are a dot with no number. The panel opens on To do, or on Updates when there is nothing to do and something new.
+- **To do.** **Today** leads: anything whose deadline is inside 24 hours or has passed (a free seat, an overbooked class, a request about to expire, leave about to start), soonest first, never cut short. Then the areas, each by deadline and then oldest first, five rows at most, with a row of every kind before a second of any. Empty, it reads "You're all caught up."
+- **A row** is a title of about six words, the thing first, and one short detail; the link is the action. It says one time: the date in its detail, or its age.
+- **One situation, one row.** Unfinished check-ins, class series running out, a cancelled workshop's unrefunded places, member emails bouncing, and ClassPass emails from one unlinked location are a row each. Where no page lists what is behind it, opening the row lists it in the panel.
+- **Dismissing** says what it means (Keep class, Keep waiting, Keep payment), acts at once for every admin, and offers Undo for a few seconds.
+- **Updates.** What happened to your own schedule, leave or permissions, and for admins an instructor's cancellation. Assignments, cancellations, and changes of time or place that one person makes in one go are one row each ("6 classes added to your schedule", "6 classes changed"). Being taken off a session, or its new lead, is always a row of its own.
+- **Not in the bell**, because it is how the studio stands rather than work that arose: sessions with no pay (Finance, Needs pay), members with no email (Customers, No email), staff with no email or a lapsed email change (their row on Staff), card payments not set up (Settings, PayNow), and who has joined (Staff).
 
 ---
 
@@ -816,7 +828,7 @@ Two states: **Active** and **Blocked**.
 - **Active** — default. Client can browse, book, and cancel normally.
 - **Blocked** — client is locked out of the booking app entirely (their sessions at the studio ended, refused a new one, and rejected by `requireActiveClient`) and hidden from the default directory listing. Existing upcoming bookings are unaffected (not auto-cancelled).
 
-Admins block from the client profile ("Block") and reverse it from the banner on the same page ("Unblock"). Blocked clients are reachable via the admin-only **Blocked** filter on the clients list. No reason note required (internal action).
+Admins block from the client profile ("Block") and reverse it from the banner on the same page ("Unblock"). Blocked clients are reachable via the admin-only **Blocked** filter on the clients list. Beside it, **No email** lists members imported without an address, and **Bouncing** those the studio's email isn't reaching, each with why (bounced, marked as spam, blocked by the mail provider) and since when; the bell's bouncing row opens it. No reason note required (internal action).
 
 No hard delete — client records are never permanently removed (preserves booking history, check-in records, refund audit trail).
 
@@ -853,7 +865,7 @@ The actions on a client's active-package kebab, all written into the same immuta
 
 ### 16a. Overview
 
-- The **Emails** page (`/admin/emails`, Settings group beside Business details and Global Policy, admins only) lists every email the API returns for the studio, in two groups: **To members** and **To staff**, each in the API's order. Each email is a row with a plain-language name (for example "Class booking confirmed", "Check-in reminder to instructor and admins"), which the API gives with each email from the one classification, and one switch for the whole studio.
+- The **Emails** page (`/admin/emails`, Settings group beside Business details and Global Policy, admins only) lists every email the API returns for the studio, in two groups: **To members** and **To staff**, each in the API's order. Each email is a row with a plain-language name (for example "Class booking confirmed", "Check-in reminder to the instructor"), which the API gives with each email from the one classification, and one switch for the whole studio.
 - **Flipping a switch saves at once.** The switch moves straight away and stays disabled until the API answers; a refusal puts it back and shows the API's sentence in a toast. There is no Save button.
 - **Every switch starts on**, for new and existing studios, so nothing changes until an admin turns one off.
 - **Some emails are always on.** They are listed greyed out with a disabled switch and no explanation line: sign-in and account mail (sign-in code, password resets, staff 2FA, invitations, the staff email-change link and notice), money (purchase confirmations, receipts, refunds), and anything staff or the system did to a member's booking (the studio cancelled a class, PT session or workshop; an accepted-packages change cancelled a booking; a PT request was cancelled, scheduled or lapsed; a waitlist promotion booked and charged the member).
@@ -861,22 +873,24 @@ The actions on a client's active-package kebab, all written into the same immuta
 - **A switched-off email leaves a trace.** It is not sent, and the email log records a `skipped` row, so support can answer "why didn't I get an email?".
 - **Every change is in the studio's audit log** (who, which email, from, to). Instructors cannot see or change the switches: the page and its nav item are admin-only, and the API refuses them. Members never get email settings. The super portal has no controls over a studio's switches in v1.
 - The switches travel in a studio's archive and restore.
-- Each email's wording is the studio's seeded template copy (`email_templates`); it is not editable.
+- Each email's wording is the platform's, the same for every studio, with the studio's own name, logo and links; it is not editable. It is rendered from code on every send (`backend-architecture.md` § Email copy).
 
 The one classification of every email, which the send check, the API and the page all read, is `STUDIO_EMAILS` in `be/src/services/notifications/switches.ts`:
 
 | Group | Switchable | Locked |
 |---|---|---|
-| To members | `class_booking_confirmed`, `class_cancelled_credit_returned`, `class_cancelled_forfeited`, `pt_cancelled_session_returned`, `pt_cancelled_forfeited`, `pt_request_submitted`, `credit_expiry_reminder` | `sign_in_code`, `password_reset`, `client_invite`, `package_purchase_confirmed`, `trial_pass_purchase_confirmed`, `corporate_purchase_confirmed`, `purchase_receipt`, `workshop_purchase_confirmed`, `purchase_refunded`, `admin_cancel_class`, `admin_cancel_pt`, `admin_cancel_workshop`, `class_rule_cancelled`, `pt_request_cancelled`, `pt_session_approved`, `pt_request_expired`, `class_waitlist_promoted` |
-| To staff | `checkin_nag`, `instructor_cancel_class`, `classpass_overbooked`, `leave_request_submitted`, `leave_approved`, `leave_rejected`, `leave_revoked` | `staff_two_factor_code`, `staff_password_reset`, `admin_invite`, `instructor_invite`, `staff_email_change_link`, `staff_email_changed_notice` |
+| To members | `class_booking_confirmed`, `class_cancelled_credit_returned`, `class_cancelled_forfeited`, `pt_cancelled_session_returned`, `pt_cancelled_forfeited`, `pt_request_submitted`, `credit_expiry_reminder` | `sign_in_code`, `password_reset`, `client_invite`, `package_purchase_confirmed`, `trial_pass_purchase_confirmed`, `corporate_purchase_confirmed`, `purchase_receipt`, `workshop_purchase_confirmed`, `purchase_refunded`, `admin_cancel_class`, `admin_cancel_pt`, `admin_cancel_workshop`, `class_rule_cancelled`, `pt_request_cancelled`, `pt_session_approved`, `pt_request_expired`, `class_waitlist_promoted`, `booking_cancelled_by_studio`, `class_changed`, `pt_session_changed`, `workshop_changed`, `complimentary_removed`, `paynow_payment_rejected`, `client_email_changed_notice` |
+| To staff | `checkin_nag`, `instructor_cancel_class`, `leave_request_submitted`, `leave_approved`, `leave_rejected`, `leave_revoked` | `staff_two_factor_code`, `staff_password_reset`, `admin_invite`, `instructor_invite`, `staff_email_change_link`, `staff_email_changed_notice` |
 
-- `pt_request_cancelled` is one email for a member's and a staff cancel, so it is locked whole. `checkin_nag` goes to the instructor and every admin; one switch covers both.
+- `pt_request_cancelled` is one email for a member's and a staff cancel, so it is locked whole. `checkin_nag` goes to the instructor alone (to every admin only when that instructor is archived).
+- Seven tell the member what staff did to their booking, money or account, so all seven are locked: `booking_cancelled_by_studio` (staff cancelled one booking), `class_changed`, `pt_session_changed` and `workshop_changed` (it moved time or Location), `complimentary_removed` (removing a complimentary package cancelled their bookings), `paynow_payment_rejected` (staff did not find a PayNow transfer) and `client_email_changed_notice` (to the old address when an admin changes a member's email).
+- `classpass_overbooked` is gone: nothing sent it once a ClassPass booking on a full class started waiting in line instead of taking an Overbook seat.
 - `pt_session_approved` (staff scheduling a request is its approval) and `pt_request_expired` (the studio's machinery ended it) are staff or system acts on a member's request, so both are locked. `pt_request_submitted` and the two forfeited cancels answer the member's own act, as their siblings do, so they are switchable.
 - The super portal's own `platform_*` mail is not a studio's and is not listed. `welcome`, `referral_credited`, `pt_session_declined` and `workshop_waitlist_promoted` are no longer templates at all: nothing would have sent any of them (a request is never declined in the app, §9, staff schedule or cancel it; a workshop has no waitlist to promote from, `spec-waitlist.md` §12), and migration 0138 removed their rows.
 
 ### 16b. Template List
 
-The emails' triggers and variables, for reference. Some rows below (the PT request declined reply) are templates no code sends today; they are not on the Emails page.
+The emails' triggers, for reference. The variables column is what this spec first asked for; what each email is given today is `be/src/services/notifications/variables.ts`, and what it says is `email-copy.ts` beside it. The struck rows are not sent and are not on the Emails page.
 
 **Auth**
 
@@ -927,7 +941,7 @@ The emails' triggers and variables, for reference. Some rows below (the PT reque
 |---|---|---|---|---|
 | 17 | Instructor invite | Admin creates instructor profile (§14b) | New instructor | `{{instructor_name}}`, `{{studio_name}}`, `{{invite_link}}`, `{{expiry_days}}` |
 | 18 | Admin invite | Admin sends admin invite (§14b) | Invitee | `{{studio_name}}`, `{{invite_link}}`, `{{expiry_days}}` |
-| 19 | Check-in nag | Check-in still `pending` 24h after event end (§11) | Assigned instructor (cc admin) | `{{instructor_name}}`, `{{session_name}}`, `{{date}}`, `{{pending_count}}`, `{{checkin_link}}` |
+| 19 | Check-in nag | Check-in still `pending` 24h after event end (§11) | Assigned instructor | `{{instructor_name}}`, `{{session_name}}`, `{{date}}`, `{{pending_count}}`, `{{checkin_link}}` |
 
 ---
 
@@ -1000,7 +1014,7 @@ The staff portal draws a failed read as a failure, never as an empty list, a zer
 - **Waiting, not failing.** A `401` on any call that sent the person's token ends the session (`lib/session-expiry.ts`, wired in `lib/api.ts`, handled by `lib/portal-auth.ts`): the token is forgotten and the session reads as signed out, so a studio's portal (`lib/workspace-context.tsx`) and the super portal (`components/platform/platform-shell.tsx`) each send the person to `/login?next=…`. A `503 maintenance` answer is the maintenance screen (`components/layout/maintenance-gate.tsx`). A screen whose read got either draws no failure of its own. A `401` on a call with no token, or a late one for a token since replaced, ends nothing.
 - **Lists.** Staff, Leave, PT requests, Corporate requests (the tab's old rows are dropped on a failed tab switch), Partial payments, Merch, Features, the Studios list on the super portal, Finance's transactions and period figures, the admin and instructor timetables, My schedule, the Instructor's PT requests, the Teaching log and My leave each say what could not be loaded, with no tab count (a "(0)") and no empty state beside it. The pickers behind "+ PT" and "+ Corporate" say they couldn't load the pending requests, not "No pending PT requests."
 - **Searches and forms.** A failed member search (Add member on a roster, a private session's seat) says "Couldn't search members.", not "No members match.". Scheduling a PT request says it couldn't load the instructors and rooms rather than calling the bound coach no longer active, and cannot be submitted until they load. The workshop editor says it couldn't load the locations, instructors and rooms and cannot be saved until they do. The ClassPass setup guide says it couldn't check the locations waiting in review. The super portal's Studios page says when it couldn't check for running imports, and the maintenance switch says when it couldn't be read.
-- **The bell.** When the first notification summary read fails the bell shows a warning mark ("!") and reads "couldn't check what needs attention", and the panel's Needs action tab shows no count; the sidebar badges draw nothing until a summary has loaded. Once a summary has loaded, a failed poll keeps the last number.
+- **The bell.** When the first notification summary read fails the bell shows a warning mark ("!") and reads "couldn't check what needs attention", and the panel's To do tab shows no count; the sidebar badges draw nothing until a summary has loaded. Once a summary has loaded, a failed poll keeps the last number.
 - **Shell.** If `/portal/auth/me` fails for any reason but a sign-out or a refusal, the page says it couldn't load the workspace, with Try again, instead of a spinner that never ends.
 - **Archiving a location.** If the count of live Unlimited Plans that call the location home cannot be read, the confirmation says the app couldn't check, so archiving may strand members, and asks. The count is never taken as 0.
 - **Refreshes and pickers.** A re-read that fails after the list was loaded keeps the rows under a notice saying so (Staff), never in place of them; one that fails with nothing loaded replaces the list. The instructor pickers on the scheduling screens mark every instructor "leave not checked" when the leave read fails, instead of saying nothing. The corporate session page says when it couldn't load its package, whose name and link are then missing. The bell keeps each workspace's counts apart, so a failed read at one never shows another's.
@@ -1076,7 +1090,7 @@ Still to come behind the same page: the ClassPass badge on the roster (§10) and
 PayNow paid to the studio's own QR, confirmed by an admin (be/docs/adr/0016). Admins only.
 
 - **PayNow payments** (Finance, with a sidebar badge). **To confirm**: each payment a member says they made, longest waiting first. **Confirm payment** opens a confirmation screen with the customer, the purchase and the amount, and says to check the bank first because a screenshot isn't proof. **Not received** asks for a reason, which the member sees. **Past payments** below lists what was decided and by whom, can still confirm one whose money turned up late, and records the refund of Merch, an Add-On or a corporate package. The same payments show on the customer's page (§15b) and in the bell.
-- **PayNow** (Settings). The switch, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
+- **PayNow** (Settings). The switch, whether card payments are connected, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
 - **Refunds.** A package or workshop place paid by PayNow is refunded where any other is. The dialog says the admin sends the money back themselves.
 
 ---

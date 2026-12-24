@@ -30,6 +30,7 @@ import { addCustomerError } from "@/lib/add-customer";
 import { formatDate } from "@/lib/formatters";
 import {
   CUSTOMER_FILTER_LABEL,
+  EMAIL_PROBLEM_LABEL,
   customerEntityFor,
   parseCustomerFilter,
   showCustomerEntityFilter,
@@ -43,6 +44,15 @@ type SortKey = "joined" | "name";
 
 /** Wait this long after the last keystroke before searching the whole studio. */
 const SEARCH_DEBOUNCE_MS = 300;
+
+/**
+ * Bring the chosen filter chip into its row: a link to `?filter=bouncing` (the
+ * bell's) picks the last one, which a phone starts with off the edge.
+ */
+function showChip(chip: HTMLButtonElement | null) {
+  const row = chip?.parentElement;
+  if (chip && row) row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
+}
 
 /** Nothing outside the Trials filter has a trial date, so nothing else asks. */
 function trialStarted(timezone: string, c: ApiClient): string {
@@ -64,6 +74,8 @@ interface ApiClient {
   attended: number;
   /** Paid for something that isn't another trial. A comped grant doesn't count. */
   converted: boolean;
+  /** Why email isn't reaching them, and since when. Only under the Bouncing filter. */
+  email_problem: { status: keyof typeof EMAIL_PROBLEM_LABEL; at: string } | null;
 }
 
 /** The Trial Funnel over every member the Trials filter matches, counted by the backend. */
@@ -270,10 +282,11 @@ function CustomersList() {
           className="-mx-1 flex max-w-full gap-1.5 overflow-x-auto px-1 text-xs [scrollbar-width:none]"
         >
           {((isAdmin
-            ? ["all", "active", "trials", "blocked", "no_email"]
+            ? ["all", "active", "trials", "blocked", "no_email", "bouncing"]
             : ["all", "active", "trials"]) as StatusFilter[]).map((s) => (
             <button
               key={s}
+              ref={status === s ? showChip : undefined}
               type="button"
               aria-pressed={status === s}
               onClick={() => update({ status: s, entity: customerEntityFor(s, state.entity) })}
@@ -511,7 +524,15 @@ function CustomersList() {
 }
 
 function StatusCell({ client: c, showTrials }: { client: ApiClient; showTrials: boolean }) {
+  const timezone = useStudioZone();
   if (c.deleted_at) return <Badge tone="error">Blocked</Badge>;
+  if (c.email_problem) {
+    return (
+      <Badge tone="warning">
+        {EMAIL_PROBLEM_LABEL[c.email_problem.status]} {formatDate(timezone, c.email_problem.at, "d MMM")}
+      </Badge>
+    );
+  }
   if (showTrials) {
     return (
       <Badge tone={c.converted ? "sage" : "warning"}>

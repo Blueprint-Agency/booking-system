@@ -5,6 +5,7 @@ import { publicObjectUrl, putObject, r2Bucket } from '../../lib/r2'
 import { IMAGE_EXTENSIONS } from '../../lib/image-types'
 import { tenantKey } from '../../lib/object-key'
 import { AppError, BadRequestError, NotFoundError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 
 export type MerchRow = typeof merch.$inferSelect
 
@@ -53,6 +54,7 @@ export async function createMerch(
     priceSgd: string
   },
 ): Promise<MerchRow> {
+  assertChargeablePrice(input.priceSgd)
   const [row] = await db
     .insert(merch)
     .values({ ...input, tenantId })
@@ -65,7 +67,8 @@ export async function updateMerch(
   id: string,
   patch: Partial<Pick<MerchRow, 'title' | 'description' | 'priceSgd' | 'archivedAt'>>,
 ): Promise<MerchRow> {
-  await getMerch(tenantId, id) // 404 if missing
+  const current = await getMerch(tenantId, id) // 404 if missing
+  assertChargeablePrice(patch.priceSgd, current.priceSgd)
   const [row] = await db
     .update(merch)
     .set(patch)

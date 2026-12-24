@@ -57,7 +57,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
   const address = (label: string) => `${label}-${addresses++}@${DOMAIN}`
 
   /** Send one templated email at `tenant` to a fresh address, and say what reached the transport and what the log holds. */
-  async function sendTo(tenant: Tenant, slug: import('../services/notifications/send').SentTemplateSlug, userKind: 'client' | 'staff' = 'client') {
+  async function sendTo(tenant: Tenant, slug: import('../services/notifications/switches').StudioEmailSlug, userKind: 'client' | 'staff' = 'client') {
     const email = address(slug)
     await withTenant(tenant.id, () => send.sendTemplatedEmail({ tenantId: tenant.id, slug, recipient: { email, userKind }, variables: {} }))
     return outcome(tenant, email)
@@ -130,8 +130,9 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     assert.equal(byslug.get('sign_in_code')?.locked, true)
     assert.equal(byslug.get('checkin_nag')?.locked, false)
     assert.equal(byslug.get('welcome'), undefined, 'an email no sender sends is not listed')
+    assert.equal(byslug.get('classpass_overbooked'), undefined, 'an email no sender sends is not listed')
     assert.equal(byslug.get('class_booking_confirmed')?.name, 'Class booking confirmed')
-    assert.equal(byslug.get('checkin_nag')?.name, 'Check-in reminder to instructor and admins')
+    assert.equal(byslug.get('checkin_nag')?.name, 'Check-in reminder to the instructor')
     for (const email of byslug.values()) assert.ok(email.name, `${email.slug} is listed without a name`)
   })
 
@@ -169,17 +170,11 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     ])
     assert.deepEqual(await sendTo(one, 'admin_cancel_class'), { mailed: 1, statuses: ['sent'], slugs: ['admin_cancel_class'] })
 
-    const email = address('notice')
-    const went = await withTenant(one.id, () =>
-      send.sendStudioSystemEmail({
-        tenantId: one.id,
-        slug: 'staff_email_changed_notice',
-        recipient: { email, userKind: 'staff' },
-        render: () => ({ subject: 'Your sign-in email changed', html: '<p>Changed.</p>', text: 'Changed.' }),
-      }),
-    )
-    assert.equal(went, true)
-    assert.deepEqual(await outcome(one, email), { mailed: 1, statuses: ['sent'], slugs: ['staff_email_changed_notice'] })
+    assert.deepEqual(await sendTo(one, 'staff_email_changed_notice', 'staff'), {
+      mailed: 1,
+      statuses: ['sent'],
+      slugs: ['staff_email_changed_notice'],
+    })
     await harness.db
       .delete(schema.emailSwitches)
       .where(and(eq(schema.emailSwitches.tenantId, one.id), inArray(schema.emailSwitches.slug, ['admin_cancel_class', 'staff_email_changed_notice'])))
@@ -229,7 +224,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     ])
   })
 
-  /** A studio with settings and nothing else: no email templates, no switches. */
+  /** A studio with settings and nothing else: no switches. */
   async function emptyStudio(label: string): Promise<string> {
     const slug = `switches-${label}-${run}`
     const [row] = await harness.db.execute<{ id: string }>(sql`
@@ -257,7 +252,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     assert.deepEqual(off, ['checkin_nag'])
   })
 
-  test('NTF-50 a switched-off email at a studio that has no template for it is logged skipped, not refused for the missing template', async () => {
+  test('NTF-50 a switched-off email is logged skipped and never built, at a studio with nothing but its settings', async () => {
     const studio = { id: await emptyStudio('untemplated'), slug: '' }
     await harness.db.insert(schema.emailSwitches).values({ tenantId: studio.id, slug: 'credit_expiry_reminder', enabled: false })
 

@@ -87,6 +87,7 @@ describe('migration 0117: provisioned templates follow the Business name', { ski
       [`studio-name-b-${run}`, `Acme ${run} Movement`],
     ] as const) {
       const { tenant } = await provision.provisionTenant({ slug, name, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug, name })
     }
   })

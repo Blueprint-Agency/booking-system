@@ -83,10 +83,10 @@ Add `bookings.seat` enum `online | buffer | overbook`, `NOT NULL`, default `onli
 
 - Member self-booking and promotion insert `seat = 'online'`.
 - Staff booking ("Add member", and "Add to class" from the waitlist, §7) inserts `seat = 'online'` while `online_used < capacity_online` — whether or not members are waiting — else `seat = 'buffer'` while `buffer_used < capacity_buffer`, else `seat = 'overbook'` when the caller is an admin who passed `overbook: true`, else 409 `class_full` with `waitlist_open` in the body so the portal can offer the waitlist instead. The buffer is spent only once the class is full online, so a walk-in at a full class still finds it (Mindbody: online capacity sits below total capacity, and the gap is staff's once online is full). Bookings already in a `buffer` seat keep it.
-- Counts, all over `state = 'confirmed'`:
+- Counts, all over `state IN ('confirmed', 'no_show')`: a no-show keeps the seat they were booked in (`be/CONTEXT.md` § Online Seat / Buffer Seat). A private session's booked count follows the same rule.
   - `online_used` = seats `online`
   - `buffer_used` = seats `buffer`
-  - `attending` = all confirmed (the roster count staff see)
+  - `attending` = every booking holding a seat, no-shows included (the roster count staff see)
   - `spots_left` (members) = `max(0, capacity_online − online_used)` — unchanged in meaning.
 - Promotion fires only when `online_used < capacity_online`. A cancelled buffer or overbook booking frees a buffer seat, which does not promote (Mindbody: staff seats are not the queue's). Staff can still "Add to class" from the waitlist into it. A cancelled staff booking that held an online seat frees an online seat, and promotes like any other.
 
@@ -221,7 +221,7 @@ The instructor session page gets the same roster, Add member (online, then buffe
 
 ### 11. Notifications
 
-- New slug `class_waitlist_promoted`, variables `client_name, class_name, date, time, location_name, instructor_name, cancel_by` (the moment that class's window closes). Subject: "You're in — {{class_name}}". Body says a seat opened, they've been booked, the credit used, and that they can cancel free until `{{cancel_by}}`. Seeded in `email-copy.ts`, declared in `TEMPLATE_VARIABLES`, so the slug-parity test in `email-copy.test.ts` covers it.
+- New slug `class_waitlist_promoted`, variables `client_name, class_name, date, location, instructor_name, cancel_by` (the moment that class's window closes). It says they are booked off the waitlist, the class, time, place and instructor, that their package paid, and the time to cancel by before a credit is no longer returned. Copy in `be/src/services/notifications/email-copy.ts`.
 - No email on join, withdraw, expiry, or skip, or when staff remove one member from the line. A whole-class cancel is the one removal that emails: each member still waiting gets the class-cancelled email (§6). A skipped member sees "Can't pay" only through what the app already tells them when they try to book.
 - No workshop waitlist email exists: workshops are §12, and the `workshop_waitlist_promoted` template that was seeded for them, and never sent, is deleted (migration 0138).
 

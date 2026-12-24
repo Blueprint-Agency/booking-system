@@ -60,6 +60,13 @@ export interface RedemptionInput {
   productName: string
   /** Price after any automatic Promotion — a code takes its cut of that figure. */
   basePriceSgd: string
+  /**
+   * Money in the same sale that the code does not reach, in cents — a
+   * Cross-Location Add-On bought beside the plan. A code that takes the plan to
+   * zero leaves a sale that is still paid for while this is above zero, so the
+   * Redemption is Held for that payment rather than Consumed on the spot.
+   */
+  alongsideCents?: number
 }
 
 export interface AppliedPromoCode {
@@ -234,9 +241,13 @@ export async function applyPromoCode(input: RedemptionInput): Promise<AppliedPro
  * Claim a place. Run at the start of checkout, before the payment session
  * exists, so the session can be given the Hold's own expiry.
  *
- * A discount that takes the total to zero skips the payment provider entirely,
- * so its Redemption is written straight to `consumed` — there is no later
- * webhook to flip it.
+ * A discount that takes the whole sale to zero skips the payment provider
+ * entirely, so its Redemption is written straight to `consumed` — there is no
+ * later webhook to flip it. One that zeroes the line it reaches while the sale
+ * still charges for something beside it (`alongsideCents`) is Held like any
+ * other, and the payment for the rest consumes it: Consumed on the spot, a
+ * checkout the member walked away from would spend their one use of the code,
+ * and the Redemption would name no payment for a Refund to hand it back on.
  */
 async function holdPromoCode(input: RedemptionInput): Promise<AppliedPromoCode> {
   return db.transaction(async tx => {
@@ -261,7 +272,7 @@ async function holdPromoCode(input: RedemptionInput): Promise<AppliedPromoCode> 
       await endEarlierCheckouts(tx, input.tenantId, input.clientId, code.id, input.productName)
     }
 
-    const free = Number(evaluated.effectivePriceSgd) <= 0
+    const free = toCents(evaluated.effectivePriceSgd) + (input.alongsideCents ?? 0) <= 0
     const heldUntil = holdExpiryFrom(now)
     const row = {
       status: free ? ('consumed' as const) : ('held' as const),
@@ -433,7 +444,12 @@ async function endEarlierPaynowPayments(
 /** How long a paid PayNow Payment keeps its code's place while staff look for the money. */
 const PAYNOW_REVIEW_DAYS = 14
 
-/** Keep the member's place on a code while their PayNow Payment waits for staff. */
+/**
+ * Keep the member's place on a code while their PayNow Payment waits for staff.
+ * Never refused, even when the Hold lapsed and the code has run out since: they
+ * have already sent the discounted price, and a code one over its cap costs the
+ * studio less than a member whose money it holds and staff cannot see.
+ */
 export const keepPromoCodeHold = (args: { tenantId: string; promoCodeId: string; clientId: string }): Promise<void> =>
   setHeldUntil(args, new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000))
 

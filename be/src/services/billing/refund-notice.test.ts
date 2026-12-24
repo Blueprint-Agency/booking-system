@@ -63,12 +63,10 @@ const composeRefundEmail = (input: Omit<Parameters<typeof composeRefundEmailIn>[
   )
 }
 
-// --- the money sentence -----------------------------------------------------
-// Always the full amount — there is no partial refund, so no branch here can
-// ever print a part of one.
+// --- the entitlement sentence -----------------------------------------------
+// The amount is beside it in the email's details, checked with the whole email.
 {
-  const s = voidedLine('Monthly Unlimited', '280.00')
-  assert.ok(s.includes('S$280.00'), 'the amount refunded is named in full')
+  const s = voidedLine('Monthly Unlimited')
   assert.ok(s.includes('Monthly Unlimited'), 'the purchase is named')
   assert.ok(
     s.includes('no longer covers'),
@@ -86,7 +84,7 @@ const composeRefundEmail = (input: Omit<Parameters<typeof composeRefundEmailIn>[
   assert.ok(line.includes('Vinyasa Flow'), 'the first class is named')
   assert.ok(line.includes('Yin Yoga'), 'the second class is named')
   // 2026-09-02T23:00Z is the 3rd in Singapore.
-  assert.ok(line.includes('3 Sept 2026'), 'the class time is read in Singapore, not UTC')
+  assert.ok(line.includes('Thu, 3 Sept, 7:00'), 'the class time is read in Singapore, not UTC')
   assert.ok(line.includes('2 upcoming bookings'), 'the count agrees with the list')
 }
 
@@ -114,9 +112,10 @@ const composeRefundEmail = (input: Omit<Parameters<typeof composeRefundEmailIn>[
     packageName: '10-Class Pack',
     amountSgd: '280.00',
     cancelled: [{ name: 'Vinyasa Flow', startsAt: new Date('2026-09-02T23:00:00Z') }],
-    accountUrl: 'https://example.test/account',
   })
   assert.strictEqual(slug, 'purchase_refunded', 'the refund has its own slug')
+  // Always the full amount: there is no partial refund.
+  assert.strictEqual(variables.amount_refunded, 'S$280.00', 'the amount refunded is named in full')
   for (const [k, v] of Object.entries(variables)) {
     assert.ok(v.length > 0, `variable ${k} is filled`)
   }
@@ -160,8 +159,8 @@ test('TEN-72 the refund notice, the cancelled-class line and the silence notice 
   const SYDNEY = 'Australia/Sydney'
   // 15:30 UTC on 2 September is 01:30 on the 3rd in Sydney (UTC+10), and 23:30 on the 2nd in Singapore.
   const late = { name: 'Late Flow', startsAt: new Date('2026-09-02T15:30:00Z') }
-  assert.ok(cancelledClassesLineIn([late], SYDNEY).includes('Late Flow on 3 Sept 2026, 01:30'))
-  assert.ok(cancelledClassesLineIn([late], SINGAPORE).includes('Late Flow on 2 Sept 2026, 23:30'))
+  assert.ok(cancelledClassesLineIn([late], SYDNEY).includes('Late Flow on Thu, 3 Sept, 1:30'))
+  assert.ok(cancelledClassesLineIn([late], SINGAPORE).includes('Late Flow on Wed, 2 Sept, 11:30'))
   assert.strictEqual(
     attendedNoticeIn(1, new Date('2026-06-11T15:00:00Z'), SYDNEY),
     '1 class used (attended or no-show) since 12 Jun 2026',
@@ -178,10 +177,9 @@ test('TEN-72 the refund notice, the cancelled-class line and the silence notice 
     packageName: '10-Class Pack',
     amountSgd: '280.00',
     cancelled: [late],
-    accountUrl: 'https://example.test/account',
     timezone: SYDNEY,
   })
-  assert.ok(variables.cancelled_line?.includes('3 Sept 2026, 01:30'))
+  assert.ok(variables.cancelled_line?.includes('Thu, 3 Sept, 1:30'))
 })
 
 // --- what an abandoned refund returned --------------------------------------
@@ -195,9 +193,8 @@ test('TEN-72 the refund notice, the cancelled-class line and the silence notice 
 // The abandoned sentence must NOT claim a package stopped covering bookings —
 // there was never one to end.
 {
-  const line = abandonedLine('10-Class Pack', '50.00')
-  assert.ok(line.includes('S$50.00'), 'the amount returned is named')
-  assert.ok(line.includes('10-Class Pack'), 'what they were buying is named')
+  const line = abandonedLine()
+  assert.ok(line.includes('returned in full'), 'all of it came back')
   assert.ok(!line.includes('no longer covers'), 'nothing was ever covering anything')
 }
 
@@ -209,9 +206,10 @@ test('TEN-72 the refund notice, the cancelled-class line and the silence notice 
     clientName: 'Sarah',
     itemName: '10-Class Pack',
     amountSgd: '50.00',
-    accountUrl: 'https://example.test/account',
   })
   assert.strictEqual(slug, 'purchase_refunded', 'it reuses the refund template')
+  assert.strictEqual(variables.amount_refunded, 'S$50.00', 'the amount returned is named')
+  assert.strictEqual(variables.package_name, '10-Class Pack', 'what they were buying is named')
   for (const [k, v] of Object.entries(variables)) {
     assert.ok(v.length > 0, `variable ${k} is filled`)
   }

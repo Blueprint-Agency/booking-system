@@ -1,5 +1,5 @@
 import { countPtRequestsForAdmin, listPtRequestsForAdmin, type AdminPtRequestView } from '../pt-sessions/list'
-import { formatAge, formatWhen } from './format'
+import { formatDue, joinParts } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -19,21 +19,20 @@ const audience = (ctx: AttentionContext) =>
 
 function toItem(ctx: AttentionContext, r: AdminPtRequestView): ProviderItem {
   const kind = r.sessionType === '2on1' ? '2-on-1' : '1-on-1'
-  const classType = r.classType ? `${r.classType.name} ` : ''
   const partnerHasNoAccount = r.sessionType === '2on1' && r.coClient !== null && r.coClient.clientId === null
-  const detail =
-    ctx.role === 'admin' && partnerHasNoAccount
-      ? `Partner ${r.coClient?.name ?? 'their partner'} needs an account before you can schedule this`
-      : [`Asked ${formatAge(r.createdAt, ctx.now)}`, r.expiresAt ? `expires ${formatWhen(r.expiresAt, ctx.timezone)}` : null]
-          .filter(Boolean)
-          .join(' · ')
   return {
     subjectId: r.id,
     location: { id: r.location.id, name: r.location.name },
     occurredAt: r.createdAt,
     deadlineAt: r.expiresAt,
-    title: `${r.client.name} asked for a ${kind} ${classType}session`,
-    detail,
+    title: `PT request: ${r.client.name}`,
+    detail: joinParts(
+      r.classType ? `${kind} ${r.classType.name}` : kind,
+      // What stops an admin scheduling it matters more than when it runs out.
+      ctx.role === 'admin' && partnerHasNoAccount
+        ? `${r.coClient?.name ?? 'partner'} needs an account`
+        : r.expiresAt && `expires ${formatDue(r.expiresAt, ctx.timezone, ctx.now)}`,
+    ),
     href: `${base(ctx)}?request=${r.id}&location=${r.location.id}`,
   }
 }
@@ -42,7 +41,6 @@ export const ptRequestPending: AttentionProvider = {
   kind: 'pt_request_pending',
   group: 'requests',
   badge: 'pt_requests',
-  dismissable: false,
   appliesTo: ctx => ctx.role === 'admin' || ctx.permissions.has('take_pt_bookings'),
   count: (ctx, scope) =>
     countPtRequestsForAdmin(ctx.tenantId, {
@@ -53,7 +51,7 @@ export const ptRequestPending: AttentionProvider = {
   list: async (ctx, limit) => {
     const rows = await listPtRequestsForAdmin(ctx.tenantId, {
       status: 'pending',
-      oldestFirst: true,
+      soonestFirst: true,
       limit,
       ...audience(ctx),
     })

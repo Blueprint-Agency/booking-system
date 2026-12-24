@@ -12,19 +12,11 @@
  */
 import { zoneFormat } from '../../lib/studio-time'
 import { sgdText, toCents } from '../../shared/money'
+import { emailWhen } from '../notifications/email-dates'
 
 /** "12 Jun 2026" — on the studio's clock. */
 const studioDate = (timezone: string) =>
   zoneFormat(timezone, 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-/** "3 Sept 2026, 19:00" — a class a member has to recognise, on the studio's clock. */
-const studioDateTime = (timezone: string) =>
-  zoneFormat(timezone, 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -62,10 +54,11 @@ export function attendedNotice(attendedCount: number, since: Date | null, timezo
 
 /**
  * What the Refund did to the entitlement. The provider sends the money receipt;
- * this is the sentence that says the plan has ended.
+ * this is the sentence that says the plan has ended. The amount is beside it in
+ * the email's details (`amount_refunded`).
  */
-export function voidedLine(packageName: string, amountSgd: string): string {
-  return `${packageName} has been refunded in full (${sgdText(toCents(amountSgd))}) and no longer covers any bookings.`
+export function voidedLine(packageName: string): string {
+  return `${packageName} no longer covers any bookings.`
 }
 
 export interface CancelledSession {
@@ -81,7 +74,7 @@ export interface CancelledSession {
 export function cancelledClassesLine(sessions: CancelledSession[], timezone: string): string {
   if (sessions.length === 0) return 'You had no upcoming bookings on it, so nothing was cancelled.'
   const named = sessions
-    .map(s => `${s.name} on ${studioDateTime(timezone).format(s.startsAt)}`)
+    .map(s => `${s.name} on ${emailWhen(timezone).format(s.startsAt)}`)
     .join('; ')
   return `We have cancelled ${plural(sessions.length, 'upcoming booking', 'upcoming bookings')}: ${named}.`
 }
@@ -150,8 +143,8 @@ export function abandonedReturnLine(paymentCount: number, amountSgd: string): st
  * bookings, and a member told their package "no longer covers any bookings"
  * would go looking for a package they never had.
  */
-export function abandonedLine(itemName: string, amountSgd: string): string {
-  return `Your partial payment for ${itemName} has been cancelled and the ${sgdText(toCents(amountSgd))} you had paid returned in full.`
+export function abandonedLine(): string {
+  return 'What you had paid towards this purchase has been returned in full, and the purchase is closed.'
 }
 
 export interface RefundEmailInput {
@@ -159,8 +152,6 @@ export interface RefundEmailInput {
   packageName: string
   amountSgd: string
   cancelled: CancelledSession[]
-  /** Where the member checks what they still hold. */
-  accountUrl: string
   /** The studio's zone: the classes cancelled are named on its clock. */
   timezone: string
 }
@@ -174,9 +165,9 @@ export function composeRefundEmail(input: RefundEmailInput): {
     variables: {
       client_name: input.clientName,
       package_name: input.packageName,
-      refund_line: voidedLine(input.packageName, input.amountSgd),
+      amount_refunded: sgdText(toCents(input.amountSgd)),
+      refund_line: voidedLine(input.packageName),
       cancelled_line: cancelledClassesLine(input.cancelled, input.timezone),
-      account_url: input.accountUrl,
     },
   }
 }
@@ -186,7 +177,6 @@ export interface AbandonedRefundEmailInput {
   /** What they were buying, frozen at checkout — never a package they hold. */
   itemName: string
   amountSgd: string
-  accountUrl: string
 }
 
 /**
@@ -208,10 +198,9 @@ export function composeAbandonedRefundEmail(input: AbandonedRefundEmailInput): {
     variables: {
       client_name: input.clientName,
       package_name: input.itemName,
-      refund_line: abandonedLine(input.itemName, input.amountSgd),
-      cancelled_line:
-        'Nothing had been issued to you on it — no package, no credits and no booking — so there was nothing to cancel.',
-      account_url: input.accountUrl,
+      amount_refunded: sgdText(toCents(input.amountSgd)),
+      refund_line: abandonedLine(),
+      cancelled_line: 'No package, credits or booking had been issued on it, so there was nothing to cancel.',
     },
   }
 }

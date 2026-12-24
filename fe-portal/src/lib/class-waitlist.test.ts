@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { ApiError } from "./api";
 import {
+  addToClassCost,
   addToClassRefusal,
   paymentStatusLine,
   staffBookingPrompt,
@@ -43,6 +44,27 @@ test("WTL-17 a waiting member who can't pay says why, in staff terms", () => {
     paymentStatusLine({ status: "cannot_pay", reason: "plan_expires_before_class" }),
     "Can't pay: their plan ends before the class",
   );
+});
+
+test("WTL-51 a row says what Add to class spends and from which package, and nothing when no package pays", () => {
+  const pending = { status: "pending", package_name: "10-Class Pack" } as const;
+  assert.strictEqual(
+    addToClassCost({ payment_status: pending, credits_to_spend: 1 }),
+    "Adding them spends 1 credit from 10-Class Pack.",
+  );
+  assert.strictEqual(
+    addToClassCost({ payment_status: pending, credits_to_spend: 2 }),
+    "Adding them spends 2 credits from 10-Class Pack.",
+  );
+  assert.strictEqual(
+    addToClassCost({ payment_status: { status: "pending", package_name: "Unlimited" }, credits_to_spend: 0 }),
+    "Adding them spends no credit: Unlimited covers it.",
+  );
+  assert.strictEqual(
+    addToClassCost({ payment_status: { status: "cannot_pay", reason: "insufficient_credits" }, credits_to_spend: null }),
+    null,
+  );
+  assert.strictEqual(addToClassCost({ payment_status: { status: "classpass" }, credits_to_spend: 0 }), null);
 });
 
 test("the Waitlist stat reads waiting over the line's length", () => {

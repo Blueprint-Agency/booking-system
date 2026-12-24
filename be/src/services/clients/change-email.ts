@@ -20,12 +20,14 @@
  * only by the old address.
  */
 import { and, eq, ne, sql } from 'drizzle-orm'
-import { db } from '../../db'
+import { afterCommit, db } from '../../db'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { clientAuthUsers } from '../../db/schema/auth'
 import { clients } from '../../db/schema/identity'
 import { auditLog } from '../../db/schema/ledger'
 import { ensureAuthUser } from '../auth/auth-users'
+import { isPlaceholderEmail } from '../auth/account-access'
+import { sendClientEmailChangedNotice } from '../notifications/send-notices'
 import { recordStaffAct } from '../auth/staff-acts'
 import { syncProviderCustomerEmail } from '../billing/payment-customers'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
@@ -136,6 +138,13 @@ export async function changeClientEmail(input: ChangeClientEmailInput): Promise<
     targetId: input.clientId,
     payload: { from: previousEmail, to: email },
   })
+
+  // The old address no longer signs in, so it is told; a placeholder reaches nobody.
+  if (!isPlaceholderEmail(previousEmail)) {
+    afterCommit(() =>
+      sendClientEmailChangedNotice(input.tenantId, { clientId: input.clientId, clientName: target.name, previousEmail, newEmail: email }),
+    )
+  }
 
   return updated
 }

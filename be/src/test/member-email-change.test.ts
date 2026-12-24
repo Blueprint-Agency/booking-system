@@ -307,6 +307,20 @@ describe('member email change', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.deepEqual(entry.payload, { from: member.email, to: moved })
   })
 
+  test('NTF-66 the old address is emailed once that the account email changed, naming the new one; the new address is not sent the notice', async () => {
+    const member = await newMember('noticed')
+    const moved = at('noticed-new')
+    await changeEmailSvc.changeClientEmail({ tenantId, clientId: member.id, email: moved, actorStaffId: staffId })
+
+    const notices = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientUserId, member.id), eq(schema.emailLog.templateSlug, 'client_email_changed_notice')))
+    assert.deepEqual(notices.map(n => [n.recipientEmail, n.tenantId, n.status]), [[member.email, tenantId, 'sent']])
+    assert.ok(notices[0]!.bodyRendered.includes(moved), 'the new address is named')
+    assert.ok(![...discardedMail].some(m => m.to === moved && /account email was changed/.test(m.subject)), 'not sent to the new address')
+  })
+
   test("another studio cannot change this studio's member", async () => {
     const member = await newMember('across')
     await assert.rejects(

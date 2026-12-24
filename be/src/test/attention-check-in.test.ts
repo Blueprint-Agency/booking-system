@@ -232,6 +232,9 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     ((await panel(who)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
       .flatMap(g => g.items)
       .filter(i => i.kind === 'check_in_unfinished')
+  /** What the row for several sessions opens into. */
+  const lines = async (who: Staff) =>
+    json(await send('/portal/attention/lines?kind=check_in_unfinished&subject=all', who.headers), 200)
 
   before(async () => {
     harness = await startTestApp()
@@ -262,9 +265,9 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     const [item] = group.items
     assert.equal(item.id, `check_in_unfinished:class:${cls.id}`)
     assert.equal(item.kind, 'check_in_unfinished')
-    // Copy as the spec words it: "Finish check-in for {class} on {date}" / "{n} of {m} people not marked · {time} · {location}".
-    assert.match(item.title, /^Finish check-in for Hatha on \w{3} \d{1,2} \w{3}$/)
-    assert.match(item.detail, new RegExp(`^2 of 4 people not marked · \\d{1,2}:\\d{2} [ap]m · ${studio.slug} Studio$`))
+    assert.equal(item.title, 'Check-in open: Hatha')
+    assert.equal(item.detail, 'Tue 10 Jun, 4:00 pm · 2 of 4 not marked')
+    assert.equal(item.lines, null, 'one session is its own row')
     assert.equal(item.href, `/admin/check-in?date=2031-06-10&session=class:${cls.id}&location=${studio.locationId}`)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
     assert.equal(item.dismissable, false)
@@ -313,15 +316,18 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     const taraPt = await ptEnded(studio, tara, admin, 2 * HOUR, ['pending'])
     await ptEnded(studio, kim, admin, 2 * HOUR, ['pending'])
 
+    const theirs = await lines(tara)
     assert.deepEqual(
-      (await unfinished(tara)).map(i => i.id).sort(),
+      theirs.items.map((i: any) => i.id).sort(),
       [`check_in_unfinished:class:${taraClass.id}`, `check_in_unfinished:pt:${taraPt.id}`].sort(),
     )
+    assert.equal(theirs.count, 2)
+    assert.equal((await lines(admin)).count, 4)
     assert.equal((await summary(tara)).by_group.check_in, 2)
     assert.equal((await summary(admin)).by_group.check_in, 4)
-    const pt = (await unfinished(tara)).find(i => i.id.includes(':pt:'))!
-    assert.match(pt.title, /^Finish check-in for Private session on /)
-    assert.match(pt.detail, /^1 of 1 person not marked · /)
+    const pt = theirs.items.find((i: any) => i.id.includes(':pt:'))!
+    assert.equal(pt.title, 'Private session')
+    assert.match(pt.detail, / · 1 of 1 not marked$/)
     assert.equal(pt.href, `/instructor/check-in?date=2031-06-10&session=pt:${taraPt.id}&location=${studio.locationId}`)
   })
 
@@ -333,8 +339,44 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
 
     const [item] = await unfinished(admin)
     assert.equal(item!.id, `check_in_unfinished:pt:${pt.id}`)
-    assert.match(item!.title, /^Finish check-in for Private session on /)
-    assert.match(item!.detail, /^1 of 2 people not marked · /)
+    assert.equal(item!.title, 'Check-in open: Private session')
+    assert.match(item!.detail, / · 1 of 2 not marked$/)
+  })
+
+  test('ATN-208 several unfinished sessions are one row that counts once in the bubble and opens a list of them, oldest first, each linked to the desk on its day; the badge still counts every session', async () => {
+    const studio = await freshStudio()
+    const other = await freshStudio()
+    const admin = await adminAt(studio)
+    const tara = await instructorAt(studio, admin, 'tara')
+    const recent = await classEnded(studio, tara, admin, 2 * HOUR, ['pending'])
+    const oldest = await classEnded(studio, tara, admin, 9 * DAY, ['pending', 'attended'])
+    const middle = await classEnded(studio, tara, admin, 3 * DAY, ['pending'])
+
+    const [row, ...more] = await unfinished(admin)
+    assert.deepEqual(more, [])
+    assert.equal(row!.id, 'check_in_unfinished:all')
+    assert.equal(row!.title, '3 sessions need check-in')
+    assert.equal(row!.detail, 'Oldest Sun 1 Jun')
+    assert.equal(row!.lines, 3)
+    assert.equal(row!.href, null, 'the desk shows one day at a time, so the panel lists them')
+    const counts = await summary(admin)
+    assert.equal(counts.needs_action, 1)
+    assert.equal(counts.by_group.check_in, 3)
+
+    const opened = await lines(admin)
+    assert.equal(opened.count, 3)
+    assert.deepEqual(
+      opened.items.map((i: any) => i.id),
+      [oldest, middle, recent].map(c => `check_in_unfinished:class:${c.id}`),
+    )
+    assert.equal(opened.items[0].title, 'Hatha', 'the heading already says what is open')
+    assert.equal(opened.items[0].href, `/admin/check-in?date=2031-06-01&session=class:${oldest.id}&location=${studio.locationId}`)
+
+    // Nothing behind the row for someone who has none of it, and a kind whose rows are single has no list.
+    const stranger = await adminAt(other)
+    await json(await send('/portal/attention/lines?kind=check_in_unfinished&subject=all', stranger.headers), 404)
+    await json(await send(`/portal/attention/lines?kind=pt_request_pending&subject=${randomUUID()}`, admin.headers), 404)
+    await json(await send('/portal/attention/lines?kind=no_such_kind&subject=all', admin.headers), 400)
   })
 
   test('ATN-193 a private session booked for a class type is named by it, as its request item is', async () => {
@@ -345,7 +387,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
 
     const [item] = await unfinished(admin)
     assert.equal(item!.id, `check_in_unfinished:pt:${pt.id}`)
-    assert.match(item!.title, /^Finish check-in for Hatha on /)
+    assert.equal(item!.title, 'Check-in open: Hatha')
   })
 
   test('ATN-44 the item goes once every row is attended or no-show, and a cancelled session never shows', async () => {
@@ -360,7 +402,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     assert.equal((await summary(admin)).by_group.check_in, 1)
 
     await harness.db.update(schema.bookings).set({ checkInState: 'attended' }).where(eq(schema.bookings.id, cls.bookingIds[0]!))
-    assert.match((await unfinished(admin))[0]!.detail, /^1 of 2 people not marked/)
+    assert.match((await unfinished(admin))[0]!.detail, / · 1 of 2 not marked$/)
     await harness.db.update(schema.bookings).set({ checkInState: 'no_show' }).where(eq(schema.bookings.id, cls.bookingIds[1]!))
     assert.deepEqual(await unfinished(admin), [])
     assert.equal((await summary(admin)).by_group.check_in ?? 0, 0)
@@ -384,10 +426,10 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     await classEnded(studio, tara, admin, 2 * HOUR, ['pending'], east)
 
     const all = await summary(admin)
-    assert.equal(all.needs_action, 3)
+    assert.equal(all.needs_action, 1, 'three sessions are one row')
     assert.equal(all.by_group.check_in, 3)
     const here = await summary(admin, `?location_id=${studio.locationId}`)
-    assert.equal(here.needs_action, 3)
+    assert.equal(here.needs_action, 1)
     assert.equal(here.by_group.check_in, 1)
     assert.equal((await summary(admin, `?location_id=${east}`)).by_group.check_in, 2)
 

@@ -6,6 +6,7 @@
  * describe different periods.
  */
 import { zoneFormat } from '../../lib/studio-time'
+import { csvCell } from '../../shared/csv'
 import type { FinanceSummary } from './totals'
 
 // Date and time are split into two columns, both on the studio's clock — a
@@ -42,11 +43,6 @@ export function financeCsv(summary: FinanceSummary, timezone: string): string {
     // column is what tells the two apart once the rows leave the screen.
     'complimentary',
   ]
-  const cell = (v: string | number | boolean | null) => {
-    if (v == null) return ''
-    const s = String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
   const lines = summary.rows.map(r => {
     const at = new Date(r.occurred_at)
     return [
@@ -66,7 +62,7 @@ export function financeCsv(summary: FinanceSummary, timezone: string): string {
       r.refunded ? 'yes' : '',
       r.complimentary ? 'yes' : '',
     ]
-      .map(cell)
+      .map(csvCell)
       .join(',')
   })
   return [header.join(','), ...lines].join('\r\n')

@@ -9,14 +9,11 @@ import { entityIdField } from '../../entity-fields'
 import { entityFieldsFor, type EntityFields } from '../../../services/catalog/entities'
 import { packageEntityPreview } from './package-entity-preview'
 import { entityFilterField } from './package-fields'
+import { editedPriceField, priceField } from '../../../shared/sale-price'
 
 const explainCorporate = explainInvalid('That corporate package is not valid.')
 
 const statusEnum = z.enum(['active', 'archived'])
-
-const priceField = z
-  .string()
-  .regex(/^\d+(\.\d{1,2})?$/, 'must be numeric with up to 2 decimals')
 
 const idParam = z.object({ id: z.string().uuid() })
 
@@ -36,7 +33,7 @@ const updateSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   entity_id: entityIdField.optional(),
   description: z.string().max(2000).nullish().optional(),
-  price_sgd: priceField.optional(),
+  price_sgd: editedPriceField.optional(),
   status: statusEnum.optional(),
 })
 

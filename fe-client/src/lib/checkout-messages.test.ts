@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkoutErrorMessage } from "./checkout-messages.ts";
+import { checkoutErrorMessage, promoCodeNotNeeded } from "./checkout-messages.ts";
 import { ERROR_CODES } from "./error-codes.ts";
 
 const FALLBACK = "Could not start checkout. Please try again.";
@@ -89,6 +89,12 @@ test("PAY-25 a code it does not know gets the caller's words, never the raw stri
   assert.equal(checkoutErrorMessage({ error: "something_new_on_the_server" }, FALLBACK, SG), FALLBACK);
   assert.equal(checkoutErrorMessage({}, FALLBACK, SG), FALLBACK);
   assert.equal(checkoutErrorMessage(null, FALLBACK, SG), FALLBACK);
+});
+
+test("PRM-26 an item that is already free says so instead of taking a promo code; a priced one takes a code", () => {
+  assert.match(promoCodeNotNeeded(0) ?? "", /already free/i);
+  assert.equal(promoCodeNotNeeded(50), null);
+  assert.equal(promoCodeNotNeeded(Number.NaN), null);
 });
 
 test("PAY-25 a message that is itself a code is not printed", () => {

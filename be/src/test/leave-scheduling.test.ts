@@ -9,6 +9,7 @@ import {
   type TestApp,
 } from './harness'
 import { buyCorporatePackage, forgetPurchases } from './corporate-purchase'
+import { htmlToText } from '../services/mail/layout'
 
 /**
  * Leave occupying the schedule, and an instructor cancelling his own class,
@@ -853,6 +854,17 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
 
   /* ── the instructor cancels his own class ──────────────────────────── */
 
+  /** The emails telling `to` of an instructor's cancellation whose details give exactly this reason, as read. */
+  async function cancelMailGiving(to: string, reason: string) {
+    const rows = await harness.db
+      .select({ status: schema.emailLog.status, body: schema.emailLog.bodyRendered })
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientEmail, to), eq(schema.emailLog.templateSlug, 'instructor_cancel_class')))
+    return rows
+      .map(r => ({ status: r.status, lines: htmlToText(r.body).split('\n').map(l => l.trim()) }))
+      .filter(r => r.lines.includes(`Reason: ${reason}`))
+  }
+
   test('LEV-112, LEV-143 the main instructor cancels his class with a reason: every booking cancelled and refunded exactly as an admin cancel, and the studio is emailed his reason', async () => {
     const byInstructor = await soonClass(teacher, 3 * DAY)
     const byAdmin = await soonClass(teacher, 3 * DAY + 2 * HOUR)
@@ -910,16 +922,7 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
       [[1, 'instructor_class_cancellation_refund']],
     )
 
-    const told = await harness.db
-      .select({ status: schema.emailLog.status })
-      .from(schema.emailLog)
-      .where(
-        and(
-          eq(schema.emailLog.recipientEmail, at(`admin-${one.slug}`)),
-          eq(schema.emailLog.templateSlug, 'instructor_cancel_class'),
-          like(schema.emailLog.bodyRendered, `%Reason given: ${reason}%`),
-        ),
-      )
+    const told = await cancelMailGiving(at(`admin-${one.slug}`), reason)
     assert.deepEqual(told.map(t => t.status), ['sent'])
   })
 
@@ -930,19 +933,11 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
     )
     const reason = `${TAG} sydney sprain`
     await json(await instructorCancel(teacherTwo, created.id, { reason }), 200)
-    const told = await harness.db
-      .select({ body: schema.emailLog.bodyRendered })
-      .from(schema.emailLog)
-      .where(
-        and(
-          eq(schema.emailLog.recipientEmail, at(`admin-${two.slug}`)),
-          eq(schema.emailLog.templateSlug, 'instructor_cancel_class'),
-          like(schema.emailLog.bodyRendered, `%Reason given: ${reason}%`),
-        ),
-      )
+    const told = await cancelMailGiving(at(`admin-${two.slug}`), reason)
     assert.equal(told.length, 1)
-    assert.match(told[0]!.body, /15 Jul 2031, 00:30/)
-    assert.doesNotMatch(told[0]!.body, /14 Jul 2031, 22:30/)
+    assert.ok(told[0]!.lines.includes('When: Tue, 15 Jul, 12:30 am'), told[0]!.lines.join('\n'))
+    // The same instant on the other fixture studio's clock.
+    assert.ok(!told[0]!.lines.some(l => l.includes('14 Jul')), told[0]!.lines.join('\n'))
   })
 
   test('LEV-114 there is no notice window: he cancels his class ten minutes before it starts', async () => {

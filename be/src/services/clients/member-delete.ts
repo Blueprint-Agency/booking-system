@@ -5,6 +5,7 @@ import { endClientSessionsAt } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
 import { forgetProviderCustomers } from '../billing/payment-customers'
 import { forgetPicture } from '../profile-pictures/pictures'
+import { openPurchasesForBareTickets } from './kept-workshop-ticket'
 import { getClientById } from './manage'
 import { MEMBER_TABLES, eraseSteps } from './member-tables'
 
@@ -66,6 +67,10 @@ export async function deleteMemberPermanently(input: {
   // query that fails, must not block a deletion the member asked for. Failures
   // are logged with the ids needed to finish by hand.
   await forgetProviderCustomers(tenantId, member.id)
+
+  // Before the loop takes the bookings: a workshop ticket with no Purchase gets
+  // one, so its money has an accounts row to be kept on.
+  await db.execute(openPurchasesForBareTickets(tenantId, member.id))
 
   // Backwards, so a row is dealt with before the row it references.
   for (const entry of [...MEMBER_TABLES].reverse()) {

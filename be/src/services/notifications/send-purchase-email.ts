@@ -5,7 +5,7 @@
  *
  * **No `send…` function can throw.** Each runs AFTER the thing it announces is
  * committed, so nothing here may undo — or fail — that work. The templated send
- * already swallows SMTP faults, but it THROWS on an unknown template slug, and
+ * already swallows SMTP faults, but it THROWS where the studio has no address, and
  * thrown from the webhook after a committed grant that would take the provider's
  * retry down with it: the retry then finds the row, `created` is false, and the
  * email is lost permanently while the purchase looks fine. This swallow is what
@@ -24,11 +24,11 @@ import { clientPackages, classPackages, corporatePackages, ptPackages } from '..
 import { bookings } from '../../db/schema/bookings'
 import { purchases, stripePayments } from '../../db/schema/ledger'
 import { toCents, toSgd } from '../../shared/money'
-import { corporateRequests, workshops, workshopDays, workshopTierDays } from '../../db/schema/schedule'
+import { locations } from '../../db/schema/catalog'
+import { corporateRequests, workshops } from '../../db/schema/schedule'
 import { requireTenantUrl } from '../tenants/urls'
 import { reportError } from '../../shared/logger'
 import { ConflictError, NotFoundError } from '../../shared/errors'
-import { zoneFormat } from '../../lib/studio-time'
 import { tenantTimezone } from '../tenants/tenants'
 import { receiptPageUrl, withReceipt } from '../receipts/email'
 import type { ReceiptRow } from '../receipts/issue'
@@ -36,6 +36,7 @@ import { purchaseReceipt } from '../receipts/read'
 import { receiptItem } from '../receipts/snapshot'
 import { amountPaid, composePurchaseEmail } from './purchase-email'
 import { sendTemplatedEmail, type SendInput } from './send'
+import { firstWorkshopDays, sessionTimeFormat } from './send-booking-email'
 
 /**
  * The member's own studio's app, per send.
@@ -60,15 +61,6 @@ const workshopQrUrlFor = (tenantId: string) =>
 /** Where a member's Corporate Requests are listed. */
 const corporateRequestsUrlFor = (tenantId: string) =>
   requireTenantUrl('client', tenantId).then(base => `${base}/account/bookings?type=corporate`)
-
-const studioDateTime = (timezone: string) =>
-  zoneFormat(timezone, 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 
 /**
  * The email a Purchase's confirmation is, carrying its Receipt, composed afresh
@@ -431,6 +423,7 @@ async function workshopEmail(tenantId: string, bookingId: string): Promise<SendI
       code: bookings.code,
       workshopTierId: bookings.workshopTierId,
       workshopName: workshops.name,
+      locationName: locations.name,
       clientName: clients.name,
       clientEmail: clients.email,
       clientId: clients.id,
@@ -441,6 +434,7 @@ async function workshopEmail(tenantId: string, bookingId: string): Promise<SendI
     .from(bookings)
     .innerJoin(clients, eq(clients.id, bookings.clientId))
     .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
+    .innerJoin(locations, eq(locations.id, workshops.locationId))
     .leftJoin(purchases, eq(purchases.id, bookings.purchaseId))
     .where(
       and(
@@ -452,22 +446,7 @@ async function workshopEmail(tenantId: string, bookingId: string): Promise<SendI
     .limit(1)
   if (!row) throw new NotFoundError('workshop_booking_not_found', { bookingId })
 
-  // The tier's first day is the date the member needs; the rest are on the
-  // booking page the QR link points at.
-  const [firstDay] = row.workshopTierId
-    ? await db
-        .select({ startsAt: workshopDays.startsAt })
-        .from(workshopTierDays)
-        .innerJoin(workshopDays, eq(workshopDays.id, workshopTierDays.workshopDayId))
-        .where(
-          and(
-            eq(workshopTierDays.tenantId, tenantId),
-            eq(workshopTierDays.workshopTierId, row.workshopTierId),
-          ),
-        )
-        .orderBy(workshopDays.startsAt)
-        .limit(1)
-    : []
+  const firstDay = row.workshopTierId ? (await firstWorkshopDays(tenantId, [row.workshopTierId])).get(row.workshopTierId) : undefined
 
   return withReceipt(
     {
@@ -477,9 +456,8 @@ async function workshopEmail(tenantId: string, bookingId: string): Promise<SendI
       variables: {
         client_name: row.clientName,
         workshop_name: row.workshopName,
-        date: firstDay
-          ? studioDateTime(await tenantTimezone(tenantId)).format(firstDay.startsAt)
-          : 'See your account for the date',
+        date: firstDay ? (await sessionTimeFormat(tenantId)).format(firstDay) : 'See your account for the date',
+        location: row.locationName,
         qr_url: await workshopQrUrlFor(tenantId),
         code: row.code,
         // The sale's figure; a place booked before free places had a

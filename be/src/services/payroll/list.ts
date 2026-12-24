@@ -22,7 +22,7 @@
  * window and the filters); it WRITES none of them — a pay edit is a roster write
  * and goes through services/schedule/roster.
  */
-import { and, count, eq, gte, isNull, lt, lte, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import type { TableName } from '../../db/table-names'
 import { now as clockNow } from '../../lib/clock'
@@ -110,13 +110,10 @@ export interface PayrollRow {
  * `getPayroll` so ordering and totalling can't drift.
  */
 // ---------------------------------------------------------------------------
-// The five completed-session sources, one builder each. `listPayroll` selects the
-// rows through them and `countUnpricedPayroll` counts through them, with
-// `extra` naming the pay column that is null, so what counts as a payroll line
-// (its window, filters and joins) is written once and the count cannot drift
-// from the list. Every arm is scoped on the table it reads FROM — the sessions,
-// the join rows and the manual entries each carry the Tenant, so one predicate
-// per source is enough and the joins inherit it.
+// The five completed-session sources, one builder each, read by `listPayroll`.
+// Every arm is scoped on the table it reads FROM — the sessions, the join rows
+// and the manual entries each carry the Tenant, so one predicate per source is
+// enough and the joins inherit it.
 // ---------------------------------------------------------------------------
 
 // A PT line is labelled with the member's preferred class type, or generically
@@ -128,8 +125,7 @@ const ptLabel = sql<string>`coalesce(${classTypes.name}, 'Private session')`
  * the package that paid for it. That package is the one the request debited at
  * submit, or — a manual session's request debits nothing, each seat's booking
  * names its own — the earliest booking's. Read live from the catalogue, like
- * every Entity in Finance. Correlated subqueries rather than joins, so the arms
- * keep the shape `countUnpricedPayroll` counts through.
+ * every Entity in Finance.
  */
 const ptEntityId = (tenantId: string) =>
   sql<string | null>`coalesce(
@@ -149,7 +145,7 @@ const ptEntityId = (tenantId: string) =>
   )`.as('entity_id')
 
 /** Main class pay. */
-function mainClassLines(tenantId: string, filter: PayrollFilter, now: Date, extra?: SQL) {
+function mainClassLines(tenantId: string, filter: PayrollFilter, now: Date) {
   const conds = [eq(classes.tenantId, tenantId), eq(classes.lifecycle, 'active'), lt(classes.endsAt, now)]
   if (filter.instructorId) conds.push(eq(classes.mainInstructorId, filter.instructorId))
   if (filter.classTypeId) conds.push(eq(classes.classTypeId, filter.classTypeId))
@@ -173,11 +169,11 @@ function mainClassLines(tenantId: string, filter: PayrollFilter, now: Date, extr
     .innerJoin(staffUsers, eq(staffUsers.id, classes.mainInstructorId))
     .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
     .innerJoin(locations, eq(locations.id, classes.locationId))
-    .where(and(...conds, extra))
+    .where(and(...conds))
 }
 
 /** Supporting class pay. */
-function supportingClassLines(tenantId: string, filter: PayrollFilter, now: Date, extra?: SQL) {
+function supportingClassLines(tenantId: string, filter: PayrollFilter, now: Date) {
   const conds = [
     eq(classSupportingInstructors.tenantId, tenantId),
     eq(classes.lifecycle, 'active'),
@@ -206,11 +202,11 @@ function supportingClassLines(tenantId: string, filter: PayrollFilter, now: Date
     .innerJoin(staffUsers, eq(staffUsers.id, classSupportingInstructors.instructorId))
     .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
     .innerJoin(locations, eq(locations.id, classes.locationId))
-    .where(and(...conds, extra))
+    .where(and(...conds))
 }
 
 /** Main PT pay. */
-function mainPtLines(tenantId: string, filter: PayrollFilter, now: Date, extra?: SQL) {
+function mainPtLines(tenantId: string, filter: PayrollFilter, now: Date) {
   const conds = [eq(ptSessions.tenantId, tenantId), eq(ptSessions.lifecycle, 'active'), lt(ptSessions.endsAt, now)]
   if (filter.instructorId) conds.push(eq(ptSessions.instructorId, filter.instructorId))
   if (filter.classTypeId) conds.push(eq(ptRequests.classTypeId, filter.classTypeId))
@@ -233,15 +229,17 @@ function mainPtLines(tenantId: string, filter: PayrollFilter, now: Date, extra?:
     })
     .from(ptSessions)
     .innerJoin(staffUsers, eq(staffUsers.id, ptSessions.instructorId))
-    .innerJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
+    // Left: a session outlives its request when the member who made it is
+    // permanently deleted (`clients/member-tables.ts`), and is still owed.
+    .leftJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
     // Left: a request for "any" class type has none, and is still paid.
     .leftJoin(classTypes, eq(classTypes.id, ptRequests.classTypeId))
     .innerJoin(locations, eq(locations.id, ptSessions.locationId))
-    .where(and(...conds, extra))
+    .where(and(...conds))
 }
 
 /** Supporting PT pay. */
-function supportingPtLines(tenantId: string, filter: PayrollFilter, now: Date, extra?: SQL) {
+function supportingPtLines(tenantId: string, filter: PayrollFilter, now: Date) {
   const conds = [
     eq(ptSessionSupportingInstructors.tenantId, tenantId),
     eq(ptSessions.lifecycle, 'active'),
@@ -269,11 +267,13 @@ function supportingPtLines(tenantId: string, filter: PayrollFilter, now: Date, e
     .from(ptSessionSupportingInstructors)
     .innerJoin(ptSessions, eq(ptSessions.id, ptSessionSupportingInstructors.ptSessionId))
     .innerJoin(staffUsers, eq(staffUsers.id, ptSessionSupportingInstructors.instructorId))
-    .innerJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
+    // Left: a session outlives its request when the member who made it is
+    // permanently deleted (`clients/member-tables.ts`), and is still owed.
+    .leftJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
     // Left: a request for "any" class type has none, and is still paid.
     .leftJoin(classTypes, eq(classTypes.id, ptRequests.classTypeId))
     .innerJoin(locations, eq(locations.id, ptSessions.locationId))
-    .where(and(...conds, extra))
+    .where(and(...conds))
 }
 
 /**
@@ -281,7 +281,7 @@ function supportingPtLines(tenantId: string, filter: PayrollFilter, now: Date, e
  * workshop_days stands in for "when it happened". class_type_id doesn't apply to
  * workshops, so a class_type_id filter simply excludes them (callers skip this).
  */
-function workshopLines(tenantId: string, filter: PayrollFilter, now: Date, extra?: SQL) {
+function workshopLines(tenantId: string, filter: PayrollFilter, now: Date) {
   const conds = [eq(workshopInstructors.tenantId, tenantId), eq(workshops.lifecycle, 'active')]
   if (filter.instructorId) conds.push(eq(workshopInstructors.instructorId, filter.instructorId))
 
@@ -300,8 +300,7 @@ function workshopLines(tenantId: string, filter: PayrollFilter, now: Date, extra
       label: workshops.name,
       instructorPaySgd: workshopInstructors.paySgd,
       // mapWith, or the driver hands the aggregate back as a string and every
-      // caller that treats it as the Date it is typed as throws. Aliased, so the
-      // count can read this query as a subquery.
+      // caller that treats it as the Date it is typed as throws.
       startsAt: sql<Date>`min(${workshopDays.startsAt})`.mapWith(workshopDays.startsAt).as('starts_at'),
       endsAt: sql<Date>`max(${workshopDays.endsAt})`.mapWith(workshopDays.endsAt).as('ends_at'),
       locationId: workshops.locationId,
@@ -312,7 +311,7 @@ function workshopLines(tenantId: string, filter: PayrollFilter, now: Date, extra
     .innerJoin(staffUsers, eq(staffUsers.id, workshopInstructors.instructorId))
     .innerJoin(workshopDays, eq(workshopDays.workshopId, workshops.id))
     .innerJoin(locations, eq(locations.id, workshops.locationId))
-    .where(and(...conds, extra))
+    .where(and(...conds))
     .groupBy(
       workshopInstructors.workshopId,
       workshopInstructors.instructorId,
@@ -323,38 +322,6 @@ function workshopLines(tenantId: string, filter: PayrollFilter, now: Date, extra
       locations.name,
     )
     .having(sql.join(havingParts, sql` AND `))
-}
-
-/**
- * How many completed payroll lines have no pay set, counted in SQL through the
- * same builders `listPayroll` reads. It is Finance's `unpriced_count` for the
- * same window (`finance/totals.ts:isUnpriced`: a session line with no pay; a
- * manual entry is its amount and is never one, so it is not counted).
- */
-export async function countUnpricedPayroll(tenantId: string, filter: PayrollFilter): Promise<number> {
-  const now = clockNow()
-  // Each source is counted as a subquery of the very query the list runs, with
-  // its pay column required to be null.
-  const counted = [
-    db.select({ n: count() }).from(mainClassLines(tenantId, filter, now, isNull(classes.instructorPaySgd)).as('lines')),
-    db
-      .select({ n: count() })
-      .from(supportingClassLines(tenantId, filter, now, isNull(classSupportingInstructors.paySgd)).as('lines')),
-    db.select({ n: count() }).from(mainPtLines(tenantId, filter, now, isNull(ptSessions.instructorPaySgd)).as('lines')),
-    db
-      .select({ n: count() })
-      .from(supportingPtLines(tenantId, filter, now, isNull(ptSessionSupportingInstructors.paySgd)).as('lines')),
-    // Workshops have no class type, so a class-type filter leaves them out (as the list does).
-    ...(filter.classTypeId
-      ? []
-      : [
-          db
-            .select({ n: count() })
-            .from(workshopLines(tenantId, filter, now, isNull(workshopInstructors.paySgd)).as('lines')),
-        ]),
-  ]
-  const rows = await Promise.all(counted)
-  return rows.reduce((sum, [row]) => sum + Number(row?.n ?? 0), 0)
 }
 
 export async function listPayroll(

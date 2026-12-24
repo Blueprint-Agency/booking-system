@@ -22,6 +22,7 @@ import {
   type PayrollSaveReason,
 } from '../../../services/payroll/save-reasons'
 import { tenantId } from '../../../middleware/tenant'
+import { csvFile } from '../../../shared/csv'
 import { dateTime } from '../../../shared/date-time'
 
 // Finance: every Money Event in a period — money in and money out — with the
@@ -143,7 +144,7 @@ const app = new Hono()
   // bookkeeper's CSV can never disagree with what the admin was looking at.
   .get('/export', zValidator('query', listQuery), async c => {
     const summary = await getFinance(tenantId(c), filterFrom(c.req.valid('query')))
-    return c.body(financeCsv(summary, await tenantTimezone(tenantId(c))), 200, {
+    return c.body(csvFile(financeCsv(summary, await tenantTimezone(tenantId(c)))), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="finance.csv"',
     })

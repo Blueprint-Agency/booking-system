@@ -1,19 +1,21 @@
 "use client";
 import { useRef } from "react";
 import { Bell } from "lucide-react";
-import { bellLabel, bubbleText } from "@/lib/attention";
+import { bellLabel, bubbleText, showsDot } from "@/lib/attention";
 import { useAttention } from "./attention-provider";
 import { AttentionPanel } from "./attention-panel";
 
 /**
  * The bell in the top bar, at every width: a red bubble with the number of
- * things that need this person (hidden at 0, "99+" past 99), and the panel it
- * opens. The count is also its accessible name, so it is not visual-only.
+ * things for this person to do (hidden at 0, "99+" past 99), and the panel it
+ * opens. Unread news alone is a dot, so the number only ever means work. Both
+ * counts are also its accessible name, so neither is visual-only.
  */
 export function AttentionBell() {
-  const { total, unchecked, panelOpen, setPanelOpen } = useAttention();
+  const { summary, total, unchecked, panelOpen, setPanelOpen } = useAttention();
   const button = useRef<HTMLButtonElement>(null);
   const text = bubbleText(total, unchecked);
+  const unread = summary?.unread_updates ?? 0;
 
   return (
     <>
@@ -21,7 +23,7 @@ export function AttentionBell() {
         ref={button}
         type="button"
         onClick={() => setPanelOpen(!panelOpen)}
-        aria-label={bellLabel(total, unchecked)}
+        aria-label={bellLabel(total, unread, unchecked)}
         aria-haspopup="dialog"
         aria-expanded={panelOpen}
         data-testid="attention-bell"
@@ -39,6 +41,13 @@ export function AttentionBell() {
           >
             {text}
           </span>
+        )}
+        {showsDot(total, unread, unchecked) && (
+          <span
+            data-testid="attention-dot"
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-card"
+          />
         )}
       </button>
       {panelOpen && <AttentionPanel onClose={() => setPanelOpen(false)} returnFocusTo={button} />}

@@ -74,7 +74,7 @@ be/
     │   │   └── relations.ts           # All Drizzle `relations()` declarations
     │   ├── seed/
     │   │   ├── run.ts                 # Orchestrator (idempotent)
-    │   │   ├── email-templates.ts     # Seed 22 default templates per §17b
+    │   │   ├── email-templates.ts     # Test fixture: the old email_templates rows (§4j)
     │   │   ├── marketing.ts           # Seed marketing_content singleton with placeholder copy
     │   │   └── policy.ts              # Seed defaults: global_policy, pt_booking_config
     │   └── migrations/                # drizzle-kit-generated SQL
@@ -867,7 +867,7 @@ tenant_id, id, client_id (FK), client_package_id (FK, `ON DELETE cascade` — th
 | `booked` (−n) | a class booking (member, staff, waitlist Promotion), a manual PT seat | yes |
 | `returned` (+n) | a cancel that returns the credit or session — member in time, staff Return credit, a whole-class cancel, a Void / Remove / Package rule change (`system`), a scheduled PT session's cancel | yes |
 | `kept` (0) | a Late cancel, an over-cap cancel, a staff Keep credit | yes |
-| `no_show` (0) | staff marking a No-show | yes |
+| `no_show` (0) | staff marking a No-show, each time; the Credit history reads out only the one that stands | yes |
 | `expired` (0) | the expiry sweep (nightly, or run early for one member on the booking path); `balance_after` is what the package still held | no |
 | `adjusted` (±n or 0) | every staff edit on the profile, and a Complimentary Package's grant (`recordAdjustment`); `note` is its reason | no |
 | `pt_requested` (−n) / `pt_returned` (+n) | a PT request's debit and the sessions a pending request returns (cancel or expiry); a PT type change | no |
@@ -943,54 +943,25 @@ A studio's **own** payment-provider account: its credentials, so every call on t
 
 ### 4j. Content
 
-#### `email_templates` (§17)
+#### Email copy (no table)
 
-id, slug (text unique per Tenant — 33 seeded values), subject (text), body_html (text), updated_at, updated_by_staff_id (FK).
+**Every email is rendered from code when it is sent.** `services/notifications/email-copy.ts` holds the words, one entry per slug in `STUDIO_EMAILS` (`switches.ts`), so an email with no copy does not compile. Nothing is stored per studio: a wording change reaches every studio's next email with no data migration. The studio's name and logo (`tenantMailIdentity`) and its two apps' origins (`requireTenantUrl`, from its Slug) are read on each send, so a renamed studio needs nothing rewritten. An environment that configures no origin for an app makes the send throw rather than mail a dead or borrowed link.
 
-**Slug list (32, plus the three sign-in slugs in `services/auth/sign-in-mail.ts`)** — the seed (`db/seed/email-copy.ts`) and the `TemplateSlug` union (`services/notifications/send.ts`) must agree on every entry, and `db/seed/email-copy.test.ts` fails the build if they drift. `welcome` and `referral_credited` were retired (nothing sent either; migration 0138 deleted their rows):
-```
-client_invite
-password_reset
-class_booking_confirmed
-class_waitlist_promoted                # sent by services/waitlist/promote.ts when a freed online seat books the head of the line
-pt_request_submitted                   # sent to the requester when a PT Request is made (NTF-55)
-pt_session_approved                    # sent when staff schedule a PT Request, the implicit approval (NTF-57)
-pt_request_expired                     # sent by the expiry sweep (§5) when it ends a pending request past expires_at (NTF-59)
-pt_request_cancelled                   # a PT Request cancelled before or after scheduling (#359, NTF-11)
-workshop_purchase_confirmed
-class_cancelled_credit_returned
-class_cancelled_forfeited              # a member's cancel that kept the credit, with `reason_line` from `forfeitLine` (NTF-52)
-pt_cancelled_session_returned
-pt_cancelled_forfeited                 # the same, for a private session (NTF-53)
-admin_cancel_class
-admin_cancel_pt
-admin_cancel_workshop
-instructor_cancel_class                # goes to every active admin, not to a member
-leave_request_submitted                # goes to every active admin
-leave_approved
-leave_rejected
-leave_revoked
-package_purchase_confirmed             # every paid/comped package EXCEPT a trial, which has its own slug below
-purchase_refunded
-credit_expiry_reminder                 # also fires for trial pass expiry — `remaining_line` is composed per kind so a trial is never told about "credits"
-instructor_invite
-admin_invite
-checkin_nag
-classpass_overbooked                   # to every Admin when a ClassPass booking takes an Overbook seat (#411, migration 0124 for older studios)
-trial_pass_purchase_confirmed          # NEW — distinct from package_purchase_confirmed; trial copy is friendlier ("welcome to your first 3 classes")
-corporate_purchase_confirmed           # a paid corporate package: no credits, the studio arranges the session (be-client § Corporate branch)
-purchase_receipt                       # Merch (paid or free) and a standalone Cross-Location Add-On: the Receipt is the email (#388, migration 0114 for older studios)
-```
+**One structure.** An email is an `EmailSpec` (`services/notifications/render.ts`), plain text in named slots that are always drawn in one order: heading (what happened), greeting, at most one short line, the details box, the outcome in money or credits, one button, fine print. A second link exists only on the workshop and trial confirmations. The copy never writes markup, every value is escaped in the renderer, and an empty slot is not drawn. `services/mail/layout.test.ts` holds every email to it, the super portal's two included.
 
-**The unreachable-slug gap is closed.** Every slug is a member of `TemplateSlug`, is declared in `TEMPLATE_VARIABLES`, and `db/seed/email-copy.test.ts` asserts slug-for-slug parity with the seeded copy in both directions. `services/notifications/switches.test.ts` asserts that every seeded slug is a classified email, so a template no code sends cannot ship, and the class of gap that left the purchase templates unsent for months cannot reopen silently.
+**One date format**, `services/notifications/email-dates.ts`, matching the member app: "Thu, 12 Jun, 4:00 pm" for a time, "Tue, 24 Nov 2026" for a day that can be months out, on the studio's clock.
 
-**Templates that were never sent are deleted, not kept seeded.** A template only reaches a member when some service calls it. `welcome` (nothing creates an account as a welcome), `referral_credited` (referral credit is not built), `pt_session_declined` (a PT Request is never declined in the app: staff schedule it or cancel it, `admin-restructure.md` §9, `be-portal.md` §3c, and a cancel sends `pt_request_cancelled`) and `workshop_waitlist_promoted` (workshops have no waitlist, `spec-waitlist.md` §12) were seeded with real copy and had no caller in `be/src`. They are no longer seeded or declared, and migration 0138 deletes their rows and switches from the studios created before.
+What each email is given by its sender is `TEMPLATE_VARIABLES` (`variables.ts`), and `email-copy.test.ts` fails when the copy reads a name that is not listed or leaves a listed one unread. There is no `welcome`, `referral_credited`, `pt_session_declined`, `workshop_waitlist_promoted` or `classpass_overbooked`: nothing sends any of them.
 
-**The booking and cancellation emails (#359).** Sent after the action commits, never able to undo or fail it: a send fault is a failed `email_log` row, and a missing template or a failed read is reported (`shared/logger.ts`) and swallowed — the same contract as the purchase confirmations. Composed sentences live in `services/notifications/booking-email.ts` (pure), the reads and sends in `send-booking-email.ts`. Links are variables built per send from the studio's own origin (`classes_url`, `account_url`, `workshops_url`, `checkin_url`), so the default wording names no origin and migration 0108 could write it into studios created before it (it updates a row only while it is still byte-identical to its old default, adds a missing one, and touches nothing else).
+#### `email_templates` (unused)
+
+id, slug (text unique per Tenant), subject (text), body_html (text), updated_at, updated_by_staff_id (FK). The copy each studio was given when it was created, from before emails were rendered from code. **Nothing reads or writes it; dropping it is a later deploy** (migrations/README.md rule 0: the build before this one reads it, and must stay able to be rolled back to). After such a rollback a studio created since has no rows, and that older build cannot send its mail until the deploy rolls forward. When the table goes, `db/seed/email-copy.ts`, `db/seed/email-templates.ts` and the tests of the migrations that rewrote it (0105, 0108, 0109, 0114, 0117, 0138, 0139) go with it: the first two hold the old wording for those tests only.
+
+**The booking and cancellation emails (#359).** Sent after the action commits, never able to undo or fail it: a send fault is a failed `email_log` row, and a failed read is reported (`shared/logger.ts`) and swallowed — the same contract as the purchase confirmations. Composed sentences live in `services/notifications/booking-email.ts` (pure), the reads and sends in `send-booking-email.ts`.
 
 | Slug | Sent by | To | Says |
 |---|---|---|---|
-| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead) | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
+| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead); `services/waitlist/staff.ts`, staff's Add to class inside the Cancellation Window | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
 | `class_cancelled_credit_returned`, `pt_cancelled_session_returned` | `services/bookings/cancel.ts` (a member's own cancel whose refund fired), and a member leaving a manual session in time (`pt-sessions/manual.ts`) | the member | `refund_line`: what came back |
 | `class_cancelled_forfeited`, `pt_cancelled_forfeited` | `services/bookings/cancel.ts` (a member's own cancel that spent something and kept it, in place of the returned email), a member leaving a manual session past the cap (`pt-sessions/manual.ts`), and a member cancelling their own scheduled request past the cap (`pt-sessions/cancel.ts`, in place of `pt_request_cancelled`, NTF-60) | the member | `reason_line`: `policy/evaluate-cancellation.ts:forfeitLine`, the window, the cap or both. A cancel that spent nothing (an Unlimited Plan) sends none |
 | `pt_request_submitted` | `services/pt-sessions/request.ts`, after the request commits (`notifications/send-pt-request-email.ts`) | the requester | `starts_at`: every time the member proposed, as typed; `instructor_name` is "the studio", as a request names none |
@@ -1000,17 +971,26 @@ purchase_receipt                       # Merch (paid or free) and a standalone C
 | `admin_cancel_pt` | `services/pt-sessions/cancel.ts` → `manual.ts`, staff cancelling a manual session | every member seated | `refund_line`: the session returned |
 | `admin_cancel_workshop` | `services/workshops/cancel.ts` | every attendee | `amount_paid` in `sgdText` form; nothing is refunded automatically (#272), so it says the refund is being arranged |
 | `pt_request_cancelled` | `services/pt-sessions/cancel.ts`, a member's request cancelled before or after scheduling by the member, an admin or the instructor (not an expiry or a Remove) | the requester, and a 2-on-1 partner | `session_line`, and `refund_line` only when sessions came back |
-| `checkin_nag` | the `sendCheckInNags` job (§5) | the Instructor, each active Admin copied | the session, its date and the members still unmarked |
-| `classpass_overbooked` | Nothing sends it now: a ClassPass booking on a full class waits in its line instead of taking an Overbook seat (#411; migration 0124 for older studios) | every active Admin | the ClassPass member, the class and its time; links the ClassPass page (`classpass_url`) |
+| `checkin_nag` | the `sendCheckInNags` job (§5) | the Instructor alone (their bell already lists it for Admins); every active Admin only when the Instructor is archived | the session, its date and the members still unmarked |
 | `credit_expiry_reminder` | `services/packages/expire.ts:sendLapsingAlerts` | the member | `remaining_line`, composed with `notifications/purchase-email.ts:contentsLine` |
 
-A staff cancel of one booking (`/bookings/:id/cancel`) sends nothing (#320).
+**What staff did to a booking, a payment or an account** is sent by `services/notifications/send-notices.ts`. All of these are locked. The same file sends `purchase_refunded` for a refunded Purchase with no package behind it (`billing/refunds.ts`: a workshop place, Merch, a standalone Add-On, a corporate package). `pt_session_approved` also goes to members staff put on a session: a manual session, a member added to one, a partner joining on a type change.
+
+| Slug | Sent by | To | Says |
+|---|---|---|---|
+| `booking_cancelled_by_studio` | `services/bookings/cancel.ts`, a staff cancel of one booking (`/bookings/:id/cancel`, source `admin` or `instructor`, #320) | the member | the studio cancelled it, the class still runs, and whether the credits (sessions) were returned or kept, or that it used none; on a ClassPass booking, to ask ClassPass about its credits |
+| `class_changed` | `services/schedule/classes.ts:updateClass`, an edit that moves `starts_at` or the Location | every member with a confirmed booking since before the edit, not a ClassPass booking, nor one the same edit promoted from the waitlist | the new time or place beside the old; the booking stands |
+| `pt_session_changed` | `services/pt-sessions/schedule.ts:updatePtSession`, the same for a private session; nothing for one that had already started, unless it moves to a time still to come | every member who was on it and still is (a partner who left on a type change gets `booking_cancelled_by_studio`) | the same |
+| `workshop_changed` | `services/workshops/tell-attendees.ts`, round every admin save of a workshop's days or Location | every holder of a ticket that covers a moved day still to come, or of any when the Location moved; one email per save | the new times and place beside the old |
+| `complimentary_removed` | `services/packages/complimentary.ts`, a Remove that cancelled something (a 2-on-1 partner gets `booking_cancelled_by_studio`) | the member | the package, and each booking and pending request it cancelled |
+| `paynow_payment_rejected` | `services/paynow/payments.ts:rejectPaynowPayment` | the paying member | staff's reason, the item and amount, and a link to the payment page |
+| `client_email_changed_notice` | `services/clients/change-email.ts` | the old address (not a `.invalid` placeholder) | the new address; the old one no longer signs in |
 
 #### `email_switches` (#467)
 
 id, slug (text, unique per Tenant), enabled (bool). A studio's switch for one of its emails. **No row is on**: a studio that never touched a switch sends everything, which is how migration 0136 left every existing studio. The first change an admin makes writes the row; switching back on keeps it, so every `email_switch_changed` audit row about that email targets one id. It travels in a studio archive by the catalogue rule (it has a `tenant_id`).
 
-Which emails exist, what each is called on the portal's Emails page, who receives each and which are locked is one map in code, `STUDIO_EMAILS` (`services/notifications/switches.ts`): 19 to members and 13 to staff, every slug some sender sends, the `email_templates` slugs with no sender left out. The send path takes only those slugs (`SentTemplateSlug`), so a sender cannot ship an unclassified email, and `switches.test.ts` fails when a new template slug is neither classified nor named as unsent. The admin API is `routes/portal/admin/emails.ts` (be-portal.md).
+Which emails exist, what each is called on the portal's Emails page, who receives each and which are locked is one map in code, `STUDIO_EMAILS` (`services/notifications/switches.ts`): 31 to members and 12 to staff, every slug some sender sends. The send path takes only those slugs (`StudioEmailSlug`), so a sender cannot ship an unclassified email, and `switches.test.ts` holds the list to the spec's. The admin API is `routes/portal/admin/emails.ts` (be-portal.md).
 
 #### `email_log`
 
@@ -1058,7 +1038,7 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 ### 4l. Inbox (§13)
 
-**The admin Inbox is not being built** (#237): its routes are gone, no cancel writes to it (#434), and the `inbox_items` table and its `inbox_item_type` enum are dropped (#508, migration `0141`). PT request triage lives on its own page (`/admin/pt-requests`) backed by the `pt_requests` table (§4e). What staff are told is the bell's Needs action and Updates (`be/docs/adr/0015`).
+**The admin Inbox is not being built** (#237): its routes are gone, no cancel writes to it (#434), and the `inbox_items` table and its `inbox_item_type` enum are dropped (#508, migration `0141`). PT request triage lives on its own page (`/admin/pt-requests`) backed by the `pt_requests` table (§4e). What staff are told is the bell's To do and Updates (`be/docs/adr/0015`; what it shows is `admin-restructure.md` §13).
 
 ---
 
@@ -1070,8 +1050,8 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 | Job | Schedule | Handler |
 |---|---|---|
-| `email` send | Triggered (not scheduled) — invoked by any service through `services/notifications/send.ts` (`sendTemplatedEmail`, `emailEveryAdmin`, `sendStudioSystemEmail`, all ending in `deliver`), usually after commit | Render template + variables → write `email_log` → `lib/mailer.ts` (Resend, through the send gate). An email the studio switched off (`email_switches`) is written `skipped` and never handed to the mailer; a locked one never reads its switch. Failures are logged and surfaced in `email_log.status='failed'` with `error` from the provider's refusal |
-| `sendCheckInNags` | Every 15 min, per Tenant (`jobs/index.ts`, `services/bookings/check-in-nag.ts`) | An active class or private session that ended at least 24 hours ago (and no more than 72 — older ones, which predate the job, are never nagged), with a roster row still undecided as the check-in desk counts it (`services/bookings/session-check-in.ts`), and no `checkin_nag_sent_at` yet. On a class, a row is undecided when its booking is `confirmed` or `no_show` and still `check_in_state='pending'`. On a private session, it is a member on the session whose seat (their confirmed booking, else their latest) is still `pending`, or who has no booking at all → stamp `checkin_nag_sent_at` (the claim, so each session is nagged once), then send `checkin_nag` to its Instructor (link: `/instructor/check-in`) and to every active Admin of the studio but them (link: `/admin/check-in`). A failed send is a failed `email_log` row, not retried. |
+| `email` send | Triggered (not scheduled) — invoked by any service through `services/notifications/send.ts` (`sendTemplatedEmail`, `emailEveryAdmin`, both ending in `deliver`), usually after commit | Render the copy with its variables → write `email_log` → `lib/mailer.ts` (Resend, through the send gate). An email the studio switched off (`email_switches`) is written `skipped` and never handed to the mailer; a locked one never reads its switch. Failures are logged and surfaced in `email_log.status='failed'` with `error` from the provider's refusal |
+| `sendCheckInNags` | Every 15 min, per Tenant (`jobs/index.ts`, `services/bookings/check-in-nag.ts`) | An active class or private session that ended at least 24 hours ago (and no more than 72 — older ones, which predate the job, are never nagged), with a roster row still undecided as the check-in desk counts it (`services/bookings/session-check-in.ts`), and no `checkin_nag_sent_at` yet. On a class, a row is undecided when its booking is `confirmed` or `no_show` and still `check_in_state='pending'`. On a private session, it is a member on the session whose seat (their confirmed booking, else their latest) is still `pending`, or who has no booking at all → stamp `checkin_nag_sent_at` (the claim, so each session is nagged once), then send `checkin_nag` to its Instructor alone (link: `/instructor/check-in`). Admins are not copied, since their bell lists the unfinished check-in; only when that Instructor is archived does it go to every active Admin instead (link: `/admin/check-in`). A failed send is a failed `email_log` row, not retried. |
 | `credit-expiry` (`sendLapsingAlerts`) | Daily 08:00 in each Tenant's own `timezone` (`jobs/index.ts`) | Find the Tenant's active Credit Bundles and trials with credits left where `expires_at` between now+6.5d and now+7.5d → send `credit_expiry_reminder` email. The window is one day wide and the job runs once a day, so each package is reminded once. The renderer has no conditionals, so the kind branch happens in code: `remaining_line` is composed with `notifications/purchase-email.ts:contentsLine`, which says "2 classes" for a trial and "2 class credits" for a bundle. |
 | `pt-request-expiry` (`expireStaleSessions`) | Every 5 min (`node-cron`) | Find `pt_requests WHERE status='pending' AND expires_at < now()` → each through `cancelPtRequest` as `source='system'`, `expired`: `status='cancelled_before_scheduled'`, `resolved_at=now()`, `resolved_by_staff_id=NULL`, the debit refunded, then, after commit, `pt_request_expired` to the requester. Stale requests must not linger in the admin queue. |
 | `promotion-status` | Not a cron — **query-time derivation**. A `promotions` row is "active right now" iff `status='active' AND now() BETWEEN starts_at AND ends_at`. Computed in `services/promotions/resolve.ts:bestPriceFor(parent_type, parent_id)`. No background sweep needed; the windowed predicate is cheap given the `(parent_type, parent_id, status, starts_at, ends_at)` index. | — |
@@ -1146,12 +1126,9 @@ See `docs/adr/0004-self-hosted-auth-with-better-auth.md` for the decision.
 - **Transport.** `lib/mailer.ts` constructs one Resend client at boot from `RESEND_API_KEY`. One envelope address in the domain verified on Resend, the constant `noreply@reservetoday.app`, for members and staff alike. Every send passes through one in-process send gate (`lib/send-gate.ts`): paced under Resend's team rate limit, credential mail (codes, resets) ahead of everyday mail, bounded retries on rate-limit / 5xx / network failures, no retry on quota refusals, an idempotency key and `kind` / `template` / `tenant` tags on every message. A Tenant's display name and `Reply-To` are applied per send (`docs/md/mail-identity.md`). Under `NODE_ENV=test` a null transport accepts and discards every message.
 - **Provider swap** is confined to the `MailTransport` interface in `lib/mailer.ts`; callers see `sendMail()` only.
 - **Attachments.** A message can carry files: `sendTemplatedEmail` and `sendMail()` take an optional `attachments` list (filename, content type, bytes), the groundwork for the Receipt PDF on the purchase confirmations (#380). The Resend transport sends each as base64 `content` with its `filename` and `contentType`; the null transport's capture (`discardedMail`) keeps them as sent, so a test can read them back. A message with none carries no `attachments` field at all, so it reaches Resend exactly as before. `email_log` keeps the rendered subject and body, not the files.
-- **The Receipt in an email (#387).** `withReceipt(input, receipt)` (`services/receipts/email.ts`) adds a Receipt to a templated send: `receipt_url` (the member's Receipt in the booking app) and `receipt_number` filled, the PDF attached, and the Receipt itself (`receiptHtml`, the one design every screen shows; see **One Receipt design** under the PDF) passed as `appendixHtml`, which the frame (`services/notifications/frame.ts`) draws under the studio's rendered body. The block is system markup, escaped where it is built, because the template renderer escapes every variable it substitutes; the studio's copy is untouched. The four purchase confirmations carry it, sent only by the delivery that issued the Receipt; the `purchase_receipt` email (#388) and the admin resend (#390) are to send through the same function. The resend (`services/receipts/resend.ts`) sends what `send-purchase-email.ts:purchaseEmail(tenantId, receipt)` composes, the one place that knows which email each kind of Purchase sends (`purchase_receipt` for Merch and a standalone Add-On), addressed to the member's current email; a free package carries no Purchase of its own, so a free package sale finds the package it granted from what every free sale has recorded since #169 (`packageGrantedBy`): the member's package of the product the sale's metadata names (`package_id`), with no Purchase and not complimentary, granted in the checkout's one transaction, so its `purchased_at` is the sale's `created_at`. A Receipt of any age, backfilled ones included, resends.
-- **Server-side rendering** via `services/notifications/render.ts`:
-  - Parse template body for `{{variable}}` tokens
-  - The variables each slug's copy may use are `services/notifications/variables.ts`; `db/seed/email-copy.test.ts` holds the seeded copy to it. A variable the sender does not supply renders blank.
-  - Substitute values; variables are escaped. The copy is the studio's seeded template, not editable (#467).
-- **Switches (#467).** A studio switches individual emails on or off (`email_switches`, `routes/portal/admin/emails.ts`). `send.ts` reads the switch for every studio email before it reads a template or renders anything, and `emailEveryAdmin` reads it once for all its admins: a switched-off, switchable email is filed `skipped` in `email_log` and never reaches `sendMail()`. A send that announces something staff did to the member (`staffAction`, today a class booking an admin or instructor made) is sent whatever the switch says. A locked email (`STUDIO_EMAILS` in `services/notifications/switches.ts`) never reads its switch. The super portal's `platform_*` mail does not pass `deliver` and has no switch.
+- **The Receipt in an email (#387).** `withReceipt(input, receipt)` (`services/receipts/email.ts`) adds a Receipt to a templated send: `receipt_url` (the member's Receipt in the booking app) and `receipt_number` filled, the PDF attached, and the Receipt itself (`receiptHtml`, the one design every screen shows; see **One Receipt design** under the PDF) passed as `appendixHtml`, which the frame (`services/notifications/frame.ts`) draws under the copy. The block is system markup, escaped where it is built. The four purchase confirmations carry it, sent only by the delivery that issued the Receipt; the `purchase_receipt` email (#388) and the admin resend (#390) are to send through the same function. The resend (`services/receipts/resend.ts`) sends what `send-purchase-email.ts:purchaseEmail(tenantId, receipt)` composes, the one place that knows which email each kind of Purchase sends (`purchase_receipt` for Merch and a standalone Add-On), addressed to the member's current email; a free package carries no Purchase of its own, so a free package sale finds the package it granted from what every free sale has recorded since #169 (`packageGrantedBy`): the member's package of the product the sale's metadata names (`package_id`), with no Purchase and not complimentary, granted in the checkout's one transaction, so its `purchased_at` is the sale's `created_at`. A Receipt of any age, backfilled ones included, resends.
+- **Server-side rendering**: the copy (`services/notifications/email-copy.ts`) fills one structure (`render.ts`), framed in the shared design with the studio's name and logo (`frame.ts`, `services/mail/layout.ts`). See § 4j Email copy. A variable the sender does not supply leaves its row or sentence out. The wording is not editable by a studio (#467).
+- **Switches (#467).** A studio switches individual emails on or off (`email_switches`, `routes/portal/admin/emails.ts`). `send.ts` reads the switch for every studio email before it reads or renders anything, and `emailEveryAdmin` reads it once for all its admins: a switched-off, switchable email is filed `skipped` in `email_log` and never reaches `sendMail()`. A send that announces something staff did to the member (`staffAction`, today a class booking an admin or instructor made) is sent whatever the switch says. A locked email (`STUDIO_EMAILS` in `services/notifications/switches.ts`) never reads its switch. The super portal's `platform_*` mail does not pass `deliver` and has no switch.
 - **After commit.** Mail that announces a write is queued with `afterCommit` and sent once the request's (or job's, or delivery's) transaction has committed — §7 After-commit work.
 - **Logging.** One `email_log` row per recipient per send. On send success, store Resend's email `id` in `smtp_message_id` (column name kept from the SMTP era; `smtp_response` is now always null). On a refused send, store the error in `error` and set `status='failed'`. A switched-off email's row is `status='skipped'`, with no `sent_at` and an empty subject and body: nothing was rendered.
 - **No bounce webhook.** Resend exposes `email.bounced` / `email.complained` webhooks; v1 does not consume them. Add as a route under `routes/webhooks/` later — out of scope for v1.
@@ -1201,7 +1178,7 @@ The member is told with a new `purchase_refunded` slug, composed the same way th
 - A failure is reported (`after-commit work failed`) and goes no further: it never changes the response or undoes the write. The outermost `withTenant` awaits the work before returning, so a request answers once its mail is handed over, and once the first attempt at each file delete has finished (bounded by the storage deadline, 8 s; only the retries of a failed delete run in the background).
 - Called outside any Tenant context it throws: there is no transaction to wait for, and that is a wiring bug.
 
-Users today: the delete of the Supporting Document a later upload replaced (`services/leave/requests.ts`), the delete of a Profile picture that was replaced or forgotten (`services/profile-pictures/pictures.ts`), the booking confirmation, every cancellation email (member, admin, instructor, workshop, PT), every waitlist promotion email (from a cancel, a class's package-rule change and a staff add from the line) and the rule change's `class_rule_cancelled`, every purchase confirmation — paid ones from the Stripe delivery, free ones (a free Trial Pass, a purchase a discount took to zero, a free workshop tier, a free corporate package) from the request — the leave emails (the admins' submission email, and the applicant's approval, rejection or revocation email, `services/leave/requests.ts`), the ClassPass import's `classpass_overbooked` email to the admins (`services/classpass/import-booking.ts`) and the check-in nag — whose claim stamps therefore commit before any nag is sent (`services/bookings/check-in-nag.ts`).
+Users today: the delete of the Supporting Document a later upload replaced (`services/leave/requests.ts`), the delete of a Profile picture that was replaced or forgotten (`services/profile-pictures/pictures.ts`), the booking confirmation, every cancellation email (member, admin, instructor, workshop, PT), every waitlist promotion email (from a cancel, a class's package-rule change and a staff add from the line) and the rule change's `class_rule_cancelled`, every purchase confirmation — paid ones from the Stripe delivery, free ones (a free Trial Pass, a purchase a discount took to zero, a free workshop tier, a free corporate package) from the request — the leave emails (the admins' submission email, and the applicant's approval, rejection or revocation email, `services/leave/requests.ts`), the platform-worded member notices (`services/notifications/send-notices.ts`: a staff cancel of one booking, a moved class, a PayNow payment not found, a member's changed email) and the check-in nag — whose claim stamps therefore commit before any nag is sent (`services/bookings/check-in-nag.ts`).
 
 ### Audit middleware
 
@@ -1270,7 +1247,6 @@ The "first paid" gate is implicit: the referee's first successful Stripe payment
 ### Seed (`db/seed/`)
 
 Run idempotently on fresh deployment:
-- **email-templates.ts** — inserts the 22 templates with default subject + body
 - **policy.ts** — inserts singleton `global_policy` and `pt_booking_config` with sensible defaults
 
 ---

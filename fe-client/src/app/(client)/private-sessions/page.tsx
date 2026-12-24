@@ -68,6 +68,19 @@ function emptySlot(timezone: string): Slot {
   return { proposedDate: "", startTime: nextHourTime(timezone) };
 }
 
+/** No package can pay for this kind of session, so the request cannot be sent. */
+function NoPackageNotice({ sessionType }: { sessionType: "1on1" | "2on1" }) {
+  return (
+    <div role="status" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
+      You don&apos;t have an active {sessionTypeLabel(sessionType)} PT package yet.{" "}
+      <Link href="/packages#private" className="underline font-medium hover:text-ink">
+        Buy a private session package
+      </Link>{" "}
+      to continue.
+    </div>
+  );
+}
+
 export default function PrivateSessionsPage() {
   const tz = useStudioZone();
   const router = useRouter();
@@ -119,7 +132,7 @@ export default function PrivateSessionsPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  // Set when the user submits without enough PT sessions — prompts them to buy.
+  // Set when the member presses Send with no package to pay with.
   const [showBuyPrompt, setShowBuyPrompt] = useState(false);
 
   function setSlot(i: number, patch: Partial<Slot>) {
@@ -350,6 +363,8 @@ export default function PrivateSessionsPage() {
             </div>
           )}
 
+          {!hasPackageForType && <NoPackageNotice sessionType={computedSessionType} />}
+
           <div>
             <label className="text-sm font-medium text-ink mb-1.5 block" htmlFor="location">
               Location
@@ -526,17 +541,8 @@ export default function PrivateSessionsPage() {
             />
           </div>
 
-          {showBuyPrompt && (
-            <div className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
-              {!hasPackageForType
-                ? `You don't have an active ${computedSessionType === "2on1" ? "2-on-1" : "1-on-1"} PT package yet.`
-                : `You need ${requestCost} ${computedSessionType === "2on1" ? "2-on-1" : "1-on-1"} session${requestCost === 1 ? "" : "s"} in one active package to submit this request.`}{" "}
-              <Link href="/packages#private" className="underline font-medium hover:text-ink">
-                Buy a private session package
-              </Link>{" "}
-              to continue.
-            </div>
-          )}
+          {/* Said again beside Send, where a member who scrolled past it is looking. */}
+          {showBuyPrompt && !hasPackageForType && <NoPackageNotice sessionType={computedSessionType} />}
 
           {errors.length > 0 && (
             <ul className="rounded-xl border border-error/30 bg-error/10 p-3 text-xs text-error space-y-1">

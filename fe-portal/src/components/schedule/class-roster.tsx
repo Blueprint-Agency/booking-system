@@ -1,8 +1,9 @@
 "use client";
 // The class session page's roster, shared by the admin and instructor portals
 // (spec-waitlist.md §10): seat stats, the booked members each tagged with the
-// seat they hold, whether each is checked in (marking it is the check-in
-// desk's alone), Cancel, and Add member. Everything that differs
+// seat they hold, whether each is checked in (checking in is the check-in
+// desk's alone; taking a mark back is offered here too), an Admin's No-show,
+// Cancel, and Add member. Everything that differs
 // between the two roles is the `role` prop — which routes it calls, whether a
 // member's name links to their profile, and whether a full class may be
 // overbooked.
@@ -12,6 +13,8 @@ import Link from "next/link";
 import { Check, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import { Avatar, Badge, Button, Input, LoadFailure } from "@/components/ui";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
+import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
+import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -129,9 +132,20 @@ const PACKAGE_KIND_LABEL: Record<NonNullable<ScheduleClassAttendee["package_kind
   pt: "PT",
 };
 
+/** The clock, read every half minute, so No-show appears once the class starts. */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+  return now;
+}
+
 export function ClassRoster({
   role,
   classId,
+  startsAt,
   attendees,
   cancelledBookings,
   cancelled,
@@ -141,6 +155,8 @@ export function ClassRoster({
 }: {
   role: StaffRole;
   classId: string;
+  /** From here on an Admin may mark a no-show. */
+  startsAt: string;
   attendees: ScheduleClassAttendee[];
   /** Bookings cancelled off the class: listed apart, with no check-in or cancel. */
   cancelledBookings: ScheduleClassCancelled[];
@@ -149,15 +165,41 @@ export function ClassRoster({
   canAdd: boolean;
   /** Whether a booking's Cancel is offered at all (an Instructor needs Manage rosters). */
   canCancel: boolean;
-  /** A member was added or cancelled: reload the class so the stats and roster agree. */
+  /**
+   * A booking was added, cancelled or marked, or a change to one was refused as
+   * out of date: re-read the class in place, so the stats and roster agree and
+   * an open dialog keeps what it says.
+   */
   onChanged: () => void;
 }) {
   const rows = attendees;
   /** The booking whose cancel is waiting on the Return / Keep credit choice. */
   const [cancelling, setCancelling] = useState<StaffCancelTarget | null>(null);
 
-  // Attendance is read here, not changed: marking someone attended (and
-  // taking it back) is the check-in desk's job alone.
+  // Checking someone in is the check-in desk's job alone. A wrong mark is put
+  // right here too, so a booking checked in by mistake can be cancelled from
+  // the page that refuses to cancel it; an Admin also marks who never came.
+  const { api } = useWorkspace();
+  const now = useNow();
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
+
+  async function undo(a: ScheduleClassAttendee) {
+    if (!api || undoing) return;
+    setUndoing(a.booking_id);
+    setUndoError(null);
+    try {
+      await undoMark(api, role, a.booking_id);
+    } catch (err) {
+      setUndoError(`${a.client.name}: ${markRefusal(err)}`);
+    } finally {
+      setUndoing(null);
+      // Refused or not, the row may have moved on: read it again.
+      onChanged();
+    }
+  }
+
   const attendedCount = rows.filter((r) => r.check_in_state === "attended").length;
 
   return (
@@ -168,6 +210,11 @@ export function ClassRoster({
           <span className="text-xs text-muted">{attendedCount} checked in</span>
         )}
       </div>
+      {undoError && (
+        <p role="alert" className="mb-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+          {undoError}
+        </p>
+      )}
       {canAdd && <AddMember role={role} classId={classId} onBooked={onChanged} />}
       {rows.length === 0 ? (
         <p className="text-sm text-muted">
@@ -212,17 +259,50 @@ export function ClassRoster({
                         ? PACKAGE_KIND_LABEL[a.package_kind]
                         : "—"}{" "}
                     ·{" "}
-                    <span className="font-mono">{a.code}</span>
+                    <span className="whitespace-nowrap font-mono">{a.code}</span>
                   </div>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
-                  {attended && (
-                    <Badge tone="sage">
-                      <Check className="mr-1 h-3 w-3" />
-                      Checked in
-                    </Badge>
-                  )}
+                  {attended &&
+                    (cancelled ? (
+                      <Badge tone="sage">
+                        <Check className="mr-1 h-3 w-3" />
+                        Checked in
+                      </Badge>
+                    ) : (
+                      <UndoButton
+                        name={a.client.name}
+                        bookingId={a.booking_id}
+                        busy={undoing === a.booking_id}
+                        locked={undoing !== null}
+                        onUndo={() => void undo(a)}
+                      />
+                    ))}
                   {noShow && !attended && <Badge tone="error">No-show</Badge>}
+                  {noShow && !cancelled && role === "admin" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 sm:h-8"
+                      disabled={undoing !== null}
+                      onClick={() => void undo(a)}
+                    >
+                      {undoing === a.booking_id && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Undo no-show
+                    </Button>
+                  )}
+                  {!cancelled && offersNoShow(role, a, startsAt, now) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 sm:h-8"
+                      onClick={() => setNoShowFor({ bookingId: a.booking_id, name: a.client.name })}
+                    >
+                      No-show
+                    </Button>
+                  )}
                   {/* Confirmed and not attended: the backend sends a preview only then. */}
                   {canCancel && !cancelled && a.cancel_preview && (
                     <Button
@@ -254,6 +334,16 @@ export function ClassRoster({
           setCancelling(null);
           onChanged();
         }}
+        onRefused={onChanged}
+      />
+      <NoShowDialog
+        target={noShowFor}
+        onClose={() => setNoShowFor(null)}
+        onMarked={() => {
+          setNoShowFor(null);
+          onChanged();
+        }}
+        onRefused={onChanged}
       />
     </section>
   );

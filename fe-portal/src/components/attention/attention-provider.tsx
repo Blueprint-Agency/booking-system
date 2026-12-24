@@ -25,7 +25,7 @@ const POLL_MS = 60_000;
 
 interface AttentionValue {
   summary: AttentionSummary | null;
-  /** The bubble's number: open Needs-action items plus unread Updates. */
+  /** The bubble's number: the rows of the To do tab. Unread Updates are a dot, not part of it. */
   total: number;
   /** The sidebar badge counts, scoped to the active workspace. */
   byGroup: AttentionSummary["by_group"];
@@ -34,8 +34,15 @@ interface AttentionValue {
    * number is then unknown, not 0: the bell says so and no count is drawn.
    */
   unchecked: boolean;
-  /** Re-read the counts now (after the panel is used, or an item is resolved). */
+  /** Re-read the counts now, and the panel if it is open (after it is used, or an item is resolved). */
   refresh: () => void;
+  /**
+   * How many times `refresh` was called. An open panel reads again when it
+   * moves: work done can change a row while leaving every count as it was. It
+   * is held here, not in the panel, because a toast's Undo outlives the panel
+   * it came from and must reach the one open now.
+   */
+  refreshes: number;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
 }
@@ -46,6 +53,7 @@ const EMPTY: AttentionValue = {
   byGroup: {},
   unchecked: false,
   refresh: () => {},
+  refreshes: 0,
   panelOpen: false,
   setPanelOpen: () => {},
 };
@@ -123,7 +131,11 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     current.current = read;
   }, [read]);
-  const refresh = useCallback(() => void current.current(), []);
+  const [refreshes, setRefreshes] = useState(0);
+  const refresh = useCallback(() => {
+    setRefreshes((n) => n + 1);
+    void current.current();
+  }, []);
 
   const value = useMemo<AttentionValue>(
     () => ({
@@ -132,10 +144,11 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
       byGroup: summary?.by_group ?? {},
       unchecked: summaryUnchecked(held, key, failedKey),
       refresh,
+      refreshes,
       panelOpen,
       setPanelOpen,
     }),
-    [summary, held, key, failedKey, refresh, panelOpen],
+    [summary, held, key, failedKey, refresh, refreshes, panelOpen],
   );
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>;

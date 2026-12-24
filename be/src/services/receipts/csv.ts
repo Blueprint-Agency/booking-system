@@ -5,6 +5,7 @@
  * (`services/finance/csv.ts`). Pure.
  */
 import { zoneFormat } from '../../lib/studio-time'
+import { csvCell } from '../../shared/csv'
 import { billToAddressLines } from '../billing-details/address'
 import type { StudioReceiptSummary } from './read'
 
@@ -39,18 +40,6 @@ const RECEIPTS_CSV_HEADER = [
 const oneLine = (bill: StudioReceiptSummary['billTo']): string | null => (bill ? billToAddressLines(bill).join(', ') : null)
 
 /**
- * One cell. A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`,
- * or a tab or carriage return first) is kept as text by a leading apostrophe:
- * a member names themselves, and their name must not become a formula on the
- * bookkeeper's machine. Quoted when it holds a comma, quote or line break.
- */
-function cell(value: string | null): string {
-  if (value == null) return ''
-  const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
-/**
  * The file. A permanently deleted member's Receipt keeps its row, with the
  * member, email and Bill to empty as the Receipt now has them. A Receipt whose
  * Purchase chose no Billing details has the Bill to columns empty. Each date
@@ -71,7 +60,7 @@ export function receiptsCsv(rows: readonly StudioReceiptSummary[], timezone: str
       r.billTo?.name ?? null,
       oneLine(r.billTo),
     ]
-      .map(cell)
+      .map(csvCell)
       .join(','),
   )
   return [RECEIPTS_CSV_HEADER.join(','), ...lines].join('\r\n')

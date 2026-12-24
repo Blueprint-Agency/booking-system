@@ -14,6 +14,7 @@ import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { sourceBadge, type StaffRole } from "@/lib/class-seats";
 import {
+  addToClassCost,
   addToClassRefusal,
   paymentStatusLine,
   promoteWaitlistEntry,
@@ -112,6 +113,8 @@ function WaitlistEntry({
   const [refusal, setRefusal] = useState<AddToClassRefusal | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const canPay = waitlistCanPay(row.payment_status);
+  const cost = addToClassCost(row);
+  const costId = `waitlist-cost-${row.entry_id}`;
   const badge = sourceBadge(row.source === "classpass" ? "classpass" : "direct");
 
   async function add(overbook = false) {
@@ -163,6 +166,11 @@ function WaitlistEntry({
               {badge && <Badge tone="accent">{badge}</Badge>}
             </div>
             <div className="text-xs text-muted">Joined {formatDateTime(timezone, row.joined_at)}</div>
+            {canAct && cost && (
+              <div id={costId} className="text-xs text-ink">
+                {cost}
+              </div>
+            )}
           </div>
         </div>
         <Badge tone={canPay ? "neutral" : "warning"}>{paymentStatusLine(row.payment_status)}</Badge>
@@ -175,6 +183,7 @@ function WaitlistEntry({
               className="h-10 sm:h-8"
               disabled={busy !== null}
               onClick={() => add()}
+              aria-describedby={cost ? costId : undefined}
             >
               {busy === "add" && <Loader2 className="h-4 w-4 animate-spin" />}
               Add to class

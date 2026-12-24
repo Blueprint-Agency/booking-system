@@ -3,8 +3,8 @@ import { bodyLimit } from 'hono/body-limit'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import * as svc from '../../../services/catalog/merch'
-import { BadRequestError } from '../../../shared/errors'
 import { ERROR_CODES } from '../../../shared/error-codes'
+import { editedPriceField, priceField } from '../../../shared/sale-price'
 import { tenantId } from '../../../middleware/tenant'
 import { uploadedFile } from '../../uploaded-file'
 import { explainInvalid } from '../../explain-invalid'
@@ -15,13 +15,6 @@ import { explainInvalid } from '../../explain-invalid'
  */
 
 const idParam = z.object({ id: z.string().uuid() })
-
-const PRICE_MESSAGE = 'A price must be a number of dollars, like 12.50.'
-const priceField = z.union([z.string(), z.number()], { errorMap: () => ({ message: PRICE_MESSAGE }) }).transform(v => {
-  const n = typeof v === 'string' ? Number(v) : v
-  if (!Number.isFinite(n) || n < 0) throw new BadRequestError('invalid_price')
-  return n.toFixed(2)
-})
 
 const titleField = z
   .string({ message: 'A title must be text.' })
@@ -42,7 +35,7 @@ const createSchema = z.object({
 const updateSchema = z.object({
   title: titleField.optional(),
   description: descriptionField.optional(),
-  price_sgd: priceField.optional(),
+  price_sgd: editedPriceField.optional(),
   archived: z.boolean({ message: 'Archived is either on or off.' }).optional(),
 })
 

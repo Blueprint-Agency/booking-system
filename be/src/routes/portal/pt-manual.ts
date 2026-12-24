@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { SeatCandidate } from '../../services/pt-sessions/manual'
 import { dateTime } from '../../shared/date-time'
-import { endsAfterStart, endsAfterStartIssue } from './parse'
+import { endsAfterStart, endsAfterStartIssue, paySgdSchema } from './parse'
 
 /**
  * `POST …/manual`: a private session staff create with its members, no member
@@ -39,7 +39,7 @@ export const adminManualSessionSchema = z
   .object({
     ...manualFields,
     instructor_id: z.string().uuid(),
-    instructor_pay_sgd: z.number().min(0).nullable().optional(),
+    instructor_pay_sgd: paySgdSchema.optional(),
   })
   .refine(endsAfterStart, endsAfterStartIssue)
 

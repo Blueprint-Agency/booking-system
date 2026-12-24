@@ -5,7 +5,6 @@ import type { Hono } from 'hono'
 import { withTenant } from '../db'
 import * as schema from '../db/schema'
 import { env } from '../env'
-import { seedEmailTemplates } from '../db/seed/email-templates'
 import { seedEntities } from '../db/seed/entities'
 import { seedPolicy } from '../db/seed/policy'
 import { tenantOrigin } from '../lib/allowed-origins'
@@ -263,9 +262,8 @@ export async function createE2eStudio({
     heroSubheading: `Classes at ${name}.`,
     footerText: site.footerText,
   })
-  // Mail templates and a cancellation policy: a created studio has neither
-  // until a person writes them, and booking mail and cancelling both need them.
-  await seedEmailTemplates(db, seeded)
+  // A cancellation policy: a created studio has none until a person writes it,
+  // and cancelling needs one.
   await seedPolicy(db, seeded)
   // Every studio has an Entity, and "All classes" is the one a created studio starts with.
   await seedEntities(db, seeded)

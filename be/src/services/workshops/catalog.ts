@@ -19,6 +19,7 @@ import { NotFoundError } from '../../shared/errors'
 import { readRoster, readRosters } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { confirmedPlacesByDay, tierHasRoom } from './capacity'
+import { earlyBirdApplies } from './book'
 
 type WorkshopRow = typeof workshops.$inferSelect
 
@@ -191,9 +192,15 @@ async function buildCard(
   let min: number | null = null
   let hasDiscount = false
   for (const t of tiers) {
-    const candidates: number[] = [Number(t.effective_price_sgd)]
-    if (t.early_bird_price_sgd != null) candidates.push(Number(t.early_bird_price_sgd))
-    const tierMin = Math.min(...candidates)
+    // The price checkout would charge for this tier now (`tierEffectivePrice`):
+    // its early-bird price while that applies, else its promoted price. An
+    // early bird whose cutoff has passed is no longer a price anyone can pay.
+    const earlyBird = earlyBirdApplies({
+      regularPriceSgd: t.regular_price_sgd,
+      earlyBirdPriceSgd: t.early_bird_price_sgd,
+      earlyBirdCutoffAt: t.early_bird_cutoff_at,
+    })
+    const tierMin = Number(earlyBird ? t.early_bird_price_sgd : t.effective_price_sgd)
     if (min === null || tierMin < min) min = tierMin
     if (Number(t.effective_price_sgd) < Number(t.regular_price_sgd)) hasDiscount = true
   }

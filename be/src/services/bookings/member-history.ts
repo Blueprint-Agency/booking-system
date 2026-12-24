@@ -32,6 +32,7 @@ import {
   type CancellationSummary,
 } from './cancellation-summary'
 import { ptSessionCost } from '../pt-sessions/cost'
+import { pendingRefundOutcome, withheldPendingReturns } from '../pt-sessions/list'
 
 export type MemberBookingKind = 'class' | 'workshop' | 'pt'
 
@@ -180,8 +181,9 @@ function workshopCanceller(r: Raw): CancellationFacts['by'] {
 /**
  * Private-session requests withdrawn or expired while pending: a pending
  * request holds its sessions but has no booking, so it reads as a cancellation
- * of its own. Pending always returns the sessions it held. Who, and whether
- * it expired: `pendingRequestEnd`.
+ * of its own. Pending returns the sessions it held, unless their package was
+ * Voided first (`withheldPendingReturns`). Who, and whether it expired:
+ * `pendingRequestEnd`.
  */
 async function withdrawnPtRequests(tenantId: string, clientId: string, limit: number): Promise<MemberCancelledRow[]> {
   const rows = await db.execute<{
@@ -222,10 +224,14 @@ async function withdrawnPtRequests(tenantId: string, clientId: string, limit: nu
     order by r.resolved_at desc nulls last
     limit ${limit}
   `)
+  const withheld = await withheldPendingReturns(
+    tenantId,
+    Array.from(rows).map(r => r.id),
+  )
   return Array.from(rows).map(r => {
     const resolvedAt = toDate(r.resolved_at)
     const credits = r.debited ? ptSessionCost(r.session_type) : 0
-    const refundOutcome = r.debited ? 'session_returned' : 'n_a'
+    const refundOutcome = r.debited ? pendingRefundOutcome(withheld, r.id) : 'n_a'
     return {
       bookingId: null,
       ptRequestId: r.id,

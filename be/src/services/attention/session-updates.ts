@@ -7,7 +7,7 @@ import { readRoster, type RosterEventKind } from '../schedule/roster'
 import { localDate } from '../tenants/term-dates'
 import { tenantTimezone } from '../tenants/tenants'
 import { formatWhen } from './format'
-import type { SessionChangedPayload, SessionKind } from './session-update-copy'
+import type { ChangedPart, SessionChangedPayload, SessionKind } from './session-update-copy'
 import { recordUpdate } from './updates'
 
 /**
@@ -149,10 +149,12 @@ export async function recordSessionChanged(
 ): Promise<void> {
   const { actorStaffId, kind, sessionId, subject, subjectClientId, before, after } = input
   const timeMoved = before.startsAt.getTime() !== after.startsAt.getTime()
-  const placeChanged =
-    before.endsAt.getTime() !== after.endsAt.getTime() ||
-    before.roomId !== after.roomId ||
-    before.locationId !== after.locationId
+  const parts: ChangedPart[] = [
+    ...(before.locationId !== after.locationId ? (['location'] as const) : []),
+    ...(before.roomId !== after.roomId ? (['room'] as const) : []),
+    ...(before.endsAt.getTime() !== after.endsAt.getTime() ? (['end time'] as const) : []),
+  ]
+  const placeChanged = parts.length > 0
   const mainChanged = before.mainId !== after.mainId
   const gone = before.instructorIds.filter(id => !after.instructorIds.includes(id) && id !== actorStaffId)
   const stays = before.instructorIds.filter(id => after.instructorIds.includes(id) && id !== actorStaffId)
@@ -181,6 +183,7 @@ export async function recordSessionChanged(
             change,
             from: change === 'moved' ? formatWhen(before.startsAt, timezone) : null,
             otherInstructor,
+            ...(change === 'changed' ? { parts } : {}),
           },
           subjectClientId,
         )
