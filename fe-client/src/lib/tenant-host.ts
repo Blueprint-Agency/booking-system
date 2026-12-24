@@ -131,6 +131,42 @@ export function renamedTenantUrl(
   return `${url.protocol}//${toSlug}${host.slice(host.indexOf("."))}${url.pathname}${url.search}`;
 }
 
+/** The route that renders the platform's own product page. */
+export const PLATFORM_SITE_PATH = "/platform-site";
+
+/**
+ * Is `host` the platform's own address: the bare root domain, or `www` on it?
+ *
+ * Narrower than "names no Tenant". `portal`, `api` and a Vercel preview URL name
+ * none either, and are not where the product page lives.
+ */
+export function isPlatformHost(
+  host: string | null | undefined,
+  rootDomain: string = ROOT_DOMAIN,
+): boolean {
+  if (!host || !rootDomain) return false;
+  const normalizedHost = normalizeHost(host);
+  const root = normalizeHost(rootDomain);
+  return root !== "" && (normalizedHost === root || normalizedHost === `www.${root}`);
+}
+
+/**
+ * What the platform's own address does with a path: `/` is the product page
+ * (`"site"`), and any other page goes to `/` (`"home"`), because without a
+ * studio it has nothing to show. A file such as `/robots.txt` is left alone.
+ * Null on every other host.
+ */
+export function platformSiteRoute(
+  host: string | null | undefined,
+  pathname: string,
+  rootDomain: string = ROOT_DOMAIN,
+): "site" | "home" | null {
+  if (!isPlatformHost(host, rootDomain)) return null;
+  if (pathname === "/") return "site";
+  if (/\.[^/]+$/.test(pathname)) return null;
+  return "home";
+}
+
 /**
  * `X-Tenant-Slug` for a browser-side API call.
  *
