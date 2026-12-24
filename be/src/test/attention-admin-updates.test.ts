@@ -261,14 +261,14 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
       const told = await ofKind(admin, 'class_cancelled_by_instructor')
       assert.equal(told.length, 1)
       assert.equal(told[0]!.title, `Class cancelled: ${studio.classTypeName}`)
-      assert.equal(told[0]!.detail, `${studioWhen(cls.startsAt)} · by ada · 2 refunded · “Down with flu”`)
+      assert.equal(told[0]!.detail, `${studioWhen(cls.startsAt)} · by ada · credits returned to 2 members · “Down with flu”`)
       assert.equal(told[0]!.href, `/admin/schedule/class/${cls.id}`)
       assert.equal(told[0]!.read_at, null)
     }
     assert.equal((await updatesOf(ada)).length, 0)
   })
 
-  test('ATN-161 one booking reads "1 refunded", and a class nobody booked says nothing about refunds', async () => {
+  test('ATN-161 one booking reads "credits returned to 1 member", and a class nobody booked says nothing about credits', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const ada = await join(studio, admin, 'ada', 'instructor')
@@ -282,7 +282,7 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     const details = (await ofKind(admin, 'class_cancelled_by_instructor')).map(u => u.detail).sort()
     assert.deepEqual(
       details,
-      [`${studioWhen(none.startsAt)} · by ada · “Sick again”`, `${studioWhen(one.startsAt)} · by ada · 1 refunded · “Sick”`].sort(),
+      [`${studioWhen(none.startsAt)} · by ada · “Sick again”`, `${studioWhen(one.startsAt)} · by ada · credits returned to 1 member · “Sick”`].sort(),
     )
   })
 

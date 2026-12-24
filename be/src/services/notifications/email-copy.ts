@@ -494,13 +494,17 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['Instructor', v.instructor_name!],
       ['Reason', v.reason!],
     ],
-    outcome: `Bookings refunded: ${v.refunded_count}.`,
+    // Credits are returned, never refunded: that word is money's (be/CONTEXT.md, Credit movement).
+    outcome:
+      v.refunded_count === '0'
+        ? 'There were no credits to return.'
+        : `Credits returned to ${plural(v.refunded_count ?? '', 'member', 'members')}.`,
     button: { label: 'Open the schedule', url: `${portalUrl}/admin/schedule` },
   }),
   // `cap_warning` is the admins' only notice that medical leave breaches a Leave
   // Cap or a Leave Conflict, which it is never refused for. Usually empty.
   leave_request_submitted: (v, { portalUrl }) => ({
-    subject: `${v.instructor_name} requested ${v.leave_type} leave: ${v.dates}`,
+    subject: `Leave request: ${v.instructor_name}, ${v.short_dates}`,
     heading: 'A leave request needs a decision',
     name: v.recipient_name,
     details: [['From', v.instructor_name!], ...leaveDetails(v), ['Reason', v.reason!]],

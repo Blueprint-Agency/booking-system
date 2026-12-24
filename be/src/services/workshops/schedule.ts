@@ -3,7 +3,7 @@ import { BadRequestError } from '../../shared/errors'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { lockOccupancy } from '../schedule/occupancy'
 import { readRoster } from '../schedule/roster'
-import { replacePromotionsForParent, type PromotionWriteInput } from '../packages/promotions'
+import { keepPromotionsChargeable, replacePromotionsForParent, type PromotionWriteInput } from '../packages/promotions'
 import {
   createWorkshop,
   getWorkshop,
@@ -83,7 +83,7 @@ export async function updateWorkshopWithSchedule(
   },
 ): Promise<WorkshopRow> {
   const { basics, schedule, promotions, actorStaffId } = input
-  return tellingAttendees(tenantId, workshopId, () => db.transaction(async tx => {
+  return tellingAttendees(tenantId, workshopId, () => keepPromotionsChargeable(tenantId, 'workshop', workshopId, async tx => {
     const existing = await getWorkshop(tenantId, workshopId, { lock: true })
     if (existing.lifecycle === 'cancelled') throw new BadRequestError('workshop_cancelled')
     if (schedule) await claimDayRooms(tx, tenantId, schedule.days)
@@ -126,7 +126,7 @@ export async function saveWorkshopSchedule(
   /** Who made the edit: the instructors are told of a moved day by anyone else. */
   actorStaffId?: string,
 ): Promise<{ days: WorkshopDayRow[]; tiers: TierWithDays[] }> {
-  return tellingAttendees(tenantId, workshopId, () => db.transaction(async tx => {
+  return tellingAttendees(tenantId, workshopId, () => keepPromotionsChargeable(tenantId, 'workshop', workshopId, async tx => {
     await getWorkshop(tenantId, workshopId, { lock: true })
     await claimDayRooms(tx, tenantId, input.days)
     return writeSchedule(tenantId, workshopId, input, actorStaffId)

@@ -555,7 +555,7 @@ Every scheduled item (class, workshop, PT) is clickable on the Schedule timetabl
 - Per-row booking actions where applicable
 
 **Class detail page additions:**
-- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; an Admin also marks a **No-show** and undoes one
+- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; an Admin also marks a **No-show** and undoes one. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
 - Cancel-this-instance action (admin) → triggers full credit refund
 - **Cancel** on each confirmed, not-attended roster row (admin on any class; instructor on a class they lead) → the staff cancel dialog, Return credit or Keep credit (§12)
 - **Cancelled (n)** (#352) — a collapsed section under the roster, on the admin page and the instructor's session page alike: each booking cancelled off the class with the member's name (linked to their profile for an admin), when it was cancelled and by whom (Member / the staff member's name / Automatic / Studio), and where the credit went in the profile's words; a Late cancel reads "Late cancel · credit not returned", marked as a warning. These rows carry no check-in and no Cancel. A cancelled class shows who was booked here, open from the start, instead of "No bookings yet."
@@ -590,7 +590,7 @@ Per-booking codes are **unique** — the system resolves both client identity an
 |---|---|---|
 | Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place a member is checked in. Front-desk daily driver |
 
-The class session page shows each member's check-in and can take it back, but does not check anyone in.
+The class session page shows each member's check-in and can take it back, and an Admin marks a no-show there, but it does not check anyone in. (Reversed: it used to change no attendance at all. Staff are on the class page when they find a wrong mark, so it is put right there; see § Class detail page additions.)
 
 Both admin and instructor can perform check-in (instructor scoped to own sessions).
 
@@ -668,7 +668,7 @@ Every staff cancel asks, in one shared dialog, with **neither option pre-selecte
 - A staff cancel **never counts toward the member's Cancellation Cap** (§4).
 - A booking marked attended is refused (`booking_attended`) until it is unticked (§11); a workshop is refunded, not cancelled; a private session is cancelled as a PT request.
 - A freed online seat goes to the head of the waitlist under the usual rules and the class's effective window.
-- The member is emailed (`booking_cancelled_by_studio`, locked): the studio cancelled their booking, the class still runs, and whether what it used was returned or kept. (Reversed: this used to send nothing.)
+- The member is emailed (`booking_cancelled_by_studio`, locked): the studio cancelled their booking, the class still runs, and whether what it used was returned or kept; on a ClassPass booking, to ask ClassPass about its credits. (Reversed: this used to send nothing.)
 
 **Refund inbox: does not exist.** All refunds (credit, session, money) are automated, and there is no admin Inbox (§13).
 
@@ -687,7 +687,7 @@ Every staff cancel asks, in one shared dialog, with **neither option pre-selecte
 - **A row** is a title of about six words, the thing first, and one short detail; the link is the action. It says one time: the date in its detail, or its age.
 - **One situation, one row.** Unfinished check-ins, class series running out, a cancelled workshop's unrefunded places, member emails bouncing, and ClassPass emails from one unlinked location are a row each. Where no page lists what is behind it, opening the row lists it in the panel.
 - **Dismissing** says what it means (Keep class, Keep waiting, Keep payment), acts at once for every admin, and offers Undo for a few seconds.
-- **Updates.** What happened to your own schedule, leave or permissions, and for admins an instructor's cancellation. Assignments made in one go are one row ("6 classes added to your schedule").
+- **Updates.** What happened to your own schedule, leave or permissions, and for admins an instructor's cancellation. Assignments, cancellations, and changes of time or place that one person makes in one go are one row each ("6 classes added to your schedule", "6 classes changed"). Being taken off a session, or its new lead, is always a row of its own.
 - **Not in the bell**, because it is how the studio stands rather than work that arose: sessions with no pay (Finance, Needs pay), members with no email (Customers, No email), staff with no email or a lapsed email change (their row on Staff), card payments not set up (Settings, PayNow), and who has joined (Staff).
 
 ---

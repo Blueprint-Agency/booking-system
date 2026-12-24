@@ -9,7 +9,7 @@ import {
   entityMoveOf,
   entityScopeForSlug,
 } from '../catalog/entities'
-import { replacePromotionsForParent, type PromotionWriteInput } from './promotions'
+import { keepPromotionsChargeable, replacePromotionsForParent, type PromotionWriteInput } from './promotions'
 
 export type PtPackageRow = typeof ptPackages.$inferSelect
 export type PtSessionType = '1on1' | '2on1'
@@ -72,6 +72,7 @@ export async function createPtPackage(
   tenantId: string,
   input: CreatePtPackageInput,
 ): Promise<PtPackageRow> {
+  assertChargeablePrice(input.priceSgd)
   const entityId = await entityForNewPackage(tenantId, input.entityId)
   const [row] = await db
     .insert(ptPackages)
@@ -176,7 +177,7 @@ export async function updatePtPackageWithPromotions(
   promotions: PromotionWriteInput[] | undefined,
   actorStaffId: string,
 ): Promise<PtPackageRow> {
-  return db.transaction(async () => {
+  return keepPromotionsChargeable(tenantId, 'pt_package', id, async () => {
     const row = await updatePtPackage(tenantId, id, patch)
     if (promotions !== undefined) {
       await replacePromotionsForParent(tenantId, 'pt_package', id, promotions, actorStaffId)

@@ -11,17 +11,24 @@ import { toCents } from './money'
 /** Stripe refuses a smaller SGD charge. */
 const MIN_CHARGE_CENTS = 50
 
+/** The most a `numeric(10,2)` price column holds. */
+const MAX_PRICE_SGD = 99_999_999.99
+
 const PRICE_MESSAGE = 'A price must be a number of dollars, like 120.00.'
+const PRICE_MAXIMUM_MESSAGE = 'A price can be at most S$99,999,999.99.'
 export const PRICE_CENTS_MESSAGE = 'A price can have at most two decimals, for the cents, like 120.50.'
 const PRICE_MINIMUM_MESSAGE = 'A price must be S$0 for free, or at least S$0.50, the least a card can be charged.'
 
 const AMOUNT = /^(\d+\.?\d*|\.\d+)$/
 
-const refuse = (message: string): never => {
+export const refusePrice = (message: string): never => {
   throw new BadRequestError('invalid_price', { message })
 }
 
 export const isWholeCents = (sgd: number): boolean => Number(sgd.toFixed(2)) === sgd
+
+/** Free, or enough for a card to be charged. */
+export const isChargeable = (cents: number): boolean => cents === 0 || cents >= MIN_CHARGE_CENTS
 
 /**
  * Refuses a price too small to charge. `stored` is what the row already sells
@@ -31,9 +38,9 @@ export const isWholeCents = (sgd: number): boolean => Number(sgd.toFixed(2)) ===
 export function assertChargeablePrice(priceSgd: string | null | undefined, stored?: string | null): void {
   if (priceSgd == null) return
   const cents = toCents(priceSgd)
-  if (cents === 0 || cents >= MIN_CHARGE_CENTS) return
+  if (isChargeable(cents)) return
   if (stored != null && toCents(stored) === cents) return
-  refuse(PRICE_MINIMUM_MESSAGE)
+  refusePrice(PRICE_MINIMUM_MESSAGE)
 }
 
 /**
@@ -45,8 +52,9 @@ export const editedPriceField = z
   .union([z.string(), z.number()], { errorMap: () => ({ message: PRICE_MESSAGE }) })
   .transform(v => {
     const text = String(v).trim()
-    const sgd = AMOUNT.test(text) ? Number(text) : refuse(PRICE_MESSAGE)
-    if (!isWholeCents(sgd)) refuse(PRICE_CENTS_MESSAGE)
+    const sgd = AMOUNT.test(text) ? Number(text) : refusePrice(PRICE_MESSAGE)
+    if (sgd > MAX_PRICE_SGD) refusePrice(PRICE_MAXIMUM_MESSAGE)
+    if (!isWholeCents(sgd)) refusePrice(PRICE_CENTS_MESSAGE)
     return sgd.toFixed(2)
   })
 

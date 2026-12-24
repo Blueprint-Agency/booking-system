@@ -15,17 +15,14 @@ import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   EDIT_RULE_HINT,
-  draftFromRule,
-  packageRuleBody,
   packageRuleProblem,
   ruleSentence,
-  sameRule,
   wouldCancelCopy,
   type PackageRuleDraft,
 } from "@/lib/package-rule";
-import { classDraft, draftEdited, type ClassDraft } from "@/lib/class-draft";
+import { classDraft, classPatch, draftEdited, type ClassDraft } from "@/lib/class-draft";
 import { bookingsToCancel } from "@/lib/class-seats";
-import { useQuietRefresh } from "@/lib/use-quiet-refresh";
+import { useClassDetail } from "@/lib/use-class-detail";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import {
   SupportingInstructorsField,
@@ -36,8 +33,7 @@ import {
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
-import { useAttention } from "@/components/attention/attention-provider";
-import { ApiError } from "@/lib/api";
+import { ApiError, type Api } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
 import { LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
 import { atLocalTime, localDay } from "@/lib/local-day";
@@ -109,72 +105,31 @@ export default function SessionDetailPage({
 
 /* ------------------------------- Class ------------------------------- */
 
+/** What the Edit class form's pickers list. */
+const readFormOptions = async (api: Api) => {
+  const [instructors, classTypes, rooms] = await Promise.all([
+    fetchActiveInstructors(api),
+    fetchActiveClassTypes(api),
+    fetchActiveRooms(api),
+  ]);
+  return { instructors, classTypes, rooms };
+};
+
+const classError = (err: unknown) => detailError(err, "Class not found.");
+
 function ClassDetail({ id }: { id: string }) {
-  const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const [data, setData] = useState<ScheduleClassDetail | null>(null);
-  const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
-  const [classTypes, setClassTypes] = useState<CatalogClassType[]>([]);
-  const [rooms, setRooms] = useState<CatalogRoom[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const {
+    data,
+    alongside: options,
+    firstLoad,
+    error,
+    changed,
+  } = useClassDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
 
-  // The latest load wins: a refresh begun before an action must not land after
-  // it and put the old roster back.
-  const loadSeq = useRef(0);
-  const load = useCallback(async () => {
-    if (!api) return;
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const [d, ins, ct, rm] = await Promise.all([
-        fetchClassDetail(api, id),
-        fetchActiveInstructors(api),
-        fetchActiveClassTypes(api),
-        fetchActiveRooms(api),
-      ]);
-      if (seq !== loadSeq.current) return;
-      setData(d);
-      setInstructors(ins);
-      setClassTypes(ct);
-      setRooms(rm);
-    } catch (err) {
-      if (seq === loadSeq.current) setError(detailError(err, "Class not found."));
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    const seq = loadSeq.current;
-    try {
-      const d = await fetchClassDetail(api, id);
-      if (seq === loadSeq.current) setData(d);
-    } catch {
-      // A missed refresh keeps the page as it is; the next one tries again.
-    }
-  }, [api, id]);
-  useQuietRefresh(refresh);
-
-  // What was just done here can finish something the bell counts (a free seat
-  // filled, a series extended, the last check-in marked), so its number follows at once.
-  const { refresh: refreshAttention } = useAttention();
-  const changed = useCallback(() => {
-    refreshAttention();
-    return load();
-  }, [load, refreshAttention]);
-
-  // Only the first read shows the spinner; a re-read after an action keeps the
-  // page, and any dialog open on it.
-  if (loading && data?.id !== id) return <LoadingDetail back={BACK} label="class" />;
-  if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
+  if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
+  if (error || !data || !options) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
 
   const state = computeEventState({
     startsAt: data.starts_at,
@@ -269,9 +224,9 @@ function ClassDetail({ id }: { id: string }) {
       />
       <ClassEditor
         data={data}
-        instructors={instructors}
-        classTypes={classTypes}
-        rooms={rooms}
+        instructors={options.instructors}
+        classTypes={options.classTypes}
+        rooms={options.rooms}
         onSaved={changed}
         // An ended class can't be cancelled, as on the instructor's class page.
         onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
@@ -394,31 +349,7 @@ function ClassEditor({
       setErr(problem);
       return;
     }
-    const ruleChanged = !sameRule(packageRule, draftFromRule(filledFrom.package_rule));
-    const patch: ClassPatch = {
-      class_type_id: classTypeId,
-      main_instructor_id: mainInstructorId,
-      instructor_pay_sgd: mainPay.trim() === "" ? null : Number(mainPay),
-      supporting_instructors: supporting.map((s) => ({
-        instructor_id: s.instructorId,
-        pay_sgd: s.pay.trim() === "" ? null : Number(s.pay),
-      })),
-      location_id: locationId,
-      room_id: roomId,
-      // The date and times only when edited: see `changedTimes`.
-      ...changedTimes(timezone, filledFrom, { date, startTime, endTime }),
-      // Only what changed: an imported class can already hold more online
-      // bookings than its online seats, and resending that number is refused.
-      ...(capacity.onlineBooking !== filledFrom.capacity_online
-        ? { capacity_online: capacity.onlineBooking }
-        : {}),
-      ...(capacity.waitlist !== filledFrom.capacity_waitlist
-        ? { capacity_waitlist: capacity.waitlist }
-        : {}),
-      ...(capacity.buffer !== filledFrom.capacity_buffer ? { capacity_buffer: capacity.buffer } : {}),
-      // Only when changed: saving a rule cancels the bookings it no longer accepts.
-      ...(ruleChanged ? { package_rule: packageRuleBody(packageRule) } : {}),
-    };
+    const patch = classPatch(timezone, typed, filledFrom);
     setSaving(true);
     setErr(null);
     try {
@@ -1417,7 +1348,6 @@ function CorporateEditor({
   );
 }
 
-/** The class's three capacity figures, as the capacity fields hold them. */
 /** The studio's wall-clock `HH:MM` of an instant: what the form's time field holds. */
 function toHHMM(timezone: string, iso: string): string {
   return localClock(timezone, iso);

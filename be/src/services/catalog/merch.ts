@@ -54,6 +54,7 @@ export async function createMerch(
     priceSgd: string
   },
 ): Promise<MerchRow> {
+  assertChargeablePrice(input.priceSgd)
   const [row] = await db
     .insert(merch)
     .values({ ...input, tenantId })

@@ -21,7 +21,7 @@ import type { RefundOutcome } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
-import { studioCancelLine } from './booking-email'
+import { CLASSPASS_CANCEL_LINE, studioCancelLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
 import { clientUrl, sessionTimeFormat } from './send-booking-email'
 import { sendPtSessionApprovedEmail } from './send-pt-request-email'
@@ -41,6 +41,7 @@ export async function sendStudioCancelledBookingEmail(
     const [row] = await db
       .select({
         kind: bookings.kind,
+        source: bookings.source,
         used: bookings.creditsOrSessionsUsed,
         clientId: clients.id,
         clientName: clients.name,
@@ -72,7 +73,8 @@ export async function sendStudioCancelledBookingEmail(
         kind: row.kind,
         title: isClass ? (row.className ?? 'Your class') : row.ptInstructorName || 'your instructor',
         date: startsAt ? (await sessionTimeFormat(tenantId)).format(startsAt) : '',
-        refund_line: studioCancelLine(row.kind, input.refundOutcome, row.used ?? 0),
+        refund_line:
+          row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : studioCancelLine(row.kind, input.refundOutcome, row.used ?? 0),
       },
     })
   } catch (err) {
@@ -82,10 +84,15 @@ export async function sendStudioCancelledBookingEmail(
 
 /* ── Something booked moved ────────────────────────────────────────────── */
 
-/** A class or private session as it stood before an edit: what its members knew. */
-export interface ClassBefore {
+/** When and where something booked was, before or after an edit. */
+interface TimeAndPlace {
   startsAt: Date
   locationId: string
+}
+
+/** A class as it stood before an edit: its time and place, and the confirmed bookings on it. */
+export interface ClassBefore extends TimeAndPlace {
+  bookingIds: readonly string[]
 }
 
 async function locationNames(tenantId: string, ids: readonly string[]): Promise<(id: string) => string> {
@@ -96,11 +103,11 @@ async function locationNames(tenantId: string, ids: readonly string[]): Promise<
   return id => rows.find(r => r.id === id)?.name ?? 'the studio'
 }
 
-const sameTimeAndPlace = (a: ClassBefore, b: ClassBefore) =>
+const sameTimeAndPlace = (a: TimeAndPlace, b: TimeAndPlace) =>
   a.startsAt.getTime() === b.startsAt.getTime() && a.locationId === b.locationId
 
 /** The move as the emails state it; `was_when` and `was_where` are empty where it did not move. */
-async function movedVariables(tenantId: string, was: ClassBefore, now: ClassBefore) {
+async function movedVariables(tenantId: string, was: TimeAndPlace, now: TimeAndPlace) {
   const when = await sessionTimeFormat(tenantId)
   const where = await locationNames(tenantId, [was.locationId, now.locationId])
   return {
@@ -114,12 +121,16 @@ async function movedVariables(tenantId: string, was: ClassBefore, now: ClassBefo
 /**
  * An admin moved a class to another time or Location
  * (`services/schedule/classes.ts:updateClass`): every member holding a
- * confirmed booking on it is told, once each. A ClassPass booking's member is
- * not: they are ClassPass's, as on a waitlist promotion. An edit that moved
+ * confirmed booking on it before the edit, and still holding it, is told, once
+ * each. One the same edit promoted from the waitlist is not: their promotion
+ * email gives the time and place as they now are, the only ones they were booked
+ * for. A ClassPass booking's member is not either: they are ClassPass's, as on
+ * a waitlist promotion. An edit that moved
  * nothing a member sees (the room, the capacity, the instructor) sends
  * nothing. One member's failure does not stop the rest.
  */
 export async function sendClassChangedEmails(tenantId: string, classId: string, before: ClassBefore): Promise<void> {
+  if (before.bookingIds.length === 0) return
   let shared
   try {
     const [cls] = await db
@@ -139,6 +150,7 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
         and(
           eq(bookings.tenantId, tenantId),
           eq(bookings.classId, classId),
+          inArray(bookings.id, [...before.bookingIds]),
           eq(bookings.state, 'confirmed'),
           ne(bookings.source, 'classpass'),
         ),
@@ -163,7 +175,7 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
 }
 
 /** A private session as it stood before an edit: its time and place, and who held a seat. */
-export interface PtSessionBefore extends ClassBefore {
+export interface PtSessionBefore extends TimeAndPlace {
   seats: readonly { bookingId: string; clientId: string }[]
 }
 
@@ -173,10 +185,22 @@ export interface PtSessionBefore extends ClassBefore {
  * most one email: a partner who joined, the confirmation; one who left, that
  * the studio cancelled their place; and everyone who stayed, the move, when
  * the time or the Location changed. An edit that did none of these sends
- * nothing.
+ * nothing, and nor does one to a session that had already started, unless it
+ * is moved to a time still to come: staff are correcting the record of what the
+ * members were there for.
  */
 export async function sendPtSessionEditedEmails(tenantId: string, ptSessionId: string, before: PtSessionBefore): Promise<void> {
   try {
+    const [session] = await db
+      .select({ startsAt: ptSessions.startsAt, locationId: ptSessions.locationId, instructorName: staffUsers.name })
+      .from(ptSessions)
+      .innerJoin(staffUsers, eq(staffUsers.id, ptSessions.instructorId))
+      .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, ptSessionId)))
+      .limit(1)
+    if (!session) throw new NotFoundError('pt_session_not_found', { ptSessionId })
+    const now = clockNow()
+    if (before.startsAt <= now && session.startsAt <= now) return
+
     const seated = await db
       .select({ clientId: clients.id, name: clients.name, email: clients.email })
       .from(bookings)
@@ -197,13 +221,6 @@ export async function sendPtSessionEditedEmails(tenantId: string, ptSessionId: s
       await sendStudioCancelledBookingEmail(tenantId, { bookingId: left.bookingId, refundOutcome: booking?.refundOutcome ?? 'n_a' })
     }
 
-    const [session] = await db
-      .select({ startsAt: ptSessions.startsAt, locationId: ptSessions.locationId, instructorName: staffUsers.name })
-      .from(ptSessions)
-      .innerJoin(staffUsers, eq(staffUsers.id, ptSessions.instructorId))
-      .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, ptSessionId)))
-      .limit(1)
-    if (!session) throw new NotFoundError('pt_session_not_found', { ptSessionId })
     if (sameTimeAndPlace(before, session)) return
     const moved = await movedVariables(tenantId, before, session)
     for (const m of seated.filter(s => was.has(s.clientId))) {

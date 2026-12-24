@@ -77,6 +77,9 @@ export function attendanceCapacity(capacities: SeatCapacities): number {
 
 type Reader = typeof db | Tx
 
+/** The booking states that hold a seat, on a class or a private session. */
+export const SEAT_HOLDING_STATES = ['confirmed', 'no_show'] as const
+
 /** Seat counts for many classes at once; a class with no bookings reads all zeros. */
 export async function countSeatsByClass(
   reader: Reader,
@@ -98,7 +101,7 @@ export async function countSeatsByClass(
       and(
         eq(bookings.tenantId, tenantId),
         inArray(bookings.classId, classIds),
-        inArray(bookings.state, ['confirmed', 'no_show']),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )
     .groupBy(bookings.classId)

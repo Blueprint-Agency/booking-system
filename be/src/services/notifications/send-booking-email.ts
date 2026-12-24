@@ -25,7 +25,7 @@ import { emailWhen } from './email-dates'
 import { requireTenantUrl } from '../tenants/urls'
 import { reportError } from '../../shared/logger'
 import { NotFoundError } from '../../shared/errors'
-import { WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
+import { CLASSPASS_CANCEL_LINE, WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
 import { forfeitLine, type EvaluateResult } from '../policy/evaluate-cancellation'
 import type { PurchasedKind } from './purchase-email'
@@ -139,6 +139,7 @@ async function readCancelledBookings(tenantId: string, bookingIds: readonly stri
     .select({
       id: bookings.id,
       kind: bookings.kind,
+      source: bookings.source,
       used: bookings.creditsOrSessionsUsed,
       clientId: clients.id,
       clientName: clients.name,
@@ -282,7 +283,7 @@ export async function sendClassCancelledByStudioEmails(tenantId: string, notices
           client_name: row.clientName,
           class_name: row.className ?? 'Your class',
           date: row.classStartsAt ? batch.when.format(row.classStartsAt) : '',
-          refund_line: classRefundLine(n.returned),
+          refund_line: row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : classRefundLine(n.returned),
         },
       })
     } catch (err) {

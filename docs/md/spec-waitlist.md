@@ -83,10 +83,10 @@ Add `bookings.seat` enum `online | buffer | overbook`, `NOT NULL`, default `onli
 
 - Member self-booking and promotion insert `seat = 'online'`.
 - Staff booking ("Add member", and "Add to class" from the waitlist, §7) inserts `seat = 'online'` while `online_used < capacity_online` — whether or not members are waiting — else `seat = 'buffer'` while `buffer_used < capacity_buffer`, else `seat = 'overbook'` when the caller is an admin who passed `overbook: true`, else 409 `class_full` with `waitlist_open` in the body so the portal can offer the waitlist instead. The buffer is spent only once the class is full online, so a walk-in at a full class still finds it (Mindbody: online capacity sits below total capacity, and the gap is staff's once online is full). Bookings already in a `buffer` seat keep it.
-- Counts, all over `state = 'confirmed'`:
+- Counts, all over `state IN ('confirmed', 'no_show')`: a no-show keeps the seat they were booked in (`be/CONTEXT.md` § Online Seat / Buffer Seat). A private session's booked count follows the same rule.
   - `online_used` = seats `online`
   - `buffer_used` = seats `buffer`
-  - `attending` = all confirmed (the roster count staff see)
+  - `attending` = every booking holding a seat, no-shows included (the roster count staff see)
   - `spots_left` (members) = `max(0, capacity_online − online_used)` — unchanged in meaning.
 - Promotion fires only when `online_used < capacity_online`. A cancelled buffer or overbook booking frees a buffer seat, which does not promote (Mindbody: staff seats are not the queue's). Staff can still "Add to class" from the waitlist into it. A cancelled staff booking that held an online seat frees an online seat, and promotes like any other.
 

@@ -371,6 +371,33 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
 
   /* ── Add to class ────────────────────────────────────────────────── */
 
+  test('WTL-52 staff adding a waiting member inside the window sends them the booking confirmation, once, even with that email switched off', async () => {
+    const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
+    const head = await member(one)
+    const entry = await joined(head, classId)
+    const slug = 'class_booking_confirmed'
+    await harness.db.insert(schema.emailSwitches).values({ tenantId: one.id, slug, enabled: false })
+    harness.clock.set(new Date(Date.now() + 3 * DAY - 20 * HOUR))
+    try {
+      const cancelled = await send('POST', `/portal/admin/bookings/${seated[0]!.bookingId}/cancel`, one.admin.headers, { credit: 'return' })
+      assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+      const res = await addToClass(one.admin, 'admin', classId, entry.entry_id)
+      assert.equal(res.status, 201, JSON.stringify(res.body))
+    } finally {
+      harness.clock.reset()
+      await harness.db
+        .delete(schema.emailSwitches)
+        .where(and(eq(schema.emailSwitches.tenantId, one.id), eq(schema.emailSwitches.slug, slug)))
+    }
+
+    const mail = await harness.db
+      .select({ slug: schema.emailLog.templateSlug, status: schema.emailLog.status, body: schema.emailLog.bodyRendered })
+      .from(schema.emailLog)
+      .where(eq(schema.emailLog.recipientEmail, head.email))
+    assert.deepEqual(mail.map(m => [m.slug, m.status]), [[slug, 'sent']])
+    assert.ok(mail[0]!.body.includes(CLASS_TYPE_NAME))
+  })
+
   test('WTL-09 inside the window a cancel promotes nobody, and staff Add to class books the head of the line', async () => {
     const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
     const head = await member(one)

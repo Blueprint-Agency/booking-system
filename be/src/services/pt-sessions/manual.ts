@@ -25,7 +25,7 @@
  * never touching the other attendee's balance. A seat whose session Activated
  * its package, cancelled in time, returns the package to Dormant.
  */
-import { and, asc, eq, notInArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
@@ -46,6 +46,7 @@ import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors } from '../schedule/roster'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
+import { SEAT_HOLDING_STATES } from '../bookings/seats'
 import { ptSessionCost, type PtSessionType } from './cost'
 import { refuseOnceStarted, refuseTypeChangeOnceStarted } from './started'
 import {
@@ -244,16 +245,16 @@ async function seatMember(
   await assertMember(tx, tenantId, member.clientId)
 
   const seated = await tx
-    .select({ clientId: bookings.clientId })
+    .select({ clientId: bookings.clientId, state: bookings.state })
     .from(bookings)
     .where(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.ptSessionId, session.id),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )
-  if (seated.some(b => b.clientId === member.clientId)) throw new ConflictError('already_booked')
+  if (seated.some(b => b.clientId === member.clientId && b.state === 'confirmed')) throw new ConflictError('already_booked')
   if (seated.length >= session.capacityOnline) throw new ConflictError('session_full')
 
   // One body, one session at a time — unless staff were warned and went ahead.

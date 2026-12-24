@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
-import { classes } from '../../db/schema'
+import { bookings, classes } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
@@ -208,7 +208,7 @@ export async function updateClass(
 ): Promise<ClassRow> {
   // A rule change cancels bookings and promotes from their lines, so it can
   // deadlock with a member's cancel as a promotion can (`cancelBooking`).
-  const { row, ruleChange, before } = await retryingTransaction('Package rule change', async tx => {
+  const { row, ruleChange, movedFrom } = await retryingTransaction('Package rule change', async tx => {
     // The lock booking takes (bookings/book.ts `lockClass`), before anything is
     // read: a booking made meanwhile is counted below, and one made after
     // waits and is judged by the edit.
@@ -320,6 +320,17 @@ export async function updateClass(
     if (patch.capacityBuffer !== undefined) set.capacityBuffer = patch.capacityBuffer
     if (patch.creditCost !== undefined) set.creditCost = patch.creditCost
 
+    // Who was booked before the edit, for the emails a move owes them: a rule
+    // change below can promote someone who never knew the old time.
+    const movesClass =
+      newStartsAt.getTime() !== existing.startsAt.getTime() || newLocationId !== existing.locationId
+    const bookedBefore = movesClass
+      ? await tx
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), eq(bookings.state, 'confirmed')))
+      : []
+
     // Who taught it before the edit, for the Updates it may owe them.
     const instructorsBefore = await readInstructors(tenantId, 'class', id)
 
@@ -362,13 +373,17 @@ export async function updateClass(
       before: { ...snapshotOf(existing), ...instructorsBefore },
       after: { ...snapshotOf(row), ...instructorsAfter },
     })
-    return { row, ruleChange, before: { startsAt: existing.startsAt, locationId: existing.locationId } }
+    return {
+      row,
+      ruleChange,
+      movedFrom: movesClass
+        ? { startsAt: existing.startsAt, locationId: existing.locationId, bookingIds: bookedBefore.map(b => b.id) }
+        : null,
+    }
   })
 
   // Its booked members are told when it moved to another time or place.
-  if (row.startsAt.getTime() !== before.startsAt.getTime() || row.locationId !== before.locationId) {
-    afterCommit(() => sendClassChangedEmails(tenantId, id, before))
-  }
+  if (movedFrom) afterCommit(() => sendClassChangedEmails(tenantId, id, movedFrom))
 
   // Once the request's transaction has committed (`afterCommit`), never inside
   // it: this transaction is only a savepoint of the request's.

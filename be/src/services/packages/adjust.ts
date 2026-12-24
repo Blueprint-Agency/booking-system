@@ -191,6 +191,9 @@ export interface SetCrossLocationInput {
   actedByStaffId: string
 }
 
+/** How an adjustment that attached an Add-On starts: Finance finds them by it, so rows already written fix its wording. */
+export const ADD_ON_ATTACHED_REASON = 'Cross-Location Add-On added at '
+
 /**
  * Staff attach or remove a **Cross-Location Add-On** (§5). Logged as a delta-0
  * manual_adjustment carrying the reason, exactly how an expiry-only edit is
@@ -210,7 +213,7 @@ export async function setCrossLocationAddOn(
     const reason =
       input.paidSgd === null
         ? `Cross-Location Add-On removed: ${input.reason.trim()}`
-        : `Cross-Location Add-On added at $${input.paidSgd}: ${input.reason.trim()}`
+        : `${ADD_ON_ATTACHED_REASON}$${input.paidSgd}: ${input.reason.trim()}`
 
     await tx
       .update(clientPackages)

@@ -77,7 +77,7 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // `recipient_name` is the reader: `emailEveryAdmin` fills it per admin.
   checkin_nag: ['recipient_name','instructor_name', 'session_label', 'date', 'pending_count', 'checkin_url'],
   instructor_cancel_class: ['recipient_name', 'class_name', 'date', 'instructor_name', 'reason', 'refunded_count'],
-  leave_request_submitted: ['recipient_name', 'instructor_name', 'leave_type', 'dates', 'days', 'reason', 'cap_warning'],
+  leave_request_submitted: ['recipient_name', 'instructor_name', 'leave_type', 'dates', 'short_dates', 'days', 'reason', 'cap_warning'],
   // The applicant's own leave page, by role.
   leave_approved: ['instructor_name', 'leave_type', 'dates', 'days', 'leave_url'],
   leave_rejected: ['instructor_name', 'leave_type', 'dates', 'days', 'reason', 'leave_url'],

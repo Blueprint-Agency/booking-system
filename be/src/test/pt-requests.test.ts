@@ -3805,6 +3805,43 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     }
   })
 
+  test('SCH-88, PT-193 a private session\'s no-show keeps the place they were booked in: the calendar still counts it, and nobody else is added into it', async () => {
+    const shown = await member(one, 'Nia Shown')
+    const absent = await member(one, 'Noa Absent')
+    const extra = await member(one, 'Ned Extra')
+    for (const who of [shown, absent, extra]) await givePt(one, who, '2on1')
+    const { sessionId } = await manualSession(
+      // Well past the slots `far` hands out, so the other tests keep theirs.
+      await adminManual(adminAtOne, [{ client_id: shown.clientId }, { client_id: absent.clientId }], {
+        sessionType: '2on1',
+        startsAt: new Date(Date.now() + 80 * DAY),
+      }),
+    )
+    await harness.db
+      .update(schema.ptSessions)
+      .set({ startsAt: new Date(Date.now() - 10 * MINUTE), endsAt: new Date(Date.now() + 50 * MINUTE) })
+      .where(eq(schema.ptSessions.id, sessionId))
+    const seat = (await bookingOf(sessionId, absent))!
+    await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/bookings/${seat.id}/no-show`, { method: 'POST', headers: adminAtOne.headers }),
+      200,
+    )
+    assert.equal((await bookingOf(sessionId, absent))!.state, 'no_show')
+
+    for (const [path, by] of [
+      ['/api/v1/portal/instructor/schedule?type=pt', coachA],
+      ['/api/v1/portal/admin/schedule?type=pt', adminAtOne],
+    ] as const) {
+      const res = await expectStatus(await harness.app.request(path, { headers: by.headers }), 200)
+      const entry = (res.entries as any[]).find(e => e.id === sessionId)
+      assert.equal(entry?.booked_count, 2, path)
+      assert.equal(entry.capacity, 2, path)
+    }
+
+    const full = await expectStatus(await adminAddMember(adminAtOne, sessionId, { client_id: extra.clientId }), 409)
+    assert.equal(full.error, 'session_full')
+  })
+
   test('PKG-46 an Admin setting a package\'s expiry before a live session or class it pays for is refused with the earliest date allowed; a cancelled one no longer holds it', async () => {
     const editExpiry = (who: Member, clientPackageId: string, expiresAt: Date) =>
       harness.app.request(`/api/v1/portal/admin/clients/${who.clientId}/packages/${clientPackageId}/expiry`, {

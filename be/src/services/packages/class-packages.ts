@@ -9,7 +9,7 @@ import {
   entityMoveOf,
   entityScopeForSlug,
 } from '../catalog/entities'
-import { replacePromotionsForParent, type PromotionWriteInput } from './promotions'
+import { keepPromotionsChargeable, replacePromotionsForParent, type PromotionWriteInput } from './promotions'
 
 export type ClassPackageRow = typeof classPackages.$inferSelect
 /** What a class package is: a trial is a tick on one of these (`isTrial`), not a kind. */
@@ -97,6 +97,7 @@ export async function createClassPackage(
   input: CreateClassPackageInput,
 ): Promise<ClassPackageRow> {
   validateKindFields(input, input.kind)
+  assertChargeablePrice(input.priceSgd)
   const entityId = await entityForNewPackage(tenantId, input.entityId)
   const [row] = await db
     .insert(classPackages)
@@ -207,7 +208,7 @@ export async function updateClassPackageWithPromotions(
   promotions: PromotionWriteInput[] | undefined,
   actorStaffId: string,
 ): Promise<ClassPackageRow> {
-  return db.transaction(async () => {
+  return keepPromotionsChargeable(tenantId, 'class_package', id, async () => {
     const row = await updateClassPackage(tenantId, id, patch)
     if (promotions !== undefined) {
       await replacePromotionsForParent(tenantId, 'class_package', id, promotions, actorStaffId)

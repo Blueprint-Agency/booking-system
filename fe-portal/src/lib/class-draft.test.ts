@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classDraft, draftEdited, type EditableClass } from "./class-draft";
+import { classDraft, classPatch, draftEdited, type ClassDraft, type EditableClass } from "./class-draft";
 
 const SINGAPORE = "Asia/Singapore";
 
@@ -25,6 +25,49 @@ test("the form reads a class on the studio's clock", () => {
   assert.deepEqual([d.date, d.startTime, d.endTime], ["2026-08-12", "09:00", "10:00"]);
   assert.equal(d.mainPay, "40");
   assert.deepEqual(d.supporting, [{ instructorId: "helper", pay: "" }]);
+});
+
+test("SCH-87 a save sends only the fields edited here, so one another admin changed meanwhile is not put back", () => {
+  const filledFrom = stored();
+  const form = classDraft(SINGAPORE, filledFrom);
+  const patch = (over: Partial<ClassDraft>) => classPatch(SINGAPORE, { ...form, ...over }, filledFrom);
+
+  assert.deepEqual(patch({}), {});
+  assert.deepEqual(patch({ classTypeId: "other" }), { class_type_id: "other" });
+  assert.deepEqual(patch({ roomId: "big" }), { room_id: "big" });
+  assert.deepEqual(patch({ locationId: "loc-2", roomId: "room-2" }), { location_id: "loc-2", room_id: "room-2" });
+  assert.deepEqual(patch({ endTime: "10:30" }), { ends_at: "2026-08-12T02:30:00.000Z" });
+  assert.deepEqual(patch({ capacity: { ...form.capacity, waitlist: 0 } }), { capacity_waitlist: 0 });
+  assert.deepEqual(patch({ packageRule: { mode: "only", packageIds: ["p"] } }), {
+    package_rule: { mode: "only", package_ids: ["p"] },
+  });
+});
+
+test("SCH-87 pay is sent when it was edited, and with a new main instructor, whose pay it then is", () => {
+  const filledFrom = stored();
+  const form = classDraft(SINGAPORE, filledFrom);
+  const patch = (over: Partial<ClassDraft>) => classPatch(SINGAPORE, { ...form, ...over }, filledFrom);
+
+  assert.deepEqual(patch({ mainPay: "55.5" }), { instructor_pay_sgd: 55.5 });
+  assert.deepEqual(patch({ mainPay: " " }), { instructor_pay_sgd: null });
+  assert.deepEqual(patch({ mainInstructorId: "new" }), { main_instructor_id: "new", instructor_pay_sgd: 40 });
+
+  // The list goes whole once edited, but a row's pay only where it was typed:
+  // Finance may have priced the others since.
+  assert.deepEqual(
+    patch({ supporting: [...form.supporting, { instructorId: "second", pay: "" }, { instructorId: "third", pay: "20" }] }),
+    {
+      supporting_instructors: [
+        { instructor_id: "helper" },
+        { instructor_id: "second", pay_sgd: null },
+        { instructor_id: "third", pay_sgd: 20 },
+      ],
+    },
+  );
+  assert.deepEqual(patch({ supporting: [{ instructorId: "helper", pay: "15" }] }), {
+    supporting_instructors: [{ instructor_id: "helper", pay_sgd: 15 }],
+  });
+  assert.deepEqual(patch({ supporting: [] }), { supporting_instructors: [] });
 });
 
 test("SCH-86 an untouched form follows a refresh; one half typed in does not", () => {

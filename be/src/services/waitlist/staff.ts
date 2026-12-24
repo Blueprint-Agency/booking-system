@@ -29,6 +29,7 @@ import { beforeWindow } from './rules'
 import { lineState, listForClass, waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
 import { sendPromotionEmails } from './promote'
+import { sendClassBookingEmail } from '../notifications/send-booking-email'
 
 export type StaffRole = 'admin' | 'instructor'
 
@@ -143,13 +144,13 @@ export interface StaffPromoteInput {
  * page), and its member is never emailed.
  *
  * The member is emailed as an automatic promotion would email them only while
- * the free cancel the email promises is still theirs — before the window. Inside
- * it staff are booking by hand, and the email would promise a free cancel the
- * member no longer has.
+ * the free cancel that email promises is still theirs — before the window.
+ * Inside it they get the confirmation any booking staff make for a member sends
+ * (prd.md §7.3), which promises none.
  */
 export async function staffPromote(tenantId: string, input: StaffPromoteInput): Promise<BookClassResult> {
   const now = clockNow()
-  const { booking, promotion, emailable } = await db.transaction(async tx => {
+  const { booking, promotion, email } = await db.transaction(async tx => {
     const cls = await lockClass(tx, tenantId, input.classId)
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertMayWorkClass(input.actor, cls)
@@ -207,16 +208,22 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
       .set({ status: 'promoted', bookingId: booking.bookingId, resolvedAt: now, resolvedBy: input.actor.staffId })
       .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, entry.id)))
 
+    // A ClassPass member is not ours to email.
+    const email = entry.classpassReservationId
+      ? null
+      : beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now)
+        ? ('promotion' as const)
+        : ('confirmation' as const)
     return {
       booking,
       promotion: { entryId: entry.id, bookingId: booking.bookingId, clientId: entry.clientId, classId: cls.id },
-      // A ClassPass member is not ours to email.
-      emailable: !entry.classpassReservationId && beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now),
+      email,
     }
   })
 
   // Once the request's transaction has committed (`afterCommit`), never inside it.
-  if (emailable) afterCommit(() => sendPromotionEmails(tenantId, [promotion]))
+  if (email === 'promotion') afterCommit(() => sendPromotionEmails(tenantId, [promotion]))
+  if (email === 'confirmation') afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId, 'staff'))
   return booking
 }
 

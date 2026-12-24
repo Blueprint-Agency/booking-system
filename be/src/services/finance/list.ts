@@ -10,7 +10,8 @@
  * session that owes pay" means; Finance does not get a second opinion on it.
  *
  * Money IN comes from these places, none of which are a ledger table:
- *   - client_packages                  → purchase (and its Cross-Location Add-On)
+ *   - client_packages                  → purchase (and the Cross-Location Add-On bought with it)
+ *   - purchases (add-on)               → a Cross-Location Add-On bought on its own
  *   - bookings (kind = 'workshop')     → workshop_ticket
  *   - purchases (workshop, no member)  → workshop_ticket of a deleted member
  *   - stripe_payments (corporate)      → corporate
@@ -20,17 +21,18 @@
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages, classPackages, ptPackages, promoCodes } from '../../db/schema/packages'
 import { bookings } from '../../db/schema/bookings'
-import { purchases, stripePayments } from '../../db/schema/ledger'
+import { manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import { locations, merchOrders } from '../../db/schema/catalog'
 import { workshops } from '../../db/schema/schedule'
 import { clients } from '../../db/schema/identity'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
 import { heldPackageEntityId } from '../catalog/entities'
+import { ADD_ON_ATTACHED_REASON } from '../packages/adjust'
 import type { KeptWorkshopTicket } from '../clients/kept-workshop-ticket'
 import { NO_ENTITY, nameEntities, purchaseEntities } from './entity'
 import type { MoneyEvent, MoneyEventType } from './events'
@@ -185,26 +187,38 @@ const refundOfRevenue = (tenantId: string) =>
     ),
   )
 
+interface AddOnSale {
+  purchaseId: string
+  soldAt: Date
+  totalSgd: string
+  /** When the last of its money went back; null while the studio holds any of it. */
+  refundedAt: Date | null
+}
+
 /**
  * The Cross-Location Add-Ons bought on their own, against a plan the member
  * already held (§5): each is a sale of its own, on a Purchase of its own whose
  * payment names the plan, and it belongs to the day THAT sale settled — not to
  * the plan's, which may be months earlier and in a month already closed.
  *
- * Keyed by plan. A plan carries one Add-On, so the earliest such sale is the
- * one that filled its column; a later one lost a race and delivered nothing
- * (services/billing/webhook-handler.ts). Read over the whole history, like the
- * refund tags: the plan and the Add-On sit in different periods by design.
- * An Add-On bought with the plan, or attached by staff, has no sale of its own
- * and is not here: it sits on the plan's date.
+ * Every settled one, by plan, oldest first. A plan carries one Add-On at a
+ * time, but may have been sold several: one refunded and bought again, or two
+ * checkouts paid at once, the second of which bought nothing and is money the
+ * studio holds until it is refunded (PAY-102). Read over the whole history,
+ * like the refund tags: the plan and the Add-On sit in different periods by
+ * design. An Add-On bought with the plan, or attached by staff, has no sale of
+ * its own and is not here (`addOnsOnThePlan`).
  */
-async function standaloneAddOnSales(tenantId: string): Promise<Map<string, { purchaseId: string; soldAt: Date }>> {
+async function standaloneAddOnSales(tenantId: string): Promise<Map<string, AddOnSale[]>> {
   const rows = await db
     .select({
       planId: stripePayments.clientPackageId,
       purchaseId: purchases.id,
+      status: purchases.status,
+      totalSgd: purchases.totalSgd,
       settledAt: purchases.settledAt,
       createdAt: purchases.createdAt,
+      refundedAt: stripePayments.refundedAt,
     })
     .from(stripePayments)
     .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
@@ -213,18 +227,58 @@ async function standaloneAddOnSales(tenantId: string): Promise<Map<string, { pur
         eq(stripePayments.tenantId, tenantId),
         isNotNull(stripePayments.clientPackageId),
         eq(purchases.kind, 'cross_location_add_on'),
-        // Settled: an open one has filled no column yet, and an abandoned one never will.
+        // Settled: an open one is no sale yet, and an abandoned one never will be.
         inArray(purchases.status, ['paid', 'refunded']),
       ),
     )
-  const byPlan = new Map<string, { purchaseId: string; soldAt: Date }>()
+  const byPlan = new Map<string, AddOnSale[]>()
   for (const r of rows) {
     if (r.planId == null) continue
-    const soldAt = r.settledAt ?? r.createdAt
-    const seen = byPlan.get(r.planId)
-    if (!seen || soldAt < seen.soldAt) byPlan.set(r.planId, { purchaseId: r.purchaseId, soldAt })
+    const sales = byPlan.get(r.planId) ?? []
+    byPlan.set(r.planId, sales)
+    const refundedAt = r.status === 'refunded' ? r.refundedAt : null
+    // One row per payment, so a Part Payment's cards are one sale.
+    const seen = sales.find(s => s.purchaseId === r.purchaseId)
+    if (!seen) {
+      sales.push({ purchaseId: r.purchaseId, soldAt: r.settledAt ?? r.createdAt, totalSgd: r.totalSgd, refundedAt })
+    } else if (refundedAt && (!seen.refundedAt || refundedAt > seen.refundedAt)) {
+      seen.refundedAt = refundedAt
+    }
   }
+  for (const sales of byPlan.values()) sales.sort((a, b) => a.soldAt.getTime() - b.soldAt.getTime())
   return byPlan
+}
+
+/**
+ * Whether a plan's Add-On column is a sale the plan itself carries: an Add-On
+ * bought with it, or attached by staff. On a plan whose Add-On was also bought
+ * on its own, the column records that sale (or staff's correction of it), which
+ * is listed from its own Purchase and must not be counted twice; it is the
+ * plan's again only once every such sale was refunded and staff attached
+ * another afterwards.
+ */
+async function addOnsOnThePlan(
+  tenantId: string,
+  sales: ReadonlyMap<string, AddOnSale[]>,
+): Promise<(planId: string) => boolean> {
+  const allRefunded = [...sales].filter(([, own]) => own.every(s => s.refundedAt)).map(([planId]) => planId)
+  const attached = allRefunded.length
+    ? await db
+        .select({ planId: manualAdjustments.clientPackageId, createdAt: manualAdjustments.createdAt })
+        .from(manualAdjustments)
+        .where(
+          and(
+            eq(manualAdjustments.tenantId, tenantId),
+            inArray(manualAdjustments.clientPackageId, allRefunded),
+            like(manualAdjustments.reason, `${ADD_ON_ATTACHED_REASON}%`),
+          ),
+        )
+    : []
+  return planId => {
+    const own = sales.get(planId)
+    if (!own) return true
+    return attached.some(a => a.planId === planId && own.every(s => s.refundedAt && a.createdAt > s.refundedAt))
+  }
 }
 
 /**
@@ -298,8 +352,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   // an inner join would quietly delete that money from every closed month.
 
   const addOnSales = await standaloneAddOnSales(tenantId)
-  // The plans whose own Add-On sale falls in the window, whatever the plan's own date.
-  const addOnPlansInWindow = [...addOnSales].filter(([, s]) => inWindow(s.soldAt, filter)).map(([planId]) => planId)
+  const addOnIsThePlans = await addOnsOnThePlan(tenantId, addOnSales)
+  // The plans with an Add-On sale of its own in the window, whatever the plan's own date.
+  const addOnPlansInWindow = [...addOnSales]
+    .filter(([, own]) => own.some(s => inWindow(s.soldAt, filter)))
+    .map(([planId]) => planId)
   const purchasedInWindow = within(clientPackages.purchasedAt, filter)
 
   // -- package purchases, and the Add-Ons hanging off them --------------------
@@ -555,33 +612,50 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       // because nobody paid for one, whatever a row might claim.
       methods: r.complimentary ? [] : paidWith.forPurchase(r.purchaseId),
     })
-    // The Add-On's own line. The column IS what the member paid for it, and it
-    // is not part of the plan's List Price, so it is its own Money Event with
-    // no discount — never a discount on the plan.
-    //
+    // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
+    // so each is its own Money Event with no discount — never a discount on the
+    // plan.
+    const addOns: { at: Date; amountSgd: string; purchaseId: string | null; complimentary: boolean }[] = []
+    // Bought with the plan, it is part of the plan's sale: its date, its Refund,
+    // how it was paid. One given with a comped plan was given too, at $0.
+    const onThePlan = r.crossLocationPaidSgd != null && addOnIsThePlans(r.id)
+    if (r.crossLocationPaidSgd != null && onThePlan) {
+      addOns.push({
+        at: r.purchasedAt,
+        amountSgd: r.crossLocationPaidSgd,
+        purchaseId: r.purchaseId,
+        complimentary: r.complimentary,
+      })
+    }
     // Bought on its own, it is a sale of its own: on that sale's date, and
     // refunded when THAT Purchase was — the plan's Refund does not return it.
-    // Bought with the plan, it is part of the plan's sale in both respects.
-    const ownSale = addOnSales.get(r.id)
-    const addOnAt = ownSale?.soldAt ?? r.purchasedAt
-    if (r.crossLocationPaidSgd != null && inWindow(addOnAt, filter)) {
+    // Sold once, the column is still what it was paid at, staff's correction of
+    // it included. Sold again, the column speaks for one sale only, so each
+    // states its own Purchase's total.
+    const own = addOnSales.get(r.id) ?? []
+    const corrected = own.length === 1 && !onThePlan ? r.crossLocationPaidSgd : null
+    for (const s of own) {
+      addOns.push({ at: s.soldAt, amountSgd: corrected ?? s.totalSgd, purchaseId: s.purchaseId, complimentary: false })
+    }
+    for (const [i, a] of addOns.entries()) {
+      if (!inWindow(a.at, filter)) continue
       events.push({
         ...base,
         kind: 'addon',
         type: 'addon',
-        id: r.id,
+        // The plan's first Add-On goes by the plan's id. Any other goes by its
+        // own Purchase's, so no two rows share a key.
+        id: i === 0 ? r.id : a.purchaseId!,
         entityId,
-        occurredAt: addOnAt,
+        occurredAt: a.at,
         party: r.clientName,
         locationId: r.locationId,
         locationName: r.locationName,
-        listPriceSgd: r.crossLocationPaidSgd,
-        paidSgd: r.crossLocationPaidSgd,
-        refunded: purchaseRefunded(ownSale?.purchaseId ?? r.purchaseId),
-        // An Add-On given with a comped plan was given too, at $0. It totals to
-        // nothing either way; saying so keeps the two lines telling one story.
-        complimentary: r.complimentary,
-        methods: r.complimentary ? [] : paidWith.forAddOn(r.id, r.purchaseId),
+        listPriceSgd: a.amountSgd,
+        paidSgd: a.amountSgd,
+        refunded: purchaseRefunded(a.purchaseId),
+        complimentary: a.complimentary,
+        methods: a.complimentary ? [] : paidWith.forPurchase(a.purchaseId),
       })
     }
   }
@@ -680,7 +754,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
 
 /**
  * How every paid thing in the studio was paid, keyed every way a Money Event
- * names its money: by Purchase, by payment, by intent, by plan.
+ * names its money: by Purchase, by payment, by intent.
  *
  * ponytail: read over the studio's whole history rather than the filtered
  * window, like the refund tags above — a Money Event's date and its payments'
@@ -694,7 +768,6 @@ async function paymentMethods(tenantId: string) {
       id: stripePayments.id,
       purchaseId: stripePayments.purchaseId,
       intent: stripePayments.paymentIntentId,
-      clientPackageId: stripePayments.clientPackageId,
       method: stripePayments.method,
       cardBrand: stripePayments.cardBrand,
       cardLast4: stripePayments.cardLast4,
@@ -720,16 +793,12 @@ async function paymentMethods(tenantId: string) {
   const byPurchase = new Map<string, PaymentMethod[]>()
   const byPayment = new Map<string, PaymentMethod>()
   const byIntent = new Map<string, PaymentMethod>()
-  const byPlan = new Map<string, { purchaseId: string; method: PaymentMethod }[]>()
   for (const p of payments) {
     const m = providerMethod(p)
     if (!m) continue
     byPurchase.set(p.purchaseId, [...(byPurchase.get(p.purchaseId) ?? []), m])
     byPayment.set(p.id, m)
     byIntent.set(p.intent, m)
-    if (p.clientPackageId) {
-      byPlan.set(p.clientPackageId, [...(byPlan.get(p.clientPackageId) ?? []), { purchaseId: p.purchaseId, method: m }])
-    }
   }
   const offlineByPurchase = new Map<string, PaymentMethod>()
   for (const o of offline) {
@@ -746,15 +815,6 @@ async function paymentMethods(tenantId: string) {
     forPurchase,
     forPayment: (id: string) => one(byPayment.get(id)),
     forIntent: (intent: string | null) => (intent == null ? [] : one(byIntent.get(intent))),
-    /**
-     * A Cross-Location Add-On's. Bought on its own it is a sale of its own,
-     * whose payment names the plan (§5); bought with the plan it is part of the
-     * plan's sale and was paid the same way.
-     */
-    forAddOn: (planId: string, planPurchaseId: string | null): PaymentMethod[] => {
-      const own = (byPlan.get(planId) ?? []).filter(p => p.purchaseId !== planPurchaseId)
-      return own.length > 0 ? own.map(p => p.method) : forPurchase(planPurchaseId)
-    },
   }
 }
 

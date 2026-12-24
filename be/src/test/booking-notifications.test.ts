@@ -1004,6 +1004,38 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     assert.match(mail[0]!.text, /did not use any credits, so nothing was taken from your package\./)
   })
 
+  test('NTF-76 a ClassPass booking the studio cancels, alone or with its class, is told to ask ClassPass about its credits, never that nothing was taken', async () => {
+    const cancelledMail = async (cancel: (classId: string, bookingId: string) => Response | Promise<Response>) => {
+      const cy = await member(one, 'Cy')
+      const classId = await addClass(one)
+      const [booking] = await harness.db
+        .insert(schema.bookings)
+        .values({
+          tenantId: one.id,
+          clientId: cy.clientId,
+          kind: 'class',
+          classId,
+          source: 'classpass',
+          classpassReservationId: randomUUID(),
+          creditsOrSessionsUsed: 0,
+          ...codes(),
+        })
+        .returning({ id: schema.bookings.id })
+      drain()
+      await expectStatus(await cancel(classId, booking!.id), 200)
+      return drain().filter(m => m.to === cy.email)
+    }
+    const alone = await cancelledMail((_, bookingId) => staffCancel(one.admin, 'admin', bookingId, 'return'))
+    const withClass = await cancelledMail(classId => staffPost(one.admin, `admin/schedule/classes/${classId}/cancel`))
+
+    assert.deepEqual(alone.map(m => m.template), ['booking_cancelled_by_studio'])
+    assert.deepEqual(withClass.map(m => m.template), ['admin_cancel_class'])
+    for (const { text } of [...alone, ...withClass]) {
+      assert.match(text, /You booked this class through ClassPass, so ask ClassPass about any credits you spent on it\./)
+      assert.doesNotMatch(text, /your package|did not use any credits/)
+    }
+  })
+
   /* ── NTF-64: a booked class moved ───────────────────────────────────── */
 
   const staffPatch = (who: Staff, path: string, body: unknown) =>

@@ -256,11 +256,11 @@ What a product cost on the day it was bought, before any Promotion or Promo Code
 _Avoid_: original price, full price, RRP, catalogue price, price
 
 **Promotion**:
-A price cut the studio publishes on one product. It applies itself at purchase while its window is open, and the member types nothing. Contrast a **Promo Code**, which the member must type.
+A price cut the studio publishes on one product. It applies itself at purchase while its window is open, and the member types nothing. It may take the price to S$0, or leave at least S$0.50, the least a card can be charged; one that would leave less is refused when it is saved, as is a price change that would make it so. Contrast a **Promo Code**, which the member must type.
 _Avoid_: promo, sale, offer, deal, discount
 
 **Promo Code**:
-A price cut the member must type at checkout to receive. One code reaches across products, and it may be capped in total and is always capped at one use per member. Its text is unique **per Tenant**, not across the platform: two studios each running a code called SUMMER is normal, and a member typing it always gets their own studio's terms. Contrast a **Promotion**, which applies itself.
+A price cut the member must type at checkout to receive. One code reaches across products, and it may be capped in total and is always capped at one use per member. Its text is unique **per Tenant**, not across the platform: two studios each running a code called SUMMER is normal, and a member typing it always gets their own studio's terms. A code that would leave a product at S$0.01 to S$0.49 is refused for that product, when it is typed and at checkout. Contrast a **Promotion**, which applies itself.
 _Avoid_: promo, coupon, voucher, discount code
 
 **Redemption**:
@@ -268,7 +268,7 @@ One member's single use of one Promo Code. It is Held when their checkout begins
 _Avoid_: use, usage, claim, application
 
 **Hold**:
-The claim a Redemption places on a Promo Code while a checkout is in progress. It occupies one of the code's places, and it lapses by itself when the checkout is abandoned. Nothing releases it by hand. A member's second checkout on the same code — another tab, or coming back — takes their Hold over, and the earlier checkout's payment page is expired first, so a code discounts one paid sale per member however many pages were opened; one already paid is refused as "already used".
+The claim a Redemption places on a Promo Code while a checkout is in progress. It occupies one of the code's places, and it lapses by itself when the checkout is abandoned. Nothing releases it by hand. A member's second checkout on the same code — another tab, or coming back — takes their Hold over, and the earlier checkout's payment page is expired first, so a code discounts one paid sale per member however many pages were opened; one already paid is refused as "already used". A **PayNow Payment** is the one sale a lapsed Hold never costs the member: they press "I've made the payment" after the money has left, so it is always accepted at the discounted price, and the place is kept while staff look for the money. If the code's last place went to someone else meanwhile, the code goes one over its cap.
 _Avoid_: reservation, lock, pending, soft-booked
 
 ### Refunds

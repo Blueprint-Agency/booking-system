@@ -45,8 +45,9 @@ const UNDO_MS = 8_000;
  * sheet below it. Portalled to the body because the top bar's backdrop blur
  * would otherwise become the containing block of a `fixed` child.
  *
- * It reads the full list each time it opens, and again when either count moves
- * while it is open, so what it shows is what the bell counts. A To do row that
+ * It reads the full list each time it opens, and again while it is open when
+ * either count moves or anything asks for a refresh, so what it shows is what
+ * the bell counts. A To do row that
  * stands for several situations opens a list of them in place of the tab.
  */
 export function AttentionPanel({
@@ -57,7 +58,7 @@ export function AttentionPanel({
   returnFocusTo: RefObject<HTMLElement | null>;
 }) {
   const { api, accessibleLocations, setActiveLocationId } = useWorkspace();
-  const { summary, refresh } = useAttention();
+  const { summary, refresh, refreshes } = useAttention();
   const [tab, setTab] = useState<Tab>(() => openingTab(summary));
   const [data, setData] = useState<AttentionPanelData | null>(null);
   const [older, setOlder] = useState<AttentionUpdate[]>([]);
@@ -69,8 +70,6 @@ export function AttentionPanel({
   const [opened, setOpened] = useState<AttentionItem | null>(null);
   const [lines, setLines] = useState<AttentionLines | null>(null);
   const [linesFailed, setLinesFailed] = useState(false);
-  // Bumped to read what is shown once more: Try again, a dismissal that failed, an Undo.
-  const [attempt, setAttempt] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
   const counts = `${summary?.needs_action ?? 0}:${summary?.unread_updates ?? 0}`;
 
@@ -94,7 +93,7 @@ export function AttentionPanel({
     return () => {
       cancelled = true;
     };
-  }, [api, counts, attempt]);
+  }, [api, counts, refreshes]);
 
   const openedId = opened?.id ?? null;
   useEffect(() => {
@@ -117,7 +116,7 @@ export function AttentionPanel({
     return () => {
       cancelled = true;
     };
-  }, [api, openedId, attempt]);
+  }, [api, openedId, refreshes]);
 
   function openLines(item: AttentionItem) {
     setLines(null);
@@ -243,12 +242,6 @@ export function AttentionPanel({
   }
   const showLocation = accessibleLocations.length > 1;
 
-  /** Read the counts and what is shown again. */
-  function reread() {
-    refresh();
-    setAttempt((n) => n + 1);
-  }
-
   /**
    * An admin's studio-wide "do nothing is fine". The row goes at once and a
    * toast offers Undo; there is no question first. A 404 means it was already
@@ -271,13 +264,15 @@ export function AttentionPanel({
         duration: UNDO_MS,
         action: { label: "Undo", onClick: () => void undoDismissal(item) },
       });
-      refresh();
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 404)) {
         reportError(err, { scope: "attention-dismiss" });
         toast.error("Couldn't hide that. Try again.");
       }
-      reread();
+    } finally {
+      // The panel too: a line dismissed inside an opened row changes that row's
+      // own count and total, and may leave the bell's number as it was.
+      refresh();
     }
   }
 
@@ -290,7 +285,7 @@ export function AttentionPanel({
       reportError(err, { scope: "attention-dismiss-undo" });
       toast.error("Couldn't undo that.");
     } finally {
-      reread();
+      refresh();
     }
   }
 
@@ -309,7 +304,7 @@ export function AttentionPanel({
   const tryAgain = () => {
     setFailed(false);
     setLinesFailed(false);
-    reread();
+    refresh();
   };
 
   function tabContent() {

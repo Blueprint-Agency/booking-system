@@ -8,6 +8,7 @@ import { globalPolicy } from '../../db/schema/policy'
 import { staffUsers } from '../../db/schema/identity'
 import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase, lockOccupancy } from '../schedule/occupancy'
 import type { Tx } from '../schedule/roster'
+import { formatDateRange } from '../attention/format'
 import { recordUpdate } from '../attention/updates'
 import { emailEveryAdmin, sendTemplatedEmail } from '../notifications/send'
 import { reportError } from '../../shared/logger'
@@ -1300,6 +1301,9 @@ async function emailAdminsOfSubmission(
       instructor_name: await staffName(tenantId, row.staffUserId, 'A staff member'),
       leave_type: row.type,
       dates: formatDates(row),
+      // For the subject: "18–20 Aug", with the year only when it is another one.
+      short_dates:
+        formatDateRange(row.startDate, row.endDate, (await studioToday(tenantId)).slice(0, 4)) + HALF_DAY_LABEL[row.halfDay],
       days: String(Number(row.days)),
       reason: row.reason,
       cap_warning: capWarning,

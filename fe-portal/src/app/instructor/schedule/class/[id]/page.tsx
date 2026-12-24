@@ -1,5 +1,5 @@
 "use client";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useState } from "react";
 import { Ban } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
@@ -16,9 +16,8 @@ import {
 } from "@/components/schedule/event-detail";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
 import { bookingsToCancel } from "@/lib/class-seats";
-import { useQuietRefresh } from "@/lib/use-quiet-refresh";
+import { useClassDetail } from "@/lib/use-class-detail";
 import { useWorkspace } from "@/lib/workspace-context";
-import { useAttention } from "@/components/attention/attention-provider";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
@@ -28,6 +27,15 @@ import { fetchInstructorClass, type InstructorClassDetail } from "@/lib/schedule
 import { ruleSentence } from "@/lib/package-rule";
 
 const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My schedule" };
+
+function classError(err: unknown): string {
+  // A switch's refusal is a 403 too, so it is named before ownership is.
+  const refused = permissionRefusal(err);
+  if (refused) return refused;
+  if (!(err instanceof ApiError)) return "Network error";
+  if (err.status === 403) return "This class is not one you are teaching.";
+  return err.status === 404 ? "Class not found." : `HTTP ${err.status}`;
+}
 
 /**
  * An instructor's own class (spec-waitlist.md §10), drawn as the Admin's class
@@ -40,66 +48,13 @@ const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My sche
  */
 export default function InstructorClassPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { api } = useWorkspace();
-  const [data, setData] = useState<InstructorClassDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, firstLoad, error, changed } = useClassDetail({
+    id,
+    read: fetchInstructorClass,
+    describeError: classError,
+  });
 
-  // The latest load wins: a refresh begun before an action must not land after
-  // it and put the old roster back.
-  const loadSeq = useRef(0);
-  const load = useCallback(async () => {
-    if (!api) return;
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const d = await fetchInstructorClass(api, id);
-      if (seq === loadSeq.current) setData(d);
-    } catch (err) {
-      if (seq !== loadSeq.current) return;
-      setError(
-        // A switch's refusal is a 403 too, so it is named before ownership is.
-        permissionRefusal(err) ??
-        (!(err instanceof ApiError)
-          ? "Network error"
-          : err.status === 403
-            ? "This class is not one you are teaching."
-            : err.status === 404
-              ? "Class not found."
-              : `HTTP ${err.status}`),
-      );
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    const seq = loadSeq.current;
-    try {
-      const d = await fetchInstructorClass(api, id);
-      if (seq === loadSeq.current) setData(d);
-    } catch {
-      // A missed refresh keeps the page as it is; the next one tries again.
-    }
-  }, [api, id]);
-  useQuietRefresh(refresh);
-
-  // What was just done here can finish something the bell counts (a free seat
-  // filled, the last check-in marked), so its number follows at once.
-  const { refresh: refreshAttention } = useAttention();
-  const changed = useCallback(() => {
-    refreshAttention();
-    return load();
-  }, [load, refreshAttention]);
-
-  // Only the first read shows the spinner; a re-read after an action keeps the page.
-  if (loading && !data) return <LoadingDetail back={BACK} label="class" />;
+  if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
   return <ClassPage data={data} onChanged={changed} />;
 }

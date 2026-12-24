@@ -308,23 +308,24 @@ export function changedTimes(
   return out;
 }
 
+/** An edit of a class: a field left out is left as it is. `classPatch` picks the ones to send. */
 export interface ClassPatch {
-  class_type_id: string;
-  main_instructor_id: string;
-  instructor_pay_sgd: number | null;
-  supporting_instructors: SupportingPay[];
-  location_id: string;
-  room_id: string;
-  /** Left out when the date and times were not changed (`changedTimes`). */
+  class_type_id?: string;
+  main_instructor_id?: string;
+  instructor_pay_sgd?: number | null;
+  /** The whole list; one without a `pay_sgd` keeps the pay recorded for them. */
+  supporting_instructors?: { instructor_id: string; pay_sgd?: number | null }[];
+  location_id?: string;
+  room_id?: string;
   starts_at?: string;
   ends_at?: string;
-  /** Sent only when changed: online can't drop below the members booked online. */
+  /** Online can't drop below the members booked online. */
   capacity_online?: number;
   capacity_waitlist?: number;
   capacity_buffer?: number;
   /**
-   * Sent only when changed. Saving it cancels the bookings paid by a package
-   * the class no longer accepts — `previewClassRule` counts them first.
+   * Saving it cancels the bookings paid by a package the class no longer
+   * accepts — `previewClassRule` counts them first.
    */
   package_rule?: PackageRuleInput;
 }

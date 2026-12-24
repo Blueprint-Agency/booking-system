@@ -68,9 +68,16 @@ describe('ClassPass on a full class', { skip: integrationTestsEnabled ? false : 
   const emailFor = (name: string) => `${name}@${DOMAIN}`
   const json = { 'Content-Type': 'application/json' }
   const shifted = (from: Date, ms: number) => new Date(from.getTime() + ms)
-  /** A whole minute about a week out, a few hours apart per call, so no two tests share a start. */
+  /**
+   * A whole minute about a week out, a few hours apart per call, so no two tests
+   * share a start. Never 23:30 in the studio: an hour-long class there ends the
+   * next day, which a series, timed by the clock on one day, is right to refuse.
+   */
   let slot = 0
-  const nextStart = () => new Date(Math.floor((Date.now() + 8 * DAY) / HOUR) * HOUR + slot++ * 3 * HOUR + 30 * MINUTE)
+  const nextStart = (): Date => {
+    const at = new Date(Math.floor((Date.now() + 8 * DAY) / HOUR) * HOUR + slot++ * 3 * HOUR + 30 * MINUTE)
+    return localParts(at, one.timezone).time.startsWith('23') ? nextStart() : at
+  }
 
   async function expectStatus(res: Response, status: number): Promise<Record<string, any>> {
     const text = await res.text()

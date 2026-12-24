@@ -65,6 +65,7 @@ export async function createCorporatePackage(
   tenantId: string,
   input: CreateCorporatePackageInput,
 ): Promise<CorporatePackageRow> {
+  assertChargeablePrice(input.priceSgd)
   const entityId = await entityForNewPackage(tenantId, input.entityId)
   const [row] = await db
     .insert(corporatePackages)

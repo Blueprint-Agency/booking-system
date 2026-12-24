@@ -846,7 +846,7 @@ These belong to `backend-architecture.md` and are referenced from the portal flo
 - **Cancellation evaluation algorithm** — spine §6 (`services/policy/evaluate-cancellation.ts`); the portal staff path bypasses it (see §3b).
 - **Stripe webhook handlers + receipt URL population** — spine §4 (External integrations).
 - **SMTP transport** — spine §4.
-- **Background job schedulers** (`sendCheckInNags`, `credit-expiry`) — spine §5. The check-in nag mails a session's Instructor and copies every active Admin once its check-in has been pending 24 hours past its end; each link opens the recipient's own check-in desk.
+- **Background job schedulers** (`sendCheckInNags`, `credit-expiry`) — spine §5. The check-in nag mails a session's Instructor alone once its check-in has been pending 24 hours past its end, or every active Admin instead when that Instructor is archived; each link opens the recipient's own check-in desk.
 - **Migrations + seed** — spine §7.
 
 ---

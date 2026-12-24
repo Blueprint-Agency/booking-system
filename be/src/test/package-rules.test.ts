@@ -533,6 +533,39 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     assert.equal(waiting?.status, 'waiting', 'the skipped member keeps their place')
   })
 
+  test('NTF-75 one save that moves a class and changes its rule tells who was booked that it moved, and who it promotes only that they are booked', async () => {
+    assert.equal((await setFlag(one, true)).status, 200)
+    const classId = await addClass(one, { capacity_online: 2, capacity_waitlist: 3 })
+    const [stays, leaves, waiting] = [await member(one), await member(one), await member(one)]
+    await holds(one, stays, one.mat)
+    await holds(one, leaves, one.promo)
+    await holds(one, waiting, one.mat)
+    await expectStatus(await book(stays, classId), 201)
+    await expectStatus(await book(leaves, classId), 201)
+    await expectStatus(await send('POST', waiting.headers, `/api/v1/me/waitlist/classes/${classId}`), 201)
+
+    const startsAt = nextStart()
+    await expectStatus(
+      await editClass(one, classId, {
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        package_rule: rule('except', [one.promo]),
+      }),
+      200,
+    )
+
+    assert.equal((await bookingsOn(waiting, classId))[0]?.state, 'confirmed', 'promoted into the freed seat')
+    const told = async (who: Member) =>
+      (
+        await Promise.all(
+          ['class_changed', 'class_waitlist_promoted', 'class_rule_cancelled'].map(async slug => ((await emailsTo(who, slug)).map(() => slug))),
+        )
+      ).flat()
+    assert.deepEqual(await told(stays), ['class_changed'])
+    assert.deepEqual(await told(leaves), ['class_rule_cancelled'])
+    assert.deepEqual(await told(waiting), ['class_waitlist_promoted'])
+  })
+
   test('PKR-07 a rule change that cancels nobody saves at once', async () => {
     const classId = await addClass(one)
     const fay = await member(one)

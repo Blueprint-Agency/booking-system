@@ -432,6 +432,30 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     assert.ok(mail[0]!.text.includes(`Was: ${when.format(startsAt)}`), mail[0]!.text)
   })
 
+  test('NTF-74 correcting a private session that already happened mails nobody; moving it to a time still to come does', async () => {
+    const max = await member(one, 'Max')
+    const requestId = await request(one, max, '1on1', await givePt(one, max, '1on1'))
+    await expectStatus(await adminSchedule(one, requestId, nextStart()), 201)
+    const [row] = await harness.db.select().from(schema.ptRequests).where(eq(schema.ptRequests.id, requestId))
+    const sessionId = row!.scheduledPtSessionId!
+    const at = (from: Date) => ({ starts_at: from.toISOString(), ends_at: new Date(from.getTime() + HOUR).toISOString() })
+    const yesterday = new Date(Math.floor(Date.now() / HOUR) * HOUR - 24 * HOUR)
+    await harness.db
+      .update(schema.ptSessions)
+      .set({ startsAt: yesterday, endsAt: new Date(yesterday.getTime() + HOUR) })
+      .where(eq(schema.ptSessions.id, sessionId))
+    drain()
+
+    const corrected = new Date(yesterday.getTime() - 2 * HOUR)
+    await expectStatus(await adminPost(`sessions/${sessionId}`, at(corrected), 'PATCH'), 200)
+    const [stored] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.id, sessionId))
+    assert.equal(stored!.startsAt.getTime(), corrected.getTime(), 'the correction is saved')
+    assert.deepEqual(drain(), [])
+
+    await expectStatus(await adminPost(`sessions/${sessionId}`, at(nextStart()), 'PATCH'), 200)
+    assert.deepEqual(pairs(drain()), [[max.email, 'pt_session_changed']])
+  })
+
   test('NTF-68 a partner joining on a type change is sent the confirmation, and one who leaves is told their place was cancelled; the requester is mailed neither', async () => {
     const noa = await member(one, 'Noa')
     const oli = await member(one, 'Oli')

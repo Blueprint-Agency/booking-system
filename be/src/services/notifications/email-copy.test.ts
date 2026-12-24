@@ -70,6 +70,24 @@ test('NTF-11 a request cancelled before it was scheduled is named as a request; 
   assert.match(scheduled, /With: Jo When: Mon 9:00 am/)
 })
 
+test('NTF-77 the leave request email is headed by who and when, short enough to read in a list, and gives the full dates inside', () => {
+  const mail = emailCopy(
+    'leave_request_submitted',
+    { instructor_name: 'Jo Lim', leave_type: 'annual', dates: '18 Aug 2026 – 20 Aug 2026', short_dates: '18–20 Aug' },
+    BRAND,
+  )
+  assert.equal(mail.subject, 'Leave request: Jo Lim, 18–20 Aug')
+  assert.match(htmlToText(renderEmailBody(mail)), /Dates: 18 Aug 2026 – 20 Aug 2026/)
+})
+
+test('NTF-78 the email about a class an instructor cancelled says credits were returned, never refunded', () => {
+  const said = (refunded_count: string) => emailCopy('instructor_cancel_class', { refunded_count }, BRAND).outcome
+  assert.equal(said('8'), 'Credits returned to 8 members.')
+  assert.equal(said('1'), 'Credits returned to 1 member.')
+  assert.equal(said('0'), 'There were no credits to return.')
+  assert.doesNotMatch(readAs('instructor_cancel_class', { refunded_count: '8' }), /refund/i)
+})
+
 test('the purchase receipt email names its receipt number (#387, #388)', () => {
   assert.match(readAs('purchase_receipt', { receipt_number: 'R-000123' }), /Receipt: R-000123/)
 })

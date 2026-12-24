@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
 import { publicObjectUrl } from '../../lib/r2'
@@ -125,67 +125,56 @@ function ptCancellation(
 }
 
 /**
- * A request cancelled after it was scheduled but with no session has no booking
- * to say whether its debit came back. The credit movement its cancel wrote does:
- * a `pt_returned` on the debited package, made in the cancel's own
- * transaction (so within a minute of `resolvedAt`). None means the package was
- * Voided and took nothing back. Returns the ids of those requests whose credit
- * came back.
+ * The credit movement a request's own cancel or expiry wrote when it gave its
+ * debit back: a `pt_returned` on the debited package. It names no booking and
+ * no request, so it is matched by time: it is made in the same transaction, so
+ * within a minute of `resolved_at`. For an `exists` on a query of `ptRequests`.
  */
-async function sessionlessReturns(
-  tenantId: string,
-  rows: {
-    id: string
-    status: string
-    sessionId: string | null
-    requesterClientId: string
-    debitedClientPackageId: string | null
-    resolvedAt: Date | null
-  }[],
-): Promise<Set<string>> {
-  const sessionless = rows.filter(
-    r => r.status === 'cancelled_after_scheduled' && !r.sessionId && r.debitedClientPackageId && r.resolvedAt,
-  )
-  const returned = new Set<string>()
-  if (!sessionless.length) return returned
-  const movements = await db
-    .select({
-      clientId: creditMovements.clientId,
-      clientPackageId: creditMovements.clientPackageId,
-      createdAt: creditMovements.createdAt,
-    })
+const ownReturn = (tenantId: string) =>
+  db
+    .select({ one: sql`1` })
     .from(creditMovements)
     .where(
       and(
         eq(creditMovements.tenantId, tenantId),
-        inArray(creditMovements.clientPackageId, [...new Set(sessionless.map(r => r.debitedClientPackageId!))]),
+        eq(creditMovements.clientPackageId, ptRequests.debitedClientPackageId),
+        eq(creditMovements.clientId, ptRequests.clientId),
         eq(creditMovements.cause, 'pt_returned'),
         isNull(creditMovements.bookingId),
         sql`${creditMovements.delta} > 0`,
+        sql`abs(extract(epoch from ${creditMovements.createdAt} - ${ptRequests.resolvedAt})) <= 60`,
       ),
     )
-  for (const r of sessionless) {
-    const at = r.resolvedAt!.getTime()
-    if (
-      movements.some(
-        m =>
-          m.clientPackageId === r.debitedClientPackageId &&
-          m.clientId === r.requesterClientId &&
-          Math.abs(m.createdAt.getTime() - at) <= 60_000,
-      )
-    ) {
-      returned.add(r.id)
-    }
-  }
-  return returned
+
+/**
+ * A request cancelled after it was scheduled but with no session has no booking
+ * to say whether its debit came back. The movement its cancel wrote does
+ * (`ownReturn`). None means the package was Voided and took nothing back.
+ * Returns the ids of those requests whose credit came back.
+ */
+async function sessionlessReturns(
+  tenantId: string,
+  rows: { id: string; status: string; sessionId: string | null }[],
+): Promise<Set<string>> {
+  const ids = rows.filter(r => r.status === 'cancelled_after_scheduled' && !r.sessionId).map(r => r.id)
+  if (ids.length === 0) return new Set()
+  const returned = await db
+    .select({ id: ptRequests.id })
+    .from(ptRequests)
+    .where(and(eq(ptRequests.tenantId, tenantId), inArray(ptRequests.id, ids), exists(ownReturn(tenantId))))
+  return new Set(returned.map(r => r.id))
 }
+
+/** What a request that ended while pending did with the sessions it held, given `withheldPendingReturns`. */
+export const pendingRefundOutcome = (withheld: ReadonlySet<string>, requestId: string) =>
+  withheld.has(requestId) ? ('n_a' as const) : ('session_returned' as const)
 
 /**
  * The requests cancelled or expired while pending whose sessions did not come
  * back: their package was Voided by then, so the ledger moved nothing
  * (be/CONTEXT.md § Void). Any other pending request returns what it held. A
- * package Voided after the return took it back first, and the `pt_returned`
- * movement its cancel wrote says so.
+ * package Voided after the return took it back first, and the movement its
+ * cancel wrote says so (`ownReturn`).
  */
 export async function withheldPendingReturns(tenantId: string, requestIds: readonly string[]): Promise<Set<string>> {
   if (requestIds.length === 0) return new Set()
@@ -203,23 +192,7 @@ export async function withheldPendingReturns(tenantId: string, requestIds: reado
         inArray(ptRequests.id, [...requestIds]),
         eq(ptRequests.status, 'cancelled_before_scheduled'),
         eq(purchases.status, 'refunded'),
-        // Matched by time, as `sessionlessReturns` is: a request's own return
-        // names no booking and is written in the cancel's transaction.
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(creditMovements)
-            .where(
-              and(
-                eq(creditMovements.tenantId, tenantId),
-                eq(creditMovements.clientPackageId, clientPackages.id),
-                eq(creditMovements.cause, 'pt_returned'),
-                isNull(creditMovements.bookingId),
-                sql`${creditMovements.delta} > 0`,
-                sql`abs(extract(epoch from ${creditMovements.createdAt} - ${ptRequests.resolvedAt})) <= 60`,
-              ),
-            ),
-        ),
+        notExists(ownReturn(tenantId)),
       ),
     )
   return new Set(rows.map(r => r.id))
@@ -376,10 +349,7 @@ export async function listClientPtRequests(
     }
   }
 
-  const returnedWithoutSession = await sessionlessReturns(
-    tenantId,
-    reqRows.map(r => ({ ...r, requesterClientId: r.requesterClientId })),
-  )
+  const returnedWithoutSession = await sessionlessReturns(tenantId, reqRows)
   const withheld = await withheldPendingReturns(tenantId, ids)
 
   return reqRows.map(r => {
@@ -396,7 +366,7 @@ export async function listClientPtRequests(
     const refundOutcome: RefundOutcome | null =
       status === 'cancelled_before_scheduled'
         ? // The debit was the requester's: a partner had nothing to get back.
-          role === 'requester' && !withheld.has(r.id) ? 'session_returned' : 'n_a'
+          role === 'requester' ? pendingRefundOutcome(withheld, r.id) : 'n_a'
         : status === 'cancelled_after_scheduled'
           ? !r.sessionId && !booking
             ? // No session to hold a booking: what the cancel's own credit movement says.
@@ -610,10 +580,7 @@ async function hydrateAdminRows(
     }
   }
 
-  const returnedWithoutSession = await sessionlessReturns(
-    tenantId,
-    rows.map(r => ({ ...r, requesterClientId: r.clientId })),
-  )
+  const returnedWithoutSession = await sessionlessReturns(tenantId, rows)
   const withheld = await withheldPendingReturns(
     tenantId,
     rows.map(r => r.id),
@@ -659,9 +626,7 @@ async function hydrateAdminRows(
         : null,
       refundOutcome:
         r.status === 'cancelled_before_scheduled'
-          ? withheld.has(r.id)
-            ? 'n_a'
-            : 'session_returned'
+          ? pendingRefundOutcome(withheld, r.id)
           : r.status === 'cancelled_after_scheduled'
             ? r.sessionId
               ? requesterOutcomeBySession.get(r.sessionId) ?? 'forfeited'

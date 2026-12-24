@@ -456,6 +456,38 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     assert.equal(consumed?.stripePaymentIntentId, intent, 'against the payment, which a Refund hands the code back on')
   })
 
+  test('PRM-27 a code that would leave S$0.01 to S$0.49 to pay is refused when it is typed and again at checkout; one that leaves S$0 or S$0.50 is taken', async () => {
+    const who = await member(one)
+    const amountOff = (amount: string) => promoCode(one, { kind: 'amount', percent_off: null, amount_off_sgd: amount, label: 'Nearly free' })
+
+    // The S$100.00 pass: S$99.70 off leaves S$0.30, which no card can be charged.
+    const tooMuch = await amountOff('99.70')
+    const says = `This code would bring ${bundle.name} below S$0.50, the least a card can be charged`
+    const checked = await validate(who, tooMuch.code)
+    assert.equal(checked.status, 200)
+    assert.equal(checked.body.valid, false, JSON.stringify(checked.body))
+    assert.equal(checked.body.reason, 'below_minimum')
+    assert.equal(checked.body.message, says)
+
+    const refused = await checkout(who, { package_id: bundle.id, promo_code: tooMuch.code })
+    assert.equal(refused.status, 400, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'promo_code_invalid')
+    assert.equal(refused.body.message, says)
+    assert.deepEqual(await purchasesOf(who.clientId), [], 'nothing was opened to charge')
+    assert.deepEqual(await redemptionsOf(tooMuch.id), [], 'and the code is not held')
+
+    const least = await amountOff('99.50')
+    assert.equal((await validate(who, least.code)).body.effective_price_sgd, '0.50')
+    const paid = await checkout(who, { package_id: bundle.id, promo_code: least.code })
+    assert.equal(paid.status, 200, JSON.stringify(paid.body))
+    assert.ok(paid.body.url)
+
+    const all = await amountOff('100.00')
+    const free = await checkout(who, { package_id: bundle.id, promo_code: all.code })
+    assert.equal(free.status, 201, JSON.stringify(free.body))
+    assert.equal(free.body.outcome, 'granted')
+  })
+
   test('PRM-04 an expired code is refused with "This code has expired"', async () => {
     const code = await promoCode(one, { expires_at: new Date(Date.now() - DAY).toISOString() })
     const who = await member(one)

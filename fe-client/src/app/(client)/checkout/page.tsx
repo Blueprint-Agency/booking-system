@@ -233,7 +233,7 @@ function CheckoutContent() {
       });
       const data = await res.json();
       if (!res.ok || !data.valid) {
-        // Four of the five reasons are specific; the server writes the sentence
+        // Five of the six reasons are specific; the server writes the sentence
         // and this never derives one. Unknown and archived share theirs.
         setPromoError(data.message ?? "Could not validate code. Try again.");
         setPromoApplied(null);

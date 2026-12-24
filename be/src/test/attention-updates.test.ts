@@ -308,6 +308,75 @@ describe('Staff attention: Updates', { skip: integrationTestsEnabled ? false : S
     assert.equal((await panel(ada)).updates.items[0].title, 'New classes on your schedule')
   })
 
+  test('ATN-224 classes one person moves or changes close together are one row, counted once and read together; being removed, or a new lead, is always a row of its own', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const ada = await instructorAt(studio, admin, 'ada')
+    const MIN = 60 * 1000
+    const t0 = harness.clock.now().getTime()
+    const changed = (minute: number, change: string, extra: Record<string, unknown> = {}) => ({
+      tenantId: studio.id,
+      recipientStaffId: ada.id,
+      kind: 'session_changed' as const,
+      createdAt: new Date(t0 + minute * MIN),
+      payload: {
+        sessionKind: 'class', sessionId: crypto.randomUUID(), actorName: 'boss', subject: 'Hatha', change,
+        when: 'Wed 28 Oct, 7:00 pm', date: '2026-10-28', from: change === 'moved' ? 'Wed 28 Oct, 6:00 pm' : null,
+        otherInstructor: null, ...(change === 'changed' ? { parts: ['room'] } : {}), ...extra,
+      },
+    })
+    const twice = crypto.randomUUID()
+    await harness.db.insert(schema.staffUpdates).values([
+      // Six in one sitting. Three share a day: the first of them is the earliest by the clock.
+      changed(0, 'moved'),
+      changed(1, 'moved', { when: 'Tue 20 Oct, 1:00 pm', date: '2026-10-20' }),
+      changed(2, 'changed', { when: 'Tue 20 Oct, 9:30 am', date: '2026-10-20' }),
+      changed(3, 'changed', { when: 'Tue 20 Oct, 12:15 pm', date: '2026-10-20' }),
+      changed(4, 'changed'),
+      changed(5, 'moved'),
+      // Told on their own, whatever is beside them, and each ends the run.
+      changed(6, 'removed'),
+      changed(7, 'removed'),
+      changed(8, 'moved'),
+      changed(9, 'instructor_changed', { otherInstructor: 'Cy' }),
+      changed(10, 'handed_over', { otherInstructor: 'Cy' }),
+      // Someone else's change, then two of boss's, one of them a private session.
+      changed(11, 'moved', { actorName: 'cara' }),
+      changed(12, 'moved'),
+      changed(13, 'moved', { sessionKind: 'pt', subject: 'the private session with Mia' }),
+      // One class moved twice and its room changed is one class, not three.
+      changed(30, 'moved', { sessionId: twice, from: 'Wed 28 Oct, 6:00 pm', when: 'Wed 28 Oct, 7:00 pm' }),
+      changed(31, 'moved', { sessionId: twice, from: 'Wed 28 Oct, 7:00 pm', when: 'Wed 28 Oct, 8:00 pm' }),
+      changed(32, 'changed', { sessionId: twice, when: 'Wed 28 Oct, 8:00 pm' }),
+    ])
+
+    const items = await updatesOf(ada)
+    assert.deepEqual(
+      items.map(u => u.title),
+      [
+        'Class moved: Hatha',
+        '2 sessions changed',
+        'Class moved: Hatha',
+        'Removed from Hatha',
+        'New lead: Hatha',
+        'Class moved: Hatha',
+        'Removed from Hatha',
+        'Removed from Hatha',
+        '6 classes changed',
+      ],
+    )
+    assert.equal((await summary(ada)).unread_updates, items.length, 'the count and the list are one rule')
+    assert.equal(items[0]!.detail, 'now Wed 28 Oct, 8:00 pm (was 6:00 pm) · by boss')
+    assert.equal(items[0]!.href, `/instructor/schedule/class/${twice}`)
+    const six = items.at(-1)!
+    assert.equal(six.detail, 'Tue 20 Oct, 9:30 am and 5 more · by boss')
+    assert.equal(six.href, '/instructor/schedule?date=2026-10-20')
+
+    await json(await send(`/portal/attention/updates/${six.id}/read`, ada.headers, 'POST'), 204)
+    assert.equal((await summary(ada)).unread_updates, items.length - 1)
+    assert.ok((await updatesOf(ada)).at(-1)!.read_at, 'all six were read')
+  })
+
   test('ATN-146 the Updates tab pages newest first with a cursor', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)

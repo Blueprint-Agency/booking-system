@@ -61,6 +61,7 @@ const SAMPLE_VALUES: Record<string, string> = {
   expires_at: emailDay('Asia/Singapore').format(new Date('2026-10-14T12:00:00+08:00')),
   leave_type: 'annual',
   dates: '12 Oct 2026 – 14 Oct 2026',
+  short_dates: '12–14 Oct',
   days: '3',
   cap_warning: '',
   revoked_by: 'Casey Lim',

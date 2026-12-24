@@ -153,8 +153,7 @@ describe('the prices a studio sells at', { skip: integrationTestsEnabled ? false
       .set({ crossLocationRateSgd: rateWas, cancelCapCount: capWas, updatedByStaffId: null })
       .where(eq(schema.globalPolicy.tenantId, one.id))
     const names = [`${NAME} class`, `${NAME} pt`, `${NAME} corporate`, `${NAME} renamed`]
-    const made = await harness.db.select({ id: schema.classPackages.id }).from(schema.classPackages).where(inArray(schema.classPackages.name, names))
-    if (made.length) await harness.db.delete(schema.promotions).where(inArray(schema.promotions.parentId, made.map(m => m.id)))
+    await harness.db.delete(schema.promotions).where(eq(schema.promotions.createdByStaffId, admin.row.id))
     await harness.db.delete(schema.classPackages).where(inArray(schema.classPackages.name, names))
     await harness.db.delete(schema.ptPackages).where(inArray(schema.ptPackages.name, names))
     await harness.db.delete(schema.corporatePackages).where(inArray(schema.corporatePackages.name, names))
@@ -203,6 +202,97 @@ describe('the prices a studio sells at', { skip: integrationTestsEnabled ? false
     const old = await fixtures.insertRow('workshop_tiers', one.id, { workshop_id: workshopId, name: `${NAME} tier`, regular_price_sgd: '0.30' })
     const kept = await save([{ ...tier, id: old.id, regular_price_sgd: '0.3' }])
     assert.equal(kept.status, 200, kept.text)
+  })
+
+  for (const { name, create, stored } of prices) {
+    test(`PKG-88 a ${name} price larger than the platform can store is refused with a sentence, never a 500`, async () => {
+      const { edit } = await stored('80.00')
+      const ways: ((price: string) => Promise<Reply>)[] = [p => send(...edit(p))]
+      if (create) ways.push(p => send('POST', ...create(p)))
+      for (const way of ways) {
+        for (const price of ['100000000', '1'.repeat(400)]) refusedFor(await way(price), /price can be at most S\$99,999,999\.99|must be/, `${name} at ${price.slice(0, 12)}`)
+      }
+    })
+  }
+
+  test('PKG-88 the largest price the platform can store is saved', async () => {
+    const res = await send('POST', '/merch', { title: `${NAME} mat`, price_sgd: '99999999.99' })
+    assert.equal(res.status, 201, res.text)
+    assert.equal(res.body.price_sgd, '99999999.99')
+  })
+
+  test('PKG-89 the create services refuse a price from S$0.01 to S$0.49 themselves, whoever calls them, and make nothing', async () => {
+    const classes = await import('../services/packages/class-packages')
+    const pts = await import('../services/packages/pt-packages')
+    const corporates = await import('../services/packages/corporate-packages')
+    const merch = await import('../services/catalog/merch')
+    const { withTenant } = await import('../db')
+    const title = `${NAME} service`
+    const creates: Record<string, (priceSgd: string) => Promise<{ id: string }>> = {
+      'class package': priceSgd => classes.createClassPackage(one.id, { name: `${NAME} class`, entityId, kind: 'credit_bundle', credits: 5, validityDays: 60, priceSgd }),
+      'private-session package': priceSgd => pts.createPtPackage(one.id, { name: `${NAME} pt`, entityId, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd }),
+      'corporate package': priceSgd => corporates.createCorporatePackage(one.id, { name: `${NAME} corporate`, entityId, priceSgd, createdByStaffId: admin.row.id }),
+      merch: priceSgd => merch.createMerch(one.id, { title: `${NAME} mat`, description: title, priceSgd }),
+    }
+    for (const [name, make] of Object.entries(creates)) {
+      await assert.rejects(withTenant(one.id, () => make('0.30')), { code: 'invalid_price' }, name)
+      for (const price of ['0.00', '0.50']) assert.ok((await withTenant(one.id, () => make(price))).id, `${name} at ${price}`)
+    }
+  })
+
+  const percent = (off: number, id?: string) => ({ ...(id ? { id } : {}), label: 'Opening', kind: 'percent', percent_off: off, ...week })
+  const TOO_LOW = /Opening.*S\$0\.20.*S\$0\.50/
+
+  for (const { kind, path, body } of [
+    { kind: 'class package', path: '/class-packages', body: () => classBody() },
+    {
+      kind: 'private-session package',
+      path: '/pt-packages',
+      body: () => ({ name: `${NAME} pt`, entity_id: entityId, session_type: '1on1', num_sessions: 5, validity_days: 90 }),
+    },
+  ]) {
+    test(`PKG-90 a percent Promotion that would sell a ${kind} from S$0.01 to S$0.49 is refused when it is saved, and nothing is saved`, async () => {
+      refusedFor(await send('POST', path, { ...body(), price_sgd: '2.00', promotions: [percent(90)] }), TOO_LOW, 'with a new package')
+
+      const made = await send('POST', path, { ...body(), price_sgd: '2.00', promotions: [percent(75)] })
+      assert.equal(made.status, 201, made.text)
+      const row = `${path}/${made.body.id}`
+      const promoId = made.body.promotions[0].id
+      refusedFor(await send('PATCH', row, { promotions: [percent(90, promoId)] }), TOO_LOW, 'an edited Promotion')
+      refusedFor(await send('PATCH', row, { promotions: [percent(75, promoId), percent(90)] }), TOO_LOW, 'a second Promotion')
+      // The same Promotion, once the price under it falls: 75% off S$0.80 is S$0.20.
+      refusedFor(await send('PATCH', row, { price_sgd: '0.80' }), TOO_LOW, 'a lower price')
+
+      const still = await harness.app.request(`/api/v1/portal/admin${row}`, { headers: admin.headers })
+      const stored = (await still.json()) as Record<string, any>
+      assert.equal(stored.price_sgd, '2.00')
+      assert.deepEqual(stored.promotions.map((p: any) => p.percent_off), [75])
+
+      const both = await send('PATCH', row, { price_sgd: '0.80', promotions: [] })
+      assert.equal(both.status, 200, `the price and the Promotion's removal in one save: ${both.text}`)
+    })
+  }
+
+  test('PKG-90 a workshop Promotion is held to the price of every tier it would lower', async () => {
+    const workshop = await fixtures.insertRow('workshops', one.id, { name: `${NAME} cheap workshop`, lifecycle: 'active' })
+    for (const price of ['80.00', '2.00']) {
+      await fixtures.insertRow('workshop_tiers', one.id, { workshop_id: workshop.id, name: `${NAME} tier`, regular_price_sgd: price })
+    }
+    const path = `/workshops/${workshop.id}/promotions`
+    refusedFor(await send('PUT', path, { promotions: [percent(90)] }), TOO_LOW, 'the S$2.00 tier')
+    const kept = await send('PUT', path, { promotions: [percent(50)] })
+    assert.equal(kept.status, 200, kept.text)
+  })
+
+  test('PKG-91 a Promotion already selling under S$0.50 before it was refused does not stop the package’s other fields being saved', async () => {
+    const row = await fixtures.insertRow('class_packages', one.id, { name: `${NAME} class`, price_sgd: '2.00', entity_id: entityId })
+    const promo = await fixtures.insertRow('promotions', one.id, {
+      parent_type: 'class_package', parent_id: row.id, kind: 'percent', percent_off: 90, label: 'Opening', created_by_staff_id: admin.row.id, ...week,
+    })
+    const same = { name: `${NAME} renamed`, price_sgd: '2.00', promotions: [percent(90, String(promo.id))] }
+    const res = await send('PATCH', `/class-packages/${row.id}`, same)
+    assert.equal(res.status, 200, res.text)
+    refusedFor(await send('PATCH', `/class-packages/${row.id}`, { ...same, promotions: [percent(85, String(promo.id))] }), /S\$0\.30/, 'another low price')
   })
 
   test('PKG-86 a price left blank is refused, not saved as free', async () => {

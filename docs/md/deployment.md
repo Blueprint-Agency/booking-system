@@ -56,14 +56,16 @@ Both frontends ship to Vercel (one Vercel project each, Root Directory pointed a
 > `*.portal.reservetoday.app` covers it, exactly as it covers every other studio — verified live
 > after the removal.
 >
-> **Every domain row on both projects is now a wildcard**, which is the invariant worth naming:
-> **provisioning a studio adds no Vercel domain.** The super portal is covered by the same
+> **Every studio is served by a wildcard row**, which is the invariant worth naming:
+> **provisioning a studio adds no Vercel domain.** The one row that is not a wildcard is the bare
+> `reservetoday.app` on `booking-system`, which a wildcard does not cover and the platform's own
+> product page needs (see "fe-client's bare host is the product page" below). The super portal is covered by the same
 > `*.portal.…` wildcard as the studios — `admin` is simply a label the app recognises
 > (`isSuperPortalHost`), not a hostname Vercel knows about.
 >
 > | Project | Rows |
 > |---|---|
-> | `booking-system` | `*.reservetoday.app` · `*.dev.reservetoday.app` (branch `staging`) |
+> | `booking-system` | `reservetoday.app` · `*.reservetoday.app` · `*.dev.reservetoday.app` (branch `staging`) |
 > | `booking-system-admin` | `*.portal.reservetoday.app` · `*.portal.dev.reservetoday.app` (branch `staging`) |
 > | `booking-cdn` | `cdn.reservetoday.app` |
 >

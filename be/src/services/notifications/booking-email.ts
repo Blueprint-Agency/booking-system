@@ -47,6 +47,13 @@ export function classRefundLine(creditsReturned: number): string {
     : 'The booking did not use any credits, so nothing was taken from your package.'
 }
 
+/**
+ * In place of either line above on a ClassPass booking the studio cancelled:
+ * ClassPass took what it cost, so no package here is part of it, and what
+ * becomes of it is ClassPass's to say.
+ */
+export const CLASSPASS_CANCEL_LINE = 'You booked this class through ClassPass, so ask ClassPass about any credits you spent on it.'
+
 export const WAITLIST_CANCEL_LINE = 'You were on the waitlist for this class, so nothing was taken from your package.'
 
 /**

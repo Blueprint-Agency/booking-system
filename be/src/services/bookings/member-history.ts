@@ -32,7 +32,7 @@ import {
   type CancellationSummary,
 } from './cancellation-summary'
 import { ptSessionCost } from '../pt-sessions/cost'
-import { withheldPendingReturns } from '../pt-sessions/list'
+import { pendingRefundOutcome, withheldPendingReturns } from '../pt-sessions/list'
 
 export type MemberBookingKind = 'class' | 'workshop' | 'pt'
 
@@ -231,7 +231,7 @@ async function withdrawnPtRequests(tenantId: string, clientId: string, limit: nu
   return Array.from(rows).map(r => {
     const resolvedAt = toDate(r.resolved_at)
     const credits = r.debited ? ptSessionCost(r.session_type) : 0
-    const refundOutcome = r.debited && !withheld.has(r.id) ? 'session_returned' : 'n_a'
+    const refundOutcome = r.debited ? pendingRefundOutcome(withheld, r.id) : 'n_a'
     return {
       bookingId: null,
       ptRequestId: r.id,

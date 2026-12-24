@@ -18,6 +18,8 @@ import type {
 } from '../../db/schema/packages'
 import type { PromoCodeKind, PromoCodeProduct } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
+import { toCents } from '../../shared/money'
+import { isChargeable } from '../../shared/sale-price'
 
 export type PromoCodeRow = typeof promoCodes.$inferSelect
 export type PromoCodeProductRow = typeof promoCodeProducts.$inferSelect
@@ -60,15 +62,17 @@ export interface ProductRef {
 }
 
 /**
- * Five outcomes, four of them specific. `not_recognised` deliberately covers
+ * Six outcomes, five of them specific. `not_recognised` deliberately covers
  * both an unknown code and an archived one — separating them would turn the
- * validation endpoint into a code-guessing oracle.
+ * validation endpoint into a code-guessing oracle. `below_minimum` is a code
+ * that would leave the product at S$0.01 to S$0.49, which no card can be charged.
  */
 type PromoCodeRefusal =
   | 'expired'
   | 'fully_claimed'
   | 'already_redeemed'
   | 'out_of_scope'
+  | 'below_minimum'
   | 'not_recognised'
 
 /**
@@ -106,6 +110,8 @@ export function refusalMessage(refusal: PromoCodeRefusal, productName: string): 
       return "You've already used this code"
     case 'out_of_scope':
       return `This code doesn't apply to ${productName}`
+    case 'below_minimum':
+      return `This code would bring ${productName} below S$0.50, the least a card can be charged`
     case 'not_recognised':
       return "We don't recognise that code"
   }
@@ -255,5 +261,9 @@ export function evaluatePromoCode(input: EvaluateInput): PromoCodeEvaluation {
   const discountSgd = moneyOffFor(code, input.basePriceSgd)
   const base = Number(input.basePriceSgd)
   const effective = Number.isFinite(base) ? Math.max(base - Number(discountSgd), 0) : 0
-  return { ok: true, discountSgd, effectivePriceSgd: effective.toFixed(2) }
+  const effectivePriceSgd = effective.toFixed(2)
+  // The product's own price, whatever is bought beside it: the review step asks
+  // about the product alone, and checkout must give the same answer.
+  if (!isChargeable(toCents(effectivePriceSgd))) return { ok: false, refusal: 'below_minimum' }
+  return { ok: true, discountSgd, effectivePriceSgd }
 }

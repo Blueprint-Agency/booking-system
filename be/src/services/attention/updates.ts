@@ -255,7 +255,7 @@ const compose: { [K in StaffUpdateKind]: (p: UpdatePayloads[K], role: StaffRole)
   },
   class_cancelled_by_instructor: p => ({
     title: `Class cancelled: ${p.className}`,
-    detail: joinParts(p.when, `by ${p.instructorName}`, p.refundedCount > 0 && `${p.refundedCount} refunded`, `“${p.reason}”`),
+    detail: joinParts(p.when, `by ${p.instructorName}`, p.refundedCount > 0 && `credits returned to ${p.refundedCount} ${p.refundedCount === 1 ? 'member' : 'members'}`, `“${p.reason}”`),
     href: `/admin/schedule/class/${p.classId}`,
   }),
   pt_session_cancelled_by_instructor: p => ({
@@ -302,21 +302,37 @@ type UpdateRow = typeof staffUpdates.$inferSelect
 /**
  * Setting up a timetable tells its instructor once per class or series, and
  * ending a series once per class it cancels, all in a few minutes: one thing
- * that happened, so one row. Assignments, or cancellations, by the same person,
- * next to each other in the list and no more than `BURST_GAP_MS` apart, are read
- * as one. They stay separate rows in the table, and a read one is never folded
- * into an unread one, so what is new still shows as new.
+ * that happened, so one row. Moving a day's classes does the same, once per
+ * class. Assignments, cancellations, or changes of time and place, by the same
+ * person, next to each other in the list and no more than `BURST_GAP_MS` apart,
+ * are read as one. They stay separate rows in the table, and a read one is never
+ * folded into an unread one, so what is new still shows as new.
  *
- * `sameBurst` (over rows) and `unreadUpdateCount` (in SQL) are the same rule:
- * change both together.
+ * Of the `session_changed` Updates only `BURST_CHANGES` fold: being taken off a
+ * session, or given a different lead, matters on its own.
+ *
+ * `inBurst` and `sameBurst` (over rows) and `inBurstSql` and `unreadUpdateCount`
+ * (in SQL) are the same rule: change both together.
  */
 const BURST_KINDS: readonly string[] = ['session_assigned', 'session_cancelled_by_admin']
+const BURST_CHANGES: readonly string[] = ['moved', 'changed']
 const BURST_GAP_MS = 10 * 60 * 1000
+
+/** Whether an Update is of a sort that folds at all. */
+const inBurst = (r: UpdateRow): boolean =>
+  BURST_KINDS.includes(r.kind) ||
+  (r.kind === 'session_changed' && BURST_CHANGES.includes((r.payload as SessionChangedPayload).change))
+
+const inBurstSql = sql`(
+  ${staffUpdates.kind}::text in ${BURST_KINDS}
+  or (${staffUpdates.kind}::text = 'session_changed' and coalesce(${staffUpdates.payload} ->> 'change' in ${BURST_CHANGES}, false))
+)`
 
 const actorOf = (r: UpdateRow) => (r.payload as { actorName?: string }).actorName
 
 const sameBurst = (newer: UpdateRow, older: UpdateRow): boolean =>
-  BURST_KINDS.includes(newer.kind) &&
+  inBurst(newer) &&
+  inBurst(older) &&
   older.kind === newer.kind &&
   actorOf(newer) === actorOf(older) &&
   (newer.readAt === null) === (older.readAt === null) &&
@@ -349,23 +365,48 @@ function burstView(burst: UpdateRow[], role: StaffRole): UpdateView {
   }
 }
 
+/** Minutes into the day of a snapshot's "Tue 28 Oct, 7:00 pm": what orders two sessions on one date. */
+function clockOf(when: string | null): number {
+  const m = /(\d{1,2}):(\d{2}) (am|pm)$/.exec(when ?? '')
+  return m ? (Number(m[1]) % 12) * 60 + Number(m[2]) + (m[3] === 'pm' ? 720 : 0) : 0
+}
+
 /**
- * "6 classes added to your schedule", "3 classes cancelled": which ones is what
- * the schedule shows, opened on the first of them. A series is one Update for
- * many classes, so a burst holding one says "New classes" rather than miscount.
+ * Changes to one session, newest first, as the one change they add up to: where
+ * it stands now, and the time it had before the first move.
+ */
+function sameSessionChanged(changes: SessionChangedPayload[]): SessionChangedPayload {
+  const newest = changes[0]!
+  const firstMove = changes.filter(c => c.change === 'moved').at(-1)
+  if (!firstMove) return { ...newest, parts: [...new Set(changes.flatMap(c => c.parts ?? []))] }
+  return { ...newest, change: 'moved', from: firstMove.from === newest.when ? null : firstMove.from }
+}
+
+/**
+ * "6 classes added to your schedule", "3 classes cancelled", "6 classes
+ * changed": which ones is what the schedule shows, opened on the first of them.
+ * A series is one Update for many classes, so a burst holding one says "New
+ * classes" rather than miscount; and a session changed twice is one session.
  */
 function burstCopy(burst: UpdateRow[], role: StaffRole): UpdateCopy {
-  const all = burst
-    .map(r => r.payload as SessionAssignedPayload | SessionCancelledByAdminPayload)
-    .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
+  const { kind } = burst[0]!
+  let payloads = burst.map(r => r.payload as SessionAssignedPayload | SessionCancelledByAdminPayload | SessionChangedPayload)
+  if (kind === 'session_changed') {
+    const changes = payloads as SessionChangedPayload[]
+    // Each session once, as its newest change left it.
+    const latest = changes.filter((c, i) => changes.findIndex(o => o.sessionId === c.sessionId) === i)
+    if (latest.length === 1) return composeSessionChanged(sameSessionChanged(changes), role)
+    payloads = latest
+  }
+  const all = payloads.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || clockOf(a.when) - clockOf(b.when))
   const noun = all.every(p => p.sessionKind === 'class') ? 'classes' : 'sessions'
   const first = all.find(p => p.date)
   const href = `/${role}/schedule${first ? `?date=${first.date}` : ''}`
   const actor = all[0]!.actorName
-  if (burst[0]!.kind === 'session_cancelled_by_admin') {
+  if (kind !== 'session_assigned') {
     return {
-      title: `${burst.length} ${noun} cancelled`,
-      detail: joinParts(first?.when && `${first.when} and ${burst.length - 1} more`, `by ${actor}`),
+      title: `${all.length} ${noun} ${kind === 'session_changed' ? 'changed' : 'cancelled'}`,
+      detail: joinParts(first?.when && `${first.when} and ${all.length - 1} more`, `by ${actor}`),
       href,
     }
   }
@@ -386,6 +427,7 @@ export async function unreadUpdateCount(reader: UpdateReader): Promise<number> {
   const [row] = await db.execute<{ n: number }>(sql`
     with recent as (
       select ${staffUpdates.kind} as kind,
+             ${inBurstSql} as in_burst,
              ${staffUpdates.payload} ->> 'actorName' as actor,
              ${staffUpdates.createdAt} as at,
              ${staffUpdates.readAt} is null as unread,
@@ -399,6 +441,7 @@ export async function unreadUpdateCount(reader: UpdateReader): Promise<number> {
     beside as (
       select *,
              lag(kind) over newest_first as newer_kind,
+             lag(in_burst) over newest_first as newer_in_burst,
              lag(actor) over newest_first as newer_actor,
              lag(at) over newest_first as newer_at,
              lag(unread) over newest_first as newer_unread
@@ -409,7 +452,8 @@ export async function unreadUpdateCount(reader: UpdateReader): Promise<number> {
       from beside
      where unread
        and not coalesce(
-         kind::text in ${BURST_KINDS}
+         in_burst
+           and newer_in_burst
            and newer_kind = kind
            and newer_actor = actor
            and newer_unread
@@ -465,7 +509,7 @@ export async function markUpdateRead(reader: UpdateReader, id: string): Promise<
   // Already read keeps its first time.
   if (row.readAt) return
   let ids = [row.id]
-  if (BURST_KINDS.includes(row.kind)) {
+  if (inBurst(row)) {
     const from = await db
       .select()
       .from(staffUpdates)
