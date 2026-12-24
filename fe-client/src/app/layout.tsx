@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Manrope } from "next/font/google";
 import { Toaster } from "sonner";
 import { getBrand, isStudioPaused } from "@/lib/brand";
+import { isPlatformHost } from "@/lib/tenant-host";
 import { BrandProvider } from "@/components/brand/brand-provider";
 import { StudioGate } from "@/components/studio-gate";
 import { TelemetryUser } from "@/components/telemetry-user";
@@ -52,6 +54,7 @@ export default async function RootLayout({
   // replacing the platform's after a fetch.
   const brand = await getBrand();
   const paused = await isStudioPaused();
+  const onPlatformHost = isPlatformHost((await headers()).get("host"));
 
   return (
     // `data-scroll-behavior` tells Next the smooth scrolling in `globals.css` is
@@ -70,7 +73,8 @@ export default async function RootLayout({
             <StudioGate paused={paused}>{children}</StudioGate>
           </MaintenanceGate>
         </BrandProvider>
-        <TelemetryUser />
+        {/* The platform's own address has no studio, so no member session to read. */}
+        {!onPlatformHost && <TelemetryUser />}
         <Toaster position="top-center" richColors />
       </body>
     </html>

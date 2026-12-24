@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renamedTenantUrl, tenantSlugFromHost } from "./tenant-host.ts";
+import {
+  isPlatformHost,
+  platformSiteRoute,
+  renamedTenantUrl,
+  tenantSlugFromHost,
+} from "./tenant-host.ts";
 
 const LOCAL = "localhost:3000";
 const STAGING = "dev.reservetoday.app";
@@ -79,6 +84,33 @@ test("a malformed label is not a slug", () => {
 test("a missing host or root domain yields no slug", () => {
   assert.equal(tenantSlugFromHost(null, PROD), null);
   assert.equal(tenantSlugFromHost("acme.reservetoday.app", ""), null);
+});
+
+test("the bare root domain and www are the platform's own address", () => {
+  assert.equal(isPlatformHost("reservetoday.app", PROD), true);
+  assert.equal(isPlatformHost("WWW.ReserveToday.app.", PROD), true);
+  assert.equal(isPlatformHost("dev.reservetoday.app", STAGING), true);
+  assert.equal(isPlatformHost("localhost:3005", LOCAL), true);
+});
+
+test("no other host is the platform's own address", () => {
+  assert.equal(isPlatformHost("acme.reservetoday.app", PROD), false);
+  assert.equal(isPlatformHost("portal.reservetoday.app", PROD), false);
+  assert.equal(isPlatformHost("www.acme.reservetoday.app", PROD), false);
+  assert.equal(isPlatformHost("fe-client-git-abc.vercel.app", PROD), false);
+  assert.equal(isPlatformHost(null, PROD), false);
+});
+
+test("the platform's address shows the product page and sends other pages to it", () => {
+  assert.equal(platformSiteRoute("reservetoday.app", "/", PROD), "site");
+  assert.equal(platformSiteRoute("reservetoday.app", "/login", PROD), "home");
+  assert.equal(platformSiteRoute("reservetoday.app", "/platform-site", PROD), "home");
+  assert.equal(platformSiteRoute("reservetoday.app", "/robots.txt", PROD), null);
+});
+
+test("a studio's own pages are never the product page", () => {
+  assert.equal(platformSiteRoute("acme.reservetoday.app", "/", PROD), null);
+  assert.equal(platformSiteRoute("acme.reservetoday.app", "/login", PROD), null);
 });
 
 test("a renamed studio's old address moves to the same page on the new one", () => {

@@ -432,10 +432,14 @@ Notes:
 - **Browse a studio's subdomain, not the bare host.** `northwind.localhost:3000` and
   `northwind.portal.localhost:3001` (the seeded fixture studios are `northwind` and `acme`),
   never `localhost:3000` / `localhost:3001` — the bare host is
-  the root domain, so it names no Tenant and the API answers `400 tenant_required`. This was
-  survivable while a tenant-less request silently became tenant #1; that fallback is gone
-  (`docs/md/spec-tenant-resolution.md` § Resolve), so the bare host now fails loudly instead of
-  quietly showing one studio's data.
+  the root domain, so it names no Tenant and the API answers `400 tenant_required`
+  (`docs/md/spec-tenant-resolution.md` § Resolve).
+- **fe-client's bare host is the product page.** On the root domain and `www.` on it, `/` renders
+  `fe-client/src/app/platform-site/` and every other page redirects there
+  (`platformSiteRoute`, `fe-client/src/lib/tenant-host.ts`). It calls no API. Locally it is
+  `localhost:3000`, on staging `www.dev.reservetoday.app`. A Vercel wildcard does not cover the
+  bare domain, so `reservetoday.app` must be its own domain on the `booking-system` project;
+  without that row it answers `DEPLOYMENT_NOT_FOUND`, while `www.reservetoday.app` works.
 - The proxy resolves the slug against the backend's public route
   (`GET /api/v1/public/tenants/by-slug/:slug`) — never the database, since the frontends reach `be`
   over HTTP only. An unknown slug is a bare 404 that names nothing; a backend outage is a 503 (with
