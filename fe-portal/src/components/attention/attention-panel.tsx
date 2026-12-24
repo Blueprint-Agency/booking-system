@@ -262,6 +262,8 @@ export function AttentionPanel({
       toast.success("Hidden for every admin", {
         description: item.title,
         duration: UNDO_MS,
+        // Not the portal's usual top right: there it covers the bell and the panel's tabs.
+        position: "bottom-right",
         action: { label: "Undo", onClick: () => void undoDismissal(item) },
       });
     } catch (err) {
