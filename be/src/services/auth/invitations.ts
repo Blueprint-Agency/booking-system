@@ -29,14 +29,13 @@ import type { InstructorPermission } from '../../db/enums'
 import type * as schema from '../../db/schema'
 import { staffUsers, staffInvitations } from '../../db/schema/identity'
 import { instructors } from '../../db/schema/catalog'
-import { activeAdminIds, recordUpdate } from '../attention/updates'
 import { tenantDisplayName } from '../tenants/mail-identity'
 import { requireTenantUrl } from '../tenants/urls'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { sendTemplatedEmail } from '../notifications/send'
 import { now as clockNow } from '../../lib/clock'
 import { splitName, joinName } from '../../lib/name'
-import { zoneFormat } from '../../lib/studio-time'
+import { emailWhen } from '../notifications/email-dates'
 import { tenantTimezone } from '../tenants/tenants'
 import { withLeaveFigures } from '../leave/requests'
 import {
@@ -183,12 +182,8 @@ export async function writePendingStaff(
   return { staff, invitation }
 }
 
-// Human-readable format for the email body, on the studio's own clock.
-const expiresAtFormat = (timezone: string) => zoneFormat(timezone, 'en-SG', { dateStyle: 'long', timeStyle: 'short' })
-
 /**
- * Mail an invitation's set-password link, in the studio's own invitation copy
- * for the role.
+ * Mail an invitation's set-password link, worded for the role.
  *
  * Best-effort, and called OUTSIDE the transaction that wrote the invitation, so
  * a transient mail failure doesn't roll the invitation back. Failures land in
@@ -208,18 +203,13 @@ export async function mailInvitation(input: {
     slug: invitation.role === 'instructor' ? 'instructor_invite' : 'admin_invite',
     recipient: { email: invitation.email, userId: invitation.staffUserId, userKind: 'staff' },
     variables: {
-      // Canonical variables from services/notifications/variables.ts
       name: input.name,
-      invite_url: link,
-      expires_at: expiresAtFormat(await tenantTimezone(input.tenantId)).format(invitation.expiresAt),
-      // Friendly extras — unknown {{}} are left as-is per spec, but the
-      // seeded template uses these for richer copy.
-      invitee_email: invitation.email,
       inviter_name: input.inviterName,
-      sign_up_url: link,
+      invite_url: link,
+      expires_at: emailWhen(await tenantTimezone(input.tenantId)).format(invitation.expiresAt),
     },
     // The link is the way into a staff account, so the log keeps it redacted.
-    secretVariables: ['invite_url', 'sign_up_url'],
+    secretVariables: ['invite_url'],
   })
 }
 
@@ -387,8 +377,6 @@ export async function acceptInvitation(input: {
     // The account's name too, so mail the auth pool sends greets them by it.
     if (named.name) await renameStaffUser(tx, authUserId, named.name)
 
-    await tellAdminsOfJoiner(tenantId, { id: staff.id, name: named.name ?? staff.name, role: staff.role })
-
     return { email: staff.email }
   })
 }
@@ -445,23 +433,7 @@ export async function acceptInvitationOnPasswordReset(tenantId: string, authUser
       .update(staffUsers)
       .set({ status: 'active', acceptedAt: staff.acceptedAt ?? now, updatedAt: now })
       .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, staff.id)))
-    await tellAdminsOfJoiner(tenantId, staff)
     return true
-  })
-}
-
-/**
- * The bell's Update for every active admin that someone has joined, in
- * the acceptance's transaction. The newcomer is the actor and is never told.
- */
-async function tellAdminsOfJoiner(
-  tenantId: string,
-  joiner: { id: string; name: string; role: InvitableRole },
-): Promise<void> {
-  await recordUpdate(tenantId, 'staff_joined', await activeAdminIds(tenantId, joiner.id), {
-    staffId: joiner.id,
-    name: joiner.name,
-    role: joiner.role,
   })
 }
 

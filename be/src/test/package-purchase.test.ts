@@ -6,6 +6,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.package-purchase.test`
@@ -1043,6 +1044,61 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     }
   })
 
+  test('PAY-99 a Resume page the member has already paid on, whose payment has not reached the studio, is not replaced by a second page for the same Balance', async () => {
+    const { who, purchaseId, resumeSessionId } = await midResume()
+    const lateIntent = `pi_${randomUUID()}`
+    // The provider says the page can no longer be ended: it was paid on.
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({
+      id,
+      status: id === resumeSessionId ? 'complete' : 'expired',
+      payment_status: id === resumeSessionId ? 'paid' : 'unpaid',
+      payment_intent: id === resumeSessionId ? lateIntent : null,
+    }))
+    try {
+      const sessions = sessionsAsked()
+      await expectStatus(await resume(who, purchaseId), 409, 'checkout_session_busy')
+      assert.equal(sessionsAsked(), sessions, 'a second page was made for money already paid on the first')
+
+      // The payment lands and settles the Balance: nothing is left to pay.
+      await expectStatus(await deliver({ intent: lateIntent }), 200)
+      const [sale] = await purchasesOf(who)
+      assert.equal(sale!.status, 'paid')
+      assert.equal(sale!.amountPaidSgd, '150.00', 'paid once, not twice')
+      await expectStatus(await resume(who, purchaseId), 400, 'purchase_not_open')
+      assert.equal(sessionsAsked(), sessions)
+    } finally {
+      fake.reply('checkout.sessions.expire', (id: unknown) => ({ id, status: 'expired' }))
+      fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    }
+  })
+
+  test('PAY-99 a Resume page that ended unpaid is replaced by a fresh one for what is still owed', async () => {
+    const { who, purchaseId, resumeSessionId } = await midResume()
+    // The provider says the page can no longer be ended: it expired unpaid.
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    try {
+      const sessions = sessionsAsked()
+      const resumed = await expectStatus(await resume(who, purchaseId), 200)
+      assert.equal(sessionsAsked(), sessions + 1)
+      assert.equal(resumed.charged_sgd, '100.00')
+      const [sale] = await purchasesOf(who)
+      assert.notEqual(sale!.checkoutSessionId, resumeSessionId, 'the fresh page is the live one')
+    } finally {
+      fake.reply('checkout.sessions.expire', (id: unknown) => ({ id, status: 'expired' }))
+      fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    }
+  })
+
   /**
    * Hold a delivery part-way: its `nth` read of `intent` at the provider waits
    * until released. `reached` settles when the read is made.
@@ -2034,6 +2090,60 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     const entitlements = (await get(rex, '/api/v1/me/packages')).entitlements
     assert.equal(entitlements.unlimited_covers_both, true)
     await expectStatus(await book(rex, elsewhere), 201)
+  })
+
+  /** What the billing code says out loud about money owed back, while `run` runs. */
+  async function refundsOwedDuring(run: () => Promise<void>): Promise<string[]> {
+    const said: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => {
+      if (String(args[0]).includes('duplicate cross-location add-on payment')) said.push(String(args[0]))
+      else original(...args)
+    }
+    try {
+      await run()
+    } finally {
+      console.error = original
+    }
+    return said
+  }
+
+  test('PAY-101 the webhook and the confirmation page delivering one standalone Add-On payment at once record it once, and report no refund owed', async () => {
+    const uma = await member(one)
+    const plan = await holds(one, uma, 'unlimited', { durationMonths: 2 })
+    await expectStatus(await buyAddOn(uma, plan), 200)
+    const [sale] = await purchasesOf(uma)
+    const intent = `pi_${randomUUID()}`
+
+    const owed = await refundsOwedDuring(async () => {
+      // Both have found no payment recorded before either can record one.
+      await inFlightTogether<unknown>(harness.db, sql`SELECT id FROM purchases WHERE id = ${sale!.id}`, [
+        () => deliver({ intent }).then(res => expectStatus(res, 200)),
+        () => sync(uma, paidSession(intent)),
+      ])
+    })
+
+    assert.deepEqual(owed, [])
+    assert.equal((await paymentsOf(uma)).length, 1)
+    assert.equal((await pkg(plan)).crossLocationPaidSgd, (Number(one.rateSgd) * 2).toFixed(2))
+  })
+
+  test('PAY-102 a genuine second payment for an Add-On the plan already carries is reported as a refund owed', async () => {
+    const val = await member(one)
+    const plan = await holds(one, val, 'unlimited', { durationMonths: 2 })
+    await expectStatus(await buyAddOn(val, plan), 200)
+    const first = lastSession().params.metadata
+    await expectStatus(await buyAddOn(val, plan), 200)
+    const secondIntent = `pi_${randomUUID()}`
+
+    const owed = await refundsOwedDuring(async () => {
+      await expectStatus(await deliver({ metadata: first }), 200)
+      await expectStatus(await deliver({ intent: secondIntent }), 200)
+    })
+
+    assert.equal(owed.length, 1, 'the second payment bought nothing')
+    assert.ok(owed[0]!.includes(secondIntent), owed[0])
+    assert.equal((await paymentsOf(val)).length, 2, 'both payments are on record')
   })
 
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {

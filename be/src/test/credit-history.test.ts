@@ -400,6 +400,52 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     await assertReconciles(pkg, history, 3)
   })
 
+  test('CRD-31 a No-show taken back leaves the history, one marked again reads once, and the ledger keeps every mark', async () => {
+    const who = await member(one, 'remarked')
+    const pkg = await give(one, who, 3)
+    const classId = await addClass(one)
+    const bookingId = await book(who, classId)
+    const startsAt = new Date(Date.now() - HOUR / 2)
+    await harness.db.update(schema.classes).set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) }).where(eq(schema.classes.id, classId))
+
+    const mark = async () =>
+      expectStatus(
+        await harness.app.request(`/api/v1/portal/admin/bookings/${bookingId}/no-show`, { method: 'POST', headers: one.admin.headers }),
+        200,
+      )
+    const tick = async (attended: boolean) =>
+      expectStatus(
+        await harness.app.request('/api/v1/portal/admin/check-in/manual', {
+          method: 'POST',
+          headers: { ...one.admin.headers, ...json },
+          body: JSON.stringify({ booking_id: bookingId, attended }),
+        }),
+        200,
+      )
+    // Staff and the member read the same movements.
+    const reads = async (expected: Array<[string, number]>, when: string) => {
+      const staff = await staffHistoryOf(one.admin, who, pkg)
+      assert.deepEqual(summary(staff), expected, `staff, ${when}`)
+      assert.deepEqual(summary(await historyOf(who, pkg)), expected, `member, ${when}`)
+      await assertReconciles(pkg, staff, 3)
+    }
+
+    await mark()
+    await reads([['no_show', 0], ['booked', -1]], 'marked')
+    await tick(false)
+    await reads([['booked', -1]], 'taken back')
+    await mark()
+    await reads([['no_show', 0], ['booked', -1]], 'marked again')
+    // Arriving late clears a no-show too.
+    await tick(true)
+    await reads([['booked', -1]], 'checked in')
+    await tick(false)
+    await reads([['booked', -1]], 'check-in taken back')
+
+    const ledger = await harness.db.select().from(schema.creditMovements).where(eq(schema.creditMovements.bookingId, bookingId))
+    assert.equal(ledger.filter(m => m.cause === 'no_show').length, 2, 'the ledger still holds both marks')
+  })
+
   test('CRD-24 a PT request debit and the sessions its cancel returned are recorded, by the member', async () => {
     const who = await member(one, 'pt')
     const pkg = await give(one, who, 3, 'pt')

@@ -92,7 +92,7 @@ The query half — call it `getFinance(filter)` — unions the money-in sources 
 |---|---|
 | Package purchase (class pack, PT pack, Unlimited Plan, trial) | `client_packages` — `list_price_sgd`, `amount_paid_sgd`, `purchased_at`, `applied_promo_code_id`, `location_id` |
 | Cross-Location Add-On | `client_packages.cross_location_paid_sgd`, as its own row |
-| Workshop ticket | the booking that paid for it, joined to `stripe_payments` |
+| Workshop ticket | the booking that paid for it, joined to `stripe_payments`; for a permanently deleted member, whose booking is gone, the Purchase the studio keeps (`docs/md/member-data-retention.md`) |
 | Corporate package | `stripe_payments` where kind is `corporate_package`, at status `succeeded` **or** `refunded` — the refund webhook flips the status, and filtering to succeeded would drop the sale out of Gross while its Refund row stayed. List Price equals amount paid |
 | Merch Order | `merch_orders` — the order row, not the payment row, so a free item still counts. List Price equals amount paid |
 | Refund | `stripe_payments.refunded_at` with the amount negated |
@@ -109,7 +109,9 @@ Corporate sessions remain absent from the cost side: neither corporate table car
 
 ### Dates
 
-Accrual. A purchase sits on its payment date, a Refund on its refund date, Instructor Pay on the session's date, a Manual Entry on its own date. A workshop spanning several days uses the first day's start, as payroll already does.
+Accrual. A purchase sits on its payment date, a Refund on its refund date, Instructor Pay on the session's date, a Manual Entry on its own date. A workshop spanning several days uses the first day's start, as payroll already does. A Cross-Location Add-On bought with its plan sits on the plan's date; one bought later, on a Purchase of its own, sits on the date that Purchase settled and is tagged refunded only when that Purchase is.
+
+Only money given back from a sale that settled is a Refund: a payment returned while its Purchase was still open (an abandoned Purchase, or one card of a Part Payment given back before the rest was paid) never reached Gross, so it is no Refund row. A permanently deleted member's sales and Refunds stay, naming no one.
 
 No cash-basis view and no payout-run record. See the ADR.
 

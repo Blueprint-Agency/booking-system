@@ -43,6 +43,7 @@ describe('migration 0138: the retired email templates leave studios created befo
     const provision = await import('../services/tenants/provision')
     for (const slug of [`retired-a-${run}`, `retired-b-${run}`]) {
       const { tenant } = await provision.provisionTenant({ slug, name: `Retired Studio ${slug}`, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug })
     }
   })

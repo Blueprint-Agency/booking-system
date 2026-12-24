@@ -1557,6 +1557,46 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(params.line_items[0]!.price_data.unit_amount, 15000)
   })
 
+  test('WSP-09, WSP-10 the card shows what checkout charges: an early-bird price whose cutoff has passed is not shown, and one above the regular price is neither shown nor charged', async () => {
+    const ana = await member(one, 'Ana Early Bird')
+    const cardPrice = async (w: Workshop) => {
+      const list = await call('/api/v1/me/workshops', ana.headers)
+      assert.equal(list.status, 200, list.text)
+      return (list.body.workshops as { id: string; min_price_sgd: string | null }[]).find(x => x.id === w.id)!.min_price_sgd
+    }
+    const charged = async (w: Workshop) => {
+      const before = stripe.callsTo('checkout.sessions.create').length
+      const res = await checkout(ana, w)
+      assert.equal(res.status, 200, res.text)
+      const params = stripe.callsTo('checkout.sessions.create')[before]!.args[0] as {
+        line_items: { price_data: { unit_amount: number } }[]
+      }
+      return params.line_items[0]!.price_data.unit_amount
+    }
+
+    // The early bird has ended: the regular price is the only price.
+    const ended = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Early bird ended',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '120.00', days: [0], earlyBird: { price: '90.00', cutoff: new Date(Date.now() + 10 * DAY) } }],
+    })
+    await harness.db
+      .update(schema.workshopTiers)
+      .set({ earlyBirdCutoffAt: new Date(Date.now() - DAY) })
+      .where(eq(schema.workshopTiers.id, ended.tierIds[0]!))
+    assert.equal(await charged(ended), 12000)
+    assert.equal(await cardPrice(ended), '120.00')
+
+    // An "early bird" typed above the regular price lowers nothing, so it is not the price.
+    const above = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Early bird above regular',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '120.00', days: [0], earlyBird: { price: '150.00', cutoff: new Date(Date.now() + 10 * DAY) } }],
+    })
+    assert.equal(await charged(above), 12000)
+    assert.equal(await cardPrice(above), '120.00')
+  })
+
   test('WSP-11 a tier is full when the smallest day it covers is full', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Two-day uneven',
@@ -1732,56 +1772,145 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     return { row, workshopName: `Mailed open day ${at.slug} ${run}` }
   }
 
-  test('NTF-19 a studio that has not customised a template is sent the seeded default subject and body', async () => {
-    const { buildEmailTemplates } = await import('../db/seed/email-copy')
-    const { tenantOrigin } = await import('../lib/allowed-origins')
-    const { provisioningFor } = await import('../db/seed/provisioning')
-    const { renderTemplate } = await import('../services/notifications/render')
-    const [tenant] = await harness.db.select().from(schema.tenants).where(eq(schema.tenants.id, two.id))
-    const seed = buildEmailTemplates({
-      clientUrl: tenantOrigin('client', two.slug)!,
-      portalUrl: tenantOrigin('portal', two.slug)!,
-      studio: { name: tenant!.name, footer: provisioningFor({ id: two.id })?.emailFooter },
-    }).find(t => t.slug === CONFIRMATION)!
-    const stored = await templateAt(two.id)
-    assert.equal(stored.subject, seed.subject, 'the studio still holds the seeded subject')
-    assert.equal(stored.bodyHtml, seed.bodyHtml, 'the studio still holds the seeded body')
-
-    const { row, workshopName } = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo Seeded')
-    assert.equal(row.subjectRendered, renderTemplate(seed.subject, { workshop_name: workshopName }))
-    // The body is framed by the shared layout, so the seeded copy's own wording
-    // is looked for inside it: its longest run of literal text.
-    const literal = seed.bodyHtml
-      .split(/\{\{\w+\}\}|<[^>]*>/)
-      .map(s => s.trim())
-      .sort((a, b) => b.length - a.length)[0]!
-    assert.ok(literal.length > 10, `the seeded body has no literal text to look for: ${seed.bodyHtml}`)
-    assert.ok(row.bodyRendered.includes(literal), `the seeded body's "${literal}" is not in the email sent`)
-  })
-
-  test("a studio's own wording of a template reaches only its own members", async () => {
+  test('NTF-19 a studio still holding a stored template row, whatever it says, is sent today\'s wording, and so is a studio holding none', async () => {
     const original = await templateAt(one.id)
-    // Saved straight to the studio's row: the portal's editor route is not
-    // built yet (NTF-20).
-    const marker = `own-wording-${run}`
+    const marker = `stored-wording-${run}`
     await harness.db
       .update(schema.emailTemplates)
-      .set({ subject: 'Booked: {{workshop_name}}', bodyHtml: `<p>${marker} {{workshop_name}}</p>` })
+      .set({ subject: marker, bodyHtml: `<p>${marker}</p>` })
       .where(eq(schema.emailTemplates.id, original.id))
+    const [dropped] = await harness.db
+      .delete(schema.emailTemplates)
+      .where(and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, CONFIRMATION)))
+      .returning()
     try {
-      const own = await registerAndReadConfirmation(one, adminAtOne, teacherAtOne, 'Ana Reworded')
-      assert.equal(own.row.subjectRendered, `Booked: ${own.workshopName}`)
-      assert.ok(own.row.bodyRendered.includes(marker), "the studio's own body was sent")
-
-      const other = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo Unreworded')
-      assert.equal(other.row.subjectRendered, `Your place at ${other.workshopName} is confirmed`)
-      assert.ok(!other.row.bodyRendered.includes(marker), "one studio's wording reached another studio's member")
+      const stored = await registerAndReadConfirmation(one, adminAtOne, teacherAtOne, 'Ana Stored')
+      const none = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo None')
+      for (const [at, sent] of [[one, stored], [two, none]] as const) {
+        assert.equal(sent.row.subjectRendered, `Your place at ${sent.workshopName} is confirmed`)
+        assert.ok(sent.row.bodyRendered.includes('Your workshop place is confirmed'))
+        assert.ok(sent.row.bodyRendered.includes(`href="http://${at.slug}.localhost:3000/account/workshops"`), "the studio's own app")
+        assert.ok(!sent.row.bodyRendered.includes(marker), 'nothing stored is mailed')
+      }
     } finally {
       await harness.db
         .update(schema.emailTemplates)
         .set({ subject: original.subject, bodyHtml: original.bodyHtml })
         .where(eq(schema.emailTemplates.id, original.id))
+      await harness.db.insert(schema.emailTemplates).values(dropped!)
     }
+  })
+
+  /* ── a workshop that moved ─────────────────────────────────────────── */
+
+  const movedMail = (who: string, at: Studio) =>
+    harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientEmail, emailFor(`${who}-${at.slug}`)), eq(schema.emailLog.templateSlug, 'workshop_changed')))
+
+  const when = async (at: Studio, d: Date) => {
+    const { emailWhen } = await import('../services/notifications/email-dates')
+    const [tenant] = await harness.db.select().from(schema.tenants).where(eq(schema.tenants.id, at.id))
+    return emailWhen(tenant!.timezone).format(d)
+  }
+
+  const twoDays = (name: string) =>
+    workshop(one, adminAtOne, teacherAtOne, {
+      name,
+      days: [{ capacity: 10 }, { capacity: 10 }],
+      tiers: [
+        { name: 'Both', price: '0.00', days: [0, 1] },
+        { name: 'Second', price: '0.00', days: [1] },
+      ],
+    })
+
+  test('NTF-72 moving a workshop day emails each ticket holder it covers once, with the old and new time; a ticket for another day, and an edit that moves nothing, mail nobody', async () => {
+    const w = await twoDays('Moved day')
+    const ana = await member(one, 'Ana Moved')
+    const bo = await member(one, 'Bo Other Day')
+    assert.equal((await checkout(ana, w, 0)).status, 201)
+    assert.equal((await checkout(bo, w, 1)).status, 201)
+    const [day] = await harness.db.select().from(schema.workshopDays).where(eq(schema.workshopDays.id, w.dayIds[0]!))
+    const path = `/api/v1/portal/admin/workshops/${w.id}/days/${w.dayIds[0]}`
+
+    const resized = await call(path, adminAtOne.headers, { method: 'PATCH', body: { capacity_online: 12 } })
+    assert.equal(resized.status, 200, resized.text)
+    assert.deepEqual(await movedMail('Ana Moved', one), [])
+
+    const startsAt = nextStart()
+    const moved = await call(path, adminAtOne.headers, {
+      method: 'PATCH',
+      body: { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + 2 * HOUR).toISOString() },
+    })
+    assert.equal(moved.status, 200, moved.text)
+
+    const told = await movedMail('Ana Moved', one)
+    assert.deepEqual(told.map(t => [t.tenantId, t.status]), [[one.id, 'sent']])
+    assert.equal(told[0]!.subjectRendered, `Moved day ${run} has moved`)
+    assert.ok(told[0]!.bodyRendered.includes(await when(one, startsAt)), 'the new time')
+    assert.ok(told[0]!.bodyRendered.includes(await when(one, day!.startsAt)), 'the old time')
+    assert.deepEqual(await movedMail('Bo Other Day', one), [], "the day Bo's ticket covers did not move")
+  })
+
+  test('NTF-72 one save that moves both days emails a ticket holder once, and a save that is refused emails nobody', async () => {
+    const w = await twoDays('Moved twice')
+    const cy = await member(one, 'Cy Both')
+    assert.equal((await checkout(cy, w, 0)).status, 201)
+    const days = await harness.db
+      .select()
+      .from(schema.workshopDays)
+      .where(eq(schema.workshopDays.workshopId, w.id))
+      .orderBy(schema.workshopDays.ord)
+    const save = (starts: Date[], ends = (d: Date) => new Date(d.getTime() + 2 * HOUR)) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: days.map((d, i) => ({
+            id: d.id,
+            ref: `d${i}`,
+            room_id: d.roomId,
+            starts_at: starts[i]!.toISOString(),
+            ends_at: ends(starts[i]!).toISOString(),
+            capacity_online: d.capacityOnline,
+            capacity_waitlist: d.capacityWaitlist,
+            capacity_buffer: d.capacityBuffer,
+          })),
+          tiers: [
+            { id: w.tierIds[0], name: 'Both', regular_price_sgd: '0.00', day_refs: ['d0', 'd1'] },
+            { id: w.tierIds[1], name: 'Second', regular_price_sgd: '0.00', day_refs: ['d1'] },
+          ],
+        },
+      })
+
+    const refused = await save([nextStart(), nextStart()], d => d)
+    assert.equal(refused.status, 400, refused.text)
+    assert.deepEqual(await movedMail('Cy Both', one), [])
+
+    const starts = [nextStart(), nextStart()]
+    const saved = await save(starts)
+    assert.equal(saved.status, 200, saved.text)
+    const told = await movedMail('Cy Both', one)
+    assert.equal(told.length, 1, 'one email for one save')
+    for (const d of [...starts, ...days.map(x => x.startsAt)]) {
+      assert.ok(told[0]!.bodyRendered.includes(await when(one, d)), `names ${await when(one, d)}`)
+    }
+  })
+
+  test('NTF-72 moving a workshop to another Location emails its ticket holders the new place and the old', async () => {
+    const w = await twoDays('Moved place')
+    const di = await member(one, 'Di Place')
+    assert.equal((await checkout(di, w, 1)).status, 201)
+    const res = await call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers, {
+      method: 'PATCH',
+      body: { location_id: one.otherLocationId },
+    })
+    assert.equal(res.status, 200, res.text)
+    const places = await harness.db.select().from(schema.locations).where(eq(schema.locations.tenantId, one.id))
+    const nameOf = (id: string) => places.find(p => p.id === id)!.name
+    const told = await movedMail('Di Place', one)
+    assert.equal(told.length, 1)
+    assert.ok(told[0]!.bodyRendered.includes(nameOf(one.otherLocationId)) && told[0]!.bodyRendered.includes(nameOf(one.locationId)))
   })
 
   test('WSP-14 a workshop whose days are all over cannot be bought', async () => {

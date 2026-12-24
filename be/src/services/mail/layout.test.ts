@@ -7,11 +7,10 @@ import {
   emailDetails,
   htmlToText,
   renderEmail,
-  templateBodyFragment,
 } from './layout'
 import { SAMPLE_STUDIO, sampleEmails } from './samples'
 import { TEMPLATE_VARIABLES } from '../notifications/variables'
-import { frameTemplatedEmail } from '../notifications/frame'
+import { frameStudioEmail } from '../notifications/frame'
 
 const SAMPLES = sampleEmails()
 
@@ -22,6 +21,32 @@ test('every email the platform sends is sampled — each template slug and the s
   assert.ok(slugs.has('platform_password_reset'))
 })
 
+test('a studio logo replaces the initials in the header; a non-http value is ignored, never echoed', () => {
+  const withLogo = renderEmail({ brandName: 'Logo Studio', logoUrl: 'https://cdn.example.test/logo.png?a=1&b=2', bodyHtml: '<p>hi</p>', reason: 'r' })
+  assert.match(withLogo.html, /<img src="https:\/\/cdn\.example\.test\/logo\.png\?a=1&amp;b=2" alt="" height="28"/)
+  assert.ok(!withLogo.html.includes('>LS</td>'), 'no initials beside the logo')
+  assert.ok(withLogo.html.includes('Logo Studio'), 'the name is still in the header')
+  assert.ok(!withLogo.text.includes('logo.png'), 'the logo is not in the text part')
+
+  for (const bad of ['javascript:alert(1)', '/relative/logo.png', 'https://x.test/a"onerror="x', '  ', 'https://x.test/logo.svg?v=2']) {
+    const { html } = renderEmail({ brandName: 'Logo Studio', logoUrl: bad, bodyHtml: '<p>hi</p>', reason: 'r' })
+    assert.ok(!html.includes('<img'), `${bad}: rendered as a logo`)
+    assert.ok(html.includes('>LS</td>'), `${bad}: the initials are gone`)
+  }
+})
+
+test('what staff did to a booking or a payment is stated, with what came back', () => {
+  const bySlug = new Map(SAMPLES.map(s => [s.slug, s]))
+  assert.match(bySlug.get('booking_cancelled_by_studio')!.text, /has cancelled your booking\. The class still runs/)
+  assert.match(bySlug.get('booking_cancelled_by_studio')!.text, /1 credit has been returned to your package\./)
+  assert.match(bySlug.get('class_changed')!.text, /New time: Mon, 5 Oct, 8:00\sam/)
+  assert.match(bySlug.get('class_changed')!.text, /Was: Mon, 5 Oct, 7:00\sam/)
+  assert.doesNotMatch(bySlug.get('class_changed')!.text, /New place/, 'the place did not move')
+  assert.match(bySlug.get('paynow_payment_rejected')!.text, /Reason: No transfer for this amount/)
+  assert.match(bySlug.get('client_email_changed_notice')!.text, /New email: alex\.new@example\.test/)
+  for (const s of SAMPLES) assert.ok(!/!(\s|$)/.test(s.text.replace(/<b>|<\/b>/g, '')), `${s.slug}: an exclamation mark`)
+})
+
 test('every email renders through the shared layout, in the blue palette', () => {
   for (const s of SAMPLES) {
     assert.ok(s.html.includes(EMAIL_LAYOUT_MARKER), `${s.slug}: not rendered through the layout`)
@@ -29,8 +54,6 @@ test('every email renders through the shared layout, in the blue palette', () =>
     assert.ok(s.html.includes(EMAIL_COLORS.primary), `${s.slug}: missing the brand colour`)
     assert.ok(s.html.includes('max-width:600px'), `${s.slug}: not width-capped`)
     assert.ok(s.html.includes('mso-hide:all'), `${s.slug}: no hidden preheader`)
-    // The retired palette must not leak through a stored body.
-    assert.ok(!/#c97a4a/i.test(s.html), `${s.slug}: still wears the old accent`)
     assert.ok(!/\{\{\w+\}\}/.test(s.html), `${s.slug}: an unrendered placeholder`)
   }
 })
@@ -87,51 +110,53 @@ test('the preheader skips the greeting and carries no URL', () => {
   assert.ok(!preheader.includes('https://'), preheader)
 })
 
-test('a stored body in the retired shell is lifted out and re-dressed', () => {
-  const legacy = `<!DOCTYPE html>
-<html><body style="background:#f7f5f2;">
-<table><tr><td>
-<div style="background:#c97a4a;">SS</div><span>Second Studio</span>
-</td></tr><tr><td>
-<h1 style="margin:0">Your class is booked</h1>
-<p style="color:#4a4742;">Hi {{client_name}},</p>
-<p style="margin:24px 0;"><a href="{{qr_url}}" style="background:#c97a4a;">Show</a></p>
-<hr style="border-top:1px solid #e9e4dd;" />
-<p style="color:#9b9590;">Second Studio — 2 Other Road.</p>
-</td></tr></table></body></html>`
-  const { bodyHtml, footerNote } = templateBodyFragment(legacy)
-  assert.ok(bodyHtml.startsWith('<h1'))
-  assert.ok(!bodyHtml.includes('<html') && !bodyHtml.includes('SS</div>') && !bodyHtml.includes('<hr'))
-  assert.ok(!bodyHtml.includes('#c97a4a') && bodyHtml.includes(EMAIL_COLORS.primary))
-  assert.equal(footerNote, '2 Other Road.')
+test('NTF-71 every email has the one structure: a heading, a greeting, at most one short line before the details, and one button', () => {
+  const CODES = new Set(['sign_in_code', 'staff_two_factor_code', 'platform_two_factor_code'])
+  const NOTICES = new Set(['client_email_changed_notice', 'staff_email_changed_notice'])
+  // The one place a second link is needed: the button cannot serve both.
+  const TWO_LINKS = new Set(['workshop_purchase_confirmed', 'trial_pass_purchase_confirmed'])
+  for (const s of SAMPLES) {
+    const card = s.html.slice(s.html.indexOf('<h1'), s.html.lastIndexOf('class="email-pad"'))
+    assert.equal(card.split('<h1').length, 2, `${s.slug}: one heading`)
+    const text = htmlToText(card)
+    assert.match(text.split(/\n+/)[1]!, /^Hi\b.*,$/, `${s.slug}: greeted after the heading`)
 
-  const mailed = frameTemplatedEmail({
-    slug: 'class_booking_confirmed',
-    recipientKind: 'client',
-    studioName: 'Second Studio',
-    template: { subject: 'Booked', bodyHtml: legacy },
-    variables: { client_name: 'A <b>', qr_url: 'https://x.test/q' },
-  })
-  assert.equal(mailed.html.split('<html').length, 2, 'wrapped exactly once')
-  assert.ok(mailed.html.includes('A &lt;b&gt;'))
-  assert.ok(mailed.text.includes('2 Other Road.'))
+    const buttons = card.split('display:inline-block;padding:13px 26px').length - 1
+    const links = card.split('<a href').length - 1
+    // A code is typed, and a notice that an address changed asks for nothing: neither has anywhere to go.
+    const expected = CODES.has(s.slug) || NOTICES.has(s.slug) ? 0 : 1
+    assert.equal(buttons, expected, `${s.slug}: ${buttons} buttons`)
+    assert.equal(links, expected + (TWO_LINKS.has(s.slug) ? 1 : 0), `${s.slug}: ${links} links`)
+
+    const details = card.indexOf('data-text="label"')
+    const before = card.slice(0, details < 0 ? card.length : details)
+    if (details >= 0) assert.ok(before.split('<p').length - 1 <= 2, `${s.slug}: more than a greeting and one line above the details`)
+    assert.ok(!s.html.includes('→'), `${s.slug}: an arrow link`)
+  }
 })
 
-test('a fragment from the template editor is wrapped as it is', () => {
-  const { bodyHtml, footerNote } = templateBodyFragment('<p>Hello {{client_name}},</p>')
-  assert.equal(bodyHtml, '<p>Hello {{client_name}},</p>')
-  assert.equal(footerNote, null)
+test('NTF-71 no email apologises, pads or shouts', () => {
+  for (const s of SAMPLES) {
+    assert.doesNotMatch(s.text, /\bsorry\b|heads-up|change of plan|people plan around|when you book one yourself|paste this into/i, s.slug)
+  }
+})
+
+test('NTF-70 every date and time in an email is in the one format', () => {
+  for (const s of SAMPLES) {
+    const words = `${s.subject}\n${s.text}`
+    assert.doesNotMatch(words, /\d ?(AM|PM)\b/, `${s.slug}: capitals`)
+    for (const [time] of words.matchAll(/\d{1,2}:\d{2}.{0,3}/g)) assert.match(time, /^\d{1,2}:\d{2}\s[ap]m$/, `${s.slug}: ${time}`)
+  }
 })
 
 test('subjects are plain text — a name with an apostrophe is not an entity', () => {
-  const mailed = frameTemplatedEmail({
-    slug: 'leave_approved',
+  const mailed = frameStudioEmail({
+    slug: 'instructor_cancel_class',
     recipientKind: 'staff',
-    studioName: 'S',
-    template: { subject: 'For {{instructor_name}}', bodyHtml: '<p>x</p>' },
-    variables: { instructor_name: "O'Neill & Co" },
+    brand: { studio: 'S', clientUrl: 'https://a.test', portalUrl: 'https://p.test' },
+    variables: { instructor_name: "O'Neill & Co", class_name: 'Flow' },
   })
-  assert.equal(mailed.subject, "For O'Neill & Co")
+  assert.equal(mailed.subject, "O'Neill & Co cancelled Flow")
 })
 
 test('helpers: details read as "Label: value" and a button as "Label: url" in text', () => {

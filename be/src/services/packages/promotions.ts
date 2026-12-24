@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, lte } from 'drizzle-orm'
 import { db } from '../../db'
 import { promotions } from '../../db/schema/packages'
 import { now as clockNow } from '../../lib/clock'
+import { assertChargeablePrice } from '../../shared/sale-price'
 
 export type PromotionRow = typeof promotions.$inferSelect
 type PromotionParent = 'class_package' | 'pt_package' | 'workshop'
@@ -175,6 +176,9 @@ export async function replacePromotionsForParent(
     const incomingActiveIds = new Set<string>()
     for (const it of items) {
       if (it.id && existingActiveById.has(it.id)) incomingActiveIds.add(it.id)
+      if (it.kind === 'special_price') {
+        assertChargeablePrice(it.specialPriceSgd, it.id ? existingActiveById.get(it.id)?.specialPriceSgd : null)
+      }
     }
 
     const now = new Date()

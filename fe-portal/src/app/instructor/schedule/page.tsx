@@ -12,7 +12,7 @@ import {
   parseScope,
   type ScheduleScope,
 } from "@/lib/instructor-schedule-scope";
-import { InstructorCancelClassDialog } from "@/components/schedule/instructor-cancel-class-dialog";
+import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { gridDays, gridWindow } from "@/lib/schedule-grid";
@@ -407,7 +407,8 @@ export default function InstructorSchedulePage() {
         />
       )}
 
-      <InstructorCancelClassDialog
+      <CancelClassDialog
+        role="instructor"
         target={
           cancelling && cancelling.kind === "class"
             ? {

@@ -374,6 +374,83 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     }
   })
 
+  /* ── NTF-67, NTF-68: staff put members on a session, or move it ─────── */
+
+  const adminPost = (path: string, body: unknown, method = 'POST') =>
+    harness.app.request(`/api/v1/portal/admin/pt-sessions/${path}`, {
+      method,
+      headers: { ...admin.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  test('NTF-67 a session staff add by hand confirms to each member on it, and a member added later is told alone', async () => {
+    const kim = await member(one, 'Kim')
+    const lou = await member(one, 'Lou')
+    await givePt(one, kim, '2on1')
+    await givePt(one, lou, '2on1')
+    drain()
+
+    const made = await expectStatus(
+      await adminPost('manual', {
+        ...scheduleBody(one, nextStart(), coach.staffId),
+        session_type: '2on1',
+        instructor_pay_sgd: 60,
+        members: [{ client_id: kim.clientId }],
+      }),
+      201,
+    )
+    const first = drain()
+    assert.deepEqual(pairs(first), [[kim.email, 'pt_session_approved']])
+    assert.ok(first[0]!.text.includes(coach.name) && first[0]!.text.includes(one.locationName))
+
+    await expectStatus(await adminPost(`sessions/${made.pt_request.session.id}/members`, { client_id: lou.clientId }), 201)
+    assert.deepEqual(pairs(drain()), [[lou.email, 'pt_session_approved']], 'the member already on it is not told again')
+  })
+
+  test('NTF-68 moving a private session emails each member on it once with the old and new time; an edit that moves nothing mails nobody', async () => {
+    const max = await member(one, 'Max')
+    const requestId = await request(one, max, '1on1', await givePt(one, max, '1on1'))
+    const startsAt = nextStart()
+    await expectStatus(await adminSchedule(one, requestId, startsAt), 201)
+    const [row] = await harness.db.select().from(schema.ptRequests).where(eq(schema.ptRequests.id, requestId))
+    const sessionId = row!.scheduledPtSessionId!
+    drain()
+
+    await expectStatus(await adminPost(`sessions/${sessionId}`, { instructor_pay_sgd: 75 }, 'PATCH'), 200)
+    assert.deepEqual(drain(), [], 'a change of pay is not the member\'s news')
+
+    const moved = nextStart()
+    await expectStatus(
+      await adminPost(`sessions/${sessionId}`, { starts_at: moved.toISOString(), ends_at: new Date(moved.getTime() + HOUR).toISOString() }, 'PATCH'),
+      200,
+    )
+    const mail = drain()
+    assert.deepEqual(pairs(mail), [[max.email, 'pt_session_changed']])
+    const { sessionTimeFormat } = inTenantContext(await import('../services/notifications/send-booking-email'))
+    const when = await sessionTimeFormat(one.id)
+    assert.ok(mail[0]!.text.includes(`New time: ${when.format(moved)}`), mail[0]!.text)
+    assert.ok(mail[0]!.text.includes(`Was: ${when.format(startsAt)}`), mail[0]!.text)
+  })
+
+  test('NTF-68 a partner joining on a type change is sent the confirmation, and one who leaves is told their place was cancelled; the requester is mailed neither', async () => {
+    const noa = await member(one, 'Noa')
+    const oli = await member(one, 'Oli')
+    const requestId = await request(one, noa, '1on1', await givePt(one, noa, '1on1'))
+    await expectStatus(await adminSchedule(one, requestId), 201)
+    const [row] = await harness.db.select().from(schema.ptRequests).where(eq(schema.ptRequests.id, requestId))
+    const sessionId = row!.scheduledPtSessionId!
+    drain()
+
+    await expectStatus(await adminPost(`sessions/${sessionId}`, { session_type: '2on1', co_client_id: oli.clientId }, 'PATCH'), 200)
+    assert.deepEqual(pairs(drain()), [[oli.email, 'pt_session_approved']])
+
+    await expectStatus(await adminPost(`sessions/${sessionId}`, { session_type: '1on1' }, 'PATCH'), 200)
+    const left = drain()
+    assert.deepEqual(pairs(left), [[oli.email, 'booking_cancelled_by_studio']])
+    assert.match(left[0]!.text, /has cancelled your place on this private session\./)
+    assert.match(left[0]!.text, /did not use any sessions/)
+  })
+
   /* ── NTF-59: expired ───────────────────────────────────────────────── */
 
   test('NTF-59 a request that lapses unanswered emails the requester that it expired, with its debit back, and a 2-on-1 partner is not mailed', async () => {
@@ -409,7 +486,7 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
 
     const mail = await expireAfter(requestId, [vera])
     assert.deepEqual(pairs(mail), [[vera.email, 'pt_request_expired']])
-    assert.match(mail[0]!.text, /was not answered in time, so it has expired\./)
+    assert.match(mail[0]!.text, /It was not answered in time\./)
     assert.doesNotMatch(mail[0]!.text, /returned to your package|deducted/i)
     assert.equal(await balance(solo), 9, 'the Voided package took nothing back')
     harness.clock.reset()

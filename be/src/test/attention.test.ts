@@ -200,7 +200,7 @@ describe('Staff attention', { skip: integrationTestsEnabled ? false : SKIP_REASO
     await harness?.close()
   })
 
-  test('ATN-01 an admin sees a pending PT request as one Requests item written as a sentence, with its location, link and counts', async () => {
+  test('ATN-01 an admin sees a pending PT request as one Requests item naming the member, with its location, link and counts', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const member = await memberAt(studio, 'maya')
@@ -223,8 +223,9 @@ describe('Staff attention', { skip: integrationTestsEnabled ? false : SKIP_REASO
     const item = group.items[0]
     assert.equal(item.id, `pt_request_pending:${id}`)
     assert.equal(item.kind, 'pt_request_pending')
-    assert.equal(item.title, `maya asked for a 1-on-1 ${studio.slug} Hatha session`)
-    assert.match(item.detail, /^Asked just now · expires \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m$/)
+    assert.equal(item.title, 'PT request: maya')
+    assert.match(item.detail, new RegExp(`^1-on-1 ${studio.slug} Hatha · expires \\w{3} \\d{1,2} \\w{3}$`))
+    assert.equal(item.shows_age, false, 'the row says one time: when it expires')
     assert.equal(item.href, `/admin/pt-requests?request=${id}&location=${studio.locationId}`)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
     assert.equal(item.dismissable, false)
@@ -357,10 +358,35 @@ describe('Staff attention', { skip: integrationTestsEnabled ? false : SKIP_REASO
       .where(eq(schema.ptRequests.id, id))
 
     const [adminItem] = itemsOf(await panel(admin))
-    assert.equal(adminItem!.title, `maya asked for a 2-on-1 ${studio.slug} Hatha session`)
-    assert.equal(adminItem!.detail, 'Partner Sam Partner needs an account before you can schedule this')
+    assert.equal(adminItem!.title, 'PT request: maya')
+    assert.equal(adminItem!.detail, `2-on-1 ${studio.slug} Hatha · Sam Partner needs an account`)
     const [instructorItem] = itemsOf(await panel(tara))
-    assert.match(instructorItem!.detail, /^Asked just now/, 'the partner line is the admin copy')
+    assert.match(instructorItem!.detail, / Hatha · expires /, 'the partner line is the admin copy')
+  })
+
+  test('ATN-207 a request that expires within 24 hours leaves its group for Today, which leads the panel, soonest first and never cut; the bubble counts it once', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const member = await memberAt(studio, 'maya')
+    const later = await ptRequest(studio, member)
+    const due: string[] = []
+    for (const hours of [20, 3]) {
+      const { id } = await ptRequest(studio, member)
+      await harness.db
+        .update(schema.ptRequests)
+        .set({ expiresAt: new Date(Date.now() + hours * HOUR) })
+        .where(eq(schema.ptRequests.id, id))
+      due.unshift(id)
+    }
+
+    const [today, requests, ...rest] = (await panel(admin, '?limit_per_group=1')).needs_action.groups
+    assert.deepEqual([today.key, today.label, today.count], ['today', 'Today', 2])
+    assert.deepEqual(today.items.map((i: any) => i.id), due.map(id => `pt_request_pending:${id}`))
+    assert.match(today.items[0].detail, / · expires (today|tomorrow) \d{1,2}:\d{2} [ap]m$/)
+    assert.deepEqual([requests.key, requests.count], ['requests', 1])
+    assert.deepEqual(requests.items.map((i: any) => i.id), [`pt_request_pending:${later.id}`])
+    assert.deepEqual(rest, [])
+    assert.equal((await summary(admin)).needs_action, 3)
   })
 
   test('ATN-08 the panel lists at most limit_per_group rows per group but counts them all, with the bubble still the whole count', async () => {

@@ -1,64 +1,14 @@
-import { frameTemplatedEmail, type FramedEmail } from './frame'
+import { frameStudioEmail, type FramedEmail } from './frame'
 import { sendMail, PLATFORM_MAIL_FROM_NAME, type MailAttachment } from '../../lib/mailer'
 import { tenantMailIdentity } from '../tenants/mail-identity'
+import { requireTenantUrl } from '../tenants/urls'
 import { db } from '../../db'
-import { emailTemplates, emailLog } from '../../db/schema/content'
+import { emailLog } from '../../db/schema/content'
 import { staffUsers } from '../../db/schema/identity'
 import { and, eq, ne } from 'drizzle-orm'
 import { reportError } from '../../shared/logger'
-import { STUDIO_NAME_VARIABLE } from './variables'
 import type { StudioEmailSlug } from './switches'
 import { emailEnabled } from './switch-state'
-
-export type TemplateSlug =
-  | 'password_reset'
-  | 'class_booking_confirmed'
-  | 'class_waitlist_promoted'
-  | 'pt_request_submitted'
-  | 'pt_session_approved'
-  | 'pt_request_expired'
-  // A PT Request cancelled before or after scheduling (§9e: one email for both).
-  | 'pt_request_cancelled'
-  | 'workshop_purchase_confirmed'
-  | 'class_cancelled_credit_returned'
-  | 'class_cancelled_forfeited'
-  | 'pt_cancelled_session_returned'
-  | 'pt_cancelled_forfeited'
-  | 'admin_cancel_class'
-  | 'class_rule_cancelled'
-  | 'admin_cancel_pt'
-  | 'admin_cancel_workshop'
-  | 'instructor_cancel_class'
-  | 'leave_request_submitted'
-  | 'leave_approved'
-  | 'leave_rejected'
-  | 'leave_revoked'
-  | 'package_purchase_confirmed'
-  // A first-timer's welcome and a $150 receipt are not the same email, and the
-  // renderer has no conditionals, so the trial pass needs its own slug (§13).
-  | 'trial_pass_purchase_confirmed'
-  // A corporate package grants no credits: what was bought is a Corporate
-  // Request the studio arranges with the member, so it says that.
-  | 'corporate_purchase_confirmed'
-  // Merch and a standalone Cross-Location Add-On: neither grants a
-  // package or books a place, so neither has a confirmation of its own to
-  // carry the Receipt. This one is the Receipt, under the studio's copy.
-  | 'purchase_receipt'
-  // §14: the provider sends its own money receipt; this is the one that says the
-  // plan has ended and names the classes the Refund cancelled.
-  | 'purchase_refunded'
-  | 'credit_expiry_reminder'
-  | 'instructor_invite'
-  | 'admin_invite'
-  | 'client_invite'
-  | 'checkin_nag'
-  | 'classpass_overbooked'
-  | 'sign_in_code'
-  | 'staff_two_factor_code'
-  | 'staff_password_reset'
-
-/** A template some sender sends: one classified in `./switches.ts`. */
-export type SentTemplateSlug = Extract<TemplateSlug, StudioEmailSlug>
 
 export interface TemplateRecipient {
   email: string
@@ -68,11 +18,11 @@ export interface TemplateRecipient {
 }
 
 export interface SendInput {
-  /** Whose words these are — the template is resolved within this tenant, and
-   *  the `email_log` row is filed under it. */
+  /** Whose email this is: its name, logo and links, and where the `email_log` row is filed. */
   tenantId: string
-  slug: SentTemplateSlug
+  slug: StudioEmailSlug
   recipient: TemplateRecipient
+  /** What the copy is filled with: this slug's entry in `./variables.ts`. */
   variables: Record<string, string>
   /**
    * Variables that are credentials — a sign-in code, a reset link. They are
@@ -81,15 +31,11 @@ export interface SendInput {
    * rest.
    */
   secretVariables?: readonly string[]
-  /**
-   * Files sent with the message, as they are: the studio's template has no say
-   * in them. `email_log` keeps the rendered subject and body, not the files.
-   */
+  /** Files sent with the message. `email_log` keeps the rendered subject and body, not the files. */
   attachments?: readonly MailAttachment[]
   /**
-   * System-built markup the frame draws under the studio's body, untouched by
-   * the template: the Receipt block (`services/receipts/email.ts:withReceipt`).
-   * Trusted HTML.
+   * Markup the frame draws under the copy: the Receipt block
+   * (`services/receipts/email.ts:withReceipt`). Trusted HTML.
    */
   appendixHtml?: string
   /**
@@ -102,101 +48,53 @@ export interface SendInput {
 const REDACTED = '[redacted]'
 
 /**
- * Look up a template by (tenant, slug), render `{{var}}` substitutions, send
- * through the mailer, write one `email_log` row. Send failures LOG
- * (status='failed') but do not throw — emails are best-effort in v1; we don't
- * want to roll back business actions (e.g. an invitation) because of a
- * transient provider hiccup.
+ * Send one of a studio's emails: its copy (`./email-copy.ts`) with the studio's
+ * own name, logo and links, through the mailer, with one `email_log` row. Every
+ * email a studio sends goes through here.
  *
- * An email the studio has switched off is filed `skipped` before anything is
- * read or rendered for it.
- *
- * Throws only when the template row of an email that goes out is missing
- * (programming error) — which now includes a tenant that has not been seeded
- * its copy, and that is the right failure: sending another studio's wording
- * is worse than sending nothing.
- */
-export async function sendTemplatedEmail(input: SendInput): Promise<void> {
-  await sendTemplated(input, input.staffAction === true || (await emailEnabled(input.tenantId, input.slug)))
-}
-
-/** `sendTemplatedEmail` once the studio's switch has been read. */
-async function sendTemplated(input: SendInput, enabled: boolean): Promise<void> {
-  const { tenantId, slug, recipient, variables, secretVariables = [], attachments, appendixHtml } = input
-  if (!enabled) return logSkipped(tenantId, slug, recipient)
-  const [tpl] = await db
-    .select()
-    .from(emailTemplates)
-    .where(and(eq(emailTemplates.tenantId, tenantId), eq(emailTemplates.slug, slug)))
-    .limit(1)
-  // Invariant: every studio is seeded every template slug it can be asked to send — see the note above.
-  if (!tpl) throw new Error(`unknown_template:${slug}`)
-
-  // The studio's identity, not the platform's: the envelope address is shared
-  // and authenticated, the display name and Reply-To are this tenant's own. The
-  // name also heads the email itself (the shared design, `services/mail/
-  // layout.ts`) and is the template's `{{studio_name}}`, so the From name, the
-  // frame and the words agree — read before the log row is written, so the row
-  // keeps what was actually sent, secrets redacted.
-  const identity = await tenantMailIdentity(tenantId)
-  const filled: Record<string, string> = { ...variables, [STUDIO_NAME_VARIABLE]: identity.fromName }
-
-  const logged = { ...filled }
-  for (const name of secretVariables) if (name in logged) logged[name] = REDACTED
-
-  const frame = (vars: Record<string, string>) =>
-    frameTemplatedEmail({
-      slug,
-      recipientKind: recipient.userKind,
-      studioName: identity.fromName,
-      template: tpl,
-      variables: vars,
-      appendixHtml,
-    })
-  await deliver({ tenantId, slug, recipient, identity, email: frame(filled), loggedEmail: frame(logged), attachments })
-}
-
-/** Mail worded by the platform rather than a studio template, sent on a studio's behalf. */
-export type SystemMailSlug = 'staff_email_change_link' | 'staff_email_changed_notice'
-
-/**
- * A studio's mail whose wording is not the studio's to edit — the security
- * messages around a staff member's sign-in address (`services/auth/
- * staff-email-change.ts`).
- *
- * They are the platform's copy, like the super portal's own mail, because a
- * template row would have to exist before they could be sent: a studio is
- * seeded its templates once, when it is created, and nothing refreshes an
- * existing studio's (`db/seed/email-templates.ts`). They still name the studio
- * in the frame, carry its `Reply-To`, pass the same send gate and file the same
- * `email_log` row, secrets redacted — only the words are fixed. Their From name
- * is the platform's, as on all staff mail (see `deliver`).
- *
- * `render` is called twice: once for the message sent, and once with `redact`
- * set for the copy the log keeps.
+ * Send failures LOG (status='failed') but do not throw — emails are best-effort
+ * in v1; we don't want to roll back business actions (e.g. an invitation)
+ * because of a transient provider hiccup. An email the studio has switched off
+ * is filed `skipped` before anything is read or rendered for it.
  *
  * Answers whether the send went out, because a link nobody receives is a flow
  * that cannot finish — its caller has to be able to say so.
+ *
+ * Throws when this environment configures no address for one of the studio's
+ * apps (`requireTenantUrl`): a missing or borrowed link is a dead button found
+ * by a member, so nothing is sent.
  */
-export async function sendStudioSystemEmail(input: {
-  tenantId: string
-  slug: SystemMailSlug
-  recipient: TemplateRecipient
-  render: (studioName: string, redact: boolean) => FramedEmail
-}): Promise<boolean> {
-  if (!(await emailEnabled(input.tenantId, input.slug))) {
-    await logSkipped(input.tenantId, input.slug, input.recipient)
+export async function sendTemplatedEmail(input: SendInput): Promise<boolean> {
+  return sendTemplated(input, input.staffAction === true || (await emailEnabled(input.tenantId, input.slug)))
+}
+
+/** `sendTemplatedEmail` once the studio's switch has been read. */
+async function sendTemplated(input: SendInput, enabled: boolean): Promise<boolean> {
+  const { tenantId, slug, recipient, variables, secretVariables = [], attachments, appendixHtml } = input
+  if (!enabled) {
+    await logSkipped(tenantId, slug, recipient)
     return false
   }
-  const identity = await tenantMailIdentity(input.tenantId)
-  return deliver({
-    tenantId: input.tenantId,
-    slug: input.slug,
-    recipient: input.recipient,
-    identity,
-    email: input.render(identity.fromName, false),
-    loggedEmail: input.render(identity.fromName, true),
-  })
+
+  // The studio's identity, not the platform's: the envelope address is shared
+  // and authenticated, the display name and Reply-To are this tenant's own. The
+  // name also heads the email and is what its words call the studio, so the
+  // From name, the frame and the words agree. Its links are read from its slug
+  // on every send, so a studio that moved address needs nothing rewritten.
+  const identity = await tenantMailIdentity(tenantId)
+  const brand = {
+    studio: identity.fromName,
+    logoUrl: identity.logoUrl,
+    clientUrl: await requireTenantUrl('client', tenantId),
+    portalUrl: await requireTenantUrl('portal', tenantId),
+  }
+
+  const logged = { ...variables }
+  for (const name of secretVariables) if (name in logged) logged[name] = REDACTED
+
+  const frame = (vars: Record<string, string>) =>
+    frameStudioEmail({ slug, recipientKind: recipient.userKind, brand, variables: vars, appendixHtml })
+  return deliver({ tenantId, slug, recipient, identity, email: frame(variables), loggedEmail: frame(logged), attachments })
 }
 
 /**
@@ -309,10 +207,12 @@ async function deliver(input: {
  *
  * `exceptStaffId` leaves one admin out: the one whose own action this is. An
  * admin who files leave is not told they filed it.
+ *
+ * `recipient_name` is filled here, per admin: each is greeted by name.
  */
 export async function emailEveryAdmin(
   tenantId: string,
-  slug: SentTemplateSlug,
+  slug: StudioEmailSlug,
   variables: () => Promise<Record<string, string>>,
   context?: Record<string, unknown>,
   options: { exceptStaffId?: string } = {},
@@ -321,7 +221,7 @@ export async function emailEveryAdmin(
     const enabled = await emailEnabled(tenantId, slug)
     const vars = enabled ? await variables() : {}
     const admins = await db
-      .select({ id: staffUsers.id, email: staffUsers.email })
+      .select({ id: staffUsers.id, email: staffUsers.email, name: staffUsers.name })
       .from(staffUsers)
       .where(
         and(
@@ -333,7 +233,8 @@ export async function emailEveryAdmin(
       )
 
     for (const admin of admins) {
-      await sendTemplated({ tenantId, slug, recipient: { email: admin.email, userId: admin.id, userKind: 'staff' }, variables: vars }, enabled)
+      const recipient = { email: admin.email, userId: admin.id, userKind: 'staff' as const }
+      await sendTemplated({ tenantId, slug, recipient, variables: { ...vars, recipient_name: admin.name } }, enabled)
     }
   } catch (err) {
     reportError(err, 'admin notification failed', { tenantId, slug, ...context })

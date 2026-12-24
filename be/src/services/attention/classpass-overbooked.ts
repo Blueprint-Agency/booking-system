@@ -2,7 +2,7 @@ import { and, count, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings, classes, locations } from '../../db/schema'
 import { countOverbookedClassPassClasses, overbookedClassPassBookings } from '../classpass/settings'
-import { formatWhen, withLocation } from './format'
+import { formatStart, joinParts, withLocation } from './format'
 import type { AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -17,7 +17,6 @@ import type { AttentionProvider, ProviderItem } from './types'
 export const classpassOverbooked: AttentionProvider = {
   kind: 'classpass_overbooked',
   group: 'classpass',
-  dismissable: false,
   appliesTo: ctx => ctx.role === 'admin',
   // A SQL count over the same rule the list reads.
   count: ctx => countOverbookedClassPassClasses(ctx.tenantId),
@@ -49,14 +48,13 @@ export const classpassOverbooked: AttentionProvider = {
     return ids.map((id): ProviderItem => {
       const c = perClass.get(id)!
       const at = locationOf.get(id)
-      const people = total.get(id) ?? c.over
       return {
         subjectId: id,
         location: at ? { id: at.locationId, name: at.locationName } : null,
         occurredAt: c.startsAt,
         deadlineAt: c.startsAt,
-        title: `${c.className} on ${formatWhen(c.startsAt, ctx.timezone)} is over capacity: ClassPass booked ${c.over} more ${c.over === 1 ? 'person' : 'people'} than it has seats`,
-        detail: `Expect ${people} ${people === 1 ? 'person' : 'people'}`,
+        title: `${c.className} overbooked by ${c.over}`,
+        detail: joinParts(formatStart(c.startsAt, ctx.timezone, ctx.now), `expect ${total.get(id) ?? c.over}`),
         href: at ? withLocation(`/admin/schedule/class/${id}`, at.locationId) : `/admin/schedule/class/${id}`,
       }
     })

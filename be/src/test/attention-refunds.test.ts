@@ -296,8 +296,8 @@ describe('Staff attention: refunds', { skip: integrationTestsEnabled ? false : S
       'only the refund that stopped; one asked for in full is on its way',
     )
     const [item] = items
-    assert.equal(item!.title, "The refund of Ida Halfway's Ten pass stopped part-way: 1 of 2 payments returned")
-    assert.equal(item!.detail, 'Press Refund again to return the rest')
+    assert.equal(item!.title, 'Refund stopped part-way')
+    assert.equal(item!.detail, 'Ida Halfway · 1 of 2 payments back')
     assert.equal(item!.href, `/admin/customers/${who.clientId}?purchase=${split.purchaseId}`)
     assert.equal(item!.dismissable, false)
     assert.equal(item!.location, null)
@@ -347,8 +347,8 @@ describe('Staff attention: refunds', { skip: integrationTestsEnabled ? false : S
       harness.clock.set(new Date(asked.getTime() + DAY + 2 * 60 * 1000))
       const items = await itemsOf(admin, 'refund_unconfirmed')
       assert.deepEqual(items.map(i => i.id), [`refund_unconfirmed:${pkg.purchaseId}`])
-      assert.equal(items[0]!.title, "Stripe hasn't confirmed Uma Waiting's S$150.00 refund after a day")
-      assert.equal(items[0]!.detail, "Check it in Stripe; refund again if it didn't go through")
+      assert.equal(items[0]!.title, 'Refund not confirmed by Stripe')
+      assert.equal(items[0]!.detail, 'Uma Waiting · S$150')
       assert.equal(items[0]!.href, `/admin/customers/${who.clientId}?purchase=${pkg.purchaseId}`)
       assert.equal(items[0]!.dismissable, false)
       assert.deepEqual(await itemsOf(admin, 'refund_incomplete'), [], 'a refund asked for in full is not an incomplete one')
@@ -388,7 +388,7 @@ describe('Staff attention: refunds', { skip: integrationTestsEnabled ? false : S
     }
   })
 
-  test('ATN-94 a paid place in a cancelled workshop that nobody refunded is one dismissable item per booking, saying who paid what for which workshop', async () => {
+  test('ATN-94 a paid place in a cancelled workshop that nobody refunded is one dismissable item per workshop, saying who paid what for which workshop', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'boss', 'admin')
     const ann = await memberAt(studio, 'Ann Paid')
@@ -406,14 +406,60 @@ describe('Staff attention: refunds', { skip: integrationTestsEnabled ? false : S
       [annsPlace.bookingId, beasPlace.bookingId].map(id => `workshop_cancelled_unrefunded:${id}`).sort(),
     )
     const mine = items.find(i => i.id === `workshop_cancelled_unrefunded:${annsPlace.bookingId}`)!
-    assert.equal(mine.title, "Ann Paid paid S$120.00 for Backbend Intensive, which was cancelled, and hasn't been refunded")
-    assert.equal(mine.detail, 'Refund it from their page, or dismiss to keep the payment')
+    assert.equal(mine.title, 'Refund owed: Backbend Intensive')
+    assert.equal(mine.detail, 'Ann Paid · S$120')
+    assert.equal(mine.dismiss_label, 'Keep payment')
     assert.equal(mine.href, `/admin/customers/${ann.clientId}?purchase=${annsPlace.purchaseId}`)
     assert.equal(mine.dismissable, true)
     assert.equal(
       (await panel(admin)).needs_action.groups.find((g: any) => g.items.some((i: any) => i.kind === 'workshop_cancelled_unrefunded')).key,
       'payments_refunds',
     )
+  })
+
+  test('ATN-210 several unrefunded places in one cancelled workshop are one row with their total, which opens a list of the members, each refunded or kept on its own', async () => {
+    const KIND = 'workshop_cancelled_unrefunded'
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'boss', 'admin')
+    const teacher = await staffAt(studio, 'teach', 'instructor')
+    const ann = await memberAt(studio, 'Ann Paid')
+    const bea = await memberAt(studio, 'Bea Paid')
+    const cat = await memberAt(studio, 'Cat Paid')
+    const anns = await cancelledWorkshopPlace(studio, ann, 'Backbend Intensive')
+    // Two more places in the same workshop, each with a Purchase of its own.
+    const also = async (who: Member) => {
+      const { bookingId, purchaseId } = await cancelledWorkshopPlace(studio, who, 'Elsewhere')
+      await harness.db.update(schema.bookings).set({ workshopId: anns.workshopId }).where(eq(schema.bookings.id, bookingId))
+      return { bookingId, purchaseId }
+    }
+    const beas = await also(bea)
+    const cats = await also(cat)
+    await cancelWorkshop(studio, anns)
+
+    const [row, ...more] = await itemsOf(admin, KIND)
+    assert.deepEqual(more, [])
+    assert.equal(row!.id, `${KIND}:${anns.workshopId}`)
+    assert.equal(row!.title, 'Refunds owed: Backbend Intensive')
+    assert.equal(row!.detail, '3 places · S$360')
+    assert.equal(row!.lines, 3)
+    assert.equal(row!.dismissable, false, 'each place is decided on its own')
+    assert.equal((await summary(admin)).needs_action, 1)
+
+    const path = `/portal/attention/lines?kind=${KIND}&subject=${anns.workshopId}`
+    const opened = await json(await send(path, admin.headers), 200)
+    assert.equal(opened.count, 3)
+    const beasLine = opened.items.find((i: any) => i.id === `${KIND}:${beas.bookingId}`)
+    assert.equal(beasLine.title, 'Bea Paid')
+    assert.equal(beasLine.detail, 'S$120')
+    assert.equal(beasLine.href, `/admin/customers/${bea.clientId}?purchase=${beas.purchaseId}`)
+    assert.equal(beasLine.dismiss_label, 'Keep payment')
+    await json(await send(path, teacher.headers), 404)
+
+    // Two kept: the last one is a row of its own again.
+    assert.equal((await dismiss(admin, KIND, beas.bookingId)).status, 204)
+    assert.equal((await itemsOf(admin, KIND))[0]!.detail, '2 places · S$240')
+    assert.equal((await dismiss(admin, KIND, cats.bookingId)).status, 204)
+    assert.deepEqual((await itemsOf(admin, KIND)).map(i => i.id), [`${KIND}:${anns.bookingId}`])
   })
 
   test('ATN-95 the cancelled-workshop item clears when its booking is refunded, and when it is dismissed, which is audited under the admin', async () => {

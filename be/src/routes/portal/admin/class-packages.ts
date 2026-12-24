@@ -16,11 +16,11 @@ import { packageEntityPreview } from './package-entity-preview'
 import {
   entityFilterField,
   nameField,
-  priceField,
   promotionsField,
   toPromotionWriteInput,
   validityDaysField,
 } from './package-fields'
+import { editedPriceField, priceField } from '../../../shared/sale-price'
 
 // A trial is the `is_trial` tick on one of these, not a kind (be/CONTEXT.md § Trial).
 const kindEnum = z.enum(['credit_bundle', 'unlimited'], {
@@ -65,7 +65,7 @@ const updateSchema = z.object({
   credits: creditsField.nullish().optional(),
   validity_days: validityDaysField.nullish().optional(),
   duration_months: durationMonthsField.nullish().optional(),
-  price_sgd: priceField.optional(),
+  price_sgd: editedPriceField.optional(),
   status: statusEnum.optional(),
   promotions: promotionsField.optional(),
 })

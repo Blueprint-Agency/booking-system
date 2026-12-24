@@ -16,6 +16,16 @@ import { clashFromBody, clashWhat } from "./clash.ts";
  */
 export type CheckoutErrorBody = { error?: string; message?: string } | null | undefined;
 
+/**
+ * What stands in the Promo Code box's place when there is no price for a code
+ * to reduce (a free trial, a Promotion that took the price to zero), so a typed
+ * code is never quietly ignored. Null shows the box. The price is the item's
+ * own: an Add-On beside it is money a code never reaches.
+ */
+export function promoCodeNotNeeded(itemPriceCents: number): string | null {
+  return itemPriceCents === 0 ? "This is already free, so you don't need a promo code." : null;
+}
+
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ERROR_CODES.workshop_full]: "This workshop is full.",
   [ERROR_CODES.already_booked]: "You're already booked on this workshop.",

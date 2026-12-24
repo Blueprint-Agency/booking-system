@@ -221,7 +221,7 @@ The instructor session page gets the same roster, Add member (online, then buffe
 
 ### 11. Notifications
 
-- New slug `class_waitlist_promoted`, variables `client_name, class_name, date, time, location_name, instructor_name, cancel_by` (the moment that class's window closes). Subject: "You're in — {{class_name}}". Body says a seat opened, they've been booked, the credit used, and that they can cancel free until `{{cancel_by}}`. Seeded in `email-copy.ts`, declared in `TEMPLATE_VARIABLES`, so the slug-parity test in `email-copy.test.ts` covers it.
+- New slug `class_waitlist_promoted`, variables `client_name, class_name, date, location, instructor_name, cancel_by` (the moment that class's window closes). It says they are booked off the waitlist, the class, time, place and instructor, that their package paid, and the time to cancel by before a credit is no longer returned. Copy in `be/src/services/notifications/email-copy.ts`.
 - No email on join, withdraw, expiry, or skip, or when staff remove one member from the line. A whole-class cancel is the one removal that emails: each member still waiting gets the class-cancelled email (§6). A skipped member sees "Can't pay" only through what the app already tells them when they try to book.
 - No workshop waitlist email exists: workshops are §12, and the `workshop_waitlist_promoted` template that was seeded for them, and never sent, is deleted (migration 0138).
 

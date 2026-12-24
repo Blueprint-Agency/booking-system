@@ -5,7 +5,7 @@ import { classTypes } from '../../db/schema/catalog'
 import { classes } from '../../db/schema/schedule'
 import { classCancelWindow } from '../policy/cancel-window'
 import { waitlistClosesAt } from '../waitlist/rules'
-import { formatWhen, withLocation } from './format'
+import { formatStart, joinParts, withLocation } from './format'
 import type { AttentionContext, AttentionProvider, CountScope, ProviderItem } from './types'
 
 /**
@@ -15,7 +15,8 @@ import type { AttentionContext, AttentionProvider, CountScope, ProviderItem } fr
  * online seats fill, the line empties, or the class starts.
  *
  *   - Admins: every such class in the studio.
- *   - Instructors: the classes they are main instructor of, never a colleague's.
+ *   - Instructors who may Manage rosters, which adding from the waitlist takes:
+ *     the classes they are main instructor of, never a colleague's.
  *
  * The seat and line counts are the ones the waitlist itself keeps: confirmed
  * bookings in an `online` seat (`countSeats`), and `waiting` entries on a class
@@ -42,14 +43,12 @@ async function filter(ctx: AttentionContext, scope: CountScope): Promise<SQL | u
   )
 }
 
-const seats = (n: number) => `${n} free ${n === 1 ? 'seat' : 'seats'}`
-const line = (n: number) => `${n} ${n === 1 ? 'person' : 'people'} waiting`
+const freeSeats = (n: number) => (n === 1 ? 'Free seat' : `${n} free seats`)
 
 export const waitlistSeatFree: AttentionProvider = {
   kind: 'waitlist_seat_free',
   group: 'classes_sessions',
-  dismissable: false,
-  appliesTo: ctx => ctx.role === 'admin' || ctx.role === 'instructor',
+  appliesTo: ctx => ctx.role === 'admin' || ctx.permissions.has('manage_rosters'),
   count: async (ctx, scope) => {
     const [row] = await db.select({ n: count() }).from(classes).where(await filter(ctx, scope))
     return row?.n ?? 0
@@ -81,8 +80,8 @@ export const waitlistSeatFree: AttentionProvider = {
         location: ctx.locations.find(l => l.id === r.locationId) ?? null,
         occurredAt: waitlistClosesAt(r.startsAt, windowHours),
         deadlineAt: r.startsAt,
-        title: `${r.label} on ${formatWhen(r.startsAt, ctx.timezone)} has ${seats(r.capacityOnline - Number(r.used))} and ${line(Number(r.waiting))}`,
-        detail: "The waitlist doesn't fill seats this close to class. Add someone from the waitlist",
+        title: `${freeSeats(r.capacityOnline - Number(r.used))}, ${Number(r.waiting)} waiting`,
+        detail: joinParts(r.label, formatStart(r.startsAt, ctx.timezone, ctx.now)),
         href: withLocation(classPage(ctx, r.id), r.locationId),
       }),
     )

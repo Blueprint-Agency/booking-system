@@ -5,6 +5,7 @@ import {
   formatDate,
   formatDateTime,
   formatPlainDay,
+  formatSgd,
   formatTime,
   isFilterDay,
   todayIso,
@@ -12,6 +13,13 @@ import {
 
 const SYDNEY = "Australia/Sydney";
 const SINGAPORE = "Asia/Singapore";
+
+test("PAY-100 every amount reads S$, never a bare $, with cents only when there are some", () => {
+  assert.equal(formatSgd(8), "S$8");
+  assert.equal(formatSgd(30.5), "S$30.50");
+  assert.equal(formatSgd(1234), "S$1,234");
+  assert.equal(formatSgd(-12.5), "-S$12.50");
+});
 
 // FIN-58: a date input fires `input` with year 0001, or 0002 and 0020 on the
 // way to typing 2026, whatever its `min` says; none of them may reach the API.

@@ -45,6 +45,7 @@ import { refuseOnceStarted } from '../pt-sessions/started'
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
 import { sendMemberCancelForfeitedEmail, sendMemberCancelReturnedEmail, type ForfeitNotice } from '../notifications/send-booking-email'
+import { sendStudioCancelledBookingEmail } from '../notifications/send-notices'
 import { recordPtSessionCancelled } from '../attention/session-updates'
 
 export type { CancelSource, StaffCancelSource, StaffCredit }
@@ -131,6 +132,10 @@ export async function cancelBooking(
   }
   // A member whose cancel kept what the booking spent is told why, instead.
   if (forfeit) afterCommit(() => sendMemberCancelForfeitedEmail(tenantId, forfeit))
+  // A staff member cancelled it: the member is told the studio did, and what came back.
+  if (input.source === 'admin' || input.source === 'instructor') {
+    afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId: input.bookingId, refundOutcome: result.refundOutcome }))
+  }
   return result
 }
 

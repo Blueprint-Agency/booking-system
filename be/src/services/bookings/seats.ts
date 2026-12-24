@@ -1,12 +1,13 @@
 /**
- * Seats: the one place a class's confirmed bookings are counted for capacity
- * (spec-waitlist.md §2).
+ * Seats: the one place a class's held seats are counted for capacity
+ * (spec-waitlist.md §2). A confirmed booking holds its seat, and so does a
+ * no-show: the class ran with the seat kept for them (be/CONTEXT.md § Untouched).
  *
  * A class has `capacity_online` seats members book themselves and
  * `capacity_buffer` seats only staff fill; **attendance capacity** is their sum.
  * `capacity_waitlist` is not a seat. Each booking records which seat it holds
  * (`bookings.seat`), so "how full is this class" is a count by seat, never a
- * count of every confirmed row against one number.
+ * count of every held row against one number.
  *
  * `countSeats` / `countSeatsByClass` read; `seatFor` decides, purely, which seat
  * a new booking takes. The booking service, the member catalogue, the portal
@@ -23,7 +24,7 @@ export interface SeatCounts {
   onlineUsed: number
   bufferUsed: number
   overbookUsed: number
-  /** Every confirmed booking: the people staff expect in the room. */
+  /** Every booking holding a seat, no-shows included: the roster's own length. */
   attending: number
 }
 
@@ -97,7 +98,7 @@ export async function countSeatsByClass(
       and(
         eq(bookings.tenantId, tenantId),
         inArray(bookings.classId, classIds),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, ['confirmed', 'no_show']),
       ),
     )
     .groupBy(bookings.classId)

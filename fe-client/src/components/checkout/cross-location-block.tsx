@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { MapPin } from "lucide-react";
-import { cn, formatCurrency, formatSgd } from "@/lib/utils";
+import { cn, formatSgd } from "@/lib/utils";
 
 /**
  * Why the Add-On cannot be taken right now. Greyed copy is always a
@@ -112,7 +112,7 @@ export function CrossLocationBlock({
               {remainder && <span className="mt-1.5 block text-xs text-muted">{remainder}</span>}
               <span className="mt-1.5 block text-sm text-ink tabular-nums">
                 {months} month{months === 1 ? "" : "s"} × {formatSgd(rateSgd)} ={" "}
-                <span className="font-semibold">{formatCurrency(total)}</span>
+                <span className="font-semibold">{formatSgd(total)}</span>
               </span>
             </>
           )}

@@ -1,5 +1,5 @@
 "use client";
-import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
@@ -8,6 +8,7 @@ import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
 import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
+import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
 import { WaitlistPanel } from "@/components/schedule/waitlist-panel";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
@@ -22,6 +23,9 @@ import {
   wouldCancelCopy,
   type PackageRuleDraft,
 } from "@/lib/package-rule";
+import { classDraft, draftEdited, type ClassDraft } from "@/lib/class-draft";
+import { bookingsToCancel } from "@/lib/class-seats";
+import { useQuietRefresh } from "@/lib/use-quiet-refresh";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import {
   SupportingInstructorsField,
@@ -32,6 +36,7 @@ import {
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useAttention } from "@/components/attention/attention-provider";
 import { ApiError } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
 import { LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
@@ -39,8 +44,6 @@ import { atLocalTime, localDay } from "@/lib/local-day";
 import { localClock } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import {
-  CLASS_CANCEL_CONFIRM,
-  cancelClass,
   cancelCorporateSession,
   fetchClassDetail,
   fetchCorporatePackageBrief,
@@ -115,11 +118,14 @@ function ClassDetail({ id }: { id: string }) {
   const [rooms, setRooms] = useState<CatalogRoom[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [cancelBusy, setCancelBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
+  // The latest load wins: a refresh begun before an action must not land after
+  // it and put the old roster back.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (!api) return;
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -129,14 +135,15 @@ function ClassDetail({ id }: { id: string }) {
         fetchActiveClassTypes(api),
         fetchActiveRooms(api),
       ]);
+      if (seq !== loadSeq.current) return;
       setData(d);
       setInstructors(ins);
       setClassTypes(ct);
       setRooms(rm);
     } catch (err) {
-      setError(detailError(err, "Class not found."));
+      if (seq === loadSeq.current) setError(detailError(err, "Class not found."));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [api, id]);
 
@@ -144,22 +151,29 @@ function ClassDetail({ id }: { id: string }) {
     void load();
   }, [load]);
 
-  async function handleCancelClass() {
-    if (!api || !data) return;
-    if (!confirm(CLASS_CANCEL_CONFIRM)) return;
-    setCancelBusy(true);
-    setActionError(null);
+  const refresh = useCallback(async () => {
+    if (!api) return;
+    const seq = loadSeq.current;
     try {
-      await cancelClass(api, data.id);
-      await load();
-    } catch (err) {
-      setActionError(detailError(err, "Class not found."));
-    } finally {
-      setCancelBusy(false);
+      const d = await fetchClassDetail(api, id);
+      if (seq === loadSeq.current) setData(d);
+    } catch {
+      // A missed refresh keeps the page as it is; the next one tries again.
     }
-  }
+  }, [api, id]);
+  useQuietRefresh(refresh);
 
-  if (loading) return <LoadingDetail back={BACK} label="class" />;
+  // What was just done here can finish something the bell counts (a free seat
+  // filled, a series extended, the last check-in marked), so its number follows at once.
+  const { refresh: refreshAttention } = useAttention();
+  const changed = useCallback(() => {
+    refreshAttention();
+    return load();
+  }, [load, refreshAttention]);
+
+  // Only the first read shows the spinner; a re-read after an action keeps the
+  // page, and any dialog open on it.
+  if (loading && data?.id !== id) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
 
   const state = computeEventState({
@@ -179,11 +193,25 @@ function ClassDetail({ id }: { id: string }) {
         ]}
       />
 
-      {actionError && (
-        <p className="mb-4 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {actionError}
-        </p>
-      )}
+      <CancelClassDialog
+        role="admin"
+        target={
+          cancelOpen
+            ? {
+                id: data.id,
+                label: data.class_type?.name ?? "Class",
+                startsAt: data.starts_at,
+                bookedCount: bookingsToCancel(data.attendees),
+                waitingCount: data.waiting,
+              }
+            : null
+        }
+        onClose={() => setCancelOpen(false)}
+        onCancelled={async () => {
+          setCancelOpen(false);
+          await changed();
+        }}
+      />
 
       <DetailSection>
         <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
@@ -208,7 +236,7 @@ function ClassDetail({ id }: { id: string }) {
         <SeriesPanel
           seriesId={data.series_id}
           classDate={localDay(timezone, data.starts_at)}
-          onChanged={load}
+          onChanged={changed}
         />
       )}
 
@@ -219,19 +247,20 @@ function ClassDetail({ id }: { id: string }) {
       <ClassRoster
         role="admin"
         classId={data.id}
+        startsAt={data.starts_at}
         attendees={data.attendees ?? []}
         cancelledBookings={data.cancelled_bookings ?? []}
         cancelled={data.lifecycle === "cancelled"}
         canAdd={state === "scheduled"}
         canCancel
-        onChanged={load}
+        onChanged={changed}
       />
       <WaitlistPanel
         role="admin"
         classId={data.id}
         data={data}
         canAct={state === "scheduled"}
-        onChanged={load}
+        onChanged={changed}
         noLineHint={
           state === "scheduled"
             ? "set a Waitlist size under Capacity in Edit class to let members queue once it's full."
@@ -243,9 +272,9 @@ function ClassDetail({ id }: { id: string }) {
         instructors={instructors}
         classTypes={classTypes}
         rooms={rooms}
-        onSaved={load}
-        onCancelClass={data.lifecycle === "active" ? handleCancelClass : undefined}
-        cancelBusy={cancelBusy}
+        onSaved={changed}
+        // An ended class can't be cancelled, as on the instructor's class page.
+        onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
       />
     </DetailFrame>
   );
@@ -258,39 +287,62 @@ function ClassEditor({
   rooms,
   onSaved,
   onCancelClass,
-  cancelBusy = false,
 }: {
   data: ScheduleClassDetail;
   instructors: CatalogInstructor[];
   classTypes: CatalogClassType[];
   rooms: CatalogRoom[];
   onSaved: () => void | Promise<void>;
-  /** Cancels the whole class — omitted once it is no longer active. */
-  onCancelClass?: () => void | Promise<void>;
-  cancelBusy?: boolean;
+  /** Opens the whole-class cancel — omitted once it is no longer active. */
+  onCancelClass?: () => void;
 }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
   const disabled = data.lifecycle === "cancelled";
 
-  const [classTypeId, setClassTypeId] = useState(data.class_type?.id ?? "");
-  const [mainInstructorId, setMainInstructorId] = useState(data.main_instructor_id ?? "");
-  const [mainPay, setMainPay] = useState(
-    data.instructor_pay_sgd == null ? "" : String(data.instructor_pay_sgd),
+  // The class the form was last filled from. A save compares against this, not
+  // the newest read, so it sends only what was edited here.
+  const [filledFrom, setFilledFrom] = useState(data);
+  const [initial] = useState(() => classDraft(timezone, data));
+  const [classTypeId, setClassTypeId] = useState(initial.classTypeId);
+  const [mainInstructorId, setMainInstructorId] = useState(initial.mainInstructorId);
+  const [mainPay, setMainPay] = useState(initial.mainPay);
+  const [supporting, setSupporting] = useState<SupportingRow[]>(initial.supporting);
+  const [locationId, setLocationId] = useState(initial.locationId);
+  const [roomId, setRoomId] = useState(initial.roomId);
+  const [date, setDate] = useState(initial.date);
+  const [startTime, setStartTime] = useState(initial.startTime);
+  const [endTime, setEndTime] = useState(initial.endTime);
+  const [capacity, setCapacity] = useState<Capacity>(initial.capacity);
+  const [packageRule, setPackageRule] = useState<PackageRuleDraft>(initial.packageRule);
+  const typed = useMemo<ClassDraft>(
+    () => ({
+      classTypeId,
+      mainInstructorId,
+      mainPay,
+      supporting,
+      locationId,
+      roomId,
+      date,
+      startTime,
+      endTime,
+      capacity,
+      packageRule,
+    }),
+    [
+      classTypeId,
+      mainInstructorId,
+      mainPay,
+      supporting,
+      locationId,
+      roomId,
+      date,
+      startTime,
+      endTime,
+      capacity,
+      packageRule,
+    ],
   );
-  const [supporting, setSupporting] = useState<SupportingRow[]>(
-    data.supporting_instructors.map((s) => ({
-      instructorId: s.id,
-      pay: s.pay_sgd == null ? "" : String(s.pay_sgd),
-    })),
-  );
-  const [locationId, setLocationId] = useState(data.location?.id ?? "");
-  const [roomId, setRoomId] = useState(data.room?.id ?? "");
-  const [date, setDate] = useState(localDay(timezone, data.starts_at));
-  const [startTime, setStartTime] = useState(toHHMM(timezone, data.starts_at));
-  const [endTime, setEndTime] = useState(toHHMM(timezone, data.ends_at));
-  const [capacity, setCapacity] = useState<Capacity>(capacityOf(data));
-  const [packageRule, setPackageRule] = useState<PackageRuleDraft>(draftFromRule(data.package_rule));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -298,25 +350,34 @@ function ClassEditor({
   const onLeave = useInstructorsOnLeave(date);
   const waitlistsOn = useWaitlistsOn("admin");
 
-  // Re-sync when the parent reloads the class.
+  // Re-fill when the class is read again — unless staff are part way through an
+  // edit, which stays as typed. A save of their own is always read back.
+  const justSaved = useRef(false);
   useEffect(() => {
-    setCapacity(capacityOf(data));
-    setClassTypeId(data.class_type?.id ?? "");
-    setMainInstructorId(data.main_instructor_id ?? "");
-    setMainPay(data.instructor_pay_sgd == null ? "" : String(data.instructor_pay_sgd));
-    setSupporting(
-      data.supporting_instructors.map((s) => ({
-        instructorId: s.id,
-        pay: s.pay_sgd == null ? "" : String(s.pay_sgd),
-      })),
-    );
-    setLocationId(data.location?.id ?? "");
-    setRoomId(data.room?.id ?? "");
-    setDate(localDay(timezone, data.starts_at));
-    setStartTime(toHHMM(timezone, data.starts_at));
-    setEndTime(toHHMM(timezone, data.ends_at));
-    setPackageRule(draftFromRule(data.package_rule));
-  }, [data, timezone]);
+    if (data === filledFrom) return;
+    if (!justSaved.current && draftEdited(timezone, typed, filledFrom)) return;
+    justSaved.current = false;
+    const next = classDraft(timezone, data);
+    setFilledFrom(data);
+    setCapacity(next.capacity);
+    setClassTypeId(next.classTypeId);
+    setMainInstructorId(next.mainInstructorId);
+    setMainPay(next.mainPay);
+    setSupporting(next.supporting);
+    setLocationId(next.locationId);
+    setRoomId(next.roomId);
+    setDate(next.date);
+    setStartTime(next.startTime);
+    setEndTime(next.endTime);
+    setPackageRule(next.packageRule);
+  }, [data, filledFrom, typed, timezone]);
+
+  async function save(classId: string, patch: ClassPatch) {
+    if (!api) return;
+    await patchClass(api, classId, patch);
+    justSaved.current = true;
+    await onSaved();
+  }
 
   async function handleSave() {
     if (!api) return;
@@ -333,7 +394,7 @@ function ClassEditor({
       setErr(problem);
       return;
     }
-    const ruleChanged = !sameRule(packageRule, draftFromRule(data.package_rule));
+    const ruleChanged = !sameRule(packageRule, draftFromRule(filledFrom.package_rule));
     const patch: ClassPatch = {
       class_type_id: classTypeId,
       main_instructor_id: mainInstructorId,
@@ -345,16 +406,16 @@ function ClassEditor({
       location_id: locationId,
       room_id: roomId,
       // The date and times only when edited: see `changedTimes`.
-      ...changedTimes(timezone, data, { date, startTime, endTime }),
+      ...changedTimes(timezone, filledFrom, { date, startTime, endTime }),
       // Only what changed: an imported class can already hold more online
       // bookings than its online seats, and resending that number is refused.
-      ...(capacity.onlineBooking !== data.capacity_online
+      ...(capacity.onlineBooking !== filledFrom.capacity_online
         ? { capacity_online: capacity.onlineBooking }
         : {}),
-      ...(capacity.waitlist !== data.capacity_waitlist
+      ...(capacity.waitlist !== filledFrom.capacity_waitlist
         ? { capacity_waitlist: capacity.waitlist }
         : {}),
-      ...(capacity.buffer !== data.capacity_buffer ? { capacity_buffer: capacity.buffer } : {}),
+      ...(capacity.buffer !== filledFrom.capacity_buffer ? { capacity_buffer: capacity.buffer } : {}),
       // Only when changed: saving a rule cancels the bookings it no longer accepts.
       ...(ruleChanged ? { package_rule: packageRuleBody(packageRule) } : {}),
     };
@@ -369,8 +430,7 @@ function ClassEditor({
           return;
         }
       }
-      await patchClass(api, data.id, patch);
-      await onSaved();
+      await save(data.id, patch);
     } catch (e) {
       setErr(scheduleErrorMessage(e, "Save failed", timezone));
     } finally {
@@ -386,8 +446,7 @@ function ClassEditor({
     setSaving(true);
     setErr(null);
     try {
-      await patchClass(api, data.id, patch);
-      await onSaved();
+      await save(data.id, patch);
     } catch (e) {
       setErr(scheduleErrorMessage(e, "Save failed", timezone));
     } finally {
@@ -534,14 +593,10 @@ function ClassEditor({
               variant="ghost"
               size="sm"
               onClick={onCancelClass}
-              disabled={cancelBusy || saving}
+              disabled={saving}
               className="text-error hover:text-error"
             >
-              {cancelBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Ban className="h-4 w-4" />
-              )}
+              <Ban className="h-4 w-4" />
               Cancel class
             </Button>
           )}
@@ -1363,10 +1418,6 @@ function CorporateEditor({
 }
 
 /** The class's three capacity figures, as the capacity fields hold them. */
-function capacityOf(c: Pick<ScheduleClassDetail, "capacity_online" | "capacity_waitlist" | "capacity_buffer">): Capacity {
-  return { onlineBooking: c.capacity_online, waitlist: c.capacity_waitlist, buffer: c.capacity_buffer };
-}
-
 /** The studio's wall-clock `HH:MM` of an instant: what the form's time field holds. */
 function toHHMM(timezone: string, iso: string): string {
   return localClock(timezone, iso);

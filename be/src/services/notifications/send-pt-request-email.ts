@@ -10,8 +10,8 @@
  * (shared/logger.ts) and goes no further.
  *
  * A request names no instructor — the studio assigns one when it schedules —
- * and proposes times instead of one start, so the copy's `instructor_name` and
- * `starts_at` are filled from that: the studio, and the times the member offered.
+ * and proposes times instead of one start, so its `starts_at` is every time the
+ * member offered.
  */
 import { and, asc, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -24,9 +24,6 @@ import { reportError } from '../../shared/logger'
 import { proposedTimesLine, sessionsRefundLine } from './booking-email'
 import { clientUrl, sessionTimeFormat } from './send-booking-email'
 import { sendTemplatedEmail } from './send'
-
-/** Who a request that has no instructor yet is addressed to. */
-const THE_STUDIO = 'the studio'
 
 /** The request's requester and the times they proposed, in one read. */
 async function readRequest(tenantId: string, ptRequestId: string) {
@@ -55,7 +52,7 @@ export async function sendPtRequestSubmittedEmail(tenantId: string, ptRequestId:
       tenantId,
       slug: 'pt_request_submitted',
       recipient: { email: req.clientEmail, userId: req.clientId, userKind: 'client' },
-      variables: { client_name: req.clientName, instructor_name: THE_STUDIO, starts_at: req.proposed },
+      variables: { client_name: req.clientName, starts_at: req.proposed },
     })
   } catch (err) {
     reportError(err, 'private session request email failed', { scope: 'pt-request-email', tenantId, ptRequestId })
@@ -66,8 +63,16 @@ export async function sendPtRequestSubmittedEmail(tenantId: string, ptRequestId:
  * Staff scheduled a request into a session — its approval. Every member the
  * session booked is told it is confirmed, with its instructor, place and time:
  * the requester and a 2-on-1 partner, who holds a seat of their own.
+ *
+ * Also sent when staff put members on a session themselves: a manual session,
+ * a member added to one, a partner joining on a type change. `onlyClientIds`
+ * names who joined, so nobody already on the session is told twice.
  */
-export async function sendPtSessionApprovedEmail(tenantId: string, ptSessionId: string): Promise<void> {
+export async function sendPtSessionApprovedEmail(
+  tenantId: string,
+  ptSessionId: string,
+  onlyClientIds?: readonly string[],
+): Promise<void> {
   try {
     const [session] = await db
       .select({ startsAt: ptSessions.startsAt, instructorName: staffUsers.name, locationName: locations.name })
@@ -85,7 +90,7 @@ export async function sendPtSessionApprovedEmail(tenantId: string, ptSessionId: 
       .orderBy(asc(bookings.bookedAt), asc(bookings.id))
     const startsAt = (await sessionTimeFormat(tenantId)).format(session.startsAt)
     const bookingsUrl = await clientUrl(tenantId, '/account/bookings?type=pt')
-    for (const who of attendees) {
+    for (const who of attendees.filter(a => !onlyClientIds || onlyClientIds.includes(a.id))) {
       try {
         await sendTemplatedEmail({
           tenantId,
@@ -130,7 +135,6 @@ export async function sendPtRequestExpiredEmails(tenantId: string, notices: read
         recipient: { email: req.clientEmail, userId: req.clientId, userKind: 'client' },
         variables: {
           client_name: req.clientName,
-          instructor_name: THE_STUDIO,
           starts_at: req.proposed,
           refund_line: sessionsRefundLine(sessionsReturned),
         },

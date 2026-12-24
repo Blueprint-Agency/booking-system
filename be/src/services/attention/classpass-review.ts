@@ -1,11 +1,10 @@
-import { and, asc, count, eq } from 'drizzle-orm'
+import { and, asc, count, eq, isNull, ne, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
-import { classes, classpassInboundEmails, classpassLocationMappings } from '../../db/schema'
-import type { ClassPassReviewReason } from '../../db/enums'
+import { classpassInboundEmails } from '../../db/schema'
 import { normaliseClassPassLocation } from '../classpass/location-name'
 import { reviewLocations } from '../classpass/location-scope'
 import { countOpenReview, isOpen } from '../classpass/review-items'
-import { formatAge, formatWhen, withLocation } from './format'
+import { formatDay, formatStart, joinParts, withLocation } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -16,101 +15,129 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  * Admins only. An item is at the location its ClassPass location is mapped to,
  * and its link opens the page there; one with no such location is at them all
  * (`location-scope.ts`).
+ *
+ * Emails waiting on one ClassPass location to be linked are one row: linking it
+ * settles them all. The badge still counts each, as the page lists them.
  */
 type Row = typeof classpassInboundEmails.$inferSelect
 
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+const REVIEW_PAGE = '/admin/classpass'
 
-/** The title for one open item, one sentence per reason. */
-function titleFor(ctx: AttentionContext, r: Row, matching: number | null): string {
-  const reason: ClassPassReviewReason | null = r.reviewReason
-  const member = r.memberName ?? 'a member'
-  const when = r.startsAt ? ` for ${formatWhen(r.startsAt, ctx.timezone)}` : ''
-  switch (reason) {
+/** What went wrong, one phrase per reason. */
+function titleFor(r: Row): string {
+  switch (r.reviewReason) {
     case 'unmapped_location':
-      return r.locationName
-        ? `ClassPass location "${r.locationName}" isn't linked to one of your locations`
-        : "A ClassPass location isn't linked to one of your locations"
+      return 'ClassPass: location not linked'
     case 'no_class':
-      return `No class matches ${member}'s ClassPass booking${when}`
+      return 'ClassPass: no matching class'
     case 'ambiguous_class':
-      return matching !== null && matching > 1
-        ? `${matching} ${plural(matching, 'class', 'classes')} match ${member}'s ClassPass booking${when}`
-        : `Several classes match ${member}'s ClassPass booking${when}`
+      return 'ClassPass: several classes match'
     case 'class_cancelled':
-      return `${member} booked a cancelled class through ClassPass`
+      return 'ClassPass: booked a cancelled class'
     case 'client_deleted':
-      return `A ClassPass booking came in for ${member}, who was deleted`
+      return 'ClassPass: booked by a deleted member'
     case 'already_booked':
-      return `${member} is already booked on ${r.className ?? 'that class'}, but ClassPass sent another booking`
+      return 'ClassPass: member already booked'
     case 'import_off':
-      return `A ClassPass ${r.kind === 'cancellation' ? 'cancellation' : 'booking'} for ${member} arrived while the import was off`
+      return `ClassPass: ${r.kind === 'cancellation' ? 'cancellation' : 'booking'} while import was off`
     case 'import_error':
-      return `${member === 'a member' ? 'A' : `${member}'s`} ClassPass booking couldn't be imported`
+      return 'ClassPass: booking not imported'
     case 'unparsed':
     default:
-      return "A ClassPass email couldn't be read"
+      return 'ClassPass: email unreadable'
   }
 }
 
-/** For each ambiguous item, how many active classes sit at the Location and start it names. */
-async function matchingClasses(tenantId: string, rows: Row[]): Promise<Map<string, number>> {
-  const out = new Map<string, number>()
-  const ambiguous = rows.filter(r => r.reviewReason === 'ambiguous_class' && r.startsAt && r.locationName)
-  if (ambiguous.length === 0) return out
-  const mappings = await db
-    .select({ name: classpassLocationMappings.locationName, locationId: classpassLocationMappings.locationId })
-    .from(classpassLocationMappings)
-    .where(eq(classpassLocationMappings.tenantId, tenantId))
-  const locationOf = new Map(mappings.map(m => [m.name, m.locationId]))
-  for (const r of ambiguous) {
-    const locationId = locationOf.get(normaliseClassPassLocation(r.locationName!))
-    if (!locationId) continue
-    const [found] = await db
-      .select({ n: count() })
-      .from(classes)
-      .where(
-        and(
-          eq(classes.tenantId, tenantId),
-          eq(classes.locationId, locationId),
-          eq(classes.startsAt, r.startsAt!),
-          eq(classes.lifecycle, 'active'),
-        ),
-      )
-    out.set(r.id, Number(found?.n ?? 0))
+/** Who booked which time; for an email that names neither, when it came. */
+const detailFor = (ctx: AttentionContext, r: Row) =>
+  joinParts(r.memberName, r.startsAt && formatStart(r.startsAt, ctx.timezone, ctx.now)) ||
+  `Received ${formatDay(r.receivedAt, ctx.timezone)}`
+
+const open = (ctx: AttentionContext) => and(eq(classpassInboundEmails.tenantId, ctx.tenantId), isOpen)
+const unlinked = eq(classpassInboundEmails.reviewReason, 'unmapped_location')
+const notUnlinked = or(isNull(classpassInboundEmails.reviewReason), ne(classpassInboundEmails.reviewReason, 'unmapped_location'))
+
+const plural = (n: number) => `${n} ${n === 1 ? 'booking' : 'bookings'}`
+
+/** The open emails per ClassPass location that isn't linked, oldest email first in each. */
+async function unlinkedLocations(ctx: AttentionContext): Promise<Row[][]> {
+  const rows = await db
+    .select()
+    .from(classpassInboundEmails)
+    .where(and(open(ctx), unlinked))
+    .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
+  const byName = new Map<string, Row[]>()
+  for (const r of rows) {
+    const name = normaliseClassPassLocation(r.locationName ?? '')
+    byName.set(name, [...(byName.get(name) ?? []), r])
   }
-  return out
+  return [...byName.values()]
 }
+
+/** The class still to come is the deadline: after it there is nothing left to get right in time. */
+const deadlineOf = (ctx: AttentionContext, rows: Row[]) =>
+  rows.flatMap(r => (r.startsAt && r.startsAt > ctx.now ? [r.startsAt] : [])).sort((a, b) => a.getTime() - b.getTime())[0] ?? null
 
 export const classpassReview: AttentionProvider = {
   kind: 'classpass_review',
   group: 'classpass',
   badge: 'classpass',
-  dismissable: false,
   appliesTo: ctx => ctx.role === 'admin',
-  count: (ctx, scope) => countOpenReview(ctx.tenantId, scope.locationId),
+  count: async ctx => {
+    const [[single], names] = await Promise.all([
+      db.select({ n: count() }).from(classpassInboundEmails).where(and(open(ctx), notUnlinked)),
+      db
+        .selectDistinct({ name: classpassInboundEmails.locationName })
+        .from(classpassInboundEmails)
+        .where(and(open(ctx), unlinked)),
+    ])
+    return Number(single?.n ?? 0) + new Set(names.map(r => normaliseClassPassLocation(r.name ?? ''))).size
+  },
+  badgeCount: (ctx, scope) => countOpenReview(ctx.tenantId, scope.locationId),
   list: async (ctx, limit) => {
-    const rows = await db
-      .select()
-      .from(classpassInboundEmails)
-      .where(and(eq(classpassInboundEmails.tenantId, ctx.tenantId), isOpen))
-      .orderBy(asc(classpassInboundEmails.receivedAt), asc(classpassInboundEmails.id))
-      .limit(limit)
-    const matching = await matchingClasses(ctx.tenantId, rows)
-    const locationOf = await reviewLocations(ctx.tenantId)
-    return rows.map((r): ProviderItem => {
+    const [rows, locationless, locationOf] = await Promise.all([
+      db
+        .select()
+        .from(classpassInboundEmails)
+        .where(and(open(ctx), notUnlinked))
+        // Soonest class still to come first, so a booking for today is never cut off by older ones.
+        .orderBy(
+          sql`case when ${classpassInboundEmails.startsAt} > ${ctx.now.toISOString()}::timestamptz then ${classpassInboundEmails.startsAt} end`,
+          asc(classpassInboundEmails.receivedAt),
+          asc(classpassInboundEmails.id),
+        )
+        .limit(limit),
+      unlinkedLocations(ctx),
+      reviewLocations(ctx.tenantId),
+    ])
+    const single = rows.map((r): ProviderItem => {
       const at = locationOf(r.locationName)
-      const href = `/admin/classpass?review=${r.id}`
+      const href = `${REVIEW_PAGE}?review=${r.id}`
       return {
         subjectId: r.id,
         location: at,
         occurredAt: r.receivedAt,
-        title: titleFor(ctx, r, matching.get(r.id) ?? null),
-        detail: `Received ${formatAge(r.receivedAt, ctx.now)} · book, map or dismiss it`,
+        deadlineAt: deadlineOf(ctx, [r]),
+        title: titleFor(r),
+        detail: detailFor(ctx, r),
         href: at ? withLocation(href, at.id) : href,
       }
     })
+    const merged = locationless.map((waiting): ProviderItem => {
+      const first = waiting[0]!
+      return {
+        subjectId: first.id,
+        location: null,
+        occurredAt: first.receivedAt,
+        deadlineAt: deadlineOf(ctx, waiting),
+        title: titleFor(first),
+        detail: joinParts(first.locationName && `“${first.locationName}”`, plural(waiting.length)),
+        // Linking the location of any one of them settles the rest.
+        href: `${REVIEW_PAGE}?review=${first.id}`,
+      }
+    })
+    return [...merged, ...single]
   },
-  seeAllHref: () => '/admin/classpass',
+  seeAllHref: () => REVIEW_PAGE,
   seeAllLabel: 'ClassPass',
 }

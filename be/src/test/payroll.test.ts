@@ -542,6 +542,86 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     }
   })
 
+  test('PAYR-19 a held PT session stays on its instructors’ Teaching logs, priced, after the member who requested it is permanently deleted', async () => {
+    // Its own week, so the totals every other test reads are untouched.
+    const week = { from: at(60, 0).toISOString(), to: at(67, 0).toISOString() }
+
+    const email = emailFor(`leaver-${one.slug}`)
+    await harness.signInAs('client', email, one)
+    const [user] = await harness.db
+      .select({ id: schema.clientAuthUsers.id })
+      .from(schema.clientAuthUsers)
+      .where(eq(schema.clientAuthUsers.email, email))
+    const [leaver] = await harness.db
+      .insert(schema.clients)
+      .values({ tenantId: one.id, email, name: `Lee Leaver ${run}`, phone: '+6580000001', authUserId: user!.id })
+      .returning({ id: schema.clients.id })
+    const [request] = await harness.db
+      .insert(schema.ptRequests)
+      .values({
+        tenantId: one.id,
+        clientId: leaver!.id,
+        classTypeId: one.classTypeId,
+        locationId: one.locationId,
+        sessionType: '1on1',
+        status: 'scheduled',
+        expiresAt: at(60, 0),
+      })
+      .returning({ id: schema.ptRequests.id })
+    const [session] = await harness.db
+      .insert(schema.ptSessions)
+      .values({
+        tenantId: one.id,
+        ptRequestId: request!.id,
+        instructorId: tara.staffId,
+        locationId: one.locationId,
+        roomId: one.roomId,
+        startsAt: at(61),
+        endsAt: new Date(at(61).getTime() + 60 * MINUTE),
+        sessionType: '1on1',
+        instructorPaySgd: '25.00',
+        capacityOnline: 1,
+        scheduledAt: at(60, 0),
+        scheduledByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.ptSessions.id })
+    await harness.db
+      .update(schema.ptRequests)
+      .set({ scheduledPtSessionId: session!.id })
+      .where(eq(schema.ptRequests.id, request!.id))
+    await harness.db
+      .insert(schema.ptSessionSupportingInstructors)
+      .values({ tenantId: one.id, ptSessionId: session!.id, instructorId: omar.staffId, paySgd: '8.50' })
+
+    const deleted = await harness.app.request(`/api/v1/portal/admin/clients/${leaver!.id}/permanently`, {
+      method: 'DELETE',
+      headers: adminAtOne.headers,
+    })
+    assert.equal(deleted.status, 200, await deleted.text())
+    const [kept] = await harness.db
+      .select({ ptRequestId: schema.ptSessions.ptRequestId })
+      .from(schema.ptSessions)
+      .where(eq(schema.ptSessions.id, session!.id))
+    assert.ok(kept, 'the instructor’s session is kept')
+    assert.equal(kept.ptRequestId, null, 'without the request, which went with the member')
+
+    const taras = await myLog(tara, week)
+    assert.deepEqual(
+      taras.rows.map(r => [r.kind, r.id, r.label, r.instructor_pay_sgd]),
+      [['pt', session!.id, 'Private session', 25]],
+    )
+    assert.equal(taras.total_sgd, 25)
+    const omars = await myLog(omar, week)
+    assert.deepEqual(omars.rows.map(r => [r.kind, r.id, r.instructor_pay_sgd]), [['pt', session!.id, 8.5]])
+    assert.equal(omars.total_sgd, 8.5)
+
+    // Finance owes them the same, and counts nothing as Unpriced.
+    const fin = await finance(adminAtOne, { ...week, q: run })
+    assert.equal(fin.totals.instructor_pay_sgd, 33.5)
+    assert.equal(fin.instructor_totals.find(t => t.instructor_id === tara.staffId)?.total_sgd, 25)
+    assert.equal(fin.instructor_totals.find(t => t.instructor_id === omar.staffId)?.total_sgd, 8.5)
+  })
+
   // -- admin pay writes ---------------------------------------------------------
 
   test('an admin prices a class and clears it back to Unpriced, and the Teaching log follows', async () => {

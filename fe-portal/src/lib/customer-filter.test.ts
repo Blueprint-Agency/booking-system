@@ -42,4 +42,10 @@ describe("Customers filter address", () => {
     assert.equal(parseCustomerFilter("nonsense"), "all");
     assert.equal(parseCustomerFilter(null), "all");
   });
+
+  test("ATN-218 the bell's ?filter=bouncing selects the Bouncing filter, and a name every object has is not a filter", () => {
+    assert.equal(parseCustomerFilter("bouncing"), "bouncing");
+    assert.equal(CUSTOMER_FILTER_LABEL.bouncing, "Bouncing");
+    assert.equal(parseCustomerFilter("toString"), "all");
+  });
 });

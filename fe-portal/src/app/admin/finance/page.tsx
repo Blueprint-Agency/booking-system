@@ -19,6 +19,7 @@ import { DateRangeFilter } from "@/components/date-range-filter";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { presetRange, type DateRange } from "@/lib/date-range";
 import { useWorkspace } from "@/lib/workspace-context";
+import { getPortalToken } from "@/lib/portal-auth";
 import type { Api } from "@/lib/api";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import {
@@ -345,7 +346,7 @@ function FinanceScreen() {
     if (!api) return;
     setExporting(true);
     try {
-      await downloadFinanceCsv(api, timezone, filters);
+      await downloadFinanceCsv(getPortalToken, timezone, filters);
     } catch (err) {
       toast.error(financeErrorMessage(err, "Couldn't export"));
     } finally {
@@ -519,10 +520,20 @@ function FinanceScreen() {
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
       ) : rows.length === 0 ? (
-        <EmptyState
-          title="Nothing in this period"
-          description="Purchases, refunds and completed sessions appear here."
-        />
+        // A filter below the figures can empty the table while the period above
+        // still has money in it: "nothing in this period" would contradict the
+        // tiles on the same screen.
+        type || q.trim() || location || method || needsPay ? (
+          <EmptyState
+            title="Nothing matches these filters"
+            description="No transaction in this period matches. Clear a filter to widen it."
+          />
+        ) : (
+          <EmptyState
+            title="Nothing in this period"
+            description="Purchases, refunds and completed sessions appear here."
+          />
+        )
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {/* Phones get one card per transaction: twelve columns scrolled

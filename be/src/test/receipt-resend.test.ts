@@ -376,13 +376,17 @@ describe('an admin resends a Receipt', { skip: integrationTestsEnabled ? false :
     // The member has since moved address; the Receipt still names the old one.
     const moved = `moved-${mia.email}`
     await expectStatus(await post(one.admin.headers, `/api/v1/portal/admin/clients/${mia.clientId}/email`, { email: moved }), 200)
+    // The change itself tells the old address that it no longer signs in (NTF-66), and carries no Receipt.
+    assert.deepEqual(mailTo(mia.email).map(templateOf), ['package_purchase_confirmed', 'client_email_changed_notice'])
 
+    // The last message before the resend, not a count: `discardedMail` drops its oldest.
+    const last = mailer.discardedMail.at(-1)!
     const sent = await expectStatus(await resend(one, receipt.id), 200)
     assert.deepEqual(sent, { sent_to: moved })
 
-    assert.equal(mailTo(mia.email).length, 1, 'nothing more to the address on the Receipt')
-    const resent = mailTo(moved)
-    assert.equal(resent.length, 1, 'one email to the address the member has now')
+    const resent = mailer.discardedMail.slice(mailer.discardedMail.indexOf(last) + 1)
+    assert.deepEqual(resent.map(m => m.to), [moved], 'one email, to the address the member has now, and none to the address on the Receipt')
+    assert.equal(mailTo(moved).length, 1)
     const [mail] = resent
     assert.equal(templateOf(mail!), 'package_purchase_confirmed', 'the email the purchase sent')
     assert.equal(mail!.subject, confirmation!.subject)

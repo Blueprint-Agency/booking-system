@@ -20,6 +20,7 @@ import {
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
 import { sendPromotionEmails } from '../waitlist/promote'
+import { sendClassChangedEmails } from '../notifications/send-notices'
 import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
 import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
 
@@ -207,7 +208,7 @@ export async function updateClass(
 ): Promise<ClassRow> {
   // A rule change cancels bookings and promotes from their lines, so it can
   // deadlock with a member's cancel as a promotion can (`cancelBooking`).
-  const { row, ruleChange } = await retryingTransaction('Package rule change', async tx => {
+  const { row, ruleChange, before } = await retryingTransaction('Package rule change', async tx => {
     // The lock booking takes (bookings/book.ts `lockClass`), before anything is
     // read: a booking made meanwhile is counted below, and one made after
     // waits and is judged by the edit.
@@ -361,8 +362,13 @@ export async function updateClass(
       before: { ...snapshotOf(existing), ...instructorsBefore },
       after: { ...snapshotOf(row), ...instructorsAfter },
     })
-    return { row, ruleChange }
+    return { row, ruleChange, before: { startsAt: existing.startsAt, locationId: existing.locationId } }
   })
+
+  // Its booked members are told when it moved to another time or place.
+  if (row.startsAt.getTime() !== before.startsAt.getTime() || row.locationId !== before.locationId) {
+    afterCommit(() => sendClassChangedEmails(tenantId, id, before))
+  }
 
   // Once the request's transaction has committed (`afterCommit`), never inside
   // it: this transaction is only a savepoint of the request's.

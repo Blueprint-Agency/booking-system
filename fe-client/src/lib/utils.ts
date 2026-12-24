@@ -5,18 +5,9 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/** Full currency formatting — whole dollars stay whole, cents show when present. */
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat("en-SG", {
-    style: "currency",
-    currency: "SGD",
-    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
-}
-
 /**
- * Compact `S$1,234` price tag used across catalogue cards. Whole dollars stay
+ * Money as every screen states it: `S$1,234`, never a bare `$` (which is what
+ * `Intl`'s own SGD style prints in this locale). Whole dollars stay
  * whole; cents are shown when present so a S$30.50 price never renders as S$31
  * (the card price must match what Stripe charges).
  */

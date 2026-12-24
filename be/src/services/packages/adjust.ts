@@ -16,7 +16,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { now as clockNow } from '../../lib/clock'
 import { localDate, zoneFormat } from '../../lib/studio-time'
 import { tenantTimezone } from '../tenants/tenants'
-import { isVoided, recordAdjustment, type Tx } from './ledger'
+import { isVoided, lockPackages, recordAdjustment, type Tx } from './ledger'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { activationExpiry, computeActive } from './validity'
 import { boundInstructorChange, homeLocationMove, liveUnlimited } from './purchase'
@@ -80,45 +80,69 @@ export async function adjustBalance(input: AdjustInput): Promise<ClientPackageRo
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const pkg = await editablePackage(tx, input)
+    const pkg = await heldEditablePackage(tx, input)
     if (pkg.creditsOrSessionsRemaining === null) {
       throw new BadRequestError('cannot_adjust_unlimited_package')
     }
-    const next = pkg.creditsOrSessionsRemaining + input.delta
-    if (next < 0) throw new BadRequestError('balance_cannot_go_negative')
-    // Only a top-up is held to the most: a balance already above it may still come down.
-    if (input.delta > 0 && next > MAX_PACKAGE_BALANCE) {
-      throw new BadRequestError('balance_too_large', { max: MAX_PACKAGE_BALANCE })
-    }
-
-    // Recompute the consumable flag — adding credits to an exhausted bundle must
-    // reactivate it, and zeroing one must deactivate it, without waiting for the
-    // nightly expiry sweep.
-    const nextActive = computeActive({
-      kind: pkg.kind,
-      expiresAt: pkg.expiresAt,
-      creditsOrSessionsRemaining: next,
-    })
-    // Topping up a spent package revives it with its expiry untouched, whatever
-    // else of its Family is running (be/docs/adr/0010).
-    const patch = { active: nextActive, expiresAt: pkg.expiresAt }
-
-    await tx
-      .update(clientPackages)
-      .set({ creditsOrSessionsRemaining: next, ...patch })
-      .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, pkg.id)))
-
-    await recordAdjustment(tx, {
-      tenantId: input.tenantId,
-      clientId: input.clientId,
-      clientPackageId: pkg.id,
-      delta: input.delta,
-      reason: input.reason.trim(),
-      actedByStaffId: input.actedByStaffId,
-    })
-
-    return { ...pkg, creditsOrSessionsRemaining: next, ...patch }
+    return moveBalance(tx, pkg, pkg.creditsOrSessionsRemaining, input)
   })
+}
+
+/**
+ * `editablePackage` with the row held to the end of the transaction, for an
+ * edit worked out from what the row says now. A booking, a cancel or another
+ * Admin's edit of the same package waits, or is waited for, so the balance
+ * written is never one worked out from a balance since spent.
+ */
+async function heldEditablePackage(
+  tx: Tx,
+  input: { tenantId: string; clientId: string; clientPackageId: string },
+): Promise<ClientPackageRow> {
+  await lockPackages(tx, input.tenantId, { packageIds: [input.clientPackageId] })
+  return editablePackage(tx, input)
+}
+
+/** Writes `delta` onto a package the caller holds and read `current` from, with its ledger rows. */
+async function moveBalance(
+  tx: Tx,
+  pkg: ClientPackageRow,
+  current: number,
+  input: AdjustInput,
+): Promise<ClientPackageRow> {
+  const next = current + input.delta
+  if (next < 0) throw new BadRequestError('balance_cannot_go_negative')
+  // Only a top-up is held to the most: a balance already above it may still come down.
+  if (input.delta > 0 && next > MAX_PACKAGE_BALANCE) {
+    throw new BadRequestError('balance_too_large', { max: MAX_PACKAGE_BALANCE })
+  }
+
+  // Recompute the consumable flag — adding credits to an exhausted bundle must
+  // reactivate it, and zeroing one must deactivate it, without waiting for the
+  // nightly expiry sweep.
+  const nextActive = computeActive({
+    kind: pkg.kind,
+    expiresAt: pkg.expiresAt,
+    creditsOrSessionsRemaining: next,
+  })
+  // Topping up a spent package revives it with its expiry untouched, whatever
+  // else of its Family is running (be/docs/adr/0010).
+  const patch = { active: nextActive, expiresAt: pkg.expiresAt }
+
+  await tx
+    .update(clientPackages)
+    .set({ creditsOrSessionsRemaining: next, ...patch })
+    .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, pkg.id)))
+
+  await recordAdjustment(tx, {
+    tenantId: input.tenantId,
+    clientId: input.clientId,
+    clientPackageId: pkg.id,
+    delta: input.delta,
+    reason: input.reason.trim(),
+    actedByStaffId: input.actedByStaffId,
+  })
+
+  return { ...pkg, creditsOrSessionsRemaining: next, ...patch }
 }
 
 export interface SetBalanceInput {
@@ -138,22 +162,22 @@ export async function setBalance(input: SetBalanceInput): Promise<ClientPackageR
   if (!Number.isInteger(input.balance) || input.balance < 0) {
     throw new BadRequestError('balance_must_be_nonnegative_integer')
   }
-  // Checked here, not left to `adjustBalance`: the reason it is handed is
-  // prefixed with "Set N:", which is never blank.
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
-  const pkg = await editablePackage(db, input)
-  if (pkg.creditsOrSessionsRemaining === null) {
-    throw new BadRequestError('cannot_set_balance_on_unlimited_package')
-  }
-  const delta = input.balance - pkg.creditsOrSessionsRemaining
-  if (delta === 0) throw new BadRequestError('balance_unchanged')
-  return adjustBalance({
-    tenantId: input.tenantId,
-    clientId: input.clientId,
-    clientPackageId: input.clientPackageId,
-    delta,
-    reason: `Set ${input.balance}: ${input.reason.trim()}`,
-    actedByStaffId: input.actedByStaffId,
+  return db.transaction(async tx => {
+    const pkg = await heldEditablePackage(tx, input)
+    if (pkg.creditsOrSessionsRemaining === null) {
+      throw new BadRequestError('cannot_set_balance_on_unlimited_package')
+    }
+    const delta = input.balance - pkg.creditsOrSessionsRemaining
+    if (delta === 0) throw new BadRequestError('balance_unchanged')
+    return moveBalance(tx, pkg, pkg.creditsOrSessionsRemaining, {
+      tenantId: input.tenantId,
+      clientId: input.clientId,
+      clientPackageId: input.clientPackageId,
+      delta,
+      reason: `Set ${input.balance}: ${input.reason.trim()}`,
+      actedByStaffId: input.actedByStaffId,
+    })
   })
 }
 

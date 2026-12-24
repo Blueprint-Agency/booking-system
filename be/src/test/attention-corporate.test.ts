@@ -200,8 +200,9 @@ describe('Staff attention: corporate requests', { skip: integrationTestsEnabled 
     assert.equal(group.see_all_href, '/admin/corporate-requests')
     const [item] = group.items
     assert.equal(item.id, `corporate_request_pending:${req.id}`)
-    assert.equal(item.title, 'Mia bought Team Offsite: schedule the session')
-    assert.equal(item.detail, 'Bought 3 h ago')
+    assert.equal(item.title, 'Corporate session to schedule')
+    assert.equal(item.detail, 'Mia · Team Offsite')
+    assert.equal(item.shows_age, true)
     assert.equal(item.href, `/admin/corporate-requests?request=${req.id}`)
     assert.equal(item.dismissable, false)
   })
@@ -249,8 +250,8 @@ describe('Staff attention: corporate requests', { skip: integrationTestsEnabled 
     harness.clock.set(slot.endsAt)
     const [item] = await see()
     assert.equal(item!.id, `corporate_session_unmarked:${req.id}`)
-    assert.equal(item!.title, 'Mark Team Offsite for Mia as attended')
-    assert.match(item!.detail, /^The session was on \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m$/)
+    assert.equal(item!.title, 'Corporate attendance to mark')
+    assert.match(item!.detail, /^Mia · \w{3} \d{1,2} \w{3}$/)
     assert.equal(item!.href, `/admin/corporate-requests?request=${req.id}`)
     assert.equal((await summary(admin)).by_group.corporate_requests, 1)
 
@@ -285,8 +286,8 @@ describe('Staff attention: corporate requests', { skip: integrationTestsEnabled 
     await refund(req.purchaseId)
     const [item] = await items(admin, 'corporate_refunded_still_scheduled')
     assert.equal(item!.id, `corporate_refunded_still_scheduled:${req.id}`)
-    assert.match(item!.title, /^Mia’s Team Offsite was refunded, but its session on \w{3} \d{1,2} \w{3} is still booked$/)
-    assert.equal(item!.detail, 'Cancel the session')
+    assert.equal(item!.title, 'Refunded session still booked')
+    assert.match(item!.detail, /^Mia · Team Offsite · \w{3} \d{1,2} \w{3}$/)
     assert.equal(item!.href, `/admin/corporate-requests?request=${req.id}`)
     assert.equal((await summary(admin)).by_group.corporate_requests, 1)
 
@@ -365,7 +366,8 @@ describe('Staff attention: corporate requests', { skip: integrationTestsEnabled 
       (await json(await send('/portal/attention', tara.headers), 200)).updates.items as Array<Record<string, any>>
     const assigned = (await updates()).filter(u => u.kind === 'session_assigned')
     assert.equal(assigned.length, 1)
-    assert.match(assigned[0]!.title, /a corporate session for Ann on /)
+    assert.equal(assigned[0]!.title, 'New corporate session')
+    assert.match(assigned[0]!.detail, /^Ann · /)
     const [row] = await harness.db
       .select({ subject: schema.staffUpdates.subjectClientId })
       .from(schema.staffUpdates)

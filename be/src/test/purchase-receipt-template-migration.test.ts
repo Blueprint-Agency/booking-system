@@ -53,6 +53,7 @@ describe('migration 0114: the purchase receipt email reaches studios created bef
     for (const slug of [`receipt-mail-a-${run}`, `receipt-mail-b-${run}`]) {
       // With a first Admin, which is when a studio is given the default copy.
       const { tenant } = await provision.provisionTenant({ slug, name: `Receipt Mail ${slug}`, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug })
     }
   })

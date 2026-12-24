@@ -91,6 +91,7 @@ describe('migration 0105: the amount paid reaches unedited purchase confirmation
     ] as const) {
       // With a first Admin, which is when a studio is given the default copy.
       const { tenant } = await provision.provisionTenant({ slug, name, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug, name })
     }
   })

@@ -8,10 +8,9 @@
  *    plus a lasting `audit_log` entry in the studio's own trail. All in one
  *    transaction, so there is never a moment when the old address neither
  *    resolves nor redirects.
- *  - **Stored email copy moves with it.** Template bodies have the studio's
- *    origins baked in at seeding (`db/seed/email-templates.ts`); every one that
- *    names the old member or portal address is rewritten to the new one in the
- *    same transaction. Links built at send time already read the Slug by id.
+ *  - **Links in emails need nothing.** Every one is built when the email is
+ *    sent, from the Slug read by id (`services/tenants/urls.ts`), so the next
+ *    email links to the new address.
  *  - **Sessions do not move, and need not.** A session carries the Tenant id,
  *    not the Slug, so it stays valid; its token lives in the old host's storage,
  *    so members and staff sign in once at the new address.
@@ -24,13 +23,11 @@
  *    the whole window, and the ordinary rules (well-formed, not reserved, not
  *    another studio's current Slug) apply to the way back as to the way out.
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { currentTenantId, db } from '../../db'
-import { emailTemplates } from '../../db/schema/content'
 import { auditLog } from '../../db/schema/ledger'
 import { formerSlugs, tenants } from '../../db/schema/tenancy'
 import type { TenantRow } from '../../db/schema/tenancy'
-import { tenantOrigin } from '../../lib/allowed-origins'
 import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { claimSlug, clearExpired, releaseOwn, REDIRECT_WINDOW_DAYS } from './former-slugs'
@@ -50,21 +47,6 @@ interface RenamedTenant {
 }
 
 const DAY_MS = 86_400_000
-
-/**
- * Each of the studio's origins, old → new, for the apps this environment
- * serves. An environment with no wildcard for an app has no such origin to
- * rewrite, and `lib/allowed-origins.ts` refuses to boot without both anyway.
- */
-function originMoves(formerSlug: string, newSlug: string): Array<{ from: string; to: string }> {
-  const moves: Array<{ from: string; to: string }> = []
-  for (const app of ['client', 'portal'] as const) {
-    const from = tenantOrigin(app, formerSlug)
-    const to = tenantOrigin(app, newSlug)
-    if (from && to) moves.push({ from, to })
-  }
-  return moves
-}
 
 export async function renameTenant(input: RenameTenantInput): Promise<RenamedTenant> {
   // The same refusal `provisionTenant` makes, for the same reason: this sets
@@ -123,24 +105,11 @@ export async function renameTenant(input: RenameTenantInput): Promise<RenamedTen
       renamedBy: input.renamedBy,
     })
 
-    // Into the studio's own context for its email copy — the Row-Level
-    // Security policies refuse the update otherwise, as they should for every
+    // Into the studio's own context for its audit trail — the Row-Level
+    // Security policies refuse the insert otherwise, as they should for every
     // other caller. `true`: transaction-local, never riding the pooled
     // connection into the next request.
     await tx.execute(sql`select set_config('app.tenant_id', ${tenant.id}, true)`)
-    for (const { from, to } of originMoves(tenant.slug, slug)) {
-      await tx
-        .update(emailTemplates)
-        .set({ bodyHtml: sql`replace(${emailTemplates.bodyHtml}, ${from}, ${to})` })
-        // Scoped by hand as well as by the policy, so a run as the table owner
-        // — which the policies exempt — still touches this studio's copy only.
-        .where(
-          and(
-            eq(emailTemplates.tenantId, tenant.id),
-            sql`strpos(${emailTemplates.bodyHtml}, ${from}) > 0`,
-          ),
-        )
-    }
 
     // The lasting record. The `former_slugs` row is released after its window;
     // this stays with the studio's own audit trail. `system`, with no staff

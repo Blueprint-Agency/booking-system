@@ -4,7 +4,7 @@ import { clients } from '../../db/schema/identity'
 import { purchases } from '../../db/schema/ledger'
 import { corporatePackages } from '../../db/schema/packages'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
-import { formatAge, formatWhen } from './format'
+import { formatDay, joinParts } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -53,16 +53,13 @@ const rows = () =>
     .innerJoin(corporateSessions, eq(corporateSessions.id, corporateRequests.scheduledCorporateSessionId))
     .leftJoin(purchases, eq(purchases.id, corporateRequests.purchaseId))
 
-/** "Tue 28 Oct" in the studio's zone: formatWhen without its time. */
-const dayOf = (at: Date, ctx: AttentionContext) => formatWhen(at, ctx.timezone).split(',')[0]!
-
 const adminOnly = (ctx: AttentionContext) => ctx.role === 'admin'
 
 export const corporateRequestPending: AttentionProvider = {
   kind: 'corporate_request_pending',
   group: 'requests',
   badge: 'corporate_requests',
-  dismissable: false,
+  showsAge: true,
   appliesTo: adminOnly,
   count: async ctx => {
     const [r] = await db
@@ -85,8 +82,8 @@ export const corporateRequestPending: AttentionProvider = {
         subjectId: r.id,
         location: null,
         occurredAt: r.createdAt,
-        title: `${r.member} bought ${r.pkg}: schedule the session`,
-        detail: `Bought ${formatAge(r.createdAt, ctx.now)}`,
+        title: 'Corporate session to schedule',
+        detail: joinParts(r.member, r.pkg),
         href: href(r.id),
       }),
     )
@@ -106,7 +103,6 @@ export const corporateSessionUnmarked: AttentionProvider = {
   kind: 'corporate_session_unmarked',
   group: 'requests',
   badge: 'corporate_requests',
-  dismissable: false,
   appliesTo: adminOnly,
   count: async ctx => (await withPurchase().where(unmarkedFilter(ctx)))[0]?.n ?? 0,
   list: async (ctx, limit) =>
@@ -115,8 +111,8 @@ export const corporateSessionUnmarked: AttentionProvider = {
         subjectId: r.id,
         location: null,
         occurredAt: r.endsAt,
-        title: `Mark ${r.pkg} for ${r.member} as attended`,
-        detail: `The session was on ${formatWhen(r.startsAt, ctx.timezone)}`,
+        title: 'Corporate attendance to mark',
+        detail: joinParts(r.member, formatDay(r.startsAt, ctx.timezone)),
         href: href(r.id),
       }),
     ),
@@ -131,7 +127,6 @@ export const corporateRefundedStillScheduled: AttentionProvider = {
   kind: 'corporate_refunded_still_scheduled',
   group: 'requests',
   badge: 'corporate_requests',
-  dismissable: false,
   appliesTo: adminOnly,
   count: async ctx => (await withPurchase().where(refundedFilter(ctx)))[0]?.n ?? 0,
   list: async (ctx, limit) =>
@@ -140,8 +135,10 @@ export const corporateRefundedStillScheduled: AttentionProvider = {
         subjectId: r.id,
         location: null,
         occurredAt: r.resolvedAt ?? r.createdAt,
-        title: `${r.member}’s ${r.pkg} was refunded, but its session on ${dayOf(r.startsAt, ctx)} is still booked`,
-        detail: 'Cancel the session',
+        // Too late to cancel once it has started; after that it is only a record to tidy.
+        deadlineAt: r.startsAt > ctx.now ? r.startsAt : null,
+        title: 'Refunded session still booked',
+        detail: joinParts(r.member, r.pkg, formatDay(r.startsAt, ctx.timezone)),
         href: href(r.id),
       }),
     ),

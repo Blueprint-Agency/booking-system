@@ -600,6 +600,44 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
     )
   })
 
+  test('INV-114 a Part Payment one card of which the studio gave back from the provider dashboard before it settled lists only the payments that paid it', async () => {
+    const ten = await classPackage({ kind: 'credit_bundle', priceSgd: '200.00' })
+    const rae = await member()
+    const open = await partPay(rae, await buyPackage(rae, { package_kind: 'class', package_id: ten.id, part_payment_sgd: 80 }), {
+      brand: 'visa',
+      last4: '4242',
+    })
+    const [first] = await harness.db
+      .select({ intent: schema.stripePayments.paymentIntentId })
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.purchaseId, open.id))
+    await expectStatus(await post(rae.headers, `/api/v1/me/purchases/${open.id}/resume`, { part_payment_sgd: 50 }), 200)
+    await deliver(paidEvent({ brand: 'amex', last4: '0005' }))
+
+    // The first card goes back from the provider's dashboard; the second is still held.
+    await deliver({
+      id: `evt_${randomUUID()}`,
+      type: 'charge.refunded',
+      data: { object: { id: `ch_${randomUUID().slice(0, 12)}`, payment_intent: first!.intent, amount: 8000, amount_captured: 8000, amount_refunded: 8000, metadata: {} } },
+    })
+    assert.deepEqual(await receiptsOf(rae), [], 'still Open')
+
+    // The member pays what is still owed.
+    await expectStatus(await post(rae.headers, `/api/v1/me/purchases/${open.id}/resume`, {}), 200)
+    await deliver(paidEvent({ brand: 'mastercard', last4: '5555' }))
+
+    const receipt = await onlyReceipt(rae)
+    assert.deepEqual(totalsOf(receipt), ['200.00', '0.00', '200.00'])
+    assert.deepEqual(
+      paymentsOf(receipt),
+      [
+        ['card', 'amex', '0005', '50.00'],
+        ['card', 'mastercard', '5555', '150.00'],
+      ],
+      'the card given back before it settled did not pay it',
+    )
+  })
+
   /* ── never a Receipt ────────────────────────────────────────────────── */
 
   test('INV-33 a Complimentary Package given by an admin issues no Receipt', async () => {

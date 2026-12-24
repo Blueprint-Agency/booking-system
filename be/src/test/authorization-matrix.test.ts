@@ -345,9 +345,11 @@ const EXPECTATIONS: Record<string, Expectation> = {
   // The bell: the counts and the panel, for both staff roles.
   'GET /api/v1/portal/attention/summary': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/attention': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/attention/lines': { gate: STUDIO_STAFF },
   // Updates: a staff member reads their own.
   // Dismissals: an admin's studio-wide decision.
   'POST /api/v1/portal/attention/dismissals': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/attention/dismissals/undo': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/attention/updates/read-all': { gate: STUDIO_STAFF },
   'POST /api/v1/portal/attention/updates/:id/read': { gate: STUDIO_STAFF },
 

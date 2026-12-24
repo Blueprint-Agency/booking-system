@@ -3,7 +3,7 @@ import { currentTenantId, db } from '../../db'
 import { clientPackages, classPackages } from '../../db/schema/packages'
 import { clients } from '../../db/schema/identity'
 import { now } from '../../lib/clock'
-import { zoneFormat } from '../../lib/studio-time'
+import { emailDay } from '../notifications/email-dates'
 import { tenantTimezone } from '../tenants/tenants'
 import { reportError } from '../../shared/logger'
 import { contentsLine, presentedKind } from '../notifications/purchase-email'
@@ -85,14 +85,10 @@ export async function sendLapsingAlerts(): Promise<void> {
     )
   if (!lapsing.length) return
 
-  const date = zoneFormat(await tenantTimezone(tenantId), 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+  const date = emailDay(await tenantTimezone(tenantId))
 
   for (const row of lapsing) {
-    // One member's missing template or bad address must not cost the rest of
+    // One member's failed send must not cost the rest of
     // the studio their reminder.
     try {
       await sendTemplatedEmail({
@@ -101,7 +97,8 @@ export async function sendLapsingAlerts(): Promise<void> {
         recipient: { email: row.clientEmail, userId: row.clientId, userKind: 'client' },
         variables: {
           client_name: row.clientName,
-          package_name: row.packageName ?? 'Your package',
+          // The subject reads "Your … expires", so the fallback is only the noun.
+          package_name: row.packageName ?? 'package',
           expires_at: date.format(row.expiresAt!),
           remaining_line: contentsLine(presentedKind(row.kind, row.isTrial), row.remaining),
         },

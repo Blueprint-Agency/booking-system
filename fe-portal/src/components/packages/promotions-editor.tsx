@@ -135,6 +135,7 @@ export function PromotionsEditor({
                 type="number"
                 min={1}
                 max={99}
+                aria-label="Percent off"
                 value={p.percent ?? 0}
                 onChange={(e) =>
                   update(p.id, {
@@ -149,6 +150,7 @@ export function PromotionsEditor({
             <input
               type="number"
               min={0}
+              aria-label="Special price (S$)"
               value={p.priceSgd ?? 0}
               onChange={(e) =>
                 update(p.id, { priceSgd: Math.max(0, Number(e.target.value) || 0) })
@@ -161,8 +163,11 @@ export function PromotionsEditor({
               dialog clip their own text at that width. */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label className="text-xs">Starts</Label>
+              <Label htmlFor={`${p.id}-starts`} className="text-xs">
+                Starts
+              </Label>
               <input
+                id={`${p.id}-starts`}
                 type="date"
                 min={todayIso(timezone)}
                 max={LATEST_DATE}
@@ -179,8 +184,11 @@ export function PromotionsEditor({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Ends</Label>
+              <Label htmlFor={`${p.id}-ends`} className="text-xs">
+                Ends
+              </Label>
               <input
+                id={`${p.id}-ends`}
                 type="date"
                 min={localDay(timezone, p.startsAt) || todayIso(timezone)}
                 max={LATEST_DATE}

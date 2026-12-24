@@ -448,21 +448,6 @@ describe('the purchase confirmations carry the Receipt', { skip: integrationTest
     assert.equal(taken.receipt.total_sgd, '0.00')
   })
 
-  test('INV-60 a studio\'s own copy may name the receipt number', async () => {
-    const where = and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, 'package_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template)
-    await harness.db.update(schema.emailTemplates).set({ subject: 'Your receipt {{receipt_number}}' }).where(where)
-    try {
-      const kai = await member(two)
-      await pay(kai, PACKAGE, { package_kind: 'class', package_id: two.bundleId })
-      const { mail, receipt } = await carriesReceipt(kai, two, 'package_purchase_confirmed')
-      assert.equal(mail.subject, `Your receipt ${receipt.number}`)
-    } finally {
-      await harness.db.update(schema.emailTemplates).set({ subject: template.subject }).where(where)
-    }
-  })
-
   test('INV-70 paid Merch sends the member purchase_receipt carrying its Receipt, once, however many times the provider says it was paid', async () => {
     const kai = await member(one)
     await pay(kai, '/api/v1/me/checkout/merch', { merch_id: one.merchId })

@@ -42,12 +42,11 @@ import { classes, ptSessions, workshops, workshopTiers, workshopTierDays, worksh
 import { classTypes } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
 import { now as clockNow } from '../../lib/clock'
-import { requireTenantUrl } from '../tenants/urls'
 import type Stripe from 'stripe'
 import { paymentOnPlatformAccount, stripeForProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { outbound } from '../../lib/outbound'
 import { logger, reportError } from '../../shared/logger'
-import { toCents } from '../../shared/money'
+import { toCents, toSgd } from '../../shared/money'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { cancelBooking } from '../bookings/cancel'
 import { lockForCancel } from '../bookings/lock-for-cancel'
@@ -55,9 +54,12 @@ import type { Tx } from '../schedule/roster'
 import { closeCorporateRequestsForRefund } from '../corporate/requests'
 import { refundPromoCodeRedemption } from '../packages/promo-redemption'
 import { sendTemplatedEmail } from '../notifications/send'
+import { sendPurchaseRefundedEmail } from '../notifications/send-notices'
 import { tenantTimezone } from '../tenants/tenants'
 import {
+  amountReturnedCents,
   heldPayments,
+  type PaymentEvidence,
   REFUND_IN_FLIGHT_MS,
   refundInFlight,
   refundIncompleteSql,
@@ -80,18 +82,6 @@ import {
   isUntouched,
   type CancelledSession,
 } from './refund-notice'
-
-/**
- * The refunded member's own account page, on their own studio's app.
- *
- * A function and not a module constant, which is the substance of the change
- * rather than a style choice: a constant can only be built from a
- * platform-wide origin, and this email is sent to a member of whichever studio
- * took the money. One studio's `/account` is not a page another studio's member
- * can even sign into.
- */
-const accountUrlFor = (tenantId: string) =>
-  requireTenantUrl('client', tenantId).then(base => `${base}/account`)
 
 /**
  * Is there money at the provider to give back?
@@ -580,6 +570,7 @@ export interface UnrefundedWorkshopPlace {
   purchaseId: string
   clientId: string
   clientName: string
+  workshopId: string
   workshopName: string
   amountSgd: string
   cancelledAt: Date
@@ -626,6 +617,7 @@ export async function listUnrefundedWorkshopPlaces(
       purchaseId: purchases.id,
       clientId: bookings.clientId,
       clientName: clients.name,
+      workshopId: workshops.id,
       workshopName: workshops.name,
       amountSgd: purchases.amountPaidSgd,
       cancelledAt: bookings.cancelledAt,
@@ -641,6 +633,7 @@ export async function listUnrefundedWorkshopPlaces(
     purchaseId: r.purchaseId,
     clientId: r.clientId,
     clientName: r.clientName,
+    workshopId: r.workshopId,
     workshopName: r.workshopName,
     amountSgd: r.amountSgd ?? '0.00',
     cancelledAt: r.cancelledAt ?? r.bookedAt,
@@ -1319,7 +1312,7 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
   // **abandoned** rather than refunded. Told apart because they are different
   // events: a refund reverses revenue, and this money was never revenue.
   if (purchase.status === 'open') {
-    await abandonPurchase(tenantId, purchase)
+    await abandonPurchase(tenantId, purchase, payments)
     return
   }
 
@@ -1397,7 +1390,10 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
         { scope: 'refunds', purchaseId, corporateRequestId },
       )
     }
-    await markPurchaseRefunded(tenantId, purchaseId)
+    // The winner of the race sends the one email, as for a package below.
+    if (await markPurchaseRefunded(tenantId, purchaseId)) {
+      afterCommit(() => sendPurchaseRefundedEmail(tenantId, purchaseId))
+    }
     return
   }
 
@@ -1449,11 +1445,11 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
       const { slug, variables } = composeRefundEmail({
         clientName: pkg.clientName,
         packageName: pkg.classPackageName ?? pkg.ptPackageName ?? 'Your package',
-        // What the member gets back is the whole Purchase, which is what the
-        // Balance held a moment ago — however many cards it arrived on.
-        amountSgd: purchase.amountPaidSgd,
+        // What the member gets back is the whole Purchase, however many cards
+        // it arrived on: its total. Not the cached `amount_paid_sgd`, which the
+        // return of an earlier card has already restated to the last card alone.
+        amountSgd: purchase.totalSgd,
         cancelled,
-        accountUrl: await accountUrlFor(tenantId),
         timezone: await tenantTimezone(tenantId),
       })
       await sendTemplatedEmail({
@@ -1480,10 +1476,16 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
  * The flip is last and atomic for the same reason the refund flip is: it is what
  * decides which of two concurrent deliveries sends the one email.
  */
-async function abandonPurchase(tenantId: string, purchase: PurchaseRow): Promise<void> {
-  // Read before the flip zeroes it — this is what the member is being told came
-  // back, and what the portal reconciles against the statement.
-  const returnedSgd = purchase.amountPaidSgd
+async function abandonPurchase(
+  tenantId: string,
+  purchase: PurchaseRow,
+  payments: PaymentEvidence[],
+): Promise<void> {
+  // What the member is being told came back: everything they paid towards it,
+  // read off the payments, every one of which is back by now. Not the cached
+  // `amount_paid_sgd`, which the return of an earlier card has already
+  // restated to the last card alone.
+  const returnedSgd = toSgd(amountReturnedCents(payments))
 
   if (!(await markPurchaseAbandoned(tenantId, purchase.id))) return
 
@@ -1513,7 +1515,6 @@ async function abandonPurchase(tenantId: string, purchase: PurchaseRow): Promise
         clientName: client.name,
         itemName: metadata.item_name || 'your purchase',
         amountSgd: returnedSgd,
-        accountUrl: await accountUrlFor(tenantId),
       })
       await sendTemplatedEmail({
         tenantId,

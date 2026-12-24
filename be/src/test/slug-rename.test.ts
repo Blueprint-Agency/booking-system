@@ -270,44 +270,40 @@ describe('slug rename', { skip: integrationTestsEnabled ? false : SKIP_REASON },
     )
   })
 
-  test('stored email copy is rewritten, and mail sent afterwards links to the new address', async () => {
+  test('mail sent after a rename has the same wording and links to the new address, a member\'s to the app and an admin\'s to the portal', async () => {
     const tenant = await studio('mail')
     const next = `ren-mail-next-${run}`
-    const oldClient = `http://${tenant.slug}.localhost:3000`
-    const oldPortal = `http://${tenant.slug}.portal.localhost:3001`
-
-    const bodies = () =>
-      withTenant(tenant.id, () =>
-        harness.db
-          .select({ body: schema.emailTemplates.bodyHtml })
-          .from(schema.emailTemplates)
-          .where(eq(schema.emailTemplates.tenantId, tenant.id)),
-      )
-    const before = await bodies()
-    assert.ok(before.some(r => r.body.includes(oldClient)), 'seeded copy links to the member app')
-    assert.ok(before.some(r => r.body.includes(oldPortal)), 'seeded copy links to the portal')
+    const sendBoth = async (when: string) => {
+      const mailed = async (slug: 'class_rule_cancelled' | 'instructor_cancel_class', userKind: 'client' | 'staff') => {
+        const to = `${slug}-${when}-${run}@rename.test`
+        await withTenant(tenant.id, () =>
+          send.sendTemplatedEmail({
+            tenantId: tenant.id,
+            slug,
+            recipient: { email: to, userKind },
+            variables: { class_name: 'Vinyasa', instructor_name: 'Jo' },
+          }),
+        )
+        const mail = discardedMail.filter(m => m.to === to)
+        assert.equal(mail.length, 1, `${slug} was sent ${when} the rename`)
+        return mail[0]!
+      }
+      return { member: await mailed('class_rule_cancelled', 'client'), admin: await mailed('instructor_cancel_class', 'staff') }
+    }
+    const before = await sendBoth('before')
+    assert.ok(before.member.html.includes(`href="http://${tenant.slug}.localhost:3000/classes"`))
+    assert.ok(before.admin.html.includes(`href="http://${tenant.slug}.portal.localhost:3001/admin/schedule"`))
 
     await expectStatus(await rename(tenant.id, next), 200)
 
-    const afterRename = await bodies()
-    assert.ok(afterRename.every(r => !r.body.includes(oldClient) && !r.body.includes(oldPortal)))
-    assert.ok(afterRename.some(r => r.body.includes(`http://${next}.localhost:3000`)))
-    assert.ok(afterRename.some(r => r.body.includes(`http://${next}.portal.localhost:3001`)))
-
-    const since = discardedMail.length
-    const to = `member-mail-${run}@rename.test`
-    await withTenant(tenant.id, () =>
-      send.sendTemplatedEmail({
-        tenantId: tenant.id,
-        slug: 'class_rule_cancelled',
-        recipient: { email: to, userKind: 'client' },
-        variables: {},
-      }),
-    )
-    const [mail] = discardedMail.slice(since).filter(m => m.to === to)
-    assert.ok(mail, 'the mail was sent')
-    assert.ok(mail.html.includes(`http://${next}.localhost:3000`), 'links to the new address')
-    assert.ok(!mail.html.includes(oldClient), 'and never the old one')
+    const after = await sendBoth('after')
+    assert.ok(after.member.html.includes(`href="http://${next}.localhost:3000/classes"`), 'links to the new address')
+    assert.ok(after.admin.html.includes(`href="http://${next}.portal.localhost:3001/admin/schedule"`), 'and to the new portal')
+    for (const who of ['member', 'admin'] as const) {
+      assert.ok(!after[who].html.includes(`//${tenant.slug}.`), 'and never the old one')
+      assert.equal(after[who].subject, before[who].subject)
+      assert.equal(after[who].text!.replaceAll(next, tenant.slug), before[who].text, 'the words are the same')
+    }
   })
 
   test('after the window the old slug resolves nowhere and can be taken again', async () => {

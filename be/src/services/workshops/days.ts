@@ -15,6 +15,7 @@ import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 // definition, shared with ./tiers.ts.
 import { getWorkshop as ensureWorkshop } from './publish'
 import { readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopDayRow = typeof workshopDays.$inferSelect
 
@@ -80,6 +81,18 @@ export async function createDay(
   })
 }
 
+/** One day edited on its own: `updateDay`, and its ticket holders told when it moved. */
+export function editDay(
+  tenantId: string,
+  workshopId: string,
+  dayId: string,
+  patch: Partial<CreateDayInput>,
+  actorStaffId?: string,
+): Promise<WorkshopDayRow> {
+  return tellingAttendees(tenantId, workshopId, () => updateDay(tenantId, workshopId, dayId, patch, actorStaffId))
+}
+
+/** A day as part of a save that tells the ticket holders itself; on its own, `editDay`. */
 export async function updateDay(
   tenantId: string,
   workshopId: string,

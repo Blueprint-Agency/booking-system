@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_PAY_SGD } from '../../services/payroll/list'
 import type { RosterAssignment } from '../../services/schedule/classes'
 
 /** A schema whose parsed result is `Body`, whatever it accepts: what a shared module asks of each surface's body. */
@@ -11,10 +12,18 @@ export const endsAfterStartIssue = { message: 'ends_at must be after starts_at',
 /** A path that names one row by its id. */
 export const idParam = z.object({ id: z.string().uuid() })
 
+/**
+ * One Instructor Pay figure in a body, wherever a session is scheduled or its
+ * roster edited: zero or more (an explicit 0 is a price), `null` for Unpriced,
+ * and never more than the `numeric(10,2)` pay columns hold — a larger figure is
+ * refused here rather than overflowing the column as a 500.
+ */
+export const paySgdSchema = z.number().min(0).max(MAX_PAY_SGD).nullable()
+
 /** One supporting instructor in a body: who, and what they are paid (omitted = leave as recorded, null = Unpriced). */
 export const supportingInstructorSchema = z.object({
   instructor_id: z.string().uuid(),
-  pay_sgd: z.number().min(0).nullable().optional(),
+  pay_sgd: paySgdSchema.optional(),
 })
 
 /**

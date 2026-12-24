@@ -6,15 +6,14 @@ import {
   corporateRequestPending,
   corporateSessionUnmarked,
 } from './corporate-requests'
-import { emailBouncing, membersWithoutEmail } from './email-delivery'
-import { instructorPayMissing } from './instructor-pay-missing'
+import { emailBouncing } from './email-delivery'
 import { leaveRequestPending } from './leave-request-pending'
 import { partPaymentSilent } from './part-payment-silent'
 import { paynowPending } from './paynow-pending'
 import { ptRequestPending } from './pt-request-pending'
 import { refundIncomplete, refundUnconfirmed, workshopCancelledUnrefunded } from './refunds'
-import { staffEmailChangeExpired, staffInvitationExpired, staffWithoutEmail } from './staff-logins'
-import { paymentsNotConfigured, studioTermEnding } from './studio-account'
+import { staffInvitationExpired } from './staff-logins'
+import { studioTermEnding } from './studio-account'
 import { seriesEnding, seriesEndedClassKept } from './series-follow-ups'
 import { classpassUnconfirmed } from './classpass-unconfirmed'
 import type { AttentionKind, AttentionProvider, BadgeOnlyCounter } from './types'
@@ -24,6 +23,10 @@ import { waitlistSeatFree } from './waitlist-seat-free'
  * Every Attention item kind the portal knows. A new kind is one provider file
  * and one line here; the summary, the panel, the groups and the sidebar badge
  * keys are all built from this list.
+ *
+ * A kind is work that arose and can be finished. How the studio is set up (no
+ * card payments, members with no email, sessions with no pay) is shown on the
+ * page it belongs to, never here: it would keep the bubble from reaching zero.
  */
 export const providers: readonly AttentionProvider[] = [
   ptRequestPending,
@@ -37,19 +40,14 @@ export const providers: readonly AttentionProvider[] = [
   seriesEndedClassKept,
   classpassReview,
   classpassOverbooked,
-  instructorPayMissing,
   paynowPending,
   partPaymentSilent,
   refundIncomplete,
   refundUnconfirmed,
   workshopCancelledUnrefunded,
   staffInvitationExpired,
-  staffEmailChangeExpired,
-  staffWithoutEmail,
-  membersWithoutEmail,
   emailBouncing,
   studioTermEnding,
-  paymentsNotConfigured,
 ]
 
 /** Badge counts with no bell item behind them (`BadgeOnlyCounter`). */

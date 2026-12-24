@@ -28,6 +28,16 @@ export interface PaynowSettings {
   qr_url: string | null;
   whatsapp_number: string | null;
   whatsapp_message: string;
+  /** Whether customers can pay by card: the studio's Stripe account is connected. */
+  card_payments: boolean;
+}
+
+/** What customers can pay with as it stands, for the PayNow switch's own line. */
+export function checkoutSummary(s: Pick<PaynowSettings, "enabled" | "card_payments">): string {
+  if (s.enabled) return s.card_payments ? "On. Customers choose between card and PayNow." : "On. Customers pay by PayNow only.";
+  return s.card_payments
+    ? "Off. Customers pay by card only. Add your QR and WhatsApp number to turn it on."
+    : "Off. Customers can't pay online. Add your QR and WhatsApp number to turn it on.";
 }
 
 const BASE = "/portal/admin/paynow";

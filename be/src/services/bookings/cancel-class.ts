@@ -27,7 +27,7 @@ import { now as clockNow } from '../../lib/clock'
 import { removeLineForCancelledClass } from '../waitlist/line'
 import { emailEveryAdmin } from '../notifications/send'
 import { sendClassCancelledByStudioEmails, sendClassCancelledToWaitlistEmails, type StudioCancelNotice } from '../notifications/send-booking-email'
-import { zoneFormat } from '../../lib/studio-time'
+import { emailWhen } from '../notifications/email-dates'
 import { tenantTimezone } from '../tenants/tenants'
 import { activeAdminIds, recordUpdate, staffNameFor, studioWhen } from '../attention/updates'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
@@ -49,8 +49,6 @@ interface CancelClassResult {
   totalBookings: number
   refundedCount: number
 }
-
-const studioDateTime = (timezone: string) => zoneFormat(timezone, 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
 export async function cancelClass(
   tenantId: string,
@@ -247,7 +245,7 @@ export async function cancelClassInTx(
 /**
  * Best-effort — runs after the transaction commits and never throws (the swallow
  * lives in `emailEveryAdmin`). A class that is already cancelled must not 500
- * because SMTP (or a missing template row on an unseeded database) misbehaved.
+ * because the mail misbehaved.
  */
 async function emailAdmins(args: {
   tenantId: string
@@ -275,7 +273,7 @@ async function emailAdmins(args: {
         .limit(1)
       return {
         class_name: type?.name ?? 'Class',
-        date: studioDateTime(await tenantTimezone(args.tenantId)).format(args.startsAt),
+        date: emailWhen(await tenantTimezone(args.tenantId)).format(args.startsAt),
         instructor_name: instructor?.name ?? 'An instructor',
         reason: args.reason,
         refunded_count: String(args.refundedCount),

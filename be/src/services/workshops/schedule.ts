@@ -13,6 +13,7 @@ import {
   type WorkshopRow,
 } from './publish'
 import { createDay, deleteDay, listDays, updateDay, type CreateDayInput, type WorkshopDayRow } from './days'
+import { tellingAttendees } from './tell-attendees'
 import { createTier, deleteTier, listTiers, updateTier, type CreateTierInput, type TierWithDays } from './tiers'
 
 export interface ScheduleDayInput extends Omit<CreateDayInput, 'ord' | 'basePriceSgd'> {
@@ -82,7 +83,7 @@ export async function updateWorkshopWithSchedule(
   },
 ): Promise<WorkshopRow> {
   const { basics, schedule, promotions, actorStaffId } = input
-  return db.transaction(async tx => {
+  return tellingAttendees(tenantId, workshopId, () => db.transaction(async tx => {
     const existing = await getWorkshop(tenantId, workshopId, { lock: true })
     if (existing.lifecycle === 'cancelled') throw new BadRequestError('workshop_cancelled')
     if (schedule) await claimDayRooms(tx, tenantId, schedule.days)
@@ -115,7 +116,7 @@ export async function updateWorkshopWithSchedule(
     )
     if (promotions) await replacePromotionsForParent(tenantId, 'workshop', workshopId, promotions, actorStaffId)
     return row
-  })
+  }))
 }
 
 export async function saveWorkshopSchedule(
@@ -125,11 +126,11 @@ export async function saveWorkshopSchedule(
   /** Who made the edit: the instructors are told of a moved day by anyone else. */
   actorStaffId?: string,
 ): Promise<{ days: WorkshopDayRow[]; tiers: TierWithDays[] }> {
-  return db.transaction(async tx => {
+  return tellingAttendees(tenantId, workshopId, () => db.transaction(async tx => {
     await getWorkshop(tenantId, workshopId, { lock: true })
     await claimDayRooms(tx, tenantId, input.days)
     return writeSchedule(tenantId, workshopId, input, actorStaffId)
-  })
+  }))
 }
 
 /**

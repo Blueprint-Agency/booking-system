@@ -6,9 +6,9 @@ import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from
 import { withEnv } from './with-env'
 
 /**
- * Staff attention, the studio's account: `studio_term_ending` and
- * `payments_not_configured`, read over HTTP. Only ReserveToday can act on them,
- * so neither has a link. Every test makes a studio of its own.
+ * Staff attention, the studio's account: `studio_term_ending`, read over HTTP.
+ * Only ReserveToday can act on it, so it has no link. A studio with no card
+ * payments is a setting, not an item. Every test makes a studio of its own.
  */
 describe('Staff attention: studio account', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   // A key of this file's own to seal credentials with.
@@ -119,8 +119,8 @@ describe('Staff attention: studio account', { skip: integrationTestsEnabled ? fa
     await endTermOn(studio, '2031-06-25')
     const item = (await accountItems(admin, 'studio_term_ending'))[0]!
     assert.equal(item.id, `studio_term_ending:${studio.id}`)
-    assert.equal(item.title, "Your studio's term with ReserveToday ends on 25 Jun 2031")
-    assert.equal(item.detail, "After that, members and staff can't use the apps. Contact ReserveToday to renew")
+    assert.equal(item.title, 'Studio plan ends 25 Jun')
+    assert.equal(item.detail, 'Contact ReserveToday to renew')
     assert.equal(item.location, null)
     assert.equal(item.dismissable, false)
 
@@ -158,41 +158,50 @@ describe('Staff attention: studio account', { skip: integrationTestsEnabled ? fa
     assert.deepEqual(await accountItems(admin, 'studio_term_ending'), [], 'a Term to December is nowhere near')
   })
 
-  test('ATN-132 payments_not_configured shows while the studio has no payment credentials and goes once they are saved', async () => {
+  test('ATN-132 a studio with no card payments is not told so in the bell; its PayNow settings say it, until they are connected', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna', 'admin')
+    const cardPayments = async () =>
+      (await json(await send('/portal/admin/paynow/settings', admin.headers), 200)).card_payments
 
-    const item = (await accountItems(admin, 'payments_not_configured'))[0]!
-    assert.equal(item.id, `payments_not_configured:${studio.id}`)
-    assert.equal(item.title, "Online payments aren't set up")
-    assert.equal(item.detail, "Members can't buy or be refunded until ReserveToday connects your Stripe account")
-    assert.equal(item.dismissable, false)
+    assert.deepEqual((await panel(admin)).needs_action.groups, [])
+    assert.equal((await summary(admin)).needs_action, 0)
+    assert.equal(await cardPayments(), false)
 
     await savePayments(studio)
-    assert.deepEqual(await accountItems(admin, 'payments_not_configured'), [])
+    assert.equal(await cardPayments(), true)
   })
 
-  test('ATN-133 both items are for Admins only and carry no href, and the group is pinned above every other group', async () => {
+  test('ATN-133 the Term item is for Admins only and carries no href, and its group is pinned above every other group', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna', 'admin')
     const instructor = await staffAt(studio, 'ines', 'instructor')
     harness.clock.set(new Date(Date.UTC(2031, 5, 10, 4, 0)))
     await endTermOn(studio, '2031-06-20')
+    // Not this file's kind: an invitation that ran out long ago.
+    await harness.db.insert(schema.staffInvitations).values({
+      tenantId: studio.id,
+      email: `late@${studio.slug}.test`,
+      role: 'instructor',
+      token: `late-${studio.slug}`,
+      invitedByStaffId: admin.id,
+      expiresAt: new Date(Date.UTC(2031, 5, 1)),
+    })
 
     const body = await panel(admin)
     const [first, ...rest] = body.needs_action.groups as [Record<string, any>, ...Array<Record<string, any>>]
     assert.equal(first.key, 'studio_account')
     assert.equal(first.label, 'Studio account')
-    assert.equal(first.count, 2)
+    assert.equal(first.count, 1)
     assert.equal(first.see_all_href, null)
-    assert.deepEqual(first.items.map((i: any) => i.kind).sort(), ['payments_not_configured', 'studio_term_ending'])
+    assert.deepEqual(first.items.map((i: any) => i.kind), ['studio_term_ending'])
     for (const i of first.items) assert.equal(i.href, null)
-    assert.ok(rest.every(g => g.key !== 'studio_account'))
+    // Something else to do, so the pin has a group to be above.
+    assert.deepEqual(rest.map(g => g.key), ['people_email'])
 
     assert.equal((await summary(admin)).needs_action, 2)
     assert.equal((await summary(instructor)).needs_action, 0)
     assert.deepEqual(await accountItems(instructor, 'studio_term_ending'), [])
-    assert.deepEqual(await accountItems(instructor, 'payments_not_configured'), [])
   })
 
   test('ATN-134 the items expose only the studio\'s own facts: no account id, and nothing about the credentials', async () => {
@@ -209,7 +218,7 @@ describe('Staff attention: studio account', { skip: integrationTestsEnabled ? fa
     }
     const item = (await accountItems(admin, 'studio_term_ending'))[0]!
     assert.deepEqual(Object.keys(item).sort(), [
-      'dismissable', 'detail', 'href', 'id', 'kind', 'location', 'occurred_at', 'title',
+      'dismiss_label', 'dismissable', 'detail', 'href', 'id', 'kind', 'lines', 'location', 'occurred_at', 'shows_age', 'title',
     ].sort())
   })
 
@@ -223,7 +232,6 @@ describe('Staff attention: studio account', { skip: integrationTestsEnabled ? fa
     await savePayments(mine)
 
     assert.deepEqual(await accountItems(admin, 'studio_term_ending'), [])
-    assert.deepEqual(await accountItems(admin, 'payments_not_configured'), [])
     assert.equal((await summary(admin)).needs_action, 0)
   })
 })

@@ -194,6 +194,18 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
       // a free Unlimited trial bought with the Cross-Location Add-On: the
       // Add-On is its own money, which only that path charges and grants.
       if (!crossLocation && grantsWithoutPaying(toCents(eff.effectivePriceSgd))) {
+        // Nothing for a code to reduce, but a bad one is refused here as it is
+        // on every other checkout, never ignored.
+        if (input.promoCode) {
+          await applyPromoCode({
+            tenantId,
+            codeText: input.promoCode,
+            clientId,
+            product: { productType: 'class_package', productId: pkg.id },
+            productName: pkg.name,
+            basePriceSgd: eff.effectivePriceSgd,
+          })
+        }
         // A sale is a sale whether or not money moved: the Purchase opens and
         // closes here, because a total of zero leaves nothing outstanding.
         // Opened before the grant, so the confirmation carries its Receipt; a
@@ -265,6 +277,9 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
       product: { productType, productId: packageId },
       productName: packageName,
       basePriceSgd: effectivePriceSgd,
+      // The Add-On is charged whatever the code does to the plan, so a code
+      // that zeroes the plan beside it is Held for that payment, not spent now.
+      alongsideCents: crossLocation ? toCents(crossLocation.priceSgd) : 0,
     })
   }
 

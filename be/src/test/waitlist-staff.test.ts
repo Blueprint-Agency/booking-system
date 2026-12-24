@@ -333,6 +333,42 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(theirs.waitlist, detail.waitlist)
   })
 
+  test('WTL-51 each row says what Add to class would spend: the class’s credits, none on an Unlimited plan, unknown when no package can pay', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    await harness.db.update(schema.classes).set({ creditCost: 2 }).where(eq(schema.classes.id, classId))
+    const onBundle = await member(one)
+    await joined(onBundle, classId)
+    const onPlan = await member(one, false)
+    await harness.db.insert(schema.clientPackages).values({
+      tenantId: one.id,
+      clientId: onPlan.clientId,
+      kind: 'unlimited',
+      locationId: one.locationId,
+      durationMonths: 1,
+      expiresAt: new Date(Date.now() + 20 * DAY),
+      active: true,
+      amountPaidSgd: '300.00',
+      listPriceSgd: '300.00',
+    })
+    await joined(onPlan, classId)
+    const broke = await member(one)
+    await joined(broke, classId)
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ creditsOrSessionsRemaining: 0 })
+      .where(eq(schema.clientPackages.clientId, broke.clientId))
+
+    const detail = await adminDetail(one, classId)
+    assert.deepEqual(
+      detail.waitlist.map((w: any) => [w.client.id, w.credits_to_spend]),
+      [
+        [onBundle.clientId, 2],
+        [onPlan.clientId, 0],
+        [broke.clientId, null],
+      ],
+    )
+  })
+
   /* ── Add to class ────────────────────────────────────────────────── */
 
   test('WTL-09 inside the window a cancel promotes nobody, and staff Add to class books the head of the line', async () => {

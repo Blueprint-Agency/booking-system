@@ -9,7 +9,7 @@ import {
   type UnrefundedWorkshopPlace,
 } from '../billing/refunds'
 import { notDismissed } from './dismissed-subjects'
-import { formatWhen } from './format'
+import { formatMoney, joinParts } from './format'
 import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
 
 /**
@@ -19,24 +19,23 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  * `refund_incomplete` and `refund_unconfirmed` are exactly the Refund screens'
  * own rules (`refundProgress`, `REFUND_IN_FLIGHT_MS`), read across the studio
  * by `refundsNeedingAdmin`; they go when every payment is back or the Refund is
- * pressed again. `workshop_cancelled_unrefunded` is a paid place in a cancelled
- * Workshop that nobody refunded (cancelling refunds nobody); it goes when
- * refunded, or dismissed to keep the payment.
+ * pressed again. `workshop_cancelled_unrefunded` is the paid places in a
+ * cancelled Workshop that nobody refunded (cancelling refunds nobody), one row
+ * per Workshop; a place goes when refunded, or dismissed to keep the payment.
  *
- * The subject of the first two is the Purchase; of the last, the booking. All
- * three link to the member's page opened on that Purchase.
+ * The subject of the first two is the Purchase. The last's is the booking when
+ * one place is left, and it links to the member's page opened on that Purchase;
+ * with several it is the Workshop, and the row opens a list of the places.
  */
 const isAdmin = (ctx: AttentionContext) => ctx.role === 'admin'
 const href = (clientId: string, purchaseId: string) => `/admin/customers/${clientId}?purchase=${purchaseId}`
-
-const returned = (r: RefundNeedingAdmin) => `${r.returnedCount} of ${r.paymentCount} payments returned`
 
 const incompleteItem = (r: RefundNeedingAdmin): ProviderItem => ({
   subjectId: r.purchaseId,
   location: null,
   occurredAt: r.lastAskedAt,
-  title: `The refund of ${r.clientName}'s ${r.itemName} stopped part-way: ${returned(r)}`,
-  detail: 'Press Refund again to return the rest',
+  title: 'Refund stopped part-way',
+  detail: joinParts(r.clientName, `${r.returnedCount} of ${r.paymentCount} payments back`),
   href: href(r.clientId, r.purchaseId),
 })
 
@@ -44,15 +43,15 @@ const unconfirmedItem = (r: RefundNeedingAdmin): ProviderItem => ({
   subjectId: r.purchaseId,
   location: null,
   occurredAt: r.stale!.since,
-  title: `Stripe hasn't confirmed ${r.clientName}'s S$${r.stale!.amountSgd} refund after a day`,
-  detail: "Check it in Stripe; refund again if it didn't go through",
+  title: 'Refund not confirmed by Stripe',
+  detail: joinParts(r.clientName, formatMoney(r.stale!.amountSgd)),
   href: href(r.clientId, r.purchaseId),
 })
 
 export const refundIncomplete: AttentionProvider = {
   kind: 'refund_incomplete',
   group: 'payments_refunds',
-  dismissable: false,
+  showsAge: true,
   appliesTo: isAdmin,
   count: ctx => countRefundsNeedingAdmin(ctx.tenantId, ctx.now, 'incomplete'),
   list: async (ctx, limit) =>
@@ -66,7 +65,7 @@ export const refundIncomplete: AttentionProvider = {
 export const refundUnconfirmed: AttentionProvider = {
   kind: 'refund_unconfirmed',
   group: 'payments_refunds',
-  dismissable: false,
+  showsAge: true,
   appliesTo: isAdmin,
   count: ctx => countRefundsNeedingAdmin(ctx.tenantId, ctx.now, 'stale'),
   list: async (ctx, limit) =>
@@ -80,28 +79,54 @@ export const refundUnconfirmed: AttentionProvider = {
 /** Not dismissed, as SQL: the count and the list leave the same ones out. */
 const undismissed = (ctx: AttentionContext) => notDismissed(ctx.tenantId, 'workshop_cancelled_unrefunded', bookings.id)
 
-const openPlaces = (ctx: AttentionContext): Promise<UnrefundedWorkshopPlace[]> =>
-  listUnrefundedWorkshopPlaces(ctx.tenantId, undismissed(ctx))
+/** The open places of each cancelled Workshop, the longest-waiting first. */
+async function placesByWorkshop(ctx: AttentionContext): Promise<Map<string, UnrefundedWorkshopPlace[]>> {
+  const places = await listUnrefundedWorkshopPlaces(ctx.tenantId, undismissed(ctx))
+  places.sort((a, b) => a.cancelledAt.getTime() - b.cancelledAt.getTime() || a.clientName.localeCompare(b.clientName))
+  const byWorkshop = new Map<string, UnrefundedWorkshopPlace[]>()
+  for (const p of places) byWorkshop.set(p.workshopId, [...(byWorkshop.get(p.workshopId) ?? []), p])
+  return byWorkshop
+}
+
+const placeItem = (p: UnrefundedWorkshopPlace): ProviderItem => ({
+  subjectId: p.bookingId,
+  location: null,
+  occurredAt: p.cancelledAt,
+  title: `Refund owed: ${p.workshopName}`,
+  lineTitle: p.clientName,
+  detail: joinParts(p.clientName, formatMoney(p.amountSgd)),
+  href: href(p.clientId, p.purchaseId),
+})
+
+function workshopItem(workshopId: string, places: UnrefundedWorkshopPlace[]): ProviderItem {
+  const first = places[0]!
+  if (places.length === 1) return placeItem(first)
+  return {
+    subjectId: workshopId,
+    location: null,
+    occurredAt: first.cancelledAt,
+    title: `Refunds owed: ${first.workshopName}`,
+    detail: joinParts(`${places.length} places`, formatMoney(places.reduce((sum, p) => sum + Number(p.amountSgd), 0))),
+    href: null,
+    lines: places.length,
+  }
+}
 
 export const workshopCancelledUnrefunded: AttentionProvider = {
   kind: 'workshop_cancelled_unrefunded',
   group: 'payments_refunds',
-  dismissable: true,
+  dismissLabel: 'Keep payment',
+  showsAge: true,
   appliesTo: isAdmin,
   isOpen: async (ctx, subjectId) =>
     (await countUnrefundedWorkshopPlaces(ctx.tenantId, and(undismissed(ctx), eq(bookings.id, subjectId)))) > 0,
-  count: ctx => countUnrefundedWorkshopPlaces(ctx.tenantId, undismissed(ctx)),
+  count: async ctx => (await placesByWorkshop(ctx)).size,
   list: async (ctx, limit) =>
-    (await openPlaces(ctx))
-      .sort((a, b) => a.cancelledAt.getTime() - b.cancelledAt.getTime())
-      .slice(0, limit)
-      .map(p => ({
-        subjectId: p.bookingId,
-        location: null,
-        occurredAt: p.cancelledAt,
-        title: `${p.clientName} paid S$${p.amountSgd} for ${p.workshopName}, which was cancelled, and hasn't been refunded`,
-        detail: 'Refund it from their page, or dismiss to keep the payment',
-        href: href(p.clientId, p.purchaseId),
-      })),
+    [...(await placesByWorkshop(ctx))].slice(0, limit).map(([workshopId, places]) => workshopItem(workshopId, places)),
+  lines: async (ctx, workshopId, limit) => {
+    const places = (await placesByWorkshop(ctx)).get(workshopId) ?? []
+    // Under the Workshop's name each row is a member, so the detail is the amount alone.
+    return { count: places.length, items: places.slice(0, limit).map(p => ({ ...placeItem(p), detail: formatMoney(p.amountSgd) })) }
+  },
   seeAllHref: () => null,
 }

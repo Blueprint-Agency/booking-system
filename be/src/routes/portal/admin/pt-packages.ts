@@ -15,11 +15,11 @@ import { packageEntityPreview } from './package-entity-preview'
 import {
   entityFilterField,
   nameField,
-  priceField,
   promotionsField,
   toPromotionWriteInput,
   validityDaysField,
 } from './package-fields'
+import { editedPriceField, priceField } from '../../../shared/sale-price'
 
 const sessionTypeEnum = z.enum(['1on1', '2on1'], { message: 'A PT package is 1-on-1 or 2-on-1.' })
 const statusEnum = z.enum(['active', 'archived'], { message: 'A status is active or archived.' })
@@ -61,7 +61,7 @@ const updateSchema = z.object({
   num_sessions: numSessionsField.optional(),
   validity_days: validityDaysField.optional(),
   instructor_bound: instructorBoundField.optional(),
-  price_sgd: priceField.optional(),
+  price_sgd: editedPriceField.optional(),
   status: statusEnum.optional(),
   promotions: promotionsField.optional(),
 })

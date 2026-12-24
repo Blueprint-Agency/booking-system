@@ -15,6 +15,7 @@
 import type { Api } from "@/lib/api";
 import { rangeToParams, type DateRange } from "@/lib/date-range";
 import { atLocalTime } from "@/lib/local-day";
+import { downloadFile } from "@/lib/download";
 import { ALL_ENTITIES } from "@/lib/entities";
 
 export {
@@ -358,23 +359,27 @@ export function fetchFinanceOverview(
 }
 
 /**
- * Download the filtered rows as CSV.
+ * Download the filtered rows as CSV: the same filters the ledger was read with.
  *
- * The backend answers with text rather than JSON, which `apiFetch` hands back
- * as a string. Going through the same authenticated client matters: a plain
- * `<a href>` would carry no bearer token.
+ * As the bytes the backend sent, not through `api.get`: reading them as text
+ * drops the byte-order mark the file starts with, and without it Excel on
+ * Windows garbles every "··" and "—" in it.
  */
-export async function downloadFinanceCsv(api: Api, timezone: string, filters: FinanceFilters): Promise<void> {
-  const csv = await api.get<string>("/portal/admin/finance/export", toParams(timezone, filters));
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
+export function downloadFinanceCsv(
+  getToken: () => Promise<string | null>,
+  timezone: string,
+  filters: FinanceFilters,
+): Promise<void> {
+  const query = new URLSearchParams(
+    Object.entries(toParams(timezone, filters)).filter((e): e is [string, string] => e[1] !== undefined),
+  ).toString();
   // A null range is the "All time" preset — name the file for it rather than
   // for two undefineds.
   const span = filters.range ? `${filters.range.from}-to-${filters.range.to}` : "all-time";
-  a.download = `finance-${span}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  return downloadFile(getToken, `/portal/admin/finance/export${query ? `?${query}` : ""}`, {
+    fallbackName: `finance-${span}.csv`,
+    failure: "The transactions could not be exported.",
+  });
 }
 
 /* --------------------------------- Writes -------------------------------- */

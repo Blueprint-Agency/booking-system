@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { ptPackages } from '../../db/schema/packages'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 import {
   assertEntityUsable,
   entityForNewPackage,
@@ -140,6 +141,7 @@ export async function updatePtPackage(
   patch: UpdatePtPackageInput,
 ): Promise<PtPackageRow> {
   const current = await getPtPackage(tenantId, id)
+  assertChargeablePrice(patch.priceSgd, current.priceSgd)
   const moveTo = await entityMoveOf(tenantId, current, patch)
   const changes = {
     ...(moveTo !== undefined ? { entityId: moveTo } : {}),

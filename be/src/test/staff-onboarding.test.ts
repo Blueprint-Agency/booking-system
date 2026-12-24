@@ -188,7 +188,15 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
       return invitation!.expiresAt
     }
     const stated = (zone: string, at_: Date) =>
-      new Intl.DateTimeFormat('en-SG', { dateStyle: 'long', timeStyle: 'short', timeZone: zone }).format(at_)
+      new Intl.DateTimeFormat('en-SG', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: zone,
+      }).format(at_)
     const html = (email: string) => discardedMail.filter(m => m.to === email).at(-1)!.html
     assert.ok(html(inviteeAtTwo).includes(stated('Australia/Sydney', await expiresAt(two.id, inviteeAtTwo))))
     assert.ok(html(inviteeAtOne).includes(stated('Asia/Singapore', await expiresAt(one.id, inviteeAtOne))))

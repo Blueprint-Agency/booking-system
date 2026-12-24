@@ -238,8 +238,8 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     return { id: w!.id, dayId: day!.id, startsAt }
   }
 
-  // Inviting an Instructor and granting their permissions legitimately tells them `permissions_changed` and the
-  // Admins `staff_joined`, so both helpers read only these kinds.
+  // Granting an Instructor their permissions legitimately tells them `permissions_changed`, so both helpers read
+  // only these kinds.
   const SESSION_KINDS = ['session_changed', 'session_cancelled_by_admin', 'pt_session_cancelled_by_member']
   const updatesOf = async (who: Staff) =>
     (
@@ -267,6 +267,10 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     )
     return `${p.weekday} ${p.day} ${p.month}, ${p.hour}:${p.minute} ${String(p.dayPeriod).toLowerCase()}`
   }
+  /** "Tue 28 Oct" of it. */
+  const day = (at: Date) => when(at).split(',')[0]
+  /** An Update's two lines, as the row shows them. */
+  const said = (u: Record<string, any> | undefined) => `${u?.title} | ${u?.detail}`
   const dayOf = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore' }).format(at)
 
   before(async () => {
@@ -296,7 +300,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       assert.equal(await unread(who), 1)
       const [u] = await updatesOf(who)
       assert.equal(u!.kind, 'session_changed')
-      assert.equal(u!.title, `boss moved Hatha from ${when(cls.startsAt)} to ${when(newStart)}`)
+      assert.equal(said(u), `Class moved: Hatha | now ${when(newStart)} (was ${day(cls.startsAt)}) · by boss`)
       assert.equal(u!.href, `/instructor/schedule/class/${cls.id}`)
     }
     assert.equal(await unread(admin), 0)
@@ -327,7 +331,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     const pt = await ptOf(studio, admin, dual, mia)
     await json(await send(`/me/pt-sessions/${pt.requestId}/cancel`, mia.headers, 'POST', {}), 200)
 
-    const hrefs = new Map((await updatesOf(dual)).map(u => [u.kind + (u.title.includes(' gave ') ? ':handed' : ''), u.href as string]))
+    const hrefs = new Map((await updatesOf(dual)).map(u => [u.kind + (u.title.startsWith('Removed from ') ? ':handed' : ''), u.href as string]))
     assert.equal(hrefs.get('session_cancelled_by_admin'), `/admin/schedule/class/${cancelled.id}`)
     assert.equal(hrefs.get('session_changed:handed'), `/admin/schedule?date=${dayOf(handed.startsAt)}`)
     assert.equal(hrefs.get('session_changed'), `/admin/schedule/class/${moved.id}`)
@@ -401,7 +405,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     await json(await patchClass(admin, cls.id, { room_id: await otherRoom(studio) }), 200)
     const [u] = await updatesOf(ada)
     assert.equal(u!.kind, 'session_changed')
-    assert.equal(u!.title, `boss changed the room, location or end time of Hatha on ${when(cls.startsAt)}`)
+    assert.equal(said(u), `Class details changed: Hatha | ${when(cls.startsAt)} · new room · by boss`)
     assert.equal(u!.href, `/instructor/schedule/class/${cls.id}`)
     assert.equal(await unread(ada), 1)
   })
@@ -418,11 +422,11 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
 
     const [handed] = await updatesOf(ada)
     assert.equal(handed!.kind, 'session_changed')
-    assert.equal(handed!.title, `boss gave Hatha on ${when(cls.startsAt)} to ben`)
+    assert.equal(said(handed), `Removed from Hatha | ${when(cls.startsAt)} · now ben · by boss`)
     assert.equal(handed!.href, `/instructor/schedule?date=${dayOf(cls.startsAt)}`)
 
     const [stays] = await updatesOf(cat)
-    assert.equal(stays!.title, `boss changed the instructor of Hatha on ${when(cls.startsAt)} to ben`)
+    assert.equal(said(stays), `New lead: Hatha | ben · ${when(cls.startsAt)} · by boss`)
     assert.equal(stays!.href, `/instructor/schedule/class/${cls.id}`)
 
     assert.equal(await unread(ben), 0)
@@ -438,7 +442,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
 
     await json(await patchClass(admin, cls.id, { supporting_instructor_ids: [] }), 200)
     const [removed] = await updatesOf(cat)
-    assert.equal(removed!.title, `boss took you off Hatha on ${when(cls.startsAt)}`)
+    assert.equal(said(removed), `Removed from Hatha | ${when(cls.startsAt)} · by boss`)
     assert.equal(removed!.href, `/instructor/schedule?date=${dayOf(cls.startsAt)}`)
     assert.equal(await unread(ada), 0)
 
@@ -453,10 +457,10 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     )
     const items = await updatesOf(ada)
     assert.equal(items.length, 1)
-    assert.equal(items[0]!.title, `boss gave Hatha on ${when(later)} to ben`)
+    assert.equal(said(items[0]), `Removed from Hatha | ${when(later)} · now ben · by boss`)
   })
 
-  test('ATN-184 an admin cancelling a class tells everyone teaching it; ending a series that cancels classes writes one update per class', async () => {
+  test('ATN-184 an admin cancelling a class tells everyone teaching it; ending a series that cancels classes tells them once, in one row', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const ada = await instructorAt(studio, admin, 'ada')
@@ -467,7 +471,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     for (const who of [ada, ben]) {
       const [u] = await updatesOf(who)
       assert.equal(u!.kind, 'session_cancelled_by_admin')
-      assert.equal(u!.title, `boss cancelled Hatha on ${when(cls.startsAt)}, which you were teaching`)
+      assert.equal(said(u), `Class cancelled: Hatha | ${when(cls.startsAt)} · by boss`)
       assert.equal(u!.href, `/instructor/schedule/class/${cls.id}`)
     }
     assert.equal(await unread(admin), 0)
@@ -504,8 +508,20 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       200,
     )
     assert.equal(ended.cancelled_class_ids.length, 3)
-    assert.equal((await updatesOf(ada)).length, before + 3)
-    assert.equal((await updatesOf(ben)).length, before + 3)
+    for (const who of [ada, ben]) {
+      const items = await updatesOf(who)
+      assert.equal(items.length, before + 1)
+      assert.equal(items[0]!.title, '3 classes cancelled')
+      assert.match(items[0]!.detail, / and 2 more · by boss$/)
+      assert.equal(items[0]!.href, `/instructor/schedule?date=${date(first)}`, 'the schedule, on the first of them')
+      // One row to read, and still one kept for each class.
+      const kept = await harness.db
+        .select()
+        .from(schema.staffUpdates)
+        .where(and(eq(schema.staffUpdates.recipientStaffId, who.id), eq(schema.staffUpdates.kind, 'session_cancelled_by_admin')))
+      const classIds = kept.map(k => (k.payload as { sessionId: string }).sessionId)
+      assert.deepEqual(made.class_ids.filter((id: string) => !classIds.includes(id)), [])
+    }
   })
 
   test('ATN-185 an admin cancelling a private session, or moving it, tells its instructor; handing it to another tells the one taken off', async () => {
@@ -525,18 +541,18 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       200,
     )
     const [m] = await updatesOf(ada)
-    assert.equal(m!.title, `boss moved the private session with Mia from ${when(pt.startsAt)} to ${when(moved)}`)
+    assert.equal(said(m), `PT session moved | Mia · now ${when(moved)} (was ${day(pt.startsAt)}) · by boss`)
     assert.equal(m!.href, `/instructor/schedule/pt/${pt.id}`)
 
     await json(await send(`/portal/admin/pt-sessions/sessions/${pt.id}`, admin.headers, 'PATCH', { instructor_id: ben.id }), 200)
     const [h] = await updatesOf(ada)
-    assert.equal(h!.title, `boss gave the private session with Mia on ${when(moved)} to ben`)
+    assert.equal(said(h), `Removed from PT session | Mia · ${when(moved)} · now ben · by boss`)
     assert.equal(await unread(ben), 0)
 
     await json(await send(`/portal/admin/pt-sessions/${pt.requestId}/cancel`, admin.headers, 'POST', {}), 200)
     const [c] = await updatesOf(ben)
     assert.equal(c!.kind, 'session_cancelled_by_admin')
-    assert.equal(c!.title, `boss cancelled the private session with Mia on ${when(moved)}, which you were teaching`)
+    assert.equal(said(c), `PT session cancelled | Mia · ${when(moved)} · by boss`)
     assert.equal(c!.href, `/instructor/schedule/pt/${pt.id}`)
     // Ada was taken off before it was cancelled: she hears nothing more.
     assert.equal(await unread(ada), 2)
@@ -553,7 +569,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     for (const who of [ada, ben]) {
       const [u] = await updatesOf(who)
       assert.equal(u!.kind, 'session_cancelled_by_admin')
-      assert.equal(u!.title, `boss cancelled Inversions on ${when(w.startsAt)}, which you were teaching`)
+      assert.equal(said(u), `Workshop cancelled: Inversions | ${when(w.startsAt)} · by boss`)
       assert.equal(u!.href, `/instructor/schedule?date=${dayOf(w.startsAt)}`)
     }
   })
@@ -574,12 +590,12 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       200,
     )
     const [m] = await updatesOf(ada)
-    assert.equal(m!.title, `boss moved Inversions from ${when(w.startsAt)} to ${when(moved)}`)
+    assert.equal(said(m), `Workshop moved: Inversions | now ${when(moved)} (was ${day(w.startsAt)}) · by boss`)
     assert.equal(m!.href, `/instructor/schedule?date=${dayOf(moved)}`)
 
     await json(await send(`/portal/admin/workshops/${w.id}`, admin.headers, 'PATCH', { main_instructor_id: ben.id }), 200)
     const [h] = await updatesOf(ada)
-    assert.equal(h!.title, `boss gave Inversions on ${when(moved)} to ben`)
+    assert.equal(said(h), `Removed from Inversions | ${when(moved)} · now ben · by boss`)
     assert.equal(await unread(ben), 0)
   })
 
@@ -628,7 +644,7 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     await json(await saveWith(DAY, tierIds), 200)
     const moved = new Date(w.startsAt.getTime() + DAY)
     const [told] = await updatesOf(ada)
-    assert.equal(told!.title, `dual moved Inversions from ${when(w.startsAt)} to ${when(moved)}`)
+    assert.equal(said(told), `Workshop moved: Inversions | now ${when(moved)} (was ${day(w.startsAt)}) · by dual`)
     assert.equal((await updatesOf(ada)).length, 1)
     assert.deepEqual(await updatesOf(dual), [], 'the Admin who saved was told of their own change')
 
@@ -680,13 +696,13 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       ).filter(u => u.kind === 'session_assigned' || u.kind === 'session_changed')
     const samsUpdates = await allOf(sam)
     assert.deepEqual(
-      samsUpdates.map(u => [u.kind, u.title]),
-      [['session_assigned', `boss scheduled you to teach Inversions on ${when(moved)} as a supporting instructor`]],
+      samsUpdates.map(u => [u.kind, said(u)]),
+      [['session_assigned', `New workshop: Inversions | ${when(moved)} · supporting · by boss`]],
     )
     for (const who of [ada, ben]) {
       assert.deepEqual(
-        (await allOf(who)).map(u => [u.kind, u.title]),
-        [['session_changed', `boss moved Inversions from ${when(w.startsAt)} to ${when(moved)}`]],
+        (await allOf(who)).map(u => [u.kind, said(u)]),
+        [['session_changed', `Workshop moved: Inversions | now ${when(moved)} (was ${day(w.startsAt)}) · by boss`]],
       )
     }
     assert.deepEqual(await allOf(admin), [])
@@ -724,9 +740,9 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
 
     const items = await updatesOf(ada)
     assert.equal(items.length, 2)
-    const byTitle = new Map(items.map(u => [u.title as string, u]))
-    const miaUpdate = byTitle.get(`Mia cancelled their private session with you on ${when(first.startsAt)}`)
-    const noorUpdate = byTitle.get(`Noor cancelled their private session with you on ${when(second.startsAt)}`)
+    const bySaid = new Map(items.map(u => [said(u), u]))
+    const miaUpdate = bySaid.get(`PT session cancelled | ${when(first.startsAt)} · by Mia`)
+    const noorUpdate = bySaid.get(`PT session cancelled | ${when(second.startsAt)} · by Noor`)
     assert.equal(miaUpdate?.kind, 'pt_session_cancelled_by_member')
     assert.equal(miaUpdate?.href, `/instructor/schedule/pt/${first.id}`)
     assert.equal(noorUpdate?.href, `/instructor/schedule/pt/${second.id}`)

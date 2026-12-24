@@ -18,6 +18,7 @@ import type { BillingAddress } from '../billing-details/billing-details'
 import type { PurchaseLine } from '../billing/purchase-lines'
 import { bestPrice, listActivePromotionsFor } from '../packages/promotions'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { toCents } from '../../shared/money'
 import { sendWorkshopPurchaseEmail } from '../notifications/send-purchase-email'
 import { confirmedPlacesByDay, tierHasRoom } from './capacity'
 
@@ -46,20 +47,37 @@ export async function tierDaysClash(
 }
 
 /**
+ * Is the tier's early-bird price the price right now? While its cutoff is in
+ * the future, and only when it is below the regular price: an early-bird
+ * price is cut from the regular one (its List Price), so one typed at or above
+ * it lowers nothing and is not a price, as a Promotion that is not cheaper is
+ * not one (`bestPrice`). Mirrors fe-client's `tierEffectivePrice()`.
+ */
+export function earlyBirdApplies(
+  tier: Pick<WorkshopTierRow, 'regularPriceSgd' | 'earlyBirdPriceSgd' | 'earlyBirdCutoffAt'>,
+  now = clockNow(),
+): boolean {
+  return (
+    tier.earlyBirdPriceSgd != null &&
+    tier.earlyBirdCutoffAt != null &&
+    tier.earlyBirdCutoffAt > now &&
+    toCents(tier.earlyBirdPriceSgd) < toCents(tier.regularPriceSgd)
+  )
+}
+
+/**
  * Effective base price for a tier in SGD ("120.00"), mirroring fe-client's
  * `tierEffectivePrice()`: an early-bird price takes precedence over promotions
- * while the cutoff is in the future; otherwise best-price-wins applies against
- * the regular price. Returns the frozen promotion id only when a promotion
- * (not early-bird) set the price.
+ * while it applies (`earlyBirdApplies`); otherwise best-price-wins applies
+ * against the regular price. Returns the frozen promotion id only when a
+ * promotion (not early-bird) set the price.
  */
 export function tierEffectivePrice(
   tier: WorkshopTierRow,
   promos: Parameters<typeof bestPrice>[1],
   now = clockNow(),
 ): { baseSgd: string; appliedPromotionId: string | null } {
-  const earlyBirdActive =
-    tier.earlyBirdPriceSgd != null && tier.earlyBirdCutoffAt != null && tier.earlyBirdCutoffAt > now
-  if (earlyBirdActive) {
+  if (earlyBirdApplies(tier, now)) {
     return { baseSgd: tier.earlyBirdPriceSgd!, appliedPromotionId: null }
   }
   const eff = bestPrice(tier.regularPriceSgd, promos)

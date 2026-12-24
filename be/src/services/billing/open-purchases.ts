@@ -267,29 +267,64 @@ async function lockPurchase(tenantId: string, purchaseId: string): Promise<Purch
  *
  * Exactly one refusal is safe to carry on from: the provider saying this
  * session *cannot* be expired, which means it is already completed or already
- * expired. A completed one cannot be paid twice and the Balance this call is
- * about to read already counts it, so proceeding leaves one live session, which
- * is the invariant. Every other failure — a timeout, a rate limit, a network
- * drop — leaves the predecessor **alive and unknown**, and creating a successor
- * beside it is how one Purchase captures more than its price. Those abort, and
- * the member is told to try again.
+ * expired — and then only once it is known which. An expired one can take no
+ * payment, and a completed one whose payment this Purchase already holds is
+ * counted in the Balance read next, so proceeding leaves one live session,
+ * which is the invariant. A completed one whose payment has not reached the
+ * studio is not counted yet, and a successor for that Balance would charge the
+ * member the same money a second time, so it waits for the payment. Every
+ * other failure — a timeout, a rate limit, a network drop — leaves the
+ * predecessor **alive and unknown**, and creating a successor beside it is how
+ * one Purchase captures more than its price. Those abort, and the member is
+ * told to try again.
  */
-async function expirePredecessor(tenantId: string, purchase: PurchaseRow): Promise<void> {
-  if (!purchase.checkoutSessionId) return
-  try {
-    const stripe = await stripeForTenant(tenantId)
-    await stripe.checkout.sessions.expire(purchase.checkoutSessionId)
-  } catch (err) {
+async function expirePredecessor(
+  tenantId: string,
+  purchase: PurchaseRow,
+  payments: readonly { paymentIntentId: string }[],
+): Promise<void> {
+  const sessionId = purchase.checkoutSessionId
+  if (!sessionId) return
+  const busy = (
+    err: unknown,
+    message = 'Your previous payment page is still open. Close it, wait a moment, and try again.',
+  ): never => {
     reportError(err, 'could not expire the previous checkout session', {
       scope: 'part-payment',
       purchaseId: purchase.id,
-      checkoutSessionId: purchase.checkoutSessionId,
+      checkoutSessionId: sessionId,
     })
+    throw new ConflictError('checkout_session_busy', { message })
+  }
+  const stripe = await stripeForTenant(tenantId)
+  try {
+    await stripe.checkout.sessions.expire(sessionId)
+    return
+  } catch (err) {
+    if (!isAlreadyFinished(err)) return busy(err)
+  }
+  // No longer open — which way it closed is the whole question. Expired: no
+  // payment can arrive on it. Paid on a payment this Purchase already holds:
+  // the Balance read next counts it. Paid on one not yet recorded: the money is
+  // on its way and the Balance read next does not count it, so a page for that
+  // Balance would charge the member the same money twice; refused until the
+  // payment lands, as a Refund is (`endOpenCheckout`).
+  let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId)
+  } catch (err) {
+    // Unknown on this account: a page made before the studio moved, which
+    // nothing can pay on here any more.
     if (isAlreadyFinished(err)) return
-    throw new ConflictError('checkout_session_busy', {
-      message:
-        'Your previous payment page is still open. Close it, wait a moment, and try again.',
-    })
+    return busy(err)
+  }
+  if (session.status !== 'complete' || session.payment_status === 'unpaid') return
+  const intent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id
+  if (intent && !payments.some(p => p.paymentIntentId === intent)) {
+    busy(
+      new Error(`checkout session ${sessionId} was paid on ${intent}, not yet recorded`),
+      'Your last payment towards this purchase is still reaching the studio. Wait a minute, then refresh to see what is left to pay.',
+    )
   }
 }
 
@@ -406,7 +441,7 @@ export async function resumePurchaseCheckout(args: {
   // expiry it could not make read like a session still in flight.
   await requireProviderAccount(args.tenantId)
 
-  await expirePredecessor(args.tenantId, purchase)
+  await expirePredecessor(args.tenantId, purchase, payments)
 
   const metadata = purchase.metadata as Record<string, string>
   const clientUrl = await requireTenantUrl('client', args.tenantId)

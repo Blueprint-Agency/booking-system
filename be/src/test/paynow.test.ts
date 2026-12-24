@@ -215,7 +215,8 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     const bell = await call(admin.headers, 'GET', '/portal/attention')
     const item = bell.body.needs_action.groups.flatMap((g: any) => g.items).find((i: any) => i.id === `paynow_pending:${id}`)
     assert.equal(item?.href, `/admin/paynow?payment=${id}`)
-    assert.match(item.title, /Ada Lovelace paid S\$180\.00 by PayNow/)
+    assert.equal(item.title, 'PayNow to confirm: Ada Lovelace')
+    assert.equal(item.detail, `S$180 · PayNow pack ${run}`)
     const summary = await call(admin.headers, 'GET', '/portal/attention/summary')
     assert.ok(summary.body.by_group.paynow >= 1)
     const profile = await call(admin.headers, 'GET', `/portal/admin/clients/${mia.clientId}`)
@@ -291,6 +292,28 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await packagesOf(mia)).length, 1)
   })
 
+  test('NTF-65 a payment staff cannot find emails the member once, with the reason, the amount and a link to the payment on the studio\'s own app', async () => {
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    const mailOf = () =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(and(eq(schema.emailLog.recipientUserId, mia.clientId), eq(schema.emailLog.templateSlug, 'paynow_payment_rejected')))
+    assert.deepEqual(await mailOf(), [], 'nothing before staff decide')
+
+    assert.equal((await reject(id, 'Nothing arrived for S$180')).status, 200)
+    assert.equal((await reject(id, 'Again')).status, 409, 'a second rejection is refused')
+
+    const logged = await mailOf()
+    assert.deepEqual(logged.map(r => [r.tenantId, r.status, r.recipientUserKind]), [[one.id, 'sent', 'client']], 'one email, to the member')
+    assert.match(logged[0]!.subjectRendered, /Your PayNow payment for .* was not found/)
+    assert.ok(logged[0]!.bodyRendered.includes('Nothing arrived for S$180'), 'the reason staff gave')
+    assert.ok(logged[0]!.bodyRendered.includes('S$180.00'), 'the amount')
+    assert.ok(logged[0]!.bodyRendered.includes(`href="http://${one.slug}.localhost:3000/checkout/paynow/${id}"`), 'the payment page on the studio\'s app')
+  })
+
   test('PAY-92 only the studio’s own admins confirm, only the member who is paying reads or submits, and an unsubmitted payment cannot be confirmed', async () => {
     const mia = await member()
     const other = await member()
@@ -341,12 +364,14 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     await submit(mia, id)
     assert.equal((await confirm(id)).status, 200)
     const orders = await call(mia.headers, 'GET', '/me/merch-orders')
-    assert.equal(orders.body.orders.length, 1)
+    assert.deepEqual(orders.body.orders.map((o: { refunded: boolean }) => o.refunded), [false])
 
     const refund = () => call(admin.headers, 'POST', `/portal/admin/paynow/payments/${id}/refund`, { reason: 'Out of stock' })
     assert.equal((await refund()).status, 200)
     assert.equal((await purchasesOf(mia))[0]!.status, 'refunded')
     assert.equal((await refund()).body.error, 'already_refunded')
+    const after = await call(mia.headers, 'GET', '/me/merch-orders')
+    assert.deepEqual(after.body.orders.map((o: { refunded: boolean }) => o.refunded), [true], 'nothing left to collect')
   })
 
   test('PAY-94 a workshop that filled up while the payment waited is refused with what to do, and nothing is recorded', async () => {
@@ -425,6 +450,36 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await confirm(second)).status, 200)
     assert.equal((await redemption()).status, 'consumed')
     assert.equal((await paymentsOf(mia))[0]!.amountSgd, '90.00')
+  })
+
+  test('PRM-24 a member who has paid by PayNow reaches staff and keeps their price, though the code ran out after their hold lapsed', async () => {
+    const mia = await member()
+    const noa = await member()
+    const code = `PL${run.toUpperCase()}`
+    const promo = await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, max_redemptions: 1, applies_to_all: true })
+    const heldBy = (who: Member) =>
+      and(eq(schema.promoCodeRedemptions.promoCodeId, String(promo.id)), eq(schema.promoCodeRedemptions.clientId, who.clientId))
+    const lapse = (who: Member) =>
+      harness.db.update(schema.promoCodeRedemptions).set({ heldUntil: new Date(Date.now() - 60_000) }).where(heldBy(who))
+    const heldUntil = async (who: Member) =>
+      (await harness.db.select().from(schema.promoCodeRedemptions).where(heldBy(who)))[0]!.heldUntil.getTime()
+
+    const mias = await buyBundle(mia, { promo_code: code })
+    await lapse(mia)
+    const noas = await buyBundle(noa, { promo_code: code })
+
+    // "I've paid" comes after the money has left: refused here, staff would hold
+    // money for a payment they cannot see.
+    const late = await submit(mia, mias)
+    assert.equal(late.status, 200, late.text)
+    assert.ok((await pendingIds()).includes(mias), 'staff are asked to confirm it')
+    assert.ok((await heldUntil(mia)) > Date.now() + 7 * 86_400_000, 'their place waits for staff')
+    assert.equal((await submit(noa, noas)).status, 200)
+
+    assert.equal((await confirm(mias)).status, 200)
+    assert.equal((await confirm(noas)).status, 200)
+    assert.equal((await packagesOf(mia)).length, 1)
+    assert.equal((await packagesOf(noa)).length, 1)
   })
 
   test('PAY-96 a part payment cannot be made by PayNow', async () => {

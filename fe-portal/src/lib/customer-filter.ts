@@ -1,8 +1,8 @@
 /**
  * The Customers page's filter pills and the `?filter=` address that selects
- * one. The bell links to `?filter=no_email`.
+ * one. The bell links to `?filter=bouncing`.
  */
-export type CustomerFilter = "all" | "active" | "trials" | "blocked" | "no_email";
+export type CustomerFilter = "all" | "active" | "trials" | "blocked" | "no_email" | "bouncing";
 
 export const CUSTOMER_FILTER_LABEL: Record<CustomerFilter, string> = {
   all: "All",
@@ -10,7 +10,15 @@ export const CUSTOMER_FILTER_LABEL: Record<CustomerFilter, string> = {
   trials: "Trials",
   blocked: "Blocked",
   no_email: "No email",
+  bouncing: "Bouncing",
 };
+
+/** Why the studio's email isn't reaching a member: what the Bouncing filter's rows say. */
+export const EMAIL_PROBLEM_LABEL = {
+  bounced: "Bounced",
+  complained: "Marked as spam",
+  suppressed: "Blocked by mail provider",
+} as const;
 
 /**
  * The Entity choice on the Trials filter. It belongs to Trials alone: the
@@ -38,5 +46,5 @@ export function trialFunnelCopy(entityName: string | null | undefined): { headin
 
 /** The filter a `?filter=` value names; anything else is the whole list. */
 export function parseCustomerFilter(value: string | null): CustomerFilter {
-  return value === "active" || value === "trials" || value === "blocked" || value === "no_email" ? value : "all";
+  return value !== null && Object.hasOwn(CUSTOMER_FILTER_LABEL, value) ? (value as CustomerFilter) : "all";
 }

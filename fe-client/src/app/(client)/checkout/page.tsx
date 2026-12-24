@@ -5,14 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { Lock, ShoppingCart, Tag, Check, AlertCircle, MapPin } from "lucide-react";
-import { cn, formatCurrency, formatDurationMonths } from "@/lib/utils";
+import { cn, formatSgd, formatDurationMonths } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { CheckoutFrame, checkoutCardClass } from "@/components/checkout/checkout-frame";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { checkoutErrorMessage } from "@/lib/checkout-messages";
+import { checkoutErrorMessage, promoCodeNotNeeded } from "@/lib/checkout-messages";
 import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
@@ -425,6 +425,7 @@ function CheckoutContent() {
           : pkg!.effective_price_sgd,
     ) * 100,
   );
+  const noCodeNeeded = promoCodeNotNeeded(baseCents);
   const discountCents = promoApplied
     ? Math.min(Math.round(promoApplied.discountSgd * 100), baseCents)
     : 0;
@@ -474,7 +475,7 @@ function CheckoutContent() {
                 <p className="text-base font-semibold text-ink break-words">{itemName}</p>
                 <p className="text-xs text-muted mt-1">{subtitle}</p>
               </div>
-              <p className="text-base font-bold text-ink shrink-0 tabular-nums">{formatCurrency(price)}</p>
+              <p className="text-base font-bold text-ink shrink-0 tabular-nums">{formatSgd(price)}</p>
             </div>
 
             {/* Home studio — an Unlimited Plan covers one Location, chosen here. */}
@@ -614,15 +615,17 @@ function CheckoutContent() {
             {/* Bill to — the member's Billing details, the default selected. */}
             <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
 
-            {/* Promo code — never on a corporate package (§6.2). */}
-            {!isCorporate && (
+            {/* Promo code — never on a corporate package (§6.2), and nothing to
+                type one for on an item that is already free. */}
+            {!isCorporate && noCodeNeeded && <p className="mt-4 text-sm text-muted">{noCodeNeeded}</p>}
+            {!isCorporate && !noCodeNeeded && (
             <div className="mt-4">
               {promoApplied ? (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-accent-deep/30 bg-accent/10 px-4 py-3 text-sm">
                   <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 text-ink">
                     <Check className="h-4 w-4 shrink-0 text-accent-deep" />
                     <span className="font-mono font-medium">{promoApplied.code}</span>
-                    <span className="text-muted">— {formatCurrency(promoApplied.discountSgd)} off</span>
+                    <span className="text-muted">— {formatSgd(promoApplied.discountSgd)} off</span>
                   </span>
                   <button
                     type="button"
@@ -676,28 +679,28 @@ function CheckoutContent() {
             <div className="mt-4 space-y-1 tabular-nums">
               <div className="flex justify-between py-1.5 text-sm text-muted">
                 <span>Subtotal</span>
-                <span>{formatCurrency(price)}</span>
+                <span>{formatSgd(price)}</span>
               </div>
               {promoApplied && discount > 0 && (
                 <div className="flex justify-between py-1.5 text-sm text-accent-deep">
                   <span>Promo ({promoApplied.code})</span>
-                  <span>−{formatCurrency(discount)}</span>
+                  <span>−{formatSgd(discount)}</span>
                 </div>
               )}
               {addOnCents > 0 && (
                 <div className="flex justify-between gap-3 py-1.5 text-sm text-muted">
                   <span>Cross-Location Add-On</span>
-                  <span>{formatCurrency(addOnCents / 100)}</span>
+                  <span>{formatSgd(addOnCents / 100)}</span>
                 </div>
               )}
               <div className="flex items-baseline justify-between text-lg font-extrabold text-ink mt-2 pt-3 border-t border-ink/10">
                 <span>Total</span>
-                <span>{formatCurrency(grandTotal)}</span>
+                <span>{formatSgd(grandTotal)}</span>
               </div>
               {payingNow != null && (
                 <div className="flex justify-between py-1.5 text-sm text-muted">
                   <span>Paying now</span>
-                  <span>{formatCurrency(payingNow)}</span>
+                  <span>{formatSgd(payingNow)}</span>
                 </div>
               )}
             </div>
@@ -797,7 +800,7 @@ function CheckoutContent() {
                         ? "Confirm your free purchase"
                         : // The button names the charge, never the price, so a part
                           // payment cannot be mistaken for settling the whole thing.
-                          `Pay ${formatCurrency(payingNow ?? grandTotal)}${way === "paynow" ? " by PayNow" : ""}`
+                          `Pay ${formatSgd(payingNow ?? grandTotal)}${way === "paynow" ? " by PayNow" : ""}`
               }
             />
           )}

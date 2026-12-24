@@ -11,7 +11,7 @@
  * (`deliverPaynowPayment`), on the terms frozen when the member was quoted.
  */
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
-import { db } from '../../db'
+import { afterCommit, db } from '../../db'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { auditLog, purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
@@ -24,6 +24,7 @@ import { unwindRefundForTenant } from '../billing/refunds'
 import { deliverPaynowPayment } from '../billing/webhook-handler'
 import { keepPromoCodeHold, releasePromoCodeHold } from '../packages/promo-redemption'
 import { assertWorkshopBookable } from '../workshops/book'
+import { sendPaynowRejectedEmail } from '../notifications/send-notices'
 import { fillMessage } from './message'
 import { paynowOffered, paynowPayee } from './settings'
 
@@ -322,6 +323,8 @@ export async function rejectPaynowPayment(
     }
     await audit(tenantId, id, staffId, 'paynow_payment_rejected', { purchaseId: row.purchaseId, reason: text })
   })
+  // The member is told, once the rejection has committed. Never throws.
+  afterCommit(() => sendPaynowRejectedEmail(tenantId, id))
 }
 
 /**

@@ -3416,6 +3416,59 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     }
   })
 
+  test('ACC-66 the only member of a manual session staff free a seat on reads it as cancelled, not as a session still ahead, then or once its time has passed', async () => {
+    const uma = await member(one, 'Uma Alone')
+    await givePt(one, uma, '1on1')
+    const { requestId, sessionId } = await manualSession(await adminManual(adminAtOne, [{ client_id: uma.clientId }]))
+    const read = async () => {
+      const rows = (await myRequests(uma)).filter(r => r.id === requestId)
+      assert.equal(rows.length, 1)
+      return rows[0]
+    }
+    assert.equal((await read()).status, 'scheduled')
+
+    await expectStatus(await adminRemoveMember(adminAtOne, sessionId, uma.clientId), 200)
+    const gone = await read()
+    assert.equal(gone.status, 'cancelled_after_scheduled')
+    assert.deepEqual(ended(gone), { cancelled_by: 'studio', expired: false, refund_outcome: 'session_returned' })
+
+    // The completion job closes the empty session's request; she did not attend it.
+    await harness.db.update(schema.ptRequests).set({ status: 'attended' }).where(eq(schema.ptRequests.id, requestId))
+    assert.equal((await read()).status, 'cancelled_after_scheduled')
+  })
+
+  test('ACC-66 a 2on1 partner whose own booking was cancelled reads it as cancelled while the host still has the session, and seated again reads it as theirs', async () => {
+    const { first, second, requestId, sessionId } = await fullPair('Vic Pair')
+    const seat = (await bookingsOn(sessionId)).find(b => b.clientId === second.clientId)
+    await expectStatus(await adminRemoveMember(adminAtOne, sessionId, second.clientId), 200)
+    assert.ok(seat)
+    const statusFor = async (who: Member) => (await myRequests(who)).find(r => r.id === requestId)?.status
+    assert.equal(await statusFor(second), 'cancelled_after_scheduled')
+    assert.equal(await statusFor(first), 'scheduled')
+
+    await expectStatus(await adminAddMember(adminAtOne, sessionId, { client_id: second.clientId }), 201)
+    assert.equal(await statusFor(second), 'scheduled')
+
+    // A partner on a member's own request, who pays nothing, leaves by their booking.
+    const host = await member(one, 'Wyn Host')
+    const guest = await member(one, 'Xia Guest')
+    const packageId = await givePt(one, host, '2on1')
+    const shared = await requestOk(one, host, {
+      sessionType: '2on1',
+      clientPackageId: packageId,
+      partner: { kind: 'existing', coClientId: guest.clientId },
+    })
+    const theirs = (await bookingsOn(await scheduled(shared))).find(b => b.clientId === guest.clientId)
+    await expectStatus(
+      await harness.app.request(`/api/v1/me/bookings/${theirs!.id}`, { method: 'DELETE', headers: guest.headers }),
+      200,
+    )
+    const left = (await myRequests(guest)).find(r => r.id === shared)
+    assert.equal(left.status, 'cancelled_after_scheduled')
+    assert.deepEqual(ended(left), { cancelled_by: 'member', expired: false, refund_outcome: 'n_a' })
+    assert.equal((await myRequests(host)).find(r => r.id === shared).status, 'scheduled')
+  })
+
   // ── The session detail page's read ────────────────────────────────
 
   const adminDetail = (by: Staff, sessionId: string) =>
@@ -5076,7 +5129,26 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
       assert.equal(after.creditsOrSessionsRemaining, 9, how)
       assert.equal(after.active, false, how)
       assert.equal((await movementsOn(packageId)).length, movements, how)
+
+      // Nobody is told a session came back: the member, the queue and the profile.
+      const mine = (await myRequests(who)).find(r => r.id === requestId)
+      assert.equal(mine.refund_outcome, 'n_a', how)
+      assert.doesNotMatch(mine.outcome_line, /returned/, how)
+      // The queue lists pending requests unless asked for another status.
+      const queued = (await adminQueue(adminAtOne, '?status=cancelled_before_scheduled')).find(r => r.id === requestId)
+      assert.equal(queued.refund_outcome, 'n_a', how)
+      const listed = (await profileOf(who)).cancelled_bookings.find((b: any) => b.pt_request_id === requestId)
+      assert.equal(listed.outcome, 'nothing_to_return', how)
     }
+
+    // One cancelled before the Refund had its session back, and still says so.
+    const early = await member(one, 'Val Before')
+    const packageId = await givePt(one, early, '1on1')
+    const requestId = await requestOk(one, early, { sessionType: '1on1', clientPackageId: packageId })
+    await expectStatus(await memberCancel(early, requestId), 200)
+    await voidPackage(early, packageId)
+    assert.equal((await myRequests(early)).find(r => r.id === requestId).refund_outcome, 'session_returned')
+    assert.equal((await profileOf(early)).cancelled_bookings[0].outcome, 'credit_returned')
   })
 
   test("RFD-33 staff cancelling a private session before it starts return nothing to a Voided package that paid for it: a member's request session the Void left standing, and a manual seat the Void could not cancel", async () => {

@@ -24,15 +24,9 @@ import { seedPlatformAdmins } from './platform-admin'
  *     super portal comes back, and how any studio survives being deleted.
  *
  * The per-tenant seeders are mostly **fixtures for the test harness**, which needs two
- * studios with data in order to prove that neither can see the other's.
- *
- * One is not a fixture. `./email-templates.ts` is called by `provisionTenant`
- * itself, because a studio with no template rows cannot send a single
- * transactional email — `sendTemplatedEmail` throws rather than reach for
- * another studio's wording — so the copy is part of creating a studio rather
- * than something a deploy hands out. It runs there, per tenant, on that
- * tenant's own origins; it does not run here, because a deployment has no
- * studios to run it for.
+ * studios with data in order to prove that neither can see the other's. The
+ * policy and Entity ones are also called by `provisionTenant`, per studio, when
+ * one is created.
  */
 async function main() {
   // Invariant: the seed script's own configuration — run by an operator, never a request.

@@ -114,8 +114,11 @@ export function WorkshopDaysEditor({
       {mode === "range" && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
-            <Label className="text-xs">Start date</Label>
+            <Label htmlFor="ws-range-start" className="text-xs">
+              Start date
+            </Label>
             <Input
+              id="ws-range-start"
               type="date"
               min={todayIso(timezone)}
               value={rangeStart}
@@ -128,8 +131,11 @@ export function WorkshopDaysEditor({
             />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">End date</Label>
+            <Label htmlFor="ws-range-end" className="text-xs">
+              End date
+            </Label>
             <Input
+              id="ws-range-end"
               type="date"
               min={rangeStart || todayIso(timezone)}
               value={rangeEnd}
@@ -141,7 +147,13 @@ export function WorkshopDaysEditor({
 
       <div className="space-y-3">
         {sorted.map((d, idx) => (
-          <div key={d.id} className="space-y-3 rounded-lg border border-border bg-paper p-3">
+          // A group per day, so "Room" is read as the room of that day.
+          <div
+            key={d.id}
+            role="group"
+            aria-label={`Day ${idx + 1}`}
+            className="space-y-3 rounded-lg border border-border bg-paper p-3"
+          >
             <div className="flex items-center justify-between">
               <div className="text-xs font-semibold uppercase tracking-wider text-muted">
                 Day {idx + 1}
@@ -161,8 +173,11 @@ export function WorkshopDaysEditor({
                 next: a native date picker squeezed into half a card clipped. */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               <div className="col-span-2 min-w-0 space-y-1 md:col-span-1">
-                <Label className="text-xs">Date</Label>
+                <Label htmlFor={`${d.id}-date`} className="text-xs">
+                  Date
+                </Label>
                 <Input
+                  id={`${d.id}-date`}
                   type="date"
                   min={todayIso(timezone)}
                   value={d.date}
@@ -171,16 +186,22 @@ export function WorkshopDaysEditor({
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label className="text-xs">Start time</Label>
+                <Label htmlFor={`${d.id}-start`} className="text-xs">
+                  Start time
+                </Label>
                 <Input
+                  id={`${d.id}-start`}
                   type="time"
                   value={d.startTime}
                   onChange={(e) => updateDay(d.id, { startTime: e.target.value })}
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label className="text-xs">End time</Label>
+                <Label htmlFor={`${d.id}-end`} className="text-xs">
+                  End time
+                </Label>
                 <Input
+                  id={`${d.id}-end`}
                   type="time"
                   min={d.startTime || undefined}
                   value={d.endTime}
@@ -192,10 +213,14 @@ export function WorkshopDaysEditor({
                 )}
               </div>
               <div className="col-span-2 space-y-1 md:col-span-3">
-                <Label className="text-xs">
-                  Room <span className="text-error">*</span>
+                <Label htmlFor={`${d.id}-room`} className="text-xs">
+                  Room{" "}
+                  <span className="text-error" aria-hidden>
+                    *
+                  </span>
                 </Label>
                 <select
+                  id={`${d.id}-room`}
                   value={d.roomId}
                   required
                   disabled={!locationChosen}

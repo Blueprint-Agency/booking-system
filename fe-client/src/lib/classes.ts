@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { holdsClassPackage } from "./can-book";
 import { useMemberSession } from "./member-auth";
+import { useClientPackages } from "./use-client-packages";
 import { useCachedResource } from "./resource-cache";
 import { ApiError, publicApi, useApi, type Api } from "./api";
 import type { ApiClassWaitlist } from "./waitlist";
@@ -257,14 +259,24 @@ export function useCanBookClass(): {
 } {
   const { isLoaded, session } = useMemberSession();
   const api = useApi();
-  const { data: ent, loading } = useCachedResource(
+  const { packages, isUnlimited, classCredits } = useClientPackages();
+  const { data: ent, loading, refresh } = useCachedResource(
     isLoaded && session ? `me:${session.userId}:class-entitlements` : null,
     () => api.get<{ entitlements: ClassEntitlements }>("/me/class-packages").then((res) => res.entitlements),
   );
 
+  // The member's packages were read again (a cancel, a purchase): what they
+  // hold may have changed, so this answer is read again too.
+  const readFor = useRef(packages);
+  useEffect(() => {
+    if (readFor.current === packages) return;
+    readFor.current = packages;
+    void refresh();
+  }, [packages, refresh]);
+
   if (!isLoaded) return { canBook: false, loaded: false, entitlements: null };
   if (!session) return { canBook: false, loaded: true, entitlements: null };
-  const canBook = !!ent && (ent.has_active_unlimited || ent.has_active_bundle_credits);
+  const canBook = holdsClassPackage(ent, { isUnlimited, classCredits });
   return { canBook, loaded: !loading, entitlements: ent };
 }
 

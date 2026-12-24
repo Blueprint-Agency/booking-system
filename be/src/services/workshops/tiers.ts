@@ -9,6 +9,7 @@ import {
 import { bookings } from '../../db/schema/bookings'
 import { payableSalesOfWorkshopTier } from '../billing/open-purchases'
 import { ConflictError, NotFoundError, BadRequestError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 /**
  * The workshop exists **and is this tenant's**. Every entry point here starts
  * with it, so a workshop id borrowed from another studio is
@@ -91,6 +92,8 @@ export async function createTier(
   input: CreateTierInput,
 ): Promise<TierWithDays> {
   await ensureWorkshop(tenantId, workshopId)
+  assertChargeablePrice(input.regularPriceSgd)
+  assertChargeablePrice(input.earlyBirdPriceSgd)
   await ensureDaysBelong(tenantId, workshopId, input.dayIds)
 
   return db.transaction(async tx => {
@@ -149,6 +152,8 @@ export async function updateTier(
     )
     .limit(1)
   if (!existing) throw new NotFoundError('workshop_tier_not_found')
+  assertChargeablePrice(patch.regularPriceSgd, existing.regularPriceSgd)
+  assertChargeablePrice(patch.earlyBirdPriceSgd, existing.earlyBirdPriceSgd)
 
   if (patch.dayIds) await ensureDaysBelong(tenantId, workshopId, patch.dayIds)
 

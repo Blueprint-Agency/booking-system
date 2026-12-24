@@ -41,10 +41,18 @@ export const STUDIO_EMAILS = {
   pt_session_approved: { name: 'Private session request confirmed', audience: 'member', locked: true },
   pt_request_expired: { name: 'Private session request expired', audience: 'member', locked: true },
   class_waitlist_promoted: { name: 'Booked off the waitlist', audience: 'member', locked: true },
-  // To the instructor and every admin: one switch covers both.
-  checkin_nag: { name: 'Check-in reminder to instructor and admins', audience: 'staff', locked: false },
+  // Each of these is something staff did to the member's booking, money or
+  // account, so each is locked.
+  booking_cancelled_by_studio: { name: 'Studio cancelled one booking', audience: 'member', locked: true },
+  class_changed: { name: 'Booked class moved to a new time or place', audience: 'member', locked: true },
+  pt_session_changed: { name: 'Private session moved to a new time or place', audience: 'member', locked: true },
+  workshop_changed: { name: 'Workshop moved to a new time or place', audience: 'member', locked: true },
+  complimentary_removed: { name: 'Bookings cancelled with a complimentary package', audience: 'member', locked: true },
+  paynow_payment_rejected: { name: 'PayNow payment not found', audience: 'member', locked: true },
+  client_email_changed_notice: { name: 'Account email changed notice', audience: 'member', locked: true },
+  // To the instructor; to every admin only when the instructor is archived.
+  checkin_nag: { name: 'Check-in reminder to the instructor', audience: 'staff', locked: false },
   instructor_cancel_class: { name: 'Instructor cancelled a class, to admins', audience: 'staff', locked: false },
-  classpass_overbooked: { name: 'ClassPass booking overbooked a class, to admins', audience: 'staff', locked: false },
   leave_request_submitted: { name: 'Leave requested, to admins', audience: 'staff', locked: false },
   leave_approved: { name: 'Leave approved, to the staff member', audience: 'staff', locked: false },
   leave_rejected: { name: 'Leave rejected, to the staff member', audience: 'staff', locked: false },

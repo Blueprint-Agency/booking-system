@@ -247,14 +247,14 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     const kind = 'waitlist_seat_free'
     const [item] = await itemsOf(admin, kind)
     assert.equal(item.id, `${kind}:${cls.id}`)
-    assert.match(item.title, /^Hatha on \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m has 2 free seats and 2 people waiting$/)
-    assert.equal(item.detail, "The waitlist doesn't fill seats this close to class. Add someone from the waitlist")
+    assert.equal(item.title, '2 free seats, 2 waiting')
+    assert.equal(item.detail, 'Hatha · today 10:00 pm')
     assert.equal(item.href, `/admin/schedule/class/${cls.id}?location=${studio.locationId}`)
     assert.equal(item.dismissable, false)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
     assert.equal(
       (await panel(admin)).needs_action.groups.find((g: any) => g.items.some((i: any) => i.kind === kind)).key,
-      'classes_sessions',
+      'today',
     )
     assert.equal((await summary(admin)).needs_action, 1)
 
@@ -300,7 +300,7 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     await book(studio, cls.id, 'buffer')
     await book(studio, cls.id)
     assert.equal((await itemsOf(admin, 'waitlist_seat_free')).length, 1, 'one online seat is still free')
-    assert.match((await itemsOf(admin, 'waitlist_seat_free'))[0]!.title, / has 1 free seat and 1 person waiting$/)
+    assert.match((await itemsOf(admin, 'waitlist_seat_free'))[0]!.title, /^Free seat, 1 waiting$/)
     await book(studio, cls.id)
     assert.deepEqual(await itemsOf(admin, 'waitlist_seat_free'), [])
   })
@@ -328,6 +328,42 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     assert.deepEqual(await itemsOf(admin, 'waitlist_seat_free'), [])
   })
 
+  test('ATN-205 a free seat in a class that starts in two hours is shown however many older items are open', async () => {
+    harness.clock.set(T0)
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const tara = await instructorAt(studio, admin, 'tara')
+    // Seven classes from the days before, each with someone nobody marked: all older than the free seat.
+    for (let day = 1; day <= 7; day++) await book(studio, (await classIn(studio, tara, admin, -day * DAY)).id)
+    const cls = await classIn(studio, tara, admin, 2 * HOUR)
+    await wait(studio, cls.id)
+
+    for (const who of [admin, tara]) {
+      assert.deepEqual(
+        (await itemsOf(who, 'waitlist_seat_free')).map(i => i.id),
+        [`waitlist_seat_free:${cls.id}`],
+      )
+    }
+  })
+
+  test('ATN-206 an instructor who can’t manage rosters is not shown a free seat they could not fill, and is once an admin lets them', async () => {
+    harness.clock.set(T0)
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const tara = await instructorAt(studio, admin, 'tara')
+    const cls = await classIn(studio, tara, admin, 2 * HOUR)
+    await wait(studio, cls.id)
+    const permit = (permissions: string[]) => send(`/portal/admin/staff/${tara.id}`, admin.headers, 'PATCH', { permissions })
+
+    await json(await permit(['take_pt_bookings', 'schedule_classes']), 200)
+    assert.deepEqual(await itemsOf(tara, 'waitlist_seat_free'), [])
+    assert.equal((await summary(tara)).needs_action, 0)
+    assert.equal((await itemsOf(admin, 'waitlist_seat_free')).length, 1)
+
+    await json(await permit(['take_pt_bookings', 'schedule_classes', 'manage_rosters']), 200)
+    assert.equal((await itemsOf(tara, 'waitlist_seat_free')).length, 1)
+  })
+
   // ── series_ending ───────────────────────────────────────────────────
 
   test('ATN-74 a series whose last date is within 14 days is an admin item naming the class, weekday, time and last date, linking to the series’ last class; instructors never see it', async () => {
@@ -342,8 +378,8 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     harness.clock.set(new Date(Date.UTC(2031, 5, 17) - SGT))
     const [item] = await itemsOf(admin, 'series_ending')
     assert.equal(item.id, `series_ending:${series.id}`)
-    assert.equal(item.title, 'The Hatha series on Tuesdays at 7:00 pm runs out after Tue 1 Jul')
-    assert.equal(item.detail, 'Extend it to keep classes on the timetable')
+    assert.equal(item.title, 'Series ends: Hatha')
+    assert.equal(item.detail, 'Tuesdays 7:00 pm · last on Tue 1 Jul')
     assert.equal(item.href, `/admin/schedule/class/${lastClass}?location=${studio.locationId}`)
     assert.equal(item.dismissable, false)
     assert.equal(
@@ -394,7 +430,22 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     const extended = await seriesOver(studio, admin, tara, '2031-06-17', '2031-07-01')
     const ended = await seriesOver(studio, admin, tara, '2031-06-24', '2031-07-01', 17)
     harness.clock.set(new Date(Date.UTC(2031, 5, 20) - SGT))
-    assert.equal((await itemsOf(admin, 'series_ending')).length, 2)
+    // Two running out are one row, which opens a list of them.
+    const [both, ...more] = await itemsOf(admin, 'series_ending')
+    assert.deepEqual(more, [])
+    assert.deepEqual([both.id, both.title, both.detail, both.lines, both.href], [
+      'series_ending:all', '2 class series end soon', 'First on Tue 1 Jul', 2, null,
+    ])
+    // The group, not the whole bell: the studio's first admin never accepted, and by now that invitation has expired.
+    const group = (await panel(admin)).needs_action.groups.find((g: any) => g.key === 'classes_sessions')
+    assert.equal(group.count, 1)
+    const listed = await json(await send('/portal/attention/lines?kind=series_ending&subject=all', admin.headers), 200)
+    assert.deepEqual(
+      listed.items.map((i: any) => i.id).sort(),
+      [extended.id, ended.id].map(id => `series_ending:${id}`).sort(),
+    )
+    assert.ok(listed.items.every((i: any) => i.title === 'Hatha' && i.href.startsWith('/admin/schedule/class/')))
+    await json(await send('/portal/attention/lines?kind=series_ending&subject=all', tara.headers), 404)
 
     await json(
       await send(`/portal/admin/schedule/series/${extended.id}/extend`, admin.headers, 'POST', { last_date: '2031-09-30' }),
@@ -419,7 +470,7 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     )
     const [item] = await itemsOf(admin, 'series_ending')
     assert.equal(item.href, `/admin/schedule/class/${grown.class_ids.at(-1)}?location=${studio.locationId}`)
-    assert.match(item.title, /runs out after Tue 1 Jul$/)
+    assert.match(item.detail, /last on Tue 1 Jul$/)
   })
 })
 
@@ -564,9 +615,10 @@ describe('Staff attention: a class kept past its series', { skip: integrationTes
       items.map(i => i.id),
       [`${KIND}:${s.classIds[2]}`, `${KIND}:${s.classIds[3]}`],
     )
-    assert.match(items[0]!.title, /^Hatha on Tue 1 Jul, 7:00 pm is after the end of its series but still has 2 bookings$/)
-    assert.match(items[1]!.title, /Tue 8 Jul, 7:00 pm is after the end of its series but still has 1 booking$/)
-    assert.equal(items[0]!.detail, 'Cancel it, or dismiss to keep it')
+    assert.equal(items[0]!.title, 'Booked class after series end')
+    assert.equal(items[0]!.detail, 'Hatha · Tue 1 Jul, 7:00 pm · 2 booked')
+    assert.equal(items[1]!.detail, 'Hatha · Tue 8 Jul, 7:00 pm · 1 booked')
+    assert.equal(items[0]!.dismiss_label, 'Keep class')
     assert.equal(items[0]!.href, `/admin/schedule/class/${s.classIds[2]}?location=${s.studio.locationId}`)
     assert.equal(items[0]!.dismissable, true)
     assert.deepEqual(await itemsOf(s.teacher), [])

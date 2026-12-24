@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { tenantSettings } from '../../db/schema/tenancy'
 import { PLATFORM_MAIL_FROM_NAME } from '../../lib/mailer'
 
 /**
@@ -26,6 +27,8 @@ type TenantMailIdentity = {
   /** The studio's formal Business name: what its card charges carry. */
   businessName: string
   replyTo: string | null
+  /** The studio's logo (`tenant_settings.logo_url`), drawn in its emails' header. */
+  logoUrl: string | null
 }
 
 type IdentityRow = {
@@ -84,10 +87,16 @@ export async function tenantMailIdentity(tenantId: string): Promise<TenantMailId
   // all (no Tenant context open) is the platform's name.
   const row = rows[0]
   const businessName = (row?.business_name ?? row?.tenant_name) || PLATFORM_MAIL_FROM_NAME
+  // The logo is branding, which the application role may read straight from
+  // `tenant_settings` (db/roles.ts), unlike the mail columns above.
+  const [branding] = row
+    ? await db.select({ logoUrl: tenantSettings.logoUrl }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)).limit(1)
+    : []
   const value: TenantMailIdentity = {
     fromName: row?.display_name?.trim() || businessName,
     businessName,
     replyTo: row?.reply_to || null,
+    logoUrl: branding?.logoUrl?.trim() || null,
   }
 
   cache.set(tenantId, { at: Date.now(), value })

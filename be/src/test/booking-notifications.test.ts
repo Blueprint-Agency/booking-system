@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { refuseMail } from './refuse-mail'
 import type { MailTransport, OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -430,10 +431,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     const ivy = await member(one, 'Ivy')
     const pkg = await give(one, ivy, 'credit_bundle', 5)
     const classId = await addClass(one)
-    const [template] = await harness.db
-      .delete(schema.emailTemplates)
-      .where(and(eq(schema.emailTemplates.tenantId, one.id), eq(schema.emailTemplates.slug, 'class_booking_confirmed')))
-      .returning()
+    const restore = await refuseMail(harness, 'class_booking_confirmed')
     try {
       drain()
       await expectStatus(await book(ivy, classId), 201)
@@ -445,7 +443,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
         'the failed send is reported',
       )
     } finally {
-      await harness.db.insert(schema.emailTemplates).values(template!)
+      await restore()
     }
   })
 
@@ -884,7 +882,8 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
       ].sort(),
     )
     const to = (email: string) => mail.find(m => m.to === email)!
-    assert.ok(to(mia.email).subject.includes(one.instructor.name), 'a scheduled session is named by its instructor')
+    assert.match(to(mia.email).subject, /^Your private session on .+ is cancelled$/, 'a scheduled session is named by its time')
+    assert.ok(to(mia.email).text.includes(`With: ${one.instructor.name}`), 'and by its instructor')
     assert.match(to(mia.email).text, /2 sessions have been returned to your package\./)
     assert.doesNotMatch(to(leo.email).text, /returned to your package/)
   })
@@ -925,5 +924,145 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     await expectStatus(await staffPost(one.instructor, `admin/pt-sessions/${requestId}/cancel`), 403, 'forbidden_role')
     assert.deepEqual(drain(), [])
     assert.equal(await balance(pkg), 4, 'nothing moved')
+  })
+
+  /* ── NTF-63: a staff cancel of one booking ──────────────────────────── */
+
+  const staffCancel = (who: Staff, role: 'admin' | 'instructor', bookingId: string, credit: 'return' | 'keep') =>
+    harness.app.request(`/api/v1/portal/${role}/bookings/${bookingId}/cancel`, {
+      method: 'POST',
+      headers: { ...who.headers, ...json },
+      body: JSON.stringify({ credit }),
+    })
+
+  test('NTF-63 an Admin cancelling one member\'s booking choosing Return credit emails that member, once, that the studio cancelled it and the credits came back', async () => {
+    const mia = await member(one)
+    const leo = await member(one, 'Leo')
+    await give(one, mia, 'credit_bundle', 10)
+    await give(one, leo, 'credit_bundle', 10)
+    const classId = await addClass(one, { creditCost: 2 })
+    const booked = await expectStatus(await book(mia, classId), 201)
+    await expectStatus(await book(leo, classId), 201)
+    drain()
+
+    await expectStatus(await staffCancel(one.admin, 'admin', booked.booking_id, 'return'), 200)
+
+    const mail = drain().filter(m => m.template === 'booking_cancelled_by_studio')
+    assert.deepEqual(mail.map(m => m.to), [mia.email], 'the member whose booking it was, alone')
+    assert.match(mail[0]!.subject, new RegExp(`Your booking for ${NAME} Vinyasa on .* was cancelled`))
+    assert.match(mail[0]!.text, /has cancelled your booking\. The class still runs/)
+    assert.match(mail[0]!.text, /2 credits have been returned to your package\./)
+    assert.match(mail[0]!.html, new RegExp(`href="http://${one.slug}\\.localhost:3000/classes"`), 'the link is the studio\'s own app')
+    const logged = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientEmail, mia.email), eq(schema.emailLog.templateSlug, 'booking_cancelled_by_studio')))
+    assert.deepEqual(logged.map(r => [r.tenantId, r.status]), [[one.id, 'sent']])
+  })
+
+  test('NTF-63 an Instructor cancelling a booking on their class choosing Keep credit emails the member that the credit was not returned; a refused cancel sends nothing', async () => {
+    const mia = await member(one)
+    await give(one, mia, 'credit_bundle', 10)
+    const classId = await addClass(one)
+    const booked = await expectStatus(await book(mia, classId), 201)
+    drain()
+
+    await expectStatus(await staffCancel(two.admin, 'admin', booked.booking_id, 'keep'), 404)
+    assert.deepEqual(drain(), [], 'another studio\'s admin cannot, and nobody is mailed')
+
+    await expectStatus(await staffCancel(one.instructor, 'instructor', booked.booking_id, 'keep'), 200)
+    const mail = drain()
+    assert.deepEqual(mail.map(m => [m.to, m.template]), [[mia.email, 'booking_cancelled_by_studio']])
+    assert.match(mail[0]!.text, /The 1 credit it used was not returned\./)
+
+    await expectStatus(await staffCancel(one.instructor, 'instructor', booked.booking_id, 'keep'), 409, 'not_cancellable')
+    assert.deepEqual(drain(), [], 'a second cancel of the same booking sends nothing again')
+  })
+
+  test('NTF-63 a staff cancel is emailed even with the member-cancel emails switched off, and an Unlimited booking is told nothing was taken', async () => {
+    const leo = await member(one, 'Leo')
+    await give(one, leo, 'unlimited')
+    const classId = await addClass(one)
+    const booked = await expectStatus(await book(leo, classId), 201)
+    await harness.db
+      .insert(schema.emailSwitches)
+      .values([
+        { tenantId: one.id, slug: 'class_cancelled_credit_returned', enabled: false },
+        { tenantId: one.id, slug: 'class_cancelled_forfeited', enabled: false },
+      ])
+      .onConflictDoUpdate({ target: [schema.emailSwitches.tenantId, schema.emailSwitches.slug], set: { enabled: false } })
+    drain()
+    try {
+      await expectStatus(await staffCancel(one.admin, 'admin', booked.booking_id, 'return'), 200)
+    } finally {
+      await harness.db
+        .delete(schema.emailSwitches)
+        .where(and(eq(schema.emailSwitches.tenantId, one.id), inArray(schema.emailSwitches.slug, ['class_cancelled_credit_returned', 'class_cancelled_forfeited'])))
+    }
+    const mail = drain()
+    assert.deepEqual(mail.map(m => [m.to, m.template]), [[leo.email, 'booking_cancelled_by_studio']])
+    assert.match(mail[0]!.text, /did not use any credits, so nothing was taken from your package\./)
+  })
+
+  /* ── NTF-64: a booked class moved ───────────────────────────────────── */
+
+  const staffPatch = (who: Staff, path: string, body: unknown) =>
+    harness.app.request(`/api/v1/portal/${path}`, { method: 'PATCH', headers: { ...who.headers, ...json }, body: JSON.stringify(body) })
+
+  test('NTF-64 an Admin moving a class to a new time emails each member booked on it, once, with the old and new time on the studio\'s clock; a cancelled booking is not mailed', async () => {
+    const mia = await member(one)
+    const leo = await member(one, 'Leo')
+    const gus = await member(one, 'Gus')
+    for (const who of [mia, leo, gus]) await give(one, who, 'credit_bundle', 10)
+    const classId = await addClass(one)
+    await expectStatus(await book(mia, classId), 201)
+    await expectStatus(await book(leo, classId), 201)
+    const left = await expectStatus(await book(gus, classId), 201)
+    await expectStatus(await memberCancel(gus, left.booking_id), 200)
+    const [cls] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+    const startsAt = new Date(cls!.startsAt.getTime() + 2 * HOUR)
+    drain()
+
+    await expectStatus(
+      await staffPatch(one.admin, `admin/schedule/classes/${classId}`, {
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+      }),
+      200,
+    )
+
+    const mail = drain()
+    assert.deepEqual(
+      mail.map(m => [m.to, m.template]).sort(),
+      [
+        [leo.email, 'class_changed'],
+        [mia.email, 'class_changed'],
+      ].sort(),
+    )
+    const [tenant] = await harness.db.select({ timezone: schema.tenants.timezone }).from(schema.tenants).where(eq(schema.tenants.id, one.id))
+    const fmt = new Intl.DateTimeFormat('en-SG', {
+      timeZone: tenant!.timezone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+    const text = mail[0]!.text
+    assert.ok(text.includes(`New time: ${fmt.format(startsAt)}`), text)
+    assert.ok(text.includes(`Was: ${fmt.format(cls!.startsAt)}`), text)
+    assert.match(mail[0]!.subject, new RegExp(`${NAME} Vinyasa has moved to`))
+  })
+
+  test('NTF-64 an edit that moves neither the time nor the place, such as the capacity, mails nobody', async () => {
+    const mia = await member(one)
+    await give(one, mia, 'credit_bundle', 10)
+    const classId = await addClass(one)
+    await expectStatus(await book(mia, classId), 201)
+    drain()
+
+    await expectStatus(await staffPatch(one.admin, `admin/schedule/classes/${classId}`, { capacity_online: 12 }), 200)
+    assert.deepEqual(drain(), [])
   })
 })

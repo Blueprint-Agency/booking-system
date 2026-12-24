@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { startTestApp, integrationTestsEnabled, SKIP_REASON, type TestApp } from './harness'
+import type { OutboundMessage } from '../lib/mailer'
 
 /**
  * "Creation is atomic; a failure at any step leaves no partial Tenant."
@@ -21,7 +22,6 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
   let withTenant!: typeof import('../db')['withTenant']
   let discardedMail!: typeof import('../lib/mailer')['discardedMail']
   let schema!: typeof import('../db/schema')
-  let declaredTemplateSlugs!: string[]
 
   before(async () => {
     harness = await startTestApp()
@@ -33,8 +33,6 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     ;({ withTenant } = await import('../db'))
     ;({ discardedMail } = await import('../lib/mailer'))
     schema = await import('../db/schema')
-    const { TEMPLATE_VARIABLES } = await import('../services/notifications/variables')
-    declaredTemplateSlugs = Object.keys(TEMPLATE_VARIABLES)
   })
 
   after(async () => {
@@ -181,11 +179,37 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     }
   })
 
-  test('a new studio can send email at all: it is created with its own copy', async () => {
-    // A provisioned studio is seeded its own templates: `sendTemplatedEmail` throws
-    // on a missing (tenant, slug) row rather than reach for another studio's
-    // wording, so without them every staff invitation, booking confirmation and
-    // refund notice the studio sent would fail.
+  /** Send every email there is at one studio, and hand back what reached the mailer. */
+  async function sendEveryEmail(tenantId: string) {
+    const { sendTemplatedEmail } = await import('../services/notifications/send')
+    const { STUDIO_EMAILS } = await import('../services/notifications/switches')
+    const { useTransport } = await import('../lib/mailer')
+    const slugs = Object.keys(STUDIO_EMAILS) as Array<keyof typeof STUDIO_EMAILS>
+    // Recorded here: `discardedMail` keeps only the last few, and this is more than that.
+    const mail: OutboundMessage[] = []
+    const restore = useTransport({
+      name: 'null',
+      send: async message => {
+        mail.push(message)
+        return { messageId: `every-${mail.length}`, response: 'recorded' }
+      },
+    })
+    try {
+      await withTenant(tenantId, async () => {
+        for (const slug of slugs) {
+          const userKind = STUDIO_EMAILS[slug].audience === 'staff' ? 'staff' : 'client'
+          const recipient = { email: `every-${tenantId}@prov.test`, userKind } as const
+          assert.equal(await sendTemplatedEmail({ tenantId, slug, recipient, variables: {} }), true, slug)
+        }
+      })
+    } finally {
+      restore()
+    }
+    assert.equal(mail.length, slugs.length)
+    return mail
+  }
+
+  test('a new studio can send every email at once, in its own name, with no template written for it', async () => {
     const slug = `prov-copy-${Date.now()}`
 
     const created = await provision.provisionTenant({
@@ -194,15 +218,13 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
       adminEmail: 'owner@copy.test',
     })
 
-    const rows = await templatesOf(created.tenant.id)
-    assert.deepEqual(
-      rows.map(r => r.slug).sort(),
-      [...declaredTemplateSlugs].sort(),
-      'every slug a sender knows has a row in the new studio',
-    )
+    for (const mail of await sendEveryEmail(created.tenant.id)) {
+      assert.ok(mail.html.includes('Copy Studio'), `${mail.subject}: names the studio`)
+    }
+    assert.deepEqual(await templatesOf(created.tenant.id), [], 'nothing is stored for a later change to miss')
   })
 
-  /** Every template row a studio holds, by slug. */
+  /** Every template row a studio holds. */
   async function templatesOf(tenantId: string) {
     return await harness.db
       .select()
@@ -211,7 +233,7 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
   }
 
   test('a new studio’s emails link to its own hostnames, never the platform’s', async () => {
-    // The copy must not bake in `CLIENT_URL` or `PORTAL_ORIGIN`, two single
+    // The copy must not use `CLIENT_URL` or `PORTAL_ORIGIN`, two single
     // global values naming one studio's apps: the second studio's instructor
     // would get an "Open the schedule" button pointing at the first studio's
     // portal.
@@ -223,7 +245,7 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
       adminEmail: 'owner@links.test',
     })
 
-    const html = (await templatesOf(created.tenant.id)).map(r => r.bodyHtml).join('\n')
+    const html = (await sendEveryEmail(created.tenant.id)).map(m => m.html).join('\n')
     // The harness configures the same wildcards the local frontends use, so the
     // origins here are the ones `tenantOrigin` derives from this studio's slug.
     assert.ok(html.includes(`http://${slug}.localhost:3000`), 'its own member app')
@@ -253,11 +275,8 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     // hostnames as though it were open for business.
     assert.equal(found.tenant.status, 'suspended')
 
-    // No email copy either, and for the same reason as the empty
-    // `staff_users`: the archive brings the studio's own templates, and
-    // `importTenant` refuses a target that already holds rows in any table.
-    // Seeding here would leave the studio un-importable and holding two
-    // sources of truth for its wording.
+    // No template rows either: `importTenant` refuses a target that already
+    // holds rows in any table, and an older archive still brings some.
     assert.equal((await templatesOf(found.tenant.id)).length, 0)
   })
 
@@ -275,13 +294,9 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(found.invitations, 1)
     assert.equal(mailedTo('owner@waiting.test', sent).length, 1, 'the invitation was mailed')
 
-    // Giving it an admin is the moment "an archive is coming" stops being true,
-    // so this is where the copy provisioning held back gets written — otherwise
-    // the studio opens with a way in and no way to send a single email.
-    assert.deepEqual(
-      (await templatesOf(created.tenant.id)).map(r => r.slug).sort(),
-      [...declaredTemplateSlugs].sort(),
-    )
+    // Open, and able to send every email with nothing written for it.
+    await sendEveryEmail(created.tenant.id)
+    assert.deepEqual(await templatesOf(created.tenant.id), [])
 
     // The reason the studio was closed is gone, so the studio is open.
     const [row] = await harness.db
@@ -291,22 +306,24 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(row!.status, 'active')
   })
 
-  test('a first admin does not overwrite copy the studio already has', async () => {
-    // The archive case, from the side that can still surprise: a restored
-    // studio whose staff were all archived looks staff-less to the bootstrap,
-    // but its templates are its own edited wording. Shipping copy over it would
-    // replace what a studio wrote with what the platform ships.
+  test('a first admin leaves the template rows an archive brought as they are, and is mailed today’s wording, not theirs', async () => {
+    // A studio restored from an older archive still brings its rows. Nothing
+    // reads them, and nothing writes over them either.
     const slug = `prov-keepcopy-${Date.now()}`
     const created = await provision.provisionTenant({ slug, name: 'Restored Studio' })
 
     await harness.db.insert(schema.emailTemplates).values({
       tenantId: created.tenant.id,
-      slug: 'password_reset',
+      slug: 'admin_invite',
       subject: 'the studio’s own words',
       bodyHtml: '<p>theirs</p>',
     })
+    const sent = discardedMail.length
 
     await provision.inviteFirstAdmin(created.tenant.id, { email: 'owner@restored.test' })
+
+    const [invitation] = mailedTo('owner@restored.test', sent)
+    assert.equal(invitation?.subject, "You're invited to the Restored Studio portal")
 
     const rows = await templatesOf(created.tenant.id)
     assert.equal(rows.length, 1, 'nothing was seeded alongside what was already there')

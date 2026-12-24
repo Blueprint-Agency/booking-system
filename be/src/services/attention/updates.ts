@@ -1,10 +1,10 @@
-import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import type { InstructorPermission, StaffRole } from '../../db/enums'
 import { staffUpdates } from '../../db/schema/attention'
 import { staffUsers } from '../../db/schema/identity'
 import { tenantTimezone } from '../tenants/tenants'
-import { formatWhen } from './format'
+import { formatWhen, joinParts } from './format'
 import { now as clockNow } from '../../lib/clock'
 import { dateTime } from '../../shared/date-time'
 import { NotFoundError } from '../../shared/errors'
@@ -15,6 +15,7 @@ import {
   type PtSessionCancelledByMemberPayload,
   type SessionCancelledByAdminPayload,
   type SessionChangedPayload,
+  type UpdateCopy,
 } from './session-update-copy'
 
 /**
@@ -29,7 +30,14 @@ import {
  * the act.
  */
 
-export type StaffUpdateKind = (typeof staffUpdates.$inferInsert)['kind']
+/**
+ * A kind nobody is told any more: the Staff page shows who has joined. The
+ * database still knows it, and rows written before it was dropped stay until
+ * retention deletes them, so every read leaves them out.
+ */
+const RETIRED_KIND = 'staff_joined'
+
+export type StaffUpdateKind = Exclude<(typeof staffUpdates.$inferInsert)['kind'], typeof RETIRED_KIND>
 
 /** What `leave_decided` snapshots: enough to write the sentence and link the request. */
 export interface LeaveDecidedPayload {
@@ -82,13 +90,6 @@ export interface PtSessionCancelledByInstructorPayload {
   when: string
 }
 
-/** `staff_joined`. */
-export interface StaffJoinedPayload {
-  staffId: string
-  name: string
-  role: StaffRole
-}
-
 /** `permissions_changed`: which Instructor Permissions were switched on and off. */
 export interface PermissionsChangedPayload {
   actorName: string
@@ -101,7 +102,6 @@ export interface UpdatePayloads {
   session_assigned: SessionAssignedPayload
   class_cancelled_by_instructor: ClassCancelledByInstructorPayload
   pt_session_cancelled_by_instructor: PtSessionCancelledByInstructorPayload
-  staff_joined: StaffJoinedPayload
   permissions_changed: PermissionsChangedPayload
   session_changed: SessionChangedPayload
   session_cancelled_by_admin: SessionCancelledByAdminPayload
@@ -190,26 +190,47 @@ export interface UpdateReader {
   role: StaffRole
 }
 
-interface Composed {
-  title: string
-  detail: string | null
-  href: string | null
+const LEAVE_DATE = '(\\d{1,2}) ([A-Z][a-z]{2}) (\\d{4})'
+const LEAVE_RANGE = new RegExp(`^${LEAVE_DATE}(?: – ${LEAVE_DATE})?(.*)$`)
+
+/**
+ * "18–20 Aug" from the snapshot's "18 Aug 2026 – 20 Aug 2026", keeping a half
+ * day's "(morning)". An Update lives 90 days, so the year is only written when
+ * the leave spans two.
+ */
+function shortRange(range: string): string {
+  const m = LEAVE_RANGE.exec(range)
+  if (!m) return range
+  const [, day, month, year, toDay, toMonth, toYear, rest] = m
+  if (!toDay) return `${day} ${month}${rest}`
+  if (year !== toYear) return `${day} ${month} – ${toDay} ${toMonth} ${toYear}${rest}`
+  return (month === toMonth ? `${day}–${toDay} ${month}` : `${day} ${month} – ${toDay} ${toMonth}`) + rest
 }
 
-const compose: { [K in StaffUpdateKind]: (p: UpdatePayloads[K], role: StaffRole) => Composed } = {
+/** What a session a person was put on is called in a title: "class: Vinyasa", "PT session". */
+function assignedName(p: SessionAssignedPayload): string {
+  switch (p.sessionKind) {
+    case 'class':
+      return `class: ${p.what}`
+    case 'workshop':
+      return `workshop: ${p.what}`
+    case 'pt':
+      return 'PT session'
+    case 'corporate':
+      return 'corporate session'
+  }
+}
+
+const compose: { [K in StaffUpdateKind]: (p: UpdatePayloads[K], role: StaffRole) => UpdateCopy } = {
   leave_decided: (p, role) => {
     // An admin's own leave is under My leave; an instructor's under Leave.
     const href = `${role === 'admin' ? '/admin/my-leave' : '/instructor/leave'}?request=${p.leaveRequestId}`
-    const what = `${p.leaveType} leave, ${p.range}`
-    if (p.outcome === 'approved') return { title: `Your ${what}, was approved`, detail: null, href }
+    const dates = shortRange(p.range)
+    if (p.outcome === 'approved') return { title: `Leave approved: ${dates}`, detail: null, href }
     if (p.outcome === 'rejected') {
-      return {
-        title: `Your ${what}, was declined`,
-        detail: `${p.reason ? `“${p.reason}” · ` : ''}${p.actorName}`,
-        href,
-      }
+      return { title: `Leave declined: ${dates}`, detail: joinParts(p.reason && `“${p.reason}”`, p.actorName), href }
     }
-    return { title: `${p.actorName} cancelled your approved ${what}`, detail: null, href }
+    return { title: `Leave cancelled: ${dates}`, detail: `By ${p.actorName}`, href }
   },
   session_assigned: (p, role) => {
     // A workshop or corporate session has no page of its own: the schedule on its day.
@@ -219,47 +240,37 @@ const compose: { [K in StaffUpdateKind]: (p: UpdatePayloads[K], role: StaffRole)
         : p.sessionKind === 'pt'
           ? `/${role}/schedule/pt/${p.sessionId}`
           : `/${role}/schedule${p.date ? `?date=${p.date}` : ''}`
-    const timing = p.series
-      ? ` every ${p.series.weekday} at ${p.series.time} from ${p.series.from}`
-      : p.when
-        ? ` on ${p.when}`
-        : ''
+    // Whose corporate session it is: the snapshot calls it "a corporate session for {client}".
+    const client = p.sessionKind === 'corporate' ? p.what.replace(/^a corporate session for /, '') : null
     return {
-      title: `${p.actorName} scheduled you to teach ${p.what}${timing}${p.supporting ? ' as a supporting instructor' : ''}`,
-      detail: null,
+      title: `New ${p.series ? 'weekly ' : ''}${assignedName(p)}`,
+      detail: joinParts(
+        client,
+        p.series ? `${p.series.weekday}s ${p.series.time} from ${p.series.from}` : p.when,
+        p.supporting && 'supporting',
+        `by ${p.actorName}`,
+      ),
       href,
     }
   },
   class_cancelled_by_instructor: p => ({
-    title: `${p.instructorName} cancelled ${p.className} on ${p.when}`,
-    detail: `“${p.reason}” · ${
-      p.refundedCount === 0
-        ? 'No bookings to refund'
-        : `${p.refundedCount} ${p.refundedCount === 1 ? 'booking' : 'bookings'} refunded`
-    }`,
+    title: `Class cancelled: ${p.className}`,
+    detail: joinParts(p.when, `by ${p.instructorName}`, p.refundedCount > 0 && `${p.refundedCount} refunded`, `“${p.reason}”`),
     href: `/admin/schedule/class/${p.classId}`,
   }),
   pt_session_cancelled_by_instructor: p => ({
-    title: `${p.instructorName} cancelled the private session with ${p.memberName} on ${p.when}`,
-    detail: null,
+    title: 'PT session cancelled',
+    detail: joinParts(p.memberName, p.when, `by ${p.instructorName}`),
     href: `/admin/schedule/pt/${p.ptSessionId}`,
   }),
-  staff_joined: p => ({
-    title: `${p.name} joined as ${p.role}`,
-    detail: null,
-    href: `/admin/staff?staff=${p.staffId}`,
+  permissions_changed: p => ({
+    title: 'Your permissions changed',
+    detail: joinParts(
+      p.granted.length > 0 && `Can now ${phraseList(p.granted.map(k => PERMISSION_PHRASE[k]))}`,
+      p.revoked.length > 0 && `${p.granted.length ? "can't" : "Can't"} ${phraseList(p.revoked.map(k => PERMISSION_PHRASE[k]))}`,
+    ),
+    href: '/instructor/profile',
   }),
-  permissions_changed: p => {
-    const parts = [
-      ...(p.granted.length ? [`now ${phraseList(p.granted.map(k => PERMISSION_PHRASE[k]))}`] : []),
-      ...(p.revoked.length ? [`no longer ${phraseList(p.revoked.map(k => PERMISSION_PHRASE[k]))}`] : []),
-    ]
-    return {
-      title: `${p.actorName} changed what you can do: you can ${parts.join(' and ')}`,
-      detail: null,
-      href: '/instructor/profile',
-    }
-  },
   session_changed: composeSessionChanged,
   session_cancelled_by_admin: composeSessionCancelledByAdmin,
   pt_session_cancelled_by_member: composePtSessionCancelledByMember,
@@ -276,18 +287,136 @@ export const isUpdatesCursor = (s: string) => {
   return match !== null && cursorTime.safeParse(match[1]).success
 }
 
-/** Unread updates addressed to this staff member. */
+/** The reader's own updates, less the kind nobody is told any more. */
+const ownUpdates = (reader: UpdateReader) =>
+  and(
+    eq(staffUpdates.tenantId, reader.tenantId),
+    eq(staffUpdates.recipientStaffId, reader.staffId),
+    ne(staffUpdates.kind, RETIRED_KIND),
+  )
+
+type UpdateRow = typeof staffUpdates.$inferSelect
+
+// ── Bursts ─────────────────────────────────────────────────────────────────
+
+/**
+ * Setting up a timetable tells its instructor once per class or series, and
+ * ending a series once per class it cancels, all in a few minutes: one thing
+ * that happened, so one row. Assignments, or cancellations, by the same person,
+ * next to each other in the list and no more than `BURST_GAP_MS` apart, are read
+ * as one. They stay separate rows in the table, and a read one is never folded
+ * into an unread one, so what is new still shows as new.
+ *
+ * `sameBurst` (over rows) and `unreadUpdateCount` (in SQL) are the same rule:
+ * change both together.
+ */
+const BURST_KINDS: readonly string[] = ['session_assigned', 'session_cancelled_by_admin']
+const BURST_GAP_MS = 10 * 60 * 1000
+
+const actorOf = (r: UpdateRow) => (r.payload as { actorName?: string }).actorName
+
+const sameBurst = (newer: UpdateRow, older: UpdateRow): boolean =>
+  BURST_KINDS.includes(newer.kind) &&
+  older.kind === newer.kind &&
+  actorOf(newer) === actorOf(older) &&
+  (newer.readAt === null) === (older.readAt === null) &&
+  newer.createdAt.getTime() - older.createdAt.getTime() <= BURST_GAP_MS
+
+/** Newest-first rows, cut into bursts; a row that is part of none is a burst of one. */
+function intoBursts(rows: readonly UpdateRow[]): UpdateRow[][] {
+  const bursts: UpdateRow[][] = []
+  for (const row of rows) {
+    const current = bursts.at(-1)
+    if (current && sameBurst(current.at(-1)!, row)) current.push(row)
+    else bursts.push([row])
+  }
+  return bursts
+}
+
+function burstView(burst: UpdateRow[], role: StaffRole): UpdateView {
+  const newest = burst[0]!
+  const copy =
+    burst.length === 1
+      ? (compose[newest.kind as StaffUpdateKind] as (p: unknown, role: StaffRole) => UpdateCopy)(newest.payload, role)
+      : burstCopy(burst, role)
+  return {
+    // Reading the newest reads the whole burst (`markUpdateRead`).
+    id: newest.id,
+    kind: newest.kind,
+    ...copy,
+    created_at: newest.createdAt.toISOString(),
+    read_at: newest.readAt ? newest.readAt.toISOString() : null,
+  }
+}
+
+/**
+ * "6 classes added to your schedule", "3 classes cancelled": which ones is what
+ * the schedule shows, opened on the first of them. A series is one Update for
+ * many classes, so a burst holding one says "New classes" rather than miscount.
+ */
+function burstCopy(burst: UpdateRow[], role: StaffRole): UpdateCopy {
+  const all = burst
+    .map(r => r.payload as SessionAssignedPayload | SessionCancelledByAdminPayload)
+    .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
+  const noun = all.every(p => p.sessionKind === 'class') ? 'classes' : 'sessions'
+  const first = all.find(p => p.date)
+  const href = `/${role}/schedule${first ? `?date=${first.date}` : ''}`
+  const actor = all[0]!.actorName
+  if (burst[0]!.kind === 'session_cancelled_by_admin') {
+    return {
+      title: `${burst.length} ${noun} cancelled`,
+      detail: joinParts(first?.when && `${first.when} and ${burst.length - 1} more`, `by ${actor}`),
+      href,
+    }
+  }
+  const hasSeries = all.some(p => 'series' in p && p.series)
+  return {
+    title: hasSeries ? `New ${noun} on your schedule` : `${burst.length} ${noun} added to your schedule`,
+    detail: `By ${actor}`,
+    href,
+  }
+}
+
+/** The most rows one page reads to fill itself: a burst longer than this goes on over the page. */
+const UPDATES_READ_MAX = 300
+
+/** Unread rows of the Updates tab, a burst counted once: each unread row the one listed after it isn't folded into. */
 export async function unreadUpdateCount(reader: UpdateReader): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(staffUpdates)
-    .where(
-      and(
-        eq(staffUpdates.tenantId, reader.tenantId),
-        eq(staffUpdates.recipientStaffId, reader.staffId),
-        isNull(staffUpdates.readAt),
-      ),
+  const mine = ownUpdates(reader)
+  const [row] = await db.execute<{ n: number }>(sql`
+    with recent as (
+      select ${staffUpdates.kind} as kind,
+             ${staffUpdates.payload} ->> 'actorName' as actor,
+             ${staffUpdates.createdAt} as at,
+             ${staffUpdates.readAt} is null as unread,
+             ${staffUpdates.id} as id
+        from ${staffUpdates}
+       where ${mine}
+         and ${staffUpdates.createdAt} >= (
+           select min(${staffUpdates.createdAt}) from ${staffUpdates} where ${mine} and ${staffUpdates.readAt} is null
+         )
+    ),
+    beside as (
+      select *,
+             lag(kind) over newest_first as newer_kind,
+             lag(actor) over newest_first as newer_actor,
+             lag(at) over newest_first as newer_at,
+             lag(unread) over newest_first as newer_unread
+        from recent
+      window newest_first as (order by at desc, id desc)
     )
+    select count(*)::int as n
+      from beside
+     where unread
+       and not coalesce(
+         kind::text in ${BURST_KINDS}
+           and newer_kind = kind
+           and newer_actor = actor
+           and newer_unread
+           and newer_at - at <= ${BURST_GAP_MS} * interval '1 millisecond',
+         false
+       )
+  `)
   return row?.n ?? 0
 }
 
@@ -302,47 +431,59 @@ export async function listUpdates(
     .from(staffUpdates)
     .where(
       and(
-        eq(staffUpdates.tenantId, reader.tenantId),
-        eq(staffUpdates.recipientStaffId, reader.staffId),
+        ownUpdates(reader),
         cursor
           ? sql`(${staffUpdates.createdAt}, ${staffUpdates.id}) < (${cursor[1]}::timestamptz, ${cursor[2]}::uuid)`
           : undefined,
       ),
     )
     .orderBy(desc(staffUpdates.createdAt), desc(staffUpdates.id))
-    .limit(UPDATES_PAGE_SIZE + 1)
+    .limit(UPDATES_READ_MAX)
 
-  const page = rows.slice(0, UPDATES_PAGE_SIZE)
-  const last = page[page.length - 1]
+  const bursts = intoBursts(rows)
+  const page = bursts.slice(0, UPDATES_PAGE_SIZE)
+  const last = page.at(-1)?.at(-1)
+  const more = bursts.length > page.length || rows.length === UPDATES_READ_MAX
   return {
-    items: page.map(r => {
-      const copy = (compose[r.kind] as (p: unknown, role: StaffRole) => Composed)(r.payload, reader.role)
-      return {
-        id: r.id,
-        kind: r.kind,
-        ...copy,
-        created_at: r.createdAt.toISOString(),
-        read_at: r.readAt ? r.readAt.toISOString() : null,
-      }
-    }),
-    next_cursor: rows.length > UPDATES_PAGE_SIZE && last ? `${last.createdAt.toISOString()}_${last.id}` : null,
+    items: page.map(burst => burstView(burst, reader.role)),
+    next_cursor: more && last ? `${last.createdAt.toISOString()}_${last.id}` : null,
   }
 }
 
-/** Mark one of the caller's own updates read. Someone else's is a 404, as if it did not exist. */
+/**
+ * Mark one of the caller's own updates read, with the rest of its burst: the
+ * tab shows them as the one row that was opened. Someone else's is a 404, as if
+ * it did not exist.
+ */
 export async function markUpdateRead(reader: UpdateReader, id: string): Promise<void> {
-  const own = and(
-    eq(staffUpdates.tenantId, reader.tenantId),
-    eq(staffUpdates.recipientStaffId, reader.staffId),
-    eq(staffUpdates.id, id),
-  )
-  const [row] = await db.select({ id: staffUpdates.id }).from(staffUpdates).where(own).limit(1)
+  const [row] = await db
+    .select()
+    .from(staffUpdates)
+    .where(and(ownUpdates(reader), eq(staffUpdates.id, id)))
+    .limit(1)
   if (!row) throw new NotFoundError('update_not_found')
   // Already read keeps its first time.
+  if (row.readAt) return
+  let ids = [row.id]
+  if (BURST_KINDS.includes(row.kind)) {
+    const from = await db
+      .select()
+      .from(staffUpdates)
+      .where(
+        and(
+          ownUpdates(reader),
+          sql`(${staffUpdates.createdAt}, ${staffUpdates.id}) <= (${row.createdAt.toISOString()}::timestamptz, ${row.id}::uuid)`,
+        ),
+      )
+      .orderBy(desc(staffUpdates.createdAt), desc(staffUpdates.id))
+      .limit(UPDATES_READ_MAX)
+    const [burst] = intoBursts(from)
+    if (burst?.[0]?.id === row.id) ids = burst.map(r => r.id)
+  }
   await db
     .update(staffUpdates)
     .set({ readAt: clockNow() })
-    .where(and(own, isNull(staffUpdates.readAt)))
+    .where(and(ownUpdates(reader), inArray(staffUpdates.id, ids), isNull(staffUpdates.readAt)))
 }
 
 export async function markAllUpdatesRead(reader: UpdateReader): Promise<void> {

@@ -65,6 +65,8 @@ export interface WaitlistPanelRow {
   /** `classpass` on a ClassPass waiting entry; `member` on a member's own place in line. */
   source: 'member' | 'classpass'
   paymentStatus: WaitlistPaymentStatus
+  /** Credits Add to class would spend now: 0 on an Unlimited Plan or a ClassPass entry, null when no package can pay. */
+  creditsToSpend: number | null
 }
 
 /**
@@ -90,7 +92,7 @@ export async function waitlistPanel(
         joinedAt: e.joinedAt,
       }
       if (e.classpassReservationId) {
-        rows.push({ ...row, source: 'classpass', paymentStatus: { status: 'classpass' } })
+        rows.push({ ...row, source: 'classpass', paymentStatus: { status: 'classpass' }, creditsToSpend: 0 })
         continue
       }
       const pkgs = await candidatePackages(tx, tenantId, e.clientId)
@@ -111,6 +113,7 @@ export async function waitlistPanel(
           ? { status: 'pending', packageName: packageDisplayName(payer.kind, payer.catalogueName) }
           : // No pick is passed, so a refusal is always one of selection's own reasons.
             { status: 'cannot_pay', reason: (choice as { refusal: SelectionRefusal }).refusal },
+        creditsToSpend: choice.ok ? choice.creditsUsed : null,
       })
     }
     return rows

@@ -1,33 +1,29 @@
 /**
- * A studio's stored template, rendered and wrapped in the shared email design.
- *
- * The stored `body_html` is the *content*, `{{var}}` placeholders and all.
- * The header, the footer and
- * the palette are not the studio's copy; they are the layout's
- * (`services/mail/layout.ts`), applied here at send time, so every studio's
- * mail — and every row written before the design changed — goes out in the
- * same design.
+ * One of a studio's emails, whole: its copy (`./email-copy.ts`) in the one
+ * structure (`./render.ts`), wrapped in the shared design
+ * (`services/mail/layout.ts`) with the studio's name and logo.
  *
  * Pure: `sendTemplatedEmail` calls it twice (once with the real variables, once
- * with the secrets redacted for `email_log`), and the tests call it for every
- * seeded template without a database.
+ * with the secrets redacted for `email_log`), and the tests and the samples
+ * call it for every email without a database.
  */
-import { renderEmail, templateBodyFragment, type RenderedEmail } from '../mail/layout'
-import { renderTemplate } from './render'
+import { renderEmail, type RenderedEmail } from '../mail/layout'
+import { emailCopy, type EmailBrand } from './email-copy'
+import { renderEmailBody } from './render'
+import type { StudioEmailSlug } from './switches'
 
 export interface FrameInput {
-  slug: string
+  slug: StudioEmailSlug
   recipientKind: 'client' | 'staff'
-  /** The studio's display name — `tenantMailIdentity().fromName`. Plain text. */
-  studioName: string
-  /** The stored template, unrendered. */
-  template: { subject: string; bodyHtml: string }
+  brand: EmailBrand & {
+    /** The studio's logo for the header, when it has one: `tenantMailIdentity().logoUrl`. */
+    logoUrl?: string | null
+  }
   variables: Record<string, string>
   /**
-   * Markup the backend builds, drawn under the studio's body: the Receipt
-   * block (`services/receipts/email.ts`). Not the studio's to edit, and never
-   * substituted into its template, whose variables are all escaped. Trusted
-   * HTML: whoever builds it escapes every value in it.
+   * Markup the backend builds, drawn under the copy: the Receipt block
+   * (`services/receipts/email.ts`). Trusted HTML: whoever builds it escapes
+   * every value in it.
    */
   appendixHtml?: string
 }
@@ -36,35 +32,37 @@ export interface FramedEmail extends RenderedEmail {
   subject: string
 }
 
-const INVITES: ReadonlySet<string> = new Set(['admin_invite', 'instructor_invite', 'client_invite'])
-const CODES: ReadonlySet<string> = new Set(['sign_in_code', 'staff_two_factor_code'])
-
-/** The footer's "why am I getting this" line. */
-function reasonLine(slug: string, recipientKind: 'client' | 'staff', studioName: string): string {
-  if (INVITES.has(slug)) return `You're receiving this because ${studioName} invited this address to an account.`
-  if (CODES.has(slug)) return `You're receiving this because someone asked to sign in to ${studioName} with this address.`
-  return recipientKind === 'staff'
-    ? `You're receiving this because you're on the ${studioName} team.`
-    : `You're receiving this because you have an account with ${studioName}.`
+/** The footer's "why am I getting this" line, where it is not simply who the reader is to the studio. */
+function reasonLine(slug: StudioEmailSlug, recipientKind: 'client' | 'staff', studio: string): string {
+  switch (slug) {
+    case 'admin_invite':
+    case 'instructor_invite':
+    case 'client_invite':
+      return `You're receiving this because ${studio} invited this address to an account.`
+    case 'sign_in_code':
+    case 'staff_two_factor_code':
+      return `You're receiving this because someone asked to sign in to ${studio} with this address.`
+    case 'staff_email_change_link':
+      return `You're receiving this because this address was entered as a new sign-in email at ${studio}.`
+    case 'staff_email_changed_notice':
+    case 'client_email_changed_notice':
+      return `You're receiving this because this address was your sign-in email at ${studio}.`
+    default:
+      return recipientKind === 'staff'
+        ? `You're receiving this because you're on the ${studio} team.`
+        : `You're receiving this because you have an account with ${studio}.`
+  }
 }
 
-export function frameTemplatedEmail(input: FrameInput): FramedEmail {
-  const { bodyHtml, footerNote } = templateBodyFragment(input.template.bodyHtml)
-  const subject = renderTemplate(input.template.subject, input.variables)
-  // Subjects are plain text; `renderTemplate` escapes for HTML, so undo that
-  // for the header while the body keeps its escaping.
-  const plainSubject = subject
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
+export function frameStudioEmail(input: FrameInput): FramedEmail {
+  const { brand } = input
+  const spec = emailCopy(input.slug, input.variables, brand)
   const rendered = renderEmail({
-    brandName: input.studioName,
-    subject: plainSubject,
-    bodyHtml: [renderTemplate(bodyHtml, input.variables), input.appendixHtml].filter(Boolean).join('\n'),
-    footerNote,
-    reason: reasonLine(input.slug, input.recipientKind, input.studioName),
+    brandName: brand.studio,
+    logoUrl: brand.logoUrl,
+    subject: spec.subject,
+    bodyHtml: [renderEmailBody(spec), input.appendixHtml].filter(Boolean).join('\n'),
+    reason: reasonLine(input.slug, input.recipientKind, brand.studio),
   })
-  return { subject: plainSubject, ...rendered }
+  return { subject: spec.subject, ...rendered }
 }

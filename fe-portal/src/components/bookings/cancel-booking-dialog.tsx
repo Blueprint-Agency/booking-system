@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button, Dialog, DialogFooter, RadioGroup } from "@/components/ui";
+import { ApiError } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { StaffRole } from "@/lib/class-seats";
 import {
@@ -33,6 +34,7 @@ export function CancelBookingDialog({
   target,
   onClose,
   onCancelled,
+  onRefused,
 }: {
   role: StaffRole;
   /** The dialog is open while this is set. */
@@ -40,10 +42,21 @@ export function CancelBookingDialog({
   onClose: () => void;
   /** The cancel went through; the caller reloads. */
   onCancelled: () => void;
+  /** Refused, so what is behind may be out of date: the caller re-reads it in place, the dialog still open. */
+  onRefused: () => void;
 }) {
   if (!target) return null;
   // Keyed on the booking so a second cancel starts with nothing picked.
-  return <Open key={target.bookingId} role={role} target={target} onClose={onClose} onCancelled={onCancelled} />;
+  return (
+    <Open
+      key={target.bookingId}
+      role={role}
+      target={target}
+      onClose={onClose}
+      onCancelled={onCancelled}
+      onRefused={onRefused}
+    />
+  );
 }
 
 function Open({
@@ -51,11 +64,13 @@ function Open({
   target,
   onClose,
   onCancelled,
+  onRefused,
 }: {
   role: StaffRole;
   target: StaffCancelTarget;
   onClose: () => void;
   onCancelled: () => void;
+  onRefused: () => void;
 }) {
   const { api } = useWorkspace();
   const [choice, setChoice] = useState<StaffCredit | null>(null);
@@ -72,6 +87,7 @@ function Open({
       onCancelled();
     } catch (e) {
       setErr(staffCancelRefusal(e));
+      if (e instanceof ApiError) onRefused();
     } finally {
       setBusy(false);
     }

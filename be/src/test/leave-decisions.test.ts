@@ -442,10 +442,22 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     const mail = mailTo(cal.email, 'leave_revoked')
     assert.equal(mail.length, 1)
     assert.ok(mail[0]!.html.includes(adminOne.name), 'names who revoked it')
-    const todaySg = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Singapore' }).format(new Date())
+    const todaySg = new Intl.DateTimeFormat('en-SG', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' }).format(new Date())
     assert.ok(mail[0]!.html.includes(todaySg), `says when (${todaySg})`)
     assert.match(mail[0]!.html, /\d{1,2}:\d{2}/, 'with the time of day')
   })
+
+  /** A moment as an email writes it, on `zone`'s clock. */
+  const statedIn = (zone: string) =>
+    new Intl.DateTimeFormat('en-SG', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: zone,
+    })
 
   test('TEN-78 the revoke email states the revoke time on the studio\'s own clock: a Sydney instructor reads Sydney\'s hour, a Singapore one Singapore\'s', async () => {
     const sydney = await file(dee, 'annual')
@@ -455,8 +467,7 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal((await approve(adminOne, singapore.id)).status, 200)
     assert.equal((await revoke(adminOne, singapore.id)).status, 200, 'revoked')
 
-    const stated = (zone: string, at: Date) =>
-      new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: zone }).format(at)
+    const stated = (zone: string, at: Date) => statedIn(zone).format(at)
     const sydneyAt = (await row(sydney.id)).updatedAt
     const singaporeAt = (await row(singapore.id)).updatedAt
     const html = (email: string) => mailTo(email, 'leave_revoked').at(-1)!.html
@@ -473,7 +484,7 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
       assert.equal((await approve(adminTwo, req.id)).status, 200)
       assert.equal((await row(req.id)).decidedAt?.getTime(), at.getTime(), 'stamped at the app clock')
       assert.equal((await revoke(adminTwo, req.id)).status, 200)
-      const stated = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Australia/Sydney' }).format(at)
+      const stated = statedIn('Australia/Sydney').format(at)
       assert.ok(mailTo(dee.email, 'leave_revoked').at(-1)!.html.includes(stated), `says ${stated}`)
     } finally {
       harness.clock.reset()

@@ -7,9 +7,10 @@
  * Nothing is shipped, so there is nothing to fulfil: the order row is the
  * receipt the studio hands the item over against.
  */
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { merch, merchOrders } from '../../db/schema/catalog'
+import { purchases, stripePayments } from '../../db/schema/ledger'
 import { sendPurchaseReceiptEmail } from '../notifications/send-purchase-email'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
@@ -145,23 +146,41 @@ export async function recordMerchOrder(input: {
   return existing!
 }
 
+/** `refunded`: the sale's money went back, so there is nothing to collect. A free item has no payment and is never refunded. */
+type MerchOrderView = MerchOrderRow & { refunded: boolean }
+
 export async function listMerchOrders(
   tenantId: string,
   clientId: string,
-): Promise<MerchOrderRow[]> {
+): Promise<MerchOrderView[]> {
   return db
-    .select()
+    .select({
+      ...getTableColumns(merchOrders),
+      refunded: sql<boolean>`coalesce(${purchases.status} = 'refunded', false)`,
+    })
     .from(merchOrders)
+    .leftJoin(
+      stripePayments,
+      and(
+        eq(stripePayments.tenantId, merchOrders.tenantId),
+        eq(stripePayments.paymentIntentId, merchOrders.stripePaymentIntentId),
+      ),
+    )
+    .leftJoin(
+      purchases,
+      and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, stripePayments.purchaseId)),
+    )
     .where(and(eq(merchOrders.tenantId, tenantId), eq(merchOrders.clientId, clientId)))
     .orderBy(desc(merchOrders.createdAt))
 }
 
-export function serializeMerchOrder(row: MerchOrderRow) {
+export function serializeMerchOrder(row: MerchOrderView) {
   return {
     id: row.id,
     merch_id: row.merchId,
     title: row.title,
     amount_sgd: row.amountSgd,
     purchased_at: row.createdAt,
+    refunded: row.refunded,
   }
 }

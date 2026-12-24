@@ -1,24 +1,13 @@
 /**
- * The copy every transactional email is made of, and the one shell they share.
+ * **Frozen, and not what any email says.** Today's wording is
+ * `services/notifications/email-copy.ts`; change that one.
  *
- * Pure on purpose, and separate from `./email-templates.ts` for the same reason
- * `services/notifications/purchase-email.ts` is separate from its `send-`
- * sibling: the seeder derives the studio's real origins from `../../env`, which
- * zod-parses the WHOLE backend env at import — right for a booting server, and
- * wrong for a copy file whose check has no database, auth secret or mail key
- * in sight. The origins arrive as an argument instead.
- *
- * Two rules bind everything below:
- *
- *  1. Every `{{var}}` used here must appear in that slug's entry in
- *     `services/notifications/variables.ts`. The renderer substitutes an
- *     unknown variable with an empty string rather than complaining, so drift
- *     shows up as a blank sentence in a member's inbox and nowhere else.
- *  2. **No sentence may promise behaviour the system does not have.** A
- *     template is copy, not a specification: it cannot make a refund happen, or
- *     an email send, by describing one. Where the outcome varies, the sentence
- *     is composed in code and arrives as a whole (`reason_line`,
- *     `validity_line`), because the renderer has no conditionals.
+ * This is the text studios were given as `email_templates` rows when they were
+ * created, up to when emails began to be rendered from code. Nothing reads those
+ * rows. The tests of the migrations that rewrote them (0105, 0108, 0109, 0114,
+ * 0117, 0138, 0139) compare against it byte for byte, so it must not change. It
+ * is deleted, with `./email-templates.ts` and those tests, when a later deploy
+ * drops the table.
  */
 
 import {
@@ -553,18 +542,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
     { cta: { href: '{{checkin_url}}', label: 'Open the check-in desk' } },
   )
 
-  // To every active Admin: ClassPass sold a seat the class did not have,
-  // so the member took an Overbook seat. The link is the studio's own
-  // ClassPass page (`classpass_url`), so the copy carries no origin.
-  const CLASSPASS_OVERBOOKED_BODY = body(
-    'A ClassPass booking overbooked a class',
-    [
-      '<strong>{{client_name}}</strong> booked <strong>{{class_name}}</strong> on <strong>{{date}}</strong> through ClassPass, after its online and buffer seats were all taken, so they hold an Overbook seat.',
-      'ClassPass has already confirmed the booking with them. If the room cannot take one more, contact them through ClassPass.',
-    ],
-    { cta: { href: '{{classpass_url}}', label: 'Open the ClassPass page' } },
-  )
-
   /** `{{cap_warning}}` is the §17 sentence: this request breaches a declared
    *  Leave Conflict or the study Leave Cap, and medical is never refused by
    *  either, so this is the admins' only warning in time to arrange cover. It
@@ -737,11 +714,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
       slug: 'checkin_nag',
       subject: 'Check-in is still open for {{session_label}}',
       bodyHtml: CHECKIN_NAG_BODY,
-    },
-    {
-      slug: 'classpass_overbooked',
-      subject: 'A ClassPass booking overbooked {{class_name}}',
-      bodyHtml: CLASSPASS_OVERBOOKED_BODY,
     },
     {
       slug: 'trial_pass_purchase_confirmed',

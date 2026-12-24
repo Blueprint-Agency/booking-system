@@ -428,6 +428,66 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal(await creditsLeft(gi), 9)
   })
 
+  test('CHK-33 a booking cancelled, or already a no-show, is refused a no-show as not_confirmed, and nothing moves', async () => {
+    const da = await member(one, 'Da Refused')
+    const absent = await bookStarted(da, teacherAtOne)
+    assert.equal((await noShow(adminAtOne, absent.bookingId)).status, 200)
+    const gone = await bookStarted(da, teacherAtOne)
+    const cancel = await post(`/api/v1/portal/admin/bookings/${gone.bookingId}/cancel`, adminAtOne.headers, { credit: 'return' })
+    assert.equal(cancel.status, 200, JSON.stringify(cancel.body))
+
+    for (const { bookingId } of [absent, gone]) {
+      const was = await snapshot(da, bookingId)
+      const res = await noShow(adminAtOne, bookingId)
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'not_confirmed')
+      assert.deepEqual(await snapshot(da, bookingId), was)
+    }
+  })
+
+  test('CHK-31 a booking checked in cannot be marked a no-show until its check-in is undone', async () => {
+    const ab = await member(one, 'Ab Attended')
+    const { bookingId } = await bookStarted(ab, teacherAtOne)
+    assert.equal((await tick(adminAtOne, bookingId, true)).status, 200)
+    const attended = await snapshot(ab, bookingId)
+
+    // In the room and absent at once is no record: refused, as a cancel of an
+    // attended booking is, and nothing moves.
+    const refused = await noShow(adminAtOne, bookingId)
+    assert.equal(refused.status, 409, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'booking_attended')
+    assert.deepEqual(await snapshot(ab, bookingId), attended)
+
+    // Undo the tick, and the no-show is the desk's to make.
+    assert.equal((await tick(adminAtOne, bookingId, false)).status, 200)
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+    const row = await bookingRow(bookingId)
+    assert.equal(row.state, 'no_show')
+    assert.equal(row.checkInState, 'no_show')
+    assert.equal((await checkInsOf(bookingId)).length, 0)
+    assert.equal(await creditsLeft(ab), 9)
+  })
+
+  test('CHK-32 undoing a no-show puts the booking back to booked and not checked in, the credit still spent', async () => {
+    const cb = await member(one, 'Cb Undone')
+    const { bookingId } = await bookStarted(cb, teacherAtOne)
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+
+    const undone = await tick(teacherAtOne, bookingId, false, 'instructor')
+    assert.equal(undone.status, 200, JSON.stringify(undone.body))
+    assert.equal(undone.body.check_in_state, 'pending')
+    const row = await bookingRow(bookingId)
+    assert.equal(row.state, 'confirmed', 'no longer a no-show anywhere it is counted')
+    assert.equal(row.checkInState, 'pending')
+    assert.equal(row.refundOutcome, 'n_a', 'nothing forfeited by a no-show that was taken back')
+    assert.equal(await creditsLeft(cb), 9)
+    assert.deepEqual(await ledger(cb), [])
+    assert.equal((await cancellationsOf(bookingId)).length, 0)
+
+    // It can be marked again, either way.
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+  })
+
   test("CHK-07 a session's check-in completes once every roster row is attended or no-show", async () => {
     const hu = await member(one, 'Hu Roster')
     const ida = await member(one, 'Ida Roster')

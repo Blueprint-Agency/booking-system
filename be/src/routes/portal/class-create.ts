@@ -5,7 +5,7 @@ import * as classesSvc from '../../services/schedule/classes'
 import { tenantId } from '../../middleware/tenant'
 import { dateTime } from '../../shared/date-time'
 import { classPackageRuleJson, packageRuleSchema, toPackageRule } from './class-package-rule'
-import { type BodyOf, endsAfterStart, endsAfterStartIssue, supportingInstructorSchema, toAssignments } from './parse'
+import { type BodyOf, endsAfterStart, endsAfterStartIssue, paySgdSchema, supportingInstructorSchema, toAssignments } from './parse'
 import type { Surface } from './surface'
 
 /**
@@ -141,7 +141,7 @@ const surfaces: Record<Surface, Hono> = {
         // Optional: blank (omitted or null) leaves the class Unpriced, and an admin
         // prices it later from Finance's "Needs pay" filter. An explicit 0 is a
         // price. See be/docs/adr/0008-instructor-pay-is-optional-when-scheduling.md.
-        instructor_pay_sgd: z.number().min(0).nullable().optional(),
+        instructor_pay_sgd: paySgdSchema.optional(),
         ...rule,
       })
       .refine(endsAfterStart, endsAfterStartIssue),

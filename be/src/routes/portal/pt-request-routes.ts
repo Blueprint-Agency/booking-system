@@ -32,7 +32,7 @@ import {
 } from './pt-manual'
 import { ptCancelNote } from './pt-cancel-note'
 import { statusForScheduleError } from './pt-schedule-status'
-import { type BodyOf, endsAfterStart, endsAfterStartIssue, idParam } from './parse'
+import { type BodyOf, endsAfterStart, endsAfterStartIssue, idParam, paySgdSchema } from './parse'
 import type { Surface } from './surface'
 
 /**
@@ -268,7 +268,7 @@ const surfaces: Record<Surface, Hono> = {
           instructor_id: z.string().uuid(),
           ...placeAndTime,
           // Optional: blank leaves the session Unpriced, as on an Admin's class.
-          instructor_pay_sgd: z.number().min(0).nullable().optional(),
+          instructor_pay_sgd: paySgdSchema.optional(),
           ...forTheMember,
         })
         .refine(endsAfterStart, endsAfterStartIssue),

@@ -242,7 +242,10 @@ function toArcs(rows: FinanceOverview["sales_by_category"], total: number) {
 function SalesByCategory({ data }: { data: FinanceOverview }) {
   const rows = data.sales_by_category;
   const [hovered, setHovered] = useState<SaleCategory | null>(null);
-  const total = rows.reduce((sum, r) => sum + r.gross_sgd, 0);
+  // The Gross tile's own figure: the categories sum to it by construction
+  // (services/finance/overview.ts), and re-adding them here in floating point
+  // drifts — S$580.00000000001 centred under a tile reading S$580.
+  const total = data.totals.gross_sgd;
 
   const arcs = toArcs(rows, total);
 
@@ -367,7 +370,7 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
   const rows = data.by_instructor;
   const max = Math.max(...rows.map((t) => t.total_sgd), 0);
   return (
-    <Panel title="By instructor" subtitle="Pay owed for the period, and sessions taught.">
+    <Panel title="By instructor" subtitle="Pay owed for the period, and sessions with pay set.">
       {rows.length === 0 ? (
         <Empty>No priced sessions in this period.</Empty>
       ) : (

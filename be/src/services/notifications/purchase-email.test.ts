@@ -41,10 +41,10 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
 
 test('TEN-73 the expiry a purchase email prints is the day on the studio\'s clock: 23:00 on 14 February in Singapore is already the 15th in Sydney', () => {
   const evening = new Date('2027-02-14T15:00:00Z')
-  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, 'Australia/Sydney'), 'Expires 15 Feb 2027')
-  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, SINGAPORE), 'Expires 14 Feb 2027')
+  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, 'Australia/Sydney'), 'Expires Mon, 15 Feb 2027')
+  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, SINGAPORE), 'Expires Sun, 14 Feb 2027')
   const { variables } = composePurchaseEmail(input({ expiresAt: evening, timezone: 'Australia/Sydney' }))
-  assert.strictEqual(variables.validity_line, 'Expires 15 Feb 2027')
+  assert.strictEqual(variables.validity_line, 'Expires Mon, 15 Feb 2027')
 })
 
 // --- the contents line for each of the four package shapes -------------------
@@ -151,7 +151,7 @@ test('TEN-73 the expiry a purchase email prints is the day on the studio\'s cloc
 {
   for (const kind of ['unlimited', 'credit_bundle', 'trial', 'pt'] as const) {
     const line = validityLine(kind, EXPIRY, 6, 90)
-    assert.strictEqual(line, 'Expires 14 Feb 2027', `${kind} prints its expiry date`)
+    assert.strictEqual(line, 'Expires Sun, 14 Feb 2027', `${kind} prints its expiry date`)
     assert.ok(!/activat/i.test(line), `${kind} is not waiting to activate`)
   }
 }

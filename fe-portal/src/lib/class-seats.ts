@@ -42,6 +42,14 @@ export function seatsSummary(c: ClassSeats): SeatsSummary {
   };
 }
 
+/**
+ * How many bookings cancelling the class would end. A no-show stands as it is —
+ * their seat still counts as booked, but the cancel neither ends nor returns it.
+ */
+export function bookingsToCancel(roster: readonly { check_in_state: string }[]): number {
+  return roster.filter((r) => r.check_in_state !== "no_show").length;
+}
+
 /** The roster tag for a seat. Online seats are the ordinary case and carry none. */
 export function seatTag(seat: BookingSeat): string | null {
   if (seat === "buffer") return "Buffer";

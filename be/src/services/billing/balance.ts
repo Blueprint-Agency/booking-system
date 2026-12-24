@@ -61,6 +61,23 @@ export function amountPaidCents(
 }
 
 /**
+ * What has come back to the member on a Purchase: every payment now
+ * `refunded`, once per intent. Read off the payment rows rather than the
+ * Purchase's cached `amount_paid_sgd`, which a Refund returning one card of
+ * two has already restated to the card still held — so once the last card is
+ * back, the cached figure names that card alone.
+ */
+export function amountReturnedCents(payments: PaymentEvidence[]): number {
+  const returned = new Map<string, number>()
+  for (const payment of payments) {
+    if (payment.status === 'refunded') returned.set(payment.paymentIntentId, toCents(payment.amountSgd))
+  }
+  let total = 0
+  for (const cents of returned.values()) total += cents
+  return total
+}
+
+/**
  * The payments the provider is still holding — what a Refund has left to give
  * back, and what an issued Refund has to call the provider about.
  *

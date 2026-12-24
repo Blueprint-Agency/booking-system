@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { CLASS_CANCEL_CONFIRM, changedTimes, scheduleErrorMessage, fetchCorporateSession } from "./schedule";
+import { CLASS_CANCEL_CONFIRM, changedTimes, classCancelLines, scheduleErrorMessage, fetchCorporateSession } from "./schedule";
 import { atLocalTime } from "./local-day";
 import { seriesErrorMessage } from "./series";
 import { manualSessionErrorMessage } from "./pt-manual";
@@ -114,6 +114,17 @@ test("CXL-70 cancelling a class promises no credit back to a refunded package", 
     CLASS_CANCEL_CONFIRM,
     "Cancel this class? Every attendee's booking is cancelled, and the credits each one spent go back to their package, unless that package has been refunded.",
   );
+});
+
+test("CXL-72 the cancel-class dialog counts who is booked and waiting, and says where the credits go", () => {
+  const admin = classCancelLines("admin", 8, 2);
+  assert.strictEqual(admin[0], "8 members are booked on it. 2 members are on its waitlist and will be taken off.");
+  assert.ok(admin.includes(CLASS_CANCEL_CONFIRM));
+  assert.strictEqual(admin.at(-1), "This can't be undone.");
+  assert.strictEqual(classCancelLines("instructor", 1, 1).at(0), "1 member is booked on it. 1 member is on its waitlist and will be taken off.");
+  assert.strictEqual(classCancelLines("instructor", 1, 0).at(-1), "This can't be undone. All admins are told.");
+  // Nobody booked: no credits to speak of.
+  assert.deepStrictEqual(classCancelLines("admin", 0, 0), ["Nobody is booked on it.", "This can't be undone."]);
 });
 
 test("a thrown non-response is a network error", () => {

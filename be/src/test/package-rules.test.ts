@@ -471,9 +471,9 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
       assert.ok(mail, 'the member is emailed')
       assert.match(mail.body, new RegExp(`${NAME} promo`))
       assert.match(mail.body, new RegExp(CLASS_TYPE_NAME))
-      assert.match(mail.body, /Credits returned[\s\S]*?2/)
+      assert.match(mail.body, /2 credits have been returned to your package\./)
       const [elisMail] = await emailsTo(eli, 'class_rule_cancelled')
-      assert.match(elisMail!.body, /Credits returned[\s\S]*?0/, 'an Unlimited Plan spent nothing, so nothing is returned')
+      assert.match(elisMail!.body, /did not use any credits, so nothing was taken from your package\./, 'an Unlimited Plan spent nothing, so nothing is returned')
       assert.equal((await emailsTo(dee, 'class_rule_cancelled')).length, 0)
 
       // The studio's cancel is not the member's: their one allowed cancel is still there.

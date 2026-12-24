@@ -1,6 +1,7 @@
 import { getTableName, sql, type SQL } from 'drizzle-orm'
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
 import { AUDIT_ROW_REWRITES, eraseAuditRow } from './erase-audit-row'
+import { erasedPurchaseMetadata } from './kept-workshop-ticket'
 
 /**
  * Where a member lives in the database: every Tenant-scoped table with a row
@@ -140,8 +141,16 @@ export const MEMBER_TABLES: readonly MemberTable[] = [
   // to return. The metadata is dropped with the member: it carries the ids the
   // webhook granted from, and one of them is theirs. So is the Bill to:
   // the name and address of the Billing details they chose.
+  //
+  // A workshop sale's figures are on its booking, which goes, so they are put in
+  // the metadata's place: which workshop, when and how much, and nobody's name.
+  // Read off `bookings`, listed above and so not yet deleted.
   byClientId('purchases', [
-    { keptBecause: ACCOUNTS, set: sql`client_id = NULL, metadata = '{}'::jsonb, bill_to = NULL`, where: clientIdIs },
+    {
+      keptBecause: ACCOUNTS,
+      set: sql`client_id = NULL, metadata = ${erasedPurchaseMetadata}, bill_to = NULL`,
+      where: clientIdIs,
+    },
   ]),
   // The studio's Receipt for each sale: its record of what was sold and
   // for how much, so it stays with the Purchase it is for. Who it was issued to

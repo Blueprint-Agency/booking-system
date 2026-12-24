@@ -37,7 +37,10 @@ export async function inFlightTogether<T>(
       for (;;) {
         const [queue] = await tx.execute<{ n: number }>(sql`
           WITH RECURSIVE queue(pid) AS (
-            SELECT pid FROM pg_locks WHERE NOT granted AND ${holder.pid}::int = ANY(pg_blocking_pids(pid))
+            -- Not an advisory wait: this connection also holds the harness's run
+            -- lock, and another test run waiting for the database is no call.
+            SELECT pid FROM pg_locks
+            WHERE NOT granted AND locktype <> 'advisory' AND ${holder.pid}::int = ANY(pg_blocking_pids(pid))
             UNION
             SELECT l.pid FROM pg_locks l, queue q WHERE NOT l.granted AND q.pid = ANY(pg_blocking_pids(l.pid))
           )

@@ -108,6 +108,8 @@ export function classSeatsJson(d: ClassDetail) {
           : w.paymentStatus.status === 'classpass'
             ? { status: 'classpass' }
             : { status: 'cannot_pay', reason: w.paymentStatus.reason },
+      // What Add to class would spend; null when no package can pay.
+      credits_to_spend: w.creditsToSpend,
     })),
   }
 }

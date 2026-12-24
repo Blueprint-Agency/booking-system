@@ -2,16 +2,18 @@ import type { InstructorPermission, StaffRole } from '../../db/enums'
 
 /**
  * The panel's groups, in the order they are shown: most time-sensitive first.
- * A group is fixed here; a kind picks which one it files under.
+ * A group is fixed here; a kind picks which one it files under. Above them all
+ * the service puts Today (`index.ts`), which no kind picks: a row is there
+ * because its deadline is close.
  */
 export const ATTENTION_GROUPS = [
+  // First when present: only ReserveToday can act on it.
+  { key: 'studio_account', label: 'Studio account' },
   { key: 'classes_sessions', label: 'Classes & sessions' },
   { key: 'requests', label: 'Requests' },
   { key: 'classpass', label: 'ClassPass' },
   { key: 'payments_refunds', label: 'Payments & refunds' },
   { key: 'people_email', label: 'People & email' },
-  // Pinned above the rest when present: only ReserveToday can act on it.
-  { key: 'studio_account', label: 'Studio account' },
 ] as const
 
 export type AttentionGroupKey = (typeof ATTENTION_GROUPS)[number]['key']
@@ -36,19 +38,14 @@ export type AttentionKind =
   | 'series_ended_class_kept'
   | 'classpass_review'
   | 'classpass_overbooked'
-  | 'instructor_pay_missing'
   | 'paynow_pending'
   | 'part_payment_silent'
   | 'refund_incomplete'
   | 'refund_unconfirmed'
   | 'workshop_cancelled_unrefunded'
   | 'staff_invitation_expired'
-  | 'staff_email_change_expired'
-  | 'staff_without_email'
-  | 'members_without_email'
   | 'email_bouncing'
   | 'studio_term_ending'
-  | 'payments_not_configured'
 
 /** Who is asking, and everything a provider needs to decide what they are owed. */
 export interface AttentionContext {
@@ -74,16 +71,32 @@ export interface ProviderItem {
   /** What the item is about: its identity is `kind` + `subjectId`. */
   subjectId: string
   location: { id: string; name: string } | null
-  /** When the situation arose: items are worked oldest first. */
+  /** When the situation arose: rows with no deadline are worked oldest first. */
   occurredAt: Date
-  /** The next deadline on it (a request's expiry, a leave's start), to order ties. */
+  /**
+   * When it is too late (a request's expiry, a class's start). Rows with one
+   * come first, soonest first, and one inside the next 24 hours goes under Today.
+   */
   deadlineAt?: Date | null
-  /** One sentence, the person or thing first. */
+  /** The object and what happened to it, in about six words and a name. No instruction: the link is the action. */
   title: string
-  /** What to do, or the context needed to do it. */
+  /** The one fact needed to decide (who, how much, when), on one line. */
   detail: string
   /** A portal path for the caller's role, or null where no page can act. */
   href: string | null
+  /**
+   * How many situations this one row stands for, when more than one and no
+   * page lists them: opening the row lists them in the panel (`lines`).
+   */
+  lines?: number
+  /** What to call the row inside that list, where the heading already says the situation: "Vinyasa". */
+  lineTitle?: string
+}
+
+/** The situations behind one row, for the panel to list. */
+export interface ProviderLines {
+  count: number
+  items: ProviderItem[]
 }
 
 /**
@@ -96,20 +109,33 @@ export interface AttentionProvider {
   group: AttentionGroupKey
   /** The `by_group` key this kind counts toward, if a sidebar badge shows it. */
   badge?: AttentionBadgeKey
-  /** Whether an admin may dismiss an item of this kind for the whole studio. */
-  dismissable: boolean
+  /**
+   * Set on a kind where doing nothing is a legitimate answer: an admin may
+   * dismiss an item of it for the whole studio, and this is what the button
+   * says ("Keep class").
+   */
+  dismissLabel?: string
   /**
    * Dismissable kinds only: whether the item for `subjectId` is open right now
    * (its predicate holds and it is not dismissed). A dismissal of one that is
    * not is a 404.
    */
   isOpen?(ctx: AttentionContext, subjectId: string): Promise<boolean>
+  /**
+   * Whether the panel prints how old a row is. Per kind, so every row of a kind
+   * looks alike, and only where the detail carries no date: a row says one time.
+   */
+  showsAge?: boolean
   /** Whether this caller is owed this kind at all (their role, their permissions). */
   appliesTo(ctx: AttentionContext): boolean
-  /** A cheap SQL count of the open items this caller is owed. */
+  /** A cheap SQL count of the rows this caller is owed: a row that stands for several counts once. */
   count(ctx: AttentionContext, scope: CountScope): Promise<number>
-  /** The oldest `limit` of them, with the copy already written. */
+  /** What the sidebar badge counts, where that is not the number of rows: every situation behind them. */
+  badgeCount?(ctx: AttentionContext, scope: CountScope): Promise<number>
+  /** The `limit` most pressing rows (soonest deadline, then oldest), with the copy already written. */
   list(ctx: AttentionContext, limit: number): Promise<ProviderItem[]>
+  /** The situations behind the row for `subjectId`, for a kind whose rows can stand for several. */
+  lines?(ctx: AttentionContext, subjectId: string, limit: number): Promise<ProviderLines>
   /** The page that lists every item of this kind, for the group's "See all". */
   seeAllHref(ctx: AttentionContext): string | null
   /** What that page is called ("Leave"), to tell two "See all" links in one group apart. */

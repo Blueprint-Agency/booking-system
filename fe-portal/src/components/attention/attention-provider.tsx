@@ -25,7 +25,7 @@ const POLL_MS = 60_000;
 
 interface AttentionValue {
   summary: AttentionSummary | null;
-  /** The bubble's number: open Needs-action items plus unread Updates. */
+  /** The bubble's number: the rows of the To do tab. Unread Updates are a dot, not part of it. */
   total: number;
   /** The sidebar badge counts, scoped to the active workspace. */
   byGroup: AttentionSummary["by_group"];

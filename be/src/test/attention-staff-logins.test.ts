@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, before, describe, test } from 'node:test'
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { connectPayments, usePaymentKey } from './attention-payments'
 
 /**
- * Staff attention, staff logins: `staff_invitation_expired`,
- * `staff_email_change_expired` and `staff_without_email`, read over HTTP.
+ * Staff attention, staff logins: `staff_invitation_expired`, and what the
+ * Staff page says instead of the bell, read over HTTP.
  * Every test makes a studio of its own, so a count says only what it filed.
  */
 describe('Staff attention: staff logins', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
@@ -75,11 +75,13 @@ describe('Staff attention: staff logins', { skip: integrationTestsEnabled ? fals
 
   const panel = async (who: Staff) => json(await send('/portal/attention', who.headers), 200)
   const summary = async (who: Staff) => json(await send('/portal/attention/summary', who.headers), 200)
-  const KINDS = ['staff_invitation_expired', 'staff_email_change_expired', 'staff_without_email']
-  const loginItems = async (who: Staff, kind?: string) =>
+  const loginItems = async (who: Staff, kind = 'staff_invitation_expired') =>
     ((await panel(who)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
       .flatMap(g => g.items)
-      .filter(i => (kind ? i.kind === kind : KINDS.includes(i.kind)))
+      .filter(i => i.kind === kind)
+  /** One person as the Staff page lists them. */
+  const staffRow = async (admin: Staff, id: string) =>
+    ((await json(await send('/portal/admin/staff', admin.headers), 200)).staff as Array<Record<string, any>>).find(s => s.id === id)!
 
   /** Invite over HTTP at the stood-still clock; the invitee is named `name`. */
   const invite = async (admin: Staff, studio: Studio, name: string, role: 'admin' | 'instructor' = 'instructor') => {
@@ -126,8 +128,8 @@ describe('Staff attention: staff logins', { skip: integrationTestsEnabled ? fals
     assert.equal(items.length, 1)
     const [item] = items
     assert.equal(item!.id, `staff_invitation_expired:${dana.id}`)
-    assert.equal(item!.title, "Dana's invitation to join as instructor expired")
-    assert.equal(item!.detail, 'Expired Sun 8 Nov. Resend or revoke it')
+    assert.equal(item!.title, 'Invitation expired: Dana')
+    assert.equal(item!.detail, 'Instructor · Sun 8 Nov')
     assert.equal(item!.href, `/admin/staff?invitation=${dana.id}`)
     assert.equal(item!.location, null)
     assert.equal(item!.dismissable, false)
@@ -165,95 +167,44 @@ describe('Staff attention: staff logins', { skip: integrationTestsEnabled ? fals
     assert.equal((await summary(admin)).needs_action, 0)
   })
 
-  test('ATN-112 an email change whose link expired unconfirmed is an item linked to that staff member; one still in time is not', async () => {
+  test('ATN-112 a lapsed email change is not in the bell; the Staff list carries it, expired, on the person’s row', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
-    await harness.db.update(schema.staffUsers).set({ name: 'Tess' }).where(eq(schema.staffUsers.id, teacher.id))
     const newEmail = `tess-new@${studio.slug}.test`
 
     harness.clock.set(START)
     await json(await send(`/portal/admin/staff/${teacher.id}/email`, admin.headers, 'POST', { email: newEmail }), 200)
-    harness.clock.advance(23 * 60 * 60_000)
-    assert.deepEqual(await loginItems(admin), [], 'inside its 24 hours')
-
-    harness.clock.advance(2 * 60 * 60_000)
-    const [item] = await loginItems(admin, 'staff_email_change_expired')
-    assert.equal(item!.id, `staff_email_change_expired:${teacher.id}`)
-    assert.equal(item!.title, `Tess's email change to ${newEmail} was never confirmed`)
-    assert.equal(item!.detail, 'The link expired Mon 2 Nov. Resend or cancel it')
-    assert.equal(item!.href, `/admin/staff?staff=${teacher.id}`)
-    assert.equal(item!.dismissable, false)
-    assert.equal((await summary(admin)).needs_action, 1)
-  })
-
-  test('ATN-113 an expired email change leaves the bell when it is resent or cancelled, and when the staff member is archived', async () => {
-    const studio = await freshStudio()
-    const admin = await staffAt(studio, 'anna')
-    const a = await staffAt(studio, 'resent', 'instructor')
-    const b = await staffAt(studio, 'cancelled', 'instructor')
-    const c = await staffAt(studio, 'archived', 'instructor')
-    harness.clock.set(START)
-    for (const t of [a, b, c]) {
-      await json(await send(`/portal/admin/staff/${t.id}/email`, admin.headers, 'POST', { email: `new-${t.email}` }), 200)
-    }
     harness.clock.advance(25 * 60 * 60_000)
-    assert.equal((await loginItems(admin)).length, 3)
 
-    await json(await send(`/portal/admin/staff/${a.id}/email`, admin.headers, 'POST', { email: `new-${a.email}` }), 200)
-    assert.equal((await loginItems(admin)).length, 2)
-
-    assert.equal((await send(`/portal/admin/staff/${b.id}/email`, admin.headers, 'DELETE')).status, 204)
-    assert.deepEqual((await loginItems(admin)).map(i => i.id), [`staff_email_change_expired:${c.id}`])
-
-    await json(await send(`/portal/admin/staff/${c.id}/archive`, admin.headers, 'POST'), 200)
-    assert.deepEqual(await loginItems(admin), [])
+    assert.deepEqual((await panel(admin)).needs_action.groups, [])
+    assert.equal((await summary(admin)).needs_action, 0)
+    const row = await staffRow(admin, teacher.id)
+    assert.equal(row.pending_email.email, newEmail)
+    assert.equal(row.pending_email.expired, true)
   })
 
-  test('ATN-114 an active staff member with a placeholder address is an item; real addresses, pending and archived staff are not; it clears when a real address is set or they are archived', async () => {
+  test('ATN-114 a staff member with a placeholder address is not in the bell; the Staff list carries the address its "No email" mark is read from', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'anna')
-    const mk = (name: string, email: string, status: 'active' | 'pending' | 'archived') =>
-      importedStaff(studio, name, email, status)
-    const noMail = await mk('Nico', `nico-${run}@imported.INVALID`, 'active')
-    const noMail2 = await mk('Nora', `nora-${run}@imported.invalid`, 'active')
-    await mk('Pia', `pia-${run}@imported.invalid`, 'pending')
-    await mk('Arch', `arch-${run}@imported.invalid`, 'archived')
-    await mk('Real', `real-${run}@${studio.slug}.test`, 'active')
+    const noMail = await importedStaff(studio, 'Nico', `nico-${run}@imported.invalid`, 'active')
 
-    const items = await loginItems(admin, 'staff_without_email')
-    assert.deepEqual(items.map(i => i.id).sort(), [`staff_without_email:${noMail}`, `staff_without_email:${noMail2}`].sort())
-    const nico = items.find(i => i.id === `staff_without_email:${noMail}`)!
-    assert.equal(nico.title, "Nico has no email address, so they can't sign in")
-    assert.equal(nico.detail, 'Add one from Staff')
-    assert.equal(nico.href, `/admin/staff?staff=${noMail}`)
-    assert.equal(nico.dismissable, false)
-
-    await harness.db
-      .update(schema.staffUsers)
-      .set({ email: `nico-real-${run}@${studio.slug}.test` })
-      .where(eq(schema.staffUsers.id, noMail))
-    assert.deepEqual((await loginItems(admin)).map(i => i.id), [`staff_without_email:${noMail2}`])
-
-    await harness.db
-      .update(schema.staffUsers)
-      .set({ status: 'archived' })
-      .where(and(eq(schema.staffUsers.id, noMail2)))
-    assert.deepEqual(await loginItems(admin), [])
+    assert.deepEqual((await panel(admin)).needs_action.groups, [])
+    assert.equal((await summary(admin)).needs_action, 0)
+    assert.match((await staffRow(admin, noMail)).email, /\.invalid$/)
   })
 
-  test('ATN-115 the three items are for admins only, and never cross studios', async () => {
+  test('ATN-115 an expired invitation is for admins only, and never crosses studios', async () => {
     const studio = await freshStudio()
     const other = await freshStudio()
     const admin = await staffAt(studio, 'anna')
     const otherAdmin = await staffAt(other, 'olga')
     const teacher = await staffAt(studio, 'teacher', 'instructor')
-    await importedStaff(studio, 'Xan', `x-${run}@imported.invalid`, 'active')
     harness.clock.set(START)
     await invite(admin, studio, 'Dana')
     harness.clock.advance(8 * DAY)
 
-    assert.equal((await loginItems(admin)).length, 2)
+    assert.equal((await loginItems(admin)).length, 1)
     assert.deepEqual(await loginItems(teacher), [])
     assert.deepEqual(await loginItems(otherAdmin), [])
     assert.equal((await summary(teacher)).needs_action, 0)

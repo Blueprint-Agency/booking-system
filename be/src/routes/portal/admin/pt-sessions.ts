@@ -9,7 +9,7 @@ import { ERROR_CODES } from '../../../shared/error-codes'
 import { updatePtSession } from '../../../services/pt-sessions/schedule'
 import { getPtSessionDetail, type PtSessionDetail } from '../../../services/schedule/detail'
 import { dateTime } from '../../../shared/date-time'
-import { idParam, supportingInstructorSchema, toAssignments } from '../parse'
+import { idParam, paySgdSchema, supportingInstructorSchema, toAssignments } from '../parse'
 import { ptRequestJson, ptRequestRoutes } from '../pt-request-routes'
 
 // PT request triage for admins. No "approve"/"decline" in the simplified flow —
@@ -41,7 +41,7 @@ const updateSessionSchema = z.object({
   // session overlaps a booking someone on it already holds.
   allow_clash: z.boolean().optional(),
   instructor_id: z.string().uuid().optional(),
-  instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  instructor_pay_sgd: paySgdSchema.optional(),
   supporting_instructors: z.array(supportingInstructorSchema).optional(),
 })
 

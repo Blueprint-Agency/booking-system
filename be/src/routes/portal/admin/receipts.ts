@@ -11,6 +11,7 @@ import {
   type StudioReceiptSummary,
 } from '../../../services/receipts/read'
 import { resendReceipt } from '../../../services/receipts/resend'
+import { csvFile } from '../../../shared/csv'
 import {
   explainReceiptsQuery,
   receiptDetailView,
@@ -72,7 +73,7 @@ const app = new Hono()
       kind: q.kind,
       status: q.status,
     })
-    return c.body(receiptsCsv(rows, timezone), 200, {
+    return c.body(csvFile(receiptsCsv(rows, timezone)), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="receipts.csv"',
       'Access-Control-Expose-Headers': 'Content-Disposition',

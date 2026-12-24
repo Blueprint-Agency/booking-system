@@ -828,6 +828,10 @@ async function deliver(
           .onConflictDoNothing()
       }
 
+      // This same payment, delivered twice at once: the other delivery filled the
+      // column, so finding it filled is not a second payment.
+      if (await bankedByConcurrentDelivery(tenantId, paymentIntentId)) return
+
       if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
 
       const applied = await applyCrossLocationAddOn(

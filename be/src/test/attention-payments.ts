@@ -3,11 +3,9 @@ import { after } from 'node:test'
 import { withEnv } from './with-env'
 
 /**
- * Every studio an Admin reads their attention in carries `payments_not_configured`
- * until ReserveToday connects its payments. A test about some other kind
- * connects its studio's payments through the real service so that item is not
- * in its counts. Call `usePaymentKey()` inside the `describe`, then
- * `connectPayments(studioId)` for each studio.
+ * Connects a studio's card payments through the real service, for a test whose
+ * studio is one that takes them. Call `usePaymentKey()` inside the `describe`,
+ * then `connectPayments(studioId)` for each studio.
  *
  * The credentials rows live in the test database, which every test file shares,
  * and some studios outlast their file (the harness's own). So the `describe`

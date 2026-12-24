@@ -35,16 +35,24 @@ notice. Its identity is `kind` + `subject_id`. The predicates are the ones the p
 not restate them, so a badge and the page it points at cannot disagree.
 
 **A Dismissal is a studio decision.** Only kinds where "do nothing" is a legitimate answer are
-dismissable. An admin dismisses for everyone, it is audited with their name, and it is not undone.
-(Added with the first dismissable kind.)
+dismissable. An admin dismisses for everyone and it is audited with their name. The button says what
+dismissing means ("Keep class", "Keep waiting", "Keep payment"), acts at once, and offers Undo in a
+toast; there is no question first. Undo is the dismisser's own, within five minutes, and is audited
+too; after that the dismissal stands. (Added with the first dismissable kind; it was "not undone"
+until 2026-12, see Amendments.)
 
 **An Update is an event, stored per recipient.** It is written in the same transaction as the act
 that caused it, one row per recipient, with a snapshot payload, so each person has their own read
 state and the text survives the subject changing or being deleted. It is never written for the staff
 member who did the act. Updates older than 90 days are deleted. (Added with the first Update.)
 
-**The bubble is the number of rows the person would see**: open Needs-action items plus unread
-Updates. An aggregated line ("12 completed sessions have no instructor pay") counts once.
+**The bubble is the number of rows in the To do tab**, and only those. Unread Updates are a dot on
+the bell, with no number, and a count on their own tab. A row that stands for several situations
+("12 sessions need check-in") counts once in the bubble; the sidebar badge still counts each, because
+the page it points at lists each.
+
+**An item is work that arose and can be finished.** How a studio is set up (no card payments, members
+with no email address, sessions with no pay) is shown on the page it belongs to and is not a kind.
 
 **`inbox_items` is not reused.** Its read flag is shared, and its four types are the cancellation
 feed this decision does not revive. The table has since been dropped (#508).
@@ -67,6 +75,24 @@ websocket or server-sent event.
   out until it can be made cheap.
 - "Notification" in this codebase still means email (the email-template service). The staff surface
   is called **attention** in code and in the API: `/api/v1/portal/attention`.
+- A row that stands for several opens a list of them in the panel (`GET /attention/lines`) where no
+  page lists them: check-in (the desk shows one day), series running out, and a cancelled workshop's
+  unrefunded places. Where a page does, the row links to it.
+- A burst of assignments, or of cancellations (ending a series cancels each class), is one row in the
+  Updates tab but stays one row each in `staff_updates`: it
+  is folded on read, so nothing about how they are written, counted for retention or removed with a
+  member changes.
 - Updates add one tenant table (`staff_updates`) that the member permanent-deletion registry and the
   studio archive must know about; dismissals add `attention_dismissals`. Both land with the tickets
   that use them.
+
+## Amendments
+
+**2026-12-25**, after staff found the bell too wordy, too full and unfocused
+(`docs/md/research-staff-notifications.md`):
+
+- The bubble counted open items plus unread Updates. It now counts items only. A number that mixes
+  work with news, and that standing conditions keep above zero, stops being read.
+- A dismissal was "not undone", guarded by "Dismiss for every admin?". It is now immediate and
+  undoable for a few minutes: a prompt before every dismissal costs more than an undo after a wrong one.
+- Six kinds left the bell: five setup conditions, and the "joined" Update.

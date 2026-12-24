@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decisionTag, messagePreview, paymentParam, refundedHere } from "./paynow";
+import { checkoutSummary, decisionTag, messagePreview, paymentParam, refundedHere } from "./paynow";
 import { refundIntro, refundReplyToast } from "./refund-copy";
 
 test("PAY-98 a payment is refunded from the PayNow page only where nothing else refunds it, and only once", () => {
@@ -29,6 +29,13 @@ test("PAY-98 refunding a PayNow payment tells the admin to send the money themse
   assert.equal(toast.tone, "success");
   assert.doesNotMatch(toast.message + refundIntro(true), /Stripe/);
   assert.match(refundIntro(false), /Stripe confirms/);
+});
+
+test("ATN-219 the PayNow settings say what customers can pay with, with and without card payments", () => {
+  assert.match(checkoutSummary({ enabled: true, card_payments: true }), /card and PayNow/);
+  assert.match(checkoutSummary({ enabled: true, card_payments: false }), /PayNow only/);
+  assert.match(checkoutSummary({ enabled: false, card_payments: true }), /card only/);
+  assert.match(checkoutSummary({ enabled: false, card_payments: false }), /can't pay online/);
 });
 
 test("PAY-98 the settings page previews the message, and reads the payment a bell link names", () => {

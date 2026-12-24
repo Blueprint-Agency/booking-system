@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,10 @@ export interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, title, description, children, className }: DialogProps) {
+  // The title and description name the dialog for a screen reader, as a
+  // labelled heading would; without them every portal dialog reads "dialog".
+  const titleId = useId();
+  const descriptionId = useId();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -40,6 +44,8 @@ export function Dialog({ open, onOpenChange, title, description, children, class
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-describedby={description ? descriptionId : undefined}
         // dvh, not vh: on mobile Safari the URL bar eats into vh, so a vh-sized
         // dialog puts its own footer under the browser chrome.
         className={cn(
@@ -58,8 +64,8 @@ export function Dialog({ open, onOpenChange, title, description, children, class
         {(title || description) && (
           // pr-10 keeps the heading clear of the close button on a narrow screen.
           <div className="px-4 pr-10 pt-5 sm:px-6 sm:pr-12 sm:pt-6">
-            {title && <h2 className="break-words text-lg font-semibold text-ink">{title}</h2>}
-            {description && <p className="mt-1 break-words text-sm text-muted">{description}</p>}
+            {title && <h2 id={titleId} className="break-words text-lg font-semibold text-ink">{title}</h2>}
+            {description && <p id={descriptionId} className="mt-1 break-words text-sm text-muted">{description}</p>}
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-4 sm:px-6 sm:pb-6">

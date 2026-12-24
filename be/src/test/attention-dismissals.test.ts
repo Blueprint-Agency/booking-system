@@ -156,8 +156,10 @@ describe('Staff attention: dismissals', { skip: integrationTestsEnabled ? false 
     )
     assert.notEqual(recent.purchaseId, silent.purchaseId)
     const [item] = items
-    assert.equal(item!.title, 'Nia Silent has paid S$70.00 of S$200.00 for Ten pass and stopped paying')
-    assert.match(item!.detail, /^Last payment \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m\. Refund it, or dismiss to keep waiting$/)
+    assert.equal(item!.title, 'Nia Silent stopped paying')
+    assert.equal(item!.detail, 'S$70 of S$200 · Ten pass')
+    assert.equal(item!.shows_age, true, 'the row says how long since the last payment')
+    assert.equal(item!.dismiss_label, 'Keep waiting')
     assert.equal(item!.href, `/admin/purchases?purchase=${silent.purchaseId}`)
     assert.equal(item!.dismissable, true)
     assert.equal(item!.location, null)
@@ -196,10 +198,45 @@ describe('Staff attention: dismissals', { skip: integrationTestsEnabled ? false 
     assert.equal(purchase!.status, 'open')
   })
 
+  test('ATN-211 the admin who dismissed an item can undo it within five minutes: it is back for every admin and audited; another admin, an instructor and a later undo cannot', async () => {
+    const studio = await freshStudio()
+    const ann = await staffAt(studio, 'ann', 'admin')
+    const bob = await staffAt(studio, 'bob', 'admin')
+    const teacher = await staffAt(studio, 'teach', 'instructor')
+    const { purchaseId } = await partPaid(studio, await memberAt(studio, 'Wyn Quiet'), { payments: ['60.00'], daysAgo: 30 })
+    const undo = (who: Staff) =>
+      send('/portal/attention/dismissals/undo', who.headers, 'POST', { kind: KIND, subject_id: purchaseId })
+
+    assert.equal((await undo(ann)).status, 404, 'nothing to undo yet')
+    assert.equal((await dismiss(ann, KIND, purchaseId)).status, 204)
+    assert.equal((await undo(bob)).status, 404, 'not Bob’s to undo')
+    assert.equal((await undo(teacher)).status, 403)
+    assert.deepEqual(await itemsOf(bob), [])
+
+    assert.equal((await undo(ann)).status, 204)
+    assert.deepEqual((await itemsOf(bob)).map(i => i.id), [`${KIND}:${purchaseId}`])
+    assert.equal((await undo(ann)).status, 404, 'undone once')
+    const rows = await harness.db
+      .select()
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.tenantId, studio.id), eq(schema.auditLog.action, 'attention.dismissal_undone')))
+    assert.deepEqual(rows.map(r => [r.actorStaffId, r.targetId]), [[ann.id, purchaseId]])
+
+    const at = new Date()
+    harness.clock.set(at)
+    try {
+      assert.equal((await dismiss(ann, KIND, purchaseId)).status, 204)
+      harness.clock.set(new Date(at.getTime() + 5 * 60 * 1000))
+      assert.equal((await undo(ann)).status, 404, 'five minutes on, the dismissal stands')
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
   test('ATN-52 dismissing a kind that is not dismissable is 422 not_dismissable', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'boss', 'admin')
-    for (const kind of ['instructor_pay_missing', 'pt_request_pending']) {
+    for (const kind of ['check_in_unfinished', 'pt_request_pending']) {
       const body = await json(await dismiss(admin, kind, randomUUID()), 422)
       assert.equal(body.error, 'not_dismissable', kind)
     }

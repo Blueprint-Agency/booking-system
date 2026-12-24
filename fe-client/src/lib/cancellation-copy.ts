@@ -147,6 +147,38 @@ export function classBookingPolicy(policy: CancellationPolicy): string {
 }
 
 /**
+ * What cancelling the booking about to be made would do, on the confirm sheet.
+ * Every class is judged by the studio's one window, so a class already inside
+ * it says so plainly: the general rule reads as if the credit could still come
+ * back. An Unlimited Plan spends no credit, so none is said to be lost.
+ * `unlimited` is null while no package is picked, which reads the general rule.
+ */
+export function classBookingNotice(
+  policy: CancellationPolicy,
+  cls: { starts_at: string | Date; credit_cost: number },
+  unlimited: boolean | null,
+  now: number = Date.now(),
+): string {
+  const windowHours = policy.class_window_hours;
+  const late = windowHours > 0 && !canStillCancel(cls.starts_at, windowHours, now);
+  if (unlimited) {
+    const when = late
+      ? `This class starts within ${hoursText(windowHours)}, so cancelling this booking would be a late cancellation.`
+      : windowHours === 0
+        ? "You can cancel any time before it starts."
+        : `Cancel ${deadline(windowHours, "it")} to avoid a late cancellation.`;
+    const counts =
+      capped(policy) && policy.cancel_cap_count > 0 ? ` Cancelling still counts toward your ${capText(policy)}.` : "";
+    return `${when} Your Unlimited plan isn't charged a credit for it, so there's none to lose.${counts}`;
+  }
+  if (late && unlimited === false && cls.credit_cost > 0) {
+    const spent = cls.credit_cost === 1 ? "credit" : plural(cls.credit_cost, "credit");
+    return `This class starts within ${hoursText(windowHours)}, so cancelling this booking won't return your ${spent}.`;
+  }
+  return classBookingPolicy(policy);
+}
+
+/**
  * One line of the schedule's policy notice: a bold `label`, an optional
  * `when` in brackets after it, then `text` — "**Early cancellation** (at least
  * 24 hours before class): you get your credit back."

@@ -5,7 +5,12 @@ import { staffUsers } from './identity'
 import { emailRecipientKindEnum, emailLogStatusEnum } from '../enums'
 
 /**
- * The copy of one email, for one tenant.
+ * **Unused: nothing reads or writes these rows, and a later deploy drops the
+ * table.** Every email is rendered from code when it is sent
+ * (`services/notifications/email-copy.ts`). It stays one release so the build
+ * before, which reads it, can still be rolled back to.
+ *
+ * The copy of one email, for one tenant, as a studio was given it when created.
  *
  * `slug` names the *event* — `welcome`, `leave_approved` — so every tenant has
  * a row for every slug and only the wording differs. It was platform-unique,

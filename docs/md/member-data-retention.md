@@ -41,6 +41,7 @@ A provider that cannot be reached does **not** stop the deletion — the member 
 | Package sales — list price, amount paid, the Cross-Location Add-On | `client_packages` | `client_id`; the package is marked inactive |
 | Promo Code uses — the money taken off, and a use against the code's limit | `promo_code_redemptions` | `client_id` |
 | Merch sales | `merch_orders` | `client_id` |
+| The sale itself — what it was, its lines, its total and what was paid | `purchases` | `client_id`; the checkout's `metadata`, which carries their id; the Bill to. A **workshop ticket's** money is on its booking, and the booking is deleted, so its figures are put on the Purchase first, in the metadata's place (`metadata.workshop_ticket`): the workshop, the day it was sold, List Price, amount paid and Promo Code, and nothing about the member. A ticket with no Purchase (one brought over from an old system) gets one, naming no one (`be/src/services/clients/kept-workshop-ticket.ts`) |
 | Receipts — the studio's record of each sale, its lines, totals and payments | `receipts` | `client_id`; the buyer's name and email copied onto it; the Bill to (the name and address of the Billing details the member chose), here and on the Purchase (`purchases.bill_to`) |
 
 **Why:** these are the studio's financial records. A studio has to be able to account for money it took and gave back, and to reconcile against the payment provider — which is why `payment_intent_id` stays: it matches a row to the provider's own record without naming anyone here. Nothing kept holds a name, email or phone.

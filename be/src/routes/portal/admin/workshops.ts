@@ -7,8 +7,9 @@ import * as tiersSvc from '../../../services/workshops/tiers'
 import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
 import { tenantId } from '../../../middleware/tenant'
-import { BadRequestError } from '../../../shared/errors'
 import { dateTime } from '../../../shared/date-time'
+import { editedPriceField } from '../../../shared/sale-price'
+import { paySgdSchema } from '../parse'
 import {
   listManagedPromotionsFor,
   replacePromotionsForParent,
@@ -26,19 +27,13 @@ const idTierParam = z.object({ id: z.string().uuid(), tier_id: z.string().uuid()
 
 const lifecycleEnum = z.enum(['active', 'cancelled'])
 
-const priceField = z.union([z.string(), z.number()]).transform(v => {
-  const n = typeof v === 'string' ? Number(v) : v
-  if (!Number.isFinite(n) || n < 0) throw new BadRequestError('invalid_price')
-  return n.toFixed(2)
-})
-
 const startsAtField = dateTime('A start time')
 const endsAtField = dateTime('An end time')
 const earlyBirdCutoffField = dateTime('An early-bird cutoff')
 
 const workshopInstructorSchema = z.object({
   instructor_id: z.string().uuid(),
-  pay_sgd: z.number().min(0).nullable().optional(),
+  pay_sgd: paySgdSchema.optional(),
 })
 
 const createBasicsSchema = z.object({
@@ -50,7 +45,7 @@ const createBasicsSchema = z.object({
   // Optional: blank (omitted or null) leaves that instructor Unpriced, priced
   // later from Finance's "Needs pay" filter; an explicit 0 is a price
   // (be/docs/adr/0008-instructor-pay-is-optional-when-scheduling.md).
-  main_instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  main_instructor_pay_sgd: paySgdSchema.optional(),
   supporting_instructors: z.array(workshopInstructorSchema).default([]),
   image_r2_keys: z.array(z.string().max(500)).default([]),
 })
@@ -61,7 +56,7 @@ const updateBasicsSchema = z.object({
   description_html: z.string().max(20000).nullish().optional(),
   cover_r2_key: z.string().max(500).nullish().optional(),
   main_instructor_id: z.string().uuid().optional(),
-  main_instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  main_instructor_pay_sgd: paySgdSchema.optional(),
   // New shape (per-instructor pay). `supporting_instructor_ids` (bare id array)
   // is kept for back-compat and means "these are the instructors, leave pay
   // alone" — send only one of the two; `supporting_instructors` wins.
@@ -78,7 +73,7 @@ const dayCreateSchema = z.object({
   // Per-day base_price_sgd stays at the DB level but is not
   // surfaced in the admin UI — pricing lives on workshop_tiers. Default to 0
   // so the column's NOT NULL constraint stays satisfied.
-  base_price_sgd: priceField.optional(),
+  base_price_sgd: editedPriceField.optional(),
   capacity_online: z.number().int().min(0),
   capacity_waitlist: z.number().int().min(0).optional(),
   capacity_buffer: z.number().int().min(0).optional(),
@@ -88,8 +83,8 @@ const dayUpdateSchema = dayCreateSchema.partial()
 const tierCreateSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullish(),
-  regular_price_sgd: priceField,
-  early_bird_price_sgd: priceField.nullish(),
+  regular_price_sgd: editedPriceField,
+  early_bird_price_sgd: editedPriceField.nullish(),
   early_bird_quota: z.number().int().min(1).nullish(),
   early_bird_cutoff_at: earlyBirdCutoffField.nullish(),
   ord: z.number().int().min(1),
@@ -99,8 +94,8 @@ const tierCreateSchema = z.object({
 const tierUpdateSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().max(2000).nullish().optional(),
-  regular_price_sgd: priceField.optional(),
-  early_bird_price_sgd: priceField.nullish().optional(),
+  regular_price_sgd: editedPriceField.optional(),
+  early_bird_price_sgd: editedPriceField.nullish().optional(),
   early_bird_quota: z.number().int().min(1).nullish().optional(),
   early_bird_cutoff_at: earlyBirdCutoffField.nullish().optional(),
   ord: z.number().int().min(1).optional(),
@@ -129,7 +124,7 @@ const promotionInputSchema = z.object({
   label: z.string().min(1).max(160),
   kind: z.enum(['percent', 'special_price']),
   percent_off: z.number().int().min(1).max(99).nullish(),
-  special_price_sgd: priceField.nullish(),
+  special_price_sgd: editedPriceField.nullish(),
   starts_at: startsAtField,
   ends_at: endsAtField,
 })
@@ -403,7 +398,7 @@ const app = new Hono()
     async c => {
       const { id, day_id } = c.req.valid('param')
       const body = c.req.valid('json')
-      const row = await daysSvc.updateDay(tenantId(c), id, day_id, {
+      const row = await daysSvc.editDay(tenantId(c), id, day_id, {
         ...(body.ord !== undefined ? { ord: body.ord } : {}),
         ...(body.room_id !== undefined ? { roomId: body.room_id } : {}),
         ...(body.starts_at !== undefined ? { startsAt: new Date(body.starts_at) } : {}),
