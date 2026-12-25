@@ -13,10 +13,7 @@ export default function MaintenancePage() {
   const api = useMemo(() => makeApi(getPortalToken), []);
   return (
     <>
-      <PageHeader
-        title="Maintenance"
-        description="Close every studio’s member app and portal while the platform is being worked on."
-      />
+      <PageHeader title="Maintenance" />
       <MaintenanceCard api={api} />
     </>
   );

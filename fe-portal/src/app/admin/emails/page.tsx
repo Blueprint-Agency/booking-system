@@ -72,19 +72,17 @@ export default function EmailsPage() {
       <LoadFailure
         what="the email templates"
         onRetry={() => setAttempt((n) => n + 1)}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Emails"
-        description="The emails your studio sends. Turn one off and it stops going out, for everyone, straight away."
-      />
+    <div>
+      <PageHeader title="Emails" />
 
-      <div className="space-y-6">
+      {/* Members' and staff's side by side, so a switch stays near its name on a wide screen. */}
+      <div className="grid items-start gap-6 xl:grid-cols-2">
         {emailGroups(view).map((group) => (
           <section key={group.audience} aria-labelledby={`emails-${group.audience}`}>
             <h2 id={`emails-${group.audience}`} className="mb-2 text-base font-semibold text-ink">

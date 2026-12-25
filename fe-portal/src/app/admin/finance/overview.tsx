@@ -17,7 +17,6 @@ import { useState } from "react";
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { formatSgd } from "@/lib/formatters";
 import {
-  NO_ENTITY_LABEL,
   SALE_CATEGORY_LABEL,
   type ClassPopularity,
   type FinanceOverview,
@@ -76,17 +75,14 @@ const CARD = "min-w-0 rounded-xl border border-border bg-card p-5 shadow-soft";
 
 function Panel({
   title,
-  subtitle,
   children,
 }: {
   title: string;
-  subtitle?: string;
   children: React.ReactNode;
 }) {
   return (
     <section className={`flex flex-col ${CARD}`}>
       <h2 className="text-base font-semibold text-ink">{title}</h2>
-      {subtitle && <p className="mt-1 text-xs text-muted">{subtitle}</p>}
       <div className="mt-5 flex flex-1 flex-col">{children}</div>
     </section>
   );
@@ -169,18 +165,15 @@ function MembersPanel({ data, entityName }: { data: FinanceOverview; entityName?
             the window. A reader scanning period figures will otherwise take it
             for one. */}
         <Stat
-          label="Active today"
+          label="With a live package today"
           value={String(members.active)}
-          hint={
-            entityName
-              ? `Holding a live ${entityName === NO_ENTITY_LABEL ? "package with no entity" : `${entityName} package`}, whatever the period`
-              : "Holding a live package, whatever the period"
-          }
+          hint={entityName ?? undefined}
         />
+        {/* Not narrowed by the Entity, so it says so beside figures that are. */}
         <Stat
-          label="Joined"
+          label="Joined in the period"
           value={String(members.joined)}
-          hint={entityName ? "New in the period, whole studio" : "New in the period"}
+          hint={entityName ? "Whole studio" : undefined}
         />
         {/* Money the studio is holding against nothing granted. It is
             deliberately outside the money chain: it is not revenue and must not
@@ -188,9 +181,9 @@ function MembersPanel({ data, entityName }: { data: FinanceOverview; entityName?
             the page entirely would be its own kind of lie. */}
         {held > 0 && (
           <Stat
-            label="Held on partial payments"
+            label="Held today on partial payments"
             value={formatSgd(held)}
-            hint={`Not revenue, not in Net. Held today, whatever the period${entityName ? ", whole studio" : ""}`}
+            hint={`Not in Net${entityName ? " · Whole studio" : ""}`}
           />
         )}
       </dl>
@@ -198,12 +191,12 @@ function MembersPanel({ data, entityName }: { data: FinanceOverview; entityName?
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <dt className="min-w-0">
         <span className="block text-sm font-medium text-ink">{label}</span>
-        <span className="mt-0.5 block text-xs text-muted">{hint}</span>
+        {hint && <span className="mt-0.5 block text-xs text-muted">{hint}</span>}
       </dt>
       <dd className="shrink-0 text-lg font-semibold text-ink">{value}</dd>
     </div>
@@ -226,7 +219,7 @@ function SalesByCategory({ data }: { data: FinanceOverview }) {
   const total = data.totals.gross_sgd;
 
   return (
-    <Panel title="What sold" subtitle="Gross sales by category">
+    <Panel title="Gross sales by category">
       {total === 0 ? (
         <Empty>Nothing sold in this period.</Empty>
       ) : (
@@ -351,7 +344,7 @@ function RankedList({ rows, noun }: { rows: RankedRow[]; noun: string }) {
 function ByInstructor({ data }: { data: FinanceOverview }) {
   const rows = data.by_instructor;
   return (
-    <Panel title="By instructor" subtitle="Pay owed for the period, and sessions with pay set">
+    <Panel title="Pay by instructor">
       {rows.length === 0 ? (
         <Empty>No priced sessions in this period.</Empty>
       ) : (
@@ -373,13 +366,8 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
 /* ---------------------------- Class popularity ----------------------------- */
 
 function ClassPopularityPanel({ rows }: { rows: ClassPopularity[] }) {
-  // All time has nothing before it to compare with.
-  const compared = rows.some((r) => r.previous != null);
   return (
-    <Panel
-      title="Class popularity"
-      subtitle={compared ? "Check-ins, and the change from the period before" : "Check-ins, not bookings"}
-    >
+    <Panel title="Check-ins by class">
       {rows.length === 0 ? (
         <Empty>No classes were attended in this period.</Empty>
       ) : (

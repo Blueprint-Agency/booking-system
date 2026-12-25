@@ -357,11 +357,9 @@ function FinanceScreen() {
   }
 
   return (
-    // Capped, or a wide monitor pulls every figure away from its label.
-    <div className="mx-auto max-w-[90rem]">
+    <div>
       <PageHeader
         title="Finance"
-        description="Money in and money out for the period: purchases, refunds and instructor pay."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -430,10 +428,7 @@ function FinanceScreen() {
         </div>
       )}
 
-      <h2 className="mt-10 text-lg font-semibold text-ink">Transactions</h2>
-      <p className="mt-1 text-xs text-muted">
-        Pay can be edited here. Purchases and refunds are the payment record and can&apos;t be changed.
-      </p>
+      <h2 className="mt-10 text-base font-semibold text-ink">Transactions</h2>
 
       {/* Filters — these narrow the table only, never the figures above. */}
       {/* On a phone each filter takes the full row — side by side they either
@@ -531,19 +526,17 @@ function FinanceScreen() {
         // A filter below the figures can empty the table while the period above
         // still has money in it: "nothing in this period" would contradict the
         // tiles on the same screen.
-        <div className="rounded-xl border border-border bg-card shadow-soft">
-          {type || q.trim() || location || method || needsPay ? (
-            <EmptyState
-              title="Nothing matches these filters"
-              description="No transaction in this period matches. Clear a filter to widen it."
-            />
-          ) : (
-            <EmptyState
-              title="Nothing in this period"
-              description="Purchases, refunds and completed sessions appear here."
-            />
-          )}
-        </div>
+        type || q.trim() || location || method || needsPay ? (
+          <EmptyState
+            title="Nothing matches these filters"
+            description="No transaction in this period matches. Clear a filter to widen it."
+          />
+        ) : (
+          <EmptyState
+            title="Nothing in this period"
+            description="Purchases, refunds and completed sessions appear here."
+          />
+        )
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {/* Phones get one card per transaction: twelve columns scrolled

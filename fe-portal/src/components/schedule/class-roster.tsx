@@ -205,7 +205,7 @@ export function ClassRoster({
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-ink">Booked customers ({rows.length})</h2>
+        <h2 className="text-base font-semibold text-ink">Booked customers ({rows.length})</h2>
         {rows.length > 0 && (
           <span className="text-xs text-muted">{attendedCount} checked in</span>
         )}

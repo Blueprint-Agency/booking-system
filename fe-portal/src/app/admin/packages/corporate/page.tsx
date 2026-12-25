@@ -8,6 +8,8 @@ import {
   PageHeader,
   Badge,
   EmptyState,
+  LIST_ROW,
+  ListHeader,
   Pagination,
   usePaged,
 } from "@/components/ui";
@@ -18,6 +20,8 @@ import { formatSgd, formatDate } from "@/lib/formatters";
 import { EntityBadge, EntityFilter } from "@/components/packages/entity-filter";
 import { filterByEntity, packageEntityFromApi } from "@/lib/entities";
 import { useEntities } from "@/lib/use-entities";
+
+const COLUMNS = "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_6rem]";
 
 interface ApiCorporatePackage {
   id: string;
@@ -71,10 +75,9 @@ export default function CorporatePackagesListPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div>
       <PageHeader
         title="Corporate Packages"
-        description="B2B offerings used to schedule corporate sessions. Admin-only — not visible to members."
         actions={
           <Link href="/admin/packages/corporate/new">
             <Button>
@@ -100,30 +103,32 @@ export default function CorporatePackagesListPage() {
         <div>
         <EntityFilter entities={entities} value={entityFilter} onChange={setEntityFilter} />
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+          <ListHeader columns={COLUMNS} labels={["Package", "Created", "Price", "Status"]} />
           <ul className="divide-y divide-border">
             {visible.map((p) => (
               <li key={p.id}>
                 <Link
                   href={`/admin/packages/corporate/${p.id}/edit`}
-                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-paper"
+                  className={`flex items-center justify-between gap-4 px-4 py-3 hover:bg-paper ${LIST_ROW} ${COLUMNS}`}
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 lg:contents">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="break-words font-medium text-ink">{p.name}</span>
                       <EntityBadge name={p.entityName} />
                     </div>
-                    <div className="mt-1 text-xs text-muted">
+                    <div className="mt-1 text-xs text-muted lg:mt-0">
                       {/* The price column is hidden on a phone; it rides here. */}
                       <span className="text-ink sm:hidden">
                         {formatSgd(Number(p.price_sgd))} ·{" "}
                       </span>
-                      Created {formatDate(timezone, p.created_at)}
+                      <span className="lg:hidden">Created </span>
+                      {formatDate(timezone, p.created_at)}
                     </div>
                   </div>
-                  <div className="hidden sm:block min-w-[110px] text-right text-sm text-ink">
+                  <div className="hidden min-w-[110px] text-right text-sm tabular-nums text-ink sm:block lg:text-left">
                     {formatSgd(Number(p.price_sgd))}
                   </div>
-                  <div className="shrink-0 text-right sm:min-w-[80px]">
+                  <div className="shrink-0 text-right sm:min-w-[80px] lg:text-left">
                     {p.status === "archived" ? (
                       <Badge tone="neutral">Archived</Badge>
                     ) : (

@@ -11,12 +11,12 @@
  * can be wrong, and it is wrong for everyone at once.
  *
  * The mark falls back to initials derived from the name, so a studio that has
- * uploaded no wordmark still gets its own letters and never another studio's.
+ * uploaded no logo still gets its own letters and never another studio's.
  */
 import { useBrand } from "@/components/brand/brand-provider";
 
 /** An initial per word, capped at three — the mark is a square, not a label. */
-function studioInitials(name: string): string {
+export function studioInitials(name: string): string {
   const letters = name
     .split(/\s+/)
     .filter(Boolean)
@@ -43,16 +43,23 @@ export function StudioMark({
 
   return (
     <>
-      <span
-        className={`grid place-items-center rounded-lg font-bold text-white ${box} ${gradient}`}
-      >
-        {brand.logoUrl ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={brand.logoUrl} alt="" className="h-full w-full rounded-lg object-cover" />
-        ) : (
-          studioInitials(brand.name)
-        )}
-      </span>
+      {brand.logoUrl ? (
+        // Whole, at its own shape: a wordmark cropped to a square says nothing.
+        <span className="shrink-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={brand.logoUrl}
+            alt=""
+            className={`w-auto object-contain ${size === "auth" ? "h-12 max-w-40" : "h-8 max-w-24"}`}
+          />
+        </span>
+      ) : (
+        <span
+          className={`grid shrink-0 place-items-center rounded-lg font-bold text-white ${box} ${gradient}`}
+        >
+          {studioInitials(brand.name)}
+        </span>
+      )}
       {size === "auth" ? (
         <div className="text-lg font-semibold tracking-tight text-ink">
           {brand.name}

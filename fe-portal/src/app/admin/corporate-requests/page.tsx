@@ -5,7 +5,17 @@ import { Loader2 } from "lucide-react";
 import { useRequestDeepLink } from "@/components/attention/deep-links";
 import { useAttention } from "@/components/attention/attention-provider";
 import { requestParam } from "@/lib/attention";
-import { PageHeader, Badge, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import {
+  Badge,
+  EmptyState,
+  FilterChips,
+  LIST_ROW,
+  ListHeader,
+  LoadFailure,
+  PageHeader,
+  Pagination,
+  usePaged,
+} from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -16,6 +26,8 @@ import { formatRelative, formatDateTime } from "@/lib/formatters";
 import type { CorporateRequest, CorporateRequestStatus } from "@/types";
 
 type Filter = CorporateRequestStatus | "all";
+
+const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_8rem_8rem]";
 
 const FILTER_LABEL: Record<Filter, string> = {
   pending: "Pending",
@@ -181,33 +193,15 @@ function CorporateRequestsView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader
-        title="Corporate Requests"
-        description="Triage corporate session requests. Schedule them into the timetable, then mark attended (or cancel)."
+    <div className="space-y-6">
+      <PageHeader title="Corporate Requests" />
+
+      <FilterChips
+        label="Filter requests"
+        value={tab}
+        onChange={setTab}
+        options={FILTERS.map((f) => ({ value: f, label: FILTER_LABEL[f] }))}
       />
-
-      <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
-        Corporate requests are shown across all locations — you pick the
-        location when the session is scheduled.
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {FILTERS.map((f) => (
-          <button
-            key={f}
-            type="button"
-            onClick={() => setTab(f)}
-            className={`h-9 rounded-full border px-3 text-xs transition sm:h-8 ${
-              tab === f
-                ? "border-accent bg-accent/10 text-ink"
-                : "border-border bg-card text-muted"
-            }`}
-          >
-            {FILTER_LABEL[f]}
-          </button>
-        ))}
-      </div>
 
       {actionError && (
         <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
@@ -224,19 +218,22 @@ function CorporateRequestsView() {
           <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
         </div>
       ) : requests.length === 0 ? (
-        <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted">
-          {tab === "pending"
-            ? "No pending requests."
-            : tab === "scheduled"
-              ? "No scheduled corporate requests yet."
-              : tab === "cancelled"
-                ? "No cancelled requests."
-                : tab === "attended"
-                  ? "No attended sessions yet."
-                  : "No requests."}
-        </div>
+        <EmptyState
+          title={
+            tab === "pending"
+              ? "No pending requests."
+              : tab === "scheduled"
+                ? "No scheduled corporate requests yet."
+                : tab === "cancelled"
+                  ? "No cancelled requests."
+                  : tab === "attended"
+                    ? "No attended sessions yet."
+                    : "No requests."
+          }
+        />
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+          <ListHeader columns={COLUMNS} labels={["Customer", "Request", "Status", "Received"]} />
           <ul className="divide-y divide-border">
             {visible.map((r) => (
               <li key={r.id}>
@@ -245,8 +242,8 @@ function CorporateRequestsView() {
                   onClick={() => setActiveId(r.id)}
                   className="block w-full px-4 py-3 text-left transition hover:bg-paper"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                    <div className="min-w-0 flex-1">
+                  <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 ${LIST_ROW} ${COLUMNS}`}>
+                    <div className="min-w-0 flex-1 lg:contents">
                       <div className="break-words font-medium text-ink">{r.client.name}</div>
                       <div className="break-words text-xs text-muted">
                         {r.package.name}
@@ -255,8 +252,10 @@ function CorporateRequestsView() {
                           : ""}
                       </div>
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
-                      <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+                    <div className="ml-auto flex shrink-0 items-center gap-2 lg:contents">
+                      <Badge tone={STATUS_TONE[r.status]} className="justify-self-start">
+                        {r.status}
+                      </Badge>
                       <span className="text-xs text-muted">
                         {formatRelative(r.createdAt)}
                       </span>

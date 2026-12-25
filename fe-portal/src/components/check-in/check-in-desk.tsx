@@ -345,16 +345,10 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     setView("rosters");
   };
 
-  const description =
-    audience === "admin"
-      ? "Scan a member's QR code or type their booking code. Rosters has today's sessions, to tick someone in by hand."
-      : "Scan a member's QR code or type their booking code for the sessions you teach today.";
-
   return (
     <div>
       <PageHeader
         title="Check-in"
-        description={description}
         actions={
           <Button
             type="button"
@@ -391,7 +385,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         hidden={view !== "scan"}
         className="mt-5"
       >
-        <div className="mx-auto max-w-5xl space-y-4">
+        <div className="space-y-4">
           <ResultBanner
             banner={banner}
             scanning={scanning}
@@ -408,7 +402,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
             <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
               <div className="mb-3 flex items-center gap-2">
                 <QrCode className="h-4 w-4 text-muted" />
-                <h2 className="text-sm font-semibold text-ink">Scan QR code</h2>
+                <h2 className="text-base font-semibold text-ink">Scan QR code</h2>
               </div>
               {/* Unmounted while Rosters is up, so a hidden camera never checks anyone in unseen. */}
               {view === "scan" && <QrScanner onToken={onQrToken} />}
@@ -418,7 +412,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
               <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
                 <div className="mb-3 flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-muted" />
-                  <h2 className="text-sm font-semibold text-ink">Type a booking code</h2>
+                  <h2 className="text-base font-semibold text-ink">Type a booking code</h2>
                 </div>
                 <form className="space-y-3" onSubmit={onCodeSubmit} noValidate>
                   <Label htmlFor="check-in-code" className="sr-only">
@@ -451,9 +445,6 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                     Check in
                   </Button>
                 </form>
-                <p className="mt-3 text-xs text-muted">
-                  Codes aren&apos;t case-sensitive. The code finds the member and their session on its own.
-                </p>
               </section>
 
               {current && (
@@ -482,19 +473,17 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
             className="rounded-xl border border-border bg-card"
           />
         ) : sessions.length === 0 ? (
-          <div className="rounded-xl border border-border bg-card shadow-soft">
-            <EmptyState
-              icon={CalendarX}
-              title={otherDay ? "No sessions that day" : "No sessions today"}
-              description={
-                otherDay
-                  ? "Nothing here for that day. The session may have been cancelled."
-                  : audience === "admin"
-                  ? "Nothing on the schedule here today. A scanned code still finds its own session."
-                  : "You aren't teaching anything today."
-              }
-            />
-          </div>
+          <EmptyState
+            icon={CalendarX}
+            title={otherDay ? "No sessions that day" : "No sessions today"}
+            description={
+              otherDay
+                ? "Nothing here for that day. The session may have been cancelled."
+                : audience === "admin"
+                ? "Nothing on the schedule here today. A scanned code still finds its own session."
+                : "You aren't teaching anything today."
+            }
+          />
         ) : (
           <div className="grid items-start gap-4 md:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:gap-6">
             <SessionRail

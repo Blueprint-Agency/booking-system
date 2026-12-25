@@ -3,7 +3,8 @@ import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, PageHeader, Textarea } from "@/components/ui";
+import { StudioLogoField } from "@/components/brand/studio-logo-field";
+import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Textarea } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -108,7 +109,7 @@ export default function BusinessDetailsPage() {
       <LoadFailure
         what="the business details"
         onRetry={() => setAttempt((n) => n + 1)}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
@@ -120,23 +121,15 @@ export default function BusinessDetailsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="space-y-6">
       {unsaved.dialog}
-      <PageHeader
-        title="Business details"
-        description="What your studio’s Receipts say about your business. Changes apply to Receipts issued after you save; Receipts already issued keep what they were issued with."
-      />
+      <PageHeader title="Business details" />
+
+      <StudioLogoField />
 
       <form onSubmit={handleSave} className="space-y-6">
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Your business</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              The Business name is the formal name your studio trades under, on its Receipts; the Display name
-              is what members know it as. The rest are printed on Receipts; leave any you don’t need blank.
-            </p>
-          </header>
-          <div className="space-y-4">
+        <FormSection title="Your business">
+          <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="business-name">Business name</Label>
               <Input
@@ -151,7 +144,7 @@ export default function BusinessDetailsPage() {
                 {nameError ? (
                   <span className="text-error">{nameError}</span>
                 ) : (
-                  "Your formal name, shown as the seller on every Receipt."
+                  "On receipts"
                 )}
               </p>
             </div>
@@ -169,7 +162,7 @@ export default function BusinessDetailsPage() {
                 {displayError ? (
                   <span className="text-error">{displayError}</span>
                 ) : (
-                  "The everyday name members see in your apps and emails."
+                  "In your apps and emails"
                 )}
               </p>
             </div>
@@ -181,7 +174,7 @@ export default function BusinessDetailsPage() {
                 maxLength={RECEIPT_DETAIL_LIMITS.registration_number}
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="col-span-full space-y-1.5">
               <Label htmlFor="receipt-address">Address</Label>
               <Textarea
                 id="receipt-address"
@@ -190,28 +183,20 @@ export default function BusinessDetailsPage() {
                 maxLength={RECEIPT_DETAIL_LIMITS.address}
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="receipt-footer">Footer note</Label>
+            <div className="col-span-full space-y-1.5">
+              <Label htmlFor="receipt-footer">Receipt footer</Label>
               <Textarea
                 id="receipt-footer"
                 {...field("footer")}
                 rows={3}
                 maxLength={RECEIPT_DETAIL_LIMITS.footer}
               />
-              <p className="text-xs text-muted">Printed at the foot of every Receipt.</p>
             </div>
-          </div>
-        </section>
+          </FieldGrid>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Receipt number</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Every Receipt is numbered in order with no gaps. Changing the prefix does not restart the
-              count.
-            </p>
-          </header>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <FormSection title="Receipt number">
+          <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="receipt-prefix">Prefix</Label>
               <Input
@@ -230,10 +215,9 @@ export default function BusinessDetailsPage() {
               <p className="font-mono text-lg tabular-nums text-ink" aria-live="polite">
                 {receiptNumberPreview(draft.prefix, nextSequence)}
               </p>
-              <p className="text-xs text-muted">The number your next Receipt will take.</p>
             </div>
-          </div>
-        </section>
+          </FieldGrid>
+        </FormSection>
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" disabled={!dirty || saving} onClick={() => setDraft(saved)}>

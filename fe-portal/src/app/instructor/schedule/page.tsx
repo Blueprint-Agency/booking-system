@@ -233,11 +233,6 @@ export default function InstructorSchedulePage() {
     <div>
       <PageHeader
         title={studio ? "Studio schedule" : "My schedule"}
-        description={
-          studio
-            ? "Everything on at the studio: every instructor's classes with their bookings, private sessions, workshops and corporate sessions."
-            : "Your classes, private sessions, workshops and corporate sessions."
-        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Select

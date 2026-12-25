@@ -230,6 +230,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     {
       id: id('policy', 'global'),
       tenant_id: tenantId,
+      cancel_cap_enabled: config.policy.cancelCapEnabled,
       cancel_cap_count: config.policy.cancelCapCount,
       cancel_cap_cycle_days: config.policy.cancelCapCycleDays,
       class_window_hours: config.policy.classWindowHours,

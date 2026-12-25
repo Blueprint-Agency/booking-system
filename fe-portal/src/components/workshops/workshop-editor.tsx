@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, LoadFailure, PageHeader, Badge, StatusBadge } from "@/components/ui";
+import { Button, FormSection, Input, Label, LoadFailure, PageHeader, StatusBadge } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
@@ -441,7 +441,7 @@ export function WorkshopEditor({
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8 pb-12">
+    <div className="space-y-6">
       <div>
         <Link
           href={back.href}
@@ -451,11 +451,6 @@ export function WorkshopEditor({
         </Link>
         <PageHeader
           title={initial ? "Edit workshop" : "New workshop"}
-          description={
-            initial
-              ? "Edit basics, days, and pricing tiers."
-              : "Configure basics first, then days, then pricing tiers."
-          }
           actions={
             !initial ? undefined : initial.lifecycle === "active" ? (
               <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
@@ -650,10 +645,6 @@ export function WorkshopEditor({
       </Section>
 
       <Section title="Promotions" step="4">
-        <p className="text-xs text-muted">
-          Promotions apply uniformly across every pricing tier. The highest tier price
-          previews the effective price.
-        </p>
         <PromotionsEditor
           basePriceSgd={Math.max(0, ...tiers.map((t) => t.priceSgd))}
           value={promotions}
@@ -691,23 +682,14 @@ export function WorkshopEditor({
 function Section({
   title,
   step,
-  note,
   children,
 }: {
   title: string;
   step: string;
-  note?: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        <Badge tone="neutral">{step}</Badge>
-        {note && <span className="text-xs text-muted">{note}</span>}
-      </div>
-      {children}
-    </section>
+    <FormSection title={`${step}. ${title}`}>{children}</FormSection>
   );
 }
 

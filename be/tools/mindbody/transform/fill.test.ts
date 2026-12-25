@@ -243,6 +243,23 @@ test('the policy the answers decide wins over the window the reports suggest and
   assert.equal(c.policy.cancelCapCycleDays, 30, 'a figure the answers leave out keeps its default')
 })
 
+test('answers that switch the Cancellation Cap off reach the studio\'s policy row; answers that say nothing leave it on', async () => {
+  const reports = await readReports(path.join(FIXTURES, 'reports'))
+  const asOf = dateOfIso(AS_OF.slice(0, 10))
+  const facts = reportFacts(reports, asOf, { offSiteVenues: ANSWERS.offSiteVenues })
+  const policyRow = async (policy: StudioAnswers['policy']) => {
+    const c = fillConfigs(starterConfig(reports, AS_OF), { ...ANSWERS, policy }, facts, staffFacts(reports, asOf)).local!
+    // The fixture studio, with the policy as fill writes it.
+    const config = { ...JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')), policy: c.policy }
+    const { archive } = await transformMindbody({ reportsDir: path.join(FIXTURES, 'reports'), config, tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a' })
+    return archive.rows.global_policy![0]!
+  }
+  const off = await policyRow({ cancelCapEnabled: false, classWindowHours: 2 })
+  assert.equal(off.cancel_cap_enabled, false)
+  assert.equal(off.class_window_hours, 2)
+  assert.equal((await policyRow(undefined)).cancel_cap_enabled, true)
+})
+
 test('every PT package is Instructor-Bound but those the answers except; instructors take the default permissions but those named', async () => {
   const notes: string[] = []
   const c = await decided(notes)

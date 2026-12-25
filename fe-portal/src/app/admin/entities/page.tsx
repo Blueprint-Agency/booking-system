@@ -95,10 +95,9 @@ export default function EntitiesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       <PageHeader
         title="Entities"
-        description="What your studio sells packages under, such as Yoga or Pilates. Members see them in this order. A studio with one entity looks no different to its members."
         actions={
           <Button onClick={() => setDialog({ kind: "create" })} disabled={loading || failed}>
             <Plus className="h-4 w-4" /> Add entity
@@ -121,7 +120,10 @@ export default function EntitiesPage() {
       ) : (
         <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {entities.map((entity, index) => (
-            <li key={entity.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+            <li
+              key={entity.id}
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
+            >
               <div className="min-w-0 flex-1">
                 <div className="break-words text-sm font-medium text-ink">{entity.name}</div>
                 <div className="mt-0.5 text-xs text-muted">/{entity.slug}</div>

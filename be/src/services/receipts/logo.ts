@@ -11,8 +11,8 @@ import { inflateSync } from 'node:zlib'
 import { outbound } from '../../lib/outbound'
 import { logger } from '../../shared/logger'
 
-/** Bigger than any logo needs to be, small enough to hold in memory per request. */
-const MAX_LOGO_BYTES = 2 * 1024 * 1024
+/** Bigger than any logo needs to be, small enough to hold in memory per request. An upload is held to it too. */
+export const LOGO_MAX_BYTES = 2 * 1024 * 1024
 /** Width × height: a logo drawn 160 points wide needs nowhere near this many. */
 const MAX_LOGO_PIXELS = 4096 * 4096
 
@@ -37,7 +37,7 @@ export async function studioLogo(url: string | null): Promise<Buffer | null> {
   } catch {
     return null
   }
-  if (!drawable(bytes)) {
+  if (!drawableLogo(bytes)) {
     logger.warn({ host: target.host, bytes: bytes.length }, 'studio logo is not a PNG or JPEG PDFKit can draw')
     return null
   }
@@ -54,9 +54,9 @@ async function fetchCapped(url: URL, signal: AbortSignal): Promise<Buffer> {
   let size = 0
   for await (const chunk of res.body) {
     size += chunk.byteLength
-    if (size > MAX_LOGO_BYTES) {
+    if (size > LOGO_MAX_BYTES) {
       await res.body.cancel().catch(() => {})
-      throw new Error(`logo is over ${MAX_LOGO_BYTES} bytes`)
+      throw new Error(`logo is over ${LOGO_MAX_BYTES} bytes`)
     }
     chunks.push(Buffer.from(chunk))
   }
@@ -68,7 +68,7 @@ async function fetchCapped(url: URL, signal: AbortSignal): Promise<Buffer> {
  * PDFKit decodes one in a callback that throws where nothing can catch it, so a
  * damaged PNG must never reach it.
  */
-function drawable(bytes: Buffer): boolean {
+export function drawableLogo(bytes: Buffer): boolean {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true
   if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return false
   try {

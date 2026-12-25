@@ -176,14 +176,9 @@ export default function RoomsPage() {
   const archived = rooms.filter((r) => r.archivedAt);
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       <PageHeader
         title="Rooms"
-        description={
-          activeLocationName
-            ? `Physical spaces at ${activeLocationName}. Switch location to manage another's rooms. Each scheduled class, workshop day, and PT session is assigned a room — the scheduler blocks two sessions sharing a room at overlapping times.`
-            : "Physical spaces per location. Each scheduled class, workshop day, and PT session is assigned a room — the scheduler blocks two sessions sharing a room at overlapping times."
-        }
         actions={
           <Button onClick={() => setDialog({ kind: "create" })} disabled={!activeLocationId}>
             <Plus className="h-4 w-4" /> Add room
@@ -290,7 +285,7 @@ function RoomList({
           return (
             <li
               key={room.id}
-              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3"
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">

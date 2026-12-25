@@ -30,7 +30,7 @@ export function DifficultyBadge({ difficulty }: { difficulty: ClassDifficulty })
 
 export function DetailFrame({ back, children }: { back: DetailBack; children: React.ReactNode }) {
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <Link
         href={back.href}
         className="mb-2 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-ink sm:min-h-0"
@@ -74,8 +74,8 @@ export function DetailHeader({
 export function DetailSection({ children }: { children: React.ReactNode }) {
   return (
     <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="mb-4 text-sm font-semibold text-ink">Details</h2>
-      <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">{children}</dl>
+      <h2 className="mb-4 text-base font-semibold text-ink">Details</h2>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
     </section>
   );
 }

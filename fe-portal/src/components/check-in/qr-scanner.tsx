@@ -208,7 +208,8 @@ export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
   return (
     <div>
       <div
-        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-paper text-muted"
+        // Never so tall, on a wide screen, that its button falls off the bottom.
+        className="relative flex aspect-[4/3] max-h-[55dvh] w-full items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-paper text-muted"
         aria-live="polite"
       >
         <video

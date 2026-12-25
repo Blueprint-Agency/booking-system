@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Loader2, Check } from "lucide-react";
-import { Button, PageHeader, Input, Label, Textarea, Badge } from "@/components/ui";
+import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, Badge } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
@@ -169,34 +169,29 @@ export default function EditCorporatePackagePage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-2xl">
-        <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+      <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
       </div>
     );
   }
 
   if (loadError || !row) {
     return (
-      <div className="mx-auto max-w-2xl">
-        <LoadFailure
-          what="the corporate package"
-          detail={loadError ?? undefined}
-          onRetry={load}
-          className="rounded-xl border border-border bg-card"
-        />
-      </div>
+      <LoadFailure
+        what="the corporate package"
+        detail={loadError ?? undefined}
+        onRetry={load}
+        className="rounded-xl border border-border bg-card"
+      />
     );
   }
 
   const isArchived = row.status === "archived";
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="Edit corporate package"
-        description="B2B offering. Not visible to members."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {isArchived ? (
@@ -229,51 +224,52 @@ export default function EditCorporatePackagePage() {
         </div>
       )}
 
-      <form
-        onSubmit={onSave}
-        className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
-      >
-        <EntityPicker
-          value={entityId}
-          onChange={pickEntity}
-          saved={row.entity_id ? { id: row.entity_id, name: row.entity?.name ?? null } : null}
-          previewPath={`/portal/admin/corporate-packages/${row.id}/entity-preview`}
-          onReady={setEntityReady}
-        />
+      <form onSubmit={onSave} className="space-y-6">
+        <FormSection title="Package">
+          <FieldGrid>
+            <EntityPicker
+              value={entityId}
+              onChange={pickEntity}
+              saved={row.entity_id ? { id: row.entity_id, name: row.entity?.name ?? null } : null}
+              previewPath={`/portal/admin/corporate-packages/${row.id}/entity-preview`}
+              onReady={setEntityReady}
+            />
 
-        <div className="space-y-1.5">
-          <Label htmlFor="cp-name">Name</Label>
-          <Input
-            id="cp-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={200}
-            required
-          />
-        </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cp-name">Name</Label>
+              <Input
+                id="cp-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={200}
+                required
+              />
+            </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="cp-description">Description</Label>
-          <Textarea
-            id="cp-description"
-            rows={4}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cp-price">Price (SGD)</Label>
+              <Input
+                id="cp-price"
+                type="number"
+                step="0.01"
+                min="0"
+                value={priceSgd}
+                onChange={(e) => setPriceSgd(e.target.value)}
+                required
+              />
+            </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="cp-price">Price (SGD)</Label>
-          <Input
-            id="cp-price"
-            type="number"
-            step="0.01"
-            min="0"
-            value={priceSgd}
-            onChange={(e) => setPriceSgd(e.target.value)}
-            required
-          />
-        </div>
+            <div className="col-span-full space-y-1.5">
+              <Label htmlFor="cp-description">Description</Label>
+              <Textarea
+                id="cp-description"
+                rows={4}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+          </FieldGrid>
+        </FormSection>
 
         {saveError && (
           <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
@@ -281,7 +277,7 @@ export default function EditCorporatePackagePage() {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
+        <div className="flex items-center justify-between gap-2">
           <div className="text-xs text-muted">
             {savedAt && !saving && (
               <span className="inline-flex items-center gap-1 text-sage">
