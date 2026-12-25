@@ -202,6 +202,7 @@ Per `admin-restructure.md` §9 and `fe-client-features.md` §5.2, the client-fac
 | GET | `/paynow` | `{ payments: [{ id, kind, item_name, amount_sgd, status, submitted_at, reject_reason, created_at }] }`: submitted ones, unpaid ones from the last day, and ones marked not received in the last 14 days. |
 | GET | `/paynow/:id` | One payment, with `qr_url` while it is `awaiting` and `whatsapp: { number, message }`, the message filled in from the studio's own template. `404 paynow_payment_not_found` for anyone else's. |
 | POST | `/paynow/:id/submit` | "I've made the payment": `awaiting` → `submitted`, and nothing else. No grant and no payment row. A repeat is harmless; `409 paynow_payment_not_pending` once it was cancelled or marked not received. Never refused over a Promo Code: the member submits after the money has left, so it is accepted even when the capped code it was priced with ran out after its 31-minute hold lapsed, and the code may then go one over its cap. |
+| POST | `/paynow/:id/cancel` | The member takes back "I've made the payment": `submitted` → `cancelled`. Frees a held Promo Code and leaves staff's list; staff can still confirm it if the money turns up. A repeat is harmless; `409 paynow_payment_not_pending` before it is submitted or once staff have decided. |
 
 ### `receipts.ts` (#384)
 The member's own **Receipts**: the studio's record of each completed Purchase, read exactly as it was issued (backend-architecture § `receipts`). Replaces the `invoices` stub, which answered 501.

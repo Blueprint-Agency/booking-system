@@ -533,6 +533,7 @@ const PAYMENT_PAGE_LIFETIME_MS = 24 * 60 * 60 * 1000
  * Open workshop Purchases for this tier that a member can still pay into:
  * unpaid ones whose payment page may still be live, part-paid ones, and ones
  * the member says they paid by PayNow, which wait on staff however long that is.
+ * A PayNow Payment that was cancelled or not received has no page left to pay on.
  */
 export async function payableSalesOfWorkshopTier(
   tenantId: string,
@@ -540,9 +541,10 @@ export async function payableSalesOfWorkshopTier(
 ): Promise<{ unpaid: number; partPaid: number; paynow: number }> {
   const pageOpenSince = new Date(clockNow().getTime() - PAYMENT_PAGE_LIFETIME_MS).toISOString()
   const paynow = sql`${paynowPayments.status} is not distinct from 'submitted'`
+  const payable = sql`(${paynowPayments.status} is null or ${paynowPayments.status} = 'awaiting')`
   const [row] = await db
     .select({
-      unpaid: sql<number>`count(*) filter (where not (${paynow}) and ${purchases.partPaidAt} is null and ${purchases.createdAt} > ${pageOpenSince}::timestamptz)`,
+      unpaid: sql<number>`count(*) filter (where ${payable} and ${purchases.partPaidAt} is null and ${purchases.createdAt} > ${pageOpenSince}::timestamptz)`,
       partPaid: sql<number>`count(*) filter (where ${purchases.partPaidAt} is not null)`,
       paynow: sql<number>`count(*) filter (where ${paynow})`,
     })

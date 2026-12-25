@@ -16,6 +16,7 @@ test("PAY-98 each decision reads as what happened", () => {
   assert.equal(decisionTag({ status: "confirmed", refunded: false }).label, "Confirmed");
   assert.equal(decisionTag({ status: "confirmed", refunded: true }).label, "Refunded");
   assert.equal(decisionTag({ status: "rejected", refunded: false }).label, "Not received");
+  assert.equal(decisionTag({ status: "cancelled", refunded: false }).label, "Cancelled by customer");
 });
 
 test("PAY-98 refunding a PayNow payment tells the admin to send the money themselves, and never to wait for Stripe", () => {

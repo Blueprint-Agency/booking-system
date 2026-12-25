@@ -20,6 +20,7 @@ import {
 import { startPayment } from '../../services/billing/start-payment'
 import { paynowOffered } from '../../services/paynow/settings'
 import {
+  cancelPaynowPayment,
   listMemberPaynowPayments,
   memberPaynowPayment,
   submitPaynowPayment,
@@ -391,8 +392,8 @@ const app = new Hono()
     })
   })
   // PayNow Payments: checkouts paid by the studio's own QR. The member's list,
-  // one payment's page, and "I've paid", which puts it in front of staff and
-  // grants nothing.
+  // one payment's page, "I've paid", which puts it in front of staff and grants
+  // nothing, and taking that back.
   .get('/paynow', async c => {
     const rows = await listMemberPaynowPayments(tenantId(c), c.get('clientId'))
     return c.json({ payments: rows.map(serializePaynowPayment) })
@@ -403,6 +404,11 @@ const app = new Hono()
   .post('/paynow/:id/submit', zValidator('param', purchaseParam), async c => {
     const { id } = c.req.valid('param')
     await submitPaynowPayment(tenantId(c), c.get('clientId'), id)
+    return c.json(serializePaynowPage(await memberPaynowPayment(tenantId(c), c.get('clientId'), id)))
+  })
+  .post('/paynow/:id/cancel', zValidator('param', purchaseParam), async c => {
+    const { id } = c.req.valid('param')
+    await cancelPaynowPayment(tenantId(c), c.get('clientId'), id)
     return c.json(serializePaynowPage(await memberPaynowPayment(tenantId(c), c.get('clientId'), id)))
   })
   // Unfinished purchases — a Balance the member left outstanding. They do not

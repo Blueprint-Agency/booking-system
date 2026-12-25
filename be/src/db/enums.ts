@@ -288,7 +288,8 @@ export const paymentProviderEnum = pgEnum('payment_provider', ['stripe', 'paynow
  * `submitted` — the member says they paid. Pending confirmation by staff.
  * `confirmed` — staff saw the money: recorded, and what was bought is granted.
  * `rejected` — staff found no such payment. Nothing was granted.
- * `cancelled` — replaced by a later checkout before the member said they paid.
+ * `cancelled` — taken back by the member after they said they paid, or replaced
+ * by a later checkout before they did (`submitted_at` is null).
  */
 export const paynowPaymentStatusEnum = pgEnum('paynow_payment_status', [
   'awaiting',

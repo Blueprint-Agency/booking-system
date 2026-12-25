@@ -17,7 +17,9 @@ the money arrived.
   message, and switches it on (`tenant_paynow_settings`). No studio's QR or number is in the code. It
   needs no Payment Account, so a studio without one can still sell.
 - **What the member says grants nothing.** "I've made the payment" moves the PayNow Payment to
-  `submitted` and puts it in front of staff. The Purchase stays open.
+  `submitted` and puts it in front of staff. The Purchase stays open. The member can cancel it until
+  staff decide, and staff can still confirm a cancelled one if the money is there. Cancelling gives
+  its Promo Code back, so it is confirmed only while the member has the code on no other sale.
 - **An admin confirms, and that is the payment.** Confirming runs the steps a paid card checkout runs
   (`deliver` in `services/billing/webhook-handler.ts`), on the terms frozen at checkout. It writes a
   `stripe_payments` row with `provider = 'paynow'`, so the Balance, the Receipt, Finance and Refunds

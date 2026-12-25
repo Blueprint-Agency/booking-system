@@ -52,7 +52,7 @@ export const paynowPayments = pgTable(
     status: paynowPaymentStatusEnum('status').notNull().default('awaiting'),
     /** When the member said they had paid. */
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
-    /** When staff confirmed or rejected it, and who. */
+    /** When staff confirmed or rejected it, and who. Nobody when the member cancelled it. */
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     decidedByStaffId: uuid('decided_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
     /** Why staff rejected it. Shown to the member. */

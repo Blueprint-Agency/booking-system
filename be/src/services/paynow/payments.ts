@@ -5,12 +5,13 @@
  * Three steps, each somebody's act. Checkout opens the Purchase and shows the QR
  * (`awaiting`); the member says they paid (`submitted`); staff find the money in
  * the studio's account and confirm it (`confirmed`), or do not (`rejected`).
+ * Until staff decide, the member can take it back (`cancelled`).
  *
  * **What the member says never grants anything.** The Purchase stays open until
  * staff confirm, and confirming runs the same steps a paid card checkout does
  * (`deliverPaynowPayment`), on the terms frozen when the member was quoted.
  */
-import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { auditLog, purchases } from '../../db/schema/ledger'
@@ -22,7 +23,7 @@ import { openCheckoutPurchase, type CheckoutSale } from '../billing/checkout-ses
 import { purchaseById, type PurchaseRow } from '../billing/purchases'
 import { unwindRefundForTenant } from '../billing/refunds'
 import { deliverPaynowPayment } from '../billing/webhook-handler'
-import { keepPromoCodeHold, releasePromoCodeHold } from '../packages/promo-redemption'
+import { keepPromoCodeHold, reclaimPromoCodeHold, releasePromoCodeHold } from '../packages/promo-redemption'
 import { assertWorkshopBookable } from '../workshops/book'
 import { sendPaynowRejectedEmail } from '../notifications/send-notices'
 import { fillMessage } from './message'
@@ -34,7 +35,7 @@ export type PaynowStatus = (typeof paynowPayments.$inferSelect)['status']
 const AWAITING_SHOWN = sql`interval '24 hours'`
 /** How long a rejected payment stays on it, so the member learns why. */
 const REJECTED_SHOWN = sql`interval '14 days'`
-/** How many decided payments the staff page lists. */
+/** How many payments the staff page lists of those staff decided, and of those members cancelled. */
 const HISTORY_LIMIT = 50
 
 export interface PaynowPaymentView {
@@ -163,6 +164,32 @@ export async function submitPaynowPayment(tenantId: string, clientId: string, id
   if (promoCodeId) await keepPromoCodeHold({ tenantId, promoCodeId, clientId })
 }
 
+/**
+ * The member takes back "I've paid", pressed by mistake. Nothing was granted,
+ * so nothing is undone: it leaves staff's list and frees a held Promo Code.
+ * Staff can still confirm it, for a member who had paid after all. A second tap
+ * finds it done.
+ */
+export async function cancelPaynowPayment(tenantId: string, clientId: string, id: string): Promise<void> {
+  await db.transaction(async () => {
+    const row = await lockPayment(tenantId, id)
+    const purchase = row && (await purchaseById(tenantId, row.purchaseId))
+    if (!row || purchase?.clientId !== clientId) throw new NotFoundError('paynow_payment_not_found')
+    if (row.status === 'cancelled') return
+    if (row.status !== 'submitted') {
+      throw new ConflictError('paynow_payment_not_pending', {
+        message: "This payment isn't waiting for the studio, so it can't be cancelled.",
+      })
+    }
+    await db
+      .update(paynowPayments)
+      .set({ status: 'cancelled', decidedAt: new Date() })
+      .where(and(eq(paynowPayments.tenantId, tenantId), eq(paynowPayments.id, id)))
+    const promoCodeId = promoCodeOf(purchase)
+    if (promoCodeId) await releasePromoCodeHold({ tenantId, promoCodeId, clientId })
+  })
+}
+
 // ── Staff ───────────────────────────────────────────────────────────────────
 
 export interface StaffPaynowPayment extends PaynowPaymentView {
@@ -216,12 +243,29 @@ export async function countPendingPaynowPayments(tenantId: string): Promise<numb
   return Number(row?.n ?? 0)
 }
 
-/** The latest payments staff have confirmed or rejected, newest first. */
+/**
+ * The latest payments that stopped waiting on staff, newest first: confirmed,
+ * rejected, or taken back by the member. A checkout replaced before the member
+ * said they paid was never in front of staff, so it is not here either.
+ *
+ * Cancelled ones have a limit of their own: members make them without staff, and
+ * a run of them must not push out a confirmed sale, whose Refund button is here.
+ */
 export async function listDecidedPaynowPayments(tenantId: string): Promise<StaffPaynowPayment[]> {
-  return staffRows()
-    .where(and(eq(paynowPayments.tenantId, tenantId), inArray(paynowPayments.status, ['confirmed', 'rejected'])))
-    .orderBy(desc(paynowPayments.decidedAt))
-    .limit(HISTORY_LIMIT)
+  const latest = (statuses: PaynowStatus[]) =>
+    staffRows()
+      .where(
+        and(
+          eq(paynowPayments.tenantId, tenantId),
+          inArray(paynowPayments.status, statuses),
+          isNotNull(paynowPayments.submittedAt),
+        ),
+      )
+      .orderBy(desc(paynowPayments.decidedAt))
+      .limit(HISTORY_LIMIT)
+  const decided = await latest(['confirmed', 'rejected'])
+  const cancelled = await latest(['cancelled'])
+  return [...decided, ...cancelled].sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
 }
 
 async function lockPayment(tenantId: string, id: string) {
@@ -239,37 +283,55 @@ const promoCodeOf = (purchase: PurchaseRow): string | null =>
 /**
  * Why a payment staff want to confirm cannot be granted, for each refusal the
  * grant can make. The money is in the studio's own account, so each one ends
- * with what staff can do about it.
+ * with what staff can do about it: `undo`, which for a payment already off their
+ * list is only to send the money back.
  */
-const GRANT_REFUSALS: Partial<Record<ErrorCode, string>> = {
-  trial_already_used:
-    'This member has already used their trial, so it can’t be added again. Send the money back, then mark this payment as not received.',
-  already_booked:
-    'This member already has a place in this workshop. Send the money back, then mark this payment as not received.',
-  workshop_full:
-    'This workshop has filled up since they paid. Add a place to it and confirm again, or send the money back and mark this payment as not received.',
-  workshop_tier_not_found:
-    'This workshop option has been removed since they paid. Send the money back, then mark this payment as not received.',
-  cross_location_already_added:
-    'This member’s plan already covers every location. Send the money back, then mark this payment as not received.',
+const GRANT_REFUSALS: Partial<Record<ErrorCode, (undo: string) => string>> = {
+  trial_already_used: undo =>
+    `This member has already used their trial, so it can’t be added again. Please ${undo}.`,
+  already_booked: undo => `This member already has a place in this workshop. Please ${undo}.`,
+  workshop_full: undo =>
+    `This workshop has filled up since they paid. Add a place to it and confirm again, or ${undo}.`,
+  workshop_tier_not_found: undo =>
+    `This workshop option has been removed since they paid. Please ${undo}.`,
+  cross_location_already_added: undo => `This member’s plan already covers every location. Please ${undo}.`,
+  promo_code_invalid: undo =>
+    `This member has since used this payment’s promo code on another purchase, so it can’t be added at the discounted price. Please ${undo}.`,
+  checkout_session_busy: () =>
+    'This member has another payment page open with the same promo code. Wait a moment, then confirm again.',
 }
 
 /**
  * Staff have seen the money. Records it and grants what was bought, or refuses
  * and records nothing.
  *
- * A rejected payment can still be confirmed: money that shows up late is found
- * this way. Two staff confirming at once take turns on the row, and the second
- * is told it is done.
+ * A payment staff rejected, or the member cancelled after saying they paid, can
+ * still be confirmed: money that shows up anyway is found this way. Two staff
+ * confirming at once take turns on the row, and the second is told it is done.
  */
 export async function confirmPaynowPayment(tenantId: string, id: string, staffId: string): Promise<void> {
+  let undo = 'send the money back, then mark this payment as not received'
   try {
     await db.transaction(async () => {
       const row = await lockPayment(tenantId, id)
       if (!row) throw new NotFoundError('paynow_payment_not_found')
       const purchase = await purchaseById(tenantId, row.purchaseId, { lock: true })
-      if (!purchase?.clientId || purchase.status !== 'open' || !['submitted', 'rejected'].includes(row.status)) {
+      const confirmable = row.submittedAt !== null && row.status !== 'confirmed'
+      if (!purchase?.clientId || purchase.status !== 'open' || !confirmable) {
         throw notPending(row.status)
+      }
+      // Rejected or cancelled, it gave its Promo Code back: it needs it again.
+      if (row.status !== 'submitted') {
+        undo = 'send the money back'
+        const promoCodeId = promoCodeOf(purchase)
+        if (promoCodeId) {
+          await reclaimPromoCodeHold({
+            tenantId,
+            promoCodeId,
+            clientId: purchase.clientId,
+            productName: (purchase.metadata as Record<string, string>).item_name ?? '',
+          })
+        }
       }
 
       // A card is refused before it is charged for a full workshop, and the two
@@ -297,7 +359,7 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
     })
   } catch (err) {
     const message = err instanceof AppError ? GRANT_REFUSALS[err.code as ErrorCode] : undefined
-    if (message) throw new ConflictError((err as AppError).code as ErrorCode, { message })
+    if (message) throw new ConflictError((err as AppError).code as ErrorCode, { message: message(undo) })
     throw err
   }
 }
@@ -360,7 +422,9 @@ const notPending = (status: PaynowStatus) =>
         ? 'This payment has already been confirmed.'
         : status === 'rejected'
           ? 'This payment has already been marked as not received.'
-          : "This payment isn't waiting to be confirmed.",
+          : status === 'cancelled'
+            ? 'The customer has cancelled this payment.'
+            : "This payment isn't waiting to be confirmed.",
   })
 
 const decide = (

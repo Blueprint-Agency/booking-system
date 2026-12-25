@@ -453,12 +453,50 @@ const PAYNOW_REVIEW_DAYS = 14
 export const keepPromoCodeHold = (args: { tenantId: string; promoCodeId: string; clientId: string }): Promise<void> =>
   setHeldUntil(args, new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000))
 
-/** Give the place back at once: the PayNow Payment it was kept for was rejected. */
+/** Give the place back at once: the PayNow Payment it was kept for was rejected or cancelled. */
 export const releasePromoCodeHold = (args: {
   tenantId: string
   promoCodeId: string
   clientId: string
 }): Promise<void> => setHeldUntil(args, clockNow())
+
+/**
+ * Put the code back on a PayNow Payment whose place was given up: one staff
+ * rejected or the member cancelled, that staff now confirm. Its price already
+ * has the discount in it, so the member must not have the code anywhere else.
+ * Refused when it was spent, or waits on staff, on another sale since; a newer
+ * checkout still unpaid is ended, as a newer checkout ends an older one.
+ */
+export async function reclaimPromoCodeHold(args: {
+  tenantId: string
+  promoCodeId: string
+  clientId: string
+  productName: string
+}): Promise<void> {
+  const { tenantId, promoCodeId, clientId, productName } = args
+  await db.transaction(async tx => {
+    // The lock a checkout takes, so the two take turns on the code.
+    await tx
+      .select({ id: promoCodes.id })
+      .from(promoCodes)
+      .where(and(eq(promoCodes.tenantId, tenantId), eq(promoCodes.id, promoCodeId)))
+      .for('update')
+    const [held] = await tx
+      .select({ id: promoCodeRedemptions.id })
+      .from(promoCodeRedemptions)
+      .where(
+        and(
+          eq(promoCodeRedemptions.tenantId, tenantId),
+          eq(promoCodeRedemptions.promoCodeId, promoCodeId),
+          eq(promoCodeRedemptions.clientId, clientId),
+          eq(promoCodeRedemptions.status, 'held'),
+        ),
+      )
+      .limit(1)
+    if (!held) refuse('already_redeemed', productName)
+    await endEarlierCheckouts(tx, tenantId, clientId, promoCodeId, productName)
+  })
+}
 
 async function setHeldUntil(
   args: { tenantId: string; promoCodeId: string; clientId: string },

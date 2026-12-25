@@ -2,17 +2,18 @@
 
 /**
  * One PayNow checkout: pay the studio's QR, say so, message the studio, and
- * wait for its staff to confirm. The backend says which of those this payment
+ * wait for its staff to confirm, or take it back. The backend says which of those this payment
  * is at; this page only draws it.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CheckCircle2, CircleAlert, Clock, Loader2, MessageCircle, QrCode } from "lucide-react";
+import { CancelPaynowSheet } from "@/components/checkout/cancel-paynow-sheet";
 import { CheckoutFrame, checkoutCardClass } from "@/components/checkout/checkout-frame";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { EmptyState } from "@/components/ui/empty-state";
-import { BTN_PRIMARY, BTN_SECONDARY, NOTE } from "@/components/ui/styles";
+import { BTN_CANCEL, BTN_PRIMARY, BTN_SECONDARY, NOTE } from "@/components/ui/styles";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError, useApi } from "@/lib/api";
 import { checkoutErrorMessage, type CheckoutErrorBody } from "@/lib/checkout-messages";
@@ -35,6 +36,7 @@ export default function PaynowPaymentPageRoute() {
   const [failure, setFailure] = useState<"missing" | "error" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [askingCancel, setAskingCancel] = useState(false);
 
   const load = useCallback(
     async (quiet = false) => {
@@ -187,6 +189,24 @@ export default function PaynowPaymentPageRoute() {
             <Link href="/account" className={cn(BTN_SECONDARY, "mt-3 w-full")}>
               Go to my account
             </Link>
+            <button type="button" onClick={() => setAskingCancel(true)} className={cn(BTN_CANCEL, "mt-3 min-h-[48px] w-full")}>
+              Cancel request
+            </button>
+            {askingCancel && (
+              <CancelPaynowSheet
+                payment={payment}
+                onCancelled={(cancelled) => {
+                  setPayment(cancelled);
+                  setAskingCancel(false);
+                  window.scrollTo({ top: 0 });
+                }}
+                onStale={() => {
+                  setAskingCancel(false);
+                  void load(true);
+                }}
+                onClose={() => setAskingCancel(false)}
+              />
+            )}
           </>
         )}
 
@@ -223,7 +243,27 @@ export default function PaynowPaymentPageRoute() {
           </>
         )}
 
-        {payment.status === "cancelled" && (
+        {payment.status === "cancelled" && payment.submitted_at && (
+          <>
+            <StateIcon icon={CircleAlert} className="bg-ink/5 text-muted" />
+            <h1 className="text-xl font-extrabold tracking-tight text-ink">You cancelled this request</h1>
+            <Summary payment={payment} />
+            <p className="mt-4 text-sm text-muted">
+              Nothing was added to your account. If you did pay, message the studio with proof of your payment.
+            </p>
+            <Link href="/account" className={cn(BTN_PRIMARY, "mt-6 w-full")}>
+              Go to my account
+            </Link>
+            {whatsapp && (
+              <a href={whatsapp} target="_blank" rel="noopener noreferrer" className={cn(BTN_SECONDARY, "mt-3 w-full")}>
+                <MessageCircle className="h-4 w-4" />
+                Message the studio
+              </a>
+            )}
+          </>
+        )}
+
+        {payment.status === "cancelled" && !payment.submitted_at && (
           <>
             <StateIcon icon={CircleAlert} className="bg-ink/5 text-muted" />
             <h1 className="text-xl font-extrabold tracking-tight text-ink">This checkout was replaced</h1>
