@@ -269,7 +269,7 @@ function LaterToday({
   );
 }
 
-const GRID_VIEW_OPTIONS:readonly { v: View; label: string }[] = [
+const GRID_VIEW_OPTIONS: readonly { v: View; label: string }[] = [
   { v: "day", label: "Day" },
   { v: "week", label: "Week" },
   { v: "month", label: "Month" },
@@ -688,7 +688,8 @@ function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
     <div
       className={cn(
         "sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-border px-2 sm:px-3",
-        today ? "bg-accent/[0.06]" : "bg-card",
+        // Mixed rather than see-through: the grid scrolls under it.
+        today ? "bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-card))]" : "bg-card",
         compact ? "justify-center" : "justify-start"
       )}
     >
@@ -973,7 +974,7 @@ function EventBlock({
             {!(dense && instructors && !showSubtitle) && (
               <span
                 className={cn(
-                  "shrink-0 text-[11px] font-bold uppercase tracking-[0.06em]",
+                  "truncate text-[11px] font-bold uppercase tracking-[0.06em]",
                   kind.text
                 )}
               >
@@ -992,7 +993,7 @@ function EventBlock({
             </span>
           )}
           {entry.kind === "class" && waitingTag(entry.waiting) && (
-            <span className="shrink-0 text-[11px] font-medium tabular-nums text-warning-ink">
+            <span className="min-w-0 truncate text-[11px] font-medium tabular-nums text-warning-ink">
               {waitingTag(entry.waiting)}
             </span>
           )}
