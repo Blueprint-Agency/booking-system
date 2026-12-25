@@ -240,7 +240,8 @@ Three line shapes worth recognising:
   heartbeat the job-stale rules count, so it proves the scheduler is alive, not
   that work happened. A failure is `cron job failed` at `error`; a failure
   confined to one studio is `cron job failed for tenant`, and carries that
-  `tenantId`.
+  `tenantId`. On staging the two reminder jobs (`sendLapsingAlerts`,
+  `sendCheckInNags`) tick and write it but email nobody (`deployment.md`).
 
 A typed, expected error (class full, card declined) is **answered, not logged** —
 so "no error line" does not mean "no failure". Only unhandled errors produce an

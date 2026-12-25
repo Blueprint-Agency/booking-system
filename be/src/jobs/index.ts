@@ -1,5 +1,5 @@
 import cron from 'node-cron'
-import { logContext, logger, runWithLogContext } from '../shared/logger'
+import { logContext, logger, reportError, runWithLogContext } from '../shared/logger'
 import { withTenant } from '../db'
 import { listJobTenants, type JobTenant } from '../services/tenants/tenants'
 import { releaseExpiredFormerSlugs } from '../services/tenants/former-slugs'
@@ -10,8 +10,12 @@ import { expirePackages, sendLapsingAlerts } from '../services/packages/expire'
 import { expireWaitlists } from '../services/waitlist/line'
 import { pruneStaffUpdates } from '../services/attention/updates'
 import { sendCheckInNags } from '../services/bookings/check-in-nag'
+import { sendsScheduledMail } from '../services/notifications/scheduled-mail'
 import { loadFeatureFlags } from '../services/feature-flags'
 import { now } from '../lib/clock'
+
+/** Far past any real run, which takes under a second plus its mail. */
+const RUN_LIMIT_MS = 15 * 60_000
 
 /**
  * Wrap a cron handler so a thrown error (or rejected promise) is caught and
@@ -22,16 +26,26 @@ import { now } from '../lib/clock'
  * The run gets a log context of its own carrying `job`, so every line written
  * inside it says which job wrote it. A run that finished leaves one `info` line
  * with `outcome=ok` — the heartbeat that says the job ran at all.
+ *
+ * A run still going after `limitMs` is logged as failed and no longer waited
+ * for. It is not stopped, but the schedule is `noOverlap`, so a run that never
+ * ended would otherwise keep every later tick from running until a restart.
  */
-export function safeJob(name: string, fn: () => Promise<unknown> | unknown) {
+export function safeJob(name: string, fn: () => Promise<unknown> | unknown, limitMs = RUN_LIMIT_MS) {
   return () =>
     runWithLogContext({ job: name }, async () => {
       const start = performance.now()
+      let timer: NodeJS.Timeout | undefined
+      const overdue = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`cron job still running after ${limitMs} ms`)), limitMs)
+      })
       try {
-        await fn()
+        await Promise.race([fn(), overdue])
         logger.info({ outcome: 'ok', ms: Math.round(performance.now() - start) }, 'cron job ok')
       } catch (err) {
         logger.error({ outcome: 'error', err }, 'cron job failed')
+      } finally {
+        clearTimeout(timer)
       }
     })
 }
@@ -91,14 +105,22 @@ export function tenantJob(name: string, fn: () => Promise<unknown> | unknown) {
  * A job that runs once per tenant per day, at `localHour` on that tenant's own
  * wall clock.
  *
+ * A job that only sends mail is `allowed` by `sendsScheduledMail`. Refused, it
+ * still ticks and writes the heartbeat the job-stale alert counts.
+ *
  * Registered on the shared 15-minute grid rather than as one cron per tenant:
  * the tenant list is re-read on every tick, so a studio created at 3pm has its
  * daily jobs that same night without anyone touching the scheduler.
  */
-function dailyTenantJob(name: string, localHour: number, fn: () => Promise<unknown> | unknown) {
+function dailyTenantJob(
+  name: string,
+  localHour: number,
+  fn: () => Promise<unknown> | unknown,
+  allowed: () => boolean = () => true,
+) {
   return safeJob(
     name,
-    perTenant(name, fn, (tenant, at) => isDailySlot(tenant.timezone, localHour, at)),
+    perTenant(name, fn, (tenant, at) => allowed() && isDailySlot(tenant.timezone, localHour, at)),
   )
 }
 
@@ -126,9 +148,9 @@ export const scheduledJobs = {
   expireWaitlists: tenantJob('expireWaitlists', expireWaitlists),
 
   // Every 15 min — a class or private session whose check-in is still pending
-  // 24 hours after it ended emails its Instructor, every active Admin copied,
-  // once (admin-restructure.md §11; services/bookings/check-in-nag.ts).
-  sendCheckInNags: tenantJob('sendCheckInNags', sendCheckInNags),
+  // 24 hours after it ended emails its Instructor alone, once
+  // (admin-restructure.md §11; services/bookings/check-in-nag.ts). Not on staging.
+  sendCheckInNags: safeJob('sendCheckInNags', perTenant('sendCheckInNags', sendCheckInNags, sendsScheduledMail)),
 
   // The daily jobs below all ride the same 15-minute grid; the hour named is
   // each tenant's *local* hour, taken from `tenants.timezone`, never from a UTC
@@ -142,8 +164,8 @@ export const scheduledJobs = {
   // they are derived.
   pruneStaffUpdates: dailyTenantJob('pruneStaffUpdates', 3, pruneStaffUpdates),
 
-  // Daily 08:00 tenant-local — lapsing-package reminders
-  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts),
+  // Daily 08:00 tenant-local — lapsing-package reminders. Not on staging.
+  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts, sendsScheduledMail),
 
   // Nightly, platform-wide — release renamed studios' old slugs whose redirect
   // window has ended. Not per tenant: `former_slugs` is platform data with no
@@ -159,18 +181,32 @@ export const scheduledJobs = {
   suspendEndedTerms: safeJob('suspendEndedTerms', suspendEndedTerms),
 }
 
-export async function registerJobs() {
-  // Boot: prime feature-flag cache — per tenant, since a flag is a tenant's own
-  // answer and the cache is keyed on it.
-  await perTenant('loadFeatureFlags', loadFeatureFlags)()
+/** When each job ticks, in UTC. Keyed by `scheduledJobs`, so a job with no schedule does not compile. */
+const SCHEDULES: Record<keyof typeof scheduledJobs, string> = {
+  expireStaleSessions: '*/5 * * * *',
+  completeEndedPtSessions: '*/5 * * * *',
+  expireWaitlists: '*/5 * * * *',
+  sendCheckInNags: SLOT_CRON,
+  expirePackages: SLOT_CRON,
+  pruneStaffUpdates: SLOT_CRON,
+  sendLapsingAlerts: SLOT_CRON,
+  releaseExpiredFormerSlugs: '0 3 * * *',
+  suspendEndedTerms: SLOT_CRON,
+}
 
-  cron.schedule('*/5 * * * *', scheduledJobs.expireStaleSessions)
-  cron.schedule('*/5 * * * *', scheduledJobs.completeEndedPtSessions)
-  cron.schedule('*/5 * * * *', scheduledJobs.expireWaitlists)
-  cron.schedule(SLOT_CRON, scheduledJobs.sendCheckInNags)
-  cron.schedule(SLOT_CRON, scheduledJobs.expirePackages)
-  cron.schedule(SLOT_CRON, scheduledJobs.pruneStaffUpdates)
-  cron.schedule(SLOT_CRON, scheduledJobs.sendLapsingAlerts)
-  cron.schedule('0 3 * * *', scheduledJobs.releaseExpiredFormerSlugs, { timezone: 'UTC' })
-  cron.schedule(SLOT_CRON, scheduledJobs.suspendEndedTerms)
+export async function registerJobs() {
+  // First, and needing no database: one that is briefly away at boot must not
+  // leave a server that answers requests and never runs a job.
+  // `noOverlap`: a tick that finds the job's last run still going is skipped.
+  for (const name of Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>) {
+    cron.schedule(SCHEDULES[name], scheduledJobs[name], { name, noOverlap: true, timezone: 'UTC' })
+  }
+
+  // Prime the feature-flag cache — per tenant, since a flag is a tenant's own
+  // answer and the cache is keyed on it.
+  try {
+    await perTenant('loadFeatureFlags', loadFeatureFlags)()
+  } catch (err) {
+    reportError(err, 'feature flags not loaded: each reads as off until a restart', { scope: 'boot' })
+  }
 }
