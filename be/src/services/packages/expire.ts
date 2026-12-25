@@ -1,5 +1,5 @@
 import { and, eq, gt, gte, inArray, isNotNull, lt, lte } from 'drizzle-orm'
-import { currentTenantId, db } from '../../db'
+import { afterCommit, currentTenantId, db } from '../../db'
 import { clientPackages, classPackages } from '../../db/schema/packages'
 import { clients } from '../../db/schema/identity'
 import { now } from '../../lib/clock'
@@ -50,7 +50,9 @@ export async function expirePackages(): Promise<void> {
  * go", so neither is reminded.
  *
  * Runs inside one tenant's context (`perTenant`): the rows are that studio's,
- * and so are the template, the sender and the zone the date is written in.
+ * and so are the template, the sender and the zone the date is written in. Each
+ * email is after-commit work in a transaction of its own, so none is held open
+ * across the whole list and one member's failed send costs no other theirs.
  */
 export async function sendLapsingAlerts(): Promise<void> {
   const tenantId = currentTenantId()
@@ -88,23 +90,23 @@ export async function sendLapsingAlerts(): Promise<void> {
   const date = emailDay(await tenantTimezone(tenantId))
 
   for (const row of lapsing) {
-    // One member's failed send must not cost the rest of
-    // the studio their reminder.
-    try {
-      await sendTemplatedEmail({
-        tenantId,
-        slug: 'credit_expiry_reminder',
-        recipient: { email: row.clientEmail, userId: row.clientId, userKind: 'client' },
-        variables: {
-          client_name: row.clientName,
-          // The subject reads "Your … expires", so the fallback is only the noun.
-          package_name: row.packageName ?? 'package',
-          expires_at: date.format(row.expiresAt!),
-          remaining_line: contentsLine(presentedKind(row.kind, row.isTrial), row.remaining),
-        },
-      })
-    } catch (err) {
-      reportError(err, 'credit expiry reminder failed', { scope: 'lapsing-alerts', tenantId, clientPackageId: row.id })
-    }
+    afterCommit(async () => {
+      try {
+        await sendTemplatedEmail({
+          tenantId,
+          slug: 'credit_expiry_reminder',
+          recipient: { email: row.clientEmail, userId: row.clientId, userKind: 'client' },
+          variables: {
+            client_name: row.clientName,
+            // The subject reads "Your … expires", so the fallback is only the noun.
+            package_name: row.packageName ?? 'package',
+            expires_at: date.format(row.expiresAt!),
+            remaining_line: contentsLine(presentedKind(row.kind, row.isTrial), row.remaining),
+          },
+        })
+      } catch (err) {
+        reportError(err, 'credit expiry reminder failed', { scope: 'lapsing-alerts', tenantId, clientPackageId: row.id })
+      }
+    })
   }
 }
