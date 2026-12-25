@@ -92,6 +92,7 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
   }
 
   const submit = (who: Member, id: string) => call(who.headers, 'POST', `/me/paynow/${id}/submit`)
+  const cancel = (who: Member, id: string) => call(who.headers, 'POST', `/me/paynow/${id}/cancel`)
   const confirm = (id: string, by: Staff = admin) => call(by.headers, 'POST', `/portal/admin/paynow/payments/${id}/confirm`)
   const reject = (id: string, reason = 'No such payment') =>
     call(admin.headers, 'POST', `/portal/admin/paynow/payments/${id}/reject`, { reason })
@@ -480,6 +481,165 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await confirm(noas)).status, 200)
     assert.equal((await packagesOf(mia)).length, 1)
     assert.equal((await packagesOf(noa)).length, 1)
+  })
+
+  test('PAY-103 a member takes back a payment they said they made by mistake, and staff can still confirm it if the money is there', async () => {
+    const mia = await member()
+    const other = await member()
+    const id = await buyBundle(mia)
+    assert.equal((await cancel(mia, id)).body.error, 'paynow_payment_not_pending', 'nothing is waiting on staff yet')
+    await submit(mia, id)
+    assert.equal((await cancel(other, id)).status, 404, 'only the member who is paying')
+    assert.ok((await pendingIds()).includes(id))
+
+    const done = await cancel(mia, id)
+    assert.equal(done.status, 200, done.text)
+    assert.equal(done.body.status, 'cancelled')
+    assert.equal((await cancel(mia, id)).status, 200, 'a second tap finds it done')
+
+    assert.ok(!(await pendingIds()).includes(id), 'staff are no longer asked')
+    assert.deepEqual((await call(mia.headers, 'GET', '/me/paynow')).body.payments, [])
+    assert.equal((await submit(mia, id)).body.error, 'paynow_payment_not_pending')
+    const tooLate = await reject(id)
+    assert.equal(tooLate.status, 409, tooLate.text)
+    assert.match(tooLate.body.message, /customer has cancelled/)
+    assert.deepEqual(await packagesOf(mia), [])
+    assert.deepEqual(await paymentsOf(mia), [])
+
+    // They had paid after all: staff find it among the past payments.
+    const { decided } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    const listed = decided.find((p: { id: string }) => p.id === id)
+    assert.deepEqual([listed?.status, listed?.decided_by_name], ['cancelled', null])
+    assert.equal((await confirm(id)).status, 200)
+    assert.equal((await packagesOf(mia)).length, 1)
+    assert.equal((await cancel(mia, id)).body.error, 'paynow_payment_not_pending', 'a confirmed one stands')
+    assert.equal((await packagesOf(mia)).length, 1)
+  })
+
+  test('PAY-104 cancelling a PayNow payment frees its Promo Code, and a checkout replaced before it was paid never reaches staff', async () => {
+    const mia = await member()
+    const noa = await member()
+    const code = `PC${run.toUpperCase()}`
+    await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, max_redemptions: 1, applies_to_all: true })
+
+    const replaced = await buyBundle(mia, { promo_code: code })
+    const id = await buyBundle(mia, { promo_code: code })
+    await submit(mia, id)
+    const taken = await checkout(noa, 'package', { package_kind: 'class', package_id: bundleId, promo_code: code })
+    assert.equal(taken.body.error, 'promo_code_invalid', taken.text)
+
+    assert.equal((await cancel(mia, id)).status, 200)
+    await buyBundle(noa, { promo_code: code })
+
+    const { decided } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    const ids = decided.map((p: { id: string }) => p.id)
+    assert.ok(ids.includes(id))
+    assert.ok(!ids.includes(replaced))
+    assert.equal((await confirm(replaced)).body.error, 'paynow_payment_not_pending')
+  })
+
+  test('PAY-105 a cancelled or not received payment is confirmed at its discounted price only while its Promo Code is on no other sale', async () => {
+    const mia = await member()
+    const code = `PD${run.toUpperCase()}`
+    const promo = await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, applies_to_all: true })
+    const statusOf = async () => {
+      const [row] = await harness.db
+        .select()
+        .from(schema.promoCodeRedemptions)
+        .where(and(eq(schema.promoCodeRedemptions.promoCodeId, String(promo.id)), eq(schema.promoCodeRedemptions.clientId, mia.clientId)))
+      return row!.status
+    }
+
+    const cancelled = await buyBundle(mia, { promo_code: code })
+    await submit(mia, cancelled)
+    await cancel(mia, cancelled)
+    const rejected = await buyBundle(mia, { promo_code: code })
+    await submit(mia, rejected)
+
+    const waiting = await confirm(cancelled)
+    assert.equal(waiting.status, 409, waiting.text)
+    assert.equal(waiting.body.error, 'promo_code_invalid')
+    assert.match(waiting.body.message, /promo code on another purchase.*send the money back\.$/)
+    assert.deepEqual(await paymentsOf(mia), [])
+    assert.ok((await pendingIds()).includes(rejected), 'the one waiting is untouched')
+
+    // Nobody has the code now but a newer checkout nobody has paid: that one ends.
+    await reject(rejected)
+    const unpaid = await buyBundle(mia, { promo_code: code })
+    assert.equal((await confirm(cancelled)).status, 200)
+    assert.equal(await statusOf(), 'consumed')
+    assert.equal((await submit(mia, unpaid)).body.error, 'paynow_payment_not_pending', 'one discount, one payment')
+
+    const spent = await confirm(rejected)
+    assert.equal(spent.status, 409, spent.text)
+    assert.equal(spent.body.error, 'promo_code_invalid')
+    assert.deepEqual((await paymentsOf(mia)).map(p => p.amountSgd), ['90.00'])
+    assert.equal((await packagesOf(mia)).length, 1)
+  })
+
+  test('PAY-106 a run of cancelled payments does not push a confirmed one off the staff page', async () => {
+    const mia = await member()
+    const sold = await buyBundle(mia)
+    await submit(mia, sold)
+    assert.equal((await confirm(sold)).status, 200)
+
+    const template = await buyBundle(mia)
+    const [open] = (await purchasesOf(mia)).filter(p => p.status === 'open')
+    const later = new Date(Date.now() + 60_000)
+    for (let i = 0; i < 51; i++) {
+      const [copy] = await harness.db.insert(schema.purchases).values({ ...open!, id: randomUUID() }).returning({ id: schema.purchases.id })
+      await harness.db.insert(schema.paynowPayments).values({
+        tenantId: one.id,
+        purchaseId: copy!.id,
+        amountSgd: '180.00',
+        status: 'cancelled',
+        submittedAt: later,
+        decidedAt: later,
+      })
+    }
+
+    const { decided } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    const ids = decided.map((p: { id: string }) => p.id)
+    assert.ok(ids.includes(sold))
+    assert.ok(!ids.includes(template), 'an unsubmitted one is not staff’s to see')
+    assert.equal(decided.filter((p: { status: string }) => p.status === 'cancelled').length, 50)
+    const times = decided.map((p: { decided_at: string }) => Date.parse(p.decided_at))
+    assert.deepEqual(times, [...times].sort((a, b) => b - a), 'newest first')
+  })
+
+  test('PAY-107 a workshop tier is held by a payment waiting on staff, and not by one the member cancelled, which is then refused with what to do', async () => {
+    const mia = await member()
+    const workshop = await fixtures.insertRow('workshops', one.id, { name: `Tier day ${run}`, lifecycle: 'active' })
+    const startsAt = new Date(Date.now() + 7 * 86_400_000)
+    const day = await fixtures.insertRow('workshop_days', one.id, {
+      workshop_id: workshop.id,
+      starts_at: startsAt.toISOString(),
+      ends_at: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+      capacity_online: 5,
+    })
+    const tierNamed = async (name: string) => {
+      const tier = await fixtures.insertRow('workshop_tiers', one.id, { workshop_id: workshop.id, name, regular_price_sgd: '90.00' })
+      await fixtures.insertRow('workshop_tier_days', one.id, { workshop_tier_id: tier.id, workshop_day_id: day.id })
+      return tier
+    }
+    const tier = await tierNamed('Full day')
+    await tierNamed('Half day')
+    const remove = () => call(admin.headers, 'DELETE', `/portal/admin/workshops/${workshop.id}/tiers/${tier.id}`)
+
+    const started = await checkout(mia, 'workshop', { workshop_id: workshop.id, workshop_tier_id: tier.id })
+    const id = started.body.paynow_payment_id
+    assert.equal((await remove()).body.error, 'workshop_tier_has_open_purchases', 'the QR is still up')
+    await submit(mia, id)
+    assert.equal((await remove()).body.error, 'workshop_tier_has_open_purchases', 'staff have yet to look')
+    await cancel(mia, id)
+    const removed = await remove()
+    assert.ok(removed.status < 300, removed.text)
+
+    const late = await confirm(id)
+    assert.equal(late.status, 409, late.text)
+    assert.equal(late.body.error, 'workshop_tier_not_found')
+    assert.match(late.body.message, /Please send the money back\.$/)
+    assert.deepEqual(await paymentsOf(mia), [])
   })
 
   test('PAY-96 a part payment cannot be made by PayNow', async () => {

@@ -144,7 +144,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
                       Refund
                     </Button>
                   )}
-                  {p.status === "rejected" && (
+                  {(p.status === "rejected" || p.status === "cancelled") && (
                     <LateConfirm payment={p} busy={confirming === p.id} onConfirm={() => confirmLate(p)} />
                   )}
                 </div>
@@ -178,7 +178,10 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
   );
 }
 
-/** Confirm a payment marked not received, once its money has turned up: asked twice, as a first confirm is. */
+/**
+ * Confirm a payment marked not received, or cancelled by the customer, once its
+ * money has turned up: asked twice, as a first confirm is.
+ */
 function LateConfirm({ payment, busy, onConfirm }: { payment: PaynowPayment; busy: boolean; onConfirm: () => void }) {
   const [asking, setAsking] = useState(false);
   if (!asking) {

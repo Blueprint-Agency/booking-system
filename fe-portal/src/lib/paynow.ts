@@ -10,7 +10,8 @@ export interface PaynowPayment {
   kind: "class_package" | "pt_package" | "workshop" | "merch" | "cross_location_add_on" | "corporate_package";
   item_name: string;
   amount_sgd: string;
-  status: "submitted" | "confirmed" | "rejected";
+  /** `cancelled`: the customer took it back after saying they paid. */
+  status: "submitted" | "confirmed" | "rejected" | "cancelled";
   /** Confirmed, and the money since sent back. */
   refunded: boolean;
   client_id: string;
@@ -83,6 +84,7 @@ export function decisionTag(p: Pick<PaynowPayment, "status" | "refunded">): {
   tone: "sage" | "error" | "neutral";
 } {
   if (p.refunded) return { label: "Refunded", tone: "neutral" };
+  if (p.status === "cancelled") return { label: "Cancelled by customer", tone: "neutral" };
   return p.status === "confirmed" ? { label: "Confirmed", tone: "sage" } : { label: "Not received", tone: "error" };
 }
 

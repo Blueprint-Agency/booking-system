@@ -17,6 +17,7 @@ export interface PaynowPayment {
   item_name: string;
   amount_sgd: string;
   status: PaynowStatus;
+  /** When the member said they had paid. Null on a cancelled one: a newer checkout replaced it first. */
   submitted_at: string | null;
   /** Why the studio could not find the payment. Only on a rejected one. */
   reject_reason: string | null;
