@@ -77,7 +77,7 @@ The admin's sidebar keeps what the front desk uses all day in view, and folds th
 `NavItem.workspaceScoped` marks the pages the location switcher filters; it is distinct from `NavItem.scope`, which only governs role visibility (admin vs instructor). The build-order below is the recommended *setup* sequence, not the visual order.
 
 **Building Blocks** (set up first — prereqs for everything else):
-1. Class Types  *(locations moved to topbar switcher)*
+1. Class Types  *(locations are managed from the location switcher)*
 2. Instructors
 3. Rooms — physical spaces per location (name + capacity). Required when scheduling a class, workshop day, or PT session; the scheduler blocks two sessions sharing a room at overlapping times.
 
@@ -130,7 +130,7 @@ The admin's sidebar keeps what the front desk uses all day in view, and folds th
 
 ## 1. Locations (Workspaces)
 
-**Surface:** Topbar `<WorkspaceSwitcher />` dropdown → "Manage locations" modal. **Admin-only.** There is no sidebar entry for Locations.
+**Surface:** The location switcher (`<WorkspaceSwitcher />`, see Overview) → "Manage locations" modal. **Admin-only.** There is no sidebar entry for Locations.
 
 Locations are the workspace boundary — every scoped surface (Schedule, Rooms, Check-in, PT Requests) reads `rt.activeLocationId` from localStorage and renders only data tied to it.
 
@@ -356,7 +356,7 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 
 ### 7a. Timetable
 
-- Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching workspace via the topbar re-renders the calendar.
+- Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching location re-renders the calendar.
 - Admin navigates by day / week / month, or switches to **List**.
 - **Where the day and week grids open** (`lib/schedule-opening.ts`; an Instructor's schedule too): showing today, about an hour before now on the studio's clock, or earlier to take in the start of a session still running, with now kept on screen; any other range, just before its earliest session. Once per range shown, and never after staff have scrolled. While sessions today are below the fold, an "N later today" button scrolls to them.
 - **List view** (`components/schedule/schedule-list-view.tsx`, `lib/schedule-list.ts`): one month at a time (the arrows step a month, the heading names it), laid out in its weeks, Monday to Sunday and cut to the month at either end. Each week is a section that opens and closes, headed by its dates and how many sessions it holds; inside, the days that have something on, each row with the time, name, instructors, location, booked/capacity, waitlist and a Cancelled badge, its kind told by its colour (the grid's tint and left stripe, explained by the legend). A click anywhere on the row opens the same page as the grid's block (a row's own action, such as an Instructor's Cancel, keeps its click). In the month holding today the weeks already over start closed; any other month opens whole. The Type and Instructor filters narrow it like the grids. The view rides in the address (`?view=list`) like the others, and arming a "+" from it opens the week grid to pick the slot. An Instructor's My schedule has the same List, with Cancel on a class they lead.
@@ -715,7 +715,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 - Roles are **mutually exclusive** — one email = one staff account = one role.
 - **Rank:** admin > instructor. Nobody can edit a staff member who outranks them (instructors cannot edit admins; admins can edit anyone), and changing a role requires admin.
-- Every admin sees all of the studio's active locations in the topbar `<WorkspaceSwitcher />` (see Overview). There are no per-admin location grants.
+- Every admin sees all of the studio's active locations in the location switcher (see Overview). There are no per-admin location grants.
 - The Staff list shows only **Admin** and **Instructor** badges. No staff member is "main" or seeded with powers beyond their role.
 - A studio archive taken while the portal still had a third, now-retired staff role restores those staff rows and invitations as admins.
 - **Changing a sign-in email.** An admin can change any staff member's email, another admin's and their own included, from **Change** beside the email in the staff dialog (view or edit). It is verified by link: **Send link** saves the new address, which the staff dialog and the staff list show beside the current one labelled **Unverified**, and mails a confirmation link to it. Nothing changes on the account — the current address keeps signing in — until the link is clicked; it opens `/confirm-email` on the studio's portal, which shows the address and asks for one **Confirm email** click (no sign-in needed; the click is asked for so a mail scanner opening links cannot confirm it). The link works for 24 hours, after which the address shows **Link expired**. While it is Unverified or expired, an admin can **Resend link** (a new link; the old one stops working; not within 30 seconds of the last) or **Revoke** it (the link stops working and the address disappears). Changing to another address replaces the pending one. On confirming, the same login is re-addressed: password, second factor and sessions stay, a pending invitation moves to the new address, and the old address gets a notice (unless it is a `.invalid` placeholder). Refused: an address another staff member of this studio signs in with, a `.invalid` placeholder, the current address, and a blocked (archived) staff member. Because nobody signs in to confirm, a link also stops working if the admin who sent it is blocked, deleted or made an instructor before it is clicked. Service: `be/src/services/auth/staff-email-change.ts`.
@@ -748,7 +748,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 **Invitation flow:**
 - Inviter enters the invitee's email and role (Admin or Instructor), and for an Instructor the three Instructor Permissions (all on unless changed). No locations are captured.
-- System sends a magic-link invite email. Invitee clicks link → sets password → lands on `/admin` (dashboard, with the first active location selected in the topbar switcher).
+- System sends a magic-link invite email. Invitee clicks link → sets password → lands on `/admin` (dashboard, with the first active location selected in the location switcher).
 
 **Invite token:**
 - Expires after **7 days** (hardcoded).
@@ -1062,7 +1062,7 @@ The studio's money in one place, replacing the admin Payroll surface. Full behav
 
 ## 21. ClassPass (`/admin/classpass`)
 
-Admins only (in the workspace zone under the active location, right under PT Requests, with the ClassPass badge); an Instructor never sees it. The studio forwards ClassPass's emails here so that ClassPass bookings land on the studio's own roster (#407). Built so far (#409):
+Admins only (in the sidebar under the location switcher, right under PT Requests, with the ClassPass badge); an Instructor never sees it. The studio forwards ClassPass's emails here so that ClassPass bookings land on the studio's own roster (#407). Built so far (#409):
 
 The header shows whether the import is on. Below it are two tabs, kept in the address as `?tab=bookings|setup`:
 

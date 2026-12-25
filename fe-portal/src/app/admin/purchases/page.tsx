@@ -6,6 +6,7 @@ import { purchaseParam, withWantedFirst } from "@/lib/attention";
 import { AlertTriangle, Loader2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAttention } from "@/components/attention/attention-provider";
 import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
 import { useRead } from "@/lib/use-read";
 import { RefundDialog } from "@/components/clients/refund-dialog";
@@ -67,6 +68,8 @@ export default function UnfinishedPurchasesPage() {
 
 function UnfinishedPurchases() {
   const { api, role } = useWorkspace();
+  // The menu's count and the bell follow a refund made here, without waiting for the next poll.
+  const { refresh: refreshAttention } = useAttention();
   const timezone = useStudioZone();
   const search = useSearchParams();
   // The purchase the bell linked to: listed first and highlighted. If it is gone
@@ -240,6 +243,7 @@ function UnfinishedPurchases() {
               toast.error(refundFailureMessage(err instanceof ApiError ? err.body : null));
             }
             await load();
+            refreshAttention();
           }}
           onClose={() => setRefundFor(null)}
         />

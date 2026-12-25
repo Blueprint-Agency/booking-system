@@ -66,9 +66,10 @@ function NavLinkList({
 function useOpenGroup(pathname: string) {
   const here = groupOf(pathname);
   const [stored, store] = useStoredSetting("portal.nav.open", "session");
+  // On every page, not only on a change of group: another group may be open by now.
   useEffect(() => {
     if (here) store(here);
-  }, [here, store]);
+  }, [here, pathname, store]);
   const open = stored ?? here;
   return { open, toggle: (group: string) => store(open === group ? "" : group) };
 }
