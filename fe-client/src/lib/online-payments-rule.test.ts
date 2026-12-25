@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockedByPayments, nextPaymentStep, NO_ONLINE_PAYMENTS, payingBy } from "./online-payments-rule.ts";
+import { blockedByPayments, nextPaymentStep, NO_ONLINE_PAYMENTS, offeredWays, payingBy } from "./online-payments-rule.ts";
 import { whatsappHref } from "./whatsapp.ts";
 import { checkoutErrorMessage } from "./checkout-messages.ts";
 import { ERROR_CODES } from "./error-codes.ts";
@@ -32,6 +32,14 @@ test("PAY-97 a purchase is paid by what the member picked, held to what the stud
   assert.equal(payingBy({ card: false, paynow: true }, "card"), "paynow", "the only way there is");
   assert.equal(payingBy({ card: true, paynow: false }, "paynow"), "card");
   assert.equal(payingBy(null, "paynow"), "card", "not known yet");
+});
+
+test("PAY-109 the member is shown every way the studio takes, a card on its own included", () => {
+  assert.deepEqual(offeredWays({ card: true, paynow: true }), ["card", "paynow"]);
+  assert.deepEqual(offeredWays({ card: true, paynow: false }), ["card"]);
+  assert.deepEqual(offeredWays({ card: false, paynow: true }), ["paynow"]);
+  assert.deepEqual(offeredWays({ card: false, paynow: false }), []);
+  assert.deepEqual(offeredWays(null), [], "not known yet");
 });
 
 test("PAY-97 a started checkout goes to the PayNow page or to Stripe, as the server says", () => {

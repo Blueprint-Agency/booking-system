@@ -49,6 +49,7 @@ export const STUDIO_EMAILS = {
   workshop_changed: { name: 'Workshop moved to a new time or place', audience: 'member', locked: true },
   complimentary_removed: { name: 'Bookings cancelled with a complimentary package', audience: 'member', locked: true },
   paynow_payment_rejected: { name: 'PayNow payment not found', audience: 'member', locked: true },
+  paynow_confirmation_undone: { name: 'PayNow confirmation undone', audience: 'member', locked: true },
   client_email_changed_notice: { name: 'Account email changed notice', audience: 'member', locked: true },
   // To the instructor; to every admin only when the instructor is archived.
   checkin_nag: { name: 'Check-in reminder to the instructor', audience: 'staff', locked: false },

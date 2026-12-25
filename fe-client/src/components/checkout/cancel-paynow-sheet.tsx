@@ -14,15 +14,15 @@ import {
 } from "@/components/ui/styles";
 import { apiErrorCode, useApi } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
-import type { PaynowPaymentPage } from "@/lib/paynow";
+import { paynowNoun, type PaynowPayment, type PaynowPaymentPage } from "@/lib/paynow";
 import { reportError } from "@/lib/report-error";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { cn, formatSgd } from "@/lib/utils";
 
 /**
- * "Cancel this request?": for a member who said they paid by mistake. Asked
- * first because one who did pay should leave it for the studio to find.
+ * "Cancel this payment?", or "this request?" once the member has said they paid.
+ * Asked first because one who did pay should leave it for the studio to find.
  */
 export function CancelPaynowSheet({
   payment,
@@ -30,13 +30,14 @@ export function CancelPaynowSheet({
   onStale,
   onClose,
 }: {
-  payment: PaynowPaymentPage;
+  payment: PaynowPayment;
   onCancelled: (payment: PaynowPaymentPage) => void;
   /** The studio decided it first: read it again. */
   onStale: () => void;
   onClose: () => void;
 }) {
   const api = useApi();
+  const noun = paynowNoun(payment);
   const [cancelling, setCancelling] = useState(false);
   const [failed, setFailed] = useState(false);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
@@ -73,18 +74,19 @@ export function CancelPaynowSheet({
         >
           <span className={SHEET_HANDLE} aria-hidden />
           <h3 id="cancel-paynow-title" className={SHEET_TITLE}>
-            Cancel this request?
+            Cancel this {noun}?
           </h3>
           <p className={cn(SHEET_TEXT, "break-words")}>
             {payment.item_name} · {formatSgd(payment.amount_sgd)}
           </p>
           <p className={cn(NOTE, "mt-4")}>
-            Only cancel if you haven&apos;t paid. If you&apos;ve already sent the money, keep the request so the studio
-            can confirm it.
+            {noun === "request"
+              ? "Only cancel if you haven't paid. If you've already sent the money, keep the request so the studio can confirm it."
+              : "Only cancel if you haven't paid. If you've already sent the money, keep the payment and tell the studio you've paid."}
           </p>
           {failed && (
             <p role="alert" className="mt-4 text-sm text-error">
-              We couldn&apos;t cancel this request. Please try again.
+              We couldn&apos;t cancel this {noun}. Please try again.
             </p>
           )}
           <div className={SHEET_ACTIONS}>
@@ -94,7 +96,7 @@ export function CancelPaynowSheet({
               disabled={cancelling}
               className="min-h-[48px] rounded-full border border-ink/10 px-4 text-sm font-semibold hover:border-ink/30 transition-colors disabled:opacity-60"
             >
-              Keep request
+              Keep {noun}
             </button>
             <button
               type="button"
@@ -103,7 +105,7 @@ export function CancelPaynowSheet({
               className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-full bg-error px-4 text-sm font-semibold text-inverse hover:bg-error/90 transition-colors disabled:opacity-70 disabled:cursor-wait"
             >
               {cancelling && <Loader2 className="h-4 w-4 animate-spin" />}
-              {cancelling ? "Cancelling…" : "Cancel request"}
+              {cancelling ? "Cancelling…" : `Cancel ${noun}`}
             </button>
           </div>
         </div>
