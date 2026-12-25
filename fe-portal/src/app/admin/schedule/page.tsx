@@ -292,11 +292,12 @@ export default function SchedulePage() {
 
         {/* Calendar surface — day/week scroll internally so the toolbar and day
             headers stay put across the 6am–12am range; month and the List grow
-            with the page. */}
+            with the page. `isolate` keeps the grid's own layers under what the
+            sidebar opens. */}
         <div
           ref={scrollBox}
           className={cn(
-            "relative overflow-auto",
+            "relative isolate overflow-auto",
             (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]"
           )}
         >

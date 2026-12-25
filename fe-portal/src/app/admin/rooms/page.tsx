@@ -181,7 +181,7 @@ export default function RoomsPage() {
         title="Rooms"
         description={
           activeLocationName
-            ? `Physical spaces at ${activeLocationName}. Switch location in the topbar to manage another workspace's rooms. Each scheduled class, workshop day, and PT session is assigned a room — the scheduler blocks two sessions sharing a room at overlapping times.`
+            ? `Physical spaces at ${activeLocationName}. Switch location to manage another's rooms. Each scheduled class, workshop day, and PT session is assigned a room — the scheduler blocks two sessions sharing a room at overlapping times.`
             : "Physical spaces per location. Each scheduled class, workshop day, and PT session is assigned a room — the scheduler blocks two sessions sharing a room at overlapping times."
         }
         actions={
@@ -380,7 +380,7 @@ function RoomDialog({
             {locationName || "—"}
           </div>
           <p className="text-xs text-muted">
-            Rooms belong to the active workspace. Switch location in the topbar to manage another.
+            To add a room somewhere else, close this and switch location first.
           </p>
         </div>
 

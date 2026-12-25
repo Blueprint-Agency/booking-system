@@ -507,7 +507,7 @@ The bell (be/docs/adr/0015; what it shows: `admin-restructure.md` §13). What ea
 
 | Method | Path | Body / params | Effect |
 |---|---|---|---|
-| GET | `/attention/summary` | `?location_id` | `{ needs_action, unread_updates, total, by_group }`. `needs_action` is the To do rows; `total` is the red number, the same; `unread_updates` is the dot. `by_group` is the sidebar badges, for that location, counting every situation where a row can stand for several. |
+| GET | `/attention/summary` | `?location_id` | `{ needs_action, unread_updates, total, by_group }`. `needs_action` is the To do rows; `total` is the red number, the same; `unread_updates` is the dot. `by_group` is the sidebar badges (`pt_requests`, `corporate_requests`, `leave`, `check_in`, `classpass`, `paynow`, `part_payments`), for that location (every location without one, as the instructor portal asks), counting every situation where a row can stand for several. |
 | GET | `/attention` | `?limit_per_group` (1–50, default 5), `?updates_before` | The panel. `needs_action.groups`: `today` first, uncut, then each group, every kind shown once before any twice. An item has `title`, `detail`, `href`, `location`, `shows_age`, `lines` and `dismiss_label`. `updates` is a page of 20 with `next_cursor`. |
 | GET | `/attention/lines` | `?kind`, `?subject` | `{ count, items }`: what a row with `lines` stands for, 50 at most; the query is the two halves of the row's id. `404` when nothing is behind it for this caller. |
 | POST | `/attention/dismissals` | `{ kind, subject_id }` | Admins. Hides the item for every admin; audited. `422 not_dismissable`; `404` when it isn't open. |

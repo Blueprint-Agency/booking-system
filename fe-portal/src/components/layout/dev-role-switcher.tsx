@@ -1,6 +1,6 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
-import { ChevronDown, LogOut, User } from "lucide-react";
+import { CalendarMinus, ChevronDown, LogOut, User } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/ui";
@@ -29,7 +29,14 @@ export function DevRoleSwitcher() {
   }, [open]);
 
   if (!currentStaff) return null;
-  const profileHref = runsStudio(currentStaff.role) ? "/admin/profile" : "/instructor/profile";
+  // An instructor's own leave is on their menu; an admin's menu is the studio's
+  // work, so theirs is here with the rest of what is personal.
+  const links = runsStudio(currentStaff.role)
+    ? [
+        { href: "/admin/profile", label: "My profile", icon: User },
+        { href: "/admin/my-leave", label: "My leave", icon: CalendarMinus },
+      ]
+    : [{ href: "/instructor/profile", label: "My profile", icon: User }];
 
   return (
     <div className="relative" ref={ref}>
@@ -62,15 +69,17 @@ export function DevRoleSwitcher() {
             </div>
           </div>
           <ul className="p-1">
-            <li>
-              <Link
-                href={profileHref}
-                onClick={() => setOpen(false)}
-                className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-paper"
-              >
-                <User className="h-4 w-4" /> My profile
-              </Link>
-            </li>
+            {links.map(({ href, label, icon: Icon }) => (
+              <li key={href}>
+                <Link
+                  href={href}
+                  onClick={() => setOpen(false)}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-paper"
+                >
+                  <Icon className="h-4 w-4" /> {label}
+                </Link>
+              </li>
+            ))}
             <li>
               <button
                 type="button"

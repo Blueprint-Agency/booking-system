@@ -4,28 +4,11 @@ import { useRouter } from "next/navigation";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { AttentionProvider } from "@/components/attention/attention-provider";
-import { AttentionBell } from "@/components/attention/attention-bell";
 import { LocationParamSync } from "@/components/attention/deep-links";
-import { InstructorNav, InstructorMobileNavTrigger } from "./instructor-nav";
-import { WorkspaceSwitcher } from "./workspace-switcher";
-import { DevRoleSwitcher } from "./dev-role-switcher";
+import { InstructorNav, InstructorTabBar } from "./instructor-nav";
+import { TopBar, TopBarStudio } from "./top-bar";
 import { runsStudio } from "@/lib/staff-role";
 import { useWorkspace } from "@/lib/workspace-context";
-
-function InstructorTopBar() {
-  return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-3 backdrop-blur sm:px-4 lg:px-6">
-      <div className="flex min-w-0 items-center gap-2">
-        <InstructorMobileNavTrigger />
-        <WorkspaceSwitcher />
-      </div>
-      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-        <AttentionBell />
-        <DevRoleSwitcher />
-      </div>
-    </header>
-  );
-}
 
 export function InstructorShell({ children }: { children: React.ReactNode }) {
   const { loading, meFailed, refresh, currentStaff } = useWorkspace();
@@ -42,7 +25,7 @@ export function InstructorShell({ children }: { children: React.ReactNode }) {
   const ready = !loading && currentStaff !== null && !isStaffAdmin;
 
   return (
-    // One attention reader above the sidebar, the mobile drawer and the bell.
+    // One attention reader above the sidebar, the tab bar and the bell.
     <AttentionProvider>
       <Suspense fallback={null}>
         <LocationParamSync />
@@ -51,7 +34,9 @@ export function InstructorShell({ children }: { children: React.ReactNode }) {
         <div className="flex flex-1">
           <InstructorNav />
           <div className="flex min-w-0 flex-1 flex-col">
-            <InstructorTopBar />
+            <TopBar>
+              <TopBarStudio />
+            </TopBar>
             <main className="flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
               {ready ? (
                 children
@@ -61,6 +46,7 @@ export function InstructorShell({ children }: { children: React.ReactNode }) {
                 <ContentLoading label="Loading workspace" />
               )}
             </main>
+            <InstructorTabBar />
           </div>
         </div>
       </div>

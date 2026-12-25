@@ -42,11 +42,12 @@ export default function InstructorPtRequestsPage() {
 
 /**
  * The pending PT requests this instructor may take, drawn as the Admin's PT
- * Requests page is, for the workspace location. Scheduling one opens the same
- * dialog the Admin's does, and the session is theirs to run.
+ * Requests page is, but for every location at once: each row says which, so none
+ * waits unseen at a location they weren't looking at. Scheduling one opens the
+ * same dialog the Admin's does, and the session is theirs to run.
  */
 function InstructorPtRequestsView() {
-  const { api, activeLocation, loading: wsLoading } = useWorkspace();
+  const { api, accessibleLocations, loading: wsLoading } = useWorkspace();
   // The bell's count follows what this page resolves, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
   const [requests, setRequests] = useState<InstructorPtRequest[]>([]);
@@ -74,16 +75,12 @@ function InstructorPtRequestsView() {
     void load();
   }, [load]);
 
-  // The queue takes no filters, so the workspace location narrows it here.
-  const locationId = activeLocation?.id ?? null;
-  const here = useMemo(
-    () =>
-      requests
-        .filter((r) => r.location.id === locationId)
-        .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    [requests, locationId],
+  const newestFirst = useMemo(
+    () => [...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    [requests],
   );
-  const { visible, pagination } = usePaged(here, locationId ?? "");
+  const { visible, pagination } = usePaged(newestFirst, "");
+  const namesLocation = accessibleLocations.length > 1;
   const scheduling = requests.find((r) => r.id === schedId) ?? null;
 
   // A link from the bell (`?request=`) opens that request's scheduling dialog.
@@ -96,12 +93,6 @@ function InstructorPtRequestsView() {
         description="The shared queue of pending private-session requests. Pick one up by scheduling it — it's assigned to you automatically."
       />
 
-      <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
-        {activeLocation
-          ? `Showing PT requests for ${activeLocation.name}. Switch the workspace location to see other studios.`
-          : "Select a workspace location to see its PT requests."}
-      </div>
-
       {/* A queue that failed to load is never drawn as "No pending requests". */}
       {error ? (
         <div className="rounded-xl border border-border bg-card shadow-soft">
@@ -111,7 +102,7 @@ function InstructorPtRequestsView() {
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted shadow-soft">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
-      ) : here.length === 0 ? (
+      ) : newestFirst.length === 0 ? (
         <div className="rounded-xl border border-border bg-card shadow-soft">
           <EmptyState
             title="No pending requests"
@@ -132,6 +123,7 @@ function InstructorPtRequestsView() {
                       {r.bound_instructor && <Badge tone="accent">Your member</Badge>}
                     </div>
                     <div className="break-words text-xs text-muted">
+                      {namesLocation && `${r.location.name} · `}
                       {r.session_type === "2on1" ? "2-on-1" : "1-on-1"} · {ptClassTypeName(r.class_type)}
                       {r.co_client
                         ? ` · partner: ${r.co_client.name ?? r.co_client.email ?? "needs account"}`

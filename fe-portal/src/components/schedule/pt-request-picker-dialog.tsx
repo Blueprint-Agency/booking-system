@@ -34,20 +34,25 @@ export function PtRequestPickerDialog({
   onClose: () => void;
   onScheduled: () => void;
 }) {
-  const { activeLocation } = useWorkspace();
+  const { activeLocation, accessibleLocations } = useWorkspace();
   const [picked, setPicked] = useState<PickerRequest | null>(null);
   /** Add manually: a session agreed outside the app, with no request behind it. */
   const [manual, setManual] = useState(false);
 
+  // An Admin's are the active location's. An Instructor has no active location:
+  // theirs are every location's, as on their PT Requests page, each named.
+  const everywhere = role === "instructor";
+  const namesLocation = everywhere && accessibleLocations.length > 1;
+  const locationId = everywhere ? null : (activeLocation?.id ?? null);
+  const enabled = everywhere || locationId !== null;
   // A failed read is "Couldn't load", never "No pending PT requests".
-  const locationId = activeLocation?.id ?? null;
   const { read, retry } = useRead(
     `${role}:${locationId ?? ""}`,
     async (api): Promise<PickerRequest[]> => {
-      if (role === "instructor") {
+      if (everywhere) {
         // The instructor's queue takes no filters: it is already only pending.
         const res = await api.get<{ pt_requests: PickerRequest[] }>("/portal/instructor/pt-requests");
-        return (res.pt_requests ?? []).filter((r) => r.location.id === locationId);
+        return res.pt_requests ?? [];
       }
       const res = await api.get<{ pt_requests: ApiPtRequest[] }>("/portal/admin/pt-sessions", {
         status: "pending",
@@ -55,11 +60,11 @@ export function PtRequestPickerDialog({
       });
       return res.pt_requests ?? [];
     },
-    { enabled: locationId !== null, scope: "pt-request-picker" },
+    { enabled, scope: "pt-request-picker" },
   );
   // With no workspace there is nothing to ask for, so nothing is pending.
   const pending = rowsOf(read);
-  const loading = locationId !== null && read.status === "loading";
+  const loading = enabled && read.status === "loading";
   const failed = read.status === "failed";
 
   const { visible, pagination } = usePaged(pending);
@@ -133,7 +138,8 @@ export function PtRequestPickerDialog({
                   >
                     <div className="text-sm font-medium text-ink">{r.client.name}</div>
                     <div className="text-xs text-muted">
-                      {r.session_type.toUpperCase()} · {ptClassTypeName(r.class_type)}
+                      {namesLocation && `${r.location.name} · `}
+                      {r.session_type.toUpperCase()} ·{ptClassTypeName(r.class_type)}
                       {first
                         ? ` · ${first.proposed_date} ${ptSlotTime(first)}`
                         : ""}

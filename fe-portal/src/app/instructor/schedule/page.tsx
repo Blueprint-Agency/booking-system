@@ -340,11 +340,11 @@ export default function InstructorSchedulePage() {
         {view === "day" && <WeekStrip day={cursor} onPick={setDate} />}
         {/* Day and week scroll inside the card so the toolbar and day headers
             stay put across the 6am–12am range; month and the List grow with
-            the page. */}
+            the page. `isolate` keeps the grid's own layers under the tab bar. */}
         <div
           ref={scrollBox}
           className={cn(
-            "relative overflow-auto",
+            "relative isolate overflow-auto",
             (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]",
           )}
         >

@@ -98,7 +98,7 @@ export default function PaynowSettingsPage() {
     <div className="mx-auto max-w-3xl">
       {unsaved.dialog}
       <PageHeader
-        title="PayNow"
+        title="PayNow settings"
         description="Let customers pay your own PayNow QR at checkout, with no Stripe fee. You confirm each payment before they get what they bought."
       />
 
