@@ -314,7 +314,8 @@ function ClassEditor({
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
   const [confirmCancel, setConfirmCancel] = useState<{ count: number; patch: ClassPatch } | null>(null);
-  const onLeave = useInstructorsOnLeave(date);
+  // Who taught a class that has started is a fact, whatever their leave says.
+  const onLeave = useInstructorsOnLeave(started ? "" : date);
   const waitlistsOn = useWaitlistsOn("admin");
 
   // Re-fill when the class is read again — unless staff are part way through an

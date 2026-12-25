@@ -349,7 +349,30 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     }
   })
 
-  test('SCH-90 a substitute is refused as before the start when they were teaching elsewhere, are not an instructor here, or an instructor asks; a cancelled class takes none', async () => {
+  test('SCH-92 two instructors who swapped classes at the same hour are each recorded on the one they taught, one class at a time', async () => {
+    const ana = await staff('swap-ana', 'instructor')
+    const ben = await staff('swap-ben', 'instructor')
+    const first = await addClass()
+    const second = await addClass()
+    await startedAgo(first.id, 40 * HOUR)
+    await startedAgo(second.id, 40 * HOUR)
+    await harness.db.update(schema.classes).set({ mainInstructorId: ana.id }).where(eq(schema.classes.id, first.id))
+    await harness.db.update(schema.classes).set({ mainInstructorId: ben.id }).where(eq(schema.classes.id, second.id))
+
+    const one = await editClass(first.id, { main_instructor_id: ben.id, instructor_pay_sgd: 40 })
+    assert.equal(one.status, 200, JSON.stringify(one.body))
+    const two = await editClass(second.id, { main_instructor_id: ana.id, instructor_pay_sgd: 55 })
+    assert.equal(two.status, 200, JSON.stringify(two.body))
+
+    const taught = async (id: string) => {
+      const row = await classRow(id)
+      return [row.mainInstructorId, row.instructorPaySgd]
+    }
+    assert.deepEqual(await taught(first.id), [ben.id, '40.00'])
+    assert.deepEqual(await taught(second.id), [ana.id, '55.00'])
+  })
+
+  test('SCH-90 a substitute is refused when they are not an instructor here, or an instructor asks; a cancelled class takes none', async () => {
     const busy = await staff('busy', 'instructor')
     const cls = await addClass()
     const other = await addClass()
@@ -358,9 +381,6 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     await harness.db.update(schema.classes).set({ mainInstructorId: busy.id }).where(eq(schema.classes.id, other.id))
     const before = await classRow(cls.id)
 
-    const clash = await editClass(cls.id, { main_instructor_id: busy.id, instructor_pay_sgd: 40 })
-    assert.equal(clash.status, 409, JSON.stringify(clash.body))
-    assert.equal(clash.body.error, 'schedule_conflict')
     const notAnInstructor = await editClass(cls.id, { main_instructor_id: admin.id, instructor_pay_sgd: 40 })
     assert.equal(notAnInstructor.status, 400, JSON.stringify(notAnInstructor.body))
     assert.equal(notAnInstructor.body.error, 'invalid_instructor_id')

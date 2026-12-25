@@ -87,6 +87,14 @@ interface CreditMovementInput {
    * the record of the reasons credits moved outside one.
    */
   audit?: boolean
+  /**
+   * A debit by a caller that already read, with the package row held, that it is
+   * not being refunded. Asked again, a Refund recorded between the two reads
+   * would throw out of a choice already made, and a promotion inside another
+   * member's cancel would take that cancel down with it. The Refund's own unwind
+   * waits for the row and cancels the booking instead.
+   */
+  refundRead?: boolean
 }
 
 interface MovementOutcome {
@@ -132,8 +140,10 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
   // landed before the Void and is Voided along with the package.
   const voided = await isVoided(tx, input.tenantId, input.clientPackageId)
   if (sign === 1 && voided) return { remaining: pkg.remaining ?? 0, active: false, landed: false }
-  if (sign === -1 && (await isBeingRefunded(tx, input.tenantId, input.clientPackageId))) {
-    throw new ConflictError('package_refund_in_progress')
+  if (sign === -1 && !input.refundRead && (await isBeingRefunded(tx, input.tenantId, input.clientPackageId))) {
+    throw new ConflictError('package_refund_in_progress', {
+      message: "That package is being refunded, so it can't be used.",
+    })
   }
 
   const result = applyMovement(

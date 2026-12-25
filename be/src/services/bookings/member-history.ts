@@ -386,7 +386,7 @@ async function readBookings(
       raw: r,
       row: {
         ...row,
-        cancelPreview: staffCancelPreview(row, windowHours, now),
+        cancelPreview: staffCancelPreview({ ...row, classMoved: r.class_moved_at !== null }, windowHours, now),
       },
     }
   })

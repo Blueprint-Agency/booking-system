@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, afterEach, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { billed } from './billing-details-fixture'
 import { inFlightTogether } from './in-flight'
 import { memberFixtures, type Staff } from './member-fixtures'
 import { ownAccountId, type StripeFake } from './stripe-fake'
@@ -462,6 +463,21 @@ describe('a package being refunded pays for nothing new', { skip: integrationTes
       .set({ clientPackageId: plan.id, refundRequestedAt: new Date() })
       .where(eq(schema.stripePayments.id, row.id as string))
     assert.equal(await paidBy(await book(planned, await addClass())), plan.id)
+  })
+
+  test('RFD-53 an Add-On is neither priced nor sold for a plan being refunded', async () => {
+    const who = await member()
+    const plan = await bought(who, 'unlimited')
+    const quote = () => call('POST', who.headers, '/me/checkout/cross-location/quote', { client_package_id: plan.id })
+    expect(await quote(), 200)
+
+    expect(await pressRefund(who, plan.id), 200)
+    expect(await quote(), 409, REFUSAL)
+    expect(
+      await call('POST', who.headers, '/me/checkout/cross-location', await billed(harness.app, who.headers, { client_package_id: plan.id })),
+      409,
+      REFUSAL,
+    )
   })
 
   test('RFD-51 a booking already waiting on the package when the Refund is recorded sees it, and is refused', async () => {

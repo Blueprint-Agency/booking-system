@@ -76,7 +76,7 @@ export function startedClassDraft(timezone: string, typed: ClassDraft, filledFro
   };
 }
 
-const payAmount =(typed: string) => (typed.trim() === "" ? null : Number(typed));
+const payAmount = (typed: string) => (typed.trim() === "" ? null : Number(typed));
 
 /**
  * What a save sends: only the fields edited since the form was filled from

@@ -34,6 +34,13 @@ test("CXL-53 the dialog says whether the class is already inside its Cancellatio
   );
 });
 
+test("CXL-82 a class the studio moved is said to be free to cancel, not inside its window", () => {
+  assert.equal(
+    staffCancelCopy({ ...paid, late: true, free_as_moved: true }, "Ada").window,
+    "The studio changed this class's time, so they can cancel free until it starts.",
+  );
+});
+
 test("CXL-53 a booking that spent nothing says so instead of offering a choice", () => {
   const unlimited = staffCancelCopy({ credits: 0, package_name: null, unlimited: true, late: false }, "Ada");
   assert.equal(unlimited.options, null);

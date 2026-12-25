@@ -14,6 +14,7 @@ const booked: StaffCancelInput = {
   packageName: '10-Class Pass',
   packageKind: 'credit_bundle',
   startsAt: at(48),
+  classMoved: false,
 }
 
 test('a staff cancel of a class paid in credits previews the credits and the package they came from', () => {
@@ -22,8 +23,15 @@ test('a staff cancel of a class paid in credits previews the credits and the pac
     packageName: '10-Class Pass',
     unlimited: false,
     late: false,
+    freeAsMoved: false,
   })
   assert.equal(staffCancelPreview({ ...booked, creditsUsed: 2 }, 24, now)?.credits, 2)
+})
+
+test('CXL-82 a class the studio moved is free to cancel until it starts, inside its window or not', () => {
+  const moved = { ...booked, classMoved: true }
+  assert.equal(staffCancelPreview({ ...moved, startsAt: at(1) }, 24, now)?.freeAsMoved, true)
+  assert.equal(staffCancelPreview({ ...moved, startsAt: at(-1) }, 24, now)?.freeAsMoved, false)
 })
 
 test('a class on an Unlimited plan previews nothing spent', () => {

@@ -809,6 +809,7 @@ The previously-specified `instructor_availability_recurring` and `instructor_ava
 | classpass_reservation_id | text | nullable — ClassPass's reservation ID, set exactly when `source` = `classpass`; unique per Tenant where not null (`bookings_classpass_reservation_unique`), so one reservation books once. CHECK `bookings_classpass_shape`: a ClassPass booking is a class booking with no `client_package_id` |
 | booked_at | timestamptz | not null |
 | cancelled_at | timestamptz | nullable |
+| class_moved_at | timestamptz | nullable — when the studio changed the start time of the class under this confirmed booking. Set, the member may cancel free until the class starts and it does not count toward the cap; never cleared |
 
 Workshop bookings cover **the tier**, not individual days. Per-day attendance / waitlist offerings are derived: the tier's `workshop_tier_days` rows enumerate which days the booking grants access to. Per-day capacity counts are computed by joining `bookings → workshop_tier_days` and counting confirmed rows whose tier covers that day. See `lib/capacity.ts:getWorkshopDayBookedCount(workshop_day_id)`.
 

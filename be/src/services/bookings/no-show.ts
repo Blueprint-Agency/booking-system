@@ -72,7 +72,8 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
     }
 
     if (bk.state !== 'confirmed') throw new ConflictError('not_confirmed')
-    if (!startsAt) throw new BadRequestError('workshop_no_show_unsupported')
+    // Only a workshop booking has no one start: it runs over days.
+    if (startsAt === null) throw new BadRequestError('workshop_no_show_unsupported')
     // Attendance keeps state='confirmed', so the check above would let a member
     // who was checked in be marked absent too, their check-in left standing
     // beside the no-show. Untick the roster first if the check-in was the

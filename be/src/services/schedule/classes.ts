@@ -272,7 +272,8 @@ export async function updateClass(
     assertEndsAfterStart(newStartsAt, newEndsAt)
     // Nor may an edit make an upcoming class one that has already started: that is
     // the guard above's state reached by a typo, and from it there is no way back —
-    // no edit, no class cancel to refund its bookings, and its Instructor Pay owed.
+    // its time can't be edited, nor the class cancelled to refund its bookings, and
+    // its Instructor Pay is owed.
     if (!started) {
       if (newStartsAt <= now) throw new BadRequestError('starts_at_in_past')
       assertHasCapacity({
@@ -331,18 +332,22 @@ export async function updateClass(
     }
 
     // A new roster, or the same roster at a new time, can put someone in two
-    // places at once. Ask about whoever the class will END UP with.
+    // places at once. Ask about whoever the class will END UP with. Not once it has
+    // started: who taught it is a fact, whatever the rota or their leave says, and
+    // two instructors who swapped classes could never be put right one at a time.
     const movesRoster = touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined
-    await assertAvailable(
-      tx,
-      tenantId,
-      eventSubjects(
-        movesRoom ? newRoomId : null,
-        movesRoster ? await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch) : [],
-      ),
-      { startsAt: newStartsAt, endsAt: newEndsAt },
-      { kind: 'class', id },
-    )
+    if (!started) {
+      await assertAvailable(
+        tx,
+        tenantId,
+        eventSubjects(
+          movesRoom ? newRoomId : null,
+          movesRoster ? await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch) : [],
+        ),
+        { startsAt: newStartsAt, endsAt: newEndsAt },
+        { kind: 'class', id },
+      )
+    }
     const rule = patch.packageRule ? await validateRule(tx, tenantId, patch.packageRule) : undefined
 
     const set: Partial<typeof classes.$inferInsert> = {}

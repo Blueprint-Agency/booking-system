@@ -665,6 +665,8 @@ export async function payAndBook(
       ...(typeof input.by === 'string' ? { actor: input.by } : { actor: 'staff', actedByStaffId: input.by.staffId }),
       // See ledger.ts — a class debit is on its booking, not in the audit rows.
       audit: false,
+      // Read by `candidatePackages` with the rows held; selection refused it otherwise.
+      refundRead: true,
     })
   }
 
