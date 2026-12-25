@@ -12,6 +12,7 @@ import {
 import { usePathname } from "next/navigation";
 import { answeredElsewhere, reportableFailure } from "@/lib/failed-read";
 import { reportError } from "@/lib/report-error";
+import { runsStudio } from "@/lib/staff-role";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   heldSummary,
@@ -27,7 +28,7 @@ interface AttentionValue {
   summary: AttentionSummary | null;
   /** The bubble's number: the rows of the To do tab. Unread Updates are a dot, not part of it. */
   total: number;
-  /** The sidebar badge counts, scoped to the active workspace. */
+  /** The menu's counts: an admin's at the active location, an instructor's at every one. */
   byGroup: AttentionSummary["by_group"];
   /**
    * The counts could not be read and there is no earlier answer to keep up. The
@@ -71,6 +72,8 @@ const AttentionContext = createContext<AttentionValue>(EMPTY);
  */
 export function AttentionProvider({ children }: { children: ReactNode }) {
   const { api, currentStaff, activeLocationId } = useWorkspace();
+  // An instructor's pages cover every location at once, so their counts do too.
+  const locationId = runsStudio(currentStaff?.role) ? activeLocationId : null;
   const pathname = usePathname();
   // The summary is held with the workspace it was read for: another workspace's
   // counts are never shown for this one (`heldSummary`).
@@ -78,7 +81,7 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
   const [panelOpen, setPanelOpen] = useState(false);
   // The workspace whose last read failed, or null once a read lands.
   const [failedKey, setFailedKey] = useState<string | null>(null);
-  const key = activeLocationId ?? "";
+  const key = locationId ?? "";
   const summary = heldSummary(held, key);
   // The latest request wins: a slow answer for the workspace just left must not overwrite this one.
   const latest = useRef(0);
@@ -91,18 +94,18 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.get<AttentionSummary>(
         "/portal/attention/summary",
-        activeLocationId ? { location_id: activeLocationId } : undefined,
+        locationId ? { location_id: locationId } : undefined,
       );
       if (mine !== latest.current) return;
-      setHeld({ key: activeLocationId ?? "", summary: res });
+      setHeld({ key: locationId ?? "", summary: res });
       setFailedKey(null);
     } catch (err) {
       // A missed poll leaves the last number up; the next one tries again. With
       // no number yet, the bell says it could not check rather than showing none.
       if (reportableFailure(err)) reportError(err, { scope: "attention-summary" });
-      if (mine === latest.current && !answeredElsewhere(err)) setFailedKey(activeLocationId ?? "");
+      if (mine === latest.current && !answeredElsewhere(err)) setFailedKey(locationId ?? "");
     }
-  }, [api, currentStaff, activeLocationId]);
+  }, [api, currentStaff, locationId]);
 
   // On mount, when the workspace changes, and on every route change.
   useEffect(() => {

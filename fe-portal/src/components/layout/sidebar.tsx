@@ -16,43 +16,17 @@ import {
   createContext,
   useCallback,
   useContext,
+  useId,
+  useRef,
   useState,
-  useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { PanelLeftClose, PanelLeftOpen, type LucideIcon } from "lucide-react";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, type LucideIcon } from "lucide-react";
+import { useDismiss } from "@/lib/use-dismiss";
+import { useStoredSetting } from "@/lib/use-stored-setting";
 import { cn } from "@/lib/utils";
-
-const STORAGE_KEY = "portal.sidebar.collapsed";
-const CHANGE_EVENT = "portal:sidebar";
-
-function readCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function subscribe(onChange: () => void) {
-  window.addEventListener(CHANGE_EVENT, onChange);
-  // Another tab toggling it follows along.
-  window.addEventListener("storage", onChange);
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
-  };
-}
-
-function writeCollapsed(next: boolean) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
-  } catch {
-    // Private mode or blocked storage: the toggle still works for this page.
-  }
-  window.dispatchEvent(new Event(CHANGE_EVENT));
-}
 
 type RailTip = { label: string; top: number; left: number } | null;
 
@@ -82,24 +56,46 @@ export function useRailTip(label: string) {
   };
 }
 
+/** How many things wait behind a row. The rail has no width for a number, so it is a dot there. */
+function WaitingCount({ count, active }: { count: number; active: boolean }) {
+  const { collapsed } = useSidebar();
+  if (count <= 0) return null;
+  if (collapsed) {
+    return (
+      <span
+        aria-label={`${count} pending`}
+        className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-warning ring-2 ring-card"
+      />
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+        active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning-ink"
+      )}
+    >
+      {count}
+    </span>
+  );
+}
+
 /** One nav row. In the rail it is the icon alone, with the label as its tooltip. */
 export function SidebarLink({
   href,
   label,
   icon: Icon,
   active,
-  badge,
+  badge = 0,
   onNavigate,
-  onAccent,
 }: {
   href: string;
   label: string;
-  icon: LucideIcon;
+  /** Left out inside a `SidebarGroup`, whose own icon stands for the group. */
+  icon?: LucideIcon;
   active: boolean;
   badge?: number;
   onNavigate?: () => void;
-  /** Rendered on an accent-tinted surface — softer hover for contrast. */
-  onAccent?: boolean;
 }) {
   const { collapsed } = useSidebar();
   const tip = useRailTip(badge ? `${label} · ${badge}` : label);
@@ -114,8 +110,6 @@ export function SidebarLink({
         collapsed ? "h-9 justify-center" : "gap-3 px-3 py-2",
         active
           ? "bg-accent/10 font-medium text-accent"
-          : onAccent
-          ? "text-ink/75 hover:bg-accent/[0.08] hover:text-ink"
           : "text-ink/90 hover:bg-warm/70 hover:text-ink"
       )}
     >
@@ -125,45 +119,127 @@ export function SidebarLink({
           className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-accent"
         />
       )}
-      <Icon
-        className={cn(
-          "h-[18px] w-[18px] shrink-0 transition-colors",
-          active ? "text-accent" : "text-muted group-hover:text-ink"
-        )}
-      />
+      {Icon && (
+        <Icon
+          className={cn(
+            "h-[18px] w-[18px] shrink-0 transition-colors",
+            active ? "text-accent" : "text-muted group-hover:text-ink"
+          )}
+        />
+      )}
       <span className={collapsed ? "sr-only" : "flex-1 truncate"}>{label}</span>
-      {badge !== undefined &&
-        badge > 0 &&
-        (collapsed ? (
-          // The count doesn't fit an icon's width; a dot says "something waits".
-          <span
-            aria-label={`${badge} pending`}
-            className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-warning ring-2 ring-card"
-          />
-        ) : (
-          <span
-            className={cn(
-              "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
-              active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning-ink"
-            )}
-          >
-            {badge}
-          </span>
-        ))}
+      <WaitingCount count={badge} active={active} />
     </Link>
   );
 }
 
-/**
- * A group's heading. In the rail a word will not fit, so it becomes a rule — the
- * grouping survives as spacing even when the names cannot.
- */
-export function SidebarHeading({ children }: { children: ReactNode }) {
+interface SidebarGroupProps {
+  label: string;
+  icon: LucideIcon;
+  /** Whether the page in front is one of its links. */
+  active: boolean;
+  /** Everything waiting inside, shown while the links that carry it are not. */
+  waiting: number;
+  open: boolean;
+  onToggle: () => void;
+  /** The group's `SidebarLink`s. */
+  children: ReactNode;
+}
+
+/** Links folded under one row. In the rail they open in a panel beside the icon. */
+export function SidebarGroup(props: SidebarGroupProps) {
   const { collapsed } = useSidebar();
-  if (collapsed) return <div aria-hidden="true" className="mx-3 mb-2 border-t border-border" />;
+  return collapsed ? <RailGroup {...props} /> : <FoldingGroup {...props} />;
+}
+
+function FoldingGroup({ label, icon: Icon, active, waiting, open, onToggle, children }: SidebarGroupProps) {
+  const listId = useId();
   return (
-    <div className="px-3 pb-1.5 text-xs font-bold uppercase tracking-[0.14em] text-muted">
-      {children}
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        className={cn(
+          "group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-warm/70 hover:text-ink",
+          active ? "font-medium text-ink" : "text-ink/90"
+        )}
+      >
+        <Icon
+          className={cn(
+            "h-[18px] w-[18px] shrink-0 transition-colors",
+            active ? "text-accent" : "text-muted group-hover:text-ink"
+          )}
+        />
+        <span className="flex-1 truncate">{label}</span>
+        {!open && <WaitingCount count={waiting} active={false} />}
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-muted transition-transform duration-200 motion-reduce:transition-none",
+            !open && "-rotate-90"
+          )}
+        />
+      </button>
+      {open && (
+        <div id={listId} className="mb-1 ml-[21px] mt-0.5 border-l border-border/70 pl-2">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const IN_PANEL = { collapsed: false, showTip: () => {}, hideTip: () => {} };
+
+function RailGroup({ label, icon: Icon, active, waiting, children }: SidebarGroupProps) {
+  const { hideTip } = useSidebar();
+  const tip = useRailTip(waiting ? `${label} · ${waiting}` : label);
+  const wrap = useRef<HTMLDivElement>(null);
+  // Where the panel goes, or null while it is closed. `fixed`, because the
+  // scroll area clips anything that pokes out sideways.
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  const close = () => setPlace(null);
+  useDismiss(wrap, place !== null, close);
+
+  const toggle = (e: React.MouseEvent<HTMLElement>) => {
+    hideTip();
+    if (place) return close();
+    const r = e.currentTarget.getBoundingClientRect();
+    const left = r.right + 10;
+    // From the lower half of the screen it grows upwards, so it never runs off the bottom.
+    setPlace(r.top > window.innerHeight / 2 ? { left, bottom: window.innerHeight - r.bottom } : { left, top: r.top });
+  };
+
+  return (
+    <div ref={wrap}>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={place !== null}
+        {...(place ? {} : tip)}
+        className={cn(
+          "group relative flex h-9 w-full items-center justify-center rounded-lg transition-colors duration-150",
+          active ? "bg-accent/10 text-accent" : "text-muted hover:bg-warm/70 hover:text-ink"
+        )}
+      >
+        <Icon className="h-[18px] w-[18px] shrink-0" />
+        <span className="sr-only">{label}</span>
+        <WaitingCount count={waiting} active={active} />
+      </button>
+      {place && (
+        <div
+          style={place}
+          className="fixed z-50 w-56 rounded-lg border border-border bg-card p-1.5 shadow-modal animate-fade-in"
+          // Following a link is done with the panel.
+          onClick={(e) => {
+            if ((e.target as Element).closest("a")) close();
+          }}
+        >
+          <div className="px-3 pb-1.5 pt-1 text-xs font-semibold text-muted">{label}</div>
+          <SidebarContext.Provider value={IN_PANEL}>{children}</SidebarContext.Provider>
+        </div>
+      )}
     </div>
   );
 }
@@ -185,10 +261,20 @@ export function SidebarBrand({ href, children }: { href: string; children: React
   );
 }
 
-export function SidebarFrame({ brand, children }: { brand: ReactNode; children: ReactNode }) {
+export function SidebarFrame({
+  brand,
+  top,
+  children,
+}: {
+  brand: ReactNode;
+  /** Kept in view above the links, which scroll under it. */
+  top?: ReactNode;
+  children: ReactNode;
+}) {
   // Server and first client render agree on "expanded", then the stored choice
   // applies — no hydration mismatch.
-  const collapsed = useSyncExternalStore(subscribe, readCollapsed, () => false);
+  const [stored, store] = useStoredSetting("portal.sidebar.collapsed", "local");
+  const collapsed = stored === "1";
   const [tip, setTip] = useState<RailTip>(null);
 
   // The tooltip is drawn `fixed` from here rather than inside each link: the
@@ -201,7 +287,7 @@ export function SidebarFrame({ brand, children }: { brand: ReactNode; children: 
 
   const toggle = () => {
     setTip(null);
-    writeCollapsed(!collapsed);
+    store(collapsed ? "0" : "1");
   };
 
   return (
@@ -209,11 +295,13 @@ export function SidebarFrame({ brand, children }: { brand: ReactNode; children: 
       <nav
         aria-label="Main"
         className={cn(
-          "sticky top-0 hidden h-dvh shrink-0 self-start flex-col border-r border-border bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex",
+          // z-40: a panel opened from it lies over the page and its top bar (z-30).
+          "sticky top-0 z-40 hidden h-dvh shrink-0 self-start flex-col border-r border-border bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex",
           collapsed ? "w-[68px]" : "w-68"
         )}
       >
         <div className="shrink-0">{brand}</div>
+        {top && <div className="shrink-0 px-2.5 pb-2">{top}</div>}
 
         <div
           className="sidebar-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"

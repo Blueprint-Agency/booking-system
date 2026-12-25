@@ -1,24 +1,25 @@
 "use client";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { MapPin, Settings, ChevronDown } from "lucide-react";
-import { MobileNavDrawer } from "./mobile-nav-drawer";
-import { NAV_ITEMS, NAV_GROUP_ORDER, type NavItem, type NavGroup } from "./nav-items";
-import { cn } from "@/lib/utils";
+import { useEffect } from "react";
+import { MapPin } from "lucide-react";
 import { StudioMark } from "@/components/brand/studio-mark";
-import { runsStudio, visibleToRole } from "@/lib/staff-role";
-import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
+import { runsStudio, visibleToRole } from "@/lib/staff-role";
+import { useStoredSetting } from "@/lib/use-stored-setting";
+import { useWorkspace } from "@/lib/workspace-context";
+import { MobileNavDrawer } from "./mobile-nav-drawer";
 import {
-  SidebarBrand,
-  SidebarFrame,
-  SidebarHeading,
-  SidebarLink,
-  useRailTip,
-  useSidebar,
-} from "./sidebar";
-
-type BadgeMap = Partial<Record<NonNullable<NavItem["badgeKey"]>, number | undefined>>;
+  groupOf,
+  isCurrent,
+  NAV_GROUPS,
+  NAV_ITEMS,
+  waitingIn,
+  type NavCounts,
+  type NavItem,
+  type NavPlace,
+} from "./nav-items";
+import { SidebarBrand, SidebarFrame, SidebarGroup, SidebarLink } from "./sidebar";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 
 function NavBrand() {
   return (
@@ -31,232 +32,92 @@ function NavBrand() {
 function NavLinkList({
   items,
   pathname,
+  counts,
   onNavigate,
-  onAccent,
-  staggered,
-  badges,
 }: {
   items: NavItem[];
   pathname: string;
+  counts: NavCounts;
   onNavigate?: () => void;
-  /** Rendered on an accent-tinted surface (the location band) — tweak hover/active for contrast. */
-  onAccent?: boolean;
-  /** Cascade each row in with a slide (used in the keyed location zone on workspace switch). */
-  staggered?: boolean;
-  badges?: BadgeMap;
 }) {
   return (
     <ul className="space-y-0.5">
-      {items.map((item, idx) => {
-        const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
-        const badge = item.badgeKey ? badges?.[item.badgeKey] : undefined;
-        return (
-          <li
-            key={item.href}
-            className={staggered ? "animate-slide-in-left" : undefined}
-            style={staggered ? { animationDelay: `${idx * 45}ms` } : undefined}
-          >
-            <SidebarLink
-              href={item.href}
-              label={item.label}
-              icon={item.icon}
-              active={isActive}
-              badge={badge}
-              onNavigate={onNavigate}
-              onAccent={onAccent}
-            />
-          </li>
-        );
-      })}
+      {items.map((item) => (
+        <li key={item.href}>
+          <SidebarLink
+            href={item.href}
+            label={item.label}
+            icon={item.icon}
+            active={isCurrent(item, pathname)}
+            badge={waitingIn([item], counts)}
+            onNavigate={onNavigate}
+          />
+        </li>
+      ))}
     </ul>
   );
 }
 
-function CollapsibleNavGroup({
-  label,
-  items,
-  pathname,
-  onNavigate,
-  badges,
-}: {
-  label: string;
-  items: NavItem[];
-  pathname: string;
-  onNavigate?: () => void;
-  badges?: BadgeMap;
-}) {
-  const hasActiveChild = items.some(
-    (i) => pathname === i.href || pathname.startsWith(i.href + "/")
-  );
-  const [open, setOpen] = useState(hasActiveChild);
-  const { collapsed } = useSidebar();
-  // Auto-open when navigating into one of its children.
+/**
+ * Which folding group is open: one at a time, so the menu stays short, and kept
+ * for the tab. Arriving on a page inside a group opens it, from a link in the
+ * page or the bell as from the menu.
+ */
+function useOpenGroup(pathname: string) {
+  const here = groupOf(pathname);
+  const [stored, store] = useStoredSetting("portal.nav.open", "session");
   useEffect(() => {
-    if (hasActiveChild) setOpen(true);
-  }, [hasActiveChild]);
-
-  // In the rail there is no room for a disclosure — its items sit flat, under a
-  // rule like every other group.
-  if (collapsed) {
-    return (
-      <div className="mb-4">
-        <SidebarHeading>{label}</SidebarHeading>
-        <NavLinkList items={items} pathname={pathname} onNavigate={onNavigate} badges={badges} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="mb-4">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={cn(
-          "group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all duration-150",
-          hasActiveChild ? "font-medium text-ink" : "text-ink/90 hover:bg-warm/70 hover:text-ink"
-        )}
-      >
-        <Settings
-          className={cn(
-            "h-[18px] w-[18px] shrink-0 transition-colors",
-            hasActiveChild ? "text-accent" : "text-muted group-hover:text-ink"
-          )}
-        />
-        <span className="flex-1 text-left font-medium">{label}</span>
-        <ChevronDown
-          className={cn(
-            "h-4 w-4 shrink-0 text-muted transition-transform duration-200",
-            open ? "" : "-rotate-90"
-          )}
-        />
-      </button>
-      {open && (
-        <div className="ml-[18px] mt-0.5 border-l border-border/70 pl-2">
-          <NavLinkList items={items} pathname={pathname} onNavigate={onNavigate} badges={badges} />
-        </div>
-      )}
-    </div>
-  );
+    if (here) store(here);
+  }, [here, store]);
+  const open = stored ?? here;
+  return { open, toggle: (group: string) => store(open === group ? "" : group) };
 }
 
 function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
-  const { role, activeLocationId, accessibleLocations } = useWorkspace();
+  const { role, activeLocation } = useWorkspace();
+  const { byGroup } = useAttention();
+  const { open, toggle } = useOpenGroup(pathname);
 
   // The nav draws before the staff member is known (and, for an instructor,
   // while the shell bounces them out), so the admin-only counts wait for the role.
-  const isAdmin = runsStudio(role);
-
-  // The PT badge is the attention provider's `by_group.pt_requests`: workspace-
-  // scoped like the page it points at, and one shared read for the sidebar, the
-  // mobile drawer and the bell, instead of downloading the pending list to count it.
-  const { byGroup } = useAttention();
-  const ptPending = isAdmin ? byGroup.pt_requests || undefined : undefined;
-
-  // The Corporate Requests badge is `by_group.corporate_requests`: every corporate
-  // request an Admin owes (waiting, unmarked, refunded but booked). Workspace-
-  // AGNOSTIC (no location until scheduled), so the switcher doesn't narrow it.
-  const corporatePending = isAdmin ? byGroup.corporate_requests || undefined : undefined;
-
-  // Leave is studio-wide, so its badge is the attention provider's `by_group.leave`.
-  const leavePending = isAdmin ? byGroup.leave || undefined : undefined;
-
-  const badges: BadgeMap = {
-    ptRequestsPending: ptPending,
-    leavePending,
-    // Sessions with people still not marked: the attention provider's
-    // `by_group.check_in`, workspace-scoped like the desk it points at.
-    checkInUnfinished: isAdmin ? byGroup.check_in || undefined : undefined,
-    corporateRequestsPending: corporatePending,
-    // Review items and new ClassPass bookings both file under the ClassPass page.
-    classpassPending: isAdmin ? byGroup.classpass || undefined : undefined,
-    // PayNow payments members say they made, waiting to be confirmed.
-    paynowPending: isAdmin ? byGroup.paynow || undefined : undefined,
-  };
-
-  const visibleItems = NAV_ITEMS.filter((item) => visibleToRole(item, role));
-
-  // Workspace zone: switcher-controlled surfaces, rendered first under the active location name.
-  const workspaceItems = visibleItems.filter((i) => i.workspaceScoped);
-  const activeLocationName =
-    accessibleLocations.find((l) => l.id === activeLocationId)?.name ?? "Workspace";
-  const { collapsed } = useSidebar();
-  const locationTip = useRailTip(activeLocationName);
-
-  // Everything else, grouped by functional group.
-  const groupedItems: Record<NavGroup, NavItem[]> = NAV_GROUP_ORDER.reduce(
-    (acc, group) => {
-      acc[group] = visibleItems.filter((i) => !i.workspaceScoped && i.group === group);
-      return acc;
-    },
-    {} as Record<NavGroup, NavItem[]>
+  const counts: NavCounts = runsStudio(role) ? byGroup : {};
+  const itemsIn = (place: NavPlace) =>
+    NAV_ITEMS.filter((item) => item.group === place && visibleToRole(item, role));
+  const list = (place: NavPlace) => (
+    <NavLinkList items={itemsIn(place)} pathname={pathname} counts={counts} onNavigate={onNavigate} />
   );
 
   return (
     <div className="px-2.5 pt-1 pb-4">
-      {workspaceItems.length > 0 && (
-        <div className="mb-4 -mx-2.5 overflow-hidden border-b border-border px-2.5 pb-2.5">
-          {/* Keyed on the active location so the content slides in on each workspace switch. */}
-          <div key={activeLocationId ?? "none"} className="animate-slide-in-left">
-            <div
-              className={cn(
-                "mb-1 flex items-center gap-2.5 pt-0.5 pb-1.5",
-                collapsed ? "justify-center" : "px-2"
-              )}
-            >
-              <span
-                {...locationTip}
-                aria-label={collapsed ? `This location: ${activeLocationName}` : undefined}
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-paper text-muted ring-1 ring-inset ring-border"
-              >
-                <MapPin className="h-[18px] w-[18px]" />
-              </span>
-              <div className={collapsed ? "sr-only" : "min-w-0"}>
-                <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">
-                  This location
-                </div>
-                <div
-                  className="truncate text-[13px] font-semibold leading-tight text-ink"
-                  title={activeLocationName}
-                >
-                  {activeLocationName}
-                </div>
-              </div>
-            </div>
-            <NavLinkList
-              items={workspaceItems}
-              pathname={pathname}
-              onNavigate={onNavigate}
-              staggered
-              badges={badges}
-            />
-          </div>
+      {/* The drawer covers the switcher, so it says whose pages these are. */}
+      {onNavigate && activeLocation && (
+        <div className="flex items-center gap-2 px-3 pb-1.5 pt-3 text-xs font-semibold text-muted">
+          <MapPin className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{activeLocation.name}</span>
         </div>
       )}
-
-      {NAV_GROUP_ORDER.map((group) => {
-        const items = groupedItems[group];
-        if (items.length === 0) return null; // hide empty groups for admin
-        // Settings is a single collapsible disclosure that nests all its items.
-        if (group === "Settings") {
+      {list("Location")}
+      <div className="mx-3 my-2.5 border-t border-border" />
+      {list("Studio")}
+      <div className="mt-0.5 space-y-0.5">
+        {NAV_GROUPS.map(({ group, icon }) => {
+          const items = itemsIn(group);
+          if (items.length === 0) return null;
           return (
-            <CollapsibleNavGroup
+            <SidebarGroup
               key={group}
-              label="Settings"
-              items={items}
-              pathname={pathname}
-              onNavigate={onNavigate}
-              badges={badges}
-            />
+              label={group}
+              icon={icon}
+              active={items.some((item) => isCurrent(item, pathname))}
+              waiting={waitingIn(items, counts)}
+              open={open === group}
+              onToggle={() => toggle(group)}
+            >
+              {list(group)}
+            </SidebarGroup>
           );
-        }
-        return (
-          <div key={group} className="mb-4">
-            <SidebarHeading>{group}</SidebarHeading>
-            <NavLinkList items={items} pathname={pathname} onNavigate={onNavigate} badges={badges} />
-          </div>
-        );
-      })}
+        })}
+      </div>
     </div>
   );
 }
@@ -264,7 +125,7 @@ function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: (
 export function AdminNav() {
   const pathname = usePathname() ?? "";
   return (
-    <SidebarFrame brand={<NavBrand />}>
+    <SidebarFrame brand={<NavBrand />} top={<WorkspaceSwitcher placement="sidebar" />}>
       <NavContent pathname={pathname} />
     </SidebarFrame>
   );

@@ -1,124 +1,140 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  BadgeCheck,
-  Tag,
-  Ticket,
-  DoorOpen,
-  Shield,
-  Layers,
-  UserRound,
+  Banknote,
   Briefcase,
   CalendarDays,
-  CalendarOff,
-  CalendarMinus,
-  QrCode,
   HandHeart,
-  Users,
-  ToggleRight,
-  UserCog,
-  Wallet,
-  HandCoins,
-  ShoppingBag,
-  ReceiptText,
   Mail,
-  Send,
-  Shapes,
+  Package,
+  QrCode,
+  Settings,
+  UserCog,
+  Users,
 } from "lucide-react";
+import type { AttentionSummary } from "@/lib/attention";
 
 export type NavScope = "global" | "workspace" | "both";
+
+/** The groups that open and close, below the everyday pages. */
+export type NavGroup = "Money" | "Packages" | "Team" | "Settings";
+
+/**
+ * Where an item sits. "Location" and "Studio" are the everyday pages, always in
+ * view: the first under the location switcher that filters them, the second
+ * below it, the same whichever location is picked. The rest fold away.
+ */
+export type NavPlace = "Location" | "Studio" | NavGroup;
+
+export type NavCounts = AttentionSummary["by_group"];
 
 export interface NavItem {
   label: string;
   href: string;
-  icon: LucideIcon;
-  group: NavGroup;
+  /** Everyday pages have one; inside a group the group's own icon is enough. */
+  icon?: LucideIcon;
+  group: NavPlace;
   /** Role visibility (see `visibleToRole`): studio admins see every scope. NOT location filtering. */
   scope: NavScope;
   /**
-   * True when the surface's data changes with the topbar workspace switcher
-   * (filtered by the active location). These render in the "workspace zone" at the
-   * top of the sidebar, under a header named after the active location. Distinct
+   * True when the page's data changes with the location switcher. On a phone the
+   * switcher is in the top bar on these pages only (`followsLocation`). Distinct
    * from `scope`, which is about role visibility.
    */
   workspaceScoped?: boolean;
-  badgeKey?: "ptRequestsPending" | "corporateRequestsPending" | "checkInUnfinished" | "leavePending" | "classpassPending" | "paynowPending";
+  /** The attention count shown beside it. */
+  badge?: keyof NavCounts;
 }
 
-export type NavGroup = "Finance" | "Config" | "Packages" | "People" | "Settings";
-
 export const NAV_ITEMS: NavItem[] = [
-  // --- Workspace zone (switcher-controlled; rendered at top under the location name) ---
-  // group is ignored for workspaceScoped items (they render in the workspace zone),
-  // but must still be a valid NavGroup for the type.
-  { group: "Settings", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace", workspaceScoped: true },
-  { group: "Settings", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", workspaceScoped: true, badgeKey: "checkInUnfinished" },
+  // --- Every day, at the active location ---
+  { group: "Location", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace", workspaceScoped: true },
+  { group: "Location", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", workspaceScoped: true, badge: "check_in" },
   // PT Requests IS location-scoped: pt_requests.location_id is set at request time
-  // (the client picks a studio), so both this list and the pending badge filter by the
-  // active workspace. Contrast Corporate below, which has no location until scheduled.
-  { group: "Settings", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", workspaceScoped: true, badgeKey: "ptRequestsPending" },
+  // (the client picks a studio), so both this list and its count filter by the
+  // active location. Contrast Corporate Requests, which has none until scheduled.
+  { group: "Location", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", workspaceScoped: true, badge: "pt_requests" },
   // ClassPass: its review queue and bookings are the active location's, and so is its
-  // badge. Its Setup tab is the studio's.
-  { group: "Settings", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", workspaceScoped: true, badgeKey: "classpassPending" },
-  { group: "Settings", label: "Rooms", href: "/admin/rooms", icon: DoorOpen, scope: "both", workspaceScoped: true },
+  // count. Its Setup tab is the studio's.
+  { group: "Location", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", workspaceScoped: true, badge: "classpass" },
 
-  // --- Finance (operations surface; both roles view records + edit pay) ---
-  { group: "Finance", label: "Finance", href: "/admin/finance", icon: Wallet, scope: "both" },
-  // Unfinished purchases sit beside Finance rather than inside it: these
-  // are not Money Events but money held against a sale that never happened, and
-  // the page exists to be acted on. Both roles see the list; only a superadmin
-  // refunds, gated at the backend the same way every other Refund is.
-  { group: "Finance", label: "Partial payments", href: "/admin/purchases", icon: HandCoins, scope: "both" },
+  // --- Every day, the whole studio ---
+  // The page is /admin/customers; the API behind it stays /portal/admin/clients.
+  // /admin/clients redirects here (next.config.ts) for old bookmarks.
+  { group: "Studio", label: "Customers", href: "/admin/customers", icon: Users, scope: "both" },
+  { group: "Studio", label: "Corporate Requests", href: "/admin/corporate-requests", icon: Briefcase, scope: "both", badge: "corporate_requests" },
+
+  // --- Money ---
+  { group: "Money", label: "Finance", href: "/admin/finance", scope: "both" },
   // Payments members say they made to the studio's own PayNow QR, for an admin to
   // confirm. Its settings are a page of their own, under Settings.
-  { group: "Finance", label: "PayNow payments", href: "/admin/paynow", icon: BadgeCheck, scope: "global", badgeKey: "paynowPending" },
+  { group: "Money", label: "PayNow payments", href: "/admin/paynow", scope: "global", badge: "paynow" },
+  // Unfinished purchases sit beside Finance rather than inside it: these
+  // are not Money Events but money held against a sale that never happened, and
+  // the page exists to be acted on.
+  { group: "Money", label: "Partial payments", href: "/admin/purchases", scope: "both", badge: "part_payments" },
   // Every Receipt in the studio. The studio's money, so admins only:
   // the backend refuses an instructor every receipt route.
-  { group: "Finance", label: "Receipts", href: "/admin/receipts", icon: ReceiptText, scope: "global" },
+  { group: "Money", label: "Receipts", href: "/admin/receipts", scope: "global" },
 
-  // --- Config (global building blocks, shared across locations) ---
-  { group: "Config", label: "Class Types", href: "/admin/class-types", icon: Tag, scope: "global" },
+  // --- Packages: what the studio sells, shared across locations ---
+  { group: "Packages", label: "Class Packages", href: "/admin/classes", scope: "global" },
+  { group: "Packages", label: "Private Sessions", href: "/admin/private-sessions", scope: "global" },
+  { group: "Packages", label: "Corporate Packages", href: "/admin/packages/corporate", scope: "global" },
+  // Merch is shop-floor stock with no location: one shelf, every location hands it over.
+  { group: "Packages", label: "Merch", href: "/admin/merch", scope: "both" },
   // A Promo Code crosses products, so it gets a page of its own rather than a
   // tab inside one package's editor — unlike a Promotion, which belongs to
   // exactly one product and is edited there (spec-pre-launch-batch.md §11).
-  { group: "Config", label: "Promo Codes", href: "/admin/packages/promo-codes", icon: Ticket, scope: "global" },
+  { group: "Packages", label: "Promo Codes", href: "/admin/packages/promo-codes", scope: "global" },
 
-  // --- Packages (global, shared across locations) ---
-  { group: "Packages", label: "Classes", href: "/admin/classes", icon: Layers, scope: "global" },
-  { group: "Packages", label: "Private Sessions", href: "/admin/private-sessions", icon: UserRound, scope: "global" },
-  { group: "Packages", label: "Corporate", href: "/admin/packages/corporate", icon: Briefcase, scope: "global" },
-  // Merch is shop-floor stock, not a schedulable product — both roles manage it,
-  // and it has no location (one shelf, both studios hand it over).
-  { group: "Packages", label: "Merch", href: "/admin/merch", icon: ShoppingBag, scope: "both" },
-
-  // --- People (members + staff accounts) ---
+  // --- Team ---
   // Instructors are managed under Staff → Instructors tab (merged), not a separate item.
-  // The page is /admin/customers; the API behind it stays /portal/admin/clients.
-  // /admin/clients redirects here (next.config.ts) for old bookmarks.
-  { group: "People", label: "Customers", href: "/admin/customers", icon: Users, scope: "both" },
-  // Corporate Requests is workspace-AGNOSTIC: no location_id until scheduled, so it is
-  // NOT filtered by the workspace switcher (contrast PT Requests above).
-  { group: "People", label: "Corporate Requests", href: "/admin/corporate-requests", icon: HandHeart, scope: "both", badgeKey: "corporateRequestsPending" },
-  // Admins manage all staff here: invite, edit, change role, archive, delete.
-  { group: "People", label: "Staff", href: "/admin/staff", icon: UserCog, scope: "both" },
-  // Leave is studio-wide and has no location, so it is not workspace-scoped.
+  { group: "Team", label: "Staff", href: "/admin/staff", scope: "both" },
   // The queue holds every staff member's requests, admins' among them, and any
   // admin decides any of them (spec-instructor-leave.md § Access and visibility).
-  { group: "People", label: "Leave", href: "/admin/leave", icon: CalendarOff, scope: "both", badgeKey: "leavePending" },
-  // An admin's own leave: the same balances, form and history instructors have.
-  { group: "People", label: "My leave", href: "/admin/my-leave", icon: CalendarMinus, scope: "both" },
+  // An admin's own leave is personal: it is in the account menu, not here.
+  { group: "Team", label: "Leave", href: "/admin/leave", scope: "both", badge: "leave" },
 
-  // --- Settings (location-independent policy + config) ---
-  { group: "Settings", label: "Global Policy", href: "/admin/policy", icon: Shield, scope: "global" },
+  // --- Settings: set up once, changed now and then ---
+  { group: "Settings", label: "Class Types", href: "/admin/class-types", scope: "global" },
+  { group: "Settings", label: "Rooms", href: "/admin/rooms", scope: "both", workspaceScoped: true },
+  // What the studio sells packages under (Yoga, Pilates).
+  { group: "Settings", label: "Entities", href: "/admin/entities", scope: "global" },
+  { group: "Settings", label: "Global Policy", href: "/admin/policy", scope: "global" },
   // What the studio's business documents say: its Business name,
   // the details its Receipts print and their number prefix.
-  { group: "Settings", label: "Business details", href: "/admin/business-details", icon: ReceiptText, scope: "global" },
+  { group: "Settings", label: "Business details", href: "/admin/business-details", scope: "global" },
   // PayNow at checkout: on or off, the studio's QR, and its WhatsApp number and message.
-  { group: "Settings", label: "PayNow", href: "/admin/paynow-settings", icon: QrCode, scope: "global" },
+  { group: "Settings", label: "PayNow settings", href: "/admin/paynow-settings", scope: "global" },
   // Which of the studio's emails go out: a switch each, locked ones shown.
-  { group: "Settings", label: "Emails", href: "/admin/emails", icon: Send, scope: "global" },
-  // What the studio sells packages under (Yoga, Pilates).
-  { group: "Settings", label: "Entities", href: "/admin/entities", icon: Shapes, scope: "global" },
-  { group: "Settings", label: "Features", href: "/admin/feature-flags", icon: ToggleRight, scope: "global" },
+  { group: "Settings", label: "Emails", href: "/admin/emails", scope: "global" },
+  { group: "Settings", label: "Features", href: "/admin/feature-flags", scope: "global" },
 ];
 
-export const NAV_GROUP_ORDER: NavGroup[] = ["Finance", "Config", "Packages", "People", "Settings"];
+export const NAV_GROUPS: { group: NavGroup; icon: LucideIcon }[] = [
+  { group: "Money", icon: Banknote },
+  { group: "Packages", icon: Package },
+  { group: "Team", icon: UserCog },
+  { group: "Settings", icon: Settings },
+];
+
+/** Whether `pathname` is the item's page or one beneath it. */
+export function isCurrent(item: { href: string }, pathname: string): boolean {
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
+/** The folding group `pathname` is in, or null on an everyday page or one the menu doesn't list. */
+export function groupOf(pathname: string): NavGroup | null {
+  const place = NAV_ITEMS.find((item) => isCurrent(item, pathname))?.group;
+  return NAV_GROUPS.find((g) => g.group === place)?.group ?? null;
+}
+
+/** Whether the page at `pathname` shows only the location picked in the switcher. */
+export function followsLocation(pathname: string): boolean {
+  return NAV_ITEMS.some((item) => item.workspaceScoped && isCurrent(item, pathname));
+}
+
+/** Everything waiting on these items: what a closed group shows, so folding it hides no work. */
+export function waitingIn(items: readonly NavItem[], counts: NavCounts): number {
+  return items.reduce((sum, item) => sum + ((item.badge && counts[item.badge]) || 0), 0);
+}

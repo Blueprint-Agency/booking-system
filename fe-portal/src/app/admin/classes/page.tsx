@@ -179,7 +179,7 @@ export default function ClassPackagesPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        title="Classes"
+        title="Class Packages"
         description="Class packages customers can purchase. A package marked Trial is sold once to each member new to group classes in its Entity. Class scheduling happens on the Schedule page; cancellation policy lives in Global Policy."
         actions={
           <Button onClick={() => setDialog({ kind: "create" })}>

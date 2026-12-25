@@ -4,9 +4,9 @@ import {
   HandHeart,
   QrCode,
   Wallet,
-  UserRound,
   type LucideIcon,
 } from "lucide-react";
+import type { AttentionSummary } from "@/lib/attention";
 import type { InstructorPermission } from "@/lib/instructor-permissions";
 
 export interface InstructorNavItem {
@@ -15,17 +15,21 @@ export interface InstructorNavItem {
   icon: LucideIcon;
   /** The Instructor Permission the page needs; absent means every instructor has it. */
   permission?: InstructorPermission;
+  /** The attention count shown beside it. */
+  badge?: keyof AttentionSummary["by_group"];
 }
 
+// In the order a teaching day uses them, and never more than five: below `lg`
+// they are the tab bar, all on one row. Their profile is in the account menu.
+//
 // What an instructor needs to teach is never behind a switch; only PT Requests
 // is, since the queue it shows is Take PT bookings' (be/docs/adr/0012).
 export const INSTRUCTOR_NAV_ITEMS: InstructorNavItem[] = [
-  { label: "My Schedule", href: "/instructor/schedule", icon: CalendarDays },
-  { label: "Check-in", href: "/instructor/check-in", icon: QrCode },
-  { label: "PT Requests", href: "/instructor/pt-requests", icon: HandHeart, permission: "take_pt_bookings" },
-  { label: "My Leave", href: "/instructor/leave", icon: CalendarOff },
+  { label: "Schedule", href: "/instructor/schedule", icon: CalendarDays },
+  { label: "Check-in", href: "/instructor/check-in", icon: QrCode, badge: "check_in" },
+  { label: "PT Requests", href: "/instructor/pt-requests", icon: HandHeart, permission: "take_pt_bookings", badge: "pt_requests" },
   { label: "Teaching log", href: "/instructor/payroll", icon: Wallet },
-  { label: "Profile", href: "/instructor/profile", icon: UserRound },
+  { label: "My leave", href: "/instructor/leave", icon: CalendarOff },
 ];
 
 /** The nav items this staff member may open, `may` being the workspace's `mayDo`. */

@@ -1,97 +1,94 @@
 "use client";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { StudioMark } from "@/components/brand/studio-mark";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
-import { MobileNavDrawer } from "./mobile-nav-drawer";
+import { cn } from "@/lib/utils";
+import { isCurrent } from "./nav-items";
 import { SidebarBrand, SidebarFrame, SidebarLink } from "./sidebar";
-import { instructorNavItems, type InstructorNavItem } from "./instructor-nav-items";
+import { instructorNavItems } from "./instructor-nav-items";
 
-interface BadgedNavItem extends InstructorNavItem {
-  badge?: number;
+/** The pages this instructor may open, each with whether it is in front and what waits on it. */
+function useInstructorNav() {
+  const pathname = usePathname() ?? "";
+  const { may } = useWorkspace();
+  // The attention provider's counts are this instructor's own, at every location:
+  // the backend leaves PT at 0 without Take PT bookings, so nothing is asked for here.
+  const { byGroup } = useAttention();
+  return instructorNavItems(may).map((item) => ({
+    ...item,
+    active: isCurrent(item, pathname),
+    waiting: (item.badge && byGroup[item.badge]) || 0,
+  }));
 }
 
-function NavBrand() {
+export function InstructorNav() {
+  const items = useInstructorNav();
   return (
-    <SidebarBrand href="/instructor/schedule">
-      <StudioMark />
-    </SidebarBrand>
-  );
-}
-
-function NavLinkList({
-  items,
-  pathname,
-  onNavigate,
-}: {
-  items: BadgedNavItem[];
-  pathname: string;
-  onNavigate?: () => void;
-}) {
-  return (
-    <ul className="space-y-0.5">
-      {items.map((item) => {
-        const isActive =
-          pathname === item.href || pathname.startsWith(item.href + "/");
-        return (
+    <SidebarFrame
+      brand={
+        <SidebarBrand href="/instructor/schedule">
+          <StudioMark />
+        </SidebarBrand>
+      }
+    >
+      <ul className="space-y-0.5 px-2.5 pb-6 pt-1">
+        {items.map((item) => (
           <li key={item.href}>
             <SidebarLink
               href={item.href}
               label={item.label}
               icon={item.icon}
-              active={isActive}
-              badge={item.badge}
-              onNavigate={onNavigate}
+              active={item.active}
+              badge={item.waiting}
             />
           </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function useInstructorNavItems(): BadgedNavItem[] {
-  const { may } = useWorkspace();
-  // The attention provider's count for this instructor's own PT queue: the
-  // backend already leaves it at 0 without Take PT bookings, so nothing is
-  // asked for here (and no whole list is downloaded to count it).
-  const { byGroup } = useAttention();
-  const ptPending = may("take_pt_bookings") ? byGroup.pt_requests || undefined : undefined;
-
-  // The instructor's own unfinished check-ins (their classes and private sessions).
-  const unfinished = byGroup.check_in || undefined;
-
-  return instructorNavItems(may).map((item) =>
-    item.permission === "take_pt_bookings"
-      ? { ...item, badge: ptPending }
-      : item.href === "/instructor/check-in"
-        ? { ...item, badge: unfinished }
-        : item
-  );
-}
-
-function NavContent({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname() ?? "";
-  const items = useInstructorNavItems();
-  return (
-    <div className="px-2.5 pt-1 pb-6">
-      <NavLinkList items={items} pathname={pathname} onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-export function InstructorNav() {
-  return (
-    <SidebarFrame brand={<NavBrand />}>
-      <NavContent />
+        ))}
+      </ul>
     </SidebarFrame>
   );
 }
 
-export function InstructorMobileNavTrigger() {
+/**
+ * The same pages below `lg`, as tabs along the bottom: an instructor is on a
+ * phone between classes, so every page is one tap from any other, with no menu
+ * to open first.
+ */
+export function InstructorTabBar() {
+  const items = useInstructorNav();
   return (
-    <MobileNavDrawer brand={<NavBrand />}>
-      {(close) => <NavContent onNavigate={close} />}
-    </MobileNavDrawer>
+    <nav
+      aria-label="Main"
+      className="sticky bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+    >
+      <ul className="mx-auto flex max-w-xl">
+        {items.map(({ href, label, icon: Icon, active, waiting }) => (
+          <li key={href} className="min-w-0 flex-1">
+            <Link
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex h-14 flex-col items-center justify-center gap-1 px-0.5 text-[11px] -outline-offset-2",
+                active ? "font-semibold text-accent" : "text-muted"
+              )}
+            >
+              <span className="relative">
+                <Icon className="h-5 w-5" />
+                {waiting > 0 && (
+                  <span
+                    aria-label={`${waiting} pending`}
+                    className="absolute -top-1.5 left-3 min-w-[18px] rounded-full bg-warning px-1 text-center text-[11px] font-semibold leading-[18px] text-ink tabular-nums ring-2 ring-card"
+                  >
+                    {waiting}
+                  </span>
+                )}
+              </span>
+              <span className="max-w-full truncate">{label}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }

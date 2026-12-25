@@ -166,7 +166,7 @@ function NewClassForm() {
     if (wanted && wanted !== activeLocationId) setActiveLocationId(wanted);
   }, [accessibleLocations, activeLocationId, setActiveLocationId, params]);
 
-  // Location is driven by the workspace switcher in the top nav — keep this
+  // Location is driven by the location switcher — keep this
   // state in sync so room filtering and the create payload stay correct.
   useEffect(() => {
     setLocationId(activeLocationId ?? "");

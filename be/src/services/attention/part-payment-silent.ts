@@ -34,6 +34,7 @@ const itemFor = (p: SilentPurchaseView): ProviderItem => ({
 export const partPaymentSilent: AttentionProvider = {
   kind: 'part_payment_silent',
   group: 'payments_refunds',
+  badge: 'part_payments',
   dismissLabel: 'Keep waiting',
   showsAge: true,
   appliesTo: ctx => ctx.role === 'admin',

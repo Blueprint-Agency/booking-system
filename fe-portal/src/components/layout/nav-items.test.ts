@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NAV_ITEMS } from "./nav-items";
+import { followsLocation, groupOf, NAV_GROUPS, NAV_ITEMS, waitingIn } from "./nav-items";
 import { visibleToRole } from "@/lib/staff-role";
 
 // The Inbox and Notifications screens read fixture data that made untrue
@@ -13,11 +13,11 @@ test("the sidebar offers no Inbox or Notifications screen", () => {
 });
 
 // Every Receipt in the studio is the studio's money, for its admins.
-test("INV-54 the sidebar offers Receipts under Finance to an admin, and never to an instructor", () => {
+test("INV-54 the sidebar offers Receipts under Money to an admin, and never to an instructor", () => {
   const receipts = NAV_ITEMS.find((item) => item.href === "/admin/receipts");
   assert.ok(receipts, "Receipts is in the nav");
   assert.equal(receipts.label, "Receipts");
-  assert.equal(receipts.group, "Finance");
+  assert.equal(receipts.group, "Money");
   assert.equal(visibleToRole(receipts, "admin"), true);
   assert.equal(visibleToRole(receipts, "instructor"), false);
 });
@@ -49,4 +49,60 @@ test("CPS-19 the sidebar offers ClassPass to an admin among the active location'
   assert.equal(here[here.indexOf("PT Requests") + 1], "ClassPass");
   assert.equal(visibleToRole(classpass, "admin"), true);
   assert.equal(visibleToRole(classpass, "instructor"), false);
+});
+
+test("ADM-14 the everyday pages are always in view and everything else folds into four groups", () => {
+  const labels = (place: string) => NAV_ITEMS.filter((item) => item.group === place).map((item) => item.label);
+  assert.deepEqual(labels("Location"), ["Schedule", "Check-in", "PT Requests", "ClassPass"]);
+  assert.deepEqual(labels("Studio"), ["Customers", "Corporate Requests"]);
+  assert.deepEqual(NAV_GROUPS.map((g) => g.group), ["Money", "Packages", "Team", "Settings"]);
+  // No item is in a place the menu doesn't draw.
+  const drawn = new Set<string>(["Location", "Studio", ...NAV_GROUPS.map((g) => g.group)]);
+  assert.deepEqual(NAV_ITEMS.filter((item) => !drawn.has(item.group)), []);
+  // Two rows never read the same.
+  assert.equal(new Set(NAV_ITEMS.map((item) => item.label)).size, NAV_ITEMS.length);
+});
+
+test("ADM-14 a page's group is the one that opens, from the page itself or one beneath it", () => {
+  assert.equal(groupOf("/admin/paynow"), "Money");
+  assert.equal(groupOf("/admin/paynow-settings"), "Settings");
+  assert.equal(groupOf("/admin/packages/promo-codes/new"), "Packages");
+  assert.equal(groupOf("/admin/receipts/123"), "Money");
+  assert.equal(groupOf("/admin/schedule"), null);
+  assert.equal(groupOf("/admin/customers/123"), null);
+  // In the account menu, not this one.
+  assert.equal(groupOf("/admin/my-leave"), null);
+});
+
+test("ADM-14 a closed group counts everything waiting inside it", () => {
+  const money = NAV_ITEMS.filter((item) => item.group === "Money");
+  assert.equal(waitingIn(money, { paynow: 3, part_payments: 2, leave: 5 }), 5);
+  assert.equal(waitingIn(money, {}), 0);
+  // Every count the attention summary has is shown on exactly one row.
+  const badges = NAV_ITEMS.flatMap((item) => item.badge ?? []).sort();
+  assert.deepEqual(badges, [
+    "check_in",
+    "classpass",
+    "corporate_requests",
+    "leave",
+    "part_payments",
+    "paynow",
+    "pt_requests",
+  ]);
+});
+
+test("ADM-15 the location switcher goes with the pages it filters, and no others", () => {
+  for (const path of [
+    "/admin/schedule",
+    "/admin/schedule/new/class",
+    "/admin/check-in",
+    "/admin/pt-requests",
+    "/admin/classpass",
+    "/admin/rooms",
+  ]) {
+    assert.equal(followsLocation(path), true, path);
+  }
+  for (const path of ["/admin/customers", "/admin/finance", "/admin/corporate-requests", "/admin/staff", "/admin/my-leave"]) {
+    assert.equal(followsLocation(path), false, path);
+  }
 });
