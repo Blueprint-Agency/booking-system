@@ -160,7 +160,7 @@ function FoldingGroup({ label, icon: Icon, active, waiting, open, onToggle, chil
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
+        aria-controls={listId}
         className={cn(
           "group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-warm/70 hover:text-ink",
           active ? "font-medium text-ink" : "text-ink/90"
@@ -181,11 +181,21 @@ function FoldingGroup({ label, icon: Icon, active, waiting, open, onToggle, chil
           )}
         />
       </button>
-      {open && (
-        <div id={listId} className="mb-1 ml-[21px] mt-0.5 border-l border-border/70 pl-2">
-          {children}
+      {/* A row growing from 0fr to 1fr slides to the list's own height, whatever
+          that is. Closed, the links are `invisible`: out of the tab order and of
+          a screen reader's way, but only once they have slid shut. */}
+      <div
+        id={listId}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity,visibility] duration-200 ease-out motion-reduce:transition-none",
+          open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0"
+        )}
+      >
+        {/* Clips the slide; the extra on the right leaves the focus ring whole. */}
+        <div className="-mr-1.5 min-h-0 overflow-hidden pr-1.5">
+          <div className="mb-1 ml-[21px] mt-0.5 border-l border-border/70 pl-2">{children}</div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -252,8 +262,8 @@ export function SidebarBrand({ href, children }: { href: string; children: React
       href={href}
       className={cn(
         "group flex items-center gap-2.5 py-4 text-sm font-semibold tracking-tight text-ink",
-        // StudioMark renders the square then the name; the rail keeps the square.
-        collapsed ? "justify-center px-0 [&>span+span]:sr-only" : "px-4"
+        // StudioMark renders the mark then the name; the rail keeps the mark, no wider than itself.
+        collapsed ? "justify-center px-0 [&>span+span]:sr-only [&_img]:max-w-12" : "px-4"
       )}
     >
       {children}

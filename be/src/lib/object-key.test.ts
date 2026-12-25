@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { keyBelongsToTenant, tenantKey } from './object-key'
+import { inAnotherTenantsFolder, keyBelongsToTenant, tenantKey } from './object-key'
 
 const ONE = '10000000-0000-0000-0000-000000000001'
 const TWO = '10000000-0000-0000-0000-000000000002'
@@ -22,5 +22,11 @@ assert.strictEqual(keyBelongsToTenant(ONE, `t/${ONE}-evil/covers/1.jpg`), false)
 // Keys written before the prefix existed are still stored on live rows, so they
 // stay editable.
 assert.strictEqual(keyBelongsToTenant(ONE, 'workshops/legacy.jpg'), true)
+
+// An address into another studio's folder, which goes when that studio does.
+const at = (key: string) => `https://cdn.example.test/${key}`
+assert.strictEqual(inAnotherTenantsFolder(ONE, at(tenantKey(TWO, 'branding/logo.png'))), true)
+assert.strictEqual(inAnotherTenantsFolder(ONE, at(tenantKey(ONE, 'branding/logo.png'))), false)
+assert.strictEqual(inAnotherTenantsFolder(ONE, 'https://assets.example.com/northwind/logo.png'), false)
 
 console.log('object-key.test ok')

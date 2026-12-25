@@ -16,7 +16,7 @@
  * overridden. A token the studio has not set simply isn't emitted, and the
  * stylesheet's own value stands.
  */
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 // From `brand-shape`, not `brand`: the latter reads the request's Host through
 // `next/headers` and is server-only, so importing the fallback from there would
 // pull that into the browser bundle and fail the build.
@@ -31,6 +31,13 @@ const BrandContext = createContext<Brand>(PLATFORM_BRAND);
  */
 export function useBrand(): Brand {
   return useContext(BrandContext);
+}
+
+const ShowLogoContext = createContext<(url: string | null) => void>(() => {});
+
+/** Draws the studio's logo, just uploaded or just removed, everywhere on this page. */
+export function useShowLogo() {
+  return useContext(ShowLogoContext);
 }
 
 /**
@@ -93,14 +100,20 @@ export function BrandProvider({
   brand: Brand;
   children: React.ReactNode;
 }) {
+  // A logo changed on this page shows at once, not when the page next loads.
+  const [logo, setLogo] = useState<{ url: string | null } | null>(null);
+  const shown = useMemo(() => (logo ? { ...brand, logoUrl: logo.url } : brand), [brand, logo]);
+  const showLogo = useCallback((url: string | null) => setLogo({ url }), []);
   const style = useMemo(() => themeStyle(brand.theme), [brand.theme]);
   // Asked once, here, before anything below formats a date.
   const zoneUnknown = useMemo(() => brand.timezone !== null && !isKnownZone(brand.timezone), [brand.timezone]);
   return (
-    <BrandContext.Provider value={brand}>
-      <div style={style} className="contents">
-        {zoneUnknown ? <UnknownZoneNotice name={brand.name} /> : children}
-      </div>
+    <BrandContext.Provider value={shown}>
+      <ShowLogoContext.Provider value={showLogo}>
+        <div style={style} className="contents">
+          {zoneUnknown ? <UnknownZoneNotice name={brand.name} /> : children}
+        </div>
+      </ShowLogoContext.Provider>
     </BrandContext.Provider>
   );
 }

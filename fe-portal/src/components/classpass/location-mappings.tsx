@@ -110,12 +110,7 @@ export function ClassPassLocationMappings({
 
   return (
     <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:px-6 sm:py-5">
-      <header className="mb-4">
-        <h2 className="text-base font-semibold text-ink">Locations</h2>
-        <p className="mt-0.5 text-sm text-muted">
-          The name ClassPass uses in its emails, and which of your locations it means.
-        </p>
-      </header>
+      <h2 className="mb-4 text-base font-semibold text-ink">Location names</h2>
 
       {loadError ? (
         <LoadFailure what="the location mappings" variant="inline" onRetry={load} />

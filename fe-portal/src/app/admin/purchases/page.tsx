@@ -92,7 +92,6 @@ function UnfinishedPurchases() {
     { scope: "purchases-silent" },
   );
   const rows: readonly ApiSilentPurchase[] = read.status === "loaded" ? read.data.purchases : [];
-  const silentAfterDays = read.status === "loaded" ? read.data.silent_after_days : null;
   const loading = read.status === "loading";
   const error = read.status === "failed";
 
@@ -105,17 +104,8 @@ function UnfinishedPurchases() {
   }, [loading, wanted]);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader
-        title="Partial payments"
-        description="Customers who paid part of a purchase and never came back. The studio is holding their money against nothing they received."
-      />
-
-      <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
-        Listed after{" "}
-        {silentAfterDays === null ? "a long silence" : `${silentAfterDays} days with no payment`}.
-        Nothing is refunded automatically — every one of these is somebody&apos;s decision.
-      </div>
+    <div className="space-y-6">
+      <PageHeader title="Partial payments" />
 
       {error ? (
         <div className="rounded-xl border border-border bg-card">
@@ -126,13 +116,11 @@ function UnfinishedPurchases() {
           <Loader2 className="h-4 w-4 animate-spin" /> Loading partial payments…
         </div>
       ) : rows.length === 0 ? (
-        <div className="rounded-xl border border-border bg-card shadow-soft">
-          <EmptyState
-            icon={Wallet}
-            title="Nothing has gone quiet"
-            description="Every part-paid purchase has either been finished or is still recent."
-          />
-        </div>
+        <EmptyState
+          icon={Wallet}
+          title="Nothing has gone quiet"
+          description="Every part-paid purchase has either been finished or is still recent."
+        />
       ) : (
         <>
           <div className="flex items-baseline justify-between text-xs text-muted">

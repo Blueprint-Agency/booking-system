@@ -412,7 +412,7 @@ function ClassEditor({
       id="edit-class"
       className="mt-6 scroll-mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
     >
-      <h2 className="mb-4 text-sm font-semibold text-ink">Edit class</h2>
+      <h2 className="mb-4 text-base font-semibold text-ink">Edit class</h2>
       {started && (
         <p className="-mt-2 mb-4 text-sm text-muted">
           This class has {state === "completed" ? "ended" : "started"}, so only who taught it can be changed. Pay goes to
@@ -854,7 +854,7 @@ function PtEditor({
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       {unsaved.dialog}
-      <h2 className="mb-4 text-sm font-semibold text-ink">Edit private session</h2>
+      <h2 className="mb-4 text-base font-semibold text-ink">Edit private session</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         {!manual && (
           <>
@@ -1255,7 +1255,7 @@ function CorporateEditor({
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       {unsaved.dialog}
       <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-ink">Session</h2>
+        <h2 className="text-base font-semibold text-ink">Session</h2>
         {!cancelled && (
           <Button
             type="button"

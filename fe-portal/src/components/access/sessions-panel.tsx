@@ -86,7 +86,7 @@ export function SessionsPanel({
   return (
     <section>
       <header className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold text-ink">Sessions</h2>
+        <h2 className="text-base font-semibold text-ink">Sessions</h2>
         {sessions && <span className="text-xs text-muted">{count} signed in</span>}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {actions}

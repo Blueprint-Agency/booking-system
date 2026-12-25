@@ -195,7 +195,7 @@ export function SeriesDatesSection({ dates }: { dates: SeriesDates }) {
     <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-ink">Dates</h2>
+          <h2 className="text-base font-semibold text-ink">Dates</h2>
           <p className="text-xs text-muted">Untick a date to skip it, such as a public holiday.</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void runPreview()} disabled={busy !== null}>

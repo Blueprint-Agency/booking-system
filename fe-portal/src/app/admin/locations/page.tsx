@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Plus, Archive, RotateCcw, MapPin, Phone, ExternalLink, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, PageHeader, Badge, EmptyState, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import { Button, CardGrid, PageHeader, Badge, EmptyState, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
 import { LocationFormDialog } from "@/components/locations/location-form-dialog";
 import { runsStudio } from "@/lib/staff-role";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -79,11 +79,8 @@ export default function LocationsPage() {
 
   if (!runsStudio(role)) {
     return (
-      <div className="mx-auto max-w-5xl">
-        <PageHeader
-          title="Locations"
-          description="Studio addresses surfaced in the schedule, session detail pages, and on the customer app."
-        />
+      <div>
+        <PageHeader title="Locations" />
         <div className="rounded-xl border border-border bg-card px-6 py-12 text-center shadow-soft">
           <h2 className="text-sm font-semibold text-ink">Admins only</h2>
           <p className="mt-1 text-xs text-muted">
@@ -95,10 +92,9 @@ export default function LocationsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <PageHeader
         title="Locations"
-        description="Studio addresses surfaced in the schedule, session detail pages, and on the customer app."
         actions={
           <Button onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> Add location
@@ -138,7 +134,7 @@ export default function LocationsPage() {
           }
         />
       ) : view === "active" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <CardGrid>
           {active.map((loc) => (
             <LocationCard
               key={loc.id}
@@ -147,14 +143,14 @@ export default function LocationsPage() {
               onArchive={() => toggleArchive(loc)}
             />
           ))}
-        </div>
+        </CardGrid>
       ) : archived.length === 0 ? (
         <EmptyState
           title="No archived locations"
           description="Archived locations will appear here."
         />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <CardGrid>
           {archived.map((loc) => (
             <LocationCard
               key={loc.id}
@@ -164,7 +160,7 @@ export default function LocationsPage() {
               onDelete={() => handleDelete(loc)}
             />
           ))}
-        </div>
+        </CardGrid>
       )}
 
       {(creating || editing) && (

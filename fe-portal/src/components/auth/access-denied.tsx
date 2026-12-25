@@ -53,7 +53,7 @@ export function AccessDenied({
   return (
     <div className="flex min-h-dvh items-center justify-center bg-paper px-4 py-8 sm:px-6">
       <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center justify-center gap-2.5">
+        <div className="mb-6 flex flex-wrap items-center justify-center gap-2.5">
           <StudioMark size="auth" badge="Staff" />
         </div>
         <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-soft sm:p-6">

@@ -249,7 +249,7 @@ function ClassPassView() {
       <LoadFailure
         what="ClassPass"
         onRetry={() => setAttempt((n) => n + 1)}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
@@ -283,16 +283,8 @@ function ClassPassView() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="ClassPass"
-        description={
-          shown === "bookings" && activeLocation
-            ? `ClassPass bookings for ${activeLocation.name}. Switch location to see another’s.`
-            : "Bookings ClassPass members make, placed on your rosters from ClassPass’s emails."
-        }
-        actions={<ImportState enabled={status.enabled} />}
-      />
+    <div>
+      <PageHeader title="ClassPass" actions={<ImportState enabled={status.enabled} />} />
 
       <Tabs value={shown} onValueChange={choose} className="mb-6">
         <TabsList>

@@ -246,9 +246,10 @@ export function renderEmail(input: EmailLayoutInput): RenderedEmail {
   const name = escapeHtml(brand)
   const logo = headerLogo(input.logoUrl)
   // The logo sits on a white tile, as the initials do, so a dark logo still
-  // reads on the blue band.
+  // reads on the blue band. Both sides are capped and neither is fixed, so a
+  // wide logo keeps its shape; the `height` is for Outlook, which knows no caps.
   const mark = logo
-    ? `<td height="36" align="center" valign="middle" bgcolor="#ffffff" style="height:36px;background:#ffffff;border-radius:8px;padding:0 6px;"><img src="${escapeHtml(logo)}" alt="" height="28" style="display:block;height:28px;width:auto;max-width:120px;border:0;outline:none;text-decoration:none;" /></td>`
+    ? `<td height="36" align="center" valign="middle" bgcolor="#ffffff" style="height:36px;background:#ffffff;border-radius:8px;padding:0 6px;"><img src="${escapeHtml(logo)}" alt="" height="28" style="display:block;height:auto;width:auto;max-height:28px;max-width:120px;border:0;outline:none;text-decoration:none;" /></td>`
     : `<td width="36" height="36" align="center" valign="middle" bgcolor="#ffffff" style="width:36px;height:36px;background:#ffffff;border-radius:8px;font-family:${FONT};font-size:14px;font-weight:700;line-height:36px;color:${C.primary};text-align:center;">${escapeHtml(brandInitials(brand))}</td>`
   const preheader = (input.preheader ?? derivePreheader(input.bodyHtml)).trim()
   const title = escapeHtml(input.subject ?? brand)

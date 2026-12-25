@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageUp, Loader2, QrCode, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
+import { Badge, Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
 import {
   checkoutSummary,
   getPaynowSettings,
@@ -47,7 +47,7 @@ export default function PaynowSettingsPage() {
       <LoadFailure
         what="the PayNow settings"
         onRetry={retry}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
@@ -95,12 +95,9 @@ export default function PaynowSettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       {unsaved.dialog}
-      <PageHeader
-        title="PayNow settings"
-        description="Let customers pay your own PayNow QR at checkout, with no Stripe fee. You confirm each payment before they get what they bought."
-      />
+      <PageHeader title="PayNow settings" />
 
       <div className="space-y-6">
         <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
@@ -143,13 +140,8 @@ export default function PaynowSettingsPage() {
           </Badge>
         </section>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <h2 className="text-base font-semibold text-ink">Your PayNow QR</h2>
-          <p className="mt-0.5 text-sm text-muted">
-            A picture of the PayNow QR from your bank’s app. Pay it S$1 yourself first: every customer’s money goes to
-            the account behind it.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-4">
+        <FormSection title="Your PayNow QR">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="grid h-40 w-40 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-white">
               {settings.qr_url ? (
                 // eslint-disable-next-line @next/next/no-img-element -- the studio's own upload, any size
@@ -175,23 +167,20 @@ export default function PaynowSettingsPage() {
                 {settings.qr_url ? "Replace QR" : "Upload QR"}
               </Button>
               <p className="text-xs text-muted">JPG, PNG or WebP, up to 5MB.</p>
+              {/* Kept: a wrong QR sends every customer's money to somebody else. */}
+              <p className="text-xs text-muted">Pay it S$1 yourself first to check it’s your account.</p>
             </div>
           </div>
-        </section>
+        </FormSection>
 
         <form
-          className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
           onSubmit={(e) => {
             e.preventDefault();
             void save("save", settings.enabled, "PayNow settings saved.");
           }}
         >
-          <h2 className="text-base font-semibold text-ink">WhatsApp</h2>
-          <p className="mt-0.5 text-sm text-muted">
-            After paying, customers get a button that opens a chat with you, with this message ready to send.
-          </p>
-          <div className="mt-4 space-y-4">
-            <div className="space-y-1.5">
+          <FormSection title="WhatsApp after paying">
+            <div className="max-w-md space-y-1.5">
               <Label htmlFor="paynow-number">WhatsApp number</Label>
               <Input
                 id="paynow-number"
@@ -218,8 +207,8 @@ export default function PaynowSettingsPage() {
                 onChange={(e) => setDraft({ ...draft, message: e.target.value })}
               />
               <p id="paynow-message-help" className="text-xs text-muted">
-                <code>{"{package}"}</code>, <code>{"{price}"}</code> and <code>{"{name}"}</code> are filled in for each
-                customer. Leave it blank to go back to our wording.
+                Fills in <code>{"{package}"}</code>, <code>{"{price}"}</code> and <code>{"{name}"}</code>. Blank uses our
+                wording.
               </p>
             </div>
             {draft.message.trim() && (
@@ -228,7 +217,7 @@ export default function PaynowSettingsPage() {
                 <p className="whitespace-pre-wrap break-words">{messagePreview(draft.message)}</p>
               </div>
             )}
-          </div>
+          </FormSection>
           <div className="mt-6 flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={!dirty || busy !== null} onClick={() => setDraft(saved)}>
               Reset

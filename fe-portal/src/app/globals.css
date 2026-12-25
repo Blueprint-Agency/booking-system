@@ -112,6 +112,12 @@
       --text-sm: max(16px, 0.875rem);
       --text-base: max(16px, 1rem);
     }
+
+    /* A browser centres a select's text itself. At 16px the fields' own
+       vertical padding leaves it too short a box, and cuts the tails off. */
+    select {
+      padding-block: 0 !important;
+    }
   }
 
   /* iOS Safari draws its own date and time controls: collapsing to a sliver

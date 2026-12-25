@@ -87,11 +87,9 @@ function InstructorPtRequestsView() {
   useRequestDeepLink(requests, loading, (r) => setSchedId(r.id));
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
-        title="PT Requests"
-        description="The shared queue of pending private-session requests. Pick one up by scheduling it — it's assigned to you automatically."
-      />
+        title="PT Requests"      />
 
       {/* A queue that failed to load is never drawn as "No pending requests". */}
       {error ? (
@@ -103,12 +101,10 @@ function InstructorPtRequestsView() {
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
       ) : newestFirst.length === 0 ? (
-        <div className="rounded-xl border border-border bg-card shadow-soft">
-          <EmptyState
-            title="No pending requests"
-            description="When a member requests a private session, it shows up here for any instructor to pick up."
-          />
-        </div>
+        <EmptyState
+          title="No pending requests"
+          description="When a member requests a private session, it shows up here for any instructor to pick up."
+        />
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           <ul className="divide-y divide-border">

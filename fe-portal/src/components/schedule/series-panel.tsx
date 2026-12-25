@@ -79,7 +79,7 @@ export function SeriesPanel({
     <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-ink">
             <Repeat className="h-4 w-4 text-muted" /> Part of a class series
             {series?.ended_from && <Badge tone="neutral">Ended</Badge>}
           </h2>

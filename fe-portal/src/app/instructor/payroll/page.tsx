@@ -45,13 +45,10 @@ export default function InstructorPayrollPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Teaching log"
-        description="Your completed classes and private sessions, and the pay recorded for each. Amounts are set by an admin."
-      />
+    <div>
+      <PageHeader title="Teaching log" />
 
-      <div className="mb-4 rounded-xl border border-border bg-card p-3 shadow-soft">
+      <div className="mb-5">
         <DateRangeFilter value={range} onChange={setRange} />
       </div>
 

@@ -16,7 +16,7 @@ import { LATEST_DATE } from "@/lib/formatters";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Check } from "lucide-react";
-import { Button, PageHeader, Input, Label, Badge } from "@/components/ui";
+import { Badge, Button, FieldGrid, FormSection, Input, Label, PageHeader } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay, localDayRange } from "@/lib/local-day";
 import { sameValue } from "@/lib/unsaved-changes";
@@ -260,7 +260,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
 
   if (loading) {
     return (
-      <div className="mx-auto flex h-32 max-w-2xl items-center justify-center gap-2 text-sm text-muted">
+      <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading…
       </div>
     );
@@ -272,7 +272,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         what="the promo code"
         detail={loadError ?? undefined}
         onRetry={load}
-        className="mx-auto max-w-2xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
@@ -287,14 +287,9 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
     (isNew || frozen || customCode.trim().length >= 3);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title={isNew ? "New Promo Code" : row!.code}
-        description={
-          isNew
-            ? "A code the member types at checkout. It reaches across products and is always capped at one use per member."
-            : "Label, expiry, cap and products stay editable. To stop this code, archive it."
-        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {!isNew &&
@@ -338,126 +333,123 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         </div>
       )}
 
-      <form
-        onSubmit={onSubmit}
-        className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
-      >
-        {!frozen && (
-          <div className="space-y-1.5">
-            <Label htmlFor="pc-code">Code</Label>
-            <Input
-              id="pc-code"
-              value={customCode}
-              onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
-              placeholder={isNew ? "Leave blank to generate one" : undefined}
-              maxLength={24}
-              pattern="[A-Za-z0-9-]{3,24}"
-              required={!isNew}
-            />
-            <p className="text-xs text-muted">
-              3–24 characters, letters, numbers and hyphens.
-              {isNew
-                ? " Leave it blank and we generate an 8-character one that has no characters members mix up when reading it aloud."
-                : " Editable until the first member redeems it."}
-            </p>
-          </div>
-        )}
+      <form onSubmit={onSubmit} className="space-y-6">
+        <FormSection title="Code">
+          <FieldGrid>
+            {!frozen && (
+              <div className="space-y-1.5">
+                <Label htmlFor="pc-code">Code</Label>
+                <Input
+                  id="pc-code"
+                  value={customCode}
+                  onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
+                  placeholder={isNew ? "Leave blank to generate one" : undefined}
+                  maxLength={24}
+                  pattern="[A-Za-z0-9-]{3,24}"
+                  required={!isNew}
+                />
+                <p className="text-xs text-muted">3–24 letters, numbers or hyphens.</p>
+              </div>
+            )}
 
-        <div className="space-y-1.5">
-          <Label htmlFor="pc-label">Label</Label>
-          <Input
-            id="pc-label"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            maxLength={160}
-            placeholder="S$20 off"
-            required
-          />
-          <p className="text-xs text-muted">Members see this next to the code at checkout.</p>
-        </div>
-
-        <fieldset className="space-y-2" disabled={frozen}>
-          <Label>How much comes off</Label>
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-              <input
-                type="radio"
-                name="pc-kind"
-                checked={kind === "amount"}
-                onChange={() => setKind("amount")}
+            <div className="space-y-1.5">
+              <Label htmlFor="pc-label">Label</Label>
+              <Input
+                id="pc-label"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                maxLength={160}
+                placeholder="S$20 off"
+                required
               />
-              Fixed amount
-            </label>
-            <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-              <input
-                type="radio"
-                name="pc-kind"
-                checked={kind === "percent"}
-                onChange={() => setKind("percent")}
+              <p className="text-xs text-muted">Shown to members at checkout.</p>
+            </div>
+          </FieldGrid>
+        </FormSection>
+
+        <FormSection title="Discount">
+          <fieldset className="max-w-md space-y-2" disabled={frozen}>
+            <legend className="sr-only">How much comes off</legend>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
+                <input
+                  type="radio"
+                  name="pc-kind"
+                  checked={kind === "amount"}
+                  onChange={() => setKind("amount")}
+                />
+                Fixed amount
+              </label>
+              <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
+                <input
+                  type="radio"
+                  name="pc-kind"
+                  checked={kind === "percent"}
+                  onChange={() => setKind("percent")}
+                />
+                Percentage
+              </label>
+            </div>
+            {kind === "amount" ? (
+              <Input
+                aria-label="Amount off in SGD"
+                type="number"
+                step="0.01"
+                min="0.01"
+                max="99999.99"
+                value={amountOffSgd}
+                onChange={(e) => setAmountOffSgd(e.target.value)}
+                placeholder="20.00"
               />
-              Percentage
-            </label>
-          </div>
-          {kind === "amount" ? (
-            <Input
-              aria-label="Amount off in SGD"
-              type="number"
-              step="0.01"
-              min="0.01"
-              max="99999.99"
-              value={amountOffSgd}
-              onChange={(e) => setAmountOffSgd(e.target.value)}
-              placeholder="20.00"
-            />
-          ) : (
-            <Input
-              aria-label="Percent off"
-              type="number"
-              step="1"
-              min="1"
-              max="99"
-              value={percentOff}
-              onChange={(e) => setPercentOff(e.target.value)}
-              placeholder="25"
-            />
-          )}
-          <p className="text-xs text-muted">
-            {frozen
-              ? "Fixed — a member has already accepted these terms."
-              : "Fixed to this once the first member redeems the code."}
-          </p>
-        </fieldset>
+            ) : (
+              <Input
+                aria-label="Percent off"
+                type="number"
+                step="1"
+                min="1"
+                max="99"
+                value={percentOff}
+                onChange={(e) => setPercentOff(e.target.value)}
+                placeholder="25"
+              />
+            )}
+            {!frozen && (
+              <p className="text-xs text-muted">Can’t be changed once a member has used the code.</p>
+            )}
+          </fieldset>
+        </FormSection>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="pc-cap">Total cap</Label>
-            <Input
-              id="pc-cap"
-              type="number"
-              min="1"
-              max="1000000"
-              step="1"
-              value={maxRedemptions}
-              onChange={(e) => setMaxRedemptions(e.target.value)}
-              placeholder="Uncapped"
-            />
-            <p className="text-xs text-muted">Blank means uncapped.</p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pc-expires">Expires</Label>
-            <Input
-              id="pc-expires"
-              type="date"
-              max={LATEST_DATE}
-              value={expiresOn}
-              onChange={(e) => setExpiresOn(e.target.value)}
-            />
-            <p className="text-xs text-muted">Blank means never. Runs to the end of the day.</p>
-          </div>
-        </div>
+        <FormSection title="Limits">
+          <FieldGrid>
+            <div className="space-y-1.5">
+              <Label htmlFor="pc-cap">Total cap</Label>
+              <Input
+                id="pc-cap"
+                type="number"
+                min="1"
+                max="1000000"
+                step="1"
+                value={maxRedemptions}
+                onChange={(e) => setMaxRedemptions(e.target.value)}
+                placeholder="Uncapped"
+              />
+              <p className="text-xs text-muted">Once per member, whatever the cap.</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pc-expires">Expires</Label>
+              <Input
+                id="pc-expires"
+                type="date"
+                max={LATEST_DATE}
+                value={expiresOn}
+                onChange={(e) => setExpiresOn(e.target.value)}
+              />
+              <p className="text-xs text-muted">Blank means never.</p>
+            </div>
+          </FieldGrid>
+        </FormSection>
 
-        <div className="space-y-2">
-          <Label>What it applies to</Label>
+        <FormSection title="Applies to">
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
               <input
@@ -507,13 +499,9 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
               {!scopeValid && (
                 <p className="text-xs text-error">Pick at least one product.</p>
               )}
-              <p className="text-xs text-muted">
-                Workshops are picked whole — every tier of a chosen workshop is covered.
-                Corporate packages are direct-pay and cannot carry a code.
-              </p>
             </div>
           )}
-        </div>
+        </FormSection>
 
         {saveError && (
           <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
@@ -521,7 +509,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
+        <div className="flex items-center justify-between gap-2">
           <div className="text-xs text-muted">
             {savedAt && !saving && (
               <span className="inline-flex items-center gap-1 text-sage">

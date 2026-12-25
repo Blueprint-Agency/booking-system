@@ -5,6 +5,7 @@ import { Plus, Pencil, Archive, Loader2, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "sonner";
 import {
   Button,
+  CardGrid,
   PageHeader,
   Badge,
   EmptyState,
@@ -177,10 +178,9 @@ export default function ClassPackagesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <PageHeader
         title="Class Packages"
-        description="Class packages customers can purchase. A package marked Trial is sold once to each member new to group classes in its Entity. Class scheduling happens on the Schedule page; cancellation policy lives in Global Policy."
         actions={
           <Button onClick={() => setDialog({ kind: "create" })}>
             <Plus className="h-4 w-4" /> Add package
@@ -219,14 +219,12 @@ export default function ClassPackagesPage() {
             <div className="space-y-6">
               <PackageGroup
                 title="Credit bundles"
-                description="Fixed number of credits valid for a period. Trials first."
                 packages={trialsFirst(active.filter((p) => p.kind === "credit_bundle"))}
                 onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
                 onArchive={archive}
               />
               <PackageGroup
                 title="Unlimited"
-                description="Time-based passes — unlimited classes for a duration. Trials first."
                 packages={trialsFirst(active.filter((p) => p.kind === "unlimited"))}
                 onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
                 onArchive={archive}
@@ -242,7 +240,6 @@ export default function ClassPackagesPage() {
             ) : (
               <PackageGroup
                 title="Archived"
-                description={null}
                 packages={archived}
                 onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
                 onArchive={archive}
@@ -273,7 +270,6 @@ function trialsFirst(pkgs: ClassPackage[]): ClassPackage[] {
 
 function PackageGroup({
   title,
-  description,
   packages,
   onEdit,
   onArchive,
@@ -282,7 +278,6 @@ function PackageGroup({
   archived,
 }: {
   title: string;
-  description: string | null;
   packages: ClassPackage[];
   onEdit: (pkg: ClassPackage) => void;
   onArchive: (pkg: ClassPackage) => void;
@@ -294,11 +289,8 @@ function PackageGroup({
   if (packages.length === 0) return null;
   return (
     <section>
-      <div className="mb-3">
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        {description && <p className="text-xs text-muted">{description}</p>}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <h2 className="mb-3 text-base font-semibold text-ink">{title}</h2>
+      <CardGrid>
         {visible.map((pkg) => (
           <PackageCard
             key={pkg.id}
@@ -310,7 +302,7 @@ function PackageGroup({
             onDelete={onDelete ? () => onDelete(pkg) : undefined}
           />
         ))}
-      </div>
+      </CardGrid>
       {/* A card grid has no card of its own to sit in, so the footer is its own. */}
       <Pagination
         {...pagination}
@@ -346,7 +338,8 @@ function PackageCard({
       : [`${pkg.durationMonths}-month pass`];
   return (
     <div
-      className={`rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
+      // A column, so the buttons of a row of cards line up along the bottom.
+      className={`flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
         archived ? "opacity-90" : "hover:border-accent/40"
       }`}
     >
@@ -371,7 +364,7 @@ function PackageCard({
       <div className="mb-3 text-2xl font-semibold tabular-nums text-ink">
         {formatSgd(pkg.priceSgd)}
       </div>
-      <div className="flex flex-wrap justify-end gap-1">
+      <div className="mt-auto flex flex-wrap justify-end gap-1">
         <Button size="sm" variant="ghost" onClick={onEdit}>
           <Pencil className="h-3.5 w-3.5" /> Edit
         </Button>

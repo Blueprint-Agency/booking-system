@@ -109,6 +109,8 @@ export type StudioAnswers = {
   policy?: Partial<{
     classWindowHours: number
     ptWindowHours: number
+    /** `false` for a studio that sets no limit on how many cancels made in time return the credit. */
+    cancelCapEnabled: boolean
     cancelCapCount: number
     cancelCapCycleDays: number
     ptBookInAdvanceDays: number

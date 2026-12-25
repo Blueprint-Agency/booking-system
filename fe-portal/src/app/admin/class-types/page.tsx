@@ -222,10 +222,9 @@ export default function ClassTypesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       <PageHeader
         title="Class Types"
-        description="Shared catalogue used by class instances, workshops, and instructor eligibility. Single-level hierarchy: a type may have a parent, but a child cannot itself become a parent."
         actions={
           <Button onClick={() => setDialog({ kind: "create" })}>
             <Plus className="h-4 w-4" /> Add class type
@@ -395,7 +394,7 @@ function ClassTypeRow({
   const isArchived = !!ct.archivedAt;
   return (
     <li
-      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 ${
+      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper ${
         indent ? "pl-8 sm:pl-10" : ""
       }`}
     >

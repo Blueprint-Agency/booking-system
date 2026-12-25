@@ -15,12 +15,6 @@ import {
   type RulePackage,
 } from "@/lib/package-rule";
 
-const MODE_HINT = {
-  all: "Members can book with any of their group class packages.",
-  only: "Members can book only with the packages you tick.",
-  except: "Members can book with any package except the ones you tick.",
-} as const;
-
 /**
  * "Accepted packages" on the scheduling forms: which class packages may pay for
  * this class — all of them, only the ticked ones, or all but the ticked ones.
@@ -54,8 +48,6 @@ export function PackageRuleField({
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2 disabled:opacity-50">
       <legend className="mb-1.5 text-sm font-medium text-ink">Accepted packages</legend>
-      {/* A plain radio list, each choice with its own line of meaning, so
-          the three can be compared before one is picked. */}
       <div className="divide-y divide-border rounded-lg border border-border">
         {RULE_MODES.map((m) => (
           <label
@@ -69,10 +61,7 @@ export function PackageRuleField({
               checked={value.mode === m.value}
               onChange={() => onChange({ ...value, mode: m.value })}
             />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-ink">{m.label}</span>
-              <span className="block text-xs text-muted">{MODE_HINT[m.value]}</span>
-            </span>
+            <span className="min-w-0 text-sm font-medium text-ink">{m.label}</span>
           </label>
         ))}
       </div>

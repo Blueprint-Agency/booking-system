@@ -39,6 +39,12 @@ export function keyBelongsToTenant(tenantId: string, key: string): boolean {
   return key.startsWith(`t/${tenantId}/`)
 }
 
+/** Does this address point into another studio's folder? Those files go when that studio is deleted. */
+export function inAnotherTenantsFolder(tenantId: string, url: string): boolean {
+  const folder = /\/t\/([0-9a-f-]{36})\//i.exec(url)?.[1]
+  return folder !== undefined && folder.toLowerCase() !== tenantId.toLowerCase()
+}
+
 /**
  * The same check, as the refusal every write path owes it. Every column holding
  * a caller-named key goes through this — a workshop's cover and gallery, an

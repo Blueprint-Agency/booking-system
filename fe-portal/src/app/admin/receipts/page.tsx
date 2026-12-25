@@ -132,7 +132,6 @@ function ReceiptsList() {
     <div>
       <PageHeader
         title="Receipts"
-        description="Every receipt your studio has issued, exactly as the member received it. Receipts cannot be edited; a refunded one says so."
         actions={
           <Button
             type="button"
@@ -201,6 +200,7 @@ function ReceiptsList() {
           <LoadFailure what="the receipts" onRetry={() => setAttempt((n) => n + 1)} className="py-12" />
         ) : rows.length === 0 && total === 0 && !filtered ? (
           <EmptyState
+            bare
             icon={ReceiptText}
             title="No receipts yet"
             description="A receipt is issued the moment a purchase is paid in full, and is listed here."
@@ -233,8 +233,8 @@ function ReceiptsList() {
             {/* Desktop table */}
             <div className="hidden overflow-x-auto sm:block">
               <table className="w-full min-w-[760px]">
-                <thead className="bg-paper">
-                  <tr className="text-left text-xs uppercase tracking-wider text-muted">
+                <thead>
+                  <tr className="border-b border-border text-left text-xs text-muted">
                     <th className="px-5 py-3 font-medium">Receipt</th>
                     <th className="px-5 py-3 font-medium">Date</th>
                     <th className="px-5 py-3 font-medium">Member</th>
