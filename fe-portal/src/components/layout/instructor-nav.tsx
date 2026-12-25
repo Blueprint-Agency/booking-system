@@ -56,13 +56,17 @@ export function InstructorNav() {
  * to open first.
  */
 export function InstructorTabBar() {
-  const items = useInstructorNav();
+  const { currentStaff } = useWorkspace();
+  const all = useInstructorNav();
+  // Whether PT Requests is one of them is only known with the staff member. The
+  // bar waits for that, empty, so no tab moves from under a thumb.
+  const items = currentStaff ? all : [];
   return (
     <nav
       aria-label="Main"
       className="sticky bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <ul className="mx-auto flex max-w-xl">
+      <ul className="mx-auto flex h-14 max-w-xl">
         {items.map(({ href, label, icon: Icon, active, waiting }) => (
           <li key={href} className="min-w-0 flex-1">
             <Link
@@ -78,7 +82,7 @@ export function InstructorTabBar() {
                 {waiting > 0 && (
                   <span
                     aria-label={`${waiting} pending`}
-                    className="absolute -top-1.5 left-3 min-w-[18px] rounded-full bg-warning px-1 text-center text-[11px] font-semibold leading-[18px] text-ink tabular-nums ring-2 ring-card"
+                    className="absolute -top-1.5 left-4 min-w-[18px] rounded-full bg-warning px-1 text-center text-[11px] font-semibold leading-[18px] text-ink tabular-nums ring-2 ring-card"
                   >
                     {waiting}
                   </span>

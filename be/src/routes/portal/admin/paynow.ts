@@ -20,6 +20,7 @@ import {
   refundPaynowPayment,
   rejectPaynowPayment,
 } from '../../../services/paynow/payments'
+import { undoPaynowConfirmation } from '../../../services/paynow/undo'
 import { MULTIPART_ENVELOPE_BYTES, uploadedFile } from '../../uploaded-file'
 import { paynowPaymentView } from './paynow-view'
 
@@ -64,6 +65,13 @@ const app = new Hono()
     await rejectPaynowPayment(tenantId(c), id, c.req.valid('json').reason, c.get('staffUserId'))
     c.set('auditTarget', { table: 'paynow_payments', id })
     return c.json({ rejected: true })
+  })
+  // Confirmed by mistake: takes back what it granted, and the payment waits on staff again.
+  .post('/payments/:id/undo', zValidator('param', idParam), async c => {
+    const { id } = c.req.valid('param')
+    await undoPaynowConfirmation(tenantId(c), id, c.get('staffUserId'))
+    c.set('auditTarget', { table: 'paynow_payments', id })
+    return c.json({ undone: true })
   })
   // Records money the studio has already sent back itself.
   .post('/payments/:id/refund', zValidator('param', idParam), zValidator('json', reasonBody), async c => {

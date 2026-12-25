@@ -86,6 +86,7 @@ const OVERRIDES: Partial<Record<StudioEmailSlug, Record<string, string>>> = {
   },
   purchase_refunded: { refund_line: '10-Class Pack no longer covers any bookings.' },
   paynow_payment_rejected: { item_name: '10-Class Pack', reason: 'No transfer for this amount reached our account.' },
+  paynow_confirmation_undone: { item_name: '10-Class Pack' },
   trial_pass_purchase_confirmed: { package_name: 'Trial Pass', contents_line: '3 classes', amount_paid: 'S$30.00' },
 }
 

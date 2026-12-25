@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * Card or PayNow, at a studio that takes PayNow by its own QR. Renders nothing
- * where it does not: a card is then the only way, and there is no choice to
- * put to the member.
+ * How to pay: a card, or PayNow by the studio's own QR, whichever the studio
+ * takes. Shown for one way as well as two, so the member always reads how they
+ * are about to pay.
  */
 import { CreditCard, QrCode } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PaymentWay, PaymentWays } from "@/lib/online-payments-rule";
+import { offeredWays, type PaymentWay, type PaymentWays } from "@/lib/online-payments-rule";
 
 export function PaymentWayPicker({
   ways,
@@ -24,19 +24,19 @@ export function PaymentWayPicker({
   cardOnly?: boolean;
   className?: string;
 }) {
-  if (!ways?.paynow) return null;
+  const offered = offeredWays(ways);
+  if (offered.length === 0) return null;
 
   const options = [
-    { way: "card" as const, title: "Card", detail: "Pay now with Stripe", icon: CreditCard, shown: ways.card, off: false },
+    { way: "card" as const, title: "Card", detail: "Pay now with Stripe", icon: CreditCard, off: false },
     {
       way: "paynow" as const,
       title: "PayNow",
       detail: cardOnly ? "Full payment only" : "Scan the studio's QR",
       icon: QrCode,
-      shown: true,
       off: cardOnly,
     },
-  ].filter((o) => o.shown);
+  ].filter((o) => offered.includes(o.way));
 
   return (
     <fieldset className={className}>
