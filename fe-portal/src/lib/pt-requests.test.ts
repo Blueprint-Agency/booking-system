@@ -3,9 +3,11 @@ import assert from "node:assert";
 import {
   ptBookingWindowProblem,
   ptFilterFor,
+  ptInitialInstructor,
   ptNoteOrNull,
   ptOffProposal,
   ptRequestSummary,
+  ptScheduleProblem,
   type ApiPtRequest,
 } from "./pt-requests";
 
@@ -87,6 +89,23 @@ test("PT-123 a Book in advance window is saved only with a minimum no later than
   assert.match(ptBookingWindowProblem(0, 7) ?? "", /whole days/);
   assert.match(ptBookingWindowProblem(3, 1.5) ?? "", /whole days/);
   assert.match(ptBookingWindowProblem(3, Number.NaN) ?? "", /whole days/);
+});
+
+test("PT-194 the scheduling form starts on the Bound Instructor while they are active, and otherwise on nobody", () => {
+  const active = [{ id: "i1" }, { id: "i2" }];
+  assert.strictEqual(ptInitialInstructor({ id: "i2" }, active), "i2");
+  assert.strictEqual(ptInitialInstructor(null, active), "");
+  assert.strictEqual(ptInitialInstructor({ id: "archived" }, active), "");
+});
+
+test("PT-194 a session is not scheduled until an admin picks who runs it, and the form says which choice is missing", () => {
+  const picked = { instructorId: "i1", locationId: "l1", roomId: "r1" };
+  assert.strictEqual(ptScheduleProblem(picked, "admin"), null);
+  assert.match(ptScheduleProblem({ ...picked, instructorId: "" }, "admin") ?? "", /instructor/);
+  assert.match(ptScheduleProblem({ ...picked, locationId: "", roomId: "" }, "admin") ?? "", /location/);
+  assert.match(ptScheduleProblem({ ...picked, roomId: "" }, "admin") ?? "", /room/);
+  // An Instructor runs it themselves.
+  assert.strictEqual(ptScheduleProblem({ ...picked, instructorId: "" }, "instructor"), null);
 });
 
 test("PT-121 a note of only spaces is no note", () => {

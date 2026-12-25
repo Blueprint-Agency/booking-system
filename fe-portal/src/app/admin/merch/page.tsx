@@ -172,7 +172,7 @@ function MerchCard({
   return (
     <div
       className={`flex gap-3 rounded-xl border bg-card p-4 shadow-soft transition sm:gap-4 ${
-        isArchived ? "border-border opacity-70" : "border-border hover:border-accent/40"
+        isArchived ? "border-border opacity-90" : "border-border hover:border-accent/40"
       }`}
     >
       <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-paper sm:h-20 sm:w-20">
@@ -280,7 +280,7 @@ function MerchFormDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={item ? "Edit item" : "Add item"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={item ? "Edit item" : "Add item"} busy={saving}>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label htmlFor="merch-title">Title</Label>
@@ -327,7 +327,7 @@ function MerchFormDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>

@@ -80,7 +80,7 @@ export function UndoButton({
         <p
           id={hintId}
           role="status"
-          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] leading-snug text-muted shadow-soft animate-fade-in"
+          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs leading-snug text-muted shadow-soft animate-fade-in"
         >
           {untickConfirmCopy(name).body}
         </p>
@@ -137,7 +137,7 @@ export function NoShowDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !busy && close()} title={copy.title}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={copy.title} busy={busy}>
       <p className="text-sm text-ink">{copy.body}</p>
       {err && (
         <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">

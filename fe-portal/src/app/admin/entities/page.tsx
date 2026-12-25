@@ -4,6 +4,7 @@ import { Archive, ArrowDown, ArrowUp, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button, PageHeader, EmptyState, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { LoadFailure } from "@/components/ui/load-failure";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useEntities } from "@/lib/use-entities";
 import {
@@ -179,9 +180,10 @@ function EntityDialog({
   onClose,
 }: {
   entity: Entity | null;
-  onSave: (input: { id: string | null; name: string; slug: string }) => void;
+  onSave: (input: { id: string | null; name: string; slug: string }) => Promise<void>;
   onClose: () => void;
 }) {
+  const [busy, run] = useBusy();
   const [name, setName] = useState(entity?.name ?? "");
   const [slug, setSlug] = useState(entity?.slug ?? "");
   const suggested = slugFromName(name);
@@ -194,11 +196,11 @@ function EntityDialog({
       toast.error("Give it an address too: the name has no letters or numbers to make one from.");
       return;
     }
-    onSave({ id: entity?.id ?? null, name: trimmed, slug: address });
+    void run(() => onSave({ id: entity?.id ?? null, name: trimmed, slug: address }));
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={entity ? "Edit entity" : "Add entity"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={entity ? "Edit entity" : "Add entity"} busy={busy}>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label htmlFor="entity-name">Name</Label>
@@ -230,10 +232,10 @@ function EntityDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit">{entity ? "Save" : "Create"}</Button>
+          <Button type="submit" disabled={busy}>{entity ? "Save" : "Create"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

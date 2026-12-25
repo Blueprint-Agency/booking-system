@@ -144,7 +144,7 @@ export function SidebarLink({
           <span
             className={cn(
               "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
-              active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning"
+              active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning-ink"
             )}
           >
             {badge}
@@ -162,7 +162,7 @@ export function SidebarHeading({ children }: { children: ReactNode }) {
   const { collapsed } = useSidebar();
   if (collapsed) return <div aria-hidden="true" className="mx-3 mb-2 border-t border-border" />;
   return (
-    <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-muted/70">
+    <div className="px-3 pb-1.5 text-xs font-bold uppercase tracking-[0.14em] text-muted">
       {children}
     </div>
   );
@@ -210,7 +210,7 @@ export function SidebarFrame({ brand, children }: { brand: ReactNode; children: 
         aria-label="Main"
         className={cn(
           "sticky top-0 hidden h-dvh shrink-0 self-start flex-col border-r border-border bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex",
-          collapsed ? "w-[68px]" : "w-60"
+          collapsed ? "w-[68px]" : "w-68"
         )}
       >
         <div className="shrink-0">{brand}</div>

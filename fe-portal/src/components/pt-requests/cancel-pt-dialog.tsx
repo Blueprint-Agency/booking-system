@@ -57,7 +57,13 @@ export function CancelPtDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)} title={title} description={consequence}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={consequence}
+      busy={busy}
+    >
       <form onSubmit={handleConfirm} className="space-y-1.5">
         <Label htmlFor="pt-cancel-note">Reason · optional</Label>
         <Textarea

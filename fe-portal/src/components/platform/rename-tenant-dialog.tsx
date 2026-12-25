@@ -104,6 +104,7 @@ export function RenameTenantDialog({ api, tenant, onOpenChange, onRenamed }: Ren
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title={confirming ? "Confirm the new address" : "Change address"}
+      busy={submitting}
       description={
         tenant
           ? confirming
@@ -117,7 +118,7 @@ export function RenameTenantDialog({ api, tenant, onOpenChange, onRenamed }: Ren
           <AddressMove label="Members" from={tenant.urls.client} to={verdict?.urls?.client ?? null} />
           <AddressMove label="Portal" from={tenant.urls.portal} to={verdict?.urls?.portal ?? null} />
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>
+            <Button type="button" variant="secondary" onClick={() => setConfirming(false)} disabled={submitting}>
               Back
             </Button>
             <Button type="button" disabled={submitting} onClick={() => void submit()}>

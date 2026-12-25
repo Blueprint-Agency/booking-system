@@ -85,6 +85,7 @@ export function InviteFirstAdminDialog({
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Invite the first admin"
+      busy={submitting}
       description={
         tenant
           ? `${tenant.name} has no staff, so nobody can sign in to it. Inviting an admin opens it.`
@@ -120,7 +121,7 @@ export function InviteFirstAdminDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSubmit}>

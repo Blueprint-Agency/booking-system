@@ -5,6 +5,8 @@ import { PromotionsEditor } from "./promotions-editor";
 import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
 import { hasPromotionOverlap } from "@/lib/promotions";
+import { sameValue } from "@/lib/unsaved-changes";
+import { useBusy } from "@/lib/use-busy";
 import type { PtPackage, PtSessionType, Promotion } from "@/types";
 
 export function PtPackageDialog({
@@ -13,7 +15,7 @@ export function PtPackageDialog({
   onClose,
 }: {
   pkg: PtPackage | null;
-  onSave: (pkg: PtPackage) => void;
+  onSave: (pkg: PtPackage) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(pkg?.name ?? "");
@@ -29,12 +31,13 @@ export function PtPackageDialog({
   const [entityId, setEntityId] = useState<string>(pkg?.entityId ?? "");
   const [entityReady, setEntityReady] = useState(false);
   const promosOverlap = hasPromotionOverlap(promotions);
+  const [busy, run] = useBusy();
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (promosOverlap || !entityReady) return;
-    onSave({
-      id: pkg?.id ?? `pt-${Date.now().toString(36)}`,
+    const next: PtPackage = {
+      id:pkg?.id ?? `pt-${Date.now().toString(36)}`,
       entityId,
       name: name.trim(),
       sessionType,
@@ -45,7 +48,8 @@ export function PtPackageDialog({
       priceSgd: Number(priceSgd),
       status: pkg?.status ?? "active",
       promotions,
-    });
+    };
+    void run(() => onSave(next));
   }
 
   return (
@@ -53,6 +57,13 @@ export function PtPackageDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={pkg ? "Edit PT package" : "Add PT package"}
+      busy={busy}
+      // The session type and the promotions are changed by buttons, which the dialog can't see.
+      dirty={
+        sessionType !== (pkg?.sessionType ?? "1on1") || !sameValue(promotions, pkg?.promotions ?? [])
+          ? true
+          : undefined
+      }
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
@@ -168,10 +179,10 @@ export function PtPackageDialog({
         />
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={promosOverlap || !entityReady}>
+          <Button type="submit" disabled={busy || promosOverlap ||!entityReady}>
             {pkg ? "Save" : "Create"}
           </Button>
         </DialogFooter>

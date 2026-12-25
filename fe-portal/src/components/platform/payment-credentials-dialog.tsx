@@ -163,6 +163,9 @@ export function PaymentCredentialsDialog({
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Payment account"
+      // It stays open after a save, which empties the field.
+      dirty={secretKey !== ""}
+      busy={busy}
       description={
         tenant
           ? tenant.payments.configured
@@ -194,7 +197,7 @@ export function PaymentCredentialsDialog({
               {keyError ?? wrongModeMessage(setup.key_prefix)}
             </p>
           ) : testKeyOnProduction ? (
-            <p id="payment-secret-key-help" className="text-xs text-warning">
+            <p id="payment-secret-key-help" className="text-xs text-warning-ink">
               This is a test key on production: checkouts will use Stripe test mode and no real
               money will be taken until it is replaced with a live key.
             </p>
@@ -219,7 +222,7 @@ export function PaymentCredentialsDialog({
               Stop online payments
             </Button>
           )}
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Close
           </Button>
           <Button type="submit" disabled={!canSubmit}>

@@ -40,18 +40,22 @@ function useSendLink(staffId: string) {
 export function StaffEmailChange({
   staff,
   isSelf,
+  busy,
+  onBusyChange,
   onSent,
   onCancel,
 }: {
   staff: StaffEditableFields;
   isSelf: boolean;
+  /** Whether the link is being sent. The dialog holds it, to stay open until it is. */
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
   /** The Unverified address, as the API echoes it. */
   onSent: (pending: PendingEmail) => void;
   onCancel: () => void;
 }) {
   const sendLink = useSendLink(staff.id);
   const [email, setEmail] = useState(staff.pending_email?.email ?? "");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const firstName = staff.first_name || staff.email.split("@")[0];
@@ -61,14 +65,14 @@ export function StaffEmailChange({
 
   async function send() {
     if (!ready || busy) return;
-    setBusy(true);
+    onBusyChange(true);
     setError(null);
     try {
       onSent(await sendLink(typed));
     } catch (err) {
       setError(refusalMessage(err, "The link could not be sent. Try again."));
     } finally {
-      setBusy(false);
+      onBusyChange(false);
     }
   }
 

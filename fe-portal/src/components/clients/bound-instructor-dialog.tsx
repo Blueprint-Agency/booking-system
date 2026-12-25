@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
 // "" is "nothing picked yet" and NONE is the deliberate choice to reopen the
@@ -33,7 +34,7 @@ export function BoundInstructorDialog({
   packageName: string;
   /** Who the package is bound to today; null means open to anyone. */
   currentInstructor: { id: string; name: string } | null;
-  onSave: (instructorId: string | null, reason: string) => void;
+  onSave: (instructorId: string | null, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const { api } = useWorkspace();
@@ -41,6 +42,7 @@ export function BoundInstructorDialog({
   const [loadError, setLoadError] = useState(false);
   const [choice, setChoice] = useState("");
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
 
   useEffect(() => {
     if (!api) return;
@@ -61,13 +63,14 @@ export function BoundInstructorDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Bound instructor — ${packageName}`}
+      busy={busy}
     >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready) return;
-          onSave(choice === NONE ? null : choice, reason.trim());
+          void run(() => onSave(choice === NONE ? null : choice, reason.trim()));
         }}
       >
         <div className="space-y-1.5">
@@ -117,10 +120,10 @@ export function BoundInstructorDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={busy || !ready}>
             Save
           </Button>
         </DialogFooter>

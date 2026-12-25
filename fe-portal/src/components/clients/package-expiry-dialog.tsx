@@ -4,6 +4,7 @@ import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { expiryDay, expiryInstant } from "@/lib/package-expiry";
+import { useBusy } from "@/lib/use-busy";
 import type { ClientPackage } from "@/types";
 
 export function PackageExpiryDialog({
@@ -12,12 +13,13 @@ export function PackageExpiryDialog({
   onClose,
 }: {
   pkg: ClientPackage;
-  onSave: (newExpiresAt: string | null, reason: string) => void;
+  onSave: (newExpiresAt: string | null, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const timezone = useStudioZone();
   const [date, setDate] = useState(expiryDay(timezone, pkg.expiresAt));
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
   // A blank expiry means "return this package to Dormant" (spec §8). Every
   // kind starts Dormant and Activates on its first booking, so every kind can
   // be sent back there — it is how an admin undoes an Activation the studio
@@ -29,6 +31,7 @@ export function PackageExpiryDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Edit expiry — ${pkg.packageName}`}
+      busy={busy}
     >
       <form
         className="space-y-4"
@@ -39,7 +42,7 @@ export function PackageExpiryDialog({
           // (lib/package-expiry.ts). Ends already stamped at 23:59:59 UTC
           // are not rewritten: that would take hours from members, and
           // reopening one saves the later day in their favour.
-          onSave(expiryInstant(timezone, date), reason.trim());
+          void run(() => onSave(expiryInstant(timezone, date), reason.trim()));
         }}
       >
         <div className="space-y-1.5">
@@ -71,10 +74,10 @@ export function PackageExpiryDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!reason.trim()}>
+          <Button type="submit" disabled={busy || !reason.trim()}>
             Save
           </Button>
         </DialogFooter>

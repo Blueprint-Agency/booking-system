@@ -8,6 +8,7 @@ import { Button, Dialog, DialogFooter, Label, Textarea } from "@/components/ui";
 import { formatRelative } from "@/lib/formatters";
 import { confirmPaynowPayment, rejectPaynowPayment, type PaynowPayment } from "@/lib/paynow";
 import { refusalMessage } from "@/lib/refusal-message";
+import { useBusy } from "@/lib/use-busy";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -127,9 +128,9 @@ function ConfirmDialog({
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
   return (
-    <Dialog open onOpenChange={(o) => !o && !busy && onClose()} title="Confirm this payment?">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Confirm this payment?" busy={busy}>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-muted">Customer</dt>
         <dd className="break-words font-medium text-ink">{payment.client_name}</dd>
@@ -139,7 +140,7 @@ function ConfirmDialog({
         <dd className="font-medium tabular-nums text-ink">S${payment.amount_sgd}</dd>
       </dl>
       <div className="mt-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
         <p>
           Check that S${payment.amount_sgd} is in the studio’s bank account first. A screenshot from the customer isn’t
           proof.
@@ -155,11 +156,7 @@ function ConfirmDialog({
         <Button
           type="button"
           disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await onConfirm();
-            setBusy(false);
-          }}
+          onClick={() => void run(onConfirm)}
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
           Yes, the money has arrived
@@ -179,21 +176,20 @@ function RejectDialog({
   onClose: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
   return (
     <Dialog
       open
-      onOpenChange={(o) => !o && !busy && onClose()}
+      onOpenChange={(o) => !o && onClose()}
       title="Mark as not received?"
+      busy={busy}
       description={`${payment.client_name} won’t get ${payment.item_name}. If the money turns up later, you can still confirm it from the list of past payments.`}
     >
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          if (!reason.trim() || busy) return;
-          setBusy(true);
-          await onReject(reason.trim());
-          setBusy(false);
+          if (!reason.trim()) return;
+          void run(() => onReject(reason.trim()));
         }}
       >
         <div className="space-y-1.5">

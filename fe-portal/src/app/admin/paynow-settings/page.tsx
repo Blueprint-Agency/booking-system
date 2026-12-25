@@ -13,6 +13,7 @@ import {
 } from "@/lib/paynow";
 import { refusalMessage } from "@/lib/refusal-message";
 import { useRead } from "@/lib/use-read";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 
 type Draft = { number: string; message: string };
@@ -37,6 +38,10 @@ export default function PaynowSettingsPage() {
     setDraft(draftOf(read.data));
   }, [read]);
 
+  const saved = settings && draftOf(settings);
+  const dirty = saved !== null && (draft.number !== saved.number || draft.message !== saved.message);
+  const unsaved = useUnsavedChanges(dirty);
+
   if (read.status === "failed") {
     return (
       <LoadFailure
@@ -46,16 +51,13 @@ export default function PaynowSettingsPage() {
       />
     );
   }
-  if (!settings) {
+  if (!settings || !saved) {
     return (
       <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading PayNow settings…
       </div>
     );
   }
-
-  const saved = draftOf(settings);
-  const dirty = draft.number !== saved.number || draft.message !== saved.message;
 
   async function save(what: "switch" | "save", enabled: boolean, done: string) {
     if (!api || busy) return;
@@ -94,6 +96,7 @@ export default function PaynowSettingsPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
+      {unsaved.dialog}
       <PageHeader
         title="PayNow"
         description="Let customers pay your own PayNow QR at checkout, with no Stripe fee. You confirm each payment before they get what they bought."

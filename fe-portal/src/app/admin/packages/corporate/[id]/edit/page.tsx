@@ -9,6 +9,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
 import { entityRefusal } from "@/lib/entities";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 
 interface ApiCorporatePackage {
   id: string;
@@ -46,6 +47,24 @@ export default function EditCorporatePackagePage() {
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // A package with no Entity stored is given the first by the picker: not an edit.
+  const [firstEntityId, setFirstEntityId] = useState("");
+  const pickEntity = (picked: string) => {
+    setEntityId(picked);
+    setFirstEntityId((first) => first || picked);
+  };
+  // Compared as a save would send it, so a trailing space or "10" for "10.00" is not an edit.
+  const unsaved = useUnsavedChanges(
+    row !== null &&
+      !loading &&
+      !loadError &&
+      (name.trim() !== row.name.trim() ||
+        description.trim() !== (row.description ?? "").trim() ||
+        priceSgd === "" ||
+        Number(priceSgd) !== Number(row.price_sgd) ||
+        entityId !== (row.entity_id || firstEntityId)),
+  );
 
   const load = useCallback(async () => {
     if (!api || !id) return;
@@ -135,6 +154,7 @@ export default function EditCorporatePackagePage() {
     setDeleteBusy(true);
     try {
       await api.del(`/portal/admin/corporate-packages/${row.id}`);
+      unsaved.saved();
       router.push("/admin/packages/corporate");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -215,7 +235,7 @@ export default function EditCorporatePackagePage() {
       >
         <EntityPicker
           value={entityId}
-          onChange={setEntityId}
+          onChange={pickEntity}
           saved={row.entity_id ? { id: row.entity_id, name: row.entity?.name ?? null } : null}
           previewPath={`/portal/admin/corporate-packages/${row.id}/entity-preview`}
           onReady={setEntityReady}
@@ -275,6 +295,7 @@ export default function EditCorporatePackagePage() {
           </Button>
         </div>
       </form>
+      {unsaved.dialog}
 
       {isArchived && (
         <div className="rounded-xl border border-error/30 bg-error/5 p-4">

@@ -25,6 +25,8 @@ import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
 import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
+import { sameValue } from "@/lib/unsaved-changes";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import {
   hasPromotionOverlap,
   promotionFromApi,
@@ -261,6 +263,26 @@ export function WorkshopEditor({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // The location the form picked for itself, once the locations had loaded.
+  const [defaultLocationId, setDefaultLocationId] = useState("");
+  const entered = {
+    name,
+    locationId,
+    mainInstructorId,
+    supporting: supportingInstructorIds.map((id) => ({ id, pay: supportingPay[id] ?? "" })),
+    mainPay,
+    descriptionHtml,
+    days,
+    rangeStart,
+    rangeEnd,
+    tiers,
+    promotions,
+  };
+  const [opened] = useState(entered);
+  const unsaved = useUnsavedChanges(
+    !sameValue(entered, { ...opened, locationId: opened.locationId || defaultLocationId }),
+  );
+
   const isEdit = !!initial;
 
   // The locations, instructors or rooms could not be read: the form says so
@@ -282,7 +304,11 @@ export function WorkshopEditor({
       ]);
       setCatalog({ locations: loc, instructors: ins, rooms: rm });
       setCatalogLoaded(true);
-      if (!locationId) setLocationId(defaultWorkshopLocationId(loc, activeLocationId));
+      if (!locationId) {
+        const own = defaultWorkshopLocationId(loc, activeLocationId);
+        setLocationId(own);
+        setDefaultLocationId(own);
+      }
     } catch (err) {
       if (!answeredElsewhere(err)) setCatalogFailed(true);
     }
@@ -371,6 +397,7 @@ export function WorkshopEditor({
           promotions: promotions.map(promotionToApiPayload),
         });
         toast.success("Workshop saved.");
+        unsaved.saved();
         onSave(initial.id);
       } else {
         const id = await createWorkshop(api, timezone, {
@@ -388,6 +415,7 @@ export function WorkshopEditor({
           promotions,
         });
         toast.success("Workshop created.");
+        unsaved.saved();
         onSave(id);
       }
     } catch (err) {
@@ -405,6 +433,7 @@ export function WorkshopEditor({
     try {
       await api.post(`/portal/admin/workshops/${initial.id}/cancel`);
       toast.success("Workshop cancelled.");
+      unsaved.saved();
       onSave(initial.id);
     } catch (err) {
       toast.error(err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed.");
@@ -639,7 +668,7 @@ export function WorkshopEditor({
       )}
 
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={() => unsaved.leave(onCancel)}>
           Cancel
         </Button>
         <Button onClick={handleSave} disabled={saving || !catalogLoaded}>
@@ -654,6 +683,7 @@ export function WorkshopEditor({
           )}
         </Button>
       </div>
+      {unsaved.dialog}
     </div>
   );
 }
@@ -674,7 +704,7 @@ function Section({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         <Badge tone="neutral">{step}</Badge>
-        {note && <span className="text-[11px] text-muted">{note}</span>}
+        {note && <span className="text-xs text-muted">{note}</span>}
       </div>
       {children}
     </section>

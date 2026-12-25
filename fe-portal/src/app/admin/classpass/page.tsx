@@ -297,12 +297,12 @@ function ClassPassView() {
       <Tabs value={shown} onValueChange={choose} className="mb-6">
         <TabsList>
           <TabsTrigger value="bookings">
-            Bookings{toDo > 0 && <span className="ml-1.5 tabular-nums opacity-80">{toDo}</span>}
+            Bookings{toDo > 0 && <span className="ml-1.5 tabular-nums">{toDo}</span>}
           </TabsTrigger>
           <TabsTrigger value="setup">
             Setup
             {!guide.complete && (
-              <span className="ml-1.5 tabular-nums opacity-80">
+              <span className="ml-1.5 tabular-nums">
                 {doneSteps}/{guide.steps.length}
               </span>
             )}
@@ -443,7 +443,7 @@ function RosterCheck({
         </div>
       )}
       {unchecked.length > 0 && (
-        <p role="status" className="mt-3 text-sm text-warning">
+        <p role="status" className="mt-3 text-sm text-warning-ink">
           {unchecked.length === 1 ? "1 roster" : `${unchecked.length} rosters`} couldn’t be checked because the
           location isn’t mapped: {[...new Set(unchecked.map((u) => u.location_name ?? "no location named"))].join(", ")}.
         </p>

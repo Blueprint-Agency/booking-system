@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 
 export type ClientGender = "female" | "male" | "non_binary" | "prefer_not_to_say";
 
@@ -27,9 +28,10 @@ export function EditProfileDialog({
   onClose,
 }: {
   current: { name: string; phone: string; gender: ClientGender | null };
-  onSave: (edit: ProfileEdit) => void;
+  onSave: (edit: ProfileEdit) => Promise<void>;
   onClose: () => void;
 }) {
+  const [busy, run] = useBusy();
   const [name, setName] = useState(current.name);
   const [phone, setPhone] = useState(current.phone);
   const [gender, setGender] = useState<ClientGender | "">(current.gender ?? "");
@@ -49,6 +51,7 @@ export function EditProfileDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Edit profile — ${current.name}`}
+      busy={busy}
       description="Changes are recorded in the audit trail with what they were before."
     >
       <form
@@ -56,7 +59,7 @@ export function EditProfileDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready) return;
-          onSave(edit);
+          void run(() => onSave(edit));
         }}
       >
         <div className="space-y-1.5">
@@ -102,10 +105,10 @@ export function EditProfileDialog({
           </select>
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={busy || !ready}>
             Save profile
           </Button>
         </DialogFooter>

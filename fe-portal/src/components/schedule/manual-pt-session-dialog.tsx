@@ -219,7 +219,13 @@ export function ManualPtSessionDialog({
   const limit = seatLimit(sessionType);
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Add a PT session manually" className="max-w-2xl">
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Add a PT session manually"
+      className="max-w-2xl"
+      busy={saving}
+    >
       <form className="space-y-5" onSubmit={handleSubmit}>
         {refError && (
           <p className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
@@ -359,7 +365,7 @@ export function ManualPtSessionDialog({
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" disabled={saving || refLoading || seats.length === 0}>

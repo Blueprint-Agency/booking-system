@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 
 /**
  * An admin changes a member's email — for a member imported with a
@@ -19,10 +20,11 @@ export function ChangeEmailDialog({
 }: {
   memberName: string;
   currentEmail: string;
-  onSave: (email: string) => void;
+  onSave: (email: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [email, setEmail] = useState("");
+  const [busy, run] = useBusy();
   const typed = email.trim().toLowerCase();
   const ready = typed !== "" && typed !== currentEmail.trim().toLowerCase();
 
@@ -31,6 +33,7 @@ export function ChangeEmailDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Change email — ${memberName}`}
+      busy={busy}
       description="The member signs in with the new address and keeps every package and booking. Their current sessions end, and the old address no longer reaches them here. Their first sign-in at the new address mails them a link to set a password. Nothing is sent by this change itself."
     >
       <form
@@ -38,7 +41,7 @@ export function ChangeEmailDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready) return;
-          onSave(typed);
+          void run(() => onSave(typed));
         }}
       >
         <div className="space-y-1.5">
@@ -59,10 +62,10 @@ export function ChangeEmailDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={busy || !ready}>
             Change email
           </Button>
         </DialogFooter>

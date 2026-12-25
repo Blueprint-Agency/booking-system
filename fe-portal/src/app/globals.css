@@ -7,6 +7,14 @@
   --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
 
+  /* The two small sizes, set against the 90% root (14.4px) so they land on
+     12px and 13px. The root stays at 90% because the spacing scale hangs off
+     it. Line boxes are 16px and 18px, so rows keep their height. */
+  --text-xs: calc(12rem / 14.4);
+  --text-xs--line-height: calc(16 / 12);
+  --text-sm: calc(13rem / 14.4);
+  --text-sm--line-height: calc(18 / 13);
+
   /* Neutral foundation — cool off-white paired with navy brand */
   --color-paper: #f5f6fa;
   --color-warm: #e8ecf3;
@@ -27,10 +35,16 @@
   --color-cyan: #5fbfd9;
   --color-cyan-deep: #3a9fc2;
 
-  /* Semantic status */
-  --color-sage: #5b7a68;
+  /* Semantic status. Sage and error are dark enough to be text on their own
+     tints. Amber and cyan are not: they are for fills, dots, borders and
+     tints, and anything read (words, meaningful icons, a fill under white
+     text) takes the `-ink` token. `src/lib/legibility.test.ts` holds each pair
+     to 4.5:1. */
+  --color-sage: #415c4d;
   --color-warning: #c99a3a;
-  --color-error: #b55151;
+  --color-warning-ink: #7a5510;
+  --color-error: #9a3c3c;
+  --color-cyan-ink: #1c6884;
 
   /* Photo overlay for hero legibility */
   --color-overlay: rgba(13, 26, 62, 0.5);
@@ -83,8 +97,8 @@
     border-radius: 4px;
   }
 
-  /* iOS Safari zooms the whole page when a focused field is under 16px, and the
-     90% root scale puts `text-sm` at ~12.6px and even `text-base` at 14.4px.
+  /* iOS Safari zooms the whole page when a focused field is under 16px, and
+     here `text-sm` is 13px and even `text-base` is 14.4px (the 90% root).
      On phones, floor the small text sizes at 16px on form controls only, so
      focusing a field never zooms. Done through the size tokens rather than
      `font-size` because a `text-sm` utility outranks this layer, and so that

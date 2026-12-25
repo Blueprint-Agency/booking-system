@@ -763,7 +763,7 @@ function NowLine({ now }: { now: Date }) {
   const timezone = useStudioZone();
   return (
     <li role="presentation" className="hidden items-center gap-2 px-2 py-1 md:flex" data-testid="check-in-now-line">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-error tabular-nums">
+      <span className="text-xs font-semibold uppercase tracking-wider text-error tabular-nums">
         Now {formatTime(timezone, now.toISOString())}
       </span>
       <span className="h-px flex-1 bg-error/50" />
@@ -808,14 +808,14 @@ function SessionRailItem({
             active
               ? "border-accent bg-accent/5 md:border-transparent"
               : "border-border bg-card hover:bg-paper md:bg-transparent"
-          } ${ended && !active ? "opacity-60" : ""}`}
+          } ${ended && !active ? "opacity-90" : ""}`}
         >
           {active && (
             <span aria-hidden="true" className="absolute inset-y-2 left-0 hidden w-0.5 rounded-full bg-accent md:block" />
           )}
-          <span className="w-14 shrink-0 tabular-nums">
+          <span className="w-16 shrink-0 tabular-nums">
             <span className="block text-sm font-semibold text-ink">{formatTime(timezone, s.starts_at)}</span>
-            <span className="block text-[11px] text-muted">{formatTime(timezone, s.ends_at)}</span>
+            <span className="block text-xs text-muted">{formatTime(timezone, s.ends_at)}</span>
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
@@ -829,7 +829,7 @@ function SessionRailItem({
                 {s.name}
               </span>
               {s.kind === "pt" && (
-                <Badge tone="accent" className="px-1.5 py-0 text-[10px]">
+                <Badge tone="accent" className="px-1.5 py-0 text-[11px]">
                   Private
                 </Badge>
               )}
@@ -846,7 +846,7 @@ function SessionRailItem({
             >
               {attended}/{total}
             </span>
-            {waiting > 0 && <span className="block text-[11px] font-medium text-warning">+{waiting} wait</span>}
+            {waiting > 0 && <span className="block text-xs font-medium text-warning-ink">+{waiting} wait</span>}
           </span>
         </button>
       </li>
@@ -1019,7 +1019,7 @@ function WaitingLine({
       data-testid="check-in-waitlist"
     >
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-warning">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-warning-ink">
           Waitlist · {line.length} not booked yet
         </h4>
         {may("manage_rosters") && (

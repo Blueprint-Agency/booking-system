@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, LoadFailure, PageHeader, Select } from "@/components/ui";
@@ -117,6 +117,8 @@ export default function InstructorSchedulePage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [addMode, setAddMode] = useState<AddKind | null>(null);
   const [pickedSlot, setPickedSlot] = useState<Slot | null>(null);
+  // The box the day and week grids scroll in.
+  const scrollBox = useRef<HTMLDivElement>(null);
   // Cancel-own-class from the List: only ever offered for a class this instructor leads.
   const [cancelling, setCancelling] = useState<ScheduleEntry | null>(null);
 
@@ -126,7 +128,7 @@ export default function InstructorSchedulePage() {
   );
   const { entities: entityChoices } = useEntities("instructor");
   const entityId = entityFilterQuery(entityPick, entityChoices);
-  const { entries, loading, error, reload } = useSchedule(
+  const { entries, loading, loaded, error, reload } = useSchedule(
     // The Entity narrows classes on the server, in both scopes; workshops stay in view.
     { from: range.from, to: range.to, entityId },
     { surface: studio ? "instructorStudio" : "instructor", enabled: ready && scopeReady },
@@ -340,6 +342,7 @@ export default function InstructorSchedulePage() {
             stay put across the 6am–12am range; month and the List grow with
             the page. */}
         <div
+          ref={scrollBox}
           className={cn(
             "relative overflow-auto",
             (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]",
@@ -348,7 +351,7 @@ export default function InstructorSchedulePage() {
           {/* A schedule that failed to load is never drawn as an empty week. */}
           {error ? (
             <LoadFailure what={studio ? "the studio schedule" : "your schedule"} onRetry={reload} className="py-16" />
-          ) : loading && entries.length === 0 ? (
+          ) : loading && !loaded && entries.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading schedule…
             </div>
@@ -384,6 +387,8 @@ export default function InstructorSchedulePage() {
               cursor={cursor}
               weekStart={range.first}
               entries={visibleEntries}
+              loaded={loaded}
+              scrollBox={scrollBox}
               resolver={resolver}
               onPickSlot={addMode ? pickSlot : null}
               onOpenDay={(d) => open(d, "day")}

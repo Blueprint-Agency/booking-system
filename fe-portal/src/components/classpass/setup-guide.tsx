@@ -181,7 +181,7 @@ export function ClassPassSetupGuide({
           </li>
         </ol>
         <div role="note" className="flex gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
           <p>
             Leave <strong>Disable forwarding</strong> selected, or Gmail sends <strong>all</strong> your email here.
           </p>

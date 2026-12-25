@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
@@ -8,6 +8,7 @@ import { LoadFailure } from "@/components/ui";
 import { answeredElsewhere, reportableFailure } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import { reportError } from "@/lib/report-error";
+import { useModalFocus } from "@/lib/use-modal-focus";
 import { cn } from "@/lib/utils";
 import {
   appendOlder,
@@ -136,19 +137,21 @@ export function AttentionPanel({
   // pressed (the panel must never stand between the page and the person), and
   // focus is left where the press put it. The bell is left to its own click,
   // which toggles; a toast is left alone, so its Undo can be pressed.
-  const escape = useRef(onClose);
-  const close = useRef(onClose);
   const pressedOutside = useRef(false);
+  useModalFocus(panel, {
+    onEscape: opened ? closeLines : onClose,
+    // On a phone the sheet covers the page, so Tab stays inside it.
+    traps: () => !window.matchMedia("(min-width: 1024px)").matches,
+    locksScroll: false,
+    returnFocusTo,
+    leavesFocus: () => pressedOutside.current,
+  });
+  const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
-    escape.current = opened ? closeLines : onClose;
   });
   useEffect(() => {
     const back = returnFocusTo.current;
-    panel.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") escape.current();
-    };
     const onPress = (e: PointerEvent) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
@@ -157,29 +160,9 @@ export function AttentionPanel({
       pressedOutside.current = true;
       close.current();
     };
-    window.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPress, true);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPress, true);
-      if (!pressedOutside.current) back?.focus();
-    };
+    return () => document.removeEventListener("pointerdown", onPress, true);
   }, [returnFocusTo]);
-
-  /** On a phone the sheet covers the page, so Tab stays inside it. */
-  function keepFocusIn(e: ReactKeyboardEvent<HTMLDivElement>) {
-    if (e.key !== "Tab" || !panel.current || window.matchMedia("(min-width: 1024px)").matches) return;
-    const stops = [...panel.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")].filter(
-      (el) => el.tabIndex >= 0,
-    );
-    const [first, last] = [stops[0], stops.at(-1)];
-    if (!first || !last) return;
-    const at = document.activeElement;
-    if (e.shiftKey ? at === first || at === panel.current : at === last) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    }
-  }
 
   const groups = data?.needs_action.groups ?? [];
   // Null while neither the summary nor the list has been read: no "(0)" for a read that has no answer.
@@ -375,7 +358,6 @@ export function AttentionPanel({
         role="dialog"
         aria-label="Notifications"
         tabIndex={-1}
-        onKeyDown={keepFocusIn}
         data-testid="attention-panel"
         className={cn(
           "pointer-events-auto absolute inset-0 flex flex-col bg-card shadow-modal outline-none",

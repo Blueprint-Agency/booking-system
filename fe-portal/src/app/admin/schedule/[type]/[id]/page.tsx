@@ -23,6 +23,8 @@ import {
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
+import { roomEntered, sameValue } from "@/lib/unsaved-changes";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import {
   SupportingInstructorsField,
@@ -310,6 +312,9 @@ function ClassEditor({
   const mainPayLocked = started && typed.mainInstructorId === (filledFrom.main_instructor_id ?? "");
   const incomplete = !typed.classTypeId || !typed.mainInstructorId || !typed.locationId || !typed.roomId;
   const cannotSave = started ? !typed.mainInstructorId || !draftEdited(timezone, typed, filledFrom) : incomplete;
+  const storedPlace = { locationId: filledFrom.location?.id ?? "", roomId: filledFrom.room?.id ?? "" };
+  const edited = { ...typed, roomId: roomEntered(typed.roomId, storedPlace, rooms) };
+  const unsaved = useUnsavedChanges(!disabled && draftEdited(timezone, edited, filledFrom));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -585,6 +590,7 @@ function ClassEditor({
           </DialogFooter>
         </Dialog>
       )}
+      {unsaved.dialog}
     </section>
   );
 }
@@ -759,6 +765,33 @@ function PtEditor({
   const [err, setErr] = useState<string | null>(null);
   const onLeave = useInstructorsOnLeave(date);
 
+  const storedPlace = { locationId: data.location?.id ?? "", roomId: data.room?.id ?? "" };
+  const stored = {
+    sessionType: data.session_type,
+    mainInstructorId: data.main_instructor_id,
+    mainPay: data.instructor_pay_sgd == null ? "" : String(data.instructor_pay_sgd),
+    supporting: data.supporting_instructors.map((s) => ({
+      instructorId: s.id,
+      pay: s.pay_sgd == null ? "" : String(s.pay_sgd),
+    })),
+    ...storedPlace,
+    date: localDay(timezone, data.starts_at),
+    startTime: toHHMM(timezone, data.starts_at),
+    endTime: toHHMM(timezone, data.ends_at),
+  };
+  const entered: typeof stored = {
+    sessionType,
+    mainInstructorId,
+    mainPay,
+    supporting,
+    locationId,
+    roomId: roomEntered(roomId, storedPlace, rooms),
+    date,
+    startTime,
+    endTime,
+  };
+  const unsaved = useUnsavedChanges(!disabled && !sameValue(entered, stored));
+
   // Re-sync when the parent reloads the session.
   useEffect(() => {
     setSessionType(data.session_type);
@@ -820,6 +853,7 @@ function PtEditor({
 
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+      {unsaved.dialog}
       <h2 className="mb-4 text-sm font-semibold text-ink">Edit private session</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         {!manual && (
@@ -1126,6 +1160,29 @@ function CorporateEditor({
   const [err, setErr] = useState<string | null>(null);
   const onLeave = useInstructorsOnLeave(date);
 
+  const storedPlace = { locationId: session.location_id ?? "", roomId: session.room_id ?? "" };
+  const stored = {
+    clientName: session.client_name,
+    mainInstructorId: session.main_instructor_id,
+    // The form drops a main instructor listed as supporting too.
+    supportingInstructorIds: session.supporting_instructor_ids.filter((sid) => sid !== session.main_instructor_id),
+    ...storedPlace,
+    date: initialDate,
+    startTime: initialStart,
+    endTime: initialEnd,
+  };
+  const entered: typeof stored = {
+    clientName,
+    mainInstructorId,
+    supportingInstructorIds: supportingInstructorIds.filter((sid) => sid !== mainInstructorId),
+    locationId,
+    roomId: roomEntered(roomId, storedPlace, rooms),
+    date,
+    startTime,
+    endTime,
+  };
+  const unsaved = useUnsavedChanges(!cancelled && !sameValue(entered, stored));
+
   useEffect(() => {
     setClientName(session.client_name);
     setMainInstructorId(session.main_instructor_id);
@@ -1196,6 +1253,7 @@ function CorporateEditor({
 
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+      {unsaved.dialog}
       <div className="mb-4 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-ink">Session</h2>
         {!cancelled && (

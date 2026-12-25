@@ -45,6 +45,7 @@ export function LocationFormDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={location ? "Edit location" : "Add location"}
+      busy={saving}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
@@ -95,7 +96,7 @@ export function LocationFormDialog({
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>

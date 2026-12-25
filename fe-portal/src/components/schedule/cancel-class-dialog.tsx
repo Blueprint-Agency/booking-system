@@ -72,10 +72,9 @@ export function CancelClassDialog({
   return (
     <Dialog
       open={target !== null}
-      onOpenChange={(o) => {
-        if (!o && !busy) close();
-      }}
+      onOpenChange={(o) => !o && close()}
       title="Cancel class"
+      busy={busy}
       description={
         target
           ? `${target.label} · ${formatDate(timezone, target.startsAt, "EEE d MMM")} ${formatTime(timezone, target.startsAt)}`

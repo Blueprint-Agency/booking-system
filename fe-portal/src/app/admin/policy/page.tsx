@@ -9,6 +9,7 @@ import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { ptBookingWindowProblem } from "@/lib/pt-requests";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 
 interface PolicyState {
   /** Whether cancellations past the count keep their credit. */
@@ -206,6 +207,8 @@ export default function PolicyPage() {
     draft.leaveCarryOverCapDays !== policy.leaveCarryOverCapDays ||
     draft.bookInAdvanceDays !== policy.bookInAdvanceDays ||
     draft.minBookInAdvanceDays !== policy.minBookInAdvanceDays;
+  // Not while the form is off the screen: it is read again after a save.
+  const unsaved = useUnsavedChanges(dirty && !loading && !error);
 
   const ptWindowChanged =
     draft.bookInAdvanceDays !== policy.bookInAdvanceDays ||
@@ -286,6 +289,7 @@ export default function PolicyPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
+      {unsaved.dialog}
       <PageHeader
         title="Global Policy"
         description="Single source of truth for customer-initiated class and PT cancellation. Workshops are non-refundable; package purchases are non-cancellable."

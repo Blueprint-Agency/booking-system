@@ -63,6 +63,8 @@ export function DeleteTenantDialog({ api, tenant, onOpenChange, onDeleted }: Del
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Delete studio"
+      dirty={false}
+      busy={submitting}
       description={tenant ? `Permanently delete ${tenant.name} and everything it holds.` : ""}
     >
       {tenant && (
@@ -95,7 +97,7 @@ export function DeleteTenantDialog({ api, tenant, onOpenChange, onDeleted }: Del
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
               Cancel
             </Button>
             <Button type="submit" variant="danger" disabled={!matches || submitting}>

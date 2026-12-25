@@ -70,7 +70,7 @@ export default function InstructorPayrollPage() {
       )}
 
       {data && data.unpriced_count > 0 && (
-        <div className="mb-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-ink">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           {data.unpriced_count}{" "}
           {data.unpriced_count === 1 ? "session has" : "sessions have"} no pay set
@@ -161,7 +161,7 @@ function PrivateChip({ row, className }: { row: ApiPayrollRow; className?: strin
   return (
     <span
       className={cn(
-        "rounded-full border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent",
+        "rounded-full border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] text-accent",
         className,
       )}
     >
@@ -189,7 +189,7 @@ function ManualChip({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "rounded-full border border-border bg-warm px-1.5 py-0.5 text-[10px] text-muted",
+        "rounded-full border border-border bg-warm px-1.5 py-0.5 text-[11px] text-muted",
         className,
       )}
     >

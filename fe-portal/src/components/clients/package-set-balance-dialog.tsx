@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import type { ClientPackage } from "@/types";
 
 /** The most a package may hold after a staff edit, as the backend refuses past it. */
@@ -12,13 +13,14 @@ export function PackageSetBalanceDialog({
   onClose,
 }: {
   pkg: ClientPackage;
-  onSave: (newBalance: number, reason: string) => void;
+  onSave: (newBalance: number, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [balance, setBalance] = useState<string>(
     String(pkg.creditsOrSessionsRemaining ?? 0)
   );
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
   const current = pkg.creditsOrSessionsRemaining ?? 0;
   const newVal = Math.max(0, Number(balance) || 0);
   const delta = newVal - current;
@@ -27,13 +29,14 @@ export function PackageSetBalanceDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Set credit balance — ${pkg.packageName}`}
+      busy={busy}
     >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (delta === 0 || !reason.trim()) return;
-          onSave(newVal, reason.trim());
+          void run(() => onSave(newVal, reason.trim()));
         }}
       >
         <div className="text-sm text-muted">
@@ -66,10 +69,10 @@ export function PackageSetBalanceDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={delta === 0 || !reason.trim()}>
+          <Button type="submit" disabled={busy || delta === 0 || !reason.trim()}>
             Save
           </Button>
         </DialogFooter>

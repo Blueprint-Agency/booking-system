@@ -19,6 +19,7 @@ import {
   Pagination,
   usePaged,
 } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -341,7 +342,7 @@ function Tree({
   return (
     <div
       className={`overflow-hidden rounded-xl border border-border bg-card shadow-soft ${
-        dimmed ? "opacity-70" : ""
+        dimmed ? "opacity-90" : ""
       }`}
     >
       <ul className="divide-y divide-border">
@@ -453,9 +454,10 @@ function ClassTypeDialog({
   entities: Entity[];
   onCreateEntity: (name: string) => Promise<Entity>;
   onPreviewMove: (id: string, entityId: string) => Promise<EntityMovePreview>;
-  onSave: (ct: ClassType) => void;
+  onSave: (ct: ClassType) => Promise<void>;
   onClose: () => void;
 }) {
+  const [busy, run] = useBusy();
   const [name, setName] = useState(ct?.name ?? "");
   const [description, setDescription] = useState(ct?.description ?? "");
   const [difficulty, setDifficulty] = useState<ClassTypeDifficulty>(
@@ -504,7 +506,7 @@ function ClassTypeDialog({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onSave({
+    const next: ClassType = {
       id: ct?.id ?? `ct-${Date.now().toString(36)}`,
       name: name.trim(),
       description: description.trim(),
@@ -513,7 +515,8 @@ function ClassTypeDialog({
       // A sub-type's is its parent's and is not sent (classTypeBody leaves it out).
       entityId: isSubType ? (parent?.entityId ?? null) : entityId || null,
       archivedAt: ct?.archivedAt ?? null,
-    });
+    };
+    void run(() => onSave(next));
   }
 
   return (
@@ -521,6 +524,7 @@ function ClassTypeDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={ct ? "Edit class type" : "Add class type"}
+      busy={busy}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
@@ -630,10 +634,10 @@ function ClassTypeDialog({
         )}
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit">{ct ? "Save" : "Create"}</Button>
+          <Button type="submit" disabled={busy}>{ct ? "Save" : "Create"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

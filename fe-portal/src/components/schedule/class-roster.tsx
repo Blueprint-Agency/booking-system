@@ -61,7 +61,7 @@ export function Stat({
       <div className="text-xs font-medium uppercase tracking-wide text-muted">{label}</div>
       <div
         className={`mt-1 whitespace-nowrap text-lg font-semibold tabular-nums ${
-          tone === "warning" ? "text-warning" : "text-ink"
+          tone === "warning" ? "text-warning-ink" : "text-ink"
         }`}
       >
         {value}
@@ -79,7 +79,7 @@ function SeatLine({ label, used, capacity }: { label: string; used: number; capa
     <div>
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-muted">{label}</span>
-        <span className={`font-semibold tabular-nums ${over ? "text-warning" : "text-ink"}`}>
+        <span className={`font-semibold tabular-nums ${over ? "text-warning-ink" : "text-ink"}`}>
           {used} / {capacity}
         </span>
       </div>
@@ -114,7 +114,7 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
           <SeatLine label="Online" used={seats.online_used} capacity={seats.capacity_online} />
           <SeatLine label="Buffer" used={seats.buffer_used} capacity={seats.capacity_buffer} />
         </div>
-        {s.overbooked && <div className="mt-2 text-xs font-medium text-warning">{s.overbooked}</div>}
+        {s.overbooked && <div className="mt-2 text-xs font-medium text-warning-ink">{s.overbooked}</div>}
       </div>
       <Stat
         label="Waitlist"

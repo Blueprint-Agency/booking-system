@@ -26,8 +26,10 @@ import {
 } from "@/components/schedule/instructor-leave";
 import {
   type ApiPtRequest,
+  ptInitialInstructor,
   ptNoteOrNull,
   ptOffProposal,
+  ptScheduleProblem,
   ptSlotEnd,
   ptSlotStart,
   ptSlotTime,
@@ -104,6 +106,7 @@ export function ScheduleFromRequestDialog({
   const [endTime, setEndTime] = useState(
     slot?.end ?? (first ? ptSlotEnd(first) : "10:00"),
   );
+  const [opened] = useState({ date, startTime, endTime });
 
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
   const [rooms, setRooms] = useState<CatalogRoom[]>([]);
@@ -160,6 +163,7 @@ export function ScheduleFromRequestDialog({
         setRooms(rm);
         // A bound package's session goes to its Bound Instructor unless the
         // admin says otherwise — so pre-select them and leave the picker open.
+        // With nobody bound it starts empty and the admin picks.
         //
         // Set for THIS request rather than only when the field is still empty:
         // the dialog stays mounted across a change of request (the timetable
@@ -169,14 +173,8 @@ export function ScheduleFromRequestDialog({
         // A bound coach who has been archived is NOT pre-selected and NOT
         // quietly replaced by the first name on the roster: the admin is told
         // the binding is stale and picks deliberately.
-        const bound = request.bound_instructor?.id;
-        setInstructorId(
-          bound
-            ? ins.some((i) => i.id === bound)
-              ? bound
-              : ""
-            : ins[0]?.id || "",
-        );
+        const boundId = request.bound_instructor?.id;
+        setInstructorId(ptInitialInstructor(boundId ? { id: boundId } : null, ins));
       } catch (e) {
         if (!cancelled && !answeredElsewhere(e)) setRefFailed(true);
       } finally {
@@ -214,8 +212,9 @@ export function ScheduleFromRequestDialog({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!api || partnerBlocked || saving) return;
-    if (!instructorId || !locationId || !roomId) {
-      setErr(isAdmin ? "Pick an instructor, location, and room." : "Pick a location and room.");
+    const problem = ptScheduleProblem({ instructorId, locationId, roomId }, role);
+    if (problem) {
+      setErr(problem);
       return;
     }
     // Wall times at the studio, whatever zone this browser is in.
@@ -294,10 +293,17 @@ export function ScheduleFromRequestDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Schedule PT session">
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Schedule PT session"
+      // A proposed slot is picked with a button, which the dialog can't see change these.
+      dirty={date !== opened.date || startTime !== opened.startTime || endTime !== opened.endTime ? true : undefined}
+      busy={saving || partnerLinking}
+    >
       <form className="space-y-4" onSubmit={handleSubmit}>
         {partnerBlocked && (
-          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink">
             <p>
               Partner ({currentRequest.co_client?.name ?? currentRequest.co_client?.email ?? "—"}) is
               not linked to a member account yet.
@@ -377,11 +383,16 @@ export function ScheduleFromRequestDialog({
           {isAdmin && (
           <>
           <div className="space-y-1.5">
-            <Label>Instructor</Label>
+            <Label htmlFor="pt-instructor">Instructor</Label>
             <select
+              id="pt-instructor"
               value={instructorId}
               disabled={refLoading}
-              onChange={(e) => setInstructorId(e.target.value)}
+              aria-required
+              onChange={(e) => {
+                setInstructorId(e.target.value);
+                setErr(null);
+              }}
               className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-50"
             >
               <option value="">Select…</option>
@@ -396,7 +407,7 @@ export function ScheduleFromRequestDialog({
             </select>
             {currentRequest.bound_instructor && (
               <p
-                className={`text-xs ${boundInstructorArchived ? "text-warning" : "text-muted"}`}
+                className={`text-xs ${boundInstructorArchived ? "text-warning-ink" : "text-muted"}`}
               >
                 This package is bound to {currentRequest.bound_instructor.name}.
                 {refFailed
@@ -470,12 +481,12 @@ export function ScheduleFromRequestDialog({
           <ScheduleNoteField id="pt-schedule-note" value={note} onChange={setNote} disabled={saving} />
         )}
         {err && (
-          <p className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+          <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
             {err}
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving || partnerLinking}>
             Cancel
           </Button>
           <Button type="submit" disabled={partnerBlocked || saving || refLoading || refFailed}>

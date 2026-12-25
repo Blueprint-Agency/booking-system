@@ -92,6 +92,7 @@ export function PtRequestPickerDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title="Add a PT session"
+      dirty={false}
       description="Schedule a pending request, or add a session agreed outside the app."
     >
       {loading ? (

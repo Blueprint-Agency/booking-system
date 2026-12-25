@@ -107,7 +107,7 @@ export function SeatRowView({
         <div className="space-y-1">
           <p className="text-xs text-error">{choice.refusal}</p>
           {choice.options.length > 0 && (
-            <ul className="space-y-0.5 text-xs text-muted opacity-70">
+            <ul className="space-y-0.5 text-xs text-muted">
               {choice.options.map((o) => (
                 <li key={o.id}>
                   {o.label} — {o.note}
@@ -152,7 +152,7 @@ export function SeatRowView({
           role="alert"
           className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-ink"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
           <span className="min-w-0 flex-1">
             {warnings.join(" ")}
             {row.accepted ? " Adding anyway: one session is charged from it." : ""}

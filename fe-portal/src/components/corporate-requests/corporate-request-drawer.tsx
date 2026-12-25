@@ -1,9 +1,10 @@
 "use client";
-import { useEffect } from "react";
+import { useRef } from "react";
 import { X } from "lucide-react";
 import { Avatar, Badge, Button } from "@/components/ui";
 import { formatDateTime, formatRelative } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { useModalFocus } from "@/lib/use-modal-focus";
 import type { CorporateRequest, CorporateRequestStatus } from "@/types";
 
 const STATUS_LABEL: Record<CorporateRequestStatus, string> = {
@@ -40,17 +41,19 @@ export function CorporateRequestDrawer({
 }) {
   const timezone = useStudioZone();
   const { client, package: pkg, session } = request;
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
+  const panel = useRef<HTMLDivElement>(null);
+  useModalFocus(panel, { onEscape: onClose });
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <div className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 shadow-xl sm:p-6">
+      <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Corporate request from ${client.name}`}
+        tabIndex={-1}
+        className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 shadow-xl outline-none sm:p-6"
+      >
         <button
           type="button"
           onClick={onClose}

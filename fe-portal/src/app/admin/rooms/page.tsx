@@ -18,6 +18,7 @@ import {
   TabsTrigger,
   usePaged,
 } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
@@ -283,7 +284,7 @@ function RoomList({
   const { visible, pagination } = usePaged(rooms);
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-      <ul className={`divide-y divide-border ${dimmed ? "opacity-70" : ""}`}>
+      <ul className={`divide-y divide-border ${dimmed ? "opacity-90" : ""}`}>
         {visible.map((room) => {
           const isArchived = !!room.archivedAt;
           return (
@@ -345,9 +346,10 @@ function RoomDialog({
     locationId: string;
     name: string;
     capacity: number;
-  }) => void;
+  }) => Promise<void>;
   onClose: () => void;
 }) {
+  const [busy, run] = useBusy();
   const [name, setName] = useState(room?.name ?? "");
   const [capacity, setCapacity] = useState(String(room?.capacity ?? 20));
 
@@ -358,17 +360,19 @@ function RoomDialog({
       toast.error("Capacity must be a whole number of at least 1.");
       return;
     }
-    onSave({
-      // Edits keep the room's own location; new rooms land in the active workspace.
-      id: room?.id ?? null,
-      locationId: room?.locationId ?? locationId,
-      name: name.trim(),
-      capacity: cap,
-    });
+    void run(() =>
+      onSave({
+        // Edits keep the room's own location; new rooms land in the active workspace.
+        id: room?.id ?? null,
+        locationId: room?.locationId ?? locationId,
+        name: name.trim(),
+        capacity: cap,
+      }),
+    );
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={room ? "Edit room" : "Add room"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={room ? "Edit room" : "Add room"} busy={busy}>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label>Location</Label>
@@ -411,10 +415,10 @@ function RoomDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit">{room ? "Save" : "Create"}</Button>
+          <Button type="submit" disabled={busy}>{room ? "Save" : "Create"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

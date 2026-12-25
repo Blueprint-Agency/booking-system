@@ -74,6 +74,7 @@ export function TenantTermDialog({ api, tenant, onOpenChange, onSaved }: TenantT
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Term"
+      busy={submitting}
       description={tenant ? `How long ${tenant.name} is paid for. It is suspended automatically on the end date.` : ""}
     >
       <form className="flex flex-col gap-4" onSubmit={submit}>
@@ -110,7 +111,7 @@ export function TenantTermDialog({ api, tenant, onOpenChange, onSaved }: TenantT
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!valid || submitting}>

@@ -1,8 +1,8 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Menu, X, MapPin, Settings, ChevronDown } from "lucide-react";
-import { createPortal } from "react-dom";
+import { MapPin, Settings, ChevronDown } from "lucide-react";
+import { MobileNavDrawer } from "./mobile-nav-drawer";
 import { NAV_ITEMS, NAV_GROUP_ORDER, type NavItem, type NavGroup } from "./nav-items";
 import { cn } from "@/lib/utils";
 import { StudioMark } from "@/components/brand/studio-mark";
@@ -212,7 +212,7 @@ function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: (
                 <MapPin className="h-[18px] w-[18px]" />
               </span>
               <div className={collapsed ? "sr-only" : "min-w-0"}>
-                <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted">
+                <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">
                   This location
                 </div>
                 <div
@@ -271,65 +271,10 @@ export function AdminNav() {
 }
 
 export function AdminMobileNavTrigger() {
-  const [open, setOpen] = useState(false);
   const pathname = usePathname() ?? "";
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open]);
-
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Open menu"
-        className="-ml-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-ink hover:bg-paper lg:hidden"
-      >
-        <Menu className="h-5 w-5" />
-      </button>
-      {open && typeof document !== "undefined"
-        ? createPortal(
-            <div className="fixed inset-0 z-50 lg:hidden">
-              <div
-                className="absolute inset-0 bg-overlay animate-fade-in"
-                onClick={() => setOpen(false)}
-                aria-hidden="true"
-              />
-              <aside
-                role="dialog"
-                aria-modal="true"
-                className="absolute left-0 top-0 bottom-0 flex w-[280px] max-w-[85vw] flex-col bg-card shadow-modal"
-              >
-                <div className="flex items-center justify-between border-b border-border pr-2">
-                  <NavBrand />
-                  <button
-                    type="button"
-                    onClick={() => setOpen(false)}
-                    aria-label="Close menu"
-                    className="rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-                <div className="flex-1 overflow-y-auto">
-                  <NavContent pathname={pathname} onNavigate={() => setOpen(false)} />
-                </div>
-              </aside>
-            </div>,
-            document.body
-          )
-        : null}
-    </>
+    <MobileNavDrawer brand={<NavBrand />}>
+      {(close) => <NavContent pathname={pathname} onNavigate={close} />}
+    </MobileNavDrawer>
   );
 }

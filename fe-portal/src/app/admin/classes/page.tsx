@@ -347,7 +347,7 @@ function PackageCard({
   return (
     <div
       className={`rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
-        archived ? "opacity-70" : "hover:border-accent/40"
+        archived ? "opacity-90" : "hover:border-accent/40"
       }`}
     >
       <div className="mb-2 flex items-start justify-between gap-2">

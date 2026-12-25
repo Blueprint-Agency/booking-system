@@ -262,6 +262,8 @@ function ExtendDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title="Extend series"
+      // With no preview yet, what is on its way is the preview: nothing is being saved.
+      busy={busy && current !== null}
       description={`${seriesCadence(series)}, currently until ${dayLabel(series.last_date)}. New classes use the series' settings; dates that already have a class are never repeated.`}
     >
       <div className="space-y-4">
@@ -304,7 +306,7 @@ function ExtendDialog({
         {error && <p className="text-xs text-error">{error}</p>}
       </div>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose} disabled={busy && current !== null}>
           Close
         </Button>
         <Button onClick={commit} disabled={busy || !current || blocking > 0}>
@@ -360,6 +362,9 @@ function EndDialog({
       open
       onOpenChange={(o) => !o && close()}
       title="End series"
+      // Once the series has ended there is only its result to read.
+      dirty={result ? false : undefined}
+      busy={busy}
       description="No more classes are created from this date. Its classes from then on with no bookings are cancelled now; classes with bookings are listed for you to cancel one by one, which returns each member's credit or session to their package."
     >
       {result ? (
@@ -420,7 +425,7 @@ function EndDialog({
           </div>
           {error && <p className="mt-3 text-xs text-error">{error}</p>}
           <DialogFooter>
-            <Button variant="ghost" onClick={close}>
+            <Button variant="ghost" onClick={close} disabled={busy}>
               Keep series
             </Button>
             <Button variant="danger" onClick={commit} disabled={busy || !fromDate}>
