@@ -96,6 +96,7 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
   const confirm = (id: string, by: Staff = admin) => call(by.headers, 'POST', `/portal/admin/paynow/payments/${id}/confirm`)
   const reject = (id: string, reason = 'No such payment') =>
     call(admin.headers, 'POST', `/portal/admin/paynow/payments/${id}/reject`, { reason })
+  const undo = (id: string, by: Staff = admin) => call(by.headers, 'POST', `/portal/admin/paynow/payments/${id}/undo`)
   const pendingIds = async (by: Staff = admin): Promise<string[]> =>
     (await call(by.headers, 'GET', '/portal/admin/paynow/payments')).body.pending.map((p: { id: string }) => p.id)
 
@@ -487,7 +488,6 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     const mia = await member()
     const other = await member()
     const id = await buyBundle(mia)
-    assert.equal((await cancel(mia, id)).body.error, 'paynow_payment_not_pending', 'nothing is waiting on staff yet')
     await submit(mia, id)
     assert.equal((await cancel(other, id)).status, 404, 'only the member who is paying')
     assert.ok((await pendingIds()).includes(id))
@@ -536,6 +536,36 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.ok(ids.includes(id))
     assert.ok(!ids.includes(replaced))
     assert.equal((await confirm(replaced)).body.error, 'paynow_payment_not_pending')
+  })
+
+  test('PAY-108 a member cancels a payment they have not made, which frees its Promo Code and never reaches staff', async () => {
+    const mia = await member()
+    const noa = await member()
+    const code = `PU${run.toUpperCase()}`
+    await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, max_redemptions: 1, applies_to_all: true })
+
+    const earlier = await buyBundle(mia, { promo_code: code })
+    const id = await buyBundle(mia, { promo_code: code })
+    const replaced = await call(mia.headers, 'GET', `/me/paynow/${earlier}`)
+    assert.deepEqual([replaced.body.status, replaced.body.replaced], ['cancelled', true], 'the newer checkout ended it')
+    const taken = await checkout(noa, 'package', { package_kind: 'class', package_id: bundleId, promo_code: code })
+    assert.equal(taken.body.error, 'promo_code_invalid', taken.text)
+    assert.equal((await cancel(noa, id)).status, 404, 'only the member who is paying')
+
+    const done = await cancel(mia, id)
+    assert.equal(done.status, 200, done.text)
+    assert.deepEqual([done.body.status, done.body.replaced, done.body.submitted_at], ['cancelled', false, null])
+    assert.equal(done.body.qr_url, null, 'there is nothing left to pay')
+    assert.equal((await cancel(mia, id)).status, 200, 'a second tap finds it done')
+    assert.deepEqual((await call(mia.headers, 'GET', '/me/paynow')).body.payments, [])
+    assert.equal((await submit(mia, id)).body.error, 'paynow_payment_not_pending')
+
+    await buyBundle(noa, { promo_code: code })
+    const { pending, decided } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    assert.ok(![...pending, ...decided].some((p: { id: string }) => p.id === id), 'staff were never asked about it')
+    assert.equal((await confirm(id)).body.error, 'paynow_payment_not_pending')
+    assert.deepEqual(await packagesOf(mia), [])
+    assert.deepEqual(await paymentsOf(mia), [])
   })
 
   test('PAY-105 a cancelled or not received payment is confirmed at its discounted price only while its Promo Code is on no other sale', async () => {
@@ -640,6 +670,221 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal(late.body.error, 'workshop_tier_not_found')
     assert.match(late.body.message, /Please send the money back\.$/)
     assert.deepEqual(await paymentsOf(mia), [])
+  })
+
+  test('PAY-110 undoing a confirmation takes back what it granted, puts the payment back in front of staff, and it can be confirmed again', async () => {
+    const mia = await member()
+    const noa = await member()
+    const code = `UNDO${run.toUpperCase()}`
+    await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, max_redemptions: 1, applies_to_all: true })
+    const id = await buyBundle(mia, { promo_code: code })
+    await submit(mia, id)
+    assert.equal((await undo(id)).body.error, 'paynow_payment_not_pending', 'nothing is confirmed yet')
+    await confirm(id)
+    assert.equal((await undo(id, instructor)).status, 403)
+    assert.equal((await undo(id, adminAtTwo)).status, 404)
+
+    const undone = await undo(id)
+    assert.equal(undone.status, 200, undone.text)
+    assert.deepEqual((await packagesOf(mia)).map(p => p.active), [false])
+    assert.deepEqual((await paymentsOf(mia)).map(p => p.status), ['refunded'], 'the record of it stays')
+    assert.ok((await receiptsOf(mia))[0]!.refundedAt, 'its Receipt is void')
+    assert.ok((await pendingIds()).includes(id), 'staff are asked again')
+    const page = await call(mia.headers, 'GET', `/me/paynow/${id}`)
+    assert.deepEqual([page.body.status, page.body.amount_sgd], ['submitted', '90.00'])
+    const taken = await checkout(noa, 'package', { package_kind: 'class', package_id: bundleId, promo_code: code })
+    assert.equal(taken.body.error, 'promo_code_invalid', 'the payment still holds its Promo Code')
+    const [trail] = await harness.db
+      .select()
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.targetId, id), eq(schema.auditLog.action, 'paynow_confirmation_undone')))
+    assert.equal(trail?.actorStaffId, admin.row.id)
+    assert.equal((await undo(id)).status, 409, 'once')
+
+    const again = await confirm(id)
+    assert.equal(again.status, 200, again.text)
+    assert.equal((await packagesOf(mia)).filter(p => p.active).length, 1)
+    assert.deepEqual((await paymentsOf(mia)).map(p => [p.status, p.amountSgd]).sort(), [['refunded', '90.00'], ['succeeded', '90.00']])
+    const receipts = await receiptsOf(mia)
+    assert.equal(receipts.length, 2)
+    assert.equal(receipts.filter(r => r.refundedAt === null).length, 1)
+    const redemptions = await harness.db
+      .select()
+      .from(schema.promoCodeRedemptions)
+      .where(eq(schema.promoCodeRedemptions.clientId, mia.clientId))
+    assert.deepEqual(redemptions.map(r => r.status), ['consumed'], 'one discount, one sale')
+    assert.deepEqual(fake.calls, [])
+  })
+
+  test('PAY-110 a trial whose confirmation was undone can still be confirmed', async () => {
+    const mia = await member()
+    const [source] = await harness.db.select().from(schema.classPackages).where(eq(schema.classPackages.id, bundleId))
+    const trial = await fixtures.insertRow('class_packages', one.id, {
+      name: `PayNow trial ${run}`,
+      kind: 'credit_bundle',
+      is_trial: true,
+      entity_id: source!.entityId,
+      credits: 1,
+      validity_days: 14,
+      price_sgd: '20.00',
+    })
+    const started = await checkout(mia, 'package', { package_kind: 'class', package_id: trial.id })
+    const id = started.body.paynow_payment_id
+    assert.ok(id, started.text)
+    await submit(mia, id)
+    await confirm(id)
+    assert.equal((await undo(id)).status, 200)
+
+    const again = await confirm(id)
+    assert.equal(again.status, 200, again.text)
+    const second = await checkout(mia, 'package', { package_kind: 'class', package_id: trial.id })
+    assert.equal(second.body.error, 'trial_already_used', 'and it is still one trial each')
+  })
+
+  test('PAY-111 a confirmation is not undone once the member has booked with it, nor after a refund, and says what to do instead', async () => {
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    const [pkg] = await packagesOf(mia)
+    const booking = await fixtures.insertRow('bookings', one.id, {
+      client_id: mia.clientId,
+      client_package_id: pkg!.id,
+      state: 'confirmed',
+      qr_token: randomUUID(),
+    })
+
+    const refused = await undo(id)
+    assert.equal(refused.status, 409, refused.text)
+    assert.equal(refused.body.error, 'paynow_undo_refused')
+    assert.match(refused.body.message, /Refund it from their page instead/)
+    assert.equal((await packagesOf(mia))[0]!.active, true)
+    assert.ok(!(await pendingIds()).includes(id))
+
+    await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, String(booking.id)))
+    assert.equal((await undo(id)).status, 200, 'the booking is gone')
+
+    await confirm(id)
+    const live = (await packagesOf(mia)).find(p => p.active)!
+    const refund = await call(admin.headers, 'POST', `/portal/admin/clients/${mia.clientId}/packages/${live.id}/refund`, { reason: 'Changed their mind' })
+    assert.equal(refund.status, 200, refund.text)
+    assert.equal((await undo(id)).body.error, 'already_refunded')
+  })
+
+  test('PAY-111 a confirmation is not undone once a credit was kept or a balance changed, nor once a corporate session is scheduled or held', async () => {
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    const [pkg] = await packagesOf(mia)
+    await harness.db.insert(schema.creditMovements).values({
+      tenantId: one.id,
+      clientId: mia.clientId,
+      clientPackageId: pkg!.id,
+      cause: 'kept',
+      delta: 0,
+      balanceAfter: 4,
+      actor: 'member',
+    })
+    assert.equal((await undo(id)).body.error, 'paynow_undo_refused')
+
+    const offsite = await fixtures.insertRow('corporate_packages', one.id, { name: `Team day ${run}`, price_sgd: '500.00' })
+    const team = (await checkout(mia, 'package', { package_kind: 'corporate', package_id: offsite.id })).body.paynow_payment_id
+    await submit(mia, team)
+    assert.equal((await confirm(team)).status, 200)
+    const requests = eq(schema.corporateRequests.clientId, mia.clientId)
+    for (const status of ['scheduled', 'attended'] as const) {
+      await harness.db.update(schema.corporateRequests).set({ status }).where(requests)
+      const refused = await undo(team)
+      assert.equal(refused.body.error, 'paynow_undo_refused', status)
+      assert.match(refused.body.message, /session has already been scheduled/)
+    }
+    await harness.db.update(schema.corporateRequests).set({ status: 'pending' }).where(requests)
+    assert.equal((await undo(team)).status, 200)
+    const [closed] = await harness.db.select().from(schema.corporateRequests).where(requests)
+    assert.equal(closed!.status, 'cancelled')
+  })
+
+  test('PAY-111 a plan is not undone while an Add-On for it is being paid for, and an Add-On is not confirmed onto a plan taken back since', async () => {
+    const mia = await member()
+    const home = await fixtures.insertRow('locations', one.id, { name: `PayNow home ${run}` })
+    await fixtures.insertRow('locations', one.id, { name: `PayNow second ${run}` })
+    const unlimited = await fixtures.insertRow('class_packages', one.id, {
+      name: `PayNow unlimited ${run}`,
+      kind: 'unlimited',
+      credits: null,
+      validity_days: null,
+      duration_months: 3,
+      price_sgd: '300.00',
+    })
+    const plan = (await checkout(mia, 'package', { package_kind: 'class', package_id: unlimited.id, location_id: home.id })).body.paynow_payment_id
+    await submit(mia, plan)
+    assert.equal((await confirm(plan)).status, 200)
+    const [pkg] = await packagesOf(mia)
+    const bought = await checkout(mia, 'cross-location', { client_package_id: pkg!.id })
+    const addOn = bought.body.paynow_payment_id
+    assert.ok(addOn, bought.text)
+    assert.equal((await undo(plan)).body.error, 'paynow_undo_refused', 'its page is still open')
+    await submit(mia, addOn)
+    assert.equal((await undo(plan)).body.error, 'paynow_undo_refused', 'and staff are looking for its money')
+
+    const refund = await call(admin.headers, 'POST', `/portal/admin/clients/${mia.clientId}/packages/${pkg!.id}/refund`, { reason: 'Moving away' })
+    assert.equal(refund.status, 200, refund.text)
+    const late = await confirm(addOn)
+    assert.equal(late.status, 409, late.text)
+    assert.equal(late.body.error, 'cross_location_plan_not_live')
+    assert.match(late.body.message, /taken back since they paid.*send the money back/)
+    assert.equal((await packagesOf(mia))[0]!.crossLocationPaidSgd, null)
+    assert.equal((await paymentsOf(mia)).length, 1, 'the Add-On records nothing')
+  })
+
+  test('PAY-111 undoing a workshop place frees it, and an undone Merch sale leaves nothing to collect', async () => {
+    const mia = await member()
+    const workshop = await fixtures.insertRow('workshops', one.id, { name: `Undo day ${run}`, lifecycle: 'active' })
+    const startsAt = new Date(Date.now() + 7 * 86_400_000)
+    const day = await fixtures.insertRow('workshop_days', one.id, {
+      workshop_id: workshop.id,
+      starts_at: startsAt.toISOString(),
+      ends_at: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+      capacity_online: 1,
+    })
+    const tier = await fixtures.insertRow('workshop_tiers', one.id, { workshop_id: workshop.id, name: 'Full day', regular_price_sgd: '90.00' })
+    await fixtures.insertRow('workshop_tier_days', one.id, { workshop_tier_id: tier.id, workshop_day_id: day.id })
+    const item = await fixtures.insertRow('merch', one.id, { title: `Strap ${run}`, price_sgd: '15.00' })
+    const placesOf = async () =>
+      (await harness.db.select().from(schema.bookings).where(eq(schema.bookings.clientId, mia.clientId))).map(b => b.state).sort()
+
+    const place = (await checkout(mia, 'workshop', { workshop_id: workshop.id, workshop_tier_id: tier.id })).body.paynow_payment_id
+    await submit(mia, place)
+    await confirm(place)
+    assert.deepEqual(await placesOf(), ['confirmed'])
+    assert.equal((await undo(place)).status, 200)
+    assert.deepEqual(await placesOf(), ['cancelled'])
+    assert.equal((await confirm(place)).status, 200)
+    assert.deepEqual(await placesOf(), ['cancelled', 'confirmed'])
+
+    const strap = (await checkout(mia, 'merch', { merch_id: item.id })).body.paynow_payment_id
+    await submit(mia, strap)
+    await confirm(strap)
+    assert.equal((await undo(strap)).status, 200)
+    const orders = await call(mia.headers, 'GET', '/me/merch-orders')
+    assert.deepEqual(orders.body.orders.map((o: { refunded: boolean }) => o.refunded), [true])
+  })
+
+  test('NTF-80 undoing a confirmation emails the member once that it is being checked again, and never that money was refunded', async () => {
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    await undo(id)
+
+    const mail = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientUserId, mia.clientId))
+    const undone = mail.filter(m => m.templateSlug === 'paynow_confirmation_undone')
+    assert.equal(undone.length, 1)
+    assert.match(undone[0]!.subjectRendered, /is being checked again/)
+    assert.ok(undone[0]!.bodyRendered.includes('S$180.00'))
+    assert.ok(undone[0]!.bodyRendered.includes(`href="http://${one.slug}.localhost:3000/checkout/paynow/${id}"`))
+    assert.deepEqual(mail.filter(m => m.templateSlug === 'purchase_refunded'), [], 'no money is going back')
   })
 
   test('PAY-96 a part payment cannot be made by PayNow', async () => {

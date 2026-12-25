@@ -317,6 +317,8 @@ export async function scheduleCorporateRequest(
       ),
     )
     .limit(1)
+    // Held, so a refund or an undo of its Purchase can't close it meanwhile.
+    .for('update')
   if (!req) return { ok: false, error: 'request_not_found' }
   if (req.status !== 'pending') return { ok: false, error: 'not_pending' }
 

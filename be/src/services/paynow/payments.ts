@@ -5,7 +5,7 @@
  * Three steps, each somebody's act. Checkout opens the Purchase and shows the QR
  * (`awaiting`); the member says they paid (`submitted`); staff find the money in
  * the studio's account and confirm it (`confirmed`), or do not (`rejected`).
- * Until staff decide, the member can take it back (`cancelled`).
+ * Until staff decide, the member can cancel it, paid or not (`cancelled`).
  *
  * **What the member says never grants anything.** The Purchase stays open until
  * staff confirm, and confirming runs the same steps a paid card checkout does
@@ -15,12 +15,13 @@ import { and, asc, count, desc, eq, inArray, isNotNull, or, sql, type SQL } from
 import { afterCommit, db } from '../../db'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { auditLog, purchases } from '../../db/schema/ledger'
+import { clientPackages } from '../../db/schema/packages'
 import { paynowPayments } from '../../db/schema/paynow'
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import type { ErrorCode } from '../../shared/error-codes'
 import { sgdText, toCents } from '../../shared/money'
 import { openCheckoutPurchase, type CheckoutSale } from '../billing/checkout-session'
-import { purchaseById, type PurchaseRow } from '../billing/purchases'
+import { paymentsForPurchase, purchaseById, type PurchaseRow } from '../billing/purchases'
 import { unwindRefundForTenant } from '../billing/refunds'
 import { deliverPaynowPayment } from '../billing/webhook-handler'
 import { keepPromoCodeHold, reclaimPromoCodeHold, releasePromoCodeHold } from '../packages/promo-redemption'
@@ -48,6 +49,8 @@ export interface PaynowPaymentView {
   submittedAt: Date | null
   decidedAt: Date | null
   rejectReason: string | null
+  /** Cancelled by a newer checkout with the same Promo Code, not by the member. */
+  replaced: boolean
   createdAt: Date
 }
 
@@ -61,6 +64,8 @@ const PAYMENT = {
   submittedAt: paynowPayments.submittedAt,
   decidedAt: paynowPayments.decidedAt,
   rejectReason: paynowPayments.rejectReason,
+  // Only somebody's own decision is dated: a newer checkout ends this one without one.
+  replaced: sql<boolean>`(${paynowPayments.status} = 'cancelled' and ${paynowPayments.decidedAt} is null)`,
   createdAt: paynowPayments.createdAt,
 }
 
@@ -165,10 +170,11 @@ export async function submitPaynowPayment(tenantId: string, clientId: string, id
 }
 
 /**
- * The member takes back "I've paid", pressed by mistake. Nothing was granted,
- * so nothing is undone: it leaves staff's list and frees a held Promo Code.
- * Staff can still confirm it, for a member who had paid after all. A second tap
- * finds it done.
+ * The member cancels a payment staff have not decided: one they never made, or
+ * "I've paid" pressed by mistake. Nothing was granted, so nothing is undone: it
+ * leaves their account and staff's list, and frees a held Promo Code. One they
+ * had said they paid can still be confirmed, for a member who had after all. A
+ * second tap finds it done.
  */
 export async function cancelPaynowPayment(tenantId: string, clientId: string, id: string): Promise<void> {
   await db.transaction(async () => {
@@ -176,9 +182,9 @@ export async function cancelPaynowPayment(tenantId: string, clientId: string, id
     const purchase = row && (await purchaseById(tenantId, row.purchaseId))
     if (!row || purchase?.clientId !== clientId) throw new NotFoundError('paynow_payment_not_found')
     if (row.status === 'cancelled') return
-    if (row.status !== 'submitted') {
+    if (row.status !== 'awaiting' && row.status !== 'submitted') {
       throw new ConflictError('paynow_payment_not_pending', {
-        message: "This payment isn't waiting for the studio, so it can't be cancelled.",
+        message: "The studio has already dealt with this payment, so it can't be cancelled.",
       })
     }
     await db
@@ -268,7 +274,7 @@ export async function listDecidedPaynowPayments(tenantId: string): Promise<Staff
   return [...decided, ...cancelled].sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
 }
 
-async function lockPayment(tenantId: string, id: string) {
+export async function lockPayment(tenantId: string, id: string) {
   const [row] = await db
     .select()
     .from(paynowPayments)
@@ -277,7 +283,7 @@ async function lockPayment(tenantId: string, id: string) {
   return row ?? null
 }
 
-const promoCodeOf = (purchase: PurchaseRow): string | null =>
+export const promoCodeOf = (purchase: PurchaseRow): string | null =>
   (purchase.metadata as Record<string, string>).promo_code_id || null
 
 /**
@@ -295,6 +301,7 @@ const GRANT_REFUSALS: Partial<Record<ErrorCode, (undo: string) => string>> = {
   workshop_tier_not_found: undo =>
     `This workshop option has been removed since they paid. Please ${undo}.`,
   cross_location_already_added: undo => `This member’s plan already covers every location. Please ${undo}.`,
+  cross_location_plan_not_live: undo => `The plan this Add-On is for was taken back since they paid. Please ${undo}.`,
   promo_code_invalid: undo =>
     `This member has since used this payment’s promo code on another purchase, so it can’t be added at the discounted price. Please ${undo}.`,
   checkout_session_busy: () =>
@@ -345,9 +352,14 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
         })
       }
 
+      // Days apart again: the plan it extends may have been refunded or undone since.
+      if (purchase.kind === 'cross_location_add_on' && (await planTakenBack(tenantId, metadata.client_package_id!))) {
+        throw new ConflictError('cross_location_plan_not_live')
+      }
+
       await deliverPaynowPayment(tenantId, {
         metadata: { ...metadata, purchase_id: purchase.id },
-        paymentIntentId: paymentIdOf(row.id),
+        paymentIntentId: paymentIdOf(purchase.id),
         capturedSgd: row.amountSgd,
       })
       // Invariant: this payment is the whole price, so delivering it settles the Purchase.
@@ -362,6 +374,17 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
     if (message) throw new ConflictError((err as AppError).code as ErrorCode, { message: message(undo) })
     throw err
   }
+}
+
+/** Whether the sale that granted this plan has been refunded, or its confirmation undone. */
+async function planTakenBack(tenantId: string, clientPackageId: string): Promise<boolean> {
+  const [plan] = await db
+    .select({ status: purchases.status })
+    .from(clientPackages)
+    .innerJoin(purchases, and(eq(purchases.tenantId, clientPackages.tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
+    .limit(1)
+  return plan?.status === 'refunded'
 }
 
 /** Staff found no such payment. Nothing is granted, and the member is shown why. */
@@ -407,13 +430,19 @@ export async function refundPaynowPayment(
     if (row.status !== 'confirmed') throw new ConflictError('purchase_not_refundable')
     const purchase = await purchaseById(tenantId, row.purchaseId, { lock: true })
     if (purchase?.status !== 'paid') throw new ConflictError('already_refunded')
-    await unwindRefundForTenant(paymentIdOf(row.id))
+    for (const payment of await paymentsForPurchase(tenantId, purchase.id)) {
+      await unwindRefundForTenant(payment.paymentIntentId)
+    }
     await audit(tenantId, id, staffId, 'paynow_payment_refunded', { purchaseId: row.purchaseId, reason: reason.trim() })
   })
 }
 
-/** What the payment row carries in place of a provider's intent. */
-const paymentIdOf = (id: string) => `paynow_${id}`
+/**
+ * What the payment row carries in place of a provider's intent. The Purchase's
+ * id, not the PayNow Payment's: one undone and confirmed again is a second
+ * payment, on a second Purchase (`./undo.ts`).
+ */
+const paymentIdOf = (purchaseId: string) => `paynow_${purchaseId}`
 
 const notPending = (status: PaynowStatus) =>
   new ConflictError('paynow_payment_not_pending', {
@@ -438,7 +467,7 @@ const decide = (
     .set({ ...decision, decidedAt: new Date(), decidedByStaffId: staffId })
     .where(and(eq(paynowPayments.tenantId, tenantId), eq(paynowPayments.id, id)))
 
-const audit = (tenantId: string, id: string, staffId: string, action: string, payload: Record<string, unknown>) =>
+export const audit = (tenantId: string, id: string, staffId: string, action: string, payload: Record<string, unknown>) =>
   db.insert(auditLog).values({
     tenantId,
     actorStaffId: staffId,

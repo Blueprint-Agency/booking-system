@@ -1,8 +1,10 @@
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, not, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { entities } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
+import { stripePayments } from '../../db/schema/ledger'
 import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
+import { paynowPayments } from '../../db/schema/paynow'
 import { ConflictError } from '../../shared/errors'
 import { heldPackageEntityId } from '../catalog/entities'
 import { entitiesMatch } from '../catalog/entity-rules'
@@ -88,7 +90,30 @@ export function trialStanding(
   return { used: here.some(h => h.isTrial), eligible: here.length === 0 }
 }
 
-/** Every package the client holds, ended ones too, with the Entity and session type of its source. */
+/**
+ * Whether staff undid the PayNow confirmation that granted this package
+ * (`services/paynow/undo.ts`): its Purchase holds a PayNow payment, and the
+ * PayNow Payment has moved to a new one.
+ */
+const confirmationUndone = sql`(
+  exists (
+    select 1 from ${stripePayments}
+    where ${stripePayments.tenantId} = ${clientPackages.tenantId}
+      and ${stripePayments.purchaseId} = ${clientPackages.purchaseId}
+      and ${stripePayments.provider} = 'paynow'
+  )
+  and not exists (
+    select 1 from ${paynowPayments}
+    where ${paynowPayments.tenantId} = ${clientPackages.tenantId}
+      and ${paynowPayments.purchaseId} = ${clientPackages.purchaseId}
+  )
+)`
+
+/**
+ * Every package the client holds, ended ones too, with the Entity and session
+ * type of its source. Not one granted by a slip and undone unused: a trial paid
+ * by PayNow could otherwise never be confirmed once its money did arrive.
+ */
 export async function heldForTrial(tenantId: string, clientId: string): Promise<HeldForTrial[]> {
   const rows = await db
     .select({
@@ -105,7 +130,7 @@ export async function heldForTrial(tenantId: string, clientId: string): Promise<
       and(eq(classPackages.id, clientPackages.sourceClassPackageId), eq(classPackages.tenantId, tenantId)),
     )
     .leftJoin(ptPackages, and(eq(ptPackages.id, clientPackages.sourcePtPackageId), eq(ptPackages.tenantId, tenantId)))
-    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId)))
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId), not(confirmationUndone)))
   return rows.map(r => ({
     kind: r.kind,
     isTrial: r.isTrial,

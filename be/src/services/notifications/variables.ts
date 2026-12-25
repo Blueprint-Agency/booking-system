@@ -71,6 +71,7 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // `cancelled_line` names what the Refund cancelled, or says that nothing was.
   purchase_refunded: ['client_name', 'package_name', 'amount_refunded', 'refund_line', 'cancelled_line'],
   paynow_payment_rejected: ['client_name', 'item_name', 'amount', 'reason', 'payment_url'],
+  paynow_confirmation_undone: ['client_name', 'item_name', 'amount', 'payment_url'],
   // `remaining_line` is `./purchase-email.ts:contentsLine`: a trial pass holds classes, not credits.
   credit_expiry_reminder: ['client_name', 'package_name', 'expires_at', 'remaining_line'],
   complimentary_removed: ['client_name', 'package_name', 'cancelled'],

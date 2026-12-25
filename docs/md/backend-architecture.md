@@ -985,13 +985,14 @@ id, slug (text unique per Tenant), subject (text), body_html (text), updated_at,
 | `workshop_changed` | `services/workshops/tell-attendees.ts`, round every admin save of a workshop's days or Location | every holder of a ticket that covers a moved day still to come, or of any when the Location moved; one email per save | the new times and place beside the old |
 | `complimentary_removed` | `services/packages/complimentary.ts`, a Remove that cancelled something (a 2-on-1 partner gets `booking_cancelled_by_studio`) | the member | the package, and each booking and pending request it cancelled |
 | `paynow_payment_rejected` | `services/paynow/payments.ts:rejectPaynowPayment` | the paying member | staff's reason, the item and amount, and a link to the payment page |
+| `paynow_confirmation_undone` | `services/paynow/undo.ts:undoPaynowConfirmation`, in place of `purchase_refunded` | the paying member | it was confirmed by mistake and is off their account while the studio checks again, the receipt they hold is no longer valid, and a link to the payment page |
 | `client_email_changed_notice` | `services/clients/change-email.ts` | the old address (not a `.invalid` placeholder) | the new address; the old one no longer signs in |
 
 #### `email_switches` (#467)
 
 id, slug (text, unique per Tenant), enabled (bool). A studio's switch for one of its emails. **No row is on**: a studio that never touched a switch sends everything, which is how migration 0136 left every existing studio. The first change an admin makes writes the row; switching back on keeps it, so every `email_switch_changed` audit row about that email targets one id. It travels in a studio archive by the catalogue rule (it has a `tenant_id`).
 
-Which emails exist, what each is called on the portal's Emails page, who receives each and which are locked is one map in code, `STUDIO_EMAILS` (`services/notifications/switches.ts`): 31 to members and 12 to staff, every slug some sender sends. The send path takes only those slugs (`StudioEmailSlug`), so a sender cannot ship an unclassified email, and `switches.test.ts` holds the list to the spec's. The admin API is `routes/portal/admin/emails.ts` (be-portal.md).
+Which emails exist, what each is called on the portal's Emails page, who receives each and which are locked is one map in code, `STUDIO_EMAILS` (`services/notifications/switches.ts`): 32 to members and 12 to staff, every slug some sender sends. The send path takes only those slugs (`StudioEmailSlug`), so a sender cannot ship an unclassified email, and `switches.test.ts` holds the list to the spec's. The admin API is `routes/portal/admin/emails.ts` (be-portal.md).
 
 #### `email_log`
 

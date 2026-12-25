@@ -444,6 +444,19 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     outcome: `If you have already paid, contact ${studio}.`,
     button: { label: 'View your payment', url: v.payment_url! },
   }),
+  // The confirmation was staff's slip: no money is going back, so it never says "refunded".
+  paynow_confirmation_undone: (v, { studio }) => ({
+    subject: `Your PayNow payment for ${v.item_name} is being checked again`,
+    heading: 'Your PayNow payment is being checked again',
+    name: v.client_name,
+    line: `${studio} confirmed your payment by mistake, so your purchase has been taken off your account while they check for it.`,
+    details: [
+      ['Purchase', v.item_name!],
+      ['Amount', v.amount!],
+    ],
+    outcome: `The receipt you were sent is no longer valid. If you have already paid, don't pay again: ${studio} will confirm it once they find it.`,
+    button: { label: 'View your payment', url: v.payment_url! },
+  }),
   credit_expiry_reminder: (v, { clientUrl }) => ({
     subject: `Your ${v.package_name} expires on ${v.expires_at}`,
     heading: 'Your package expires soon',

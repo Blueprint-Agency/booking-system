@@ -2,13 +2,14 @@
 
 /**
  * One PayNow checkout: pay the studio's QR, say so, message the studio, and
- * wait for its staff to confirm, or take it back. The backend says which of those this payment
- * is at; this page only draws it.
+ * wait for its staff to confirm, or cancel it. The backend says which of those
+ * this payment is at; this page only draws it.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CheckCircle2, CircleAlert, Clock, Loader2, MessageCircle, QrCode } from "lucide-react";
+import { toast } from "sonner";
 import { CancelPaynowSheet } from "@/components/checkout/cancel-paynow-sheet";
 import { CheckoutFrame, checkoutCardClass } from "@/components/checkout/checkout-frame";
 import { ContentLoading } from "@/components/ui/content-loading";
@@ -18,7 +19,13 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError, useApi } from "@/lib/api";
 import { checkoutErrorMessage, type CheckoutErrorBody } from "@/lib/checkout-messages";
 import { useMemberSession } from "@/lib/member-auth";
-import type { PaynowPaymentPage } from "@/lib/paynow";
+import {
+  CANCEL_REFUSED,
+  canCancelPaynow,
+  paynowNoun,
+  wasReplaced,
+  type PaynowPaymentPage,
+} from "@/lib/paynow";
 import { reportError } from "@/lib/report-error";
 import { cn, formatSgd } from "@/lib/utils";
 import { whatsappHref } from "@/lib/whatsapp";
@@ -155,14 +162,11 @@ export default function PaynowPaymentPageRoute() {
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   I&apos;ve made the payment
                 </button>
-                <button type="button" onClick={() => router.back()} className="mt-3 min-h-[44px] text-sm text-muted underline hover:text-ink">
-                  Choose another way to pay
-                </button>
               </>
             ) : (
               <p className={cn(NOTE, "mt-5")}>
-                The studio&apos;s PayNow QR isn&apos;t available right now. Go back and pay another way, or contact the
-                studio.
+                The studio&apos;s PayNow QR isn&apos;t available right now. Cancel this payment and pay another way, or
+                contact the studio.
               </p>
             )}
           </>
@@ -189,8 +193,18 @@ export default function PaynowPaymentPageRoute() {
             <Link href="/account" className={cn(BTN_SECONDARY, "mt-3 w-full")}>
               Go to my account
             </Link>
-            <button type="button" onClick={() => setAskingCancel(true)} className={cn(BTN_CANCEL, "mt-3 min-h-[48px] w-full")}>
-              Cancel request
+          </>
+        )}
+
+        {canCancelPaynow(payment) && (
+          <>
+            <button
+              type="button"
+              onClick={() => setAskingCancel(true)}
+              disabled={submitting}
+              className={cn(BTN_CANCEL, "mt-3 min-h-[48px] w-full")}
+            >
+              Cancel {paynowNoun(payment)}
             </button>
             {askingCancel && (
               <CancelPaynowSheet
@@ -202,6 +216,7 @@ export default function PaynowPaymentPageRoute() {
                 }}
                 onStale={() => {
                   setAskingCancel(false);
+                  toast.warning(CANCEL_REFUSED);
                   void load(true);
                 }}
                 onClose={() => setAskingCancel(false)}
@@ -243,10 +258,12 @@ export default function PaynowPaymentPageRoute() {
           </>
         )}
 
-        {payment.status === "cancelled" && payment.submitted_at && (
+        {payment.status === "cancelled" && !wasReplaced(payment) && (
           <>
             <StateIcon icon={CircleAlert} className="bg-ink/5 text-muted" />
-            <h1 className="text-xl font-extrabold tracking-tight text-ink">You cancelled this request</h1>
+            <h1 className="text-xl font-extrabold tracking-tight text-ink">
+              You cancelled this {paynowNoun(payment)}
+            </h1>
             <Summary payment={payment} />
             <p className="mt-4 text-sm text-muted">
               Nothing was added to your account. If you did pay, message the studio with proof of your payment.
@@ -263,7 +280,7 @@ export default function PaynowPaymentPageRoute() {
           </>
         )}
 
-        {payment.status === "cancelled" && !payment.submitted_at && (
+        {wasReplaced(payment) && (
           <>
             <StateIcon icon={CircleAlert} className="bg-ink/5 text-muted" />
             <h1 className="text-xl font-extrabold tracking-tight text-ink">This checkout was replaced</h1>

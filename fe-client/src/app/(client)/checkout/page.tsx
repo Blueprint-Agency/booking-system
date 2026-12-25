@@ -452,7 +452,6 @@ function CheckoutContent() {
   const payingNow = splitting && partIsValid ? typedPart : null;
   const partBlocked = splitting && !partIsValid;
   const way = payingBy(paymentWays, pickedWay, splitting);
-  const showWays = grandTotal > 0 && Boolean(paymentWays?.paynow);
 
   return (
     <div id="checkout">
@@ -705,8 +704,8 @@ function CheckoutContent() {
               )}
             </div>
 
-            {/* Card or PayNow, where the studio takes both. */}
-            {showWays && (
+            {/* Card, PayNow or both, as the studio takes. */}
+            {grandTotal > 0 && (
               <PaymentWayPicker
                 ways={paymentWays}
                 value={way}
