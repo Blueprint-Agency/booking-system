@@ -228,13 +228,12 @@ function RemoveBookingDialog({
   }
 
   const close = () => {
-    if (busy) return;
     setErr(null);
     onClose();
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && close()} title={copy.title}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={copy.title} busy={busy}>
       <p className="text-sm text-muted">{copy.body}</p>
       {err && (
         <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">

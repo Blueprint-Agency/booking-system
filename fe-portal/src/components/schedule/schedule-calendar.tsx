@@ -993,7 +993,7 @@ function EventBlock({
             </span>
           )}
           {entry.kind === "class" && waitingTag(entry.waiting) && (
-            <span className="min-w-0 truncate text-[11px] font-medium tabular-nums text-warning-ink">
+            <span className="shrink-0 text-[11px] font-medium tabular-nums text-warning-ink">
               {waitingTag(entry.waiting)}
             </span>
           )}

@@ -426,6 +426,7 @@ function AdminLeaveView() {
         open={rejecting !== null}
         onOpenChange={(open) => !open && setRejecting(null)}
         title="Reject leave request"
+        busy={busyId !== null}
         description={
           rejecting
             ? `${rejecting.applicant.name} — ${formatLeaveDayRange(rejecting.start_date, rejecting.end_date)}`
@@ -445,7 +446,7 @@ function AdminLeaveView() {
           <p className="text-xs text-muted">Required. It is sent to the person who filed it.</p>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setRejecting(null)}>
+          <Button variant="ghost" onClick={() => setRejecting(null)} disabled={busyId !== null}>
             Cancel
           </Button>
           <Button

@@ -103,6 +103,7 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
       onOpenChange={onOpenChange}
       title="Business details"
       dirty={dirty}
+      busy={submitting}
       description={
         tenant
           ? `What ${tenant.name}’s Receipts and emails say about its business. Receipts already issued keep what they were issued with.`
@@ -202,7 +203,7 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
               Cancel
             </Button>
             <Button type="submit" disabled={!dirty || submitting || Boolean(nameError) || Boolean(displayError) || Boolean(prefixError)}>

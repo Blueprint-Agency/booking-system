@@ -96,7 +96,8 @@ function Open({
   return (
     <Dialog
       open
-      onOpenChange={(o) => !o && !busy && onClose()}
+      onOpenChange={(o) => !o && onClose()}
+      busy={busy}
       title={copy.title}
       description={target.detail}
     >

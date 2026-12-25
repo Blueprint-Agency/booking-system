@@ -6,6 +6,7 @@ import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
 import { hasPromotionOverlap } from "@/lib/promotions";
 import { sameValue } from "@/lib/unsaved-changes";
+import { useBusy } from "@/lib/use-busy";
 import type { ClassPackage, ClassPackageKind, Promotion } from "@/types";
 
 const KIND_LABELS: Record<ClassPackageKind, string> = {
@@ -19,7 +20,7 @@ export function ClassPackageDialog({
   onClose,
 }: {
   pkg: ClassPackage | null;
-  onSave: (pkg: ClassPackage) => void;
+  onSave: (pkg: ClassPackage) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(pkg?.name ?? "");
@@ -36,12 +37,13 @@ export function ClassPackageDialog({
   const [entityId, setEntityId] = useState<string>(pkg?.entityId ?? "");
   const [entityReady, setEntityReady] = useState(false);
   const promosOverlap = hasPromotionOverlap(promotions);
+  const [busy, run] = useBusy();
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (promosOverlap || !entityReady) return;
-    onSave({
-      id: pkg?.id ?? `cp-${Date.now().toString(36)}`,
+    const next: ClassPackage = {
+      id:pkg?.id ?? `cp-${Date.now().toString(36)}`,
       entityId,
       name: name.trim(),
       description: description.trim(),
@@ -55,7 +57,8 @@ export function ClassPackageDialog({
       priceSgd: Number(priceSgd),
       status: pkg?.status ?? "active",
       promotions,
-    });
+    };
+    void run(() => onSave(next));
   }
 
   return (
@@ -63,6 +66,7 @@ export function ClassPackageDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={pkg ? "Edit package" : "Add package"}
+      busy={busy}
       // The type and the promotions are changed by buttons, which the dialog can't see.
       dirty={
         kind !== (pkg?.kind ?? "credit_bundle") || !sameValue(promotions, pkg?.promotions ?? []) ? true : undefined
@@ -202,10 +206,10 @@ export function ClassPackageDialog({
         />
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={promosOverlap || !entityReady}>
+          <Button type="submit" disabled={busy || promosOverlap ||!entityReady}>
             {pkg ? "Save" : "Create"}
           </Button>
         </DialogFooter>

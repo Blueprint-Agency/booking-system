@@ -649,7 +649,8 @@ function StaffView() {
       {archiveTarget && (
         <Dialog
           open
-          onOpenChange={o => !o && !archiveBusy && setArchiveTarget(null)}
+          onOpenChange={o => !o && setArchiveTarget(null)}
+          busy={archiveBusy}
           title="Archive staff?"
           description={`This will archive ${archiveTarget.name} (${archiveTarget.email}) and immediately sign them out. Their audit trail is preserved — this cannot be hard-deleted.`}
         >
@@ -716,11 +717,16 @@ function StaffView() {
         <Dialog
           open
           onOpenChange={o => !o && setRevokeTarget(null)}
+          busy={busyInviteId === revokeTarget.id}
           title={`Revoke invitation?`}
           description={`This will cancel the pending invitation to ${revokeTarget.email}. They will not be able to sign up using the link.`}
         >
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setRevokeTarget(null)}>
+            <Button
+              variant="ghost"
+              onClick={() => setRevokeTarget(null)}
+              disabled={busyInviteId === revokeTarget.id}
+            >
               Cancel
             </Button>
             <Button
@@ -935,14 +941,12 @@ function InviteAdminDialog({
   return (
     <Dialog
       open
-      onOpenChange={o => !o && !submitting && onClose()}
+      onOpenChange={o => !o && onClose()}
       title="Invite staff"
       description="They will receive an email with a sign-up link. The invitation expires in 7 days."
       // The role and the permissions are buttons, which the dialog can't see change.
-      dirty={
-        !submitting &&
-        (email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length)
-      }
+      dirty={email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length}
+      busy={submitting}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">

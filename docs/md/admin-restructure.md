@@ -488,7 +488,7 @@ PT Requests carry a `location_id` chosen by the client at request time. The `/ad
 - **Schedule** opens `ScheduleFromRequestDialog`:
   - Quick-pick chips for each proposed slot — clicking one fills date / start / end.
   - Admin can also free-type a date/time that wasn't proposed (post-WhatsApp negotiation).
-  - **Instructor**: admin picks from active instructors, no pre-fill (no `preferred_instructor_id`).
+  - **Instructor**: admin picks from active instructors. It starts on the package's Bound Instructor while they are active, and otherwise on nobody (no `preferred_instructor_id`); saving waits for a choice.
   - **Location + Room**: required; room must belong to the chosen location.
   - **2on1 + partner is not yet a member** → admin is prompted to create the partner's client account first (via a "+ Create partner" inline action) before submit; the scheduler refuses to save until `co_client_id` is populated.
   - `<CapacityFields />` defaults from session type (`1on1` → `online_booking: 1, buffer: 0, waitlist: 0`; `2on1` → `online_booking: 2`).

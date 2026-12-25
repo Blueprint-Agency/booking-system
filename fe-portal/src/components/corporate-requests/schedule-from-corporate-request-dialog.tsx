@@ -162,6 +162,9 @@ export function ScheduleFromCorporateRequestDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title="Schedule corporate session"
+      // Studio or Custom venue is a pair of buttons, which the dialog can't see change.
+      dirty={locationMode !== (request.preferredLocation ? "custom" : "studio") ? true : undefined}
+      busy={submitting}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="break-words rounded-md bg-paper p-3 text-xs text-muted">
@@ -349,7 +352,7 @@ export function ScheduleFromCorporateRequestDialog({
         )}
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button

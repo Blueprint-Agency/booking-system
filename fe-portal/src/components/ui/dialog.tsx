@@ -22,6 +22,12 @@ export interface DialogProps {
    * a save close without asking.
    */
   dirty?: boolean;
+  /**
+   * Whether a save is on its way. Until it answers, the X, Escape and the
+   * backdrop do nothing: closing could not stop it, and would say nothing had
+   * been saved.
+   */
+  busy?: boolean;
 }
 
 export function Dialog({ open, ...props }: DialogProps) {
@@ -30,7 +36,15 @@ export function Dialog({ open, ...props }: DialogProps) {
 }
 
 /** Mounted only while open, so what was typed and what had focus belong to one opening. */
-function OpenDialog({ onOpenChange, title, description, children, className, dirty }: Omit<DialogProps, "open">) {
+function OpenDialog({
+  onOpenChange,
+  title,
+  description,
+  children,
+  className,
+  dirty,
+  busy = false,
+}: Omit<DialogProps, "open">) {
   // The title and description name the dialog for a screen reader, as a
   // labelled heading would; without them every portal dialog reads "dialog".
   const titleId = useId();
@@ -38,8 +52,11 @@ function OpenDialog({ onOpenChange, title, description, children, className, dir
   const panel = useRef<HTMLDivElement>(null);
   const [touched, setTouched] = useState(false);
   const [asking, setAsking] = useState(false);
+  // Too late to discard anything, and the question must not come back after.
+  if (busy && asking) setAsking(false);
 
   function requestClose() {
+    if (busy) return;
     if (dirty ?? touched) setAsking(true);
     else onOpenChange(false);
   }
@@ -72,8 +89,9 @@ function OpenDialog({ onOpenChange, title, description, children, className, dir
             <button
               type="button"
               onClick={requestClose}
+              disabled={busy}
               aria-label="Close"
-              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
+              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink disabled:pointer-events-none disabled:opacity-50focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
             >
               <X className="h-4 w-4" />
             </button>

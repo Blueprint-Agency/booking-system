@@ -106,6 +106,7 @@ export function ScheduleFromRequestDialog({
   const [endTime, setEndTime] = useState(
     slot?.end ?? (first ? ptSlotEnd(first) : "10:00"),
   );
+  const [opened] = useState({ date, startTime, endTime });
 
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
   const [rooms, setRooms] = useState<CatalogRoom[]>([]);
@@ -292,7 +293,14 @@ export function ScheduleFromRequestDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Schedule PT session">
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Schedule PT session"
+      // A proposed slot is picked with a button, which the dialog can't see change these.
+      dirty={date !== opened.date || startTime !== opened.startTime || endTime !== opened.endTime ? true : undefined}
+      busy={saving || partnerLinking}
+    >
       <form className="space-y-4" onSubmit={handleSubmit}>
         {partnerBlocked && (
           <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink">
@@ -478,7 +486,7 @@ export function ScheduleFromRequestDialog({
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving || partnerLinking}>
             Cancel
           </Button>
           <Button type="submit" disabled={partnerBlocked || saving || refLoading || refFailed}>

@@ -191,7 +191,8 @@ export function StaffEditDialog({
   // tell an edit in progress from one already saved: a new form starts untouched.
   const [profileTouched, setProfileTouched] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
-  const dirty = !submitting && ((editing && profileTouched) || (changingEmail && emailTouched));
+  const [sendingLink, setSendingLink] = useState(false);
+  const dirty = (editing && profileTouched) || (changingEmail && emailTouched);
 
   function changeEmail() {
     setEmailTouched(false);
@@ -223,7 +224,7 @@ export function StaffEditDialog({
   return (
     <Dialog
       open
-      onOpenChange={o => !o && !submitting && onClose()}
+      onOpenChange={o => !o && onClose()}
       title={
         changingEmail
           ? "Change email"
@@ -241,6 +242,7 @@ export function StaffEditDialog({
             : shownEmail
       }
       dirty={dirty}
+      busy={submitting || sendingLink}
     >
       {changingEmail && (
         <div onChange={() => setEmailTouched(true)}>
@@ -248,6 +250,8 @@ export function StaffEditDialog({
             staff={current}
             isSelf={isSelf}
             onCancel={() => setChangingEmail(false)}
+            busy={sendingLink}
+            onBusyChange={setSendingLink}
             onSent={pending => {
               setChangingEmail(false);
               setPendingEmail(pending);

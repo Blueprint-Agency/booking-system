@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
@@ -63,7 +64,7 @@ export function GivePackageDialog({
   onClose,
 }: {
   memberName: string;
-  onGive: (payload: GivePackagePayload) => void;
+  onGive: (payload: GivePackagePayload) => Promise<void>;
   onClose: () => void;
 }) {
   const { api, locations } = useWorkspace();
@@ -73,6 +74,7 @@ export function GivePackageDialog({
 
   const [picked, setPicked] = useState("");
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
   const [locationId, setLocationId] = useState("");
   const [crossLocation, setCrossLocation] = useState(false);
   const [instructorId, setInstructorId] = useState("");
@@ -134,6 +136,7 @@ export function GivePackageDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Give a package — ${memberName}`}
+      busy={busy}
       description="A free package from the catalogue. It shows in Finance at S$0 against its list price, is not counted as revenue, and does not make the member a conversion. No email is sent — tell them yourself."
     >
       <form
@@ -141,14 +144,16 @@ export function GivePackageDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready || !chosen) return;
-          onGive({
-            package_kind: chosen.kind,
-            package_id: chosen.id,
-            reason: reason.trim(),
-            location_id: chosen.unlimited ? locationId : null,
-            cross_location: chosen.unlimited && crossLocation,
-            instructor_id: chosen.instructorBound ? instructorId : null,
-          });
+          void run(() =>
+            onGive({
+              package_kind: chosen.kind,
+              package_id: chosen.id,
+              reason: reason.trim(),
+              location_id: chosen.unlimited ? locationId : null,
+              cross_location: chosen.unlimited && crossLocation,
+              instructor_id: chosen.instructorBound ? instructorId : null,
+            }),
+          );
         }}
       >
         <div className="space-y-1.5">
@@ -251,10 +256,10 @@ export function GivePackageDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={busy || !ready}>
             Give package
           </Button>
         </DialogFooter>

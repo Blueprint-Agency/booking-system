@@ -668,6 +668,7 @@ function AddClientDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Add customer"
+      busy={saving}
       description="Creates the member's account. They set their own password the first time they sign in."
     >
       <div className="space-y-4">

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 
 /**
  * Take back a **Complimentary Package** given by mistake.
@@ -17,15 +18,17 @@ export function RemovePackageDialog({
   onClose,
 }: {
   packageName: string;
-  onConfirm: (reason: string) => void;
+  onConfirm: (reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Remove ${packageName}?`}
+      busy={busy}
       description="The free package is deleted and any class it paid for that has not happened yet is cancelled. Once a class it paid for has been held, use a balance or expiry edit instead."
     >
       <form
@@ -33,7 +36,7 @@ export function RemovePackageDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!reason.trim()) return;
-          onConfirm(reason.trim());
+          void run(() => onConfirm(reason.trim()));
         }}
       >
         <div className="space-y-1.5">
@@ -50,12 +53,12 @@ export function RemovePackageDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button
             type="submit"
-            disabled={!reason.trim()}
+            disabled={busy || !reason.trim()}
             className="bg-error text-white hover:bg-error/90"
           >
             Remove package

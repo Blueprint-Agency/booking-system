@@ -25,6 +25,8 @@ import { weekdayOf, type OwnSeriesInput } from "@/lib/series";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
+import { sameValue } from "@/lib/unsaved-changes";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -111,6 +113,26 @@ function InstructorNewClassForm() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // The location the form took from the workspace, when it had to wait for it.
+  const [defaultLocationId, setDefaultLocationId] = useState("");
+  const entered = {
+    classTypeId,
+    locationId,
+    roomId,
+    repeat,
+    date,
+    lastDate,
+    startTime,
+    endTime,
+    capacity,
+    creditCost,
+    packageRule,
+  };
+  const [opened] = useState(entered);
+  const unsaved = useUnsavedChanges(
+    !sameValue(entered, { ...opened, locationId: opened.locationId || defaultLocationId }),
+  );
+
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
@@ -141,6 +163,7 @@ function InstructorNewClassForm() {
   // Default the location to the active workspace; instructors can switch it here.
   useEffect(() => {
     setLocationId((prev) => prev || activeLocationId || "");
+    setDefaultLocationId((prev) => prev || activeLocationId || "");
   }, [activeLocationId]);
 
   /**
@@ -177,7 +200,10 @@ function InstructorNewClassForm() {
     e.preventDefault();
     if (!api) return;
     if (repeat) {
-      if (await series.create()) router.push("/instructor/schedule");
+      if (await series.create()) {
+        unsaved.saved();
+        router.push("/instructor/schedule");
+      }
       return;
     }
     if (!classTypeId || !locationId || !roomId) return;
@@ -211,6 +237,7 @@ function InstructorNewClassForm() {
         credit_cost: Number(creditCost),
         package_rule: packageRuleBody(packageRule),
       });
+      unsaved.saved();
       router.push("/instructor/schedule");
     } catch (err) {
       setSubmitError(scheduleErrorMessage(err, "Failed to create class", timezone));
@@ -361,6 +388,7 @@ function InstructorNewClassForm() {
           </Button>
         </div>
       </form>
+      {unsaved.dialog}
     </div>
   );
 }

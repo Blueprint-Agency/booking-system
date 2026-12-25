@@ -881,7 +881,7 @@ function ManualEntryDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Add pay entry">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Add pay entry" busy={saving}>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label htmlFor="me-instructor">Instructor</Label>

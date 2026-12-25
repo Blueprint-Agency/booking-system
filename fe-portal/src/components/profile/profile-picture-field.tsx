@@ -162,11 +162,12 @@ function FramePictureDialog({
   return (
     <Dialog
       open
-      onOpenChange={o => !o && !uploading && onClose()}
+      onOpenChange={o => !o && onClose()}
       title="Frame your picture"
       description="Drag to move it, and zoom to fit. The circle is what everyone sees."
       // Dragging the picture is not a form field, so the dialog can't see it.
-      dirty={!uploading && !sameValue(framing, centred)}
+      dirty={!sameValue(framing, centred)}
+      busy={uploading}
     >
       <div className="flex flex-col items-center gap-4">
         <div

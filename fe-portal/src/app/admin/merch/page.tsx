@@ -280,7 +280,7 @@ function MerchFormDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={item ? "Edit item" : "Add item"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={item ? "Edit item" : "Add item"} busy={saving}>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label htmlFor="merch-title">Title</Label>
@@ -327,7 +327,7 @@ function MerchFormDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>

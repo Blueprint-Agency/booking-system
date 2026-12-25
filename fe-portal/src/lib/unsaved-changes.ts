@@ -30,6 +30,19 @@ export function clickLeavesPage(click: LinkClick, here: string): boolean {
   return to.origin !== from.origin || to.pathname !== from.pathname || to.search !== from.search;
 }
 
+/**
+ * The room to compare with the stored one. A room since archived is not in the
+ * picker, which empties itself: nobody edited that, so it still reads as stored.
+ */
+export function roomEntered(
+  roomId: string,
+  stored: { locationId: string; roomId: string },
+  rooms: readonly { id: string; location_id: string }[],
+): string {
+  const offered = rooms.some((r) => r.id === stored.roomId && r.location_id === stored.locationId);
+  return roomId === "" && !offered ? stored.roomId : roomId;
+}
+
 /** Whether two form values hold the same thing, whatever order their keys were written in. */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

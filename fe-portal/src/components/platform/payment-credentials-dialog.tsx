@@ -165,6 +165,7 @@ export function PaymentCredentialsDialog({
       title="Payment account"
       // It stays open after a save, which empties the field.
       dirty={secretKey !== ""}
+      busy={busy}
       description={
         tenant
           ? tenant.payments.configured
@@ -221,7 +222,7 @@ export function PaymentCredentialsDialog({
               Stop online payments
             </Button>
           )}
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Close
           </Button>
           <Button type="submit" disabled={!canSubmit}>

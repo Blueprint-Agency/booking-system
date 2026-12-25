@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 
 /**
  * Staff attach or remove a **Cross-Location Add-On** on one Unlimited Plan (§5).
@@ -16,17 +17,19 @@ export function CrossLocationDialog({
   packageName: string;
   /** What the plan carries today — null means Home Location only. */
   currentPaidSgd: string | null;
-  onSave: (paidSgd: number | null, reason: string) => void;
+  onSave: (paidSgd: number | null, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const attached = currentPaidSgd !== null;
   const [amount, setAmount] = useState(currentPaidSgd ?? "");
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Cross-Location Add-On — ${packageName}`}
+      busy={busy}
     >
       <form
         className="space-y-4"
@@ -38,7 +41,7 @@ export function CrossLocationDialog({
           if (amount.trim() === "") return;
           const n = Number(amount);
           if (!(n >= 0)) return;
-          onSave(n, reason.trim());
+          void run(() => onSave(n, reason.trim()));
         }}
       >
         <div className="space-y-1.5">
@@ -68,22 +71,22 @@ export function CrossLocationDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           {attached && (
             <Button
               type="button"
               variant="ghost"
-              disabled={!reason.trim()}
-              onClick={() => reason.trim() && onSave(null, reason.trim())}
+              disabled={busy || !reason.trim()}
+              onClick={() => void run(() => onSave(null, reason.trim()))}
             >
               Remove Add-On
             </Button>
           )}
           <Button
             type="submit"
-            disabled={!reason.trim() || amount.trim() === "" || !(Number(amount) >= 0)}
+            disabled={busy || !reason.trim() || amount.trim() === "" || !(Number(amount) >= 0)}
           >
             Save
           </Button>

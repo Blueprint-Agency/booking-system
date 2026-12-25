@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
@@ -23,12 +24,13 @@ export function HomeLocationDialog({
   packageName: string;
   /** The Home Location the plan sits at today. */
   currentLocation: { id: string; name: string } | null;
-  onSave: (locationId: string, reason: string) => void;
+  onSave: (locationId: string, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const { locations } = useWorkspace();
   const [locationId, setLocationId] = useState("");
   const [reason, setReason] = useState("");
+  const [busy, run] = useBusy();
 
   // Deliberately no default selection, the same way the checkout picker has
   // none — a Location must be chosen, never arrived at by inattention. No class
@@ -44,13 +46,14 @@ export function HomeLocationDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Home studio — ${packageName}`}
+      busy={busy}
     >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready) return;
-          onSave(locationId, reason.trim());
+          void run(() => onSave(locationId, reason.trim()));
         }}
       >
         <div className="space-y-1.5">
@@ -88,10 +91,10 @@ export function HomeLocationDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!ready}>
+          <Button type="submit" disabled={busy || !ready}>
             Move
           </Button>
         </DialogFooter>

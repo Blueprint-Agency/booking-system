@@ -101,4 +101,24 @@ test('ADM-12 a changed form asks before a link leaves the page; an edit put back
     await page.goto(`${urls.portal}/admin/policy`)
     await expect(field).toHaveValue(before)
   })
+
+  await test.step('from the menu on a phone, Escape puts away the question and not the menu, and Discard leaves a page that scrolls', async () => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const menu = page.getByRole('dialog', { name: 'Menu' })
+    const overflow = () => page.evaluate(() => document.body.style.overflow)
+    await field.fill(changed)
+    await page.getByRole('button', { name: 'Open menu' }).click()
+    await menu.getByRole('link', { name: 'Customers' }).click()
+    await expect(question).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(question).toBeHidden()
+    await expect(menu).toBeVisible()
+
+    await menu.getByRole('link', { name: 'Customers' }).click()
+    await question.getByRole('button', { name: 'Discard', exact: true }).click()
+    await page.waitForURL(/\/admin\/customers/)
+    await expect(menu).toBeHidden()
+    await expect.poll(overflow).not.toBe('hidden')
+  })
 })

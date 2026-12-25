@@ -60,6 +60,7 @@ export function RefundDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Refund ${packageName}?`}
       description={refundIntro(byHand)}
+      busy={busy}
     >
       <form
         className="space-y-4"

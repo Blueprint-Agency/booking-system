@@ -137,7 +137,7 @@ export function NoShowDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !busy && close()} title={copy.title}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={copy.title} busy={busy}>
       <p className="text-sm text-ink">{copy.body}</p>
       {err && (
         <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">

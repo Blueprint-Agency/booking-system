@@ -60,6 +60,7 @@ import { SendSetPasswordButton } from "@/components/access/send-set-password-but
 import { SessionsPanel } from "@/components/access/sessions-panel";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
@@ -1679,6 +1680,7 @@ function DeleteClientDialog({
       title={`Delete ${name} permanently?`}
       description="Everything this studio holds about them is deleted and cannot be restored. Payments, refunds and package sales stay in your accounts with their name removed. If they only want to stop booking, block them instead."
       dirty={false}
+      busy={busy}
     >
       <form
         className="space-y-4"
@@ -1763,6 +1765,7 @@ function BlockClientDialog({
       title={`Block ${name}?`}
       description="The customer will be locked out of the booking app and hidden from the directory. Bookings, packages, and credit history are kept. An admin can unblock them later."
       dirty={false}
+      busy={busy}
     >
       <form
         className="space-y-4"
@@ -1821,9 +1824,10 @@ function AdjustmentDialog({
   onClose,
 }: {
   pkg: ApiPackage;
-  onSubmit: (delta: number, reason: string) => void;
+  onSubmit: (delta: number, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const [busy, run] = useBusy();
   const [delta, setDelta] = useState("");
   const [reason, setReason] = useState("");
   return (
@@ -1831,6 +1835,7 @@ function AdjustmentDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Manual adjustment — ${pkg.package_name}`}
+      busy={busy}
       description="Use a signed integer (e.g. +3 or −1). Audit-logged with your name."
     >
       <form
@@ -1839,7 +1844,7 @@ function AdjustmentDialog({
           e.preventDefault();
           const n = Number(delta);
           if (!n || !reason.trim()) return;
-          onSubmit(n, reason.trim());
+          void run(() => onSubmit(n, reason.trim()));
         }}
       >
         <div className="text-sm text-muted">
@@ -1872,10 +1877,10 @@ function AdjustmentDialog({
           />
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit">Apply adjustment</Button>
+          <Button type="submit" disabled={busy}>Apply adjustment</Button>
         </DialogFooter>
       </form>
     </Dialog>

@@ -199,6 +199,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
       open={open}
       onOpenChange={onOpenChange}
       title="New studio"
+      busy={submitting}
       description="Creates the studio, and invites a first admin if you name one. Its URLs work immediately."
     >
       <form className="flex flex-col gap-4" onSubmit={submit}>
@@ -376,7 +377,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </details>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSubmit}>
