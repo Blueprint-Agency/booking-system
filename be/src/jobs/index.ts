@@ -1,5 +1,4 @@
 import cron from 'node-cron'
-import { currentEnv } from '../env'
 import { logContext, logger, reportError, runWithLogContext } from '../shared/logger'
 import { withTenant } from '../db'
 import { listJobTenants, type JobTenant } from '../services/tenants/tenants'
@@ -11,8 +10,12 @@ import { expirePackages, sendLapsingAlerts } from '../services/packages/expire'
 import { expireWaitlists } from '../services/waitlist/line'
 import { pruneStaffUpdates } from '../services/attention/updates'
 import { sendCheckInNags } from '../services/bookings/check-in-nag'
+import { sendsScheduledMail } from '../services/notifications/scheduled-mail'
 import { loadFeatureFlags } from '../services/feature-flags'
 import { now } from '../lib/clock'
+
+/** Far past any real run, which takes under a second plus its mail. */
+const RUN_LIMIT_MS = 15 * 60_000
 
 /**
  * Wrap a cron handler so a thrown error (or rejected promise) is caught and
@@ -23,16 +26,26 @@ import { now } from '../lib/clock'
  * The run gets a log context of its own carrying `job`, so every line written
  * inside it says which job wrote it. A run that finished leaves one `info` line
  * with `outcome=ok` — the heartbeat that says the job ran at all.
+ *
+ * A run still going after `limitMs` is logged as failed and no longer waited
+ * for. It is not stopped, but the schedule is `noOverlap`, so a run that never
+ * ended would otherwise keep every later tick from running until a restart.
  */
-export function safeJob(name: string, fn: () => Promise<unknown> | unknown) {
+export function safeJob(name: string, fn: () => Promise<unknown> | unknown, limitMs = RUN_LIMIT_MS) {
   return () =>
     runWithLogContext({ job: name }, async () => {
       const start = performance.now()
+      let timer: NodeJS.Timeout | undefined
+      const overdue = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`cron job still running after ${limitMs} ms`)), limitMs)
+      })
       try {
-        await fn()
+        await Promise.race([fn(), overdue])
         logger.info({ outcome: 'ok', ms: Math.round(performance.now() - start) }, 'cron job ok')
       } catch (err) {
         logger.error({ outcome: 'error', err }, 'cron job failed')
+      } finally {
+        clearTimeout(timer)
       }
     })
 }
@@ -89,20 +102,11 @@ export function tenantJob(name: string, fn: () => Promise<unknown> | unknown) {
 }
 
 /**
- * May this deployment send the reminders nobody's action set off?
- *
- * Every one but staging. Staging holds a copy of the real studios, so its
- * members and instructors are real people at real addresses, and a reminder
- * from it would reach them beside production's own, out of old data.
- *
- * It answers through `perTenant`'s `due`, so on staging the job still ticks and
- * writes the heartbeat the job-stale alert counts.
- */
-const sendsReminders = () => currentEnv('APP_ENV') !== 'staging'
-
-/**
  * A job that runs once per tenant per day, at `localHour` on that tenant's own
  * wall clock.
+ *
+ * A job that only sends mail is `allowed` by `sendsScheduledMail`. Refused, it
+ * still ticks and writes the heartbeat the job-stale alert counts.
  *
  * Registered on the shared 15-minute grid rather than as one cron per tenant:
  * the tenant list is re-read on every tick, so a studio created at 3pm has its
@@ -146,7 +150,7 @@ export const scheduledJobs = {
   // Every 15 min — a class or private session whose check-in is still pending
   // 24 hours after it ended emails its Instructor alone, once
   // (admin-restructure.md §11; services/bookings/check-in-nag.ts). Not on staging.
-  sendCheckInNags: safeJob('sendCheckInNags', perTenant('sendCheckInNags', sendCheckInNags, sendsReminders)),
+  sendCheckInNags: safeJob('sendCheckInNags', perTenant('sendCheckInNags', sendCheckInNags, sendsScheduledMail)),
 
   // The daily jobs below all ride the same 15-minute grid; the hour named is
   // each tenant's *local* hour, taken from `tenants.timezone`, never from a UTC
@@ -161,7 +165,7 @@ export const scheduledJobs = {
   pruneStaffUpdates: dailyTenantJob('pruneStaffUpdates', 3, pruneStaffUpdates),
 
   // Daily 08:00 tenant-local — lapsing-package reminders. Not on staging.
-  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts, sendsReminders),
+  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts, sendsScheduledMail),
 
   // Nightly, platform-wide — release renamed studios' old slugs whose redirect
   // window has ended. Not per tenant: `former_slugs` is platform data with no

@@ -80,7 +80,7 @@ Browser ─► request ─► requestId ─► logger ─► secureHeaders ─�
 
 ### 3.4 Background work
 
-Ten cron jobs run in the API process (`be/src/jobs/index.ts:167-175`); the full table is in the jobs report §(b). Up to eight start on the same quarter-hour tick, each taking a pooled connection per Tenant step (DB-05, J-06). None takes a lock or guards against overlapping its own previous run. Nine are idempotent; `sendLapsingAlerts` is not (J-02).
+Ten cron jobs run in the API process (`be/src/jobs/index.ts:167-175`); the full table is in the jobs report §(b). Up to eight start on the same quarter-hour tick, each taking a pooled connection per Tenant step (DB-05, J-06). None takes a lock; since then, each skips a tick while its own previous run is going (PR-18). Nine are idempotent; `sendLapsingAlerts` is not (J-02).
 
 ### 3.5 Where it breaks first
 

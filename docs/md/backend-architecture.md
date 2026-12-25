@@ -1047,7 +1047,7 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 ### `node-cron` schedulers (in-process)
 
-Every schedule is in `SCHEDULES` (`jobs/index.ts`). A tick that finds the same job's last run still going is skipped. The two reminder jobs (`sendCheckInNags`, `sendLapsingAlerts`) email nobody on staging, which holds a copy of the real studios.
+Every schedule is in `SCHEDULES` (`jobs/index.ts`). A tick that finds the same job's last run still going is skipped; a run is given up on after 15 minutes, with an error logged. No job emails anybody on staging, which holds a copy of the real studios.
 
 | Job | Schedule | Handler |
 |---|---|---|

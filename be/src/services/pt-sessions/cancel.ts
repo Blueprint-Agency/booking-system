@@ -16,6 +16,7 @@ import { now as clockNow } from '../../lib/clock'
 import { recordPtSessionCancelled } from '../attention/session-updates'
 import { emptyPtCancelMail, sendPtCancelMail, type PtCancelMail } from '../notifications/send-booking-email'
 import { sendPtRequestExpiredEmails } from '../notifications/send-pt-request-email'
+import { sendsScheduledMail } from '../notifications/scheduled-mail'
 
 /**
  * Cancel a PT request, branching on its current status. Single entry point for
@@ -122,8 +123,9 @@ export async function cancelPtRequest(
   if (mail.studio.length || mail.memberReturned.length || mail.memberForfeited.length || mail.request.length) {
     afterCommit(() => sendPtCancelMail(tenantId, mail))
   }
-  // A pending request that lapsed tells its requester so, its own way.
-  if (mail.expired.length) afterCommit(() => sendPtRequestExpiredEmails(tenantId, mail.expired))
+  // A pending request that lapsed tells its requester so, its own way. Only the
+  // expiry job ends one, so this is scheduled mail.
+  if (mail.expired.length && sendsScheduledMail()) afterCommit(() => sendPtRequestExpiredEmails(tenantId, mail.expired))
   return result
 }
 
