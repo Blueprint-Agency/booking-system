@@ -9,8 +9,9 @@ import { closeDb } from './db'
  * missing, boot fails loudly with a Zod error report before we open the HTTP
  * socket.
  *
- * Background lifecycle jobs always start here — they are not optional. Tests
- * import `app`, not this file, so they never run them.
+ * Background lifecycle jobs start here, unless `RUN_JOBS=false` — the deploy's
+ * smoke-test container, which shares the live server's database. Tests import
+ * `app`, not this file, so they never run them.
  */
 // Node ends any request still open after 5 minutes by default, and a studio
 // archive (up to 1 GB) can take longer than that to upload on an ordinary
@@ -22,14 +23,18 @@ const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions: { reques
   logger.info({ port: info.port, env: env.NODE_ENV }, 'reservetoday-be started')
 })
 
-void import('./jobs')
-  .then(({ registerJobs }) => registerJobs())
-  .then(() => {
-    logger.info('background jobs registered')
-  })
-  .catch(err => {
-    logger.error({ err }, 'failed to register background jobs')
-  })
+if (env.RUN_JOBS === 'false') {
+  logger.info('background jobs off (RUN_JOBS=false)')
+} else {
+  void import('./jobs')
+    .then(({ registerJobs }) => registerJobs())
+    .then(() => {
+      logger.info('background jobs registered')
+    })
+    .catch(err => {
+      logger.error({ err }, 'failed to register background jobs')
+    })
+}
 
 // ---- Graceful shutdown -------------------------------------------------------
 // Docker sends SIGTERM on `stop`/redeploy; drain in-flight requests, then exit.
