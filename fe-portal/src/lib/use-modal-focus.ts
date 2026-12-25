@@ -33,6 +33,8 @@ const TAB_STOPS =
 function tabStops(el: HTMLElement): HTMLElement[] {
   return [...el.querySelectorAll<HTMLElement>(TAB_STOPS)].filter((stop) => {
     if (stop.tabIndex < 0 || stop.matches(":disabled") || stop.getClientRects().length === 0) return false;
+    // Laid out but not to be seen, as the links of a closed menu group are: Tab skips it.
+    if (getComputedStyle(stop).visibility !== "visible") return false;
     // A radio group is one stop: its chosen option.
     if (stop instanceof HTMLInputElement && stop.type === "radio" && stop.name && !stop.checked) {
       return !el.querySelector(`input[type="radio"][name="${CSS.escape(stop.name)}"]:checked`);

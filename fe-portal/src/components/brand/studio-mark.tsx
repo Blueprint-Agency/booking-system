@@ -45,12 +45,13 @@ export function StudioMark({
     <>
       {brand.logoUrl ? (
         // Whole, at its own shape: a wordmark cropped to a square says nothing.
-        <span className="shrink-0">
+        // On a sign-in screen it has the line above the name to itself.
+        <span className={size === "auth" ? "flex basis-full justify-center" : "shrink-0"}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={brand.logoUrl}
             alt=""
-            className={`w-auto object-contain ${size === "auth" ? "h-12 max-w-40" : "h-8 max-w-24"}`}
+            className={`w-auto object-contain ${size === "auth" ? "h-16 max-w-60" : "h-8 max-w-24"}`}
           />
         </span>
       ) : (

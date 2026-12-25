@@ -13,6 +13,15 @@ const PNG = Buffer.from(
   'base64',
 )
 
+/** A JPEG's skeleton: start, a frame header of this size, a scan, and its end marker unless cut short. */
+const jpeg = (width: number, height: number, { cutShort = false } = {}) =>
+  Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    Buffer.from([0xff, 0xc0, 0x00, 0x0b, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x01, 0x01, 0x11, 0x00]),
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x12, 0x34]),
+    ...(cutShort ? [] : [Buffer.from([0xff, 0xd9])]),
+  ])
+
 /**
  * A studio's logo, uploaded by its admin on the Business details page and read
  * by both apps through the public tenant lookup. Storage is faked in memory.
@@ -128,7 +137,8 @@ describe('a studio’s logo over HTTP', { skip: integrationTestsEnabled ? false 
     assert.deepEqual((await read(admin)).body, first.body)
     assert.equal(await publicLogo(one), first.body.logo_url, 'not the logo cached before the upload')
 
-    const second = await upload(admin, PNG)
+    const second = await upload(admin, jpeg(400, 100), 'image/jpeg')
+    assert.match(second.body.logo_url, /\.jpg$/)
     assert.notEqual(second.body.logo_url, first.body.logo_url, 'a new address, so no cache shows the old one')
     assert.equal(await publicLogo(one), second.body.logo_url)
 
@@ -152,6 +162,16 @@ describe('a studio’s logo over HTTP', { skip: integrationTestsEnabled ? false 
     const notAPicture = await upload(admin, Buffer.from('not a picture at all'))
     assert.equal(notAPicture.status, 400)
     assert.equal(notAPicture.body.error, 'image_type_not_allowed')
+
+    for (const [what, bytes] of [
+      ['only a JPEG’s first bytes', Buffer.from([0xff, 0xd8, 0xff, 0x41, 0x42])],
+      ['a JPEG cut short', jpeg(400, 100, { cutShort: true })],
+      ['a JPEG over the pixel limit', jpeg(8000, 8000)],
+    ] as const) {
+      const refused = await upload(admin, bytes, 'image/jpeg')
+      assert.equal(refused.status, 400, what)
+      assert.equal(refused.body.error, 'image_type_not_allowed', what)
+    }
 
     const empty = await upload(admin, new Uint8Array())
     assert.equal(empty.status, 400)

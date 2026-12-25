@@ -7,7 +7,7 @@ import { refusalMessage } from "@/lib/refusal-message";
 import { getStudioLogo, LOGO_ACCEPT, removeStudioLogo, uploadStudioLogo, type StudioLogo } from "@/lib/studio-logo";
 import { useRead } from "@/lib/use-read";
 import { useWorkspace } from "@/lib/workspace-context";
-import { useBrand } from "./brand-provider";
+import { useBrand, useShowLogo } from "./brand-provider";
 import { studioInitials } from "./studio-mark";
 
 /**
@@ -17,6 +17,7 @@ import { studioInitials } from "./studio-mark";
 export function StudioLogoField() {
   const { api } = useWorkspace();
   const brand = useBrand();
+  const showLogo = useShowLogo();
   const { read, retry } = useRead("studio-logo", getStudioLogo, { scope: "studio-logo" });
   // What an upload or a removal answered, over what was read before it.
   const [changed, setChanged] = useState<StudioLogo | null>(null);
@@ -29,7 +30,9 @@ export function StudioLogoField() {
     if (busy) return;
     setBusy(what);
     try {
-      setChanged(await work());
+      const next = await work();
+      setChanged(next);
+      showLogo(next.logo_url);
       toast.success(done);
     } catch (err) {
       toast.error(refusalMessage(err, failed));
@@ -71,7 +74,7 @@ export function StudioLogoField() {
                 void change(
                   "upload",
                   () => uploadStudioLogo(api, file),
-                  "Logo saved. Your apps show it within a minute.",
+                  "Logo saved. Customers see it within a minute.",
                   "The logo didn’t upload. Try again.",
                 );
               }}

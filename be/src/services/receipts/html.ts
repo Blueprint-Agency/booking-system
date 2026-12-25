@@ -30,7 +30,7 @@ const mark = `<span aria-hidden="true" style="display:inline-block;width:16px;he
 function header(doc: ReceiptDocument): string {
   const brand =
     doc.brand.logoUrl && /^https?:\/\//i.test(doc.brand.logoUrl)
-      ? `<img src="${escapeHtml(doc.brand.logoUrl)}" alt="${escapeHtml(doc.brand.name)}" height="44" style="display:inline-block;height:44px;width:auto;max-width:160px;border:0;" />`
+      ? `<img src="${escapeHtml(doc.brand.logoUrl)}" alt="${escapeHtml(doc.brand.name)}" height="44" style="display:inline-block;height:auto;width:auto;max-height:44px;max-width:160px;border:0;" />`
       : `<div style="font-family:${FONT};font-size:15px;line-height:1.35;font-weight:700;color:${C.ink};">${escapeHtml(doc.sellerName)}</div>`
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
   <td valign="top" style="font-family:${FONT};font-size:28px;line-height:1.2;font-weight:700;color:${C.ink};">${escapeHtml(doc.title)}</td>

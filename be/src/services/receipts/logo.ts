@@ -64,12 +64,40 @@ async function fetchCapped(url: URL, signal: AbortSignal): Promise<Buffer> {
 }
 
 /**
+ * Whether a JPEG is all there: a frame header giving its size, within the pixel
+ * limit, a scan after it, and the marker that ends the picture. A file cut
+ * short, or something else wearing a JPEG's first bytes, has not got all three.
+ */
+function wholeJpeg(bytes: Buffer): boolean {
+  let sized = false
+  for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xff; ) {
+    const marker = bytes[at + 1]!
+    // Fill bytes may pad the space before a marker.
+    if (marker === 0xff) {
+      at += 1
+      continue
+    }
+    // The scan: compressed data from here to the end marker.
+    if (marker === 0xda) return sized && bytes.lastIndexOf(Buffer.from([0xff, 0xd9])) > at
+    // SOF0–SOF15, less the three in that range that are not frame headers.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (at + 9 > bytes.length) return false
+      const pixels = bytes.readUInt16BE(at + 5) * bytes.readUInt16BE(at + 7)
+      if (pixels === 0 || pixels > MAX_LOGO_PIXELS) return false
+      sized = true
+    }
+    at += 2 + bytes.readUInt16BE(at + 2)
+  }
+  return false
+}
+
+/**
  * Whether PDFKit can draw it without failing. A PNG is inflated here first:
  * PDFKit decodes one in a callback that throws where nothing can catch it, so a
  * damaged PNG must never reach it.
  */
 export function drawableLogo(bytes: Buffer): boolean {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return wholeJpeg(bytes)
   if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return false
   try {
     const idat: Buffer[] = []
