@@ -11,6 +11,7 @@ import { ChevronRight, ReceiptText } from "lucide-react";
 import { AccountPageHeader } from "@/components/account/account-page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ContentLoading } from "@/components/ui/content-loading";
+import { Pager } from "@/components/ui/pager";
 import { CARD } from "@/components/ui/styles";
 import { useApi } from "@/lib/api";
 import { formatDate } from "@/lib/studio-time";
@@ -162,29 +163,7 @@ export default function AccountReceiptsPage() {
             ))}
           </ul>
 
-          {pages > 1 && (
-            <nav aria-label="Receipt pages" className="mt-4 flex items-center justify-between text-sm">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-                className="min-h-[44px] rounded-full px-4 font-semibold text-accent-deep disabled:text-muted"
-              >
-                Newer
-              </button>
-              <span className="text-muted tabular-nums">
-                Page {page} of {pages}
-              </span>
-              <button
-                type="button"
-                disabled={page >= pages}
-                onClick={() => setPage((p) => p + 1)}
-                className="min-h-[44px] rounded-full px-4 font-semibold text-accent-deep disabled:text-muted"
-              >
-                Older
-              </button>
-            </nav>
-          )}
+          <Pager label="Receipt pages" page={page} pages={pages} onChange={setPage} />
         </>
       )}
     </div>

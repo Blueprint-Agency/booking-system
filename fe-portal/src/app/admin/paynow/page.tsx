@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BadgeCheck, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
+import { useAttention } from "@/components/attention/attention-provider";
 import { RefundDialog } from "@/components/clients/refund-dialog";
 import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
-import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
+import { Badge, Button, Dialog, DialogFooter, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import {
@@ -15,10 +16,13 @@ import {
   paymentParam,
   refundedHere,
   refundPaynowPayment,
+  undoable,
+  undoPaynowConfirmation,
   type PaynowPayment,
 } from "@/lib/paynow";
 import { REFUND_RECORDED_BY_HAND } from "@/lib/refund-copy";
 import { refusalMessage } from "@/lib/refusal-message";
+import { useBusy } from "@/lib/use-busy";
 import { useRead } from "@/lib/use-read";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -94,7 +98,9 @@ export default function PaynowPaymentsPage() {
 function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged: () => void }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
+  const attention = useAttention();
   const { visible, pagination } = usePaged(payments);
+  const [undoing, setUndoing] = useState<PaynowPayment | null>(null);
   const [refunding, setRefunding] = useState<PaynowPayment | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -108,6 +114,19 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
     }
     setConfirming(null);
     onChanged();
+  }
+
+  async function undo(p: PaynowPayment) {
+    try {
+      await undoPaynowConfirmation(api!, p.id);
+      toast.success("Confirmation undone. The payment is back under To confirm.");
+    } catch (err) {
+      toast.error(refusalMessage(err, "That didn’t work. Check your connection and try again."), { duration: 12000 });
+    }
+    setUndoing(null);
+    onChanged();
+    // It waits on staff again: the badge and the bell count it.
+    attention.refresh();
   }
 
   return (
@@ -139,6 +158,16 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="text-sm font-semibold tabular-nums text-ink">S${p.amount_sgd}</span>
+                  {undoable(p) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setUndoing(p)}
+                      aria-label={`Undo the confirmation of S$${p.amount_sgd} from ${p.client_name}`}
+                    >
+                      Undo
+                    </Button>
+                  )}
                   {refundedHere(p) && (
                     <Button size="sm" variant="ghost" onClick={() => setRefunding(p)} className="text-error hover:bg-error/10 hover:text-error">
                       Refund
@@ -155,6 +184,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
         <Pagination {...pagination} noun="payments" />
       </div>
 
+      {undoing && <UndoDialog payment={undoing} onUndo={() => undo(undoing)} onClose={() => setUndoing(null)} />}
       {refunding && (
         <RefundDialog
           packageName={refunding.item_name}
@@ -175,6 +205,45 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
         />
       )}
     </section>
+  );
+}
+
+/** Undo a confirmation made by mistake. Asked first: the customer loses what they were given, and is emailed. */
+function UndoDialog({
+  payment,
+  onUndo,
+  onClose,
+}: {
+  payment: PaynowPayment;
+  onUndo: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, run] = useBusy();
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Undo this confirmation?"
+      description="Only if you confirmed it by mistake and the money hasn’t arrived. If you’re sending the money back, refund it instead."
+      busy={busy}
+    >
+      <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
+        <li>
+          {payment.item_name} is taken off {payment.client_name}’s account.
+        </li>
+        <li>Their receipt is marked refunded, and they’re emailed that you’re checking the payment again.</li>
+        <li>The payment goes back to To confirm, where you can confirm it or mark it as not received.</li>
+      </ul>
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="button" variant="danger" disabled={busy} onClick={() => void run(onUndo)}>
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          Undo confirmation
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 

@@ -443,6 +443,7 @@ async function endEarlierPaynowPayments(
 
 /** How long a paid PayNow Payment keeps its code's place while staff look for the money. */
 const PAYNOW_REVIEW_DAYS = 14
+const paynowReviewEnd = () => new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000)
 
 /**
  * Keep the member's place on a code while their PayNow Payment waits for staff.
@@ -451,7 +452,7 @@ const PAYNOW_REVIEW_DAYS = 14
  * studio less than a member whose money it holds and staff cannot see.
  */
 export const keepPromoCodeHold = (args: { tenantId: string; promoCodeId: string; clientId: string }): Promise<void> =>
-  setHeldUntil(args, new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000))
+  setHeldUntil(args, paynowReviewEnd())
 
 /** Give the place back at once: the PayNow Payment it was kept for was rejected or cancelled. */
 export const releasePromoCodeHold = (args: {
@@ -496,6 +497,31 @@ export async function reclaimPromoCodeHold(args: {
     if (!held) refuse('already_redeemed', productName)
     await endEarlierCheckouts(tx, tenantId, clientId, promoCodeId, productName)
   })
+}
+
+/**
+ * Hold the code again for a PayNow Payment whose confirmation was undone. The
+ * unwind handed it back as a Refund does, but the payment waits on staff at the
+ * discounted price still, so its own Redemption goes back to Held, as
+ * `keepPromoCodeHold` left it.
+ */
+export async function reholdPromoCode(tenantId: string, paymentIntentId: string): Promise<void> {
+  await db
+    .update(promoCodeRedemptions)
+    .set({
+      status: 'held',
+      heldUntil: paynowReviewEnd(),
+      consumedAt: null,
+      stripePaymentIntentId: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(promoCodeRedemptions.tenantId, tenantId),
+        eq(promoCodeRedemptions.stripePaymentIntentId, paymentIntentId),
+        eq(promoCodeRedemptions.status, 'refunded'),
+      ),
+    )
 }
 
 async function setHeldUntil(

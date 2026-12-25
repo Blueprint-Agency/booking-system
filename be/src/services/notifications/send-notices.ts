@@ -420,7 +420,23 @@ const itemNameOf = (metadata: unknown): string => {
  * (`services/paynow/payments.ts:rejectPaynowPayment`). The member is told,
  * with staff's reason, and linked to the payment's page.
  */
-export async function sendPaynowRejectedEmail(tenantId: string, paymentId: string): Promise<void> {
+export const sendPaynowRejectedEmail = (tenantId: string, paymentId: string): Promise<void> =>
+  sendPaynowEmail(tenantId, paymentId, { slug: 'paynow_payment_rejected', whileStatus: 'rejected' })
+
+/**
+ * Staff undid a confirmation made by mistake (`services/paynow/undo.ts`). The
+ * member has a Receipt for something no longer on their account, so they are
+ * told, and linked to the payment's page.
+ */
+export const sendPaynowUndoneEmail = (tenantId: string, paymentId: string): Promise<void> =>
+  sendPaynowEmail(tenantId, paymentId, { slug: 'paynow_confirmation_undone', whileStatus: 'submitted' })
+
+async function sendPaynowEmail(
+  tenantId: string,
+  paymentId: string,
+  // Decided again in the moment since: that decision has an email of its own.
+  { slug, whileStatus }: { slug: 'paynow_payment_rejected' | 'paynow_confirmation_undone'; whileStatus: string },
+): Promise<void> {
   try {
     const [row] = await db
       .select({
@@ -438,22 +454,21 @@ export async function sendPaynowRejectedEmail(tenantId: string, paymentId: strin
       .where(and(eq(paynowPayments.tenantId, tenantId), eq(paynowPayments.id, paymentId)))
       .limit(1)
     if (!row) throw new NotFoundError('paynow_payment_not_found', { paymentId })
-    // Confirmed in the moment since: the member is about to get the purchase email instead.
-    if (row.status !== 'rejected') return
+    if (row.status !== whileStatus) return
     await sendTemplatedEmail({
       tenantId,
-      slug: 'paynow_payment_rejected',
+      slug,
       recipient: { email: row.clientEmail, userId: row.clientId, userKind: 'client' },
       variables: {
         client_name: row.clientName,
         item_name: itemNameOf(row.metadata) || 'your purchase',
         amount: amountPaid(row.amountSgd),
-        reason: row.reason ?? '',
+        ...(slug === 'paynow_payment_rejected' ? { reason: row.reason ?? '' } : {}),
         payment_url: await clientUrl(tenantId, `/checkout/paynow/${paymentId}`),
       },
     })
   } catch (err) {
-    reportError(err, 'paynow rejected email failed', { scope: 'paynow-email', tenantId, paymentId })
+    reportError(err, 'paynow email failed', { scope: 'paynow-email', tenantId, paymentId, slug })
   }
 }
 

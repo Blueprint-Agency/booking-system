@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkoutSummary, decisionTag, messagePreview, paymentParam, refundedHere } from "./paynow";
+import { checkoutSummary, decisionTag, messagePreview, paymentParam, refundedHere, undoable } from "./paynow";
 import { refundIntro, refundReplyToast } from "./refund-copy";
 
 test("PAY-98 a payment is refunded from the PayNow page only where nothing else refunds it, and only once", () => {
@@ -10,6 +10,14 @@ test("PAY-98 a payment is refunded from the PayNow page only where nothing else 
   assert.equal(refundedHere({ kind: "workshop", status: "confirmed", refunded: false }), false);
   assert.equal(refundedHere({ kind: "merch", status: "confirmed", refunded: true }), false);
   assert.equal(refundedHere({ kind: "merch", status: "rejected", refunded: false }), false);
+});
+
+test("PAY-111 Undo is offered on a confirmed payment not refunded since, and never on an Add-On", () => {
+  assert.equal(undoable({ kind: "class_package", status: "confirmed", refunded: false }), true);
+  assert.equal(undoable({ kind: "merch", status: "confirmed", refunded: false }), true);
+  assert.equal(undoable({ kind: "class_package", status: "confirmed", refunded: true }), false);
+  assert.equal(undoable({ kind: "class_package", status: "rejected", refunded: false }), false);
+  assert.equal(undoable({ kind: "cross_location_add_on", status: "confirmed", refunded: false }), false);
 });
 
 test("PAY-98 each decision reads as what happened", () => {

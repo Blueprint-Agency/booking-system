@@ -1219,13 +1219,19 @@ export async function unwindRefund(
  * for the checkout webhook, which meets a charge refunded at the provider
  * before its payment was recorded — the `charge.refunded` that should have
  * unwound it found no row — and runs this once it has written the row.
+ *
+ * `emailMember: false` is for a caller that tells the member itself, because no
+ * money is going back to them (`paynow/undo.ts`).
  */
-export function unwindRefundForTenant(paymentIntentId: string): Promise<void> {
+export function unwindRefundForTenant(
+  paymentIntentId: string,
+  { emailMember = true }: { emailMember?: boolean } = {},
+): Promise<void> {
   // One unit: a deadlock in any of its cancels starts the whole unwind over.
-  return retryingTransaction('Refund unwind', tx => unwindPayment(tx, paymentIntentId))
+  return retryingTransaction('Refund unwind', tx => unwindPayment(tx, paymentIntentId, emailMember))
 }
 
-async function unwindPayment(tx: Tx, paymentIntentId: string): Promise<void> {
+async function unwindPayment(tx: Tx, paymentIntentId: string, emailMember: boolean): Promise<void> {
   const [payment] = await db
     .select({
       // The provider's event names an intent and nothing else, and the intent is
@@ -1255,7 +1261,7 @@ async function unwindPayment(tx: Tx, paymentIntentId: string): Promise<void> {
   // last. A redelivery that arrives after this write still walks the whole
   // unwind, which is what makes a pass that died halfway simply get redone.
   await stampPaymentRefunded(tenantId, paymentIntentId)
-  await unwindPurchase(tx, tenantId, payment.purchaseId)
+  await unwindPurchase(tx, tenantId, payment.purchaseId, emailMember)
 }
 
 /**
@@ -1274,7 +1280,7 @@ async function unwindPayment(tx: Tx, paymentIntentId: string): Promise<void> {
  * half-finished pass is simply redone, and the one non-repeatable act — the
  * member's email — rides on the one atomic write.
  */
-async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Promise<void> {
+async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string, emailMember: boolean): Promise<void> {
   const purchase = await purchaseById(tenantId, purchaseId)
   // Already refunded or already abandoned means a redelivery of an event that
   // completed.
@@ -1391,7 +1397,7 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
       )
     }
     // The winner of the race sends the one email, as for a package below.
-    if (await markPurchaseRefunded(tenantId, purchaseId)) {
+    if ((await markPurchaseRefunded(tenantId, purchaseId)) && emailMember) {
       afterCommit(() => sendPurchaseRefundedEmail(tenantId, purchaseId))
     }
     return
@@ -1433,7 +1439,7 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Pro
 
   // The Purchase's status becomes refunded and its Balance goes to zero. Last,
   // and the winner of the race sends the email.
-  if (!(await markPurchaseRefunded(tenantId, purchaseId))) return
+  if (!(await markPurchaseRefunded(tenantId, purchaseId)) || !emailMember) return
 
   // The member is told. The provider sends its own money receipt; ours is the
   // one that says the plan has ended and names the classes that were cancelled.
