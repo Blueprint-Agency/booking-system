@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import {
@@ -357,10 +357,11 @@ function FinanceScreen() {
   }
 
   return (
-    <div>
+    // Capped, or a wide monitor pulls every figure away from its label.
+    <div className="mx-auto max-w-[90rem]">
       <PageHeader
         title="Finance"
-        description="Every transaction for the period — purchases, refunds and instructor pay. Pay rows are editable inline; purchases and refunds are the payment record and can't be changed here."
+        description="Money in and money out for the period: purchases, refunds and instructor pay."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -385,7 +386,7 @@ function FinanceScreen() {
 
       {/* The period. Drives the overview AND the ledger, so it sits above both
           rather than inside either. */}
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-soft sm:flex-row sm:flex-wrap sm:items-end">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
         <DateRangeFilter value={range} onChange={setRange} />
         {/* Only a studio with two or more Entities has one to choose: with
             one it would narrow nothing. Beside the period because it narrows
@@ -422,17 +423,22 @@ function FinanceScreen() {
           <LoadFailure what="the period's figures" onRetry={loadOverview} className="py-6" />
         </div>
       ) : (
-        <div className="flex items-center justify-center py-10 text-muted">
+        // Holds roughly the figures' height, so the ledger doesn't jump up and
+        // back down on every change of period.
+        <div className="flex min-h-[36rem] items-center justify-center text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
       )}
 
-      <h2 className="mt-8 mb-2 text-sm font-semibold text-ink">Transactions</h2>
+      <h2 className="mt-10 text-lg font-semibold text-ink">Transactions</h2>
+      <p className="mt-1 text-xs text-muted">
+        Pay can be edited here. Purchases and refunds are the payment record and can&apos;t be changed.
+      </p>
 
       {/* Filters — these narrow the table only, never the figures above. */}
       {/* On a phone each filter takes the full row — side by side they either
-          overflowed the card or wrapped into ragged half-width leftovers. */}
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-soft sm:flex-row sm:flex-wrap sm:items-end">
+          overflowed the page or wrapped into ragged half-width leftovers. */}
+      <div className="my-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="space-y-1.5">
           <label htmlFor="fin-user" className="block text-xs font-medium text-muted">
             User
@@ -447,7 +453,7 @@ function FinanceScreen() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Customer or instructor…"
-            className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[12rem] border-border bg-paper px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[14rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </div>
         <FilterSelect
@@ -483,7 +489,7 @@ function FinanceScreen() {
             type="checkbox"
             checked={needsPay}
             onChange={(e) => setNeedsPay(e.target.checked)}
-            className="h-4 w-4 rounded border-border"
+            className="h-4 w-4 rounded border-border accent-accent"
           />
           Needs pay only
         </label>
@@ -525,17 +531,19 @@ function FinanceScreen() {
         // A filter below the figures can empty the table while the period above
         // still has money in it: "nothing in this period" would contradict the
         // tiles on the same screen.
-        type || q.trim() || location || method || needsPay ? (
-          <EmptyState
-            title="Nothing matches these filters"
-            description="No transaction in this period matches. Clear a filter to widen it."
-          />
-        ) : (
-          <EmptyState
-            title="Nothing in this period"
-            description="Purchases, refunds and completed sessions appear here."
-          />
-        )
+        <div className="rounded-xl border border-border bg-card shadow-soft">
+          {type || q.trim() || location || method || needsPay ? (
+            <EmptyState
+              title="Nothing matches these filters"
+              description="No transaction in this period matches. Clear a filter to widen it."
+            />
+          ) : (
+            <EmptyState
+              title="Nothing in this period"
+              description="Purchases, refunds and completed sessions appear here."
+            />
+          )}
+        </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {/* Phones get one card per transaction: twelve columns scrolled
@@ -596,68 +604,62 @@ function FinanceScreen() {
               </li>
             ))}
           </ul>
-          <div className="hidden overflow-x-auto md:block">
-            {/* min-w makes the wrapper's overflow-x-auto actually do something:
-                a plain w-full table shrinks to the pane instead of scrolling,
-                and twelve columns then wrap one character per line. */}
-            <table className="w-full min-w-[1120px] text-sm">
+          <div className="@container hidden overflow-x-auto md:block">
+            {/* Facts read together share a cell, the lesser one beneath: a
+                column each made thirteen, which on a laptop pushed the pay box
+                off the right edge. min-w makes the wrapper's overflow-x-auto
+                actually do something where even these don't fit, and Money out
+                stays in view while the rest scrolls under it. */}
+            <table className="w-full min-w-[960px] text-sm">
               <thead>
-                <tr className="border-b border-border text-left text-xs text-muted">
-                  <th className="px-3 py-2.5 font-medium">Date</th>
-                  <th className="px-3 py-2.5 font-medium">Time</th>
-                  <th className="px-3 py-2.5 font-medium">User</th>
-                  <th className="px-3 py-2.5 font-medium">Type</th>
-                  <th className="px-3 py-2.5 font-medium">Variant</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Price</th>
-                  <th className="px-3 py-2.5 font-medium">Location</th>
-                  <th className="px-3 py-2.5 font-medium">Entity</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Discount</th>
-                  <th className="px-3 py-2.5 font-medium">Code</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Money in</th>
-                  <th className="px-3 py-2.5 font-medium">Method</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Money out</th>
+                <tr className="whitespace-nowrap border-b border-border text-left text-xs text-muted">
+                  <th className="py-2.5 pl-5 pr-3 font-medium">Date</th>
+                  <th className="px-2 py-2.5 font-medium">User</th>
+                  <th className="px-2 py-2.5 font-medium">Type</th>
+                  <th className="px-2 py-2.5 font-medium">Variant</th>
+                  <th className="px-2 py-2.5 font-medium">Location / Entity</th>
+                  <th className="px-2 py-2.5 text-right font-medium">Price</th>
+                  <th className="px-2 py-2.5 text-right font-medium">Discount / Code</th>
+                  <th className="px-2 py-2.5 text-right font-medium">Money in / Method</th>
+                  <th className={`font-medium ${PINNED_CELL}`}>Money out</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {visible.map((row) => (
-                  <tr key={rowKey(row)} className="hover:bg-warm/40">
-                    <td className="whitespace-nowrap px-3 py-2.5 text-muted">
+                  <tr key={rowKey(row)} className="group hover:bg-paper">
+                    <td className="whitespace-nowrap py-2.5 pl-5 pr-3 text-ink">
                       {formatDate(timezone, row.occurred_at)}
+                      <Beneath>{formatTime(timezone, row.occurred_at)}</Beneath>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-muted">
-                      {formatTime(timezone, row.occurred_at)}
-                    </td>
-                    <td className="px-3 py-2.5 text-ink">
+                    <td className="px-2 py-2.5 font-medium text-ink">
                       {row.user_name ?? <span className="text-muted">—</span>}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5">
+                    <td className="px-2 py-2.5 leading-6">
                       <RowTags row={row} />
                     </td>
-                    <td className="px-3 py-2.5 text-ink">
+                    <td className="px-2 py-2.5 text-ink">
                       {row.variant ?? <span className="text-muted">—</span>}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted">
+                    <td className="px-2 py-2.5 text-ink">
+                      <LocationName row={row} />
+                      <Beneath>
+                        <EntityName row={row} />
+                      </Beneath>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-muted">
                       {row.list_price_sgd == null ? "—" : formatSgd(row.list_price_sgd)}
                     </td>
-                    <td className="px-3 py-2.5 text-muted">
-                      <LocationName row={row} />
-                    </td>
-                    <td className="px-3 py-2.5 text-muted">
-                      <EntityName row={row} />
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
                       <Discount row={row} />
+                      {row.promo_code && <Beneath>{row.promo_code}</Beneath>}
                     </td>
-                    <td className="px-3 py-2.5">
-                      <PromoCode row={row} />
+                    <td className="px-2 py-2.5 text-right font-medium tabular-nums">
+                      <span className="whitespace-nowrap">
+                        <MoneyIn row={row} />
+                      </span>
+                      {row.method_label && <Beneath>{row.method_label}</Beneath>}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      <MoneyIn row={row} />
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-muted">
-                      {row.method_label ?? "—"}
-                    </td>
-                    <td className="px-3 py-2.5 text-right">{renderMoneyOut(row)}</td>
+                    <td className={`group-hover:bg-paper ${PINNED_CELL}`}>{renderMoneyOut(row)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -704,10 +706,8 @@ function TypeTag({ row }: { row: FinanceRow }) {
   const danger = row.type === "refund";
   return (
     <span
-      className={`rounded-full border px-1.5 py-0.5 text-[11px] ${
-        danger
-          ? "border-error/40 bg-error/10 text-error"
-          : "border-accent/40 bg-accent/10 text-accent"
+      className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
+        danger ? "bg-error/10 text-error" : "bg-warm text-ink"
       }`}
     >
       {label}
@@ -721,7 +721,7 @@ function RowTags({ row }: { row: FinanceRow }) {
     <>
       <TypeTag row={row} />
       {row.refunded && row.kind !== "refund" && (
-        <span className="ml-1.5 rounded-full border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] text-error">
+        <span className="ml-1.5 rounded-full bg-error/10 px-2 py-0.5 text-[11px] font-medium text-error">
           Refunded
         </span>
       )}
@@ -731,7 +731,7 @@ function RowTags({ row }: { row: FinanceRow }) {
           exists to tell apart. It counts towards no total, here or in the
           tiles. */}
       {row.complimentary && (
-        <span className="ml-1.5 rounded-full border border-border bg-paper px-1.5 py-0.5 text-[11px] text-muted">
+        <span className="ml-1.5 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted">
           Free
         </span>
       )}
@@ -780,6 +780,20 @@ function MoneyIn({ row }: { row: FinanceRow }) {
   );
 }
 
+/**
+ * The Money out column, pinned to the table's right side. Below 960px the table
+ * scrolls, and the column gets an edge: drawn by a pseudo-element, because in a
+ * collapsed table a border doesn't travel with a sticky cell and a shadow isn't
+ * painted at all.
+ */
+const PINNED_CELL =
+  "sticky right-0 bg-card py-2.5 pl-3 pr-5 text-right before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border @[960px]:before:hidden";
+
+/** The lesser half of a table cell, on its own line under the fact it goes with. */
+function Beneath({ children }: { children: React.ReactNode }) {
+  return <span className="block text-xs font-normal text-muted">{children}</span>;
+}
+
 /** One labelled figure on a phone ledger card. */
 function MobileField({
   label,
@@ -812,13 +826,17 @@ function FilterSelect({
   allLabel: string;
   options: { val: string; label: string }[];
 }) {
+  const id = useId();
   return (
     <div className="space-y-1.5">
-      <label className="block text-xs font-medium text-muted">{label}</label>
+      <label htmlFor={id} className="block text-xs font-medium text-muted">
+        {label}
+      </label>
       <select
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[10rem] border-border bg-paper px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[10rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <option value="">{allLabel}</option>
         {options.map((o) => (
