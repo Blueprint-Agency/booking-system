@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Menu, X } from "lucide-react";
 import { useModalFocus } from "@/lib/use-modal-focus";
@@ -34,11 +34,21 @@ export function MobileNavDrawer({ brand, children }: NavContents) {
 
 function Drawer({ brand, children, onClose }: NavContents & { onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
-  useModalFocus(panel, {
-    onEscape: onClose,
-    // Widened past `lg` with it open, there is no drawer on screen to stay in.
-    traps: () => !window.matchMedia("(min-width: 1024px)").matches,
+  useModalFocus(panel, { onEscape: onClose });
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
   });
+  // Widened past `lg` (a tablet turned on its side) the drawer is hidden, and
+  // left open it would keep the page from scrolling.
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (wide.matches) close.current();
+    };
+    wide.addEventListener("change", onChange);
+    return () => wide.removeEventListener("change", onChange);
+  }, []);
   return createPortal(
     <div className="fixed inset-0 z-50 lg:hidden">
       <div className="absolute inset-0 bg-overlay animate-fade-in" onClick={onClose} aria-hidden="true" />

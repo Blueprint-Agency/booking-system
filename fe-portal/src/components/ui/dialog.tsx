@@ -91,7 +91,7 @@ function OpenDialog({
               onClick={requestClose}
               disabled={busy}
               aria-label="Close"
-              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink disabled:pointer-events-none disabled:opacity-50focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
+              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
             >
               <X className="h-4 w-4" />
             </button>
