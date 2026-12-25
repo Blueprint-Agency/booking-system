@@ -57,7 +57,7 @@ import { sourceBadge, type BookingSource } from "@/lib/class-seats";
 import { creditKept, type StaffCancellation } from "@/lib/cancellations";
 import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
-import { BookingBanDialog } from "@/components/clients/booking-ban-dialog";
+import { banEnd, BookingBanDialog } from "@/components/clients/booking-ban-dialog";
 import { SendSetPasswordButton } from "@/components/access/send-set-password-button";
 import { SessionsPanel } from "@/components/access/sessions-panel";
 import { runsStudio } from "@/lib/staff-role";
@@ -76,7 +76,7 @@ import {
 } from "@/lib/refund-copy";
 import { downloadFile } from "@/lib/download";
 import { getPortalToken } from "@/lib/portal-auth";
-import { formatDate, formatDateTime, formatRelative } from "@/lib/formatters";
+import { formatDate, formatRelative } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type { ClientPackage } from "@/types";
 
@@ -620,7 +620,7 @@ export default function ClientProfilePage({
               <CalendarX className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
               <div className="min-w-0 flex-1 basis-48">
                 <div className="font-medium text-ink">
-                  Banned from booking until {formatDateTime(timezone, profile.booking_ban.until)}
+                  Banned from booking until {banEnd(timezone, profile.booking_ban.until)}
                 </div>
                 <div className="mt-0.5 text-xs break-words text-muted">
                   {profile.booking_ban.reason ? `Reason: ${profile.booking_ban.reason}. ` : ""}
@@ -1095,6 +1095,7 @@ export default function ClientProfilePage({
       {canEdit && banOpen && profile && (
         <BookingBanDialog
           name={profile.name}
+          current={profile.booking_ban ?? null}
           onSave={(ban) =>
             runEdit(
               () => api!.put(`/portal/admin/clients/${id}/booking-ban`, ban),

@@ -7,17 +7,20 @@
  *
  * Pure, so each line can be tested. Times are read on the studio's clock.
  */
-import { formatDayAndTime } from "./studio-time.ts";
+import { formatClassTime, formatExpiryDate } from "./studio-time.ts";
+
+/** "Fri, 2 Jan 2027, 3:45 pm": with the year, because a ban can last one. */
+const banEnd = (until: string, timezone: string) => `${formatExpiryDate(timezone, until)}, ${formatClassTime(timezone, until)}`;
 
 /** Said on the schedule before the member tries, while the ban lasts. */
 export function bookingBanNotice(until: string, timezone: string): string {
-  return `The studio has paused your bookings until ${formatDayAndTime(timezone, until)}. You can still see and cancel what you've already booked.`;
+  return `The studio has paused your bookings until ${banEnd(until, timezone)}. You can still see and cancel what you've already booked.`;
 }
 
 /** A booking, join, request or checkout refused `booking_banned`. */
 export function bookingBanRefusal(body: unknown, timezone: string): string {
   const until = body && typeof body === "object" ? (body as { banned_until?: unknown }).banned_until : null;
-  const when = typeof until === "string" ? ` until ${formatDayAndTime(timezone, until)}` : "";
+  const when = typeof until === "string" ? ` until ${banEnd(until, timezone)}` : "";
   return `The studio has paused your bookings${when}. Contact the studio if you have a question about this.`;
 }
 

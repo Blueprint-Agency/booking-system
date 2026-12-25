@@ -2,13 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bookingBanNotice, bookingBanRefusal, runningBan } from "./booking-ban.ts";
 import { checkoutErrorMessage } from "./checkout-messages.ts";
-import { formatDayAndTime } from "./studio-time.ts";
+import { formatClassTime, formatExpiryDate } from "./studio-time.ts";
 
 const UNTIL = "2026-10-08T07:45:00.000Z";
 
 test("CUS-43 the notice and every refusal say when bookings open again, on the studio's clock", () => {
   for (const zone of ["Asia/Singapore", "America/New_York"]) {
-    const when = formatDayAndTime(zone, UNTIL);
+    const when = `${formatExpiryDate(zone, UNTIL)}, ${formatClassTime(zone, UNTIL)}`;
+    assert.ok(when.includes("2026"), "a ban can last a year, so the date names one");
     const refused = { error: "booking_banned", banned_until: UNTIL };
     assert.ok(bookingBanNotice(UNTIL, zone).includes(when));
     assert.ok(bookingBanRefusal(refused, zone).includes(when));

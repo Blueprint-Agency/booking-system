@@ -55,7 +55,8 @@ export const clients = pgTable(
     deletedByStaffId: uuid('deleted_by_staff_id'),
     // A **Booking ban**: until this moment the member cannot book for themselves
     // (`services/clients/booking-ban.ts`). A past moment is no ban, so nothing
-    // has to clear it when it ends. The reason is staff's and never shown to the member.
+    // has to clear it when it ends. The reason is staff's: the member app is
+    // never sent it, though a member's data export carries the whole row.
     bookingBannedUntil: timestamp('booking_banned_until', { withTimezone: true }),
     bookingBanReason: text('booking_ban_reason'),
     referredByClientId: uuid('referred_by_client_id'),
