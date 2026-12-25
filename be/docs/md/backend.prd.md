@@ -10,6 +10,11 @@
 > columns, routes, `WaiverService` and `waiver-expiry-check` job below describe
 > nothing in the code. See `docs/md/admin-restructure.md` §17.
 
+> **Superseded on background jobs.** The cron jobs in §5 and §9 below are the
+> v1 plan, not what runs: there is no SLA escalation, no automatic no-show, no
+> class-completion job, no package-expired email and no `job_runs` table. See
+> `docs/md/backend-architecture.md` §5 for the jobs that exist.
+
 **Status:** v1 scope (2026-05-07)
 **Owner:** Teeko (Christopher Kwek)
 **Companion doc:** [`../../../booking-system/docs/md/prd.md`](../../../booking-system/docs/md/prd.md) (product PRD — source of truth for business logic)

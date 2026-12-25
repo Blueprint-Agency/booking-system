@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { withEnv } from './with-env'
 import type { MailTransport, OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -546,5 +547,23 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
 
     assert.deepEqual(await expireAfter(requestId, [nat]), [])
     harness.clock.reset()
+  })
+
+  describe('on staging', () => {
+    withEnv({ APP_ENV: 'staging' })
+
+    test('NTF-81 staging, which holds real members, expires a lapsed request and returns its debit, and mails nobody', async () => {
+      harness.clock.set(new Date())
+      const ola = await member(one, 'Ola')
+      const solo = await givePt(one, ola, '1on1')
+      const requestId = await request(one, ola, '1on1', solo)
+      drain()
+
+      assert.deepEqual(await expireAfter(requestId, [ola]), [])
+      const [row] = await harness.db.select().from(schema.ptRequests).where(eq(schema.ptRequests.id, requestId))
+      assert.equal(row!.status, 'cancelled_before_scheduled')
+      assert.equal(await balance(solo), 10)
+      harness.clock.reset()
+    })
   })
 })

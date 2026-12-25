@@ -789,8 +789,11 @@ jobs:
             SMOKE=booking-be-smoke-${{ env.ENV_NAME }}
             echo "Smoke-testing blueprintagency/booking-be:$NEW_TAG ..."
             docker rm -f "$SMOKE" >/dev/null 2>&1 || true
+            # RUN_JOBS=false: it shares the live server's database, and would fire
+            # every scheduled job a second time.
             docker run -d --name "$SMOKE" \
               --env-file "$STACK/.env.booking-be" \
+              -e RUN_JOBS=false \
               --network booking-${{ env.ENV_NAME }}-network \
               "blueprintagency/booking-be:$NEW_TAG" >/dev/null
             smoke_ok=0

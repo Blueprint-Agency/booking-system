@@ -178,6 +178,15 @@ describe('log context', { skip: integrationTestsEnabled ? false : SKIP_REASON },
       assert.equal(errors[0]!.job, 'harness-throws')
     })
 
+    test('a run that never ends is logged as failed and given up on, so the next tick can run', async () => {
+      const { safeJob } = await import('../jobs')
+      await safeJob('harness-hangs', () => new Promise(() => {}), 20)()
+      const errors = lines('error')
+      assert.equal(errors.length, 1, JSON.stringify(errors))
+      assert.equal(errors[0]!.job, 'harness-hangs')
+      assert.equal(lines('info').filter(l => l.job === 'harness-hangs').length, 0, 'no heartbeat')
+    })
+
     test("a per-Tenant job's lines inside each step carry that Tenant's id", async () => {
       const { tenantJob } = await import('../jobs')
       const { logger } = await import('../shared/logger')
