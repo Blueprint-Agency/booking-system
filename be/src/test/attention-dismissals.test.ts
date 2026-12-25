@@ -198,6 +198,23 @@ describe('Staff attention: dismissals', { skip: integrationTestsEnabled ? false 
     assert.equal(purchase!.status, 'open')
   })
 
+  test('ATN-227 the Partial payments badge counts the silent purchases; dismissing one takes it off, and an instructor has no such badge', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'boss', 'admin')
+    const tara = await staffAt(studio, 'tara', 'instructor')
+    const who = await memberAt(studio, 'Quinn Paused')
+    const first = await partPaid(studio, who, { payments: ['40.00'], daysAgo: 20 })
+    await partPaid(studio, who, { payments: ['60.00'], daysAgo: 30 })
+    await partPaid(studio, who, { payments: ['50.00'], daysAgo: 3 })
+
+    const badge = async (as: typeof admin) => (await summary(as)).by_group.part_payments
+    assert.equal(await badge(admin), 2, 'the one paid towards this week is mid-purchase')
+    assert.equal(await badge(tara), undefined)
+
+    assert.equal((await dismiss(admin, KIND, first.purchaseId)).status, 204)
+    assert.equal(await badge(admin), 1)
+  })
+
   test('ATN-211 the admin who dismissed an item can undo it within five minutes: it is back for every admin and audited; another admin, an instructor and a later undo cannot', async () => {
     const studio = await freshStudio()
     const ann = await staffAt(studio, 'ann', 'admin')

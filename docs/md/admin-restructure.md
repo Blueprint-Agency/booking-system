@@ -27,9 +27,12 @@ Locations are workspaces. Surfaces are partitioned as follows:
 
 > **Workshops live on the Schedule.** There is no Packages → Workshops page and no list of workshops: one is created with "+ Workshop" on the Schedule, and clicking it there opens its editor (§7c). Each workshop carries a `location_id` chosen in the editor (its days' rooms come from that location), so its days show on that workspace's Schedule.
 
-### Workspace switcher (topbar)
+### Location switcher
 
-- The admin shell topbar carries a `<WorkspaceSwitcher />` dropdown listing the studio's active locations. The sidebar **no longer has a "Locations" entry** — moved into this dropdown's "Manage locations" modal.
+- An admin's `<WorkspaceSwitcher />` lists the studio's active locations. It is at the top of the sidebar, **directly above the pages it filters**, with the studio-wide pages under a divider: where it sits is what says which pages it changes. In the icon rail it is a pin that opens the same list.
+- Below `lg` the sidebar is a drawer, so the switcher is in the top bar instead, and **only on the pages that follow it** (`followsLocation` in `nav-items.ts`: Schedule, Check-in, PT Requests, ClassPass, Rooms). Every other page shows the studio's mark there.
+- **An instructor has no switcher.** Their schedule and check-in have always covered every location; their PT Requests do too, each row naming its location when the studio has more than one, and their counts are studio-wide to match.
+- The sidebar has **no "Locations" entry**: locations are managed from this list's "Manage locations".
 - The active location is global state, persisted in localStorage under `rt.activeLocationId`. All workspace-scoped pages (Schedule, Rooms, Check-in, PT Requests) read it directly — there are **no per-page LocationFilterChips** and **no CheckinLocationPill**.
 - Dropdown contents:
   - List of the studio's active locations (current marked).
@@ -41,7 +44,7 @@ Locations are workspaces. Surfaces are partitioned as follows:
 
 ### Account menu and My profile (topbar)
 
-- The topbar's right-hand button shows the signed-in staff member's own **Profile picture**, or their initials when they have none (`photo_url` on `/portal/auth/me`). It opens the account menu: **My profile** and **Sign out**.
+- The topbar's right-hand button shows the signed-in staff member's own **Profile picture**, or their initials when they have none (`photo_url` on `/portal/auth/me`). It opens the account menu: **My profile**, **My leave** (an admin's; an instructor's is on their menu) and **Sign out**.
 - **My profile** goes to `/admin/profile` for an admin and `/instructor/profile` for an instructor. An admin who also teaches is still an admin, with one staff row and so one picture: they use `/admin/profile`.
 - `/admin/profile` (#468) shows the admin's name, email and role, read-only (an admin edits their own details from the Staff page), and the **Picture** field. The instructor's profile page carries the same Picture field above their bio.
 - **Picture field.** Upload (or Change) picks a photo; the browser opens it in a framing dialog, where the staff member drags it and zooms (up to 4×) until the circle shows what they want. **Use picture** draws the framed square onto a 512×512 JPEG in the browser and uploads it to `POST /portal/profile/photo`; the server only checks type and size. **Remove** calls `DELETE /portal/profile/photo` and the initials come back. A refusal shows the API's own sentence. The topbar picture changes at once. The field only ever acts on the caller's own picture: no portal control changes anyone else's.
@@ -58,19 +61,23 @@ Every date and time in the staff portal, and every time an admin or instructor t
 
 ### Sidebar structure
 
+The admin's sidebar keeps what the front desk uses all day in view, and folds the rest into four groups that open one at a time. The group holding the page in front opens by itself, and the open one is kept for the tab. **A closed group shows the total waiting inside it**, so folding never hides work. In the icon rail a group opens as a panel beside its icon.
+
 **Visual layout** (top to bottom):
 
-- **Finance**: Finance (§20) — first, because it is the surface an owner opens most and the one every other page eventually reports into.
-- **Config**: Class Types, Promo Codes. **A Promo Code sits in Config, not Packages**: it crosses products, so it belongs with the building blocks rather than inside any one catalogue (contrast a Promotion, which belongs to exactly one product and is edited there).
-- **Packages**: Classes, Workshops, Private Sessions, Corporate, Merch (global, shared across locations). Merch is shop-floor stock (mats, props, apparel) rather than catalogue governance, but like the rest of Packages it is managed by admins.
-- **People**: Customers, Corporate Requests, Staff, Leave, My leave (members + staff accounts). **ClassPass** (#407, `/admin/classpass`, admins only) is not here but in the workspace zone, right under PT Requests: its bookings and review queue, and its badge, are the active location's; its Setup tab is where the studio sets up the import — see §21. **Leave** is the queue of every staff member's requests, each labelled with the applicant's role, where any admin decides any request, their own included. **My leave** (`/admin/my-leave`) is the admin's own balances, request form, documents and history, the same page instructors have at `/instructor/leave` (#315). **Corporate Requests sits here, not in the workspace zone** — a request records no `location_id` until it is scheduled, so there is nothing for the switcher to filter it by; it is a person asking, which is what People is.
-- **Settings**: Global Policy, Business details, Emails, Features (location-independent policy + config). **Emails** (#467, `/admin/emails`, admins only) switches each of the studio's emails on or off — see §16. **Business details** (#391, #398, `/admin/business-details`, admins only) sets what the studio's business documents say about it: first its **Business name** (required), the name it trades under, then the registration number, address and footer note its Receipts print, and the Receipt number prefix (default `R`), with a live preview of the number the next Receipt will take under the prefix being typed. A save applies to Receipts issued afterwards; earlier ones keep what they were issued with. The super portal's New studio form takes the same fields, optional: its "Domain name" field is `tenants.name`, the platform's own label, and a blank Business name is that Domain name. **Instructors are merged into Staff** — the Staff page has **Admin** and **Instructors** tabs. "+ Invite staff" (Admin tab) invites a staff member, and its role picker offers only Admin and Instructor; "+ Add instructor" (Instructors tab) routes to the instructor creation flow (which still captures bio and eligible class types, and no photo: the instructor sets their own picture). Instructor rows link to their detail page. There is no separate "Instructors" sidebar item.
-- **Workspace zone** (bottom, separated by a divider, under a header showing the active location's name): **Schedule, Check-in, PT Requests, ClassPass, Rooms**. All are filtered by `activeLocationId`; flipping the switcher reloads them. **PT Requests is workspace-scoped** — clients pick a `location_id` at request time, so the triage queue shows only the active location's requests.
+- **At the active location**, under the location switcher: **Schedule, Check-in, PT Requests, ClassPass**. All are filtered by `activeLocationId`; flipping the switcher reloads them. **PT Requests is location-scoped** — clients pick a `location_id` at request time, so the triage queue shows only the active location's requests. **ClassPass** (#407, `/admin/classpass`, admins only) is right under PT Requests: its bookings and review queue, and its badge, are the active location's; its Setup tab is where the studio sets up the import — see §21.
+- **Across the studio**, under a divider: **Customers, Corporate Requests**. **Corporate Requests is not above the divider** — a request records no `location_id` until it is scheduled, so there is nothing for the switcher to filter it by.
+- **Money** (folds): Finance (§20), PayNow payments (§22), Partial payments, Receipts.
+- **Packages** (folds): Class Packages, Private Sessions, Corporate Packages, Merch, Promo Codes: what the studio sells, shared across locations. Merch is shop-floor stock (mats, props, apparel) rather than catalogue governance, but like the rest of Packages it is managed by admins. A Promo Code crosses products, so it has a page of its own (contrast a Promotion, which belongs to exactly one product and is edited there).
+- **Team** (folds): Staff, Leave. **Leave** is the queue of every staff member's requests, each labelled with the applicant's role, where any admin decides any request, their own included. **My leave** (`/admin/my-leave`) is personal, so it is in the account menu: the admin's own balances, request form, documents and history, the same page instructors have at `/instructor/leave` (#315).
+- **Settings** (folds): Class Types, Rooms, Entities, Global Policy, Business details, PayNow settings, Emails, Features: set up once and changed now and then. **Rooms** follows the location switcher although it is here. **Emails** (#467, `/admin/emails`, admins only) switches each of the studio's emails on or off — see §16. **Business details** (#391, #398, `/admin/business-details`, admins only) sets what the studio's business documents say about it: first its **Business name** (required), the name it trades under, then the registration number, address and footer note its Receipts print, and the Receipt number prefix (default `R`), with a live preview of the number the next Receipt will take under the prefix being typed. A save applies to Receipts issued afterwards; earlier ones keep what they were issued with. The super portal's New studio form takes the same fields, optional: its "Domain name" field is `tenants.name`, the platform's own label, and a blank Business name is that Domain name. **Instructors are merged into Staff** — the Staff page has **Admin** and **Instructors** tabs. "+ Invite staff" (Admin tab) invites a staff member, and its role picker offers only Admin and Instructor; "+ Add instructor" (Instructors tab) routes to the instructor creation flow (which still captures bio and eligible class types, and no photo: the instructor sets their own picture). Instructor rows link to their detail page. There is no separate "Instructors" sidebar item.
 
-`NavItem.workspaceScoped` marks the workspace-zone items; it is distinct from `NavItem.scope`, which only governs role visibility (admin vs instructor). The build-order below is the recommended *setup* sequence, not the visual order.
+**The instructor's menu** is five pages with nothing folded: **Schedule, Check-in, PT Requests** (with Take PT bookings), **Teaching log, My leave**. Their profile is in the account menu. From `lg` it is the sidebar; below that it is a **tab bar along the bottom of the screen**, with no drawer, because an instructor is on a phone between classes and every page should be one tap away.
+
+`NavItem.workspaceScoped` marks the pages the location switcher filters; it is distinct from `NavItem.scope`, which only governs role visibility (admin vs instructor). The build-order below is the recommended *setup* sequence, not the visual order.
 
 **Building Blocks** (set up first — prereqs for everything else):
-1. Class Types  *(locations moved to topbar switcher)*
+1. Class Types  *(locations are managed from the location switcher)*
 2. Instructors
 3. Rooms — physical spaces per location (name + capacity). Required when scheduling a class, workshop day, or PT session; the scheduler blocks two sessions sharing a room at overlapping times.
 
@@ -123,7 +130,7 @@ Every date and time in the staff portal, and every time an admin or instructor t
 
 ## 1. Locations (Workspaces)
 
-**Surface:** Topbar `<WorkspaceSwitcher />` dropdown → "Manage locations" modal. **Admin-only.** There is no sidebar entry for Locations.
+**Surface:** The location switcher (`<WorkspaceSwitcher />`, see Overview) → "Manage locations" modal. **Admin-only.** There is no sidebar entry for Locations.
 
 Locations are the workspace boundary — every scoped surface (Schedule, Rooms, Check-in, PT Requests) reads `rt.activeLocationId` from localStorage and renders only data tied to it.
 
@@ -349,7 +356,7 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 
 ### 7a. Timetable
 
-- Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching workspace via the topbar re-renders the calendar.
+- Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching location re-renders the calendar.
 - Admin navigates by day / week / month, or switches to **List**.
 - **Where the day and week grids open** (`lib/schedule-opening.ts`; an Instructor's schedule too): showing today, about an hour before now on the studio's clock, or earlier to take in the start of a session still running, with now kept on screen; any other range, just before its earliest session. Once per range shown, and never after staff have scrolled. While sessions today are below the fold, an "N later today" button scrolls to them.
 - **List view** (`components/schedule/schedule-list-view.tsx`, `lib/schedule-list.ts`): one month at a time (the arrows step a month, the heading names it), laid out in its weeks, Monday to Sunday and cut to the month at either end. Each week is a section that opens and closes, headed by its dates and how many sessions it holds; inside, the days that have something on, each row with the time, name, instructors, location, booked/capacity, waitlist and a Cancelled badge, its kind told by its colour (the grid's tint and left stripe, explained by the legend). A click anywhere on the row opens the same page as the grid's block (a row's own action, such as an Instructor's Cancel, keeps its click). In the month holding today the weeks already over start closed; any other month opens whole. The Type and Instructor filters narrow it like the grids. The view rides in the address (`?view=list`) like the others, and arming a "+" from it opens the week grid to pick the slot. An Instructor's My schedule has the same List, with Cancel on a class they lead.
@@ -708,7 +715,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 - Roles are **mutually exclusive** — one email = one staff account = one role.
 - **Rank:** admin > instructor. Nobody can edit a staff member who outranks them (instructors cannot edit admins; admins can edit anyone), and changing a role requires admin.
-- Every admin sees all of the studio's active locations in the topbar `<WorkspaceSwitcher />` (see Overview). There are no per-admin location grants.
+- Every admin sees all of the studio's active locations in the location switcher (see Overview). There are no per-admin location grants.
 - The Staff list shows only **Admin** and **Instructor** badges. No staff member is "main" or seeded with powers beyond their role.
 - A studio archive taken while the portal still had a third, now-retired staff role restores those staff rows and invitations as admins.
 - **Changing a sign-in email.** An admin can change any staff member's email, another admin's and their own included, from **Change** beside the email in the staff dialog (view or edit). It is verified by link: **Send link** saves the new address, which the staff dialog and the staff list show beside the current one labelled **Unverified**, and mails a confirmation link to it. Nothing changes on the account — the current address keeps signing in — until the link is clicked; it opens `/confirm-email` on the studio's portal, which shows the address and asks for one **Confirm email** click (no sign-in needed; the click is asked for so a mail scanner opening links cannot confirm it). The link works for 24 hours, after which the address shows **Link expired**. While it is Unverified or expired, an admin can **Resend link** (a new link; the old one stops working; not within 30 seconds of the last) or **Revoke** it (the link stops working and the address disappears). Changing to another address replaces the pending one. On confirming, the same login is re-addressed: password, second factor and sessions stay, a pending invitation moves to the new address, and the old address gets a notice (unless it is a `.invalid` placeholder). Refused: an address another staff member of this studio signs in with, a `.invalid` placeholder, the current address, and a blocked (archived) staff member. Because nobody signs in to confirm, a link also stops working if the admin who sent it is blocked, deleted or made an instructor before it is clicked. Service: `be/src/services/auth/staff-email-change.ts`.
@@ -741,7 +748,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 **Invitation flow:**
 - Inviter enters the invitee's email and role (Admin or Instructor), and for an Instructor the three Instructor Permissions (all on unless changed). No locations are captured.
-- System sends a magic-link invite email. Invitee clicks link → sets password → lands on `/admin` (dashboard, with the first active location selected in the topbar switcher).
+- System sends a magic-link invite email. Invitee clicks link → sets password → lands on `/admin` (dashboard, with the first active location selected in the location switcher).
 
 **Invite token:**
 - Expires after **7 days** (hardcoded).
@@ -1045,7 +1052,7 @@ The following sections are out of scope for this phase and will be defined in th
 
 The studio's money in one place, replacing the admin Payroll surface. Full behaviour, and the reasoning behind the layout, live in `docs/md/spec-finance.md` and `be/docs/adr/0003-finance-reads-as-a-general-ledger.md`; what matters for the nav is:
 
-- **Its own sidebar group, at the top.** Not Packages (it is not a catalogue) and not Settings (it is not config).
+- **First in the sidebar's Money group**, with the PayNow, Partial payments and Receipts pages. Not Packages (it is not a catalogue) and not Settings (it is not config).
 - **Admin.** Admins read the records and edit instructor pay.
 - **Workspace-agnostic.** Most purchases record no Location at all, so filtering the ledger by the switcher would silently drop them; the Location filter on the page carries an explicit **Unattributed** bucket instead.
 - **The overview reads a period and an Entity, and nothing else.** The other filters narrow the table below them and never the figures above — a headline that moved because of a control the reader has scrolled past reads as a fact. The **Entity** filter (All entities, each Entity, **No entity**) is the exception and sits beside the period for that reason: it narrows the tiles, Active Members, Class Popularity, the table and the CSV together. It is shown only when the studio has two or more Entities. Every row, and the CSV, carries an **Entity** column (a faint "No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen the Active Members tile says whose members it counts; Joined and Held on partial payments stay studio-wide and say so.
@@ -1055,7 +1062,7 @@ The studio's money in one place, replacing the admin Payroll surface. Full behav
 
 ## 21. ClassPass (`/admin/classpass`)
 
-Admins only (in the workspace zone under the active location, right under PT Requests, with the ClassPass badge); an Instructor never sees it. The studio forwards ClassPass's emails here so that ClassPass bookings land on the studio's own roster (#407). Built so far (#409):
+Admins only (in the sidebar under the location switcher, right under PT Requests, with the ClassPass badge); an Instructor never sees it. The studio forwards ClassPass's emails here so that ClassPass bookings land on the studio's own roster (#407). Built so far (#409):
 
 The header shows whether the import is on. Below it are two tabs, kept in the address as `?tab=bookings|setup`:
 
@@ -1092,8 +1099,8 @@ Still to come behind the same page: the ClassPass badge on the roster (§10) and
 
 PayNow paid to the studio's own QR, confirmed by an admin (be/docs/adr/0016). Admins only.
 
-- **PayNow payments** (Finance, with a sidebar badge). **To confirm**: each payment a member says they made, longest waiting first. **Confirm payment** opens a confirmation screen with the customer, the purchase and the amount, and says to check the bank first because a screenshot isn't proof. **Not received** asks for a reason, which the member sees. **Past payments** below lists what was decided and by whom, and what customers cancelled themselves. It can still confirm one not received or cancelled whose money turned up, and records the refund of Merch, an Add-On or a corporate package. **Undo** takes back a confirmation made by mistake: what it gave the customer comes off their account, they are emailed, and the payment goes back under To confirm. It is refused once they have booked with it (refund it instead), and never offered on an Add-On. The same payments show on the customer's page (§15b) and in the bell.
-- **PayNow** (Settings). The switch, whether card payments are connected, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
+- **PayNow payments** (Money, with a sidebar badge). **To confirm**: each payment a member says they made, longest waiting first. **Confirm payment** opens a confirmation screen with the customer, the purchase and the amount, and says to check the bank first because a screenshot isn't proof. **Not received** asks for a reason, which the member sees. **Past payments** below lists what was decided and by whom, and what customers cancelled themselves. It can still confirm one not received or cancelled whose money turned up, and records the refund of Merch, an Add-On or a corporate package. **Undo** takes back a confirmation made by mistake: what it gave the customer comes off their account, they are emailed, and the payment goes back under To confirm. It is refused once they have booked with it (refund it instead), and never offered on an Add-On. The same payments show on the customer's page (§15b) and in the bell.
+- **PayNow settings** (Settings). The switch, whether card payments are connected, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
 - **Refunds.** A package or workshop place paid by PayNow is refunded where any other is. The dialog says the admin sends the money back themselves.
 
 ---

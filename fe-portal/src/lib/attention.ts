@@ -11,7 +11,10 @@ export interface AttentionSummary {
   /** The bell's red number: work only. */
   total: number;
   by_group: Partial<
-    Record<"pt_requests" | "corporate_requests" | "leave" | "check_in" | "classpass" | "paynow", number>
+    Record<
+      "pt_requests" | "corporate_requests" | "leave" | "check_in" | "classpass" | "paynow" | "part_payments",
+      number
+    >
   >;
 }
 

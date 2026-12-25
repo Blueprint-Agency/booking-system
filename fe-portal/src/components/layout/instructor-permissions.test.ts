@@ -56,6 +56,16 @@ test("STF-38 PT Requests is in the nav of an instructor with Take PT bookings, a
   assert.ok(navFor({ role: "admin", permissions: [] }).includes("/instructor/pt-requests"));
 });
 
+test("STF-56 an instructor's menu is five pages at most, in the order a teaching day uses them, with their profile left to the account menu", () => {
+  assert.deepEqual(navFor({ role: "instructor", permissions: ["take_pt_bookings"] }), [
+    "/instructor/schedule",
+    "/instructor/check-in",
+    "/instructor/pt-requests",
+    "/instructor/payroll",
+    "/instructor/leave",
+  ]);
+});
+
 test("STF-38 an unknown key does not bring PT Requests back", () => {
   assert.ok(!navFor({ role: "instructor", permissions: ["take_pt"] }).includes("/instructor/pt-requests"));
 });
