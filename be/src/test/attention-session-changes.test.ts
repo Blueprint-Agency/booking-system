@@ -432,6 +432,48 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
     assert.equal(await unread(ben), 0)
   })
 
+  test('ATN-226 changing who taught a class that has ended tells the one taken off and the one now on it, worded as a record, and nobody who stays', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const ada = await instructorAt(studio, admin, 'ada')
+    const ben = await instructorAt(studio, admin, 'ben')
+    const cat = await instructorAt(studio, admin, 'cat')
+    const all = async (who: Staff) => {
+      const body = await json(await send('/portal/attention', who.headers), 200)
+      return {
+        rows: (body.updates.items as Array<Record<string, any>>).filter(u => ['session_changed', 'session_assigned'].includes(u.kind)),
+        unread: (await json(await send('/portal/attention/summary', who.headers), 200)).unread_updates as number,
+      }
+    }
+    const first = await classOf(studio, admin, ada, [cat], -3)
+    const second = await classOf(studio, admin, ada, [], -2)
+
+    await json(await patchClass(admin, first.id, { main_instructor_id: ben.id, instructor_pay_sgd: 30 }), 200)
+    assert.deepEqual((await all(ada)).rows.map(said), [`Removed from Hatha | ${when(first.startsAt)} · now ben · by boss`])
+    const [recorded] = (await all(ben)).rows
+    assert.equal(said(recorded), `Recorded as your class: Hatha | ${when(first.startsAt)} · by boss`)
+    assert.equal(recorded!.href, `/instructor/schedule/class/${first.id}`)
+    assert.deepEqual((await all(cat)).rows, [], 'who led a class that is over is nothing to the one who stays')
+
+    // A second correction is a row of its own, not "2 classes added to your schedule", and counted as one.
+    const { unread: unreadBefore } = await all(ben)
+    await json(await patchClass(admin, second.id, { main_instructor_id: ben.id, instructor_pay_sgd: 30 }), 200)
+    assert.equal((await all(ben)).unread, unreadBefore + 1)
+    assert.deepEqual((await all(ben)).rows.map(u => u.title), ['Recorded as your class: Hatha', 'Recorded as your class: Hatha'])
+
+    // Swapping the two roles tells each the place they now have, once.
+    await json(
+      await patchClass(admin, first.id, { main_instructor_id: cat.id, supporting_instructor_ids: [ben.id] }),
+      200,
+    )
+    assert.deepEqual((await all(cat)).rows.map(said), [`Recorded as your class: Hatha | ${when(first.startsAt)} · by boss`])
+    assert.equal((await all(ben)).rows.length, 3)
+    assert.equal(
+      said((await all(ben)).rows[0]),
+      `Recorded as your class: Hatha | ${when(first.startsAt)} · supporting · by boss`,
+    )
+  })
+
   test('ATN-183 taking a supporting instructor off a class tells them, and moving a class and handing it over at once gives the one taken off a single update', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)

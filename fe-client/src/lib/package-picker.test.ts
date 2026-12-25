@@ -85,6 +85,13 @@ test("BKG-31 with nothing eligible, an accepted package's reason comes before th
   );
 });
 
+test("RFD-52 a package being refunded is greyed with that reason, never pre-selected, and says so when nothing else can pay", () => {
+  const going = pkg({ id: "g", eligible: false, reason: "package_refund_in_progress" });
+  assert.equal(reasonText(going), "Being refunded");
+  assert.equal(initialPick({ default_client_package_id: "b", my_packages: [going, pkg({ id: "b" })] }), "b");
+  assert.equal(nothingEligibleCopy([going]), "This package is being refunded, so it can't be used.");
+});
+
 test("PKR-24 a member with no package of the class's Entity is told which package they need", () => {
   // Packages of another Entity are not listed, so the sheet's list is empty.
   assert.equal(nothingEligibleCopy([], "Pilates"), "You need a Pilates package to book this class.");

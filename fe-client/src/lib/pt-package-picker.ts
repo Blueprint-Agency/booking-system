@@ -20,6 +20,8 @@ export interface PtPickable {
   sessionType: "1on1" | "2on1" | null;
   /** The Entity the package was sold under; null or absent when it has none. */
   entityId?: string | null;
+  /** The studio is refunding it: it can't pay for anything new. */
+  refundInProgress?: boolean;
   boundInstructor: { id: string; name: string } | null;
 }
 
@@ -120,13 +122,15 @@ export function ptPickRows<P extends PtPickable>(
       const meta = clock ? `${sessionsWord(left)} left · ${clock}` : `${sessionsWord(left)} left`;
       const end = ptPackageEnd(pkg, now);
       const entityMismatch = !ptPackageFitsEntity(pkg.entityId, classTypeEntityId);
-      const reason = entityMismatch
-        ?"Not for the class type you picked — choose another class type, or Any"
-        : left < cost
-          ? `Only ${sessionsWord(left)} left — this request needs ${cost}`
-          : latestStart !== null && end !== null && latestStart > end
-            ? `Runs until ${ptEndLabel(end, timezone)}, before one of your times`
-            : null;
+      const reason = pkg.refundInProgress
+        ? "Being refunded"
+        : entityMismatch
+          ? "Not for the class type you picked — choose another class type, or Any"
+          : left < cost
+            ? `Only ${sessionsWord(left)} left — this request needs ${cost}`
+            : latestStart !== null && end !== null && latestStart > end
+              ? `Runs until ${ptEndLabel(end, timezone)}, before one of your times`
+              : null;
       return { pkg, eligible: reason === null, reason, meta, entityMismatch };
     });
 }

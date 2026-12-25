@@ -40,12 +40,11 @@ import {
 import { corporateWhatsappHref, WHATSAPP_COPY_KEY, type ApiCorporateRequest } from "@/lib/corporate";
 import type { CancellationPolicy } from "@/lib/cancellation-policy";
 import {
+  bookingCancelLine,
   canCancelClass,
   cancelClosed,
-  cancelDeadlineLine,
   canStillCancel,
   CLASSPASS_CANCEL_LINE,
-  isLate,
   memberCanCancel,
   ptCancelPrompt,
 } from "@/lib/cancellation-copy";
@@ -295,7 +294,7 @@ export function ClassBookingCard({
       }
     >
       {open && (
-        <p className="mt-2 text-xs text-muted">{cancelDeadlineLine(isLate(b.cancel_deadline), deadline)}</p>
+        <p className="mt-2 text-xs text-muted">{bookingCancelLine(b, deadline)}</p>
       )}
       {onClassPass && <p className="mt-2 text-xs text-muted">{CLASSPASS_CANCEL_LINE}</p>}
       {cancelled && <Cancelled c={b} />}

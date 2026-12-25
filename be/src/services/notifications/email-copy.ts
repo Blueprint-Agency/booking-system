@@ -265,12 +265,13 @@ const COPY: Record<StudioEmailSlug, Copy> = {
         : { label: 'View your private sessions', url: `${clientUrl}/account/private-sessions` },
     }
   },
-  class_changed: moved({
-    thing: 'class',
-    label: 'Class',
-    stands: "Your booking stands. If you can't make it, cancel from your bookings. The usual cancellation rules apply.",
-    path: '/account/bookings?type=class',
-  }),
+  class_changed: (v, brand) =>
+    moved({
+      thing: 'class',
+      label: 'Class',
+      stands: ["Your booking stands. If you can't make it, cancel from your bookings.", v.cancel_line].filter(Boolean).join(' '),
+      path: '/account/bookings?type=class',
+    })(v, brand),
 
   /* Private sessions */
 

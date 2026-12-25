@@ -46,9 +46,11 @@ export interface ClassBookingRow {
   code: string
   /**
    * When the studio's class Cancellation Window opens, read now: a cancel after
-   * this instant is a Late cancel.
+   * this instant is a Late cancel. The class's start when `classMoved`.
    */
   cancelDeadline: Date
+  /** The studio changed the class's start time under this booking: free to cancel until it starts. */
+  classMoved: boolean
   /** The package that paid; null when none did. */
   clientPackageId: string | null
   /** `classpass`: made on ClassPass, so cancelled there, not here. */
@@ -76,6 +78,7 @@ const baseSelect = {
   qrToken: bookings.qrToken,
   code: bookings.code,
   source: bookings.source,
+  classMovedAt: bookings.classMovedAt,
 }
 
 type Raw = {
@@ -99,6 +102,7 @@ type Raw = {
   qrToken: string
   code: string
   source: BookingSource
+  classMovedAt: Date | null
 }
 
 const HOUR_MS = 3_600_000
@@ -122,7 +126,8 @@ function toRow(r: Raw, windowHours: number): ClassBookingRow {
     state: r.state as ClassBookingRow['state'],
     qrToken: r.qrToken,
     code: r.code,
-    cancelDeadline: new Date(r.startsAt.getTime() - windowHours * HOUR_MS),
+    cancelDeadline: r.classMovedAt ? r.startsAt : new Date(r.startsAt.getTime() - windowHours * HOUR_MS),
+    classMoved: r.classMovedAt !== null,
     clientPackageId: r.clientPackageId,
     source: r.source,
   }
@@ -220,6 +225,7 @@ export async function listCancelledClassBookings(
           wasWithinWindow: r.recordWithinWindow,
           wasWithinCap: r.recordWithinCap,
           cancelledAt: r.recordCancelledAt,
+          classMovedAt: r.classMovedAt,
         }),
       }),
     }

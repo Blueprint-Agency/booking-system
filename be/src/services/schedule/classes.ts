@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { bookings, classes } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
@@ -16,6 +16,7 @@ import {
   type RosterAssignment,
   type RosterPatch,
 } from './roster'
+import { mergeRoster, type RosterEntry } from './roster-merge'
 
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
@@ -199,6 +200,33 @@ export async function previewClassRuleChange(tenantId: string, id: string, rule:
   return previewRuleChange(tenantId, id, await validateRule(db, tenantId, rule))
 }
 
+const INSTRUCTOR_FIELDS: readonly string[] = [
+  'mainInstructorId',
+  'supportingInstructors',
+  'supportingInstructorIds',
+  'instructorPaySgd',
+] satisfies (keyof UpdateClassInput)[]
+
+/** Whether an edit names instructors, and nothing but instructors and their pay. */
+function namesOnlyInstructors(patch: UpdateClassInput): boolean {
+  const named = Object.entries(patch).flatMap(([field, value]) => (value === undefined ? [] : [field]))
+  return named.length > 0 && named.every(field => INSTRUCTOR_FIELDS.includes(field))
+}
+
+/**
+ * Whether an edit changes the pay of someone who keeps the place they have. After
+ * the start pay is set in Finance; the class's edit may only price a person it
+ * puts in a place.
+ */
+function repricesWhoStays(before: RosterEntry[], patch: RosterPatch): boolean {
+  const merged = mergeRoster(before, patch)
+  // A roster the merge refuses is refused by `replaceRoster`, with its reason.
+  if (!merged.ok) return false
+  return merged.roster.some(now =>
+    before.some(was => was.role === now.role && was.instructorId === now.instructorId && was.paySgd !== now.paySgd),
+  )
+}
+
 export async function updateClass(
   tenantId: string,
   id: string,
@@ -226,6 +254,8 @@ export async function updateClass(
 
     // Once a class has started it is a record of what happened, not a plan — moving,
     // repricing or resizing it rewrites history under the people who already sat in it.
+    // The one part still put right is who taught it (`namesOnlyInstructors`), so the
+    // person who really did is paid. Admin only: this is reached by their route alone.
     // Same predicate every read path uses (policy/event-state.ts).
     const now = clockNow()
     const state = computeEventState({
@@ -234,20 +264,24 @@ export async function updateClass(
       lifecycle: existing.lifecycle,
       now,
     })
-    if (state !== 'scheduled') throw new ConflictError(`class_${state}`)
+    const started = state === 'ongoing' || state === 'completed'
+    if (state !== 'scheduled' && !(started && namesOnlyInstructors(patch))) throw new ConflictError(`class_${state}`)
 
     const newStartsAt = patch.startsAt ?? existing.startsAt
     const newEndsAt = patch.endsAt ?? existing.endsAt
     assertEndsAfterStart(newStartsAt, newEndsAt)
     // Nor may an edit make an upcoming class one that has already started: that is
     // the guard above's state reached by a typo, and from it there is no way back —
-    // no edit, no class cancel to refund its bookings, and its Instructor Pay owed.
-    if (newStartsAt <= now) throw new BadRequestError('starts_at_in_past')
-    assertHasCapacity({
-      capacityOnline: patch.capacityOnline ?? existing.capacityOnline,
-      capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
-      capacityBuffer: patch.capacityBuffer ?? existing.capacityBuffer,
-    })
+    // its time can't be edited, nor the class cancelled to refund its bookings, and
+    // its Instructor Pay is owed.
+    if (!started) {
+      if (newStartsAt <= now) throw new BadRequestError('starts_at_in_past')
+      assertHasCapacity({
+        capacityOnline: patch.capacityOnline ?? existing.capacityOnline,
+        capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
+        capacityBuffer: patch.capacityBuffer ?? existing.capacityBuffer,
+      })
+    }
 
     // Online capacity can't drop below the members already holding an online seat.
     // Buffer and overbook seats are staff's and don't count against it.
@@ -293,20 +327,27 @@ export async function updateClass(
         ? { supportingInstructorIds: patch.supportingInstructorIds }
         : {}),
     }
+    if (started && repricesWhoStays(await readRoster(tenantId, { kind: 'class', id }, tx), rosterPatch)) {
+      throw new ConflictError(`class_${state}`)
+    }
 
     // A new roster, or the same roster at a new time, can put someone in two
-    // places at once. Ask about whoever the class will END UP with.
+    // places at once. Ask about whoever the class will END UP with. Not once it has
+    // started: who taught it is a fact, whatever the rota or their leave says, and
+    // two instructors who swapped classes could never be put right one at a time.
     const movesRoster = touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined
-    await assertAvailable(
-      tx,
-      tenantId,
-      eventSubjects(
-        movesRoom ? newRoomId : null,
-        movesRoster ? await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch) : [],
-      ),
-      { startsAt: newStartsAt, endsAt: newEndsAt },
-      { kind: 'class', id },
-    )
+    if (!started) {
+      await assertAvailable(
+        tx,
+        tenantId,
+        eventSubjects(
+          movesRoom ? newRoomId : null,
+          movesRoster ? await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch) : [],
+        ),
+        { startsAt: newStartsAt, endsAt: newEndsAt },
+        { kind: 'class', id },
+      )
+    }
     const rule = patch.packageRule ? await validateRule(tx, tenantId, patch.packageRule) : undefined
 
     const set: Partial<typeof classes.$inferInsert> = {}
@@ -322,8 +363,8 @@ export async function updateClass(
 
     // Who was booked before the edit, for the emails a move owes them: a rule
     // change below can promote someone who never knew the old time.
-    const movesClass =
-      newStartsAt.getTime() !== existing.startsAt.getTime() || newLocationId !== existing.locationId
+    const movesStart = newStartsAt.getTime() !== existing.startsAt.getTime()
+    const movesClass = movesStart || newLocationId !== existing.locationId
     const bookedBefore = movesClass
       ? await tx
           .select({ id: bookings.id })
@@ -342,6 +383,24 @@ export async function updateClass(
         .where(and(eq(classes.tenantId, tenantId), eq(classes.id, id)))
         .returning()
       row = rows[0]!
+    }
+
+    // Whoever held a booking for the old time may cancel free until the class
+    // starts (policy/evaluate-cancellation.ts). Before the rule change below: one
+    // it promotes is booked for the new time. This is the one place a class's
+    // start time changes. A ClassPass booking is ClassPass's to cancel.
+    if (movesStart) {
+      await tx
+        .update(bookings)
+        .set({ classMovedAt: now })
+        .where(
+          and(
+            eq(bookings.tenantId, tenantId),
+            eq(bookings.classId, id),
+            eq(bookings.state, 'confirmed'),
+            ne(bookings.source, 'classpass'),
+          ),
+        )
     }
 
     if (touchesRoster) {

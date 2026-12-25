@@ -69,6 +69,8 @@ export interface SessionAssignedPayload {
   supporting: boolean
   /** Set for a series: "every Tuesday at 7:00 pm from Tue 28 Oct". Its `sessionId` is the first class. */
   series: { weekday: string; time: string; from: string } | null
+  /** The class had already started: a correction of who taught it, not a class to come. */
+  started?: boolean
 }
 
 /** `class_cancelled_by_instructor`: the class, who cancelled it, why, and what it cost. */
@@ -243,7 +245,9 @@ const compose: { [K in StaffUpdateKind]: (p: UpdatePayloads[K], role: StaffRole)
     // Whose corporate session it is: the snapshot calls it "a corporate session for {client}".
     const client = p.sessionKind === 'corporate' ? p.what.replace(/^a corporate session for /, '') : null
     return {
-      title: `New ${p.series ? 'weekly ' : ''}${assignedName(p)}`,
+      title: p.started
+        ? `Recorded as your ${assignedName(p)}`
+        : `New ${p.series ? 'weekly ' : ''}${assignedName(p)}`,
       detail: joinParts(
         client,
         p.series ? `${p.series.weekday}s ${p.series.time} from ${p.series.from}` : p.when,
@@ -309,7 +313,8 @@ type UpdateRow = typeof staffUpdates.$inferSelect
  * folded into an unread one, so what is new still shows as new.
  *
  * Of the `session_changed` Updates only `BURST_CHANGES` fold: being taken off a
- * session, or given a different lead, matters on its own.
+ * session, or given a different lead, matters on its own. So does being recorded
+ * on a class that had started: it is not one "added to your schedule".
  *
  * `inBurst` and `sameBurst` (over rows) and `inBurstSql` and `unreadUpdateCount`
  * (in SQL) are the same rule: change both together.
@@ -320,11 +325,11 @@ const BURST_GAP_MS = 10 * 60 * 1000
 
 /** Whether an Update is of a sort that folds at all. */
 const inBurst = (r: UpdateRow): boolean =>
-  BURST_KINDS.includes(r.kind) ||
+  (BURST_KINDS.includes(r.kind) && !(r.payload as Partial<SessionAssignedPayload>).started) ||
   (r.kind === 'session_changed' && BURST_CHANGES.includes((r.payload as SessionChangedPayload).change))
 
 const inBurstSql = sql`(
-  ${staffUpdates.kind}::text in ${BURST_KINDS}
+  (${staffUpdates.kind}::text in ${BURST_KINDS} and coalesce(${staffUpdates.payload} ->> 'started', 'false') <> 'true')
   or (${staffUpdates.kind}::text = 'session_changed' and coalesce(${staffUpdates.payload} ->> 'change' in ${BURST_CHANGES}, false))
 )`
 

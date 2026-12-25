@@ -42,7 +42,8 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   class_rule_cancelled: ['client_name', 'class_name', 'date', 'package_name', 'refund_line'],
   // `kind` is `class` or `pt`; `title` the class's name, or the instructor's.
   booking_cancelled_by_studio: ['client_name', 'kind', 'title', 'date', 'refund_line'],
-  class_changed: MOVED,
+  // `cancel_line` is `./send-notices.ts:movedClassCancelLine`, empty where there is nothing true to add.
+  class_changed: [...MOVED, 'cancel_line'],
 
   // `starts_at` is every time the member proposed, on the two emails about a request.
   pt_request_submitted: ['client_name', 'starts_at'],

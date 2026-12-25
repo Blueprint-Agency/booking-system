@@ -175,6 +175,15 @@ test("PT-192 once a class type is picked, a PT package of another Entity is grey
   assert.equal(initialPtPick(ptPickRows([packages[1]!, packages[0]!], "1on1", 1, SG, null, NOW, "e-yoga")), "yoga");
 });
 
+test("RFD-52 a PT package being refunded is greyed with that reason, and the next one that can pay starts ticked", () => {
+  const rows = ptPickRows([pt({ id: "going", refundInProgress: true }), pt({ id: "next" })], "1on1", 1, SG);
+  assert.deepEqual(rows.map((r) => [r.pkg.id, r.eligible, r.reason]), [
+    ["going", false, "Being refunded"],
+    ["next", true, null],
+  ]);
+  assert.equal(initialPtPick(rows), "next");
+});
+
 test("the first package that can pay starts ticked; none when nothing can", () => {
   const rows = ptPickRows([pt({ id: "empty", creditsOrSessionsRemaining: 0 }), pt({ id: "full" })], "1on1", 1, SG);
   assert.equal(initialPtPick(rows), "full");

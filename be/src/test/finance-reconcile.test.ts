@@ -37,6 +37,7 @@ const FIRST_ADDON_MONTH = span(600, 630)
 const SECOND_ADDON_MONTH = span(660, 690)
 const DUPLICATE_ADDON_MONTH = span(700, 730)
 const ATTACHED_ADDON_MONTH = span(800, 830)
+const REFUND_LOCATION_MONTH = span(900, 930)
 
 type Line = {
   kind: string
@@ -339,7 +340,9 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const both = span(600, 690)
     const atLocation = await ledger({ ...both, location: locationId })
     assert.deepEqual(addOnRows(atLocation).map(r => r[1]), [100, 120])
-    assert.equal(new Set(atLocation.rows.map(r => `${r.kind}:${r.id}`)).size, 2, 'two rows a table can tell apart')
+    // And the first one's Refund beside them (FIN-83).
+    assert.deepEqual(atLocation.rows.map(r => r.kind).sort(), ['addon', 'addon', 'refund'])
+    assert.equal(new Set(atLocation.rows.map(r => `${r.kind}:${r.id}`)).size, 3, 'rows a table can tell apart')
     assert.deepEqual(addOnRows(await ledger({ ...both, entity: 'none' })).map(r => r[1]), [100, 120])
     assert.deepEqual(addOnRows(await ledger({ ...both, location: 'unattributed' })), [])
 
@@ -515,7 +518,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const beforeAtLocation = await ledger(atLocation)
     assert.equal(before.rows.length, 4, 'three tickets and a Refund')
     assert.deepEqual(before.totals, totals)
-    assert.equal(beforeAtLocation.rows.length, 3, 'the tickets sit under the workshop’s Location')
+    assert.equal(beforeAtLocation.rows.length, 4, 'the tickets, and the Refund of one, sit under the workshop’s Location')
 
     const res = await harness.app.request(`/api/v1/portal/admin/clients/${ivy}/permanently`, { method: 'DELETE', headers: admin })
     assert.equal(res.status, 200, await res.text())
@@ -574,6 +577,45 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.deepEqual([ticket.list_price_sgd, ticket.paid_sgd, ticket.discount_sgd], [90, 81, 9])
     assert.equal(ticket.user_name, null)
     assert.deepEqual(l.totals, { gross_sgd: 90, discounts_sgd: 9, refunds_sgd: 0, instructor_pay_sgd: 0, net_sgd: 81 })
+  })
+
+  test('FIN-83 a Refund sits under its sale’s Location, so a Location’s Net has the return taken off; one of a sale with no Location stays Unattributed', async () => {
+    const lee = await member('lee-refunds')
+    // A plan with a Home Location, refunded in full.
+    const planPurchase = await purchase(lee, 'class_package', '200.00', { status: 'refunded', createdAt: at(902) })
+    const planRefund = await payment(lee, planPurchase, 'class_package', '200.00', at(902), { refundedAt: at(910) })
+    await plan(lee, at(902), '200.00', { unlimited: true, purchaseId: planPurchase, active: false })
+    // A plan kept, whose Add-On was bought on its own and refunded on its own.
+    const keptPurchase = await purchase(lee, 'class_package', '300.00', { status: 'paid', createdAt: at(903) })
+    await payment(lee, keptPurchase, 'class_package', '300.00', at(903))
+    const kept = await plan(lee, at(903), '300.00', { unlimited: true, addOn: '40.00', purchaseId: keptPurchase })
+    const addOnPurchase = await purchase(lee, 'cross_location_add_on', '40.00', { status: 'refunded', createdAt: at(904) })
+    const addOnRefund = await payment(lee, addOnPurchase, 'class_package', '40.00', at(904), {
+      clientPackageId: kept,
+      refundedAt: at(911),
+    })
+    // A credit pack names no Location, so neither does its Refund.
+    const packPurchase = await purchase(lee, 'class_package', '90.00', { status: 'refunded', createdAt: at(905) })
+    const packRefund = await payment(lee, packPurchase, 'class_package', '90.00', at(905), { refundedAt: at(912) })
+    await plan(lee, at(905), '90.00', { purchaseId: packPurchase, active: false })
+    // Sold before the studio came to the platform: refunded with no payment here.
+    const migrated = await purchase(lee, 'class_package', '70.00', { status: 'refunded', createdAt: at(906) })
+    await harness.db.update(schema.purchases).set({ refundedAt: at(913) }).where(eq(schema.purchases.id, migrated))
+    await plan(lee, at(906), '70.00', { unlimited: true, purchaseId: migrated, active: false })
+
+    const here = await ledger({ ...REFUND_LOCATION_MONTH, location: locationId })
+    for (const [id, amount] of [[planRefund, -200], [addOnRefund, -40], [migrated, -70]] as const) {
+      const row = only(here, id, 'refund')
+      assert.equal(row.location_id, locationId)
+      assert.equal(row.paid_sgd, amount)
+    }
+    assert.equal(rowsOf(here, packRefund).length, 0)
+    // Sold 200 + 300 + 40 + 70, returned 200 + 40 + 70: only the plan kept is left.
+    assert.deepEqual(here.totals, { gross_sgd: 610, discounts_sgd: 0, refunds_sgd: 310, instructor_pay_sgd: 0, net_sgd: 300 })
+
+    const nowhere = await ledger({ ...REFUND_LOCATION_MONTH, location: 'unattributed' })
+    assert.equal(only(nowhere, packRefund, 'refund').location_id, null)
+    assert.deepEqual(nowhere.totals, { gross_sgd: 90, discounts_sgd: 0, refunds_sgd: 90, instructor_pay_sgd: 0, net_sgd: 0 })
   })
 
   test('FIN-78 the CSV export starts with a UTF-8 byte-order mark, so Excel reads its names and dashes as written', async () => {

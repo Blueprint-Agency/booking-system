@@ -640,24 +640,29 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(pkg.creditsOrSessionsRemaining, 10, 'the credit came back once, before the Void')
   })
 
-  test('RFD-41 a package whose Refund is asked for but has not landed keeps paying until it lands; then a booking made and a credit returned in between are undone with it, and nothing pays from it again', async () => {
+  test('RFD-41 a package whose Refund is asked for but has not landed pays for nothing new; once it lands, a booking still standing and a credit returned in between are undone with it, and nothing pays from it again', async () => {
     const kit = await member(one, 'Kit Pending')
     const paid = await buy(one, kit, 'bundle')
     const first = await book(kit, await addClass(one, 3 * DAY + 3 * HOUR))
     assert.equal(first.status, 201, JSON.stringify(first.body))
-    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 9)
+    const standing = await book(kit, await addClass(one, 4 * DAY + 3 * HOUR))
+    assert.equal(standing.status, 201, JSON.stringify(standing.body))
+    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 8)
 
     const from = refundCalls().length
     assert.equal((await refundPackage(adminAtOne, kit, paid)).status, 200)
     // Asked for, not landed: the provider has the request and nothing here has moved.
     const asked = await packageRow(paid.clientPackageId)
     assert.equal(asked.active, true)
-    assert.equal(asked.creditsOrSessionsRemaining, 9)
+    assert.equal(asked.creditsOrSessionsRemaining, 8)
     assert.equal((await purchaseRow(paid.purchaseId)).status, 'paid')
 
-    // In that window the package still pays, and a cancel still returns its credit.
-    const during = await book(kit, await addClass(one, 4 * DAY + 3 * HOUR))
-    assert.equal(during.status, 201, JSON.stringify(during.body))
+    // In that window the package pays for nothing new, and a cancel still returns its credit.
+    const during = await book(kit, await addClass(one, 4 * DAY + 5 * HOUR))
+    assert.equal(during.status, 409, JSON.stringify(during.body))
+    assert.equal(during.body.error, 'package_refund_in_progress')
+    assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 8)
+    assert.equal((await bookingRow(standing.body.booking_id)).state, 'confirmed')
     const cancelled = await reply(
       await harness.app.request(`/api/v1/me/bookings/${first.body.booking_id}`, { method: 'DELETE', headers: kit.headers }),
     )
@@ -666,15 +671,15 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal((await packageRow(paid.clientPackageId)).creditsOrSessionsRemaining, 9)
 
     // The Refund lands. The whole package is Voided, the credit that came back
-    // while it was pending with it, and the booking made in the window is cancelled
+    // while it was pending with it, and the booking still standing is cancelled
     // returning nothing: the member has their money and no class on it.
     await settle(from)
     await assertRefunded(paid.purchaseId)
     assert.equal((await packageRow(paid.clientPackageId)).active, false)
-    const dropped = await bookingRow(during.body.booking_id)
+    const dropped = await bookingRow(standing.body.booking_id)
     assert.equal(dropped.state, 'cancelled')
     assert.equal(dropped.refundOutcome, 'n_a')
-    assert.equal((await cancellationsOf(during.body.booking_id))[0]?.source, 'system')
+    assert.equal((await cancellationsOf(standing.body.booking_id))[0]?.source, 'system')
 
     const later = await book(kit, await addClass(one, 5 * DAY + 3 * HOUR))
     assert.notEqual(later.status, 201, 'a Voided package pays for nothing, whatever balance it was left holding')

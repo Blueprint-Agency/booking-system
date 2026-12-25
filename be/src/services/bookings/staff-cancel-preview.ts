@@ -22,6 +22,8 @@ export interface StaffCancelInput {
   packageName: string | null
   packageKind: string | null
   startsAt: Date | null
+  /** The studio changed the class's start time under this booking (`bookings.class_moved_at`). */
+  classMoved: boolean
 }
 
 export interface StaffCancelPreview {
@@ -35,6 +37,8 @@ export interface StaffCancelPreview {
   unlimited: boolean
   /** Inside the studio's class Cancellation Window (or started). */
   late: boolean
+  /** The member could cancel free themself until the class starts, inside the window or not. */
+  freeAsMoved: boolean
 }
 
 /** Whether the portal offers "Cancel booking" on it. `cancelBooking` has the final say. */
@@ -53,10 +57,19 @@ export function staffCancelPreview(b: StaffCancelInput, windowHours: number, now
     packageName: b.packageName,
     unlimited: b.packageKind === 'unlimited',
     late: b.startsAt !== null && insideCancelWindow(b.startsAt, windowHours, now),
+    freeAsMoved: b.classMoved && b.startsAt !== null && now < b.startsAt,
   }
 }
 
 /** The wire shape, shared by the roster and the member-booking view. */
 export function staffCancelPreviewJson(p: StaffCancelPreview | null) {
-  return p && { credits: p.credits, package_name: p.packageName, unlimited: p.unlimited, late: p.late }
+  return (
+    p && {
+      credits: p.credits,
+      package_name: p.packageName,
+      unlimited: p.unlimited,
+      late: p.late,
+      free_as_moved: p.freeAsMoved,
+    }
+  )
 }

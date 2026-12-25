@@ -73,6 +73,7 @@ test("PAY-25 the refusals a checkout can meet each get a member-facing sentence"
     ERROR_CODES.cross_location_plan_not_live,
     ERROR_CODES.cross_location_requires_unlimited,
     ERROR_CODES.cross_location_nothing_to_charge,
+    ERROR_CODES.package_refund_in_progress,
     ERROR_CODES.client_package_not_found,
     ERROR_CODES.vendor_timeout,
     ERROR_CODES.rate_limited,

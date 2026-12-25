@@ -13,7 +13,8 @@
  *   - Client source, class: allowed until the class starts (`class_started` after).
  *     Inside the window it is a Late cancel — the credit is kept. In time, the credit
  *     comes back while the member is under the cap, or always with the cap off
- *     (evaluateCancellation).
+ *     (evaluateCancellation). A class the studio moved to another time under the
+ *     booking is cancelled free until it starts, window and cap or not.
  *   - Client source, PT: refused inside the PT window (`cancellation_window_passed`).
  *   - Staff source, PT: refused once the session has started (`session_already_started`).
  *   - Unlimited bookings debited 0 credits → nothing to return; seat is released and the
@@ -170,6 +171,7 @@ export async function cancelBookingInTx(
       seat: bookings.seat,
       used: bookings.creditsOrSessionsUsed,
       bookedVia: bookings.source,
+      classMovedAt: bookings.classMovedAt,
     })
     .from(bookings)
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
@@ -219,6 +221,7 @@ export async function cancelBookingInTx(
           kind: cancelKind,
           sessionStartsAt,
           now,
+          classMoved: bk.classMovedAt !== null,
         })
 
   // A member's PT session is a HARD deadline: inside its window — or after it
@@ -312,7 +315,8 @@ export async function cancelBookingInTx(
   }
 
   // 5. Record the cancellation. Only `source='client'` rows count toward the
-  // member's cap, whatever the refund outcome; a staff row never does.
+  // member's cap, whatever the refund outcome, and not those of a moved class; a
+  // staff row never does.
   const cancelledByStaffId = source === 'admin' || source === 'instructor' ? (actorStaffId ?? null) : null
   await tx.insert(cancellations).values({
     tenantId,

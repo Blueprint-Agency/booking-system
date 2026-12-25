@@ -1,20 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, type Api } from "./api";
-import { markNoShow, markRefusal, markedStates, noShowConfirmCopy, offersNoShow, undoMark } from "./attendance";
+import {
+  decidesNoShows,
+  markNoShow,
+  markRefusal,
+  markedStates,
+  noShowConfirmCopy,
+  offersNoShow,
+  undoMark,
+} from "./attendance";
 
 const START = "2031-05-01T10:00:00.000Z";
 const at = (iso: string) => new Date(iso);
 
-test("CHK-34 No-show is offered to an Admin on an undecided row from the session's start, never to an Instructor", () => {
+test("CHK-34 No-show is offered on an undecided row from the session's start: to an Admin on a class or a private session, to an Instructor on a class alone", () => {
   const pending = { check_in_state: "pending" } as const;
-  assert.equal(offersNoShow("admin", pending, START, at("2031-05-01T09:59:59.999Z")), false);
-  assert.equal(offersNoShow("admin", pending, START, at(START)), true);
-  assert.equal(offersNoShow("admin", pending, START, at("2031-05-03T10:00:00.000Z")), true, "after it has ended too");
-  assert.equal(offersNoShow("instructor", pending, START, at("2031-05-01T11:00:00.000Z")), false);
-  for (const check_in_state of ["attended", "no_show", "n_a"] as const) {
-    assert.equal(offersNoShow("admin", { check_in_state }, START, at("2031-05-01T11:00:00.000Z")), false);
+  for (const [audience, kind] of [["admin", "class"], ["admin", "pt"], ["instructor", "class"]] as const) {
+    assert.equal(offersNoShow(audience, pending, START, at("2031-05-01T09:59:59.999Z"), kind), false);
+    assert.equal(offersNoShow(audience, pending, START, at(START), kind), true);
+    assert.equal(offersNoShow(audience, pending, START, at("2031-05-03T10:00:00.000Z"), kind), true, "after it has ended too");
+    for (const check_in_state of ["attended", "no_show", "n_a"] as const) {
+      assert.equal(offersNoShow(audience, { check_in_state }, START, at("2031-05-01T11:00:00.000Z"), kind), false);
+    }
   }
+  assert.equal(offersNoShow("instructor", pending, START, at("2031-05-01T11:00:00.000Z"), "pt"), false);
+  assert.equal(decidesNoShows("instructor", "class"), true, "and so its undo");
+  assert.equal(decidesNoShows("instructor", "pt"), false);
 });
 
 test("CHK-34 a mark and its undo move the booking's state and its check-in state together", () => {
@@ -33,11 +45,13 @@ test("CHK-34 the confirmation says the credit stays spent and that it can be und
 test("CHK-34 marking and undoing call the backend's own routes", async () => {
   const calls: unknown[] = [];
   const api = { post: async (path: string, body?: unknown) => void calls.push([path, body]) } as unknown as Api;
-  await markNoShow(api, "b1");
+  await markNoShow(api, "admin", "b1");
+  await markNoShow(api, "instructor", "b2");
   await undoMark(api, "admin", "b1");
   await undoMark(api, "instructor", "b2");
   assert.deepEqual(calls, [
     ["/portal/admin/bookings/b1/no-show", undefined],
+    ["/portal/instructor/bookings/b2/no-show", undefined],
     ["/portal/admin/check-in/manual", { booking_id: "b1", attended: false }],
     ["/portal/instructor/check-in/manual", { booking_id: "b2", attended: false }],
   ]);

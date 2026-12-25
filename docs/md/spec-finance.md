@@ -122,7 +122,7 @@ Every Money Event is filed under an Entity (`be/CONTEXT.md` § Entity) or under 
 
 ### Location
 
-Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which is a first-class filter value and not a null hole. Filtering to a Location excludes Unattributed rows; filtering to Unattributed shows only them.
+Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which is a first-class filter value and not a null hole. A Refund sits under the Location of the sale it reverses (`services/finance/location.ts`), so a Location's Net has its returns taken off; a Refund of an Unattributed sale is Unattributed. Filtering to a Location excludes Unattributed rows; filtering to Unattributed shows only them.
 
 ### Editing
 

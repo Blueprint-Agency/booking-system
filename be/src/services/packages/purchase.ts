@@ -8,7 +8,7 @@ import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
-import type { Tx } from './ledger'
+import { isBeingRefunded, type Tx } from './ledger'
 import { computeActive, crossLocationMonths, crossLocationPriceSgd } from './validity'
 import { classPackageTerms, ptPackageTerms, soldTermsForKind, type SoldTerms } from './sold-terms'
 import { logger } from '../../shared/logger'
@@ -307,8 +307,8 @@ export interface CrossLocationQuote {
  * that cannot carry one. Run BEFORE Stripe: a refusal after payment charges a
  * member for nothing.
  *
- * The plan must be the member's own, an Unlimited Plan, still live, and without
- * an Add-On already — one per plan, never two (§5).
+ * The plan must be the member's own, an Unlimited Plan, still live, not being
+ * refunded, and without an Add-On already — one per plan, never two (§5).
  */
 export async function quoteCrossLocationAddOn(
   tenantId: string,
@@ -334,6 +334,13 @@ export async function quoteCrossLocationAddOn(
   }
   if (plan.crossLocationPaidSgd !== null) {
     throw new ConflictError('cross_location_already_added')
+  }
+  // The plan is on its way out, and an Add-On is a Purchase of its own: the
+  // plan's Refund would not give its money back.
+  if (await isBeingRefunded(db, tenantId, plan.id)) {
+    throw new ConflictError('package_refund_in_progress', {
+      message: "That package is being refunded, so an add-on can't be bought for it.",
+    })
   }
   const rateSgd = await readCrossLocationRateSgd(tenantId)
   // A Dormant plan prices at its full stored Duration; an Activated one at the

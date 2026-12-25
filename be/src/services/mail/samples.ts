@@ -38,6 +38,7 @@ const SAMPLE_VALUES: Record<string, string> = {
   was_when: CLASS_AT,
   where: 'Harbour',
   was_where: '',
+  cancel_line: 'The time changed, so you can cancel free until the class starts.',
   location: 'Harbour',
   cancel_by: when('2026-10-04T07:00:00+08:00'),
   code: '482915',

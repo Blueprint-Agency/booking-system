@@ -238,6 +238,7 @@ export const ERROR_CODES = {
   package_has_live_bookings: 'package_has_live_bookings',
   package_not_consumable: 'package_not_consumable',
   package_not_found: 'package_not_found',
+  package_refund_in_progress: 'package_refund_in_progress',
   package_requires_validity_days: 'package_requires_validity_days',
   package_rule_empty: 'package_rule_empty',
   package_rule_invalid_package: 'package_rule_invalid_package',

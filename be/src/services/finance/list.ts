@@ -36,6 +36,7 @@ import { ADD_ON_ATTACHED_REASON } from '../packages/adjust'
 import type { KeptWorkshopTicket } from '../clients/kept-workshop-ticket'
 import { NO_ENTITY, nameEntities, purchaseEntities } from './entity'
 import type { MoneyEvent, MoneyEventType } from './events'
+import { saleLocations } from './location'
 import { offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
 
 /**
@@ -584,6 +585,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     ],
     refundRows.flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
   )
+  // Each Refund sits under its sale's Location, so filtering to one shows both.
+  const soldAt = await saleLocations(tenantId, [
+    ...refundRows.map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
+    ...migratedRefundRows.map(r => ({ purchaseId: r.id, planId: null })),
+  ])
 
   const events: MoneyEvent[] = []
 
@@ -723,6 +729,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       id: r.id,
       // A Standalone Add-On's own Purchase bought no plan, so its payment's plan answers.
       entityId: filedUnder.ofPurchase(r.purchaseId, r.clientPackageId),
+      ...soldAt(r.purchaseId, r.clientPackageId),
       // Guarded by isNotNull above; the cast is the query's shape, not a guess.
       occurredAt: r.refundedAt as Date,
       party: r.clientName,
@@ -740,6 +747,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       type: 'refund',
       id: r.id,
       entityId: filedUnder.ofPurchase(r.id),
+      ...soldAt(r.id),
       occurredAt: r.refundedAt as Date,
       party: r.clientName,
       // The whole sale back. A refunded Purchase holds nothing, so its total is what went back.

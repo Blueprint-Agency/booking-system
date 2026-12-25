@@ -15,11 +15,10 @@ import {
   OVERLAY_PANEL_CENTRED,
 } from "@/components/ui/styles";
 import {
+  bookingCancelLine,
   canCancelClass,
-  cancelDeadlineLine,
   cancelledStanding,
   CLASSPASS_CANCEL_LINE,
-  isLate,
   memberCanCancel,
 } from "@/lib/cancellation-copy";
 import { classLength } from "@/lib/class-detail";
@@ -204,7 +203,7 @@ export function BookedClassOverlay({
               </Fact>
               {open && (
                 <Fact icon={<Hourglass />} label="Cancellation">
-                  {cancellable ? cancelDeadlineLine(isLate(b.cancel_deadline), deadline) : CLASSPASS_CANCEL_LINE}
+                  {cancellable ? bookingCancelLine(b, deadline) : CLASSPASS_CANCEL_LINE}
                 </Fact>
               )}
               {cancelled && b.outcome_line && (

@@ -188,7 +188,8 @@ export async function submitPtRequest(
 
     // Debit through the credit ledger: it re-derives `active` and writes the
     // credit-movement audit row, so the cancel/expiry refund is reversible to
-    // the exact package (backend-architecture §4, parity with classes).
+    // the exact package (backend-architecture §4, parity with classes). It also
+    // refuses a package being refunded (`package_refund_in_progress`).
     await debitCredits(tx, {
       tenantId,
       clientId: input.clientId,

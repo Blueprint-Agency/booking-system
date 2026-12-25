@@ -809,6 +809,7 @@ The previously-specified `instructor_availability_recurring` and `instructor_ava
 | classpass_reservation_id | text | nullable — ClassPass's reservation ID, set exactly when `source` = `classpass`; unique per Tenant where not null (`bookings_classpass_reservation_unique`), so one reservation books once. CHECK `bookings_classpass_shape`: a ClassPass booking is a class booking with no `client_package_id` |
 | booked_at | timestamptz | not null |
 | cancelled_at | timestamptz | nullable |
+| class_moved_at | timestamptz | nullable — when the studio changed the start time of the class under this confirmed booking. Set, the member may cancel free until the class starts and it does not count toward the cap; never cleared |
 
 Workshop bookings cover **the tier**, not individual days. Per-day attendance / waitlist offerings are derived: the tier's `workshop_tier_days` rows enumerate which days the booking grants access to. Per-day capacity counts are computed by joining `bookings → workshop_tier_days` and counting confirmed rows whose tier covers that day. See `lib/capacity.ts:getWorkshopDayBookedCount(workshop_day_id)`.
 
@@ -979,7 +980,7 @@ id, slug (text unique per Tenant), subject (text), body_html (text), updated_at,
 | Slug | Sent by | To | Says |
 |---|---|---|---|
 | `booking_cancelled_by_studio` | `services/bookings/cancel.ts`, a staff cancel of one booking (`/bookings/:id/cancel`, source `admin` or `instructor`, #320) | the member | the studio cancelled it, the class still runs, and whether the credits (sessions) were returned or kept, or that it used none; on a ClassPass booking, to ask ClassPass about its credits |
-| `class_changed` | `services/schedule/classes.ts:updateClass`, an edit that moves `starts_at` or the Location | every member with a confirmed booking since before the edit, not a ClassPass booking, nor one the same edit promoted from the waitlist | the new time or place beside the old; the booking stands |
+| `class_changed` | `services/schedule/classes.ts:updateClass`, an edit that moves `starts_at` or the Location | every member with a confirmed booking since before the edit, not a ClassPass booking, nor one the same edit promoted from the waitlist | the new time or place beside the old; the booking stands, and after a new time it is free to cancel until the class starts |
 | `pt_session_changed` | `services/pt-sessions/schedule.ts:updatePtSession`, the same for a private session; nothing for one that had already started, unless it moves to a time still to come | every member who was on it and still is (a partner who left on a type change gets `booking_cancelled_by_studio`) | the same |
 | `workshop_changed` | `services/workshops/tell-attendees.ts`, round every admin save of a workshop's days or Location | every holder of a ticket that covers a moved day still to come, or of any when the Location moved; one email per save | the new times and place beside the old |
 | `complimentary_removed` | `services/packages/complimentary.ts`, a Remove that cancelled something (a 2-on-1 partner gets `booking_cancelled_by_studio`) | the member | the package, and each booking and pending request it cancelled |

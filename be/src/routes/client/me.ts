@@ -86,6 +86,8 @@ function serializeClientPackage(r: Awaited<ReturnType<typeof listClientPackages>
     // Who this PT package's sessions are with. Null means open to any
     // instructor — the member surface reads the null and never re-derives it.
     bound_instructor: r.boundInstructor,
+    // The studio is refunding it: still live, but it can't pay for anything new.
+    refund_in_progress: r.refundInProgress,
   }
 }
 

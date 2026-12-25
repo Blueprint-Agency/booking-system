@@ -12,7 +12,7 @@ import type { ClassBookingRow } from './list'
 import { settleCancel } from './refund-outcome'
 
 interface CancelPreview {
-  /** Inside the class's window: a Late cancel, the credit kept. */
+  /** A Late cancel, the credit kept: inside the class's window, and the studio had not moved the class. */
   late: boolean
   /** Whether the credits spent come back to the package. */
   creditBack: boolean
@@ -41,6 +41,7 @@ export async function previewMemberClassCancel(
     kind: 'class',
     sessionStartsAt: booking.startsAt,
     now,
+    classMoved: booking.classMoved,
   })
   const { refundFired } = settleCancel({
     kind: 'class',
@@ -50,7 +51,7 @@ export async function previewMemberClassCancel(
     returnable: booking.clientPackageId !== null,
   })
   return {
-    late: !evaluation.wasWithinWindow,
+    late: !evaluation.wasWithinWindow && !booking.classMoved,
     creditBack: refundFired,
     credits: booking.creditsUsed,
     unlimited: booking.wasUnlimited,

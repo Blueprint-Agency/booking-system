@@ -163,6 +163,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       code: bookings.code,
       seat: bookings.seat,
       source: bookings.source,
+      classMovedAt: bookings.classMovedAt,
       promotedEntryId: waitlistEntries.id,
     })
     .from(bookings)
@@ -204,6 +205,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
           packageName: r.packageName,
           packageKind: r.packageKind,
           startsAt: row.startsAt,
+          classMoved: r.classMovedAt !== null,
         },
         windowHours,
         now,
@@ -293,6 +295,7 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       creditsUsed: bookings.creditsOrSessionsUsed,
       refundOutcome: bookings.refundOutcome,
       bookingCancelledAt: bookings.cancelledAt,
+      classMovedAt: bookings.classMovedAt,
       source: cancellations.source,
       wasWithinWindow: cancellations.wasWithinWindow,
       wasWithinCap: cancellations.wasWithinCap,

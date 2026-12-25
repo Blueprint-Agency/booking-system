@@ -46,7 +46,7 @@ import {
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
-import { markedStates, offersNoShow } from "@/lib/attendance";
+import { decidesNoShows, markedStates, offersNoShow } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
 
@@ -527,6 +527,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
           </div>
         )}
         <NoShowDialog
+          audience={audience}
           target={noShowFor}
           onClose={() => setNoShowFor(null)}
           onMarked={(t) => {
@@ -950,8 +951,8 @@ function Roster({
               busy={busyBookingId === r.booking_id}
               locked={busyBookingId !== null || notOpen}
               onMark={onMark}
-              onNoShow={offersNoShow(audience, r, session.starts_at, now) ? onNoShow : undefined}
-              canUndoNoShow={audience === "admin"}
+              onNoShow={offersNoShow(audience, r, session.starts_at, now, session.kind) ? onNoShow : undefined}
+              canUndoNoShow={decidesNoShows(audience, session.kind)}
             />
           ))}
         </ul>

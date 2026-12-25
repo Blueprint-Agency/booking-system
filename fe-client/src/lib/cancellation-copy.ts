@@ -12,6 +12,9 @@
  *     the cap on cancellations per cycle — or always, when the studio has
  *     switched the cap off. Over it, the cancel still goes through and the
  *     credit is lost.
+ *   - A class the studio moved to another time after the member booked it is
+ *     free to cancel until it starts, window and cap or not, and that cancel
+ *     does not count toward the cap.
  *   - A scheduled PT session cannot be cancelled inside its window at all — the
  *     server refuses.
  *   - An Unlimited booking cost nothing, so nothing comes back — the place is
@@ -237,7 +240,14 @@ export function classCancelNotice(
   policy: CancellationPolicy | null,
   wasUnlimited: boolean,
   preview: CancelPreview | null = null,
+  classMoved = false,
 ): string {
+  if (classMoved) {
+    if (preview ? preview.unlimited : wasUnlimited) {
+      return `${CLASS_MOVED_LINE} Your Unlimited Plan wasn't charged for this class, so there's nothing to return.`;
+    }
+    return preview?.credit_back ? `${CLASS_MOVED_LINE} You'll get your ${plural(preview.credits, "credit")} back.` : CLASS_MOVED_LINE;
+  }
   if (preview?.unlimited || (!preview && wasUnlimited)) {
     const late = preview?.late ? "This is a late cancellation. " : "";
     return `${late}This frees your place. Your Unlimited Plan wasn't charged for this class, so there's nothing to return.${countsToward(policy, true)}`;
@@ -304,6 +314,18 @@ export function cancelledStanding(by: CancelledBy): string {
  */
 export function cancelDeadlineLine(late: boolean, when: string): string {
   return late ? "Cancelling now is a late cancellation." : `Cancel by ${when} to avoid a late cancellation.`;
+}
+
+/** Said of a booking whose class the studio moved to another time: no window, no cap. */
+export const CLASS_MOVED_LINE = "The studio changed the time, so you can cancel free until it starts.";
+
+/** The cancellation line of one upcoming class booking, on its card and its overlay. */
+export function bookingCancelLine(
+  b: { cancel_deadline: string | Date; class_moved?: boolean },
+  when: string,
+  now: number = Date.now(),
+): string {
+  return b.class_moved ? CLASS_MOVED_LINE : cancelDeadlineLine(isLate(b.cancel_deadline, now), when);
 }
 
 /** The line shown instead of "Cancel" once a PT session is inside its window. */

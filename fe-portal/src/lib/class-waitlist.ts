@@ -21,6 +21,7 @@ export type SelectionRefusal =
   | "insufficient_credits"
   | "location_not_covered"
   | "plan_expires_before_class"
+  | "package_refund_in_progress"
   /** The class's Package rule accepts none of the member's packages. */
   | "not_accepted";
 
@@ -55,6 +56,7 @@ const CANNOT_PAY: Record<SelectionRefusal, string> = {
   insufficient_credits: "no package with enough credits",
   location_not_covered: "their plan doesn't cover this studio",
   plan_expires_before_class: "their plan ends before the class",
+  package_refund_in_progress: "their package is being refunded",
   not_accepted: NOT_ACCEPTED_REASON,
 };
 

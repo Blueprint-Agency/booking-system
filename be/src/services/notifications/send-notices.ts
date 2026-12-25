@@ -119,6 +119,17 @@ async function movedVariables(tenantId: string, was: TimeAndPlace, now: TimeAndP
 }
 
 /**
+ * What a moved class means for cancelling it. A new start time makes the
+ * booking free to cancel until the class starts (`bookings.class_moved_at`); a
+ * new Location alone does not. A new Location after an earlier new time leaves
+ * the booking free, so it is not told the usual rules apply.
+ */
+function movedClassCancelLine(classMovedAt: Date | null, startMoved: boolean): string {
+  if (!classMovedAt) return 'The usual cancellation rules apply.'
+  return startMoved ? 'The time changed, so you can cancel free until the class starts.' : ''
+}
+
+/**
  * An admin moved a class to another time or Location
  * (`services/schedule/classes.ts:updateClass`): every member holding a
  * confirmed booking on it before the edit, and still holding it, is told, once
@@ -143,7 +154,7 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
     if (sameTimeAndPlace(before, cls)) return
 
     const members = await db
-      .select({ clientId: clients.id, name: clients.name, email: clients.email })
+      .select({ clientId: clients.id, name: clients.name, email: clients.email, classMovedAt: bookings.classMovedAt })
       .from(bookings)
       .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
       .where(
@@ -166,7 +177,11 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
         tenantId,
         slug: 'class_changed',
         recipient: { email: m.email, userId: m.clientId, userKind: 'client' },
-        variables: { client_name: m.name, ...shared.variables },
+        variables: {
+          client_name: m.name,
+          ...shared.variables,
+          cancel_line: movedClassCancelLine(m.classMovedAt, shared.variables.was_when !== ''),
+        },
       })
     } catch (err) {
       reportError(err, 'class changed email failed', { scope: 'booking-email', tenantId, classId, clientId: m.clientId })

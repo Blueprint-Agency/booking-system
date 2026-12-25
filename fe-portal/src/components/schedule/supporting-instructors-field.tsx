@@ -35,6 +35,7 @@ export function SupportingInstructorsField({
   startTime,
   disabled = false,
   saving = false,
+  payLockedFor = [],
 }: {
   instructors: CatalogInstructor[];
   mainInstructorId: string;
@@ -50,6 +51,8 @@ export function SupportingInstructorsField({
   disabled?: boolean;
   /** A save is in flight — the fields are frozen but stay visible. */
   saving?: boolean;
+  /** Instructors whose pay can't be changed here (a started class prices them in Finance). */
+  payLockedFor?: readonly string[];
 }) {
   const available = useMemo(
     () =>
@@ -118,7 +121,7 @@ export function SupportingInstructorsField({
                   placeholder="Pay (S$) · optional"
                   aria-label={`${name} pay (S$) · optional`}
                   value={s.pay}
-                  disabled={disabled || saving}
+                  disabled={disabled || saving || payLockedFor.includes(s.instructorId)}
                   onChange={(e) =>
                     onChange(
                       value.map((row) =>

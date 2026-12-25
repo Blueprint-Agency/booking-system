@@ -436,8 +436,14 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
       )
       for (const roster of [admin, instructor]) {
         const byId = new Map(roster.attendees.map((a: any) => [a.booking_id, a.cancel_preview]))
-        assert.deepEqual(byId.get(halBooking), { credits: 2, package_name: PACKAGE_NAME, unlimited: false, late: inside })
-        assert.deepEqual(byId.get(ivyBooking), { credits: 0, package_name: null, unlimited: true, late: inside })
+        assert.deepEqual(byId.get(halBooking), {
+          credits: 2,
+          package_name: PACKAGE_NAME,
+          unlimited: false,
+          late: inside,
+          free_as_moved: false,
+        })
+        assert.deepEqual(byId.get(ivyBooking), { credits: 0, package_name: null, unlimited: true, late: inside, free_as_moved: false })
       }
     }
     await rosterFor(false)
@@ -449,7 +455,30 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
       200,
     )
     const upcoming = profile.upcoming_bookings.find((b: any) => b.booking_id === halBooking)
-    assert.deepEqual(upcoming.cancel_preview, { credits: 2, package_name: PACKAGE_NAME, unlimited: false, late: true })
+    assert.deepEqual(upcoming.cancel_preview, {
+      credits: 2,
+      package_name: PACKAGE_NAME,
+      unlimited: false,
+      late: true,
+      free_as_moved: false,
+    })
+
+    // Once the studio has moved the class, the profile and the roster both say so.
+    await harness.db.update(schema.bookings).set({ classMovedAt: new Date() }).where(eq(schema.bookings.id, halBooking))
+    const movedProfile = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/clients/${hal.clientId}`, { headers: one.admin.headers }),
+      200,
+    )
+    const movedRoster = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, { headers: one.admin.headers }),
+      200,
+    )
+    for (const row of [
+      movedProfile.upcoming_bookings.find((b: any) => b.booking_id === halBooking),
+      movedRoster.attendees.find((a: any) => a.booking_id === halBooking),
+    ]) {
+      assert.equal(row.cancel_preview.free_as_moved, true)
+    }
 
     // Attended: no cancel offered, so no preview.
     await harness.db.update(schema.bookings).set({ checkInState: 'attended' }).where(eq(schema.bookings.id, halBooking))

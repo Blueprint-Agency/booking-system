@@ -32,6 +32,8 @@ export interface ApiBooking {
   code: string;
   /** When the studio's class window opens: a cancel after it is a late cancellation. */
   cancel_deadline: string;
+  /** The studio changed the class's time after this booking was made: free to cancel until it starts. */
+  class_moved?: boolean;
   /** `classpass`: booked on ClassPass, and cancelled there, not here. */
   source?: "direct" | "classpass";
   /**

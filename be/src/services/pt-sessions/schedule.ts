@@ -25,7 +25,7 @@ import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedu
 import { bookings } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
 import { clientPackages } from '../../db/schema/packages'
-import { debitCredits, isVoided, lockPackages, refundCredits, type Tx } from '../packages/ledger'
+import { debitCredits, isBeingRefunded, isVoided, lockPackages, refundCredits, type Tx } from '../packages/ledger'
 import { activateOnSchedule, assertPackageCoversSession } from '../packages/activation'
 import { now as clockNow } from '../../lib/clock'
 import { tenantTimezone } from '../tenants/tenants'
@@ -244,6 +244,13 @@ export async function schedulePtRequest(
       if (await isVoided(tx, tenantId, req.debitedClientPackageId)) {
         throw new ConflictError('package_voided', {
           message: "This member's package has been refunded, so this request can't be scheduled. Cancel the request instead.",
+        })
+      }
+      // Nor while the money is still on its way back: the session would be
+      // cancelled the moment it lands.
+      if (await isBeingRefunded(tx, tenantId, req.debitedClientPackageId)) {
+        throw new ConflictError('package_refund_in_progress', {
+          message: "This member's package is being refunded, so this request can't be scheduled.",
         })
       }
       await activateOnSchedule(tx, tenantId, req.debitedClientPackageId, { id: sessionId, startsAt: input.startsAt })

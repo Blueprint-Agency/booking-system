@@ -1087,6 +1087,51 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     assert.match(mail[0]!.subject, new RegExp(`${NAME} Vinyasa has moved to`))
   })
 
+  test('NTF-79 a moved class’s email says cancelling is free only when the start time changed; a new Location alone says the usual rules apply', async () => {
+    const [annex] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: one.id, name: `${NAME} Annex`, address: '2 Test Street' })
+      .returning({ id: schema.locations.id })
+    const [annexRoom] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: one.id, locationId: annex!.id, name: `${NAME} annex room`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const toAnnex = { location_id: annex!.id, room_id: annexRoom!.id }
+    const FREE = 'The time changed, so you can cancel free until the class starts.'
+    const USUAL = 'The usual cancellation rules apply.'
+    const mia = await member(one)
+    await give(one, mia, 'credit_bundle', 10)
+
+    /** The one email an edit of the class sends. */
+    const mailed = async (classId: string, body: Record<string, unknown>): Promise<string> => {
+      drain()
+      await expectStatus(await staffPatch(one.admin, `admin/schedule/classes/${classId}`, body), 200)
+      const mail = drain()
+      assert.deepEqual(mail.map(m => [m.to, m.template]), [[mia.email, 'class_changed']])
+      return mail[0]!.text.replace(/\s+/g, ' ')
+    }
+
+    const placeOnly = await addClass(one)
+    await expectStatus(await book(mia, placeOnly), 201)
+    const moved = await mailed(placeOnly, toAnnex)
+    assert.ok(moved.includes(USUAL), moved)
+    assert.ok(!moved.includes(FREE), moved)
+
+    const timeMoved = await addClass(one)
+    await expectStatus(await book(mia, timeMoved), 201)
+    const [cls] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, timeMoved))
+    const time = await mailed(timeMoved, {
+      starts_at: new Date(cls!.startsAt.getTime() + HOUR / 2).toISOString(),
+      ends_at: new Date(cls!.endsAt.getTime() + HOUR / 2).toISOString(),
+    })
+    assert.ok(time.includes(FREE), time)
+    assert.ok(!time.includes(USUAL), time)
+
+    // Then a new Location: no new right to announce, and the usual rules no longer hold for her.
+    const then = await mailed(timeMoved, toAnnex)
+    assert.ok(!then.includes(FREE) && !then.includes(USUAL), then)
+  })
+
   test('NTF-64 an edit that moves neither the time nor the place, such as the capacity, mails nobody', async () => {
     const mia = await member(one)
     await give(one, mia, 'credit_bundle', 10)

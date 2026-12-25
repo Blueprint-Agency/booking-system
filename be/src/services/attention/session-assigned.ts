@@ -3,6 +3,7 @@ import { db } from '../../db'
 import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { classes, corporateSessions, ptSessions, workshopDays, workshops } from '../../db/schema/schedule'
+import { now as clockNow } from '../../lib/clock'
 import type { RosterEventKind } from '../schedule/roster'
 import { tenantTimezone } from '../tenants/tenants'
 import { localDate } from '../tenants/term-dates'
@@ -118,6 +119,7 @@ export async function recordSessionAssigned(
       opts.series && at
         ? { weekday: formatWeekday(at, timezone), time: formatClock(at, timezone), from: formatDay(at, timezone) }
         : null,
+    ...(ref.kind === 'class' && !opts.series && at && at <= clockNow() ? { started: true } : {}),
   }
   await recordUpdate(tenantId, 'session_assigned', main, { ...payload, supporting: false }, opts.subjectClientId)
   await recordUpdate(tenantId, 'session_assigned', supporting, { ...payload, supporting: true }, opts.subjectClientId)

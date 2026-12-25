@@ -452,8 +452,10 @@ export async function updatePayrollAmount(
   // This is the one place the amount rule lives: the finance route deliberately
   // has no `.min(0)`, so a negative reaches here and is refused as the typed
   // `invalid_amount`. It is also the trust boundary for every other caller — a
-  // NaN reaching toFixed() writes garbage money.
-  if (amount != null && (!Number.isFinite(amount) || amount < 0 || amount > MAX_PAY_SGD)) {
+  // NaN reaching toFixed() writes garbage money. Only a Manual Entry may be
+  // negative: a deduction, taking back what an instructor was overpaid.
+  const least = kind === 'manual' ? -MAX_PAY_SGD : 0
+  if (amount != null && (!Number.isFinite(amount) || amount < least || amount > MAX_PAY_SGD)) {
     return payrollSaveFailed('invalid_amount')
   }
 
@@ -493,13 +495,14 @@ export async function updatePayrollAmount(
 
 export interface CreateManualPayrollInput {
   instructorId: string
+  /** Negative for a deduction: money taken back off the instructor's pay. */
   amountSgd: number
   label: string
   /** Defaults to now. */
   entryDate?: Date
 }
 
-/** Ad-hoc pay line for an instructor — bonus/adjustment/one-off not tied to a session. */
+/** Ad-hoc pay line for an instructor — bonus/deduction/one-off not tied to a session. */
 export async function createManualPayroll(
   tenantId: string,
   input: CreateManualPayrollInput,

@@ -63,6 +63,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ERROR_CODES.cross_location_already_added]: "This plan already covers every location.",
   [ERROR_CODES.cross_location_plan_not_live]: "The add-on needs a current unlimited plan to attach to.",
   [ERROR_CODES.cross_location_requires_unlimited]: "The add-on is only for unlimited plans.",
+  [ERROR_CODES.package_refund_in_progress]: "This plan is being refunded, so you can't buy an add-on for it.",
   [ERROR_CODES.cross_location_nothing_to_charge]: "Your plan has no time left to add other locations to.",
   [ERROR_CODES.client_package_not_found]: "We couldn't find that plan on your account.",
   [ERROR_CODES.promo_code_invalid]: "That code can't be used on this purchase.",

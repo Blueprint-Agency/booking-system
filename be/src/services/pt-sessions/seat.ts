@@ -17,6 +17,7 @@
  *  - refused, for a package that cannot pay at all, tested in this order:
  *      `not_a_pt_package`, `package_expired`, `insufficient_pt_credit`,
  *      `package_not_consumable` (Voided with sessions left),
+ *      `package_refund_in_progress` (staff pressed Refund on its Purchase),
  *      `package_expires_before_session` (it ends before the session starts,
  *      or a Dormant one would by Activating now), and for an
  *      Instructor `bound_to_other_instructor` — the same binding an Admin is
@@ -43,6 +44,8 @@ export interface SeatPackage {
   expiresAt: Date | null
   /** Off once spent, expired or Voided. */
   active: boolean
+  /** Staff pressed Refund on its Purchase: it pays for nothing new (be/CONTEXT.md § Refund). */
+  refundInProgress: boolean
   /** The **Bound Instructor**. Null means open to anyone. */
   boundInstructorId: string | null
   /** The length frozen at purchase, which dates a Dormant package's end. */
@@ -62,6 +65,7 @@ export type SeatRefusal =
   | 'package_expired'
   | 'insufficient_pt_credit'
   | 'package_not_consumable'
+  | 'package_refund_in_progress'
   | 'package_expires_before_session'
   | 'bound_to_other_instructor'
 
@@ -83,6 +87,7 @@ export function mayPayForSeat(input: MayPayForSeatInput): SeatResult {
   if (pkg.expiresAt !== null && pkg.expiresAt <= now) return { ok: false, refusal: 'package_expired' }
   if ((pkg.creditsOrSessionsRemaining ?? 0) < SEAT_COST) return { ok: false, refusal: 'insufficient_pt_credit' }
   if (!pkg.active) return { ok: false, refusal: 'package_not_consumable' }
+  if (pkg.refundInProgress) return { ok: false, refusal: 'package_refund_in_progress' }
   const until = effectiveExpiry(pkg, now)
   if (session.startsAt && until && session.startsAt > until) {
     return { ok: false, refusal: 'package_expires_before_session' }

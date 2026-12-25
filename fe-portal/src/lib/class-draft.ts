@@ -59,6 +59,23 @@ export function classDraft(timezone: string, c: EditableClass): ClassDraft {
   };
 }
 
+/**
+ * The form once its class has started: who taught it can still be put right, and
+ * the pay of someone the edit puts in a place. Everything else, and the pay of
+ * whoever keeps their place (set in Finance), reads as stored, whatever was
+ * typed before the start.
+ */
+export function startedClassDraft(timezone: string, typed: ClassDraft, filledFrom: EditableClass): ClassDraft {
+  const stored = classDraft(timezone, filledFrom);
+  const storedPay = new Map(stored.supporting.map((s) => [s.instructorId, s.pay]));
+  return {
+    ...stored,
+    mainInstructorId: typed.mainInstructorId,
+    mainPay: typed.mainInstructorId === stored.mainInstructorId ? stored.mainPay : typed.mainPay,
+    supporting: typed.supporting.map((s) => ({ ...s, pay: storedPay.get(s.instructorId) ?? s.pay })),
+  };
+}
+
 const payAmount = (typed: string) => (typed.trim() === "" ? null : Number(typed));
 
 /**
