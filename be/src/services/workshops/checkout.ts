@@ -21,6 +21,8 @@ import { applyPromoCode, type AppliedPromoCode } from '../packages/promo-redempt
 import type { BillingAddress } from '../billing-details/billing-details'
 import { assertWorkshopBookable, assertWorkshopOnSale, bookWorkshopFree, tierDaysClash, tierEffectivePrice } from './book'
 import { holdWorkshopAgainstTierRemoval } from './tiers'
+import { assertMemberMayBook } from '../clients/booking-ban'
+import { now as clockNow } from '../../lib/clock'
 
 type WorkshopCheckout = CheckoutQuote<{ bookingId: string }>
 
@@ -49,6 +51,10 @@ export async function beginWorkshopCheckout(
   const { clientId } = input
   const workshopId = input.workshopId.toLowerCase()
   const workshopTierId = input.workshopTierId.toLowerCase()
+
+  // Asked before any money moves. A checkout opened before the ban still books
+  // the place it was paid for.
+  await assertMemberMayBook(db, tenantId, clientId, clockNow())
 
   const ws = await holdWorkshopAgainstTierRemoval(tenantId, workshopId)
   const [tier] = await db

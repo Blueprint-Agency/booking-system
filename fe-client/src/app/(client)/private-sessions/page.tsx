@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Trash2, CheckCircle2, AlertCircle, CalendarRange } from "lucide-react";
 import { BookingSurface } from "@/components/booking/booking-surface";
+import { BookingBanNotice } from "@/components/booking/booking-ban-notice";
+import { bookingBanRefusal } from "@/lib/booking-ban";
 import { PageHeader } from "@/components/booking/page-header";
 import { ScheduleSegments } from "@/components/booking/schedule-segments";
 import { Select } from "@/components/ui/select";
@@ -225,6 +227,7 @@ export default function PrivateSessionsPage() {
       return `That package no longer has ${sessionsWord(requestCost)} left. Pick another, or buy a package.`;
     }
     if (code === ERROR_CODES.package_refund_in_progress) return refundInProgressCopy();
+    if (code === ERROR_CODES.booking_banned) return bookingBanRefusal(err instanceof ApiError ? err.body : null, tz);
     if (code === ERROR_CODES.class_type_not_in_entity) {
       return "That package isn't for the class type you picked. Pick another package, or change the class type.";
     }
@@ -317,6 +320,7 @@ export default function PrivateSessionsPage() {
     <BookingSurface>
       <PageHeader title="Schedule" />
       <ScheduleSegments />
+      <BookingBanNotice className="mb-4 max-w-2xl" />
 
       {pkgLoading ? (
         <ContentLoading label="Loading your packages" />

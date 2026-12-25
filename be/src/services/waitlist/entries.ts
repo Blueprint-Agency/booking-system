@@ -19,6 +19,7 @@ import { beforeWindow, joinRefusal, positions } from './rules'
 import { waitingLine, waitlistEnabled } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
 import { assertMayWorkClass, type StaffActor } from './staff'
+import { assertMemberMayBook } from '../clients/booking-ban'
 
 export interface JoinResult {
   entryId: string
@@ -39,6 +40,9 @@ export interface JoinResult {
  * a place in line is a promise of a seat they could not sit in. Staff may put
  * them in line anyway once warned (`allowClash`); a promotion still skips them
  * while the clash stands (./promote).
+ *
+ * A member under a Booking ban cannot join (`booking_banned`). Staff may put
+ * them in line, where a promotion likewise skips them until the ban ends.
  */
 export async function join(
   tenantId: string,
@@ -58,6 +62,8 @@ export async function join(
         .where(and(eq(clients.tenantId, tenantId), eq(clients.id, clientId), isNull(clients.deletedAt)))
         .limit(1)
       if (!client) throw new NotFoundError('client_not_found')
+    } else {
+      await assertMemberMayBook(tx, tenantId, clientId, now)
     }
     const active = !!cls && cls.lifecycle === 'active'
     // The line closes at the class Cancellation Window (§4).

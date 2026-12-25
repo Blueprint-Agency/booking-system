@@ -32,11 +32,17 @@ export function positions(entries: readonly LineEntry[]): Map<string, number> {
 /**
  * What happened to an entry tried in one promotion pass: booked, the reason its
  * package could not pay, `time_clash` — the member now holds a booking at an
- * overlapping time — or `not_waiting`, an entry the expiry sweep has ended or
- * is ending. A refused entry stays `waiting` (§5) — it is only skipped for the
- * rest of this pass.
+ * overlapping time — `booking_banned`, a member under a Booking ban, or
+ * `not_waiting`, an entry the expiry sweep has ended or is ending. A refused
+ * entry stays `waiting` (§5) — it is only skipped for the rest of this pass.
  */
-export type PromotionOutcome = 'promoted' | SelectionRefusal | 'already_booked' | 'time_clash' | 'not_waiting'
+export type PromotionOutcome =
+  | 'promoted'
+  | SelectionRefusal
+  | 'already_booked'
+  | 'time_clash'
+  | 'booking_banned'
+  | 'not_waiting'
 
 /**
  * The next entry to try for a freed online seat: the first in queue order not
