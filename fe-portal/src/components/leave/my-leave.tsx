@@ -224,11 +224,8 @@ export function MyLeave() {
     r.status === "pending" || (r.status === "approved" && notStarted(r));
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="My leave"
-        description="Annual, medical and study leave, and what you have left this year. An admin approves or rejects each request."
-      />
+    <div>
+      <PageHeader title="My leave" />
 
       {/* A failed re-read keeps the balances and requests already shown, and says so. */}
       {error && data && (
@@ -281,14 +278,7 @@ export function MyLeave() {
             onSubmit={handleSubmit}
             className="mb-6 space-y-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
           >
-            <header>
-              <h2 className="text-base font-semibold text-ink">Request leave</h2>
-              <p className="mt-0.5 text-xs text-muted">
-                A single date can be a half day, morning or afternoon — a range is full days
-                only. Annual and study leave must start after today; medical leave can be
-                backdated up to 7 days. Every day in the range counts, weekends included.
-              </p>
-            </header>
+            <h2 className="text-base font-semibold text-ink">Request leave</h2>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
@@ -312,7 +302,11 @@ export function MyLeave() {
                   max={LATEST_DATE}
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
+                  aria-describedby="leave-start-hint"
                 />
+                <p id="leave-start-hint" className="text-xs text-muted">
+                  {type === "medical" ? "Up to 7 days ago" : "From tomorrow"}
+                </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="leave-end">Last day</Label>
@@ -324,7 +318,11 @@ export function MyLeave() {
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   placeholder="Same day"
+                  aria-describedby="leave-end-hint"
                 />
+                <p id="leave-end-hint" className="text-xs text-muted">
+                  Blank for one day. Weekends count.
+                </p>
               </div>
             </div>
 

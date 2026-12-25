@@ -254,7 +254,6 @@ function CustomersList() {
     <div>
       <PageHeader
         title="Customers"
-        description="Members who self-registered via the customer app, were added here, or were imported. Open one to see their packages, bookings and payments."
         actions={
           <Button onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" /> Customer
@@ -403,8 +402,8 @@ function CustomersList() {
               {/* Tablet width still needs the scroll: min-w gives the wrapper
                   something to scroll rather than crushing the columns. */}
               <table className="w-full min-w-[720px]">
-                <thead className="bg-paper">
-                  <tr className="text-left text-xs uppercase tracking-wider text-muted">
+                <thead>
+                  <tr className="border-b border-border text-left text-xs text-muted">
                     <th className="px-5 py-3 font-medium">Customer</th>
                     <th className="px-5 py-3 font-medium">Phone</th>
                     <th className="px-5 py-3 font-medium">
@@ -421,7 +420,7 @@ function CustomersList() {
                       <td className="px-5 py-3">
                         <Link
                           href={`/admin/customers/${c.id}`}
-                          className="flex min-w-0 max-w-[22rem] items-center gap-3 rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Avatar name={c.name} src={c.photo_url} size={32} />
                           <div className="min-w-0">

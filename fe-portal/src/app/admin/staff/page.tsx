@@ -448,7 +448,6 @@ function StaffView() {
     <div>
       <PageHeader
         title="Staff"
-        description="Admins and instructors. Roles are mutually exclusive — one email holds one staff account. Archived accounts can never be hard-deleted (audit log integrity)."
         actions={
           canManageStaff ? (
             <Button onClick={() => setInviteDialog(true)}>
@@ -515,7 +514,7 @@ function StaffView() {
             <>
               {pendingInvites.length > 0 && (
                 <section className="mb-8">
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
+              <h2 className="mb-3 text-base font-semibold text-ink">
                 Pending invitations
               </h2>
               <div className="rounded-xl border border-border bg-card shadow-soft">
@@ -573,7 +572,7 @@ function StaffView() {
           )}
 
           <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
+            <h2 className="mb-3 text-base font-semibold text-ink">
               {tab === "instructors" ? "Instructors" : "Admins"}
             </h2>
             {active.length === 0 ? (
@@ -611,7 +610,7 @@ function StaffView() {
             />
           ) : (
             <section>
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
+              <h2 className="mb-3 text-base font-semibold text-ink">
                 Archived
               </h2>
               <div className="rounded-xl border border-border bg-card opacity-90 shadow-soft">

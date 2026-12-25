@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogFooter,
   EmptyState,
+  FilterChips,
   Label,
   LoadFailure,
   PageHeader,
@@ -258,39 +259,28 @@ function AdminLeaveView() {
     );
 
   return (
-    <div className="mx-auto max-w-4xl">
-      <PageHeader
-        title="Leave"
-        description="Leave requests from instructors and admins. Any admin can decide any request, their own included. Approving makes the absence binding — an instructor on approved leave can no longer be scheduled."
-      />
+    <div>
+      <PageHeader title="Leave" />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         {/* Status filters belong to the list; the calendar shows every request
             it is allowed to show, so they are hidden rather than left inert. */}
-        <div className="flex flex-wrap gap-2">
-          {view === "list" &&
-            FILTERS.map((f) => {
-              const count = requests.filter((r) => f === "all" || r.status === f).length;
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setTab(f)}
-                  className={`h-9 rounded-full border px-3 text-xs transition sm:h-8 ${
-                    tab === f
-                      ? "border-accent bg-accent/10 text-ink"
-                      : "border-border bg-card text-muted"
-                  }`}
-                >
-                  {/* No count for a list that failed to load: it would read as 0. */}
-                  {FILTER_LABEL[f]}
-                  {!error && ` (${count})`}
-                </button>
-              );
-            })}
-        </div>
+        {view === "list" && (
+          <FilterChips
+            label="Filter leave requests"
+            value={tab}
+            onChange={setTab}
+            options={FILTERS.map((f) => ({
+              value: f,
+              // No count for a list that failed to load: it would read as 0.
+              label: error
+                ? FILTER_LABEL[f]
+                : `${FILTER_LABEL[f]} (${requests.filter((r) => f === "all" || r.status === f).length})`,
+            }))}
+          />
+        )}
 
-        <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5">
+        <div className="ml-auto inline-flex items-center rounded-md border border-border bg-paper p-0.5">
           {(["list", "calendar"] as const).map((v) => (
             <button
               key={v}

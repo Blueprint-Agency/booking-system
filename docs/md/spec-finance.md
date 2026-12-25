@@ -20,7 +20,7 @@ A Money Event is one row. Purchases, Cross-Location Add-Ons, workshop tickets an
 
 Above the table, an **overview** for the period: the five figures — **Gross**, discounts given, Refunds, Instructor Pay, and **Net** — plus members joined, sales by Sale Category, pay by instructor, and class popularity by attendance. Active Members sits with them but is read as of **today** rather than over the period — the schema keeps no history for it, and the tile says so. The trial funnel is read on **Customers** (its Trials filter), not here. See `be/docs/adr/0003-finance-reads-as-a-general-ledger.md`.
 
-**Layout.** The page is capped and centred, so a wide monitor doesn't pull figures away from their labels. Net leads, with the four figures it is made of beneath it, beside the member counts; What sold, By instructor and Class popularity follow on the same grid (three columns, two, then one, by the page's own width). By instructor and Class popularity show their top six, with **Show all**.
+**Layout.** Full width, as every staff page is (`admin-restructure.md` § Page layout). Net leads, with the four figures it is made of beneath it, beside the member counts; Gross sales by category, Pay by instructor and Check-ins by class follow on the same grid (three columns, two, then one, by the page's own width). Pay by instructor and Check-ins by class show their top six, with **Show all**.
 
 The **period** control sits with the overview and drives both halves of the page. Every other filter narrows the table alone and the overview ignores it — a headline figure that moved because of a control the reader has already scrolled past is a lie that reads as a fact.
 
@@ -185,7 +185,7 @@ Not tested: the query layer, which has no arithmetic; the CSV serializer, which 
 - **Partial refunds.** A Refund is the whole amount, as it is everywhere else in the platform.
 - **Backfilling existing Unpriced sessions.**
 - ~~**The other four PRD reports** — attendance, membership, inbox throughput, referral attribution.~~ Partly in scope now: the Finance overview reports class attendance and Active Members. Inbox throughput and referral attribution remain unbuilt.
-- ~~**Charts and trends.** Five tiles and a table. No sparklines, no period-over-period comparison.~~ Class popularity carries a period-over-period delta against the equally-long window immediately before. Still no sparklines and no stored aggregate: a delta answers "is this class growing or dying" without a bucketing decision.
+- ~~**Charts and trends.** Five tiles and a table. No sparklines, no period-over-period comparison.~~ Check-ins by class carries a period-over-period delta against the equally-long window immediately before. Still no sparklines and no stored aggregate: a delta answers "is this class growing or dying" without a bucketing decision.
 - **Corporate session pay.** No pay columns exist on the corporate tables.
 
 ## Further Notes

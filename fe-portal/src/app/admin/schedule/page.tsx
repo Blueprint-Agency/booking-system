@@ -210,7 +210,6 @@ export default function SchedulePage() {
     <div>
       <PageHeader
         title="Schedule"
-        description="Unified timetable of classes, workshops, and private sessions."
         actions={<AddKindButtons kinds={ADD_KINDS} armed={addMode} onArm={arm} />}
       />
 

@@ -5,6 +5,8 @@ import { Plus, Pencil, Archive, Save, Loader2, RotateCcw, Trash2 } from "lucide-
 import { toast } from "sonner";
 import {
   Button,
+  CardGrid,
+  FormSection,
   PageHeader,
   Badge,
   EmptyState,
@@ -243,16 +245,15 @@ export default function PrivateSessionsPage() {
       <LoadFailure
         what="the private session packages"
         onRetry={load}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
+    <div className="space-y-8">
       <PageHeader
         title="Private Sessions"
-        description="PT packages customers can purchase. PT is request-driven — customers submit preferred slots in the app; triage and schedule them under PT Requests. Cancellation policy lives in Global Policy."
         actions={
           <Button onClick={() => setDialog({ kind: "create" })}>
             <Plus className="h-4 w-4" /> Add package
@@ -260,12 +261,8 @@ export default function PrivateSessionsPage() {
         }
       />
 
-      <section>
-        <h2 className="mb-3 text-sm font-semibold text-ink">Booking config</h2>
-        <form
-          className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
-          onSubmit={handleSaveConfig}
-        >
+      <form onSubmit={handleSaveConfig}>
+        <FormSection title="Booking window">
           <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="min-advance">Book in advance, at least (days)</Label>
@@ -291,13 +288,7 @@ export default function PrivateSessionsPage() {
                 className="w-32"
               />
             </div>
-            {/* On a phone the hint takes its own line under the field and Save,
-                rather than being crushed to a word-wide column between them. */}
-            <div className="order-last w-full text-xs text-muted sm:order-none sm:w-auto sm:flex-1">
-              How many days ahead of today a customer may propose a private session: no
-              sooner than the first, no later than the second.
-            </div>
-            <Button type="submit" disabled={!configDirty || savingConfig}>
+            <Button type="submit" className="ml-auto" disabled={!configDirty || savingConfig}>
               {savingConfig ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" /> Saving…
@@ -309,11 +300,11 @@ export default function PrivateSessionsPage() {
               )}
             </Button>
           </div>
-        </form>
-      </section>
+        </FormSection>
+      </form>
 
       <section>
-        <h2 className="mb-3 text-sm font-semibold text-ink">Packages</h2>
+        <h2 className="mb-3 text-base font-semibold text-ink">Packages</h2>
         {packages.length === 0 ? (
           <EmptyState title="No PT packages yet" description="Add your first private session package." />
         ) : (
@@ -390,12 +381,12 @@ function PackageGroup({
   if (packages.length === 0) return null;
   return (
     <div>
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">{title}</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <h3 className="mb-2 text-xs font-semibold text-muted">{title}</h3>
+      <CardGrid>
         {visible.map((pkg) => (
           <div
             key={pkg.id}
-            className={`rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
+            className={`flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
               archived ? "opacity-90" : "hover:border-accent/40"
             }`}
           >
@@ -419,7 +410,7 @@ function PackageGroup({
             <div className="mb-3 text-2xl font-semibold tabular-nums text-ink">
               {formatSgd(pkg.priceSgd)}
             </div>
-            <div className="flex flex-wrap justify-end gap-1">
+            <div className="mt-auto flex flex-wrap justify-end gap-1">
               <Button size="sm" variant="ghost" onClick={() => onEdit(pkg)}>
                 <Pencil className="h-3.5 w-3.5" /> Edit
               </Button>
@@ -441,7 +432,7 @@ function PackageGroup({
             </div>
           </div>
         ))}
-      </div>
+      </CardGrid>
       {/* A card grid has no card of its own to sit in, so the footer is its own. */}
       <Pagination
         {...pagination}

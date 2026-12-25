@@ -1,8 +1,19 @@
 "use client";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { useRequestDeepLink } from "@/components/attention/deep-links";
 import { useAttention } from "@/components/attention/attention-provider";
-import { PageHeader, Badge, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import {
+  Badge,
+  EmptyState,
+  FilterChips,
+  LIST_ROW,
+  ListHeader,
+  LoadFailure,
+  PageHeader,
+  Pagination,
+  usePaged,
+} from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -22,6 +33,8 @@ import {
   ptRequestSummary,
   ptStatusLabel,
 } from "@/lib/pt-requests";
+
+const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_8rem_8rem]";
 
 // `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function PtRequestsPage() {
@@ -104,62 +117,47 @@ function PtRequestsView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader
-        title="PT Requests"
-        description="Triage customer-submitted private session requests. Negotiate on WhatsApp, then schedule (or cancel)."
+    <div className="space-y-6">
+      <PageHeader title="PT Requests" />
+
+      <FilterChips
+        label="Filter requests"
+        value={tab}
+        onChange={setTab}
+        options={filters.map((f) => ({
+          value: f,
+          // No count for a list that failed to load: it would read as 0.
+          label: error
+            ? PT_FILTER_LABEL[f]
+            : `${PT_FILTER_LABEL[f]} (${requests.filter((r) => ptInFilter(r, f)).length})`,
+        }))}
       />
-
-      <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
-        {activeLocation
-          ? `Showing PT requests for ${activeLocation.name}. Switch the workspace location to see other studios.`
-          : "Select a workspace location to see its PT requests."}
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {filters.map((f) => {
-          const count = requests.filter((r) => ptInFilter(r, f)).length;
-          return (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setTab(f)}
-              className={`h-9 rounded-full border px-3 text-xs transition sm:h-8 ${
-                tab === f
-                  ? "border-accent bg-accent/10 text-ink"
-                  : "border-border bg-card text-muted"
-              }`}
-            >
-              {/* No count for a list that failed to load: it would read as 0. */}
-              {PT_FILTER_LABEL[f]}
-              {!error && ` (${count})`}
-            </button>
-          );
-        })}
-      </div>
 
       {error ? (
         <div className="rounded-lg border border-border bg-card">
           <LoadFailure what="the PT requests" onRetry={load} />
         </div>
       ) : loading || wsLoading ? (
-        <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted">
-          Loading…
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted">
-          {tab === "pending"
-            ? "No pending requests."
-            : tab === "scheduled"
-            ? "No scheduled PT requests yet."
-            : tab === "cancelled"
-            ? "No cancelled requests."
-            : tab === "attended"
-            ? "No attended sessions yet."
-            : "No requests."}
-        </div>
+        <EmptyState
+          title={
+            tab === "pending"
+              ? "No pending requests."
+              : tab === "scheduled"
+              ? "No scheduled PT requests yet."
+              : tab === "cancelled"
+              ? "No cancelled requests."
+              : tab === "attended"
+              ? "No attended sessions yet."
+              : "No requests."
+          }
+        />
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+          <ListHeader columns={COLUMNS} labels={["Customer", "Request", "Status", "Received"]} />
           <ul className="divide-y divide-border">
             {visible.map((r) => {
               return (
@@ -169,16 +167,16 @@ function PtRequestsView() {
                     onClick={() => setActiveId(r.id)}
                     className="block w-full px-4 py-3 text-left transition hover:bg-paper"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                      <div className="min-w-0 flex-1">
+                    <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 ${LIST_ROW} ${COLUMNS}`}>
+                      <div className="min-w-0 flex-1 lg:contents">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="break-words font-medium text-ink">{r.client.name}</span>
                           {r.origin === "portal" && <Badge tone="neutral">Manual</Badge>}
                         </div>
                         <div className="break-words text-xs text-muted">{ptRequestSummary(r)}</div>
                       </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-2">
-                        <Badge tone={PT_STATUS_TONE[r.status]}>
+                      <div className="ml-auto flex shrink-0 items-center gap-2 lg:contents">
+                        <Badge tone={PT_STATUS_TONE[r.status]} className="justify-self-start">
                           {r.status === "cancelled_after_scheduled"
                             ? ptStatusLabel(r)
                             : PT_STATUS_SHORT[r.status]}

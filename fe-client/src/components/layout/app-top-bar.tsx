@@ -28,8 +28,13 @@ export function AppTopBar({ impersonating = false }: { impersonating?: boolean }
             another studio's wordmark. */}
         <Link href="/" className="flex items-center shrink-0" aria-label={`${brand.name} home`}>
           {brand.logoUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={brand.logoUrl} alt={brand.name} className="h-10 w-auto" />
+            // Capped, so a wide wordmark leaves room for Log in and Sign up on a phone.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={brand.logoUrl}
+              alt={brand.name}
+              className="h-10 w-auto max-w-[40vw] object-contain object-left sm:max-w-60"
+            />
           ) : (
             <span className="text-lg font-bold tracking-tight text-ink">{brand.name}</span>
           )}

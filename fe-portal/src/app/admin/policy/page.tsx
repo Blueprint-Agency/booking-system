@@ -1,9 +1,9 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
-import { Save, Info, Loader2, Plus, X } from "lucide-react";
+import { Save, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, PageHeader } from "@/components/ui";
+import { Button, FieldGrid, FormSection, Input, Label, PageHeader } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -282,28 +282,19 @@ export default function PolicyPage() {
       <LoadFailure
         what="the cancellation policy"
         onRetry={load}
-        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+        className="rounded-xl border border-border bg-card"
       />
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       {unsaved.dialog}
-      <PageHeader
-        title="Global Policy"
-        description="Single source of truth for customer-initiated class and PT cancellation. Workshops are non-refundable; package purchases are non-cancellable."
-      />
+      <PageHeader title="Global Policy" />
 
       <form onSubmit={handleSave} className="space-y-6">
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Cancellation cap</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              How many cancellations return the credit per cycle. Applies universally — no per-customer overrides. Counts class + PT together, late cancellations included.
-            </p>
-          </header>
-          <label className="mb-4 flex max-w-xl cursor-pointer items-start gap-3">
+        <FormSection title="Cancellation cap">
+          <label className="flex w-fit cursor-pointer items-center gap-3">
             <button
               type="button"
               role="switch"
@@ -311,7 +302,7 @@ export default function PolicyPage() {
               aria-labelledby="cap-enabled-label"
               onClick={() => setDraft({ ...draft, cancelCapEnabled: !draft.cancelCapEnabled })}
               // The before: box widens the hit area to thumb size without growing the switch.
-              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 draft.cancelCapEnabled ? "bg-accent" : "bg-border"
               }`}
             >
@@ -321,17 +312,11 @@ export default function PolicyPage() {
                 }`}
               />
             </button>
-            <span className="min-w-0">
-              <span id="cap-enabled-label" className="block text-sm font-medium text-ink">
-                Limit refunded cancellations
-              </span>
-              <span className="mt-0.5 block text-xs text-muted">
-                Cancellations are still recorded while this is off, so switching it back on counts
-                the ones already made in the current cycle.
-              </span>
+            <span id="cap-enabled-label" className="min-w-0 text-sm font-medium text-ink">
+              Limit how many cancellations return the credit
             </span>
           </label>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="cap-count">Max cancellations</Label>
               <Input
@@ -360,37 +345,11 @@ export default function PolicyPage() {
                 }
               />
             </div>
-          </div>
-          {/* The sentence sits in one span: as bare flex children its pieces
-              were separate columns that could not wrap, and ran off a phone. */}
-          <p className="mt-3 flex items-start gap-1.5 text-xs text-muted">
-            <Info className="mt-0.5 h-3 w-3 shrink-0" />
-            {draft.cancelCapEnabled ? (
-              <span>
-                Currently:{" "}
-                <span className="font-medium text-ink">
-                  {draft.cancelCapCount} cancellations per {draft.cancelCapCycleDays} days
-                </span>
-                . No-shows do not count toward this cap.
-              </span>
-            ) : (
-              <span className="font-medium text-ink">
-                No cap — every cancellation made in time returns the credit.
-              </span>
-            )}
-          </p>
-        </section>
+          </FieldGrid>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Cross-Location Add-On</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              The monthly rate for adding the second studio to an Unlimited Plan. A plan is
-              charged this rate for every month it has left, part months rounded up. Repricing
-              affects future purchases only — every Add-On already sold keeps what its member paid.
-            </p>
-          </header>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <FormSection title="Cross-Location Add-On">
+          <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="xloc-rate">Rate per month (SGD)</Label>
               <Input
@@ -404,52 +363,29 @@ export default function PolicyPage() {
                 }
               />
             </div>
-          </div>
-        </section>
+          </FieldGrid>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Part Payment</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Let customers split one purchase across two cards, for cards with a
-              daily limit below the price. Off by default. Turning it off hides the
-              option at checkout; purchases already part-paid can still be finished,
-              because the alternative is money you are holding against a balance
-              nobody is allowed to clear.
-            </p>
-          </header>
-          <label className="flex max-w-xl cursor-pointer items-start gap-3">
+        <FormSection title="Part Payment">
+          <label className="flex min-h-10 w-fit cursor-pointer items-center gap-3 sm:min-h-0">
             <input
               type="checkbox"
               checked={draft.partPaymentEnabled}
               onChange={(e) =>
                 setDraft({ ...draft, partPaymentEnabled: e.target.checked })
               }
-              className="mt-0.5 h-4 w-4 rounded border-border"
+              className="h-4 w-4 shrink-0 rounded border-border accent-accent"
             />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-ink">
-                Offer Part Payment at checkout
-              </span>
-              <span className="mt-0.5 block text-xs text-muted">
-                Nothing is granted, and no workshop place is held, until the balance
-                reaches zero. A part-paid purchase shows on the customer&apos;s page
-                here under Partial payments.
-              </span>
+            <span className="min-w-0 text-sm font-medium text-ink">
+              Let customers split a purchase across two cards
             </span>
           </label>
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Cancellation windows</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Customers can always cancel a class before it starts; the window decides whether the credit comes back. A class cancelled inside it is a late cancellation: the credit is kept, and it counts toward the cap. A PT session can only be cancelled by the customer before its window. The class window applies to every class.
-            </p>
-          </header>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <FormSection title="Free cancellation">
+          <FieldGrid>
             <div className="space-y-1.5">
-              <Label htmlFor="class-window">Class window (hours)</Label>
+              <Label htmlFor="class-window">Classes, until (hours before start)</Label>
               <Input
                 id="class-window"
                 type="number"
@@ -462,7 +398,7 @@ export default function PolicyPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pt-window">PT window (hours)</Label>
+              <Label htmlFor="pt-window">PT sessions, until (hours before start)</Label>
               <Input
                 id="pt-window"
                 type="number"
@@ -474,47 +410,34 @@ export default function PolicyPage() {
                 }
               />
             </div>
-          </div>
-        </section>
+          </FieldGrid>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Check-in window</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              How early before a class or PT session starts a member can be checked in at the
-              door. Scanning a code closes at the end of the session&apos;s day; ticking the
-              roster by hand stays open afterwards for cleaning up.
-            </p>
-          </header>
-          <div className="max-w-xs space-y-1.5">
-            <Label htmlFor="check-in-opens">Opens before start (minutes)</Label>
-            <Input
-              id="check-in-opens"
-              type="number"
-              min={0}
-              max={1440}
-              value={draft.checkInOpensMinutesBefore}
-              onChange={(e) =>
-                setDraft({ ...draft, checkInOpensMinutesBefore: Number(e.target.value) })
-              }
-            />
-          </div>
+        <FormSection title="Check-in">
+          <FieldGrid>
+            <div className="space-y-1.5">
+              <Label htmlFor="check-in-opens">Opens (minutes before start)</Label>
+              <Input
+                id="check-in-opens"
+                type="number"
+                min={0}
+                max={1440}
+                value={draft.checkInOpensMinutesBefore}
+                onChange={(e) =>
+                  setDraft({ ...draft, checkInOpensMinutesBefore: Number(e.target.value) })
+                }
+              />
+            </div>
+          </FieldGrid>
           {checkInError && (
-            <p role="alert" className="mt-2 text-xs text-error">
+            <p role="alert" className="text-xs text-error">
               {checkInError}
             </p>
           )}
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">PT booking horizon</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              How many days ahead of today customers can propose a Private Training session:
-              no sooner than the minimum, no later than the maximum.
-            </p>
-          </header>
-          <div className="grid max-w-md gap-4 sm:grid-cols-2">
+        <FormSection title="PT booking window">
+          <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="pt-horizon-min">Book in advance, at least (days)</Label>
               <Input
@@ -543,86 +466,53 @@ export default function PolicyPage() {
                 aria-invalid={Boolean(ptWindowError)}
               />
             </div>
-          </div>
+          </FieldGrid>
           {ptWindowError && (
-            <p role="alert" className="mt-2 text-xs text-error">
+            <p role="alert" className="text-xs text-error">
               {ptWindowError}
             </p>
           )}
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Leave carry-over</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              The most unused annual days an instructor can take into the next leave year.
-              Applies studio-wide — an instructor&apos;s yearly assigned days are set on their
-              own staff profile.
-            </p>
-          </header>
-          <div className="max-w-xs space-y-1.5">
-            <Label htmlFor="leave-carry-cap">Carry-over cap (days)</Label>
-            <Input
-              id="leave-carry-cap"
-              type="number"
-              min={0}
-              max={365}
-              value={draft.leaveCarryOverCapDays}
-              onChange={(e) =>
-                setDraft({ ...draft, leaveCarryOverCapDays: Number(e.target.value) })
-              }
-            />
-          </div>
-          <p className="mt-3 inline-flex items-start gap-1.5 text-xs text-muted">
-            <Info className="mt-0.5 h-3 w-3 shrink-0" />
-            Medical leave never carries over, and a change here applies to the next leave year
-            onwards — pools already opened do not move.
-          </p>
-        </section>
-
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Study leave cap</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              The most instructors who may be on study leave at the same moment, across the whole
-              studio. Measured as a peak across the requested dates, so leave that never coincides
-              never reaches the cap. Medical leave counts toward it and is never refused by it.
-            </p>
-          </header>
-          <div className="max-w-xs space-y-1.5">
-            <Label htmlFor="study-cap">Cap (instructors)</Label>
-            <Input
-              id="study-cap"
-              type="number"
-              min={1}
-              max={99}
-              value={draft.studyLeaveCap}
-              onChange={(e) => setDraft({ ...draft, studyLeaveCap: Number(e.target.value) })}
-            />
-          </div>
+        <FormSection title="Leave">
+          <FieldGrid>
+            <div className="space-y-1.5">
+              <Label htmlFor="leave-carry-cap">Annual days carried to next year, at most</Label>
+              <Input
+                id="leave-carry-cap"
+                type="number"
+                min={0}
+                max={365}
+                value={draft.leaveCarryOverCapDays}
+                onChange={(e) =>
+                  setDraft({ ...draft, leaveCarryOverCapDays: Number(e.target.value) })
+                }
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="study-cap">Instructors on study leave at once, at most</Label>
+              <Input
+                id="study-cap"
+                type="number"
+                min={1}
+                max={99}
+                value={draft.studyLeaveCap}
+                onChange={(e) => setDraft({ ...draft, studyLeaveCap: Number(e.target.value) })}
+              />
+            </div>
+          </FieldGrid>
           {capError && (
-            <p role="alert" className="mt-2 text-xs text-error">
+            <p role="alert" className="text-xs text-error">
               {capError}
             </p>
           )}
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
-          <header className="mb-4">
-            <h2 className="text-base font-semibold text-ink">Leave conflicts</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Pairs of instructors who cannot be away at the same time. Declaring a pair refuses
-              new leave that overlaps the other&apos;s; leave already approved is never revoked.
-            </p>
-          </header>
-
+        <FormSection title="Instructors who can’t be away together">
           {conflicts.length === 0 ? (
-            <p className="text-xs text-muted">
-              No conflicts declared — no leave is being refused on these grounds.
-            </p>
+            <p className="text-xs text-muted">No pairs yet.</p>
           ) : (
-            <>
-              <ul className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border bg-paper p-2">
+            <ul className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border bg-paper p-2">
                 {conflicts.map((p) => {
                   const pair = `${nameOf(p.instructor_a_id)} and ${nameOf(p.instructor_b_id)}`;
                   return (
@@ -645,25 +535,15 @@ export default function PolicyPage() {
                     </li>
                   );
                 })}
-              </ul>
-              <p className="mt-1.5 text-xs text-muted">
-                {conflicts.length} {conflicts.length === 1 ? "conflict" : "conflicts"} declared.
-              </p>
-            </>
+            </ul>
           )}
 
           {instructors.length < 2 ? (
-            <p className="mt-4 text-xs text-muted">
-              A conflict needs two active instructors, and the studio has{" "}
-              {instructors.length === 0 ? "none" : "only one"} — there is nobody to pair yet.
-            </p>
+            <p className="text-xs text-muted">Add a second instructor to make a pair.</p>
           ) : pairable.length === 0 ? (
-            <p className="mt-4 text-xs text-muted">
-              Every combination of instructors is already declared — there is no pair left to
-              add.
-            </p>
+            <p className="text-xs text-muted">Every pair is already listed.</p>
           ) : (
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-a">Instructor</Label>
                 <select
@@ -714,7 +594,7 @@ export default function PolicyPage() {
               </Button>
             </div>
           )}
-        </section>
+        </FormSection>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs text-muted">
