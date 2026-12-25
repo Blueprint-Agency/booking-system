@@ -48,8 +48,8 @@ export default function FeatureFlagsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="Features" description="Studio-wide switches. Each takes effect straight away." />
+    <div>
+      <PageHeader title="Features" />
 
       {error && flags && (
         <p className="mb-4 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">{error}</p>
@@ -66,9 +66,13 @@ export default function FeatureFlagsPage() {
           </div>
         )
       ) : (
-        <ul className="divide-y divide-border rounded-xl border border-border bg-card shadow-soft">
+        // Side by side, so a switch stays near its name on a wide screen.
+        <ul className="grid gap-4 xl:grid-cols-2">
           {flags.map((f) => (
-            <li key={f.key} className="flex items-start justify-between gap-4 p-4 sm:p-5">
+            <li
+              key={f.key}
+              className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
+            >
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-ink">{f.label}</div>
                 <p className="mt-1 text-sm text-muted">{f.description}</p>

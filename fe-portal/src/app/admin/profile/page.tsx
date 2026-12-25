@@ -1,5 +1,6 @@
 "use client";
-import { PageHeader } from "@/components/ui";
+import Link from "next/link";
+import { FormSection, PageHeader } from "@/components/ui";
 import { ProfilePictureField } from "@/components/profile/profile-picture-field";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -8,13 +9,12 @@ export default function AdminProfilePage() {
   if (!currentStaff) return null;
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <PageHeader title="My profile" description="Your account, and the picture everyone sees." />
+    <div>
+      <PageHeader title="My profile" />
 
       <div className="space-y-6">
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <h2 className="mb-4 text-sm font-semibold text-ink">Account</h2>
-          <dl className="grid gap-3 sm:grid-cols-2">
+        <FormSection title="Account">
+          <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <div className="min-w-0">
               <dt className="text-xs text-muted">Name</dt>
               <dd className="break-words text-sm text-ink">{currentStaff.name}</dd>
@@ -28,15 +28,14 @@ export default function AdminProfilePage() {
               <dd className="text-sm capitalize text-ink">{currentStaff.role}</dd>
             </div>
           </dl>
-          <p className="mt-3 text-xs text-muted">
-            Your name and other details are edited from the Staff page.
-          </p>
-        </section>
+          <Link href="/admin/staff" className="inline-block text-sm text-accent hover:underline">
+            Edit on the Staff page
+          </Link>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <h2 className="mb-4 text-sm font-semibold text-ink">Picture</h2>
+        <FormSection title="Picture">
           <ProfilePictureField />
-        </section>
+        </FormSection>
       </div>
     </div>
   );

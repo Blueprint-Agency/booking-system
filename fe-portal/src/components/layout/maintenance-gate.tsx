@@ -37,7 +37,7 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-dvh items-center justify-center px-6 py-16">
       <div className="flex max-w-md flex-col items-center text-center" role="status" aria-live="polite">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <StudioMark size="auth" />
         </div>
         <p className="mt-8 text-xs uppercase tracking-widest text-muted">Maintenance</p>

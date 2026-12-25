@@ -4,6 +4,7 @@ import { Plus, Archive, RotateCcw, ShoppingBag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   Button,
+  CardGrid,
   Dialog,
   DialogFooter,
   PageHeader,
@@ -92,10 +93,9 @@ export default function MerchPage() {
   const { visible, pagination } = usePaged([...active, ...archived]);
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <PageHeader
         title="Merch"
-        description="Studio goods shown in the customer app. Items are paid for and collected in person — the customer app says so at the top of the page."
         actions={
           <Button onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> Add item
@@ -119,7 +119,7 @@ export default function MerchPage() {
         />
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <CardGrid>
             {visible.map((item) => (
               <MerchCard
                 key={item.id}
@@ -129,7 +129,7 @@ export default function MerchPage() {
                 onDelete={() => handleDelete(item)}
               />
             ))}
-          </div>
+          </CardGrid>
           {/* The cards are their own boxes, so the footer gets one too. */}
           <Pagination
             {...pagination}

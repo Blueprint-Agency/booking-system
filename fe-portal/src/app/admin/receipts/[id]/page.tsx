@@ -74,7 +74,7 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
   };
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div>
       <Link
         href="/admin/receipts"
         className="-ml-1 mb-3 inline-flex min-h-9 items-center gap-0.5 rounded-md pr-2 text-sm font-medium text-muted hover:text-ink"
@@ -130,7 +130,12 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
             />
           )}
 
-          <ReceiptDocument html={receipt.html} title={`Receipt ${receipt.number}`} />
+          {/* The paper keeps its own width, in the middle of the page. */}
+          <div className="flex justify-center">
+            <div className="w-full max-w-2xl">
+              <ReceiptDocument html={receipt.html} title={`Receipt ${receipt.number}`} />
+            </div>
+          </div>
         </>
       )}
     </div>

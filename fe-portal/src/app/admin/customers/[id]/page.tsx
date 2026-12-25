@@ -542,7 +542,7 @@ export default function ClientProfilePage({
   const blocked = Boolean(profile?.deleted_at);
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div>
       <Link
         href="/admin/customers"
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
@@ -1197,7 +1197,7 @@ function Section({
   return (
     <section>
       <header className="mb-3 flex min-h-8 items-center gap-2">
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <h2 className="text-base font-semibold text-ink">{title}</h2>
         {count !== undefined && (
           <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
             {count}
@@ -1359,7 +1359,7 @@ function PackageGrid({
   const { visible, pagination } = usePaged(withWantedFirst(list, wanted, (p) => p.purchase_id));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
         {visible.map((p) => (
           <PackageCard key={p.id} p={p} canEdit={canEdit} onAction={onAction} wanted={wanted} />
         ))}
@@ -1587,7 +1587,7 @@ function OpenPurchaseList({
   const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
         {visible.map((p) => (
           <div
             key={p.id}
@@ -1657,7 +1657,7 @@ function WorkshopPurchaseList({
   const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
         {visible.map((w) => (
           <div
             key={w.booking_id}

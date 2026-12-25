@@ -368,7 +368,7 @@ export default function PlatformPage() {
   if (isLoaded && tenants === null && listFailed) {
     return (
       <>
-        <PageHeader title="Studios" description="Every tenant on the platform." />
+        <PageHeader title="Studios" />
         <LoadFailure what="the studio list" onRetry={() => load()} />
       </>
     );
@@ -396,7 +396,6 @@ export default function PlatformPage() {
     <>
       <PageHeader
         title="Studios"
-        description="Every tenant on the platform. Creating one takes effect immediately — no deployment."
         actions={
           <Button onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" />

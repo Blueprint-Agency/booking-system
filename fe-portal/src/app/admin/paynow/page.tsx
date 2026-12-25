@@ -45,10 +45,9 @@ export default function PaynowPaymentsPage() {
   }, [loaded, wanted]);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="PayNow payments"
-        description="Customers who say they paid your PayNow QR. Check each one against your bank, then confirm it to give them what they bought."
         actions={
           <Link
             href="/admin/paynow-settings"
@@ -77,13 +76,11 @@ export default function PaynowPaymentsPage() {
               )}
             </h2>
             {shown.pending.length === 0 ? (
-              <div className="rounded-xl border border-border bg-card shadow-soft">
-                <EmptyState
-                  icon={BadgeCheck}
-                  title="Nothing to confirm"
-                  description="When a customer says they paid by PayNow, it shows here."
-                />
-              </div>
+              <EmptyState
+                icon={BadgeCheck}
+                title="Nothing to confirm"
+                description="When a customer says they paid by PayNow, it shows here."
+              />
             ) : (
               <PendingPaynowPayments payments={shown.pending} highlightId={wanted} showCustomer onChanged={retry} />
             )}

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
-import { Button, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
+import { Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
@@ -71,11 +71,8 @@ export default function InstructorProfilePage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <PageHeader
-        title="My profile"
-        description="Your account details, and the picture and bio members can see."
-      />
+    <div>
+      <PageHeader title="My profile" />
 
       {/* A profile that failed to load says so, with a retry, never an endless spinner. */}
       {error && !loading ? (
@@ -88,9 +85,8 @@ export default function InstructorProfilePage() {
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-6">
-          <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-            <h2 className="mb-4 text-sm font-semibold text-ink">Account</h2>
-            <dl className="grid gap-3 sm:grid-cols-2">
+          <FormSection title="Account">
+            <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div className="min-w-0">
                 <dt className="text-xs text-muted">Name</dt>
                 <dd className="break-words text-sm text-ink">{profile.name}</dd>
@@ -109,13 +105,10 @@ export default function InstructorProfilePage() {
                 <dd className="text-sm capitalize text-ink">{profile.status}</dd>
               </div>
             </dl>
-            <p className="mt-3 text-xs text-muted">
-              Your name and email are edited by an admin from the Staff page.
-            </p>
-          </section>
+            <p className="text-xs text-muted">Ask an admin to change your name or email.</p>
+          </FormSection>
 
-          <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-            <h2 className="mb-4 text-sm font-semibold text-ink">Public profile</h2>
+          <FormSection title="What members see">
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <span className="text-sm font-medium text-ink">Picture</span>
@@ -136,7 +129,7 @@ export default function InstructorProfilePage() {
                   {bio.length} / {BIO_MAX}
                 </p>
               </div>
-              <div className="space-y-1.5">
+              <div className="max-w-md space-y-1.5">
                 <Label htmlFor="phone">Phone</Label>
                 <Input
                   id="phone"
@@ -148,7 +141,7 @@ export default function InstructorProfilePage() {
                 />
               </div>
             </div>
-          </section>
+          </FormSection>
 
           <div className="flex justify-end">
             <Button type="submit" className="w-full sm:w-auto" disabled={saving}>

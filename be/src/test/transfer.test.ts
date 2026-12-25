@@ -833,6 +833,28 @@ describe('moving a studio between deployments', () => {
     assert.equal(settings?.waiver_text, 'The studio’s own words.')
   })
 
+  test('TEN-149 a studio copied beside its source leaves the source’s uploaded logo behind, and keeps it restored in place', options, async () => {
+    const source = await studioWithData(`logosrc-${Date.now()}`)
+    const uploaded = `https://cdn.example.test/t/${source}/branding/logo-1.png`
+    await harness.db.execute(sql`UPDATE tenant_settings SET logo_url = ${uploaded} WHERE tenant_id = ${source}`)
+    const archive = await transfer.exportTenant(source)
+    const logoOf = async (id: string) => {
+      const [row] = await harness.db.execute<{ logo_url: string | null }>(
+        sql`SELECT logo_url FROM tenant_settings WHERE tenant_id = ${id}`,
+      )
+      return row?.logo_url
+    }
+
+    // The file is the source's, and goes when it is deleted: the copy would be left pointing at nothing.
+    const copy = await emptyTenant(`logodst-${Date.now()}`)
+    await transfer.importTenant(copy, archive)
+    assert.equal(await logoOf(copy), null)
+
+    await deleteTenantRows(source)
+    await transfer.importTenant(source, archive)
+    assert.equal(await logoOf(source), uploaded)
+  })
+
   test('the archive survives a round trip through a zip', options, async () => {
     const source = await transfer.exportTenant(harness.tenants.one.id)
     const bytes = await packArchive(source)

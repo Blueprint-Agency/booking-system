@@ -4,6 +4,7 @@ import { auditLog } from '../../db/schema/ledger'
 import { tenants } from '../../db/schema/tenancy'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { now as clockNow } from '../../lib/clock'
+import { inAnotherTenantsFolder } from '../../lib/object-key'
 import { ensureAuthUser } from '../auth/auth-users'
 import { INVITE_TTL_MS } from '../auth/invitations'
 import { loadFeatureFlags } from '../feature-flags'
@@ -691,10 +692,14 @@ export async function importTenant(
         ? await db.execute<Record<string, unknown>>(sql`SELECT * FROM current_tenant_settings()`)
         : []
       const kept = (column: string) => settings[column] ?? current?.[column] ?? null
+      // A logo uploaded at the studio the archive came from is that studio's file,
+      // gone when it is deleted. Its initials stand in until one is uploaded here.
+      const logo = kept('logo_url')
+      const logoUrl = typeof logo === 'string' && inAnotherTenantsFolder(targetTenantId, logo) ? null : logo
       await db.execute(sql`
         SELECT write_current_tenant_settings(
           ${kept('display_name')},
-          ${kept('logo_url')},
+          ${logoUrl},
           ${kept('favicon_url')},
           ${kept('og_image_url')},
           ${kept('tagline')},

@@ -68,7 +68,7 @@ function RefusalScreen({
       <div className="max-w-md text-center" role="status" aria-live="polite">
         {brand.logoUrl ? (
           /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={brand.logoUrl} alt={brand.name} className="mx-auto h-10 w-auto" />
+          <img src={brand.logoUrl} alt={brand.name} className="mx-auto h-10 w-auto max-w-full object-contain" />
         ) : (
           <p className="text-lg font-bold tracking-tight text-ink">{brand.name}</p>
         )}

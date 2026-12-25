@@ -51,7 +51,7 @@ export function WaitlistPanel({
         aria-label="Waitlist"
         className="mt-6 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-xl border border-dashed border-border bg-card px-4 py-4 sm:px-5"
       >
-        <h2 className="text-sm font-semibold text-ink">Waitlist</h2>
+        <h2 className="text-base font-semibold text-ink">Waitlist</h2>
         <p className="text-xs text-muted">
           No waitlist on this class{noLineHint ? ` — ${noLineHint}` : "."}
         </p>
@@ -64,7 +64,7 @@ export function WaitlistPanel({
       className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-ink">Waitlist ({data.waitlist.length})</h2>
+        <h2 className="text-base font-semibold text-ink">Waitlist ({data.waitlist.length})</h2>
         <span className="text-xs text-muted">
           {data.waiting} of {data.capacity_waitlist} places taken
         </span>

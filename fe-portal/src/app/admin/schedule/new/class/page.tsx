@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, PageHeader } from "@/components/ui";
+import { Button, FormSection, Input, Label, PageHeader } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -274,21 +274,14 @@ function NewClassForm() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       <Link
         href={after.href}
         className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> {fromClassPass ? "Back to ClassPass" : "Back to Schedule"}
       </Link>
-      <PageHeader
-        title="New class"
-        description={
-          repeat
-            ? "A weekly class set up once. Every week in the range becomes an ordinary class you can still edit, cancel or restaff on its own."
-            : "Single class instance. The class will appear on the timetable and occupy the instructor's availability slot."
-        }
-      />
+      <PageHeader title="New class" />
 
       {catalogError && (
         <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
@@ -297,8 +290,7 @@ function NewClassForm() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <h2 className="mb-4 text-sm font-semibold text-ink">Class details</h2>
+        <FormSection title="Class details">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="ct">Class type</Label>
@@ -369,13 +361,9 @@ function NewClassForm() {
               />
             </div>
           </div>
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-ink">When</h2>
-            <RepeatWeeklySwitch checked={repeat} onChange={setRepeat} />
-          </div>
+        <FormSection title="When" aside={<RepeatWeeklySwitch checked={repeat} onChange={setRepeat} />}>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <Label htmlFor="d">{repeat ? "First date" : "Date"}</Label>
@@ -413,33 +401,29 @@ function NewClassForm() {
               <RepeatRangeFields firstDate={date} lastDate={lastDate} onLastDateChange={setLastDate} />
             )}
           </div>
-        </section>
+        </FormSection>
 
-        <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <h2 className="mb-4 text-sm font-semibold text-ink">Capacity & price</h2>
-          <div className="space-y-4">
-            <CapacityFields value={capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
-            <div className="space-y-1.5">
-              <Label htmlFor="credit">Credit cost</Label>
-              <Input
-                id="credit"
-                required
-                type="number"
-                min={0}
-                step={1}
-                value={creditCost}
-                onChange={(e) => setCreditCost(e.target.value)}
-              />
-              <p className="text-xs text-muted">Credits charged per booking on this instance.</p>
-            </div>
-            <PackageRuleField
-              role="admin"
-              value={packageRule}
-              onChange={setPackageRule}
-              {...(repeat ? { hint: SERIES_RULE_HINT } : {})}
+        <FormSection title="Capacity & price">
+          <CapacityFields value={capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
+          <div className="max-w-xs space-y-1.5">
+            <Label htmlFor="credit">Credits per booking</Label>
+            <Input
+              id="credit"
+              required
+              type="number"
+              min={0}
+              step={1}
+              value={creditCost}
+              onChange={(e) => setCreditCost(e.target.value)}
             />
           </div>
-        </section>
+          <PackageRuleField
+            role="admin"
+            value={packageRule}
+            onChange={setPackageRule}
+            {...(repeat ? { hint: SERIES_RULE_HINT } : {})}
+          />
+        </FormSection>
 
         {repeat && <SeriesDatesSection dates={series} />}
 
