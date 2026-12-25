@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { PageHeader } from "@/components/ui";
+import { LoadFailure, PageHeader } from "@/components/ui";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/formatters";
@@ -13,6 +14,7 @@ import { fetchFeatureFlags, setFeatureFlag, type FeatureFlagState } from "@/lib/
  */
 export default function FeatureFlagsPage() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [flags, setFlags] = useState<FeatureFlagState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -49,12 +51,16 @@ export default function FeatureFlagsPage() {
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Features" description="Studio-wide switches. Each takes effect straight away." />
 
-      {error && (
+      {error && flags && (
         <p className="mb-4 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">{error}</p>
       )}
 
       {!flags ? (
-        !error && (
+        error ? (
+          <div className="rounded-xl border border-border bg-card shadow-soft">
+            <LoadFailure what="the switches" onRetry={load} />
+          </div>
+        ) : (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading…
           </div>
@@ -67,7 +73,7 @@ export default function FeatureFlagsPage() {
                 <div className="text-sm font-semibold text-ink">{f.label}</div>
                 <p className="mt-1 text-sm text-muted">{f.description}</p>
                 {f.updated_at && (
-                  <p className="mt-1 text-xs text-muted">Last changed {formatDateTime(f.updated_at)}</p>
+                  <p className="mt-1 text-xs text-muted">Last changed {formatDateTime(timezone, f.updated_at)}</p>
                 )}
               </div>
               <button

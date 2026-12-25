@@ -8,11 +8,11 @@ import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
-import type { Tx } from './ledger'
+import { isBeingRefunded, type Tx } from './ledger'
 import { computeActive, crossLocationMonths, crossLocationPriceSgd } from './validity'
-
-type ClassPackageRow = typeof classPackages.$inferSelect
-type PtPackageRow = typeof ptPackages.$inferSelect
+import { classPackageTerms, ptPackageTerms, soldTermsForKind, type SoldTerms } from './sold-terms'
+import { logger } from '../../shared/logger'
+import { assertNoTrialInEntity, trialTypeOf, type TrialType } from './trial-standing'
 
 /**
  * The client's live Unlimited Plans. Live means active and either Activated with
@@ -55,7 +55,7 @@ function isLiveUnlimited(now: Date) {
 }
 
 /**
- * How many live Unlimited Plans call this Location home (story 133 of #17).
+ * How many live Unlimited Plans call this Location home.
  * Informational only — the admin archiving the Location sees what it strands,
  * archiving is never blocked by it. Same reading of "live" as `liveUnlimited`,
  * because a second one is exactly the drift §6 cannot afford.
@@ -78,7 +78,7 @@ export async function countLiveUnlimitedAtLocation(
   return row?.count ?? 0
 }
 
-type PackageKind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+type PackageKind = 'credit_bundle' | 'unlimited' | 'pt'
 
 /**
  * The Home Location this purchase lands on — null for every kind that has none.
@@ -145,7 +145,7 @@ export type BoundInstructorChange =
   | { ok: false; refusal: BoundInstructorRefusal }
 
 /**
- * What an admin may change a purchased package's **Bound Instructor** to (#110)
+ * What an admin may change a purchased package's **Bound Instructor** to
  * — a different question from `instructorForPurchase`, which decides what the
  * studio may sell. Two things are true here that are not true at checkout: an
  * admin may clear the binding, and there is a current value to compare against.
@@ -234,9 +234,10 @@ export function assertPurchasableLocation(kind: PackageKind, locationId: string 
 
 /**
  * `instructorForPurchase` against the Tenant's roster. The ONE place the rule
- * meets the database, called by both the checkout and the grant — checkout for
- * the refusal (a rule that only fires in the webhook has already charged the
- * member) and the grant for the id it stores.
+ * meets the database, called by the checkout and by a grant decided on the
+ * spot — checkout for the refusal (a rule that only fires in the webhook has
+ * already charged the member) and a comp for the id it stores. The webhook's
+ * grant does not ask again: see `GrantPackageInput.alreadySold`.
  *
  * The roster comes from the same listing that feeds the checkout picker, so the
  * picker can never offer somebody the rule would then refuse. It is read only
@@ -281,7 +282,7 @@ export async function readCrossLocationRateSgd(tenantId: string): Promise<string
  * Here rather than in the checkout route so the rule cannot drift from the one
  * `quoteCrossLocationAddOn` applies to a plan the member already holds. The
  * months and the rate come back beside the price, which is what a Purchase's
- * Add-On line is made of (#382).
+ * Add-On line is made of.
  */
 export async function priceCrossLocationForNewPlan(
   tenantId: string,
@@ -306,8 +307,8 @@ export interface CrossLocationQuote {
  * that cannot carry one. Run BEFORE Stripe: a refusal after payment charges a
  * member for nothing.
  *
- * The plan must be the member's own, an Unlimited Plan, still live, and without
- * an Add-On already — one per plan, never two (§5).
+ * The plan must be the member's own, an Unlimited Plan, still live, not being
+ * refunded, and without an Add-On already — one per plan, never two (§5).
  */
 export async function quoteCrossLocationAddOn(
   tenantId: string,
@@ -333,6 +334,13 @@ export async function quoteCrossLocationAddOn(
   }
   if (plan.crossLocationPaidSgd !== null) {
     throw new ConflictError('cross_location_already_added')
+  }
+  // The plan is on its way out, and an Add-On is a Purchase of its own: the
+  // plan's Refund would not give its money back.
+  if (await isBeingRefunded(db, tenantId, plan.id)) {
+    throw new ConflictError('package_refund_in_progress', {
+      message: "That package is being refunded, so an add-on can't be bought for it.",
+    })
   }
   const rateSgd = await readCrossLocationRateSgd(tenantId)
   // A Dormant plan prices at its full stored Duration; an Activated one at the
@@ -378,8 +386,8 @@ export interface GrantPackageInput {
   clientId: string
   /**
    * The Purchase that bought this plan — null for a free trial or an admin
-   * grant, which are grants no sale paid for. It replaced the payment intent
-   * in #92: a Purchase settled by two cards is still one sale to point at.
+   * grant, which are grants no sale paid for. A Purchase settled by two cards
+   * is still one sale to point at.
    */
   purchaseId: string | null
   /** amount actually paid in SGD as "120.00" string. "0.00" for free trial. */
@@ -393,8 +401,8 @@ export interface GrantPackageInput {
   appliedPromoCodeId?: string | null
   /**
    * Home Location — the one Location an Unlimited Plan Covers (§1). Required for
-   * `unlimited` and refused for every other kind. Picking it at checkout is #23;
-   * this is the grant path that stores whatever was picked.
+   * `unlimited` and refused for every other kind. This is the grant path that
+   * stores whatever was picked at checkout.
    */
   locationId?: string | null
   /**
@@ -405,18 +413,40 @@ export interface GrantPackageInput {
   crossLocationPaidSgd?: string | null
   /**
    * The instructor the member picked at checkout for an Instructor-Bound PT
-   * package (#109). Required for one, refused for anything else. It reaches
+   * package. Required for one, refused for anything else. It reaches
    * here off the provider's session metadata on a card payment and straight
    * from checkout on a purchase a discount took to zero — one rule, both paths.
    */
   instructorId?: string | null
   /**
-   * A **Complimentary Package** (#176) — given by an admin at no charge rather
+   * A **Complimentary Package** — given by an admin at no charge rather
    * than sold. Stated by the caller, never inferred from `amountSgd` being
    * zero: a $0 catalogue item and a Promo Code that took a sale to zero are
    * paid 0 too, and Finance must keep counting those in Gross.
    */
   complimentary?: boolean
+  /**
+   * The member has already paid for this: the webhook's grant, on the payment
+   * that settled the Purchase. Checkout applied every rule about what the
+   * studio may sell before the member was charged, and what has changed since
+   * — the package archived or deleted, the instructor they picked archived —
+   * stops new sales but cannot unmake this one. Refusing here would roll back
+   * the payment row with it and leave the money recorded nowhere. So the
+   * catalogue row is read whatever its status, and the Bound Instructor is the
+   * one picked at checkout, kept bound and visibly archived as any other is.
+   * The Admin can still refund it.
+   *
+   * `metadata` is the Purchase's own copy of what checkout froze, so an Admin
+   * edit to the package since cannot change what the member bought either. It
+   * is read against the package's kind (`soldTermsForKind`): a sale checked out
+   * before checkout froze its terms is granted from the catalogue row, and
+   * terms that are present but incomplete or malformed throw
+   * `CorruptSoldTermsError`, granting nothing.
+   *
+   * Absent for every grant decided on the spot — a comp, a free trial, a sale
+   * a discount took to zero — which refuse exactly as before.
+   */
+  alreadySold?: { metadata: Record<string, string> }
 }
 
 /**
@@ -425,12 +455,13 @@ export interface GrantPackageInput {
  *  - free trial pass purchase
  *  - admin complimentary grants
  *
- * Throws ConflictError('trial_already_used') on partial-unique violation.
+ * Throws ConflictError('trial_already_used') for a trial when the member already
+ * holds one in the trial's Entity (`assertNoTrialInEntity`).
  *
  * `created` says whether THIS call inserted the row (§13). It is what the
  * confirmation email is gated on: the Purchase's unique index already decides
  * who wins a redelivery, and this merely surfaces a fact the function already
- * knows and used to throw away. Using the email log instead would mean a new
+ * knows. Using the email log instead would mean a new
  * column, a migration and an index to answer the same question.
  */
 export async function grantPackage(
@@ -441,7 +472,7 @@ export async function grantPackage(
 
   // Idempotency — if a package was already granted for this sale, return it
   // instead of inserting a duplicate. The webhook and the confirmation-page
-  // sync-session fallback can both fire for one purchase, and since #92 a
+  // sync-session fallback can both fire for one purchase, and a
   // purchase may be settled by more than one payment, so the sale is the key
   // rather than whichever payment happened to arrive last.
   if (input.purchaseId) {
@@ -452,8 +483,12 @@ export async function grantPackage(
   let kind: PackageKind
   let sourceClassPackageId: string | null = null
   let sourcePtPackageId: string | null = null
-  let creditsOrSessionsRemaining: number | null = null
-  let source: ClassPackageRow | PtPackageRow
+  /** The Entity of the catalogue package: where a trial is judged. */
+  let entityId: string | null = null
+  /** The catalogue package is a trial, and the type it is a trial of. */
+  let isTrial = false
+  let trialType: TrialType = 'group'
+  let catalogueTerms: SoldTerms
   /** The catalogue's Instructor-Bound flag, read at purchase — never a class package's. */
   let instructorBound = false
 
@@ -465,16 +500,17 @@ export async function grantPackage(
         and(
           eq(classPackages.tenantId, tenantId),
           eq(classPackages.id, input.packageId),
-          isNull(classPackages.deletedAt),
+          input.alreadySold ? undefined : isNull(classPackages.deletedAt),
         ),
       )
       .limit(1)
     if (!row) throw new NotFoundError('class_package_not_found')
-    if (row.status !== 'active') throw new BadRequestError('class_package_not_active')
-    source = row
+    if (!input.alreadySold && row.status !== 'active') throw new BadRequestError('class_package_not_active')
     kind = row.kind
     sourceClassPackageId = row.id
-    creditsOrSessionsRemaining = row.credits ?? null
+    entityId = row.entityId
+    isTrial = row.isTrial
+    catalogueTerms = classPackageTerms(row)
   } else {
     const [row] = await db
       .select()
@@ -483,18 +519,29 @@ export async function grantPackage(
         and(
           eq(ptPackages.tenantId, tenantId),
           eq(ptPackages.id, input.packageId),
-          isNull(ptPackages.deletedAt),
+          input.alreadySold ? undefined : isNull(ptPackages.deletedAt),
         ),
       )
       .limit(1)
     if (!row) throw new NotFoundError('pt_package_not_found')
-    if (row.status !== 'active') throw new BadRequestError('pt_package_not_active')
-    source = row
+    if (!input.alreadySold && row.status !== 'active') throw new BadRequestError('pt_package_not_active')
     kind = 'pt'
     sourcePtPackageId = row.id
-    creditsOrSessionsRemaining = row.numSessions
+    entityId = row.entityId
+    isTrial = row.isTrial
+    trialType = trialTypeOf({ kind: 'pt', sessionType: row.sessionType })
+    catalogueTerms = ptPackageTerms(row)
     instructorBound = row.instructorBound
   }
+  const soldTerms = input.alreadySold ? soldTermsForKind(input.alreadySold.metadata, kind) : null
+  if (input.alreadySold && !soldTerms) {
+    logger.info(
+      { purchaseId: input.purchaseId, packageId: input.packageId },
+      'stripe-webhook: a sale checked out before its terms were frozen is granted from the catalogue row',
+    )
+  }
+  const terms = soldTerms ?? catalogueTerms
+  const creditsOrSessionsRemaining = terms.creditsOrSessions
 
   // Only an Unlimited Plan has a Home Location to extend, so only it can carry
   // an Add-On. The DB check backs this; refusing here names the mistake.
@@ -511,24 +558,27 @@ export async function grantPackage(
   let validityDays: number | null = null
 
   const locationId = locationForPurchase(kind, input.locationId)
-  // The same rule checkout already applied, applied again against the roster as
-  // it stands now. Checkout is what saves the member from paying for a refusal;
-  // this is what makes the refusal true of the row that actually lands.
-  const boundInstructorId = await resolveBoundInstructor(
-    tenantId,
-    kind,
-    instructorBound,
-    input.instructorId,
-  )
+  // A grant decided now applies the rule against the roster as it stands now. A
+  // sale already paid for keeps the pick checkout accepted (`alreadySold`): an
+  // instructor archived since stays bound, as one archived after the grant
+  // would, and the Admin rebinds or refunds it.
+  const boundInstructorId = input.alreadySold
+    ? (kind === 'pt' ? input.instructorId ?? null : null)
+    : await resolveBoundInstructor(tenantId, kind, instructorBound, input.instructorId)
 
   if (kind === 'unlimited') {
-    const cs = source as ClassPackageRow
-    if (cs.durationMonths == null) throw new BadRequestError('unlimited_requires_duration_months')
-    durationMonths = cs.durationMonths
+    if (terms.durationMonths == null) throw new BadRequestError('unlimited_requires_duration_months')
+    durationMonths = terms.durationMonths
   } else {
-    if (source.validityDays == null) throw new BadRequestError('package_requires_validity_days')
-    validityDays = source.validityDays
+    if (terms.validityDays == null) throw new BadRequestError('package_requires_validity_days')
+    validityDays = terms.validityDays
   }
+
+  // One trial per member per Trial Type per Entity. Before the insert and under
+  // the member's row lock, so it holds for every way a trial is granted and for
+  // two of them racing (the webhook and the sync, two checkouts, a comp beside
+  // a sale).
+  if (isTrial) await assertNoTrialInEntity(tenantId, input.clientId, entityId, trialType)
 
   try {
     // In its own savepoint: this runs inside the caller's Tenant transaction,
@@ -541,6 +591,7 @@ export async function grantPackage(
         tenantId,
         clientId: input.clientId,
         kind,
+        isTrial,
         sourceClassPackageId,
         sourcePtPackageId,
         appliedPromotionId: input.appliedPromotionId ?? null,
@@ -558,7 +609,7 @@ export async function grantPackage(
         // every row. A comp grant or a $0 trial records the real price against
         // zero paid so it reads as a 100% discount instead of vanishing.
         // Discount is always derived (list minus paid); nothing stores it.
-        listPriceSgd: source.priceSgd,
+        listPriceSgd: terms.listPriceSgd,
         purchaseId: input.purchaseId,
         complimentary: input.complimentary ?? false,
       })
@@ -576,9 +627,6 @@ export async function grantPackage(
     if (input.purchaseId && isUniqueViolation(err)) {
       const existingId = await packageForPurchase(tenantId, input.purchaseId)
       if (existingId) return { clientPackageId: existingId, created: false }
-    }
-    if (kind === 'trial' && isUniqueViolation(err, 'client_packages_trial_unique_per_client')) {
-      throw new ConflictError('trial_already_used')
     }
     throw err
   }
@@ -624,35 +672,10 @@ export async function grantFreePurchase(
 }
 
 /**
- * Trial-pass eligibility gate (fe-client-features.md §6.1). A trial pass is for
- * brand-new members only: the client must have NO packages of any kind yet, and
- * may claim a trial only once ever. Workshops never create a client_packages row,
- * so a prior workshop booking does NOT disqualify the client.
- *
- * Runs BEFORE creating a Stripe Checkout session so a priced trial never charges
- * an ineligible client. The partial-unique index on client_packages remains the
- * final backstop against a race.
- *
- *   409 trial_already_used  — client has claimed a trial before (active or expired)
- *   409 trial_not_eligible  — client already owns some other package (bundle/unlimited/pt)
- */
-export async function assertTrialEligible(tenantId: string, clientId: string): Promise<void> {
-  const rows = await db
-    .select({ kind: clientPackages.kind })
-    .from(clientPackages)
-    .where(
-      and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId)),
-    )
-  if (rows.length === 0) return
-  if (rows.some(r => r.kind === 'trial')) {
-    throw new ConflictError('trial_already_used')
-  }
-  throw new ConflictError('trial_not_eligible')
-}
-
-/**
- * Free trial pass purchase — no Stripe, no payment intent. Reuses grantPackage
- * so the partial-unique index enforces one-trial-per-client. `salePurchaseId`
+ * Free class-package trial — no Stripe, no payment intent. Reuses grantPackage
+ * so the once-per-type-per-Entity rule holds here too. (A free PT trial takes
+ * checkout's general zero-total path, which grants through the same function.)
+ * `salePurchaseId`
  * is the settled Purchase its checkout opened, whose Receipt the confirmation
  * carries.
  */
@@ -661,6 +684,8 @@ export async function purchaseFreeTrial(
   clientId: string,
   classPackageId: string,
   salePurchaseId: string,
+  /** The Home Location an Unlimited trial lands on; refused for any other kind, as on every grant. */
+  locationId: string | null = null,
 ): Promise<{ clientPackageId: string; created: boolean }> {
   const [pkg] = await db
     .select()
@@ -675,7 +700,7 @@ export async function purchaseFreeTrial(
     .limit(1)
   if (!pkg) throw new NotFoundError('class_package_not_found')
   if (pkg.status !== 'active') throw new BadRequestError('class_package_not_active')
-  if (pkg.kind !== 'trial') throw new BadRequestError('not_a_trial_package')
+  if (!pkg.isTrial) throw new BadRequestError('not_a_trial_package')
 
   const promos = await listActivePromotionsFor(tenantId, 'class_package', [pkg.id])
   const eff = bestPrice(pkg.priceSgd, promos[pkg.id] ?? [])
@@ -691,6 +716,7 @@ export async function purchaseFreeTrial(
     packageKind: 'class',
     packageId: pkg.id,
     appliedPromotionId: eff.appliedPromotionId,
+    locationId,
   })
 
   // A free trial has no sale to be idempotent on, so it reaches here

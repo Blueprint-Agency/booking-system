@@ -16,7 +16,7 @@ const DAY = 24 * HOUR
 const RATE = '20.00'
 
 /**
- * Every kind of Purchase gets its Receipt the moment it is paid in full (#385),
+ * Every kind of Purchase gets its Receipt the moment it is paid in full,
  * including one that cost nothing; a part-paid one gets none until it settles,
  * and a Complimentary Package or an Abandoned Purchase never gets one.
  *
@@ -70,7 +70,7 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
 
   let products = 0
   async function classPackage(
-    values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' | 'trial'; priceSgd: string },
+    values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited'; priceSgd: string },
   ): Promise<{ id: string; name: string }> {
     const name = `${NAME} ${values.kind} ${products++}`
     const [row] = await harness.db
@@ -186,7 +186,7 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
   const post = (headers: Record<string, string>, path: string, body: unknown) =>
     harness.app.request(path, { method: 'POST', headers: { ...headers, ...json }, body: JSON.stringify(body) })
 
-  /** A member's checkout at `path`, naming their Billing details as every member purchase does (#402). */
+  /** A member's checkout at `path`, naming their Billing details as every member purchase does. */
   const checkout = async (who: Member, path: string, body: Record<string, unknown>) =>
     post(who.headers, path, await billed(harness.app, who.headers, body))
 
@@ -427,7 +427,7 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
   })
 
   test('INV-21 a paid Trial Pass gives the member one Receipt, and its redelivery issues no second one and skips no number', async () => {
-    const trial = await classPackage({ kind: 'trial', credits: 1, validityDays: 14, priceSgd: '25.00' })
+    const trial = await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '25.00' })
     const ivy = await member()
     const event = await pay(await buyPackage(ivy, { package_kind: 'class', package_id: trial.id }))
     const receipt = await assertPaidReceipt(ivy, {
@@ -516,7 +516,7 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
   /* ── free, opened as an already-paid Purchase ───────────────────────── */
 
   test('INV-27 a free Trial Pass gives the member one S$0.00 Receipt with no payments', async () => {
-    const trial = await classPackage({ kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' })
+    const trial = await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
     const ivy = await member()
     await assertFreeReceipt(ivy, await buyPackage(ivy, { package_kind: 'class', package_id: trial.id }), {
       kind: 'class_package',
@@ -597,6 +597,44 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
         ['card', 'mastercard', '5555', '120.00'],
       ],
       'every payment that paid it, in the order they landed',
+    )
+  })
+
+  test('INV-114 a Part Payment one card of which the studio gave back from the provider dashboard before it settled lists only the payments that paid it', async () => {
+    const ten = await classPackage({ kind: 'credit_bundle', priceSgd: '200.00' })
+    const rae = await member()
+    const open = await partPay(rae, await buyPackage(rae, { package_kind: 'class', package_id: ten.id, part_payment_sgd: 80 }), {
+      brand: 'visa',
+      last4: '4242',
+    })
+    const [first] = await harness.db
+      .select({ intent: schema.stripePayments.paymentIntentId })
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.purchaseId, open.id))
+    await expectStatus(await post(rae.headers, `/api/v1/me/purchases/${open.id}/resume`, { part_payment_sgd: 50 }), 200)
+    await deliver(paidEvent({ brand: 'amex', last4: '0005' }))
+
+    // The first card goes back from the provider's dashboard; the second is still held.
+    await deliver({
+      id: `evt_${randomUUID()}`,
+      type: 'charge.refunded',
+      data: { object: { id: `ch_${randomUUID().slice(0, 12)}`, payment_intent: first!.intent, amount: 8000, amount_captured: 8000, amount_refunded: 8000, metadata: {} } },
+    })
+    assert.deepEqual(await receiptsOf(rae), [], 'still Open')
+
+    // The member pays what is still owed.
+    await expectStatus(await post(rae.headers, `/api/v1/me/purchases/${open.id}/resume`, {}), 200)
+    await deliver(paidEvent({ brand: 'mastercard', last4: '5555' }))
+
+    const receipt = await onlyReceipt(rae)
+    assert.deepEqual(totalsOf(receipt), ['200.00', '0.00', '200.00'])
+    assert.deepEqual(
+      paymentsOf(receipt),
+      [
+        ['card', 'amex', '0005', '50.00'],
+        ['card', 'mastercard', '5555', '150.00'],
+      ],
+      'the card given back before it settled did not pay it',
     )
   })
 

@@ -12,6 +12,7 @@ import {
   normaliseClassName,
   normaliseOptionName,
   normaliseStaffName,
+  storedKind,
   zonedToInstant,
   type CalendarDate,
   type LocalDateTime,
@@ -54,7 +55,7 @@ export type NotMigrated = {
 
 export type AccountBalance = { clientId: string; name: string; balance: string }
 
-export type MappedPackages = {
+type MappedPackages = {
   classPackages: Row[]
   ptPackages: Row[]
   clientPackages: Row[]
@@ -287,8 +288,8 @@ export function optionHome(config: StudioConfig, entry: CatalogueEntry, option: 
 }
 
 /** Where a member's Home Location was read from, most trusted first. */
-export const HOME_SOURCES = ['option', 'retention', 'membership', 'sold', 'plan', 'default'] as const
-export type HomeSource = (typeof HOME_SOURCES)[number]
+const HOME_SOURCES = ['option', 'retention', 'membership', 'sold', 'plan', 'default'] as const
+type HomeSource = (typeof HOME_SOURCES)[number]
 type MemberSource = Exclude<HomeSource, 'option' | 'plan' | 'default'>
 
 /**
@@ -336,6 +337,8 @@ export function mapPackages(input: {
   balances: AccountBalanceRow[]
   config: StudioConfig
   tenantId: string
+  /** The Entity every package goes in: the studio's one, which the archive carries (`./mapper.ts`). */
+  entityId: string
   id: (kind: string, key: string) => string
   /** Mindbody key → platform id, filled in here for the three package tables. */
   ids: Record<string, Record<string, string>>
@@ -360,7 +363,7 @@ export function mapPackages(input: {
   /** Staff key (`normaliseStaffName`) → staff user id, for everyone coming across: a Bound Instructor must be one of them. */
   staffIds: Map<string, string>
 }): MappedPackages {
-  const { config, tenantId, id, ids, memberNames } = input
+  const { config, tenantId, entityId, id, ids, memberNames } = input
   const tz = config.studio.timezone
   const asOf = new Date(config.asOf)
   const today = localDateOf(asOf, tz)
@@ -384,6 +387,7 @@ export function mapPackages(input: {
     const status = e.migrate === 'sell' ? 'active' : 'archived'
     const common = {
       tenant_id: tenantId,
+      entity_id: entityId,
       name: e.name,
       description: null,
       price_sgd: money(e.priceSgd ?? 0),
@@ -407,7 +411,7 @@ export function mapPackages(input: {
       const row = {
         id: id('class-package', catalogueKey(e)),
         ...common,
-        kind: e.kind,
+        ...storedKind(e.kind),
         credits: e.kind === 'unlimited' ? null : e.credits,
         validity_days: e.kind === 'unlimited' ? null : e.validityDays,
         duration_months: e.kind === 'unlimited' ? e.durationMonths : null,
@@ -674,7 +678,7 @@ export function mapPackages(input: {
         id: id('client-package', key),
         tenant_id: tenantId,
         client_id: ids.clients![clientId],
-        kind: entry.kind,
+        ...storedKind(entry.kind),
         source_class_package_id: entry.kind === 'pt' ? null : catalogueId.get(entry),
         source_pt_package_id: entry.kind === 'pt' ? catalogueId.get(entry) : null,
         location_id: home ? ids.locations![home] : null,
@@ -741,7 +745,7 @@ export function mapPackages(input: {
       id: id('client-package', key),
       tenant_id: tenantId,
       client_id: ids.clients![clientId],
-      kind: 'trial',
+      ...storedKind('trial'),
       source_class_package_id: catalogueId.get(entry),
       source_pt_package_id: null,
       location_id: null,

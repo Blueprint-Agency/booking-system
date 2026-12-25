@@ -28,10 +28,40 @@ export function slotFromParams(params: URLSearchParams): Slot | null {
   return { date, start, end };
 }
 
+/**
+ * What else the new-class form was opened with, beyond the slot: a Location to
+ * preselect (only one of the studio's live Locations, else none), a class type
+ * to preselect (the active one whose name matches, case and spaces at the ends
+ * aside, else none), and whether it came from a ClassPass review item, which
+ * sends staff back to the ClassPass page once the class is made.
+ */
+export function classPrefillFromParams(
+  params: URLSearchParams,
+  locations: { id: string; archivedAt?: string | null }[],
+  classTypes: { id: string; name: string }[],
+): { locationId: string | null; classTypeId: string | null; fromClassPass: boolean } {
+  const location = params.get("location");
+  const locationId =
+    location && locations.some((l) => l.id === location && !l.archivedAt) ? location : null;
+  const wanted = params.get("class_type")?.trim().toLowerCase();
+  const classTypeId = wanted ? (classTypes.find((c) => c.name.trim().toLowerCase() === wanted)?.id ?? null) : null;
+  return { locationId, classTypeId, fromClassPass: params.get("from") === "classpass" };
+}
+
+/** Where the new-class form goes once a class is made, and what it says. */
+export function afterClassCreated(fromClassPass: boolean): { href: string; toast: string | null } {
+  return fromClassPass
+    ? {
+        href: "/admin/classpass?tab=bookings",
+        toast: "Class created. Any ClassPass bookings for it have been booked in.",
+      }
+    : { href: "/admin/schedule", toast: null };
+}
+
 // The portal's schedule surface: reading, editing and cancelling a scheduled
 // event, plus the one mapping from a backend error code to the sentence an
-// admin reads. Shapes mirror be/src/routes/portal/admin/{schedule,pt-sessions,
-// corporate-sessions}.ts.
+// admin reads. Shapes mirror be/src/routes/portal/{class-detail,timetable-read,
+// pt-session-detail}.ts and admin/corporate-sessions.ts.
 //
 // Two things live here because callers kept getting them wrong:
 //
@@ -39,9 +69,9 @@ export function slotFromParams(params: URLSearchParams): Slot | null {
 //    detail is the bare body, a corporate session comes wrapped as
 //    `{ corporate_session }` (snake) and its package as `{ corporatePackage }`
 //    (camel). Unwrapping happens here so a screen never has to know which.
-// 2. **Error copy.** The class and PT mappings were byte-identical copies, with
-//    a third inline in the workshop editor and a fourth on the new-class form.
-//    A room clash now reads the same wherever it happens.
+// 2. **Error copy.** One mapping serves the class and PT screens, the workshop
+//    editor and the new-class form, so a room clash reads the same wherever it
+//    happens.
 //
 // What is deliberately NOT unified: the patch payloads. The three kinds differ
 // in ways that fail silently if smoothed over — PT sends `instructor_id` where
@@ -55,10 +85,12 @@ export function slotFromParams(params: URLSearchParams): Slot | null {
 
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
-import type { BookingSeat, ClassSeats } from "@/lib/class-seats";
+import type { BookingSeat, BookingSource, ClassSeats } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
 import type { StaffCancellation } from "@/lib/cancellations";
+import { atLocalTime } from "@/lib/local-day";
+import { localClock, localDate } from "@/lib/studio-time";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import {
   PACKAGE_RULE_ERROR_COPY,
@@ -75,15 +107,17 @@ export type ClassDifficulty = "general" | "beginner" | "intermediate" | "advance
 
 export interface ScheduleClassAttendee {
   booking_id: string;
-  client: NamedRef;
+  client: NamedRef & { photo_url: string | null };
   package_kind: "credit_bundle" | "unlimited" | "trial" | "pt" | null;
   credits_used: number;
   check_in_state: "pending" | "attended" | "no_show" | "n_a";
   code: string;
   seat: BookingSeat;
+  /** `classpass` on a ClassPass booking: ClassPass paid, no package did. */
+  source: BookingSource;
   /** Booked by a waitlist promotion, automatic or by staff. */
   promoted_from_waitlist: boolean;
-  /** What the cancel dialog asks from; null on a row Cancel is not offered on (#320). */
+  /** What the cancel dialog asks from; null on a row Cancel is not offered on. */
   cancel_preview: StaffCancelPreview | null;
 }
 
@@ -114,10 +148,10 @@ export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
   credit_cost: number;
   /** Which class packages may pay for this class, named. */
   package_rule: NamedPackageRule;
-  /** Every confirmed booking — the same number as `attending`. */
+  /** Every booking holding a seat, no-shows included — the same number as `attending`. */
   booked_count: number;
   attendees: ScheduleClassAttendee[];
-  /** Bookings cancelled off the class, newest first; apart from the roster, never checked in (#352). */
+  /** Bookings cancelled off the class, newest first; apart from the roster, never checked in. */
   cancelled_bookings: ScheduleClassCancelled[];
   created_at: string;
   scheduled_by: NamedRef | null;
@@ -143,7 +177,7 @@ export interface SchedulePtDetail {
    * the member who requested the session was permanently deleted.
    */
   pt_request_id: string | null;
-  /** `portal` for a manual session staff added (#334); null with no request. */
+  /** `portal` for a manual session staff added; null with no request. */
   origin: "member" | "portal" | null;
   lifecycle: "active" | "cancelled";
   starts_at: string;
@@ -211,7 +245,7 @@ export function fetchInstructorClass(api: Api, id: string): Promise<InstructorCl
 
 /**
  * A private session the signed-in instructor runs, as their session page shows
- * it: the admin's read without pay (#338). 403 `not_your_session` otherwise.
+ * it: the admin's read without pay. 403 `not_your_session` otherwise.
  */
 export type InstructorPtDetail = Omit<SchedulePtDetail, "instructor_pay_sgd" | "supporting_instructors">;
 
@@ -251,22 +285,47 @@ interface SupportingPay {
   pay_sgd: number | null;
 }
 
+/**
+ * The start and end an edit form sends: each only when the date or time fields
+ * behind it were changed from what the stored instant reads as at the studio.
+ * Re-sending an unchanged one would re-derive it from the wall time, and the
+ * wall time cannot tell the two occurrences of an hour that falls back twice:
+ * a class stored at the second would move an hour earlier on any other edit.
+ */
+export function changedTimes(
+  timezone: string,
+  stored: { starts_at: string; ends_at: string },
+  form: { date: string; startTime: string; endTime: string },
+): { starts_at?: string; ends_at?: string } {
+  const sameDay = form.date === localDate(timezone, stored.starts_at);
+  const out: { starts_at?: string; ends_at?: string } = {};
+  if (!sameDay || form.startTime !== localClock(timezone, stored.starts_at)) {
+    out.starts_at = atLocalTime(timezone, form.date, form.startTime).toISOString();
+  }
+  if (!sameDay || form.endTime !== localClock(timezone, stored.ends_at)) {
+    out.ends_at = atLocalTime(timezone, form.date, form.endTime).toISOString();
+  }
+  return out;
+}
+
+/** An edit of a class: a field left out is left as it is. `classPatch` picks the ones to send. */
 export interface ClassPatch {
-  class_type_id: string;
-  main_instructor_id: string;
-  instructor_pay_sgd: number | null;
-  supporting_instructors: SupportingPay[];
-  location_id: string;
-  room_id: string;
-  starts_at: string;
-  ends_at: string;
-  /** Sent only when changed: online can't drop below the members booked online. */
+  class_type_id?: string;
+  main_instructor_id?: string;
+  instructor_pay_sgd?: number | null;
+  /** The whole list; one without a `pay_sgd` keeps the pay recorded for them. */
+  supporting_instructors?: { instructor_id: string; pay_sgd?: number | null }[];
+  location_id?: string;
+  room_id?: string;
+  starts_at?: string;
+  ends_at?: string;
+  /** Online can't drop below the members booked online. */
   capacity_online?: number;
   capacity_waitlist?: number;
   capacity_buffer?: number;
   /**
-   * Sent only when changed. Saving it cancels the bookings paid by a package
-   * the class no longer accepts — `previewClassRule` counts them first.
+   * Saving it cancels the bookings paid by a package the class no longer
+   * accepts — `previewClassRule` counts them first.
    */
   package_rule?: PackageRuleInput;
 }
@@ -280,8 +339,9 @@ export interface PtPatch {
   supporting_instructors: SupportingPay[];
   location_id: string;
   room_id: string;
-  starts_at: string;
-  ends_at: string;
+  /** Left out when the date and times were not changed (`changedTimes`). */
+  starts_at?: string;
+  ends_at?: string;
 }
 
 /** Corporate takes bare supporting ids and carries no pay fields. */
@@ -291,8 +351,9 @@ export interface CorporatePatch {
   supporting_instructor_ids: string[];
   location_id: string;
   room_id: string;
-  starts_at: string;
-  ends_at: string;
+  /** Left out when the date and times were not changed (`changedTimes`). */
+  starts_at?: string;
+  ends_at?: string;
 }
 
 export function patchClass(api: Api, classId: string, input: ClassPatch): Promise<unknown> {
@@ -312,8 +373,8 @@ export async function previewClassRule(api: Api, classId: string, rule: PackageR
 }
 
 /** Moved onto a time a member on it is booked elsewhere, staff are asked first. */
-export function patchPtSession(api: Api, sessionId: string, input: PtPatch): Promise<unknown> {
-  return withClashConfirm("session", (extra) =>
+export function patchPtSession(api: Api, timezone: string, sessionId: string, input: PtPatch): Promise<unknown> {
+  return withClashConfirm("session", timezone, (extra) =>
     api.patch(`/portal/admin/pt-sessions/sessions/${sessionId}`, { ...input, ...extra }),
   );
 }
@@ -326,8 +387,48 @@ export function patchCorporateSession(
   return api.patch(`/portal/admin/corporate-sessions/${sessionId}`, input);
 }
 
+export const CLASS_CANCEL_CONFIRM =
+  "Cancel this class? Every attendee's booking is cancelled, and the credits each one spent go back to their package, unless that package has been refunded.";
+
+/**
+ * What the whole-class cancel dialog says before staff confirm, a sentence or
+ * two to a line: who is on it, what happens to their credits, and what follows.
+ */
+export function classCancelLines(role: "admin" | "instructor", booked: number, waiting: number): string[] {
+  const who =
+    booked === 0 ? "Nobody is booked on it." : booked === 1 ? "1 member is booked on it." : `${booked} members are booked on it.`;
+  const line =
+    waiting === 0
+      ? ""
+      : ` ${waiting === 1 ? "1 member is" : `${waiting} members are`} on its waitlist and will be taken off.`;
+  return [
+    who + line,
+    ...(booked > 0 ? [CLASS_CANCEL_CONFIRM, "A member on an Unlimited plan spent no credit, so they only lose the place."] : []),
+    `This can't be undone.${role === "instructor" ? " All admins are told." : ""}`,
+  ];
+}
+
 export function cancelClass(api: Api, classId: string): Promise<unknown> {
   return api.post(`/portal/admin/schedule/classes/${classId}/cancel`);
+}
+
+/**
+ * A refused whole-class cancel, admin's or instructor's, in words about
+ * cancelling: the schedule copy speaks of editing, which is not what was asked.
+ */
+const CLASS_CANCEL_ERROR_COPY: Record<string, string> = {
+  class_completed: "This class has ended, so it can no longer be cancelled.",
+  class_not_active: "This class is already cancelled. Reload to see it.",
+  not_main_instructor: "Only the class's main instructor can cancel it.",
+  reason_required: "Give a reason for cancelling the class.",
+};
+
+export function classCancelErrorMessage(err: unknown, timezone: string): string {
+  if (err instanceof ApiError) {
+    const code = (err.body as { error?: unknown } | null)?.error;
+    if (typeof code === "string" && CLASS_CANCEL_ERROR_COPY[code]) return CLASS_CANCEL_ERROR_COPY[code];
+  }
+  return scheduleErrorMessage(err, "Couldn't cancel the class", timezone);
 }
 
 // A private session is cancelled against its PT *request*, with the staff's
@@ -360,8 +461,14 @@ const SCHEDULE_ERROR_COPY: Record<string, string> = {
   not_found: "Corporate session not found.",
   capacity_below_bookings:
     "Online booking can't go below the members already booked online. Cancel a booking first, or add seats as buffer.",
-  class_ongoing: "This class has started, so it can no longer be edited.",
-  class_completed: "This class has ended, so it can no longer be edited.",
+  class_ongoing: "This class has started, so only its instructors can be changed.",
+  class_completed: "This class has ended, so only its instructors can be changed.",
+  // An edit may not move an upcoming class to a time that has already passed.
+  starts_at_in_past:
+    "A class can't be moved to a time that has already passed. Pick a date and start time still to come.",
+  ends_at_must_be_after_starts_at: "End time must be after start time.",
+  package_expires_before_session:
+    "The package paying for this session runs out before that time. Choose an earlier time.",
   // A class's or series' Package rule.
   ...PACKAGE_RULE_ERROR_COPY,
 };
@@ -375,13 +482,13 @@ const SCHEDULE_ERROR_COPY: Record<string, string> = {
  * the backend knows WHO is double-booked and by which event, so it composes the
  * sentence and this passes it through.
  */
-export function scheduleErrorMessage(err: unknown, fallback = "Save failed"): string {
+export function scheduleErrorMessage(err: unknown, fallback: string, timezone: string): string {
   if (!(err instanceof ApiError)) return "Network error";
   const refused = permissionRefusal(err);
   if (refused) return refused;
   // A member on it is booked elsewhere then, and staff chose not to go ahead.
   const clash = timeClashOf(err);
-  if (clash) return timeClashRefusal(clash);
+  if (clash) return timeClashRefusal(clash, timezone);
   const body = err.body as { error?: string; message?: string } | null;
   if (typeof body?.message === "string" && body.message) return body.message;
   const known = body?.error ? SCHEDULE_ERROR_COPY[body.error] : undefined;

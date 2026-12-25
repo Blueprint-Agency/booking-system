@@ -1,5 +1,5 @@
 /**
- * The words and layout of "My activity" (`/account/practice`, #340; once "My practice"), from
+ * The words and layout of "My activity" (`/account/practice`), from
  * `GET /me/bookings/attendance`. The backend decides the timeframe, its
  * buckets, what counts as a session, how far back and forward the member can
  * step and every figure; this only says them and lays the week out as seven
@@ -12,6 +12,7 @@
  *
  * Pure, so `practice.test.ts` runs it under `node --test`.
  */
+import { localDate } from "./studio-time.ts";
 
 export type PracticePeriod = "week" | "month" | "quarter" | "year" | "all";
 
@@ -323,6 +324,6 @@ export function practiceSplit(s: PracticeData): PracticePart[] {
 }
 
 /** Today's date on the studio's calendar, as every date the app shows is. */
-export function studioToday(nowMs: number): string {
-  return new Date(nowMs).toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
+export function studioToday(nowMs: number, timezone: string): string {
+  return localDate(timezone, nowMs);
 }

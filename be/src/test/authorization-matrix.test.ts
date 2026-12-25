@@ -18,8 +18,8 @@ const OPERATOR = `operator@${DOMAIN}`
 const THROWAWAY_SLUG = `matrix-${run}`
 
 /**
- * The authorization matrix (#363): every `/me`, `/public` and `/platform` route
- * the app has, and the portal's admin Receipts routes (#389), called as every
+ * The authorization matrix: every `/me`, `/public` and `/platform` route
+ * the app has, and the portal's admin Receipts routes, called as every
  * kind of caller, each answered by its gate as declared below.
  *
  * The routes come from the app's own route table, never from a list kept here,
@@ -132,6 +132,22 @@ const STUDIO_ADMIN: Gate = {
 }
 
 /**
+ * `/portal/attention/*`: any signed-in staff member of the studio named, Admin
+ * or Instructor. What each is owed is decided per kind in the service, so the
+ * gate admits both roles and nobody who is not staff here.
+ */
+const STUDIO_STAFF: Gate = {
+  allowed: ['adminOfOne', 'instructorOfOne'],
+  refused: {
+    anonymous: [401, 'missing_bearer_token'],
+    memberOfOne: [401, 'invalid_token'],
+    memberOfTwo: [401, 'invalid_token'],
+    platformAdmin: [401, 'invalid_token'],
+    noStudio: [400, 'tenant_required'],
+  },
+}
+
+/**
  * Every refusal any gate gives. An admitted caller's response must be none of
  * them: a business refusal on this surface always names its own code
  * (`booking_not_found`, `card_not_found`, a validation failure, …).
@@ -189,6 +205,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/corporate-packages': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/corporate-requests': { gate: MEMBER_OF_THE_STUDIO },
   'PATCH /api/v1/me/display-prefs': { gate: MEMBER_OF_THE_STUDIO },
+  'POST /api/v1/me/photo': { gate: MEMBER_OF_THE_STUDIO },
+  'DELETE /api/v1/me/photo': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/merch-orders': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/packages': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/packages/:id/credit-history': { gate: MEMBER_OF_THE_STUDIO },
@@ -197,6 +215,9 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/pt-sessions/partner-lookup': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/pt-sessions/request': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/pt-sessions/:id/cancel': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/paynow': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/paynow/:id': { gate: MEMBER_OF_THE_STUDIO },
+  'POST /api/v1/me/paynow/:id/submit': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/purchases/open': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/receipts': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/receipts/:id': { gate: MEMBER_OF_THE_STUDIO },
@@ -214,11 +235,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/workshop-bookings': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/workshops': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/workshops/:id': { gate: MEMBER_OF_THE_STUDIO },
-  // Not built yet (they answer 501), and behind the member gate all the same.
-  'GET /api/v1/me/dashboard': { gate: MEMBER_OF_THE_STUDIO },
+  // Not built yet (it answers 501), and behind the member gate all the same.
   'GET /api/v1/me/referral': { gate: MEMBER_OF_THE_STUDIO },
-  'GET /api/v1/me/waiver': { gate: MEMBER_OF_THE_STUDIO },
-  'POST /api/v1/me/waiver/sign': { gate: MEMBER_OF_THE_STUDIO },
 
   // ── /public ──────────────────────────────────────────────────────────────
   'GET /api/v1/public/cancellation-policy': { gate: ANYONE_NAMING_A_STUDIO },
@@ -226,6 +244,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/public/classes/:id': { gate: ANYONE_NAMING_A_STUDIO },
   'GET /api/v1/public/class-types': { gate: ANYONE_NAMING_A_STUDIO },
   'GET /api/v1/public/corporate-packages': { gate: ANYONE_NAMING_A_STUDIO },
+  'GET /api/v1/public/entities': { gate: ANYONE_NAMING_A_STUDIO },
   'GET /api/v1/public/instructors': { gate: ANYONE_NAMING_A_STUDIO },
   'GET /api/v1/public/locations': { gate: ANYONE_NAMING_A_STUDIO },
   'GET /api/v1/public/maintenance': { gate: ANYONE_NAMING_A_STUDIO },
@@ -243,8 +262,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'POST /api/v1/public/staff-invitation/accept': { gate: STAFF_STEP },
   'GET /api/v1/public/staff-email-change': { gate: STAFF_STEP },
   'POST /api/v1/public/staff-email-change/confirm': { gate: STAFF_STEP },
-  // Not built yet (501).
   'GET /api/v1/public/marketing': { gate: ANYONE_NAMING_A_STUDIO },
+  // Not built yet (501).
   'GET /api/v1/public/referral/by-code/:code': { gate: ANYONE_NAMING_A_STUDIO },
 
   // ── /platform ────────────────────────────────────────────────────────────
@@ -278,17 +297,128 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'DELETE /api/v1/platform/tenants/:id/payment-credentials': { gate: PLATFORM_ADMIN_ONLY },
 
   // ── /portal ──────────────────────────────────────────────────────────────
-  // Every Receipt in the studio (#389): the studio's money, for its admins only.
+  // Every Receipt in the studio: the studio's money, for its admins only.
   'GET /api/v1/portal/admin/receipts': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/receipts/:id': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/receipts/:id/pdf': { gate: STUDIO_ADMIN },
-  // Resending a Receipt and exporting the list (#390).
+  // Resending a Receipt and exporting the list.
   'POST /api/v1/portal/admin/receipts/:id/resend': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/receipts/export.csv': { gate: STUDIO_ADMIN },
+  // The ClassPass page: the studio's ClassPass address and its switch, admins only.
+  'GET /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN },
+  'PATCH /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN, probe: { body: { enabled: false } } },
+  'POST /api/v1/portal/admin/classpass/address/regenerate': { gate: STUDIO_ADMIN },
+  // ClassPass location mappings, admins only.
+  'GET /api/v1/portal/admin/classpass/locations': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/locations': { gate: STUDIO_ADMIN },
+  'PATCH /api/v1/portal/admin/classpass/locations/:id': { gate: STUDIO_ADMIN },
+  'DELETE /api/v1/portal/admin/classpass/locations/:id': { gate: STUDIO_ADMIN },
+  // ClassPass review: the emails the importer could not place, admins only.
+  'GET /api/v1/portal/admin/classpass/review': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/review/:id/book': {
+    gate: STUDIO_ADMIN,
+    probe: { body: { class_id: '00000000-0000-4000-8000-000000000000' } },
+  },
+  'POST /api/v1/portal/admin/classpass/review/:id/dismiss': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/classpass/review/dismissed': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/review/:id/restore': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/review/:id/location': {
+    gate: STUDIO_ADMIN,
+    probe: { body: { location_id: '00000000-0000-4000-8000-000000000000' } },
+  },
+  // The ClassPass bookings, and confirming the New ones, admins only.
+  'GET /api/v1/portal/admin/classpass/bookings': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/classpass/bookings/confirm': {
+    gate: STUDIO_ADMIN,
+    probe: { body: { booking_ids: ['00000000-0000-4000-8000-000000000000'] } },
+  },
+  // PayNow: the payments staff confirm, and where the studio's money goes.
+  'GET /api/v1/portal/admin/paynow/payments': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/payments/:id/confirm': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/payments/:id/reject': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Not found' } } },
+  'POST /api/v1/portal/admin/paynow/payments/:id/refund': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Sent back' } } },
+  'GET /api/v1/portal/admin/paynow/settings': { gate: STUDIO_ADMIN },
+  // A body the validator refuses: a saved one would name the admin who saved it, and outlive them.
+  'PUT /api/v1/portal/admin/paynow/settings': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/paynow/settings/qr': { gate: STUDIO_ADMIN },
+
+  // The bell: the counts and the panel, for both staff roles.
+  'GET /api/v1/portal/attention/summary': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/attention': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/attention/lines': { gate: STUDIO_STAFF },
+  // Updates: a staff member reads their own.
+  // Dismissals: an admin's studio-wide decision.
+  'POST /api/v1/portal/attention/dismissals': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/attention/dismissals/undo': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/attention/updates/read-all': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/attention/updates/:id/read': { gate: STUDIO_STAFF },
+
+  // The Admin's schedule: the timetable, classes, Class Series, the class waitlist, workshop cancel.
+  'GET /api/v1/portal/admin/schedule': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/schedule/classes/:id': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/schedule/pt/:id': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/schedule/classes/:id/packages': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/classes': { gate: STUDIO_ADMIN },
+  'PATCH /api/v1/portal/admin/schedule/classes/:id': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/classes/:id/bookings': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/classes/:id/cancel': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/classes/:id/waitlist': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/classes/:id/waitlist/:entryId/promote': { gate: STUDIO_ADMIN },
+  'DELETE /api/v1/portal/admin/schedule/classes/:id/waitlist/:entryId': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/workshops/:id/cancel': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/series/preview': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/series': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/schedule/series/:id': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/series/:id/extend/preview': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/series/:id/extend': { gate: STUDIO_ADMIN },
+  'PUT /api/v1/portal/admin/schedule/series/:id/package-rule': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/schedule/series/:id/end': { gate: STUDIO_ADMIN },
+
+  // The Admin's private session (PT Request) surface.
+  'GET /api/v1/portal/admin/pt-sessions': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/pt-sessions/seat-candidates': { gate: STUDIO_ADMIN },
+  // A request that does not exist answers `not_found`, the gate's own word, so this one is called with an id the route's validator refuses.
+  'GET /api/v1/portal/admin/pt-sessions/:id': { gate: STUDIO_ADMIN, probe: { params: { id: 'not-an-id' } } },
+  'POST /api/v1/portal/admin/pt-sessions/:id/schedule': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/pt-sessions/manual': { gate: STUDIO_ADMIN },
+  'PATCH /api/v1/portal/admin/pt-sessions/sessions/:id': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/pt-sessions/sessions/:id/members': { gate: STUDIO_ADMIN },
+  'DELETE /api/v1/portal/admin/pt-sessions/sessions/:id/members/:clientId': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/pt-sessions/:id/link-partner': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/pt-sessions/:id/cancel': { gate: STUDIO_ADMIN },
+
+  // The Instructor's schedule. The gate here is the role's: which Instructor
+  // Permission each route needs is judged by `instructor-permissions.test.ts`.
+  'GET /api/v1/portal/instructor/schedule': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/schedule/studio': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/classes': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/schedule/classes/:id/packages': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/classes/:id/bookings': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/classes/:id/cancel': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/classes/:id/waitlist': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/classes/:id/waitlist/:entryId/promote': { gate: STUDIO_STAFF },
+  'DELETE /api/v1/portal/instructor/schedule/classes/:id/waitlist/:entryId': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/series/preview': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/schedule/series': { gate: STUDIO_STAFF },
+
+  // The Instructor's private session (PT Request) surface.
+  'GET /api/v1/portal/instructor/pt-requests': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/pt-requests/seat-candidates': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/pt-requests/manual': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/pt-requests/sessions/:id/members': { gate: STUDIO_STAFF },
+  'DELETE /api/v1/portal/instructor/pt-requests/sessions/:id/members/:clientId': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/pt-requests/:id/schedule': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/pt-requests/:id/cancel': { gate: STUDIO_STAFF },
+
+  // The Instructor's session pages: the class and private session roster reads, and the member search.
+  'GET /api/v1/portal/instructor/sessions/class/:id/roster': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/sessions/pt/:id/roster': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/clients': { gate: STUDIO_STAFF },
 }
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
-const UNDER_THE_MATRIX = /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts)(\/|$)/
+const UNDER_THE_MATRIX =
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
@@ -494,6 +624,12 @@ describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_
         await status.setTenantStatus(throwaway.id, 'suspended')
         await tenants.deleteTenant({ tenantId: throwaway.id, confirmSlug: throwaway.slug })
       }
+      // An admitted admin write is audited (the ClassPass switch), and the
+      // ClassPass page makes the studio's settings row on first read.
+      await harness.db.execute(
+        sql`DELETE FROM audit_log WHERE actor_staff_id IN (SELECT id FROM staff_users WHERE email LIKE ${ours})`,
+      )
+      await harness.db.execute(sql`DELETE FROM classpass_settings WHERE tenant_id = ${one.id}`)
       await harness.db.execute(sql`DELETE FROM staff_users WHERE email LIKE ${ours}`)
       await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
       await harness.db.execute(sql`DELETE FROM client_auth_users WHERE email LIKE ${ours}`)
@@ -527,7 +663,7 @@ describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test('INV-54 a refused caller gets the gate’s own refusal, and the refused calls write nothing', async () => {
+  test('INV-54 a refused caller gets the gate’s own refusal, and the refused calls write nothing (ATN-09: and nobody else reaches the bell’s routes)', async () => {
     const before = await snapshot()
     const wrong: string[] = []
     for (const key of declaredRoutes()) {
@@ -542,7 +678,7 @@ describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual(await snapshot(), before, 'a refused call wrote something')
   })
 
-  test('an admitted caller gets past the gate', async () => {
+  test('an admitted caller gets past the gate (ATN-09: Admins and Instructors reach the bell’s routes)', async () => {
     const wrong: string[] = []
     for (const key of declaredRoutes()) {
       for (const caller of EXPECTATIONS[key]!.gate.allowed) {

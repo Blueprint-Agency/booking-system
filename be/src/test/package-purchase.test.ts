@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.package-purchase.test`
@@ -18,7 +20,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * Buying packages over real HTTP (#215): checkout, the payment provider's
+ * Buying packages over real HTTP: checkout, the payment provider's
  * webhook, and every rule checkout applies before a member is charged.
  *
  * Written from the PKG and PAY rows of the Scenario Inventory
@@ -53,6 +55,21 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     freeTrialId: string
     ptId: string
     rateSgd: string
+    /** Two Entities of its own, and what is sold in each (the trial rules are per Entity). */
+    yoga: EntityKit
+    pilates: EntityKit
+  }
+  type EntityKit = {
+    id: string
+    /** Priced 20.00 and free. */
+    trialId: string
+    freeTrialId: string
+    bundleId: string
+    ptId: string
+    /** A 1on1 PT trial (priced 90.00, free) and a 2on1 PT package that is no trial. */
+    ptTrialId: string
+    freePtTrialId: string
+    pt2on1Id: string
   }
   type Member = { clientId: string; email: string; headers: Record<string, string> }
 
@@ -83,7 +100,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     return { id: row!.id, headers }
   }
 
-  async function catalogue(tenantId: string, values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' | 'trial' }): Promise<string> {
+  async function catalogue(tenantId: string, values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' }): Promise<string> {
     const [row] = await harness.db
       .insert(schema.classPackages)
       .values({ tenantId, name: `${NAME} ${values.kind}`, priceSgd: '150.00', status: 'active', ...values })
@@ -118,8 +135,37 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       .values({ tenantId: tenant.id, name: `${NAME} pt`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00' })
       .returning({ id: schema.ptPackages.id })
 
+    // Positions well after the studio's own Entity, so a package made with none
+    // named still goes in that one.
+    const entityKit = async (name: string, position: number): Promise<EntityKit> => {
+      const [entity] = await harness.db
+        .insert(schema.entities)
+        .values({ tenantId: tenant.id, name: `${NAME} ${name}`, slug: `${name.toLowerCase()}-${run}`, position })
+        .returning({ id: schema.entities.id })
+      const entityId = entity!.id
+      const ptAt = async (values: Partial<typeof schema.ptPackages.$inferInsert> & { name: string }) => {
+        const [ptRow] = await harness.db
+          .insert(schema.ptPackages)
+          .values({ tenantId: tenant.id, entityId, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00', ...values, name: `${NAME} ${name} ${values.name}` })
+          .returning({ id: schema.ptPackages.id })
+        return ptRow!.id
+      }
+      return {
+        id: entityId,
+        trialId: await catalogue(tenant.id, { kind: 'credit_bundle', isTrial: true, entityId, credits: 1, validityDays: 14, priceSgd: '20.00', name: `${NAME} ${name} trial` }),
+        freeTrialId: await catalogue(tenant.id, { kind: 'credit_bundle', isTrial: true, entityId, credits: 1, validityDays: 14, priceSgd: '0.00', name: `${NAME} ${name} free trial` }),
+        bundleId: await catalogue(tenant.id, { kind: 'credit_bundle', entityId, credits: 10, validityDays: 90, name: `${NAME} ${name} bundle` }),
+        ptId: await ptAt({ name: 'pt' }),
+        ptTrialId: await ptAt({ name: 'pt trial', isTrial: true, numSessions: 1, validityDays: 30, priceSgd: '90.00' }),
+        freePtTrialId: await ptAt({ name: 'free pt trial', isTrial: true, numSessions: 1, validityDays: 30, priceSgd: '0.00' }),
+        pt2on1Id: await ptAt({ name: 'pt 2on1', sessionType: '2on1' }),
+      }
+    }
+
     return {
       ...tenant,
+      yoga: await entityKit('Yoga', 100),
+      pilates: await entityKit('Pilates', 101),
       timezone: row!.timezone,
       locationId: location.id,
       roomId: room.id,
@@ -130,8 +176,8 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       instructor,
       bundleId: await catalogue(tenant.id, { kind: 'credit_bundle', credits: 10, validityDays: 90 }),
       unlimitedId: await catalogue(tenant.id, { kind: 'unlimited', durationMonths: 3, priceSgd: '300.00' }),
-      trialId: await catalogue(tenant.id, { kind: 'trial', credits: 1, validityDays: 14, priceSgd: '20.00' }),
-      freeTrialId: await catalogue(tenant.id, { kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00', name: `${NAME} free trial` }),
+      trialId: await catalogue(tenant.id, { kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '20.00' }),
+      freeTrialId: await catalogue(tenant.id, { kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00', name: `${NAME} free trial` }),
       ptId: pt!.id,
       rateSgd: policy.crossLocationRateSgd,
     }
@@ -149,23 +195,36 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     return { clientId: client!.id, email, headers }
   }
 
-  type HeldKind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+  type HeldKind = 'credit_bundle' | 'unlimited' | 'pt'
   /** A package the member already holds, as an earlier purchase would have left it. */
   async function holds(
     at: Studio,
     who: Member,
     kind: HeldKind,
-    options: { expiresAt?: Date | null; active?: boolean; locationId?: string; durationMonths?: number; crossLocation?: string | null } = {},
+    options: {
+      expiresAt?: Date | null
+      active?: boolean
+      locationId?: string
+      durationMonths?: number
+      crossLocation?: string | null
+      /** A Credit Bundle ticked as a trial; its default source is the studio's trial catalogue package. */
+      trial?: boolean
+      /** The catalogue package behind it, when not the studio's own; `null` for one imported with none. */
+      source?: { class: string } | { pt: string } | null
+    } = {},
   ): Promise<string> {
     const unlimited = kind === 'unlimited'
+    const own = kind === 'pt' ? { pt: at.ptId } : { class: options.trial ? at.trialId : { credit_bundle: at.bundleId, unlimited: at.unlimitedId }[kind] }
+    const source = options.source === undefined ? own : options.source
     const [row] = await harness.db
       .insert(schema.clientPackages)
       .values({
         tenantId: at.id,
         clientId: who.clientId,
         kind,
-        sourceClassPackageId: kind === 'pt' ? null : { credit_bundle: at.bundleId, unlimited: at.unlimitedId, trial: at.trialId }[kind],
-        sourcePtPackageId: kind === 'pt' ? at.ptId : null,
+        isTrial: options.trial ?? false,
+        sourceClassPackageId: source && 'class' in source ? source.class : null,
+        sourcePtPackageId: source && 'pt' in source ? source.pt : null,
         locationId: unlimited ? (options.locationId ?? at.locationId) : null,
         durationMonths: unlimited ? (options.durationMonths ?? 3) : null,
         validityDays: unlimited ? null : 90,
@@ -237,6 +296,8 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     /** Which of the checkout events, and what it says of the money; paid on completion by default. */
     type?: 'checkout.session.completed' | 'checkout.session.async_payment_succeeded'
     paymentStatus?: 'paid' | 'unpaid'
+    /** What the session captured, in cents, when the card paid less than the session asked (a Part Payment). */
+    amountTotal?: number
   }
 
   /** The provider's checkout-completed delivery for the last session, paid in full. */
@@ -250,12 +311,12 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
           id: `cs_${randomUUID()}`,
           payment_intent: options.intent ?? `pi_${randomUUID()}`,
           payment_status: options.paymentStatus ?? 'paid',
-          amount_total: sessionTotal(params),
+          amount_total: options.amountTotal ?? sessionTotal(params),
           metadata: options.metadata ?? params.metadata,
         },
       },
     }
-    // The studio's own endpoint (#293): the one whose member the session was for.
+    // The studio's own endpoint: the one whose member the session was for.
     const endpoint = options.endpoint ?? stripeWebhookPath(params.metadata.tenant_id === two.id ? two.slug : one.slug)
     return harness.app.request(endpoint, {
       method: 'POST',
@@ -295,7 +356,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
 
   /**
    * The fake provider, with both studios selling on accounts of their own —
-   * the only way a studio sells at all (#293).
+   * the only way a studio sells at all.
    */
   async function installFake(): Promise<StripeFake> {
     const installed = (await import('./stripe-fake')).installStripeFake()
@@ -310,9 +371,64 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       if (signature !== GOOD_SIGNATURE) throw new Error('No signatures found matching the expected signature for payload')
       return JSON.parse(String(body))
     })
-    installed.reply('paymentIntents.retrieve', (id: unknown) => ({ id, latest_charge: { id: `ch_${String(id)}`, receipt_url: null } }))
+    installed.reply('paymentIntents.retrieve', intentAtProvider)
     return installed
   }
+
+  /** Intents the provider has given back in full, with what each captured in cents. */
+  const refundedAtProvider = new Map<string, number>()
+
+  /** A payment intent as the provider reads it back, with its latest charge. */
+  function intentAtProvider(id: unknown) {
+    const captured = refundedAtProvider.get(String(id))
+    return {
+      id,
+      latest_charge: {
+        id: `ch_${String(id)}`,
+        receipt_url: null,
+        // What the provider says of a charge given back from its dashboard.
+        ...(captured === undefined
+          ? {}
+          : { amount: captured, amount_captured: captured, amount_refunded: captured, refunded: true }),
+      },
+    }
+  }
+
+  /**
+   * The provider's `charge.refunded` delivery for a whole refund, as its
+   * dashboard sends it, to studio one's own endpoint.
+   */
+  async function deliverRefund(intent: string, capturedCents: number, metadata: Record<string, string> = {}): Promise<Response> {
+    refundedAtProvider.set(intent, capturedCents)
+    const event = {
+      id: `evt_${randomUUID()}`,
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: `ch_${intent}`,
+          payment_intent: intent,
+          amount: capturedCents,
+          amount_captured: capturedCents,
+          amount_refunded: capturedCents,
+          refunded: true,
+          metadata,
+        },
+      },
+    }
+    return harness.app.request(stripeWebhookPath(one.slug), {
+      method: 'POST',
+      headers: { ...json, 'stripe-signature': GOOD_SIGNATURE },
+      body: JSON.stringify(event),
+    })
+  }
+
+  /** A studio Admin acting in the portal. */
+  const asAdmin = (method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown) =>
+    harness.app.request(`/api/v1/portal/admin${path}`, {
+      method,
+      headers: { ...one.admin.headers, ...json },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
 
   before(async () => {
     harness = await startTestApp()
@@ -350,6 +466,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     await harness.db.execute(sql`DELETE FROM promotions WHERE created_by_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name LIKE ${`${NAME}%`}`)
     await harness.db.execute(sql`DELETE FROM pt_packages WHERE name LIKE ${`${NAME}%`}`)
+    await harness.db.execute(sql`DELETE FROM entities WHERE name LIKE ${`${NAME}%`}`)
     await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM rooms WHERE location_id IN (SELECT id FROM locations WHERE name = ${SECOND_LOCATION_NAME})`)
     await harness.db.execute(sql`DELETE FROM locations WHERE name = ${SECOND_LOCATION_NAME}`)
@@ -431,7 +548,8 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
 
     const ivy = await member(one)
     const trial = await purchase(ivy, { package_kind: 'class', package_id: one.trialId })
-    assert.equal(trial.kind, 'trial')
+    assert.equal(trial.kind, 'credit_bundle')
+    assert.equal(trial.isTrial, true)
     assert.equal(trial.creditsOrSessionsRemaining, 1)
     assert.equal(trial.validityDays, 14)
     assert.equal(trial.expiresAt, null)
@@ -490,6 +608,833 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal((await packagesOf(kai)).length, 1, 'one package')
     assert.equal((await paymentsOf(kai)).length, 1, 'one payment')
     assert.equal((await purchasesOf(kai))[0]!.amountPaidSgd, '150.00')
+  })
+
+  /* ── what changed between checkout and payment ──────────────────────── */
+
+  /** The member's package as the Admin's client page lists it, with its Refund state. */
+  async function adminSees(who: Member, clientPackageId: string): Promise<Record<string, any>> {
+    const detail = await expectStatus(await asAdmin('GET', `/clients/${who.clientId}`), 200)
+    const listed = [...detail.packages, ...detail.past_packages].find((p: any) => p.id === clientPackageId)
+    assert.ok(listed, "the package is not on the Admin's client page")
+    return listed
+  }
+
+  test('PAY-59 a package archived between checkout and payment is granted when the payment lands, and the Admin sees it and can refund it', async () => {
+    const retiring = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} retiring bundle` })
+    const ada = await member(one)
+    await expectStatus(await buyClass(ada, retiring), 200)
+    await expectStatus(await asAdmin('POST', `/class-packages/${retiring}/archive`), 200)
+
+    const intent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent }), 200)
+
+    const [payment, ...morePayments] = await paymentsOf(ada)
+    assert.equal(morePayments.length, 0)
+    assert.equal(payment!.paymentIntentId, intent, 'the money is recorded')
+    assert.equal(payment!.status, 'succeeded')
+    assert.equal(payment!.amountSgd, '150.00')
+    const [sale] = await purchasesOf(ada)
+    assert.equal(sale!.status, 'paid')
+    assert.equal(sale!.amountPaidSgd, '150.00')
+    const [granted, ...more] = await packagesOf(ada)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.sourceClassPackageId, retiring, 'the member gets what they paid for')
+    assert.equal(granted!.purchaseId, sale!.id)
+    assert.equal(granted!.creditsOrSessionsRemaining, 10)
+    assert.equal(granted!.active, true)
+    assert.equal(payment!.clientPackageId, granted!.id)
+
+    const listed = await adminSees(ada, granted!.id)
+    assert.equal(listed.refundable, true)
+    assert.equal(listed.refund_amount_sgd, '150.00')
+    const asked = fake.callsTo('refunds.create').length
+    await expectStatus(await asAdmin('POST', `/clients/${ada.clientId}/packages/${granted!.id}/refund`, { reason: 'Plan retired' }), 200)
+    const [call, ...moreCalls] = fake.callsTo('refunds.create').slice(asked)
+    assert.equal(moreCalls.length, 0)
+    assert.equal((call!.args[0] as { payment_intent: string }).payment_intent, intent, 'the Refund returns this payment')
+  })
+
+  test('PAY-59 a Part Payment whose package was archived before the Balance was cleared is granted on the payment that settles it', async () => {
+    const retiring = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} retiring part-paid bundle` })
+    const bo = await member(one)
+    await expectStatus(await buyClass(bo, retiring), 200)
+    // The first card covers S$50 of the S$150.
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}`, amountTotal: 5000 }), 200)
+    const [open] = await purchasesOf(bo)
+    assert.equal(open!.status, 'open')
+    assert.equal(open!.amountPaidSgd, '50.00')
+
+    await expectStatus(await asAdmin('POST', `/class-packages/${retiring}/archive`), 200)
+
+    // Weeks later the member clears the rest.
+    await expectStatus(await post(bo, `/api/v1/me/purchases/${open!.id}/resume`, {}), 200)
+    await expectStatus(await deliver(), 200)
+
+    const [sale] = await purchasesOf(bo)
+    assert.equal(sale!.status, 'paid')
+    assert.equal(sale!.amountPaidSgd, '150.00')
+    const payments = await paymentsOf(bo)
+    assert.deepEqual(payments.map(p => [p.amountSgd, p.status]).sort(), [['100.00', 'succeeded'], ['50.00', 'succeeded']])
+    const [granted, ...more] = await packagesOf(bo)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.sourceClassPackageId, retiring)
+    assert.equal(granted!.purchaseId, sale!.id)
+    assert.equal((await adminSees(bo, granted!.id)).refundable, true)
+  })
+
+  test('PAY-59 a PT package whose Bound Instructor was archived between checkout and payment is granted, bound to them, and the Admin sees it and can refund it', async () => {
+    const [bound] = await harness.db
+      .insert(schema.ptPackages)
+      .values({ tenantId: one.id, name: `${NAME} bound pt`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00', instructorBound: true })
+      .returning({ id: schema.ptPackages.id })
+    const leaver = await staffAt(one, 'leaver', 'instructor')
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: leaver.id })
+
+    const cy = await member(one)
+    await expectStatus(await checkout(cy, { package_kind: 'pt', package_id: bound!.id, instructor_id: leaver.id }), 200)
+    await expectStatus(await asAdmin('POST', `/staff/${leaver.id}/archive`), 200)
+
+    const intent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent }), 200)
+
+    const [payment] = await paymentsOf(cy)
+    assert.equal(payment!.paymentIntentId, intent, 'the money is recorded')
+    assert.equal(payment!.status, 'succeeded')
+    const [sale] = await purchasesOf(cy)
+    assert.equal(sale!.status, 'paid')
+    const [granted, ...more] = await packagesOf(cy)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.sourcePtPackageId, bound!.id)
+    assert.equal(granted!.boundInstructorId, leaver.id, 'bound to the instructor the member picked, archived and visibly so')
+    assert.equal(payment!.clientPackageId, granted!.id)
+    assert.equal((await adminSees(cy, granted!.id)).refundable, true)
+  })
+
+  test('PAY-71 a Credit Bundle whose credits, validity and price an Admin edits between checkout and payment is granted on the terms shown at checkout', async () => {
+    const edited = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} edited bundle` })
+    const eve = await member(one)
+    await expectStatus(await buyClass(eve, edited), 200)
+    await expectStatus(await asAdmin('PATCH', `/class-packages/${edited}`, { credits: 5, validity_days: 30, price_sgd: '200.00' }), 200)
+
+    await expectStatus(await deliver(), 200)
+
+    const [granted, ...more] = await packagesOf(eve)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.creditsOrSessionsRemaining, 10, 'the credits the member paid for')
+    assert.equal(granted!.validityDays, 90, 'the validity the member was shown')
+    assert.equal(granted!.listPriceSgd, '150.00', 'the List Price at checkout')
+    assert.equal(granted!.amountPaidSgd, '150.00')
+  })
+
+  test("PAY-71 an Unlimited Plan whose Duration, and a PT package whose sessions and validity, an Admin edits between checkout and payment are granted on the terms shown at checkout", async () => {
+    const plan = await catalogue(one.id, { kind: 'unlimited', durationMonths: 3, priceSgd: '300.00', name: `${NAME} edited plan` })
+    const [pt] = await harness.db
+      .insert(schema.ptPackages)
+      .values({ tenantId: one.id, name: `${NAME} edited pt`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00' })
+      .returning({ id: schema.ptPackages.id })
+
+    const fay = await member(one)
+    await expectStatus(await buyClass(fay, plan, { location_id: one.locationId }), 200)
+    await expectStatus(await asAdmin('PATCH', `/class-packages/${plan}`, { duration_months: 12, price_sgd: '900.00' }), 200)
+    await expectStatus(await deliver(), 200)
+    const [granted] = await packagesOf(fay)
+    assert.equal(granted!.durationMonths, 3, 'the Duration the member was shown')
+    assert.equal(granted!.listPriceSgd, '300.00')
+
+    const gus = await member(one)
+    await expectStatus(await checkout(gus, { package_kind: 'pt', package_id: pt!.id }), 200)
+    await expectStatus(await asAdmin('PATCH', `/pt-packages/${pt!.id}`, { num_sessions: 2, validity_days: 30, price_sgd: '500.00' }), 200)
+    await expectStatus(await deliver(), 200)
+    const [sessions] = await packagesOf(gus)
+    assert.equal(sessions!.creditsOrSessionsRemaining, 5, 'the sessions the member paid for')
+    assert.equal(sessions!.validityDays, 90)
+    assert.equal(sessions!.listPriceSgd, '400.00')
+  })
+
+  test('PAY-72 a Part Payment whose package an Admin edits before the Balance is cleared is granted, on the payment that settles it, on the terms shown at checkout', async () => {
+    const edited = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} edited part-paid bundle` })
+    const hal = await member(one)
+    await expectStatus(await buyClass(hal, edited), 200)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}`, amountTotal: 5000 }), 200)
+    const [open] = await purchasesOf(hal)
+    assert.equal(open!.status, 'open')
+    assert.equal((await packagesOf(hal)).length, 0, 'nothing granted while a Balance is owed')
+
+    await expectStatus(await asAdmin('PATCH', `/class-packages/${edited}`, { credits: 5, validity_days: 30, price_sgd: '120.00' }), 200)
+
+    await expectStatus(await post(hal, `/api/v1/me/purchases/${open!.id}/resume`, {}), 200)
+    await expectStatus(await deliver(), 200)
+
+    const [sale] = await purchasesOf(hal)
+    assert.equal(sale!.status, 'paid')
+    assert.equal(sale!.amountPaidSgd, '150.00')
+    const [granted, ...more] = await packagesOf(hal)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.purchaseId, sale!.id)
+    assert.equal(granted!.creditsOrSessionsRemaining, 10, 'the credits the member paid for')
+    assert.equal(granted!.validityDays, 90, 'the validity the member was shown')
+    assert.equal(granted!.listPriceSgd, '150.00', 'the List Price at checkout')
+  })
+
+  const keysAddedWhenTermsFroze = ['credits_or_sessions', 'validity_days', 'duration_months']
+
+  /** The last checkout as one made before it froze its terms: neither its session nor its Purchase carries them. */
+  async function checkedOutBeforeTermsFroze(purchaseId: string): Promise<Record<string, string>> {
+    for (const key of keysAddedWhenTermsFroze) {
+      await harness.db.execute(sql`UPDATE purchases SET metadata = metadata - ${key}::text WHERE id = ${purchaseId}::uuid`)
+    }
+    return Object.fromEntries(
+      Object.entries(lastSession().params.metadata).filter(([key]) => !keysAddedWhenTermsFroze.includes(key)),
+    )
+  }
+
+  test('PAY-73 a checkout from before its terms were frozen is granted from the catalogue row as it stands when the payment lands', async () => {
+    const edited = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} edited legacy bundle` })
+    const ian = await member(one)
+    await expectStatus(await buyClass(ian, edited), 200)
+    const [open] = await purchasesOf(ian)
+    const metadata = await checkedOutBeforeTermsFroze(open!.id)
+    await expectStatus(await asAdmin('PATCH', `/class-packages/${edited}`, { credits: 5, validity_days: 30, price_sgd: '200.00' }), 200)
+
+    await expectStatus(await deliver({ metadata }), 200)
+
+    const [granted, ...more] = await packagesOf(ian)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.creditsOrSessionsRemaining, 5)
+    assert.equal(granted!.validityDays, 30)
+    assert.equal(granted!.listPriceSgd, '200.00')
+    assert.equal(granted!.amountPaidSgd, '150.00')
+  })
+
+  test('PAY-73 a Part Payment checked out before its terms were frozen, whose Balance is cleared after an Admin edit, is granted from the catalogue row as it stands', async () => {
+    const edited = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} edited legacy part-paid bundle` })
+    const jo = await member(one)
+    await expectStatus(await buyClass(jo, edited), 200)
+    const [open] = await purchasesOf(jo)
+    const metadata = await checkedOutBeforeTermsFroze(open!.id)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}`, amountTotal: 5000, metadata }), 200)
+    await expectStatus(await asAdmin('PATCH', `/class-packages/${edited}`, { credits: 5, validity_days: 30 }), 200)
+
+    await expectStatus(await post(jo, `/api/v1/me/purchases/${open!.id}/resume`, {}), 200)
+    await expectStatus(await deliver(), 200)
+
+    const [sale] = await purchasesOf(jo)
+    assert.equal(sale!.status, 'paid')
+    const [granted, ...more] = await packagesOf(jo)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.creditsOrSessionsRemaining, 5)
+    assert.equal(granted!.validityDays, 30)
+  })
+
+  /** A stored copy of the terms checkout froze, damaged in the way `overwrite` says; null drops the key. */
+  const damageStoredTerms = (purchaseId: string, overwrite: Record<string, string | null>) =>
+    Promise.all(
+      Object.entries(overwrite).map(([key, value]) =>
+        value === null
+          ? harness.db.execute(sql`UPDATE purchases SET metadata = metadata - ${key}::text WHERE id = ${purchaseId}::uuid`)
+          : harness.db.execute(
+              sql`UPDATE purchases SET metadata = jsonb_set(metadata, ARRAY[${key}::text], to_jsonb(${value}::text)) WHERE id = ${purchaseId}::uuid`,
+            ),
+      ),
+    )
+
+  const corruptTerms: Array<[string, Record<string, string | null>]> = [
+    ['a validity but no credits', { credits_or_sessions: null }],
+    ['credits but no validity', { validity_days: null }],
+    ['a validity that is not a number', { validity_days: 'abc' }],
+    ['a credit count of zero', { credits_or_sessions: '0' }],
+    ['a fractional credit count', { credits_or_sessions: '2.5' }],
+    ['a Duration on a Credit Bundle', { duration_months: '3' }],
+    ['a List Price that is not money', { list_price_sgd: 'free' }],
+    ['no List Price', { list_price_sgd: null }],
+  ]
+
+  for (const [what, damage] of corruptTerms) {
+    test(`PAY-74 a Credit Bundle sale whose stored terms carry ${what} fails its delivery and grants nothing, leaving the Purchase and its payments as they were`, async () => {
+      const bundle = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} corrupt ${what}` })
+      const kit = await member(one)
+      await expectStatus(await buyClass(kit, bundle), 200)
+      const [open] = await purchasesOf(kit)
+      await damageStoredTerms(open!.id, damage)
+      const intent = `pi_${randomUUID()}`
+
+      const res = await deliver({ intent })
+
+      await expectStatus(res, 500)
+      assert.equal((await packagesOf(kit)).length, 0, 'a package was granted on corrupt terms')
+      assert.equal((await paymentsOf(kit)).length, 0, 'a payment was recorded')
+      const [after] = await purchasesOf(kit)
+      assert.equal(after!.status, 'open')
+      assert.equal(after!.amountPaidSgd, open!.amountPaidSgd)
+    })
+  }
+
+  test('PAY-74 an Unlimited Plan sale whose stored terms carry credits, or no Duration, fails its delivery and grants nothing; and a delivery after the record is repaired grants once', async () => {
+    const plan = await catalogue(one.id, { kind: 'unlimited', durationMonths: 3, name: `${NAME} corrupt plan` })
+    const lou = await member(one)
+    await expectStatus(await buyClass(lou, plan, { location_id: one.locationId }), 200)
+    const [open] = await purchasesOf(lou)
+
+    await damageStoredTerms(open!.id, { credits_or_sessions: '5' })
+    await expectStatus(await deliver(), 500)
+    await damageStoredTerms(open!.id, { credits_or_sessions: null, duration_months: null, validity_days: '30' })
+    await expectStatus(await deliver(), 500)
+    assert.equal((await packagesOf(lou)).length, 0)
+    assert.equal((await paymentsOf(lou)).length, 0)
+
+    await damageStoredTerms(open!.id, { validity_days: null, duration_months: '3' })
+    await expectStatus(await deliver(), 200)
+    const [granted, ...more] = await packagesOf(lou)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.durationMonths, 3)
+  })
+
+  test('PAY-60 a payment the studio refunded from the provider dashboard before this system recorded it grants nothing when its checkout-completed delivery lands', async () => {
+    const ola = await member(one)
+    await expectStatus(await buyClass(ola, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+
+    // The refund arrives first: there is no payment row for it to unwind yet.
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+    assert.equal((await paymentsOf(ola)).length, 0)
+
+    await expectStatus(await deliver({ intent }), 200)
+
+    assert.equal((await packagesOf(ola)).length, 0, 'a package was granted on money already given back')
+    const [payment, ...morePayments] = await paymentsOf(ola)
+    assert.equal(morePayments.length, 0)
+    assert.equal(payment!.paymentIntentId, intent, 'the payment is recorded')
+    assert.equal(payment!.status, 'refunded', 'as given back')
+    const [sale] = await purchasesOf(ola)
+    assert.equal(sale!.status, 'abandoned', 'the sale is closed: nothing was granted and the money is back')
+    assert.equal(sale!.amountPaidSgd, '0.00')
+
+    // The provider retries, and the confirmation page replays it.
+    await expectStatus(await deliver({ intent }), 200)
+    assert.equal((await packagesOf(ola)).length, 0)
+    assert.equal((await paymentsOf(ola))[0]!.status, 'refunded')
+    assert.equal((await purchasesOf(ola))[0]!.status, 'abandoned')
+  })
+
+  /* ── a Refund while the member is paying ────────────────────────────── */
+
+  const resume = (who: Member, purchaseId: string) => post(who, `/api/v1/me/purchases/${purchaseId}/resume`, {})
+  const refundOpen = (purchaseId: string) => asAdmin('POST', `/purchases/${purchaseId}/refund`, { reason: 'Member asked' })
+
+  /** A member S$50 into a S$150 Credit Bundle, with a Resume page open for the other S$100. */
+  async function midResume(): Promise<{ who: Member; purchaseId: string; firstIntent: string; resumeSessionId: string }> {
+    const who = await member(one)
+    await expectStatus(await buyClass(who, one.bundleId), 200)
+    const firstIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: firstIntent, amountTotal: 5000 }), 200)
+    const [open] = await purchasesOf(who)
+    assert.equal(open!.status, 'open')
+    assert.equal(open!.amountPaidSgd, '50.00')
+    await expectStatus(await resume(who, open!.id), 200)
+    const [resumed] = await purchasesOf(who)
+    assert.ok(resumed!.checkoutSessionId, 'the Resume page is the Purchase’s live session')
+    return { who, purchaseId: open!.id, firstIntent, resumeSessionId: resumed!.checkoutSessionId! }
+  }
+
+  test("RFD-20 refunding a part-paid Purchase ends the member's open Resume page before any money goes back, and the member cannot pay towards it again", async () => {
+    const { who, purchaseId, firstIntent, resumeSessionId } = await midResume()
+    const from = fake.calls.length
+
+    await expectStatus(await refundOpen(purchaseId), 200)
+
+    const made = fake.calls.slice(from)
+    assert.deepEqual(
+      made.filter(c => c.method === 'checkout.sessions.expire').map(c => c.args[0]),
+      [resumeSessionId],
+      'the Resume page was ended at the provider',
+    )
+    const methods = made.map(c => c.method)
+    assert.ok(
+      methods.indexOf('checkout.sessions.expire') < methods.indexOf('refunds.create'),
+      'the page was ended before any money went back',
+    )
+
+    // Asked for, not yet confirmed: the Purchase is still open, and still no
+    // place to put more money.
+    const sessions = sessionsAsked()
+    await expectStatus(await resume(who, purchaseId), 400, 'purchase_not_open')
+    assert.equal(sessionsAsked(), sessions, 'a new payment page was made for a Purchase being refunded')
+
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    assert.equal((await purchasesOf(who))[0]!.status, 'abandoned')
+    await expectStatus(await resume(who, purchaseId), 400, 'purchase_not_open')
+    assert.equal(sessionsAsked(), sessions)
+    assert.equal((await packagesOf(who)).length, 0)
+  })
+
+  test('RFD-21 a payment that lands on a Purchase already refunded and Abandoned is recorded and given back to the member, and grants nothing', async () => {
+    const { who, purchaseId, firstIntent } = await midResume()
+    // The studio returns the first card from the provider's dashboard while the
+    // member's Resume page is still open, and the member then pays on it.
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    assert.equal((await purchasesOf(who))[0]!.status, 'abandoned')
+
+    const lateIntent = `pi_${randomUUID()}`
+    const asked = fake.callsTo('refunds.create').length
+    await expectStatus(await deliver({ intent: lateIntent }), 200)
+
+    const late = (await paymentsOf(who)).find(p => p.paymentIntentId === lateIntent)
+    assert.ok(late, 'the payment is recorded')
+    assert.equal(late.purchaseId, purchaseId)
+    assert.equal(late.amountSgd, '100.00')
+    assert.ok(late.refundRequestedAt, 'its return is on its way')
+    const returned = fake.callsTo('refunds.create').slice(asked)
+    assert.deepEqual(
+      returned.map(c => (c.args[0] as { payment_intent: string }).payment_intent),
+      [lateIntent],
+      'the late payment, and only it, is given back',
+    )
+    assert.equal(returned[0]!.account, ownAccountId(one), 'on the account it was paid on')
+    assert.equal((await packagesOf(who)).length, 0, 'a package was granted on a refunded Purchase')
+    assert.equal((await purchasesOf(who))[0]!.status, 'abandoned')
+
+    // A redelivery does not ask for it twice; the provider's confirmation lands it.
+    await expectStatus(await deliver({ intent: lateIntent }), 200)
+    assert.equal(fake.callsTo('refunds.create').length, asked + 1)
+    await expectStatus(await deliverRefund(lateIntent, 10000), 200)
+    assert.equal((await paymentsOf(who)).find(p => p.paymentIntentId === lateIntent)!.status, 'refunded')
+    const [sale] = await purchasesOf(who)
+    assert.equal(sale!.status, 'abandoned')
+    assert.equal(sale!.amountPaidSgd, '0.00')
+  })
+
+  test('RFD-22 a Resume page the member has already paid on, whose payment has not reached the studio, holds the Refund back until it does, and the payment is then counted', async () => {
+    const { who, purchaseId, resumeSessionId } = await midResume()
+    const lateIntent = `pi_${randomUUID()}`
+    // The provider says the page can no longer be ended: it was paid on.
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({
+      id,
+      status: id === resumeSessionId ? 'complete' : 'expired',
+      payment_status: id === resumeSessionId ? 'paid' : 'unpaid',
+      payment_intent: id === resumeSessionId ? lateIntent : null,
+    }))
+    try {
+      const asked = fake.callsTo('refunds.create').length
+      await expectStatus(await refundOpen(purchaseId), 409, 'checkout_session_busy')
+      assert.equal(fake.callsTo('refunds.create').length, asked, 'money went back while a payment was still landing')
+      assert.equal((await paymentsOf(who)).filter(p => p.refundRequestedAt).length, 0)
+
+      // The payment lands, settling the Balance: the package is granted, and
+      // its own Refund returns both cards.
+      await expectStatus(await deliver({ intent: lateIntent }), 200)
+      const [sale] = await purchasesOf(who)
+      assert.equal(sale!.status, 'paid')
+      const [granted] = await packagesOf(who)
+      assert.ok(granted, 'the settled Purchase granted its package')
+      await expectStatus(await asAdmin('POST', `/clients/${who.clientId}/packages/${granted.id}/refund`, { reason: 'Member asked' }), 200)
+      assert.deepEqual(
+        fake.callsTo('refunds.create').slice(asked).map(c => (c.args[0] as { payment_intent: string }).payment_intent).sort(),
+        (await paymentsOf(who)).map(p => p.paymentIntentId).sort(),
+        'every payment the studio received is returned',
+      )
+    } finally {
+      fake.reply('checkout.sessions.expire', (id: unknown) => ({ id, status: 'expired' }))
+      fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    }
+  })
+
+  test('PAY-99 a Resume page the member has already paid on, whose payment has not reached the studio, is not replaced by a second page for the same Balance', async () => {
+    const { who, purchaseId, resumeSessionId } = await midResume()
+    const lateIntent = `pi_${randomUUID()}`
+    // The provider says the page can no longer be ended: it was paid on.
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({
+      id,
+      status: id === resumeSessionId ? 'complete' : 'expired',
+      payment_status: id === resumeSessionId ? 'paid' : 'unpaid',
+      payment_intent: id === resumeSessionId ? lateIntent : null,
+    }))
+    try {
+      const sessions = sessionsAsked()
+      await expectStatus(await resume(who, purchaseId), 409, 'checkout_session_busy')
+      assert.equal(sessionsAsked(), sessions, 'a second page was made for money already paid on the first')
+
+      // The payment lands and settles the Balance: nothing is left to pay.
+      await expectStatus(await deliver({ intent: lateIntent }), 200)
+      const [sale] = await purchasesOf(who)
+      assert.equal(sale!.status, 'paid')
+      assert.equal(sale!.amountPaidSgd, '150.00', 'paid once, not twice')
+      await expectStatus(await resume(who, purchaseId), 400, 'purchase_not_open')
+      assert.equal(sessionsAsked(), sessions)
+    } finally {
+      fake.reply('checkout.sessions.expire', (id: unknown) => ({ id, status: 'expired' }))
+      fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    }
+  })
+
+  test('PAY-99 a Resume page that ended unpaid is replaced by a fresh one for what is still owed', async () => {
+    const { who, purchaseId, resumeSessionId } = await midResume()
+    // The provider says the page can no longer be ended: it expired unpaid.
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    try {
+      const sessions = sessionsAsked()
+      const resumed = await expectStatus(await resume(who, purchaseId), 200)
+      assert.equal(sessionsAsked(), sessions + 1)
+      assert.equal(resumed.charged_sgd, '100.00')
+      const [sale] = await purchasesOf(who)
+      assert.notEqual(sale!.checkoutSessionId, resumeSessionId, 'the fresh page is the live one')
+    } finally {
+      fake.reply('checkout.sessions.expire', (id: unknown) => ({ id, status: 'expired' }))
+      fake.reply('checkout.sessions.retrieve', (id: unknown) => ({ id, status: 'expired', payment_status: 'unpaid', payment_intent: null }))
+    }
+  })
+
+  /**
+   * Hold a delivery part-way: its `nth` read of `intent` at the provider waits
+   * until released. `reached` settles when the read is made.
+   */
+  function holdIntentRead(intent: string, nth: number) {
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    let reads = 0
+    fake.reply('paymentIntents.retrieve', async (id: unknown) => {
+      if (id === intent && ++reads === nth) {
+        reach()
+        await released
+      }
+      return intentAtProvider(id)
+    })
+    return { reached, release }
+  }
+
+  /**
+   * Settles once some transaction in this database is waiting on another's
+   * row, or once `stop` says nobody needs to know any more.
+   */
+  async function someoneWaitsOnARow(stop: () => boolean): Promise<void> {
+    while (!stop()) {
+      const rows = await harness.db.execute(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')`)
+      if (Number((rows as unknown as { n: number }[])[0]?.n ?? 0) > 0) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+
+  /**
+   * The studio returns the first card from the provider's dashboard and the
+   * member pays the rest on their Resume page a moment later, and the two
+   * deliveries overlap: the payment's is held at its `nth` read of its own
+   * intent, and the refund's runs beside it until it finishes or waits.
+   *
+   * `cardBackFirst: false` turns the money round: the member's payment was
+   * taken first and the card goes back while its delivery is part-way.
+   */
+  async function overlapRefundWithLatePayment(nth: number, { cardBackFirst = true } = {}) {
+    const { who, purchaseId, firstIntent } = await midResume()
+    if (cardBackFirst) refundedAtProvider.set(firstIntent, 5000)
+    const lateIntent = `pi_${randomUUID()}`
+    const asked = fake.callsTo('refunds.create').length
+    const hold = holdIntentRead(lateIntent, nth)
+    try {
+      const paying = deliver({ intent: lateIntent })
+      // A delivery that never needs the read it is held at simply finishes.
+      await Promise.race([hold.reached, paying])
+      let refunded = false
+      const refunding = deliverRefund(firstIntent, 5000).finally(() => (refunded = true))
+      await Promise.race([refunding, someoneWaitsOnARow(() => refunded)])
+      hold.release()
+      await expectStatus(await paying, 200)
+      await expectStatus(await refunding, 200)
+    } finally {
+      hold.release()
+      fake.reply('paymentIntents.retrieve', intentAtProvider)
+    }
+    return { who, purchaseId, firstIntent, lateIntent, asked }
+  }
+
+  /** Abandoned, nothing granted, and the late payment recorded and on its way back. */
+  async function assertLatePaymentGivenBack(o: Awaited<ReturnType<typeof overlapRefundWithLatePayment>>) {
+    assert.equal((await packagesOf(o.who)).length, 0, 'a package was granted on money the studio no longer holds')
+    const [sale] = await purchasesOf(o.who)
+    assert.equal(sale!.status, 'abandoned', 'the Purchase was reopened, or settled, after its Refund')
+    assert.equal(sale!.amountPaidSgd, '0.00')
+    const payments = await paymentsOf(o.who)
+    assert.equal(payments.find(p => p.paymentIntentId === o.firstIntent)!.status, 'refunded')
+    const late = payments.find(p => p.paymentIntentId === o.lateIntent)
+    assert.ok(late, 'the late payment is recorded')
+    assert.equal(late.purchaseId, o.purchaseId)
+    assert.ok(late.refundRequestedAt, 'the late payment is on its way back')
+    const returned = fake.callsTo('refunds.create').slice(o.asked)
+    assert.deepEqual(
+      returned.map(c => (c.args[0] as { payment_intent: string }).payment_intent),
+      [o.lateIntent],
+      'the late payment, and only it, is given back',
+    )
+    assert.equal(returned[0]!.account, ownAccountId(one))
+
+    await expectStatus(await deliverRefund(o.lateIntent, 10000), 200)
+    assert.equal((await paymentsOf(o.who)).find(p => p.paymentIntentId === o.lateIntent)!.status, 'refunded')
+    assert.equal((await purchasesOf(o.who))[0]!.status, 'abandoned')
+  }
+
+  test('RFD-23 a refund delivery that finishes while a late payment’s delivery is part-way leaves the Purchase Abandoned and gives the late payment back', async () => {
+    // Held at its first read of its own intent: it has read the Purchase and
+    // recorded its payment, and has not yet written the Balance.
+    await assertLatePaymentGivenBack(await overlapRefundWithLatePayment(1))
+  })
+
+  test('RFD-23 a late payment whose delivery writes the Balance before an overlapping refund delivery is given back, and grants nothing', async () => {
+    // Held at its second read: the Balance is written and the package granted,
+    // and the refund delivery runs against that before it commits.
+    await assertLatePaymentGivenBack(await overlapRefundWithLatePayment(2))
+  })
+
+  test('RFD-23 a card returned while the payment that settled its Purchase is still landing waits for that payment, and never reopens the Purchase', async () => {
+    // When the payment's delivery read the first card back from the provider it
+    // was still held, so the two together settled the Balance.
+    const o = await overlapRefundWithLatePayment(1, { cardBackFirst: false })
+
+    const [sale] = await purchasesOf(o.who)
+    assert.equal(sale!.status, 'paid', 'the Purchase was left open, or Abandoned, under a payment that settled it')
+    const [granted, ...more] = await packagesOf(o.who)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.purchaseId, o.purchaseId)
+    const payments = await paymentsOf(o.who)
+    assert.equal(payments.find(p => p.paymentIntentId === o.firstIntent)!.status, 'refunded')
+    assert.equal(payments.find(p => p.paymentIntentId === o.lateIntent)!.status, 'succeeded')
+    // One card of a settled Purchase back is not a Refund of it: nothing more
+    // goes back on its own, and the plan is the Admin's to refund.
+    assert.equal(fake.callsTo('refunds.create').length, o.asked)
+    assert.equal((await adminSees(o.who, granted!.id)).refundable, true)
+  })
+
+  test('RFD-26 the refund of a late payment that reaches the studio before that payment is recorded is answered for redelivery without an error line, and its redelivery returns the payment', async () => {
+    const { who, purchaseId, firstIntent } = await midResume()
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    const lateIntent = `pi_${randomUUID()}`
+    const chargeMetadata = { tenant_id: one.id, client_id: who.clientId }
+    // The provider's own delivery is a request of its own, outside the one
+    // whose payment is still landing.
+    const fromOutside = AsyncLocalStorage.snapshot()
+    let early: Response | undefined
+    fake.reply('refunds.create', async (params: unknown) => {
+      const intent = (params as { payment_intent: string }).payment_intent
+      early = await fromOutside(() => deliverRefund(intent, 10000, chargeMetadata))
+      return { id: `re_${intent}` }
+    })
+    harness.logs.clear()
+    try {
+      await expectStatus(await deliver({ intent: lateIntent }), 200)
+    } finally {
+      fake.reply('refunds.create', undefined)
+    }
+
+    assert.ok(early, 'the late payment was not given back')
+    assert.equal(early.status, 503, 'the refund was taken as handled before its payment existed')
+    assert.deepEqual(
+      harness.logs.lines().filter(l => l.level === 'error').map(l => l.msg),
+      [],
+      'a refund asked to come again raised an error line',
+    )
+    const landed = (await paymentsOf(who)).find(p => p.paymentIntentId === lateIntent)
+    assert.ok(landed, 'the late payment is recorded')
+    assert.ok(landed.refundRequestedAt)
+
+    await expectStatus(await deliverRefund(lateIntent, 10000, chargeMetadata), 200)
+    assert.equal((await paymentsOf(who)).find(p => p.paymentIntentId === lateIntent)!.status, 'refunded')
+    const [sale] = await purchasesOf(who)
+    assert.equal(sale!.id, purchaseId)
+    assert.equal(sale!.status, 'abandoned')
+    assert.equal(sale!.amountPaidSgd, '0.00')
+  })
+
+  test("PRM-21 a late payment on a Purchase already Abandoned leaves the Promo Code Hold of the member's newer Purchase Held, and the newer Purchase consumes it when paid", async () => {
+    const code = `LATE-${run.slice(-6).toUpperCase()}`
+    const [promo] = await harness.db
+      .insert(schema.promoCodes)
+      .values({ tenantId: one.id, code, label: 'Ten off', kind: 'amount', amountOffSgd: '10.00', appliesToAll: true, createdByStaffId: one.admin.id })
+      .returning({ id: schema.promoCodes.id })
+    const who = await member(one)
+    const redemptions = () =>
+      harness.db
+        .select()
+        .from(schema.promoCodeRedemptions)
+        .where(and(eq(schema.promoCodeRedemptions.promoCodeId, promo!.id), eq(schema.promoCodeRedemptions.clientId, who.clientId)))
+        .orderBy(schema.promoCodeRedemptions.createdAt)
+
+    await expectStatus(await buyClass(who, one.bundleId, { promo_code: code }), 200)
+    const firstIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: firstIntent, amountTotal: 5000 }), 200)
+    const [older] = await purchasesOf(who)
+    await expectStatus(await resume(who, older!.id), 200)
+    const resumePage = lastSession().params.metadata
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    assert.equal((await purchasesOf(who))[0]!.status, 'abandoned')
+
+    await expectStatus(await buyClass(who, one.bundleId, { promo_code: code }), 200)
+    const newer = lastSession().params
+    const [, held] = await redemptions()
+    assert.equal(held!.status, 'held', "the newer Purchase's checkout holds the code")
+
+    const lateIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: lateIntent, metadata: resumePage, amountTotal: 9000 }), 200)
+    await expectStatus(await deliverRefund(lateIntent, 9000), 200)
+
+    const [, stillHeld] = await redemptions()
+    assert.equal(stillHeld!.id, held!.id)
+    assert.equal(stillHeld!.status, 'held', "the late payment consumed the newer Purchase's Hold")
+    assert.equal(stillHeld!.stripePaymentIntentId, null)
+
+    const newerIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: newerIntent, metadata: newer.metadata, amountTotal: sessionTotal(newer) }), 200)
+    const [, consumed] = await redemptions()
+    assert.equal(consumed!.status, 'consumed')
+    assert.equal(consumed!.stripePaymentIntentId, newerIntent)
+    const [granted, ...more] = await packagesOf(who)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.appliedPromoCodeId, promo!.id)
+    assert.equal(granted!.purchaseId, newer.metadata.purchase_id)
+  })
+
+  test('PAY-62 a part-paid Purchase one of whose payments the studio returned from the provider dashboard can still be resumed for what is owed', async () => {
+    const who = await member(one)
+    await expectStatus(await buyClass(who, one.bundleId), 200)
+    const firstIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: firstIntent, amountTotal: 5000 }), 200)
+    const [open] = await purchasesOf(who)
+    await expectStatus(await resume(who, open!.id), 200)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}`, amountTotal: 5000 }), 200)
+    assert.equal((await purchasesOf(who))[0]!.status, 'open')
+
+    // One card goes back from the dashboard; the other S$50 is still held.
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    assert.equal((await purchasesOf(who))[0]!.status, 'open')
+
+    const sessions = sessionsAsked()
+    const resumed = await expectStatus(await resume(who, open!.id), 200)
+    assert.equal(sessionsAsked(), sessions + 1, 'no payment page was made')
+    assert.equal(resumed.charged_sgd, '100.00', 'the page asks for what is still owed')
+    assert.equal(sessionTotal(lastSession().params), 10000)
+    assert.equal((await packagesOf(who)).length, 0)
+  })
+
+  test('PAY-61 a Purchase nothing was ever paid towards cannot be resumed, so its frozen price is never charged without a fresh checkout', async () => {
+    const zoe = await member(one)
+    await expectStatus(await buyClass(zoe, one.bundleId), 200)
+    const [open] = await purchasesOf(zoe)
+    assert.equal(open!.status, 'open')
+    assert.equal(open!.amountPaidSgd, '0.00')
+    const sessions = sessionsAsked()
+
+    await expectStatus(await resume(zoe, open!.id), 400, 'purchase_not_open')
+
+    assert.equal(sessionsAsked(), sessions, 'a payment page was made for a Purchase never paid towards')
+  })
+
+  function paidSession(intent: string, amountTotal?: number) {
+    const { params } = lastSession()
+    return {
+      id: `cs_${randomUUID()}`,
+      payment_intent: intent,
+      payment_status: 'paid',
+      amount_total: amountTotal ?? sessionTotal(params),
+      metadata: params.metadata,
+    }
+  }
+
+  async function sync(who: Member, session: ReturnType<typeof paidSession>): Promise<Record<string, any>> {
+    fake.reply('checkout.sessions.retrieve', (id: unknown) =>
+      id === session.id ? session : { id, status: 'expired', payment_status: 'unpaid', payment_intent: null },
+    )
+    return expectStatus(await post(who, '/api/v1/me/checkout/sync-session', { session_id: session.id }), 200)
+  }
+
+  test('PAY-63 a payment that settles its Purchase is confirmed to the member as granted, with its Receipt', async () => {
+    const ivy = await member(one)
+    await expectStatus(await buyClass(ivy, one.bundleId), 200)
+
+    const synced = await sync(ivy, paidSession(`pi_${randomUUID()}`))
+
+    assert.equal(synced.status, 'granted')
+    assert.equal(synced.purchase, null, 'nothing is owed')
+    assert.match(synced.receipt?.number ?? '', /^R-\d{6}$/)
+    assert.equal((await packagesOf(ivy)).length, 1)
+  })
+
+  test('PAY-64 a confirmation page reloaded after the studio refunded the package is told the Purchase was refunded, not granted', async () => {
+    const eve = await member(one)
+    await expectStatus(await buyClass(eve, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+    const session = paidSession(intent)
+    assert.equal((await sync(eve, session)).status, 'granted')
+    const [granted] = await packagesOf(eve)
+    await expectStatus(await asAdmin('POST', `/clients/${eve.clientId}/packages/${granted!.id}/refund`, { reason: 'Member asked' }), 200)
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+    assert.equal((await purchasesOf(eve))[0]!.status, 'refunded')
+
+    assert.deepEqual(await sync(eve, session), { status: 'refunded', purchase: null, receipt: null })
+  })
+
+  test('PAY-65 a payment that lands on a Purchase already refunded and Abandoned is told to the member as abandoned, not granted', async () => {
+    const { who, firstIntent } = await midResume()
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+
+    const late = await sync(who, paidSession(`pi_${randomUUID()}`))
+
+    assert.deepEqual(late, { status: 'abandoned', purchase: null, receipt: null })
+    assert.equal((await packagesOf(who)).length, 0)
+  })
+
+  test('PAY-66 a payment the studio refunded in full from the provider dashboard before it was recorded is told to the member as abandoned, not granted', async () => {
+    const ola = await member(one)
+    await expectStatus(await buyClass(ola, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+
+    const synced = await sync(ola, paidSession(intent))
+
+    assert.deepEqual(synced, { status: 'abandoned', purchase: null, receipt: null })
+    assert.equal((await packagesOf(ola)).length, 0)
+  })
+
+  test('PAY-67 a part payment that leaves a Balance is told to the member as owing, with what is still owed, and grants nothing yet', async () => {
+    const ben = await member(one)
+    await expectStatus(await buyClass(ben, one.bundleId), 200)
+
+    const synced = await sync(ben, paidSession(`pi_${randomUUID()}`, 5000))
+
+    assert.equal(synced.status, 'owing')
+    assert.equal(synced.purchase?.outstanding_sgd, '100.00')
+    assert.equal(synced.receipt, null)
+    assert.equal((await packagesOf(ben)).length, 0)
+  })
+
+  test('PAY-70 a session from before Purchases, naming none, is answered from the Purchase its payment was recorded against', async () => {
+    const kai = await member(one)
+    await expectStatus(await buyClass(kai, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+    const { purchase_id: _named, ...metadata } = lastSession().params.metadata
+    const session = { ...paidSession(intent), metadata }
+
+    assert.equal((await sync(kai, session)).status, 'granted')
+    const [granted] = await packagesOf(kai)
+    await expectStatus(await asAdmin('POST', `/clients/${kai.clientId}/packages/${granted!.id}/refund`, { reason: 'Member asked' }), 200)
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+
+    assert.equal((await sync(kai, session)).status, 'refunded')
   })
 
   test('PAY-17 a webhook whose signature does not verify grants nothing and records no payment', async () => {
@@ -612,9 +1557,9 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
   })
 
   test('PKG-06 a member holding a Trial Pass or a PT package may buy a Credit Bundle, an Unlimited Plan or a PT package alongside it', async () => {
-    for (const held of ['trial', 'pt'] as const) {
+    for (const [held, trial] of [['credit_bundle', true], ['pt', false]] as const) {
       const bea = await member(one)
-      await holds(one, bea, held)
+      await holds(one, bea, held, { trial })
       const bundle = await purchase(bea, { package_kind: 'class', package_id: one.bundleId })
       assert.equal(bundle.kind, 'credit_bundle')
       const plan = await purchase(bea, { package_kind: 'class', package_id: one.unlimitedId, location_id: one.locationId })
@@ -628,9 +1573,9 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
 
   test('PKG-07 a member who has ever held a Trial Pass is refused another 409 trial_already_used before any charge, and the catalogue shows it used', async () => {
     const running = await member(one)
-    await holds(one, running, 'trial')
+    await holds(one, running, 'credit_bundle', { trial: true })
     const lapsed = await member(one)
-    await holds(one, lapsed, 'trial', { expiresAt: new Date(Date.now() - DAY), active: false })
+    await holds(one, lapsed, 'credit_bundle', { trial: true, expiresAt: new Date(Date.now() - DAY), active: false })
 
     for (const who of [running, lapsed]) {
       const asked = sessionsAsked()
@@ -643,11 +1588,10 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     }
   })
 
-  test('PKG-28 a member who never held a Trial Pass but holds or held another package is refused it 409 trial_not_eligible before any charge', async () => {
+  test('PKG-28 a member who never held a group trial but holds or held another group package is refused it 409 trial_not_eligible before any charge', async () => {
     for (const [kind, options] of [
       ['credit_bundle', {}],
       ['unlimited', {}],
-      ['pt', {}],
       ['credit_bundle', { expiresAt: new Date(Date.now() - DAY), active: false }],
     ] as const) {
       const sam = await member(one)
@@ -664,8 +1608,339 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     const answers = await Promise.all([buyClass(tia, one.freeTrialId), buyClass(tia, one.freeTrialId)])
     const statuses = answers.map(r => r.status).sort()
     assert.deepEqual(statuses, [201, 409], `expected one grant and one refusal, got ${statuses}`)
-    const trials = (await packagesOf(tia)).filter(p => p.kind === 'trial')
+    const trials = (await packagesOf(tia)).filter(p => p.isTrial)
     assert.equal(trials.length, 1, 'one trial')
+  })
+
+  test('PKG-43 a member who pays two Trial Pass checkouts opened side by side keeps the first trial, and the second payment is recorded, given back once and its Purchase closed Abandoned', async () => {
+    const kai = await member(one)
+    await expectStatus(await buyClass(kai, one.trialId), 200)
+    const first = lastSession().params.metadata
+    await expectStatus(await buyClass(kai, one.trialId), 200)
+    const second = lastSession().params.metadata
+    assert.notEqual(first.purchase_id, second.purchase_id)
+
+    const firstIntent = `pi_${randomUUID()}`
+    const secondIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: firstIntent, metadata: first }), 200)
+    const asked = fake.callsTo('refunds.create').length
+    await expectStatus(await deliver({ intent: secondIntent, metadata: second }), 200)
+
+    const assertFirstTrialStands = async () => {
+      const [trial, ...more] = await packagesOf(kai)
+      assert.equal(more.length, 0, 'a second package was granted')
+      assert.equal(trial!.kind, 'credit_bundle')
+      assert.equal(trial!.isTrial, true)
+      assert.equal(trial!.purchaseId, first.purchase_id)
+      assert.equal(trial!.active, true)
+      const sales = await purchasesOf(kai)
+      assert.equal(sales.find(s => s.id === first.purchase_id)!.status, 'paid')
+      const duplicate = sales.find(s => s.id === second.purchase_id)!
+      assert.equal(duplicate.status, 'abandoned', 'the second sale is not closed: nothing was granted on it')
+      assert.equal(duplicate.amountPaidSgd, '0.00')
+    }
+    await assertFirstTrialStands()
+    const duplicate = (await paymentsOf(kai)).find(p => p.paymentIntentId === secondIntent)
+    assert.ok(duplicate, 'the second payment is recorded nowhere')
+    assert.equal(duplicate.purchaseId, second.purchase_id)
+    assert.equal(duplicate.amountSgd, '20.00')
+    assert.ok(duplicate.refundRequestedAt, 'its return is on its way')
+    const returned = fake.callsTo('refunds.create').slice(asked)
+    assert.deepEqual(
+      returned.map(c => (c.args[0] as { payment_intent: string }).payment_intent),
+      [secondIntent],
+      'the second payment, and only it, is given back',
+    )
+    assert.equal(returned[0]!.account, ownAccountId(one), 'on the account it was paid on')
+
+    await expectStatus(await deliver({ intent: secondIntent, metadata: second }), 200)
+    assert.equal(fake.callsTo('refunds.create').length, asked + 1, 'a redelivery asked for it twice')
+    await expectStatus(await deliverRefund(secondIntent, 2000), 200)
+    assert.equal((await paymentsOf(kai)).find(p => p.paymentIntentId === secondIntent)!.status, 'refunded')
+    assert.equal((await paymentsOf(kai)).find(p => p.paymentIntentId === firstIntent)!.status, 'succeeded')
+    await assertFirstTrialStands()
+  })
+
+  /* ── trials, one per member per Entity ──────────────────────────────── */
+
+  const trialsOf = async (who: Member) => (await packagesOf(who)).filter(p => p.isTrial)
+  const trialStandingsOf = async (who: Member) => (await get(who, '/api/v1/me/class-packages')).entitlements
+
+  test('PKG-69 a member who has ever held a trial in an Entity is refused another there 409 trial_already_used before any charge, and the catalogue reads it used for that Entity alone', async () => {
+    const running = await member(one)
+    await holds(one, running, 'credit_bundle', { trial: true, source: { class: one.pilates.trialId } })
+    const lapsed = await member(one)
+    await holds(one, lapsed, 'credit_bundle', { trial: true, source: { class: one.pilates.trialId }, expiresAt: new Date(Date.now() - DAY), active: false })
+
+    for (const who of [running, lapsed]) {
+      const asked = sessionsAsked()
+      await expectStatus(await buyClass(who, one.pilates.trialId), 409, 'trial_already_used')
+      await expectStatus(await buyClass(who, one.pilates.freeTrialId), 409, 'trial_already_used')
+      await assertNothingSold(who, asked, 1)
+      const { trial_by_entity: byEntity } = await trialStandingsOf(who)
+      assert.deepEqual(byEntity[one.pilates.id], { trial_used: true, trial_eligible: false })
+      assert.deepEqual(byEntity[one.yoga.id], { trial_used: false, trial_eligible: true })
+    }
+  })
+
+  test('PKG-70 a member who used a trial in one Entity may buy one in another, once, priced or free', async () => {
+    const free = await member(one)
+    await holds(one, free, 'credit_bundle', { trial: true, source: { class: one.yoga.trialId } })
+    await expectStatus(await buyClass(free, one.pilates.freeTrialId), 201)
+    assert.deepEqual((await trialsOf(free)).map(t => t.sourceClassPackageId).sort(), [one.yoga.trialId, one.pilates.freeTrialId].sort())
+
+    const priced = await member(one)
+    await holds(one, priced, 'credit_bundle', { trial: true, source: { class: one.yoga.trialId } })
+    const granted = await purchase(priced, { package_kind: 'class', package_id: one.pilates.trialId })
+    assert.equal(granted.kind, 'credit_bundle')
+    assert.equal(granted.isTrial, true)
+    assert.equal((await trialsOf(priced)).length, 2)
+
+    // A second one in the Entity they have now used is refused, whichever they bought.
+    for (const who of [free, priced]) {
+      const asked = sessionsAsked()
+      await expectStatus(await buyClass(who, one.pilates.trialId), 409, 'trial_already_used')
+      await expectStatus(await buyClass(who, one.pilates.freeTrialId), 409, 'trial_already_used')
+      assert.equal(sessionsAsked(), asked, 'the provider was asked for a session')
+      assert.equal((await trialsOf(who)).length, 2, 'a trial was granted')
+    }
+  })
+
+  test('PKG-71 a group trial is for a member new to group classes in its Entity: any group package they hold or held there refuses it 409 trial_not_eligible, and any held in another Entity does not', async () => {
+    for (const [kind, held] of [
+      ['credit_bundle', { source: { class: one.pilates.bundleId } }],
+      ['credit_bundle', { source: { class: one.pilates.bundleId }, expiresAt: new Date(Date.now() - DAY), active: false }],
+    ] as const) {
+      const sam = await member(one)
+      await holds(one, sam, kind, held)
+      const asked = sessionsAsked()
+      await expectStatus(await buyClass(sam, one.pilates.trialId), 409, 'trial_not_eligible')
+      await expectStatus(await buyClass(sam, one.pilates.freeTrialId), 409, 'trial_not_eligible')
+      await assertNothingSold(sam, asked, 1)
+      const { trial_by_entity: byEntity } = await trialStandingsOf(sam)
+      assert.deepEqual(byEntity[one.pilates.id], { trial_used: false, trial_eligible: false })
+      assert.deepEqual(byEntity[one.yoga.id], { trial_used: false, trial_eligible: true })
+
+      // Their regular studio is another Entity's: the trial there is theirs to take.
+      await expectStatus(await buyClass(sam, one.yoga.freeTrialId), 201)
+      assert.equal((await trialsOf(sam)).length, 1)
+    }
+  })
+
+  test('PKG-72 two free trial checkouts racing in one Entity grant one, and in two Entities grant both', async () => {
+    const same = await member(one)
+    const answers = await Promise.all([buyClass(same, one.pilates.freeTrialId), buyClass(same, one.pilates.freeTrialId)])
+    assert.deepEqual(answers.map(r => r.status).sort(), [201, 409], 'one grant and one refusal')
+    assert.equal((await trialsOf(same)).length, 1, 'one trial')
+    for (const r of answers.filter(a => a.status === 409)) assert.equal(((await r.json()) as { error?: string }).error, 'trial_already_used')
+
+    const apart = await member(one)
+    const both = await Promise.all([buyClass(apart, one.pilates.freeTrialId), buyClass(apart, one.yoga.freeTrialId)])
+    assert.deepEqual(both.map(r => r.status), [201, 201])
+    assert.equal((await trialsOf(apart)).length, 2, 'one in each Entity')
+
+    // The two requests above may not overlap at all, so this is the race held
+    // open: a second grant begins while the first one's transaction is still
+    // uncommitted. With no index to decide it, only the member's row lock makes
+    // it wait, then read the first's trial.
+    const { withTenant } = await import('../db')
+    const { grantPackage } = await import('../services/packages/purchase')
+    const rival = await member(one)
+    const grant = () =>
+      grantPackage(one.id, { clientId: rival.clientId, purchaseId: null, amountSgd: '0.00', packageKind: 'class', packageId: one.pilates.freeTrialId })
+    let release!: () => void
+    const open = new Promise<void>(resolve => (release = resolve))
+    let firstGranted!: () => void
+    const granted = new Promise<void>(resolve => (firstGranted = resolve))
+    const first = withTenant(one.id, async () => {
+      await grant()
+      firstGranted()
+      await open
+    })
+    await granted
+    const second = withTenant(one.id, grant).then(
+      () => 'granted',
+      (err: { code?: string }) => err.code ?? String(err),
+    )
+    await new Promise(resolve => setTimeout(resolve, 300))
+    release()
+    await first
+    assert.equal(await second, 'trial_already_used')
+    assert.equal((await trialsOf(rival)).length, 1)
+  })
+
+  test('PKG-73 a member who pays for trials in two Entities opened side by side keeps both, and nothing is given back', async () => {
+    const lee = await member(one)
+    await expectStatus(await buyClass(lee, one.yoga.trialId), 200)
+    const yoga = lastSession().params.metadata
+    await expectStatus(await buyClass(lee, one.pilates.trialId), 200)
+    const pilates = lastSession().params.metadata
+
+    const asked = fake.callsTo('refunds.create').length
+    await expectStatus(await deliver({ metadata: yoga }), 200)
+    await expectStatus(await deliver({ metadata: pilates }), 200)
+
+    assert.deepEqual((await trialsOf(lee)).map(t => t.sourceClassPackageId).sort(), [one.yoga.trialId, one.pilates.trialId].sort())
+    assert.equal(fake.callsTo('refunds.create').length, asked, 'a payment was given back')
+    assert.deepEqual((await purchasesOf(lee)).map(p => p.status), ['paid', 'paid'])
+  })
+
+  test('PAY-85 a member who pays two trial checkouts for one Entity opened side by side keeps the first, and the second payment is given back and its Purchase closed Abandoned', async () => {
+    const ned = await member(one)
+    await expectStatus(await buyClass(ned, one.pilates.trialId), 200)
+    const first = lastSession().params.metadata
+    await expectStatus(await buyClass(ned, one.pilates.trialId), 200)
+    const second = lastSession().params.metadata
+
+    const secondIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ metadata: first }), 200)
+    const asked = fake.callsTo('refunds.create').length
+    await expectStatus(await deliver({ intent: secondIntent, metadata: second }), 200)
+
+    const [trial, ...more] = await packagesOf(ned)
+    assert.equal(more.length, 0, 'a second package was granted')
+    assert.equal(trial!.purchaseId, first.purchase_id)
+    const sales = await purchasesOf(ned)
+    assert.equal(sales.find(s => s.id === second.purchase_id)!.status, 'abandoned')
+    assert.deepEqual(
+      fake.callsTo('refunds.create').slice(asked).map(c => (c.args[0] as { payment_intent: string }).payment_intent),
+      [secondIntent],
+      'the second payment, and only it, is given back',
+    )
+  })
+
+  test('PKG-74 a Complimentary trial follows the same rule: refused where the member already holds one, granted in another Entity, and a sale then follows the comp', async () => {
+    const comp = (who: Member, packageId: string) =>
+      asAdmin('POST', `/clients/${who.clientId}/packages/issue`, { package_kind: 'class', package_id: packageId, reason: 'welcome gift' })
+
+    const dee = await member(one)
+    await holds(one, dee, 'credit_bundle', { trial: true, source: { class: one.yoga.trialId } })
+    await expectStatus(await comp(dee, one.yoga.trialId), 409, 'trial_already_used')
+    assert.equal((await trialsOf(dee)).length, 1, 'a second Yoga trial was given')
+    const given = await expectStatus(await comp(dee, one.pilates.trialId), 201)
+    assert.ok(given.client_package_id)
+    assert.equal((await trialsOf(dee)).length, 2)
+
+    await expectStatus(await comp(dee, one.pilates.freeTrialId), 409, 'trial_already_used')
+    const asked = sessionsAsked()
+    await expectStatus(await buyClass(dee, one.pilates.freeTrialId), 409, 'trial_already_used')
+    assert.equal(sessionsAsked(), asked)
+
+    // Being new to the Entity is a condition of buying: an Admin may still give a trial to a member who holds a package there.
+    const guest = await member(one)
+    await holds(one, guest, 'credit_bundle', { source: { class: one.pilates.bundleId } })
+    await expectStatus(await comp(guest, one.pilates.trialId), 201)
+    assert.equal((await trialsOf(guest)).length, 1)
+  })
+
+  test('PKG-75 a package held with no catalogue package behind it counts against every Entity: a legacy trial refuses any trial, a legacy bundle makes the member not new', async () => {
+    const imported = await member(one)
+    await holds(one, imported, 'credit_bundle', { trial: true, source: null })
+    for (const id of [one.yoga.trialId, one.pilates.trialId, one.pilates.freeTrialId, one.yoga.freeTrialId]) {
+      const asked = sessionsAsked()
+      await expectStatus(await buyClass(imported, id), 409, 'trial_already_used')
+      assert.equal(sessionsAsked(), asked)
+    }
+    assert.equal((await trialsOf(imported)).length, 1)
+    const { trial_by_entity: usedEverywhere } = await trialStandingsOf(imported)
+    for (const entity of [one.yoga.id, one.pilates.id]) assert.deepEqual(usedEverywhere[entity], { trial_used: true, trial_eligible: false })
+
+    const legacy = await member(one)
+    await holds(one, legacy, 'credit_bundle', { source: null })
+    for (const id of [one.yoga.trialId, one.pilates.freeTrialId]) {
+      await expectStatus(await buyClass(legacy, id), 409, 'trial_not_eligible')
+    }
+    assert.equal((await trialsOf(legacy)).length, 0)
+    const { trial_by_entity: heldEverywhere } = await trialStandingsOf(legacy)
+    for (const entity of [one.yoga.id, one.pilates.id]) assert.deepEqual(heldEverywhere[entity], { trial_used: false, trial_eligible: false })
+  })
+
+  test('PKG-76 the catalogue reads trial_used and trial_eligible for each live Entity, none for an archived one, beside the studio-wide pair', async () => {
+    const [archived] = await harness.db
+      .insert(schema.entities)
+      .values({ tenantId: one.id, name: `${NAME} Barre`, slug: `barre-${run}`, position: 102, archivedAt: new Date() })
+      .returning({ id: schema.entities.id })
+
+    const fresh = await member(one)
+    const before = await trialStandingsOf(fresh)
+    assert.equal(before.trial_used, false)
+    assert.equal(before.trial_eligible, true)
+    for (const entity of [one.yoga.id, one.pilates.id]) assert.deepEqual(before.trial_by_entity[entity], { trial_used: false, trial_eligible: true })
+    assert.equal(before.trial_by_entity[archived!.id], undefined, 'an archived Entity has no page to read it on')
+
+    await expectStatus(await buyClass(fresh, one.pilates.freeTrialId), 201)
+    const after = await trialStandingsOf(fresh)
+    assert.equal(after.trial_used, true, 'studio-wide: a trial held anywhere')
+    assert.equal(after.trial_eligible, false, 'studio-wide: a package held anywhere')
+    assert.deepEqual(after.trial_by_entity[one.pilates.id], { trial_used: true, trial_eligible: false })
+    assert.deepEqual(after.trial_by_entity[one.yoga.id], { trial_used: false, trial_eligible: true })
+  })
+
+  /* ── trials, one per member per Trial Type per Entity ───────────────── */
+
+  const buyPt = (who: Member, packageId: string) => checkout(who, { package_kind: 'pt', package_id: packageId })
+  const byType = async (who: Member, entityId: string) => (await trialStandingsOf(who)).trial_by_entity_type[entityId]
+
+  test('PKG-81 a trial is judged by its type: a private package does not stand in the way of the group trial, nor a group package or a 2on1 one of the 1on1 trial, and a 1on1 package does', async () => {
+    const ptRegular = await member(one)
+    await holds(one, ptRegular, 'pt', { source: { pt: one.pilates.ptId } })
+    assert.deepEqual(await byType(ptRegular, one.pilates.id), {
+      group: { trial_used: false, trial_eligible: true },
+      '1on1': { trial_used: false, trial_eligible: false },
+      '2on1': { trial_used: false, trial_eligible: true },
+    })
+    await expectStatus(await buyClass(ptRegular, one.pilates.freeTrialId), 201)
+    const asked = sessionsAsked()
+    await expectStatus(await buyPt(ptRegular, one.pilates.ptTrialId), 409, 'trial_not_eligible')
+    await expectStatus(await buyPt(ptRegular, one.pilates.freePtTrialId), 409, 'trial_not_eligible')
+    assert.equal(sessionsAsked(), asked, 'the provider was asked for a session')
+
+    for (const [kind, source] of [
+      ['credit_bundle', { class: one.pilates.bundleId }],
+      ['pt', { pt: one.pilates.pt2on1Id }],
+    ] as const) {
+      const regular = await member(one)
+      await holds(one, regular, kind, { source })
+      await expectStatus(await buyPt(regular, one.pilates.freePtTrialId), 201)
+      const [trial] = (await packagesOf(regular)).filter(p => p.isTrial)
+      assert.equal(trial!.kind, 'pt')
+      assert.equal(trial!.sourcePtPackageId, one.pilates.freePtTrialId)
+    }
+  })
+
+  test('PKG-82 a PT trial is once per member per Entity: priced, it is bought through the provider and lands a trial; a second there is refused 409 trial_already_used, priced or free, and one in another Entity is not', async () => {
+    const tom = await member(one)
+    const granted = await purchase(tom, { package_kind: 'pt', package_id: one.pilates.ptTrialId })
+    assert.equal(granted.kind, 'pt')
+    assert.equal(granted.isTrial, true)
+    assert.equal(granted.amountPaidSgd, '90.00')
+
+    const asked = sessionsAsked()
+    await expectStatus(await buyPt(tom, one.pilates.ptTrialId), 409, 'trial_already_used')
+    await expectStatus(await buyPt(tom, one.pilates.freePtTrialId), 409, 'trial_already_used')
+    assert.equal(sessionsAsked(), asked, 'the provider was asked for a session')
+    assert.deepEqual((await byType(tom, one.pilates.id))['1on1'], { trial_used: true, trial_eligible: false })
+
+    // Another Entity's, and another type's in this one, are still theirs.
+    await expectStatus(await buyPt(tom, one.yoga.freePtTrialId), 201)
+    await expectStatus(await buyClass(tom, one.pilates.freeTrialId), 201)
+    assert.equal((await packagesOf(tom)).filter(p => p.isTrial).length, 3)
+  })
+
+  test('PKG-84 a free Unlimited trial bought with the Cross-Location Add-On charges the Add-On through the provider, and the trial lands carrying it', async () => {
+    const trial = await catalogue(one.id, { kind: 'unlimited', isTrial: true, entityId: one.pilates.id, durationMonths: 1, priceSgd: '0.00', name: `${NAME} free unlimited trial ${run}` })
+    const ivy = await member(one)
+    await expectStatus(await buyClass(ivy, trial, { location_id: one.locationId, cross_location_add_on: true }), 200)
+    const { params } = lastSession()
+    assert.equal(sessionTotal(params), Math.round(Number(one.rateSgd) * 100), 'the provider charges the Add-On, one month of it')
+
+    await expectStatus(await deliver(), 200)
+    const [held] = (await packagesOf(ivy)).filter(p => p.sourceClassPackageId === trial)
+    assert.ok(held, 'the webhook granted nothing')
+    assert.equal(held.kind, 'unlimited')
+    assert.equal(held.isTrial, true)
+    assert.equal(held.amountPaidSgd, '0.00')
+    assert.equal(held.crossLocationPaidSgd, Number(one.rateSgd).toFixed(2))
   })
 
   /* ── prices: Promotions and Promo Codes ─────────────────────────────── */
@@ -815,6 +2090,60 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     const entitlements = (await get(rex, '/api/v1/me/packages')).entitlements
     assert.equal(entitlements.unlimited_covers_both, true)
     await expectStatus(await book(rex, elsewhere), 201)
+  })
+
+  /** What the billing code says out loud about money owed back, while `run` runs. */
+  async function refundsOwedDuring(run: () => Promise<void>): Promise<string[]> {
+    const said: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => {
+      if (String(args[0]).includes('duplicate cross-location add-on payment')) said.push(String(args[0]))
+      else original(...args)
+    }
+    try {
+      await run()
+    } finally {
+      console.error = original
+    }
+    return said
+  }
+
+  test('PAY-101 the webhook and the confirmation page delivering one standalone Add-On payment at once record it once, and report no refund owed', async () => {
+    const uma = await member(one)
+    const plan = await holds(one, uma, 'unlimited', { durationMonths: 2 })
+    await expectStatus(await buyAddOn(uma, plan), 200)
+    const [sale] = await purchasesOf(uma)
+    const intent = `pi_${randomUUID()}`
+
+    const owed = await refundsOwedDuring(async () => {
+      // Both have found no payment recorded before either can record one.
+      await inFlightTogether<unknown>(harness.db, sql`SELECT id FROM purchases WHERE id = ${sale!.id}`, [
+        () => deliver({ intent }).then(res => expectStatus(res, 200)),
+        () => sync(uma, paidSession(intent)),
+      ])
+    })
+
+    assert.deepEqual(owed, [])
+    assert.equal((await paymentsOf(uma)).length, 1)
+    assert.equal((await pkg(plan)).crossLocationPaidSgd, (Number(one.rateSgd) * 2).toFixed(2))
+  })
+
+  test('PAY-102 a genuine second payment for an Add-On the plan already carries is reported as a refund owed', async () => {
+    const val = await member(one)
+    const plan = await holds(one, val, 'unlimited', { durationMonths: 2 })
+    await expectStatus(await buyAddOn(val, plan), 200)
+    const first = lastSession().params.metadata
+    await expectStatus(await buyAddOn(val, plan), 200)
+    const secondIntent = `pi_${randomUUID()}`
+
+    const owed = await refundsOwedDuring(async () => {
+      await expectStatus(await deliver({ metadata: first }), 200)
+      await expectStatus(await deliver({ intent: secondIntent }), 200)
+    })
+
+    assert.equal(owed.length, 1, 'the second payment bought nothing')
+    assert.ok(owed[0]!.includes(secondIntent), owed[0])
+    assert.equal((await paymentsOf(val)).length, 2, 'both payments are on record')
   })
 
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {

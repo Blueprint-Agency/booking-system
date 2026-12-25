@@ -108,7 +108,7 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
 
     const catalogue = async (
       label: string,
-      values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' | 'trial' },
+      values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' },
     ) => {
       const [row] = await harness.db
         .insert(schema.classPackages)
@@ -137,7 +137,7 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
       mat: await catalogue('mat', { kind: 'credit_bundle', credits: 10, validityDays: 30 }),
       promo: await catalogue('promo', { kind: 'credit_bundle', credits: 10, validityDays: 30 }),
       unlimited: await catalogue('unlimited', { kind: 'unlimited', durationMonths: 1 }),
-      archived: await catalogue('archived', { kind: 'trial', credits: 1, validityDays: 14, status: 'archived', archivedAt: new Date() }),
+      archived: await catalogue('archived', { kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, status: 'archived', archivedAt: new Date() }),
       pt: pt!.id,
       corporate: corporate!.id,
     }
@@ -288,7 +288,6 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const classes = sql`SELECT id FROM classes WHERE created_by_staff_id IN (${staff})`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM feature_flags WHERE key = ${FLAG} AND updated_by_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM waitlist_entries WHERE client_id IN (${clients})`)
@@ -366,12 +365,12 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     const list = await expectStatus(await send('GET', one.instructor.headers, '/api/v1/portal/instructor/catalog/class-packages'), 200)
     const ours = list.class_packages.filter((p: any) => p.name.startsWith(NAME))
     assert.deepEqual(
-      ours.map((p: any) => [p.name, p.kind, p.status]).sort(),
+      ours.map((p: any) => [p.name, p.kind, p.is_trial, p.status]).sort(),
       [
-        [`${NAME} archived`, 'trial', 'archived'],
-        [`${NAME} mat`, 'credit_bundle', 'active'],
-        [`${NAME} promo`, 'credit_bundle', 'active'],
-        [`${NAME} unlimited`, 'unlimited', 'active'],
+        [`${NAME} archived`, 'credit_bundle', true, 'archived'],
+        [`${NAME} mat`, 'credit_bundle', false, 'active'],
+        [`${NAME} promo`, 'credit_bundle', false, 'active'],
+        [`${NAME} unlimited`, 'unlimited', false, 'active'],
       ],
     )
     assert.ok(ours.every((p: any) => !('price_sgd' in p)))
@@ -472,9 +471,9 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
       assert.ok(mail, 'the member is emailed')
       assert.match(mail.body, new RegExp(`${NAME} promo`))
       assert.match(mail.body, new RegExp(CLASS_TYPE_NAME))
-      assert.match(mail.body, /Credits returned[\s\S]*?2/)
+      assert.match(mail.body, /2 credits have been returned to your package\./)
       const [elisMail] = await emailsTo(eli, 'class_rule_cancelled')
-      assert.match(elisMail!.body, /Credits returned[\s\S]*?0/, 'an Unlimited Plan spent nothing, so nothing is returned')
+      assert.match(elisMail!.body, /did not use any credits, so nothing was taken from your package\./, 'an Unlimited Plan spent nothing, so nothing is returned')
       assert.equal((await emailsTo(dee, 'class_rule_cancelled')).length, 0)
 
       // The studio's cancel is not the member's: their one allowed cancel is still there.
@@ -532,6 +531,68 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
       .from(schema.waitlistEntries)
       .where(and(eq(schema.waitlistEntries.clientId, first.clientId), eq(schema.waitlistEntries.classId, classId)))
     assert.equal(waiting?.status, 'waiting', 'the skipped member keeps their place')
+  })
+
+  test('NTF-75 one save that moves a class and changes its rule tells who was booked that it moved, and who it promotes only that they are booked', async () => {
+    assert.equal((await setFlag(one, true)).status, 200)
+    const classId = await addClass(one, { capacity_online: 2, capacity_waitlist: 3 })
+    const [stays, leaves, waiting] = [await member(one), await member(one), await member(one)]
+    await holds(one, stays, one.mat)
+    await holds(one, leaves, one.promo)
+    await holds(one, waiting, one.mat)
+    await expectStatus(await book(stays, classId), 201)
+    await expectStatus(await book(leaves, classId), 201)
+    await expectStatus(await send('POST', waiting.headers, `/api/v1/me/waitlist/classes/${classId}`), 201)
+
+    const startsAt = nextStart()
+    await expectStatus(
+      await editClass(one, classId, {
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        package_rule: rule('except', [one.promo]),
+      }),
+      200,
+    )
+
+    assert.equal((await bookingsOn(waiting, classId))[0]?.state, 'confirmed', 'promoted into the freed seat')
+    const told = async (who: Member) =>
+      (
+        await Promise.all(
+          ['class_changed', 'class_waitlist_promoted', 'class_rule_cancelled'].map(async slug => ((await emailsTo(who, slug)).map(() => slug))),
+        )
+      ).flat()
+    assert.deepEqual(await told(stays), ['class_changed'])
+    assert.deepEqual(await told(leaves), ['class_rule_cancelled'])
+    assert.deepEqual(await told(waiting), ['class_waitlist_promoted'])
+  })
+
+  test('CXL-76 one save that moves a class and promotes from its waitlist makes only the bookings it found free to cancel', async () => {
+    assert.equal((await setFlag(one, true)).status, 200)
+    const classId = await addClass(one, { capacity_online: 2, capacity_waitlist: 3 })
+    const [stays, leaves, waiting] = [await member(one), await member(one), await member(one)]
+    await holds(one, stays, one.mat)
+    await holds(one, leaves, one.promo)
+    await holds(one, waiting, one.mat)
+    await expectStatus(await book(stays, classId), 201)
+    await expectStatus(await book(leaves, classId), 201)
+    await expectStatus(await send('POST', waiting.headers, `/api/v1/me/waitlist/classes/${classId}`), 201)
+
+    const startsAt = nextStart()
+    await expectStatus(
+      await editClass(one, classId, {
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        package_rule: rule('except', [one.promo]),
+      }),
+      200,
+    )
+
+    const moved = async (who: Member) => {
+      const { bookings } = await expectStatus(await send('GET', who.headers, '/api/v1/me/bookings/upcoming'), 200)
+      return bookings.find((b: { class_id: string }) => b.class_id === classId)?.class_moved
+    }
+    assert.equal(await moved(stays), true)
+    assert.equal(await moved(waiting), false, 'promoted for the new time')
   })
 
   test('PKR-07 a rule change that cancels nobody saves at once', async () => {

@@ -1,8 +1,8 @@
 "use client";
 /**
  * The portal's session: a Better Auth session, held as a bearer token — on a
- * studio's portal from the `staff` pool (#115), on the super portal from the
- * `platform` pool (#116). `lib/auth-pool.ts` picks the pool by hostname.
+ * studio's portal from the `staff` pool, on the super portal from the
+ * `platform` pool. `lib/auth-pool.ts` picks the pool by hostname.
  *
  * **A bearer token, per origin.** The API is on another host, so a session
  * cookie would be the API's, shared by every portal in the browser — exactly
@@ -29,6 +29,7 @@ import { twoFactorClient } from "better-auth/client/plugins";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { portalAuthBasePath, portalAuthPool } from "@/lib/auth-pool";
 import { noteMaintenance } from "@/lib/maintenance";
+import { onSessionExpired } from "@/lib/session-expiry";
 import { clearTelemetryUser } from "@/lib/telemetry";
 import { tenantRequestHeaders } from "@/lib/tenant-host";
 
@@ -62,7 +63,7 @@ let memoryToken: string | null = null;
 let challenge: string | null = null;
 
 /** The session token this hostname holds, or null when signed out. */
-export function readPortalToken(): string | null {
+function readPortalToken(): string | null {
   return storage()?.getItem(TOKEN_KEY) ?? memoryToken;
 }
 
@@ -131,6 +132,27 @@ export async function signOutPortal(): Promise<void> {
     portalAuth.$store.notify("$sessionSignal");
   }
 }
+
+/**
+ * The backend refused this hostname's token (a 401 on a signed-in call): the
+ * session is no good, so there is nothing to sign out of. Forget the token and
+ * let the session store re-read. The session reads as signed out, and the
+ * studio portal's workspace gate and the super portal's shell each send the
+ * person to `/login?next=…`.
+ */
+export function handleExpiredSession(sentToken?: string): void {
+  const current = readPortalToken();
+  if (!current) return;
+  // A late 401 for a token this browser has since replaced (the person signed
+  // in again while it was in flight) says nothing about the new session.
+  if (sentToken !== undefined && sentToken !== current) return;
+  storePortalToken(null);
+  challenge = null;
+  clearTelemetryUser();
+  portalAuth.$store.notify("$sessionSignal");
+}
+
+onSessionExpired(handleExpiredSession);
 
 const subscribeNothing = () => () => {};
 

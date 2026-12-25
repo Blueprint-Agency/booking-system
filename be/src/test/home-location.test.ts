@@ -12,10 +12,10 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * An Unlimited Plan's **Home Location** as the member meets it, over real HTTP
- * (#226): which Location's classes it pays for, what the Cross-Location Add-On
+ * An Unlimited Plan's **Home Location** as the member meets it, over real HTTP:
+ * which Location's classes it pays for, what the Cross-Location Add-On
  * changes, and that a Credit Bundle is never spent in its place without the
- * member asking. Then the Inbox item a member's own cancellation leaves.
+ * member asking.
  *
  * Written from the LOC and INB rows of the Scenario Inventory
  * (`docs/md/test-scenarios.md`). Fixtures — a class, a package a member holds —
@@ -33,9 +33,7 @@ describe('home location and member cancellations over HTTP', { skip: integration
     away: { id: string; roomId: string }
     classTypeId: string
     bundlePackageId: string
-    ptPackageId: string
     renewalPackageId: string
-    admin: Staff
     instructor: Staff
   }
   type Member = { clientId: string; headers: Record<string, string> }
@@ -92,10 +90,6 @@ describe('home location and member cancellations over HTTP', { skip: integration
       .insert(schema.classPackages)
       .values({ tenantId: tenant.id, name: `${NAME} month`, kind: 'unlimited', durationMonths: 1, priceSgd: '0.00' })
       .returning({ id: schema.classPackages.id })
-    const [pt] = await harness.db
-      .insert(schema.ptPackages)
-      .values({ tenantId: tenant.id, name: `${NAME} PT`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00' })
-      .returning({ id: schema.ptPackages.id })
     const instructor = await staffAt(tenant, 'instructor', 'instructor')
     await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
     return {
@@ -105,8 +99,6 @@ describe('home location and member cancellations over HTTP', { skip: integration
       classTypeId: classType!.id,
       bundlePackageId: bundle!.id,
       renewalPackageId: renewal!.id,
-      ptPackageId: pt!.id,
-      admin: await staffAt(tenant, 'admin', 'admin'),
       instructor,
     }
   }
@@ -196,8 +188,6 @@ describe('home location and member cancellations over HTTP', { skip: integration
   const bookingsOn = (who: Member, classId: string) =>
     harness.db.select().from(schema.bookings).where(and(eq(schema.bookings.clientId, who.clientId), eq(schema.bookings.classId, classId)))
   const adjustmentsOf = (who: Member) => harness.db.select().from(schema.manualAdjustments).where(eq(schema.manualAdjustments.clientId, who.clientId))
-  const inboxFor = async (at: Studio, key: string, value: string) =>
-    harness.db.select().from(schema.inboxItems).where(and(eq(schema.inboxItems.tenantId, at.id), sql`${schema.inboxItems.payload}->>${key} = ${value}`))
 
   before(async () => {
     harness = await startTestApp()
@@ -213,13 +203,13 @@ describe('home location and member cancellations over HTTP', { skip: integration
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const requests = sql`SELECT id FROM pt_requests WHERE client_id IN (${clients})`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_supporting_instructors WHERE pt_session_id IN (SELECT id FROM pt_sessions WHERE pt_request_id IN (${requests}))`)
+    await harness.db.execute(sql`UPDATE pt_requests SET scheduled_pt_session_id = NULL WHERE id IN (${requests})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE pt_request_id IN (${requests})`)
     await harness.db.execute(sql`DELETE FROM pt_request_slots WHERE pt_request_id IN (${requests})`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
@@ -344,94 +334,5 @@ describe('home location and member cancellations over HTTP', { skip: integration
     await plan(two, fay, { crossLocation: true })
     const res = await book(fay, await addClass(one, 'home'))
     assert.equal(res.status, 404, await res.text())
-  })
-
-  /* ── a member's own cancellation, in the Inbox ─────────────────────── */
-
-  test('INB-03 a member cancelling a class booking leaves a client-cancellation Inbox item naming them, the booking and its refund', async () => {
-    const gus = await member(one, 'gus')
-    await bundle(one, gus)
-    const { booking_id } = await expectStatus(await book(gus, await addClass(one, 'home')), 201)
-
-    await expectStatus(await harness.app.request(`/api/v1/me/bookings/${booking_id}`, { method: 'DELETE', headers: gus.headers }), 200)
-
-    const items = await inboxFor(one, 'bookingId', booking_id)
-    assert.equal(items.length, 1)
-    const [item] = items
-    assert.equal(item!.type, 'client_cancellation')
-    const payload = item!.payload as Record<string, unknown>
-    assert.equal(payload.clientId, gus.clientId)
-    assert.equal(payload.kind, 'class')
-    assert.equal(payload.refundOutcome, 'credit_returned')
-    assert.equal(payload.refundFired, true)
-    assert.equal((await inboxFor(two, 'bookingId', booking_id)).length, 0, 'written under the member\'s own studio only')
-  })
-
-  test('INB-03 a member cancelling a scheduled PT session leaves a client-cancellation Inbox item naming them, the session and its refund', async () => {
-    const hal = await member(one, 'hal')
-    const [pack] = await harness.db
-      .insert(schema.clientPackages)
-      .values({
-        tenantId: one.id,
-        clientId: hal.clientId,
-        kind: 'pt',
-        sourcePtPackageId: one.ptPackageId,
-        validityDays: 90,
-        creditsOrSessionsRemaining: 2,
-        active: true,
-        amountPaidSgd: '400.00',
-        listPriceSgd: '400.00',
-      })
-      .returning({ id: schema.clientPackages.id })
-
-    const requested = await expectStatus(
-      await harness.app.request('/api/v1/me/pt-sessions/request', {
-        method: 'POST',
-        headers: { ...hal.headers, ...json },
-        body: JSON.stringify({
-          classTypeId: one.classTypeId,
-          locationId: one.home.id,
-          sessionType: '1on1',
-          clientPackageId: pack!.id,
-          // Inside the studio's Book in advance window, which a request must be.
-          slots: [{ proposedDate: new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10), startTime: '09:00', endTime: '10:00' }],
-        }),
-      }),
-      201,
-    )
-    const requestId = requested.pt_request_id as string
-    const startsAt = new Date(Date.now() + 200 * DAY)
-    await expectStatus(
-      await harness.app.request(`/api/v1/portal/admin/pt-sessions/${requestId}/schedule`, {
-        method: 'POST',
-        headers: { ...one.admin.headers, ...json },
-        body: JSON.stringify({
-          instructor_id: one.instructor.id,
-          location_id: one.home.id,
-          room_id: one.home.roomId,
-          starts_at: startsAt.toISOString(),
-          ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
-          instructor_pay_sgd: 0,
-        }),
-      }),
-      201,
-    )
-    const [session] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.ptRequestId, requestId))
-    assert.ok(session)
-
-    const cancelled = await expectStatus(await harness.app.request(`/api/v1/me/pt-sessions/${requestId}/cancel`, { method: 'POST', headers: hal.headers }), 200)
-    assert.equal(cancelled.refundOutcome, 'session_returned')
-
-    const items = await inboxFor(one, 'ptSessionId', session.id)
-    assert.equal(items.length, 1)
-    const [item] = items
-    assert.equal(item!.type, 'client_cancellation')
-    const payload = item!.payload as Record<string, unknown>
-    assert.equal(payload.clientId, hal.clientId)
-    assert.equal(payload.ptRequestId, requestId)
-    assert.equal(payload.kind, 'pt')
-    assert.equal(payload.refundOutcome, 'session_returned')
-    assert.equal(payload.refundedSessions, 1)
-    assert.equal((await inboxFor(two, 'ptSessionId', session.id)).length, 0, 'written under the member\'s own studio only')
   })
 })

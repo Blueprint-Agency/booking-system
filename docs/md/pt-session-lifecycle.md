@@ -10,7 +10,7 @@ are referenced where they share policy but are not the subject here. Companion t
 | Gap | Status | File |
 |---|---|---|
 | P1 — scheduling service + admin routes | ✅ done | `services/pt-sessions/schedule.ts`, `routes/portal/admin/pt-sessions.ts` |
-| P1 — instructor routes (instructor_id forced) | ✅ done | `routes/portal/instructor/pt-requests.ts` |
+| P1 — instructor routes (instructor_id forced) | ✅ done | `routes/portal/pt-request-routes.ts` (mounted by `routes/portal/instructor/pt-requests.ts`, which holds the gates) |
 | P2 — scheduled-session cancel cascade | ✅ done | `services/pt-sessions/cancel.ts` (`scheduled` branch) |
 | P3 — 2-on-1 debits/refunds 2 (not 1) | ✅ done | `services/pt-sessions/cost.ts`, `request.ts`, `cancel.ts` |
 | P4 — window-based refund via `evaluateCancellation` | ✅ done | `cancel.ts` (client scheduled-cancel) |
@@ -19,18 +19,18 @@ are referenced where they share policy but are not the subject here. Companion t
 | Client cancel ownership assertion | ✅ done | `cancel.ts`, `routes/client/pt-sessions.ts` |
 | P7 — fe-portal pt-requests list/schedule/cancel wired to BE | ⛔ deferred | blocked on a portal-wide live-data pattern (no admin page calls `makeApi` yet; sibling corporate dialog is also seed-based) |
 | P8 — 2-on-1 new-partner "create account" loop | ⛔ deferred | needs P7 + admin client-create surface |
-| email notifications (`pt_session_approved`, `pt_cancelled_*`) | ⛔ deferred | inbox-only in v1, matching the class cancel path |
+| email notifications | ✅ done | `pt_request_submitted`, `pt_session_approved`, `pt_request_expired`, `pt_request_cancelled` and `pt_cancelled_session_returned` / `pt_cancelled_forfeited`, after commit (`services/notifications/send-pt-request-email.ts`, `send-booking-email.ts`); a request is never declined, so there is no declined email |
 
 Verified with `npx tsc --noEmit` in `be/` (EXIT=0; no test infra per project convention).
 **D1 resolved**: client scheduled-cancels are gated by the PT window + shared cap
 (`evaluateCancellation(kind='pt')`); admin cancels are always full refund. `be-portal.md §3c`'s
 "v1 = always forfeit" wording is superseded by this change and should be updated.
 
-The PT lifecycle has two halves. The **client request + pending-cancel + refund** half is
-built and live. The **admin-schedules → session materialises → scheduled-cancel** half is
-entirely stubbed (501 / `throw not implemented`). The lifecycle is therefore severed in the
-middle: a client can submit a request and be debited, but no request can ever be scheduled,
-and no scheduled session can be cancelled.
+The PT lifecycle has two halves, and both are now built: the **client request +
+pending-cancel + refund** half, and the **admin-schedules → session materialises →
+scheduled-cancel** half (scheduling, cancelling a scheduled session, and the stale-request
+expiry all exist in `services/pt-sessions/`). The gap analysis below (§2) is the record of what
+was missing when this spec was written; the lifecycle map in §1 shows the current state.
 
 Sources of truth: `be-client.md §4d` (request/cancel contract), `be-portal.md §3c` (schedule +
 cancel cascade), `admin-restructure.md §6/§9` (packages, triage, scheduling), `backend-architecture.md §5`
@@ -52,20 +52,22 @@ Verify each step with `npx tsc --noEmit` in `be/` (no test infra per project con
 | Partner email lookup (2on1 autocomplete) | ✅ done | `services/pt-sessions/list.ts:lookupPartnerByEmail` |
 | Client lists own requests / sessions | ✅ done | `services/pt-sessions/list.ts` |
 | Client cancels **pending** request (refund) | ✅ done | `services/pt-sessions/cancel.ts:cancelPtRequest` (`pending` branch only) |
-| Client cancels **scheduled** session | ❌ throws `cannot_cancel_non_pending` | `services/pt-sessions/cancel.ts:47` |
-| Admin triage queue (list requests) | ❌ 501 stub | `routes/portal/admin/pt-sessions.ts` |
-| Admin schedules a request → creates session | ❌ `throw not implemented` | `services/pt-sessions/schedule.ts:schedulePtRequest` |
-| Admin cancels (pending or scheduled) | ❌ 501 stub | `routes/portal/admin/pt-sessions.ts` |
-| Instructor list / schedule / cancel | ❌ all 501 | `routes/portal/instructor/pt-requests.ts` |
-| Stale-request auto-expiry cron | ❌ empty TODO | `services/pt-sessions/cancel.ts:89 expireStaleSessions` |
+| Client cancels **scheduled** session | ✅ done | `services/pt-sessions/cancel.ts:cancelPtRequest` (`scheduled` branch) |
+| Admin triage queue (list requests) | ✅ done | `routes/portal/admin/pt-sessions.ts`, `services/pt-sessions/list.ts` |
+| Admin schedules a request → creates session | ✅ done | `services/pt-sessions/schedule.ts:schedulePtRequest` |
+| Admin cancels (pending or scheduled) | ✅ done | `routes/portal/admin/pt-sessions.ts`, `services/pt-sessions/cancel.ts` |
+| Instructor list / schedule / cancel | ✅ done | `routes/portal/pt-request-routes.ts` (mounted by `routes/portal/instructor/pt-requests.ts`, which holds the gates) |
+| Stale-request auto-expiry cron | ✅ done | `services/pt-sessions/cancel.ts:expireStaleSessions` (every 5 min, `jobs/index.ts`) |
 | Cancellation policy engine (window + shared cap) | ✅ **already PT-aware** | `services/policy/evaluate-cancellation.ts` (`kind:'pt'`, `ptWindowHours`) |
 
 ### What already works
 
 `submitPtRequest` (`request.ts`) first holds each proposed date to the studio's Book in advance
-window, `[today + min_book_in_advance_days, today + book_in_advance_days]` on the Singapore calendar
+window, `[today + min_book_in_advance_days, today + book_in_advance_days]` on the studio's calendar (its own clock)
 (`slot_date_too_soon` / `slot_date_too_far`). It is race-safe: locks `client_packages FOR UPDATE`, validates
-`kind='pt'`, `session_type` match, not expired, `remaining >= 1`; debits, recomputes `active`,
+`kind='pt'`, `session_type` match, not expired, every slot starting by the package's expiry (a
+Dormant package's would-be expiry if scheduled now; `package_expires_before_session`, #444),
+`remaining >= 1`; debits, recomputes `active`,
 inserts `pt_requests` (`status='pending'`, `expires_at = now + book_in_advance_days`) +
 `pt_request_slots`, and stores `debited_client_package_id` for precise reversal. The `pending`
 cancel branch refunds against that exact package and is idempotent on terminal states.
@@ -81,6 +83,9 @@ needs is **built but unwired**.
 
 ## 2. Gaps
 
+Historical: P1 to P6 below are built (see the status table at the top); the text is kept as the
+reasoning behind the design.
+
 ### Critical (lifecycle-severing)
 
 - **P1 — Admin/instructor scheduling is entirely stubbed.** `schedulePtRequest` throws; all 3
@@ -89,7 +94,7 @@ needs is **built but unwired**.
 
 - **P2 — Scheduled-session cancellation does not exist.** `cancel.ts:47` throws
   `cannot_cancel_non_pending`. The entire `scheduled → cancelled_after_scheduled` cascade
-  (cancel `pt_sessions`, forfeit/refund `bookings`, write `cancellations` + `inbox_items`, email)
+  (cancel `pt_sessions`, forfeit/refund `bookings`, write `cancellations`, email)
   is unbuilt. This is the surface the user's "client cancels before the window to get refunded /
   admin cancels to refund" requirement lives on.
 
@@ -136,7 +141,7 @@ needs is **built but unwired**.
 2. For 2on1: `co_client_id` MUST be non-null → else `409 partner_account_required`.
 3. Conflict check: no class / workshop_day / active `pt_session` for `instructor_id` overlaps
    `[starts_at, ends_at]`; room belongs to location and is clash-free (`assertRoomInLocation`,
-   `assertRoomAvailable`).
+   then `assertAvailable`, which locks the room and instructor first).
 4. Workspace check: `location_id ∈ actor.granted_location_ids` (superadmin bypasses).
 5. Insert `pt_sessions` (`session_type` copied from request, `capacity_online` 1/2, `lifecycle='active'`,
    `scheduled_*`).
@@ -156,9 +161,19 @@ Single entry point for client (`/me/pt-sessions/:id/cancel`, `source='client'`) 
 
 - **`pending`** (already built — fix P3): `status='cancelled_before_scheduled'`; refund
   **1 for 1on1 / 2 for 2on1** to `debited_client_package_id`; recompute `active`;
-  email `pt_cancelled_session_returned`.
+  email `pt_request_cancelled` (the one email before and after scheduling, NTF-11).
 - **`scheduled`** (build — P2/P4): load the linked `pt_sessions.starts_at`. If
-  `now >= starts_at` → `422 session_already_started` (mirror class path).
+  `now >= starts_at` → `422 session_already_started` (mirror class path). Built for staff
+  (admin and instructor, member-origin and manual sessions alike, #241): a session that has
+  begun, or ended with nobody checked in, was used, so nothing comes back. A member is refused
+  earlier, at the PT window (`cancellation_window_passed`). The same refusal holds on the other
+  staff routes that cancel a session or a seat on it (#434): an Admin's cancel of one booking on
+  it (`bookings/cancel.ts`), removing a member from a manual session, and a cancel of a request
+  the completion job has already marked `attended`, and changing a session from 2on1 to 1on1,
+  which gives a session back to the requester of a member request or to the partner who leaves a
+  manual session (`422 session_already_started` from the start, #499). Nothing returns to a
+  Voided package on any of these paths, the type change included (`n_a`), decided by the credit
+  ledger under the package lock.
   - `source='admin'` → always full refund (bypass window/cap), per `be-portal.md §3b`.
   - `source='client'` → `evaluateCancellation({ clientId, kind:'pt', sessionStartsAt, now })`
     then `decideOutcome('pt','client',evaluation)`; refund the session(s) **only on `full`**,
@@ -167,8 +182,12 @@ Single entry point for client (`/me/pt-sessions/:id/cancel`, `source='client'`) 
     `cancelled_*`; every booking `state='cancelled'`, `refund_outcome` per outcome.
   - Insert `cancellations` rows (`kind='pt'`, `source`, `was_within_window`, `was_within_cap`,
     `refund_fired`) — **admin rows excluded from cap**, consistent with the class path.
-  - Insert `inbox_items` (`type='admin_cancel_class_pt'` for admin; `client_cancellation` for client).
-  - Email `pt_cancelled_session_returned` or `pt_cancelled_forfeited`.
+  - Email `pt_request_cancelled` to the requester and a 2on1 partner (NTF-11). A member who
+    cancels one booking on its own (`bookings/cancel.ts`), or leaves a manual session, gets
+    `pt_cancelled_session_returned` when the session came back and `pt_cancelled_forfeited` when
+    the cap kept it (NTF-09, NTF-53). A member cancelling their own request past the cap gets
+    `pt_cancelled_forfeited` instead of `pt_request_cancelled` (one email; the partner still gets
+    `pt_request_cancelled`) (NTF-60).
 - **terminal** → idempotent no-op.
 
 This makes "client cancels before the window → refunded; admin cancels → always refunded" true,
@@ -177,9 +196,8 @@ and unifies PT with the class cancellation policy (shared cap, `ptWindowHours` w
 ### 3.3 Auto-expiry cron — `expireStaleSessions` (P6)
 
 `SELECT pt_requests WHERE status='pending' AND expires_at < now()`; route each through the
-`pending` cancel branch with `source='system'` (refund, `resolved_by_staff_id=NULL`), email
-`pt_cancelled_session_returned` (auto-expiry subject). Settle the interval (recommend matching
-`be-client.md §4d`: every 5 min) and register in the cron table.
+`pending` cancel branch with `source='system'` (refund, `resolved_by_staff_id=NULL`), and after
+commit email the requester `pt_request_expired` (NTF-59). Every 5 min, as `be-client.md §4d`.
 
 ### 3.4 2-on-1 credit correctness (P3)
 

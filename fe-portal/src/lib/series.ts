@@ -1,6 +1,6 @@
 // Class Series: a weekly repeating class, defined once, that creates ordinary
 // classes. Shapes mirror the /portal/{admin,instructor}/schedule/series routes
-// in be/src/routes/portal/{admin,instructor}/schedule.ts. Create and extend are
+// in be/src/routes/portal/class-series.ts (create) and admin/schedule.ts (the rest). Create and extend are
 // both a preview (every date with its clashes) followed by a commit of the same
 // input. Staff create one from the class screen's Repeat weekly switch; only an
 // admin extends or ends one.
@@ -156,10 +156,10 @@ const SERIES_ERROR_COPY: Record<string, string> = {
 };
 
 /** Admin-readable copy for a failed series call; falls back to the schedule copy. */
-export function seriesErrorMessage(err: unknown, fallback: string): string {
+export function seriesErrorMessage(err: unknown, fallback: string, timezone: string): string {
   if (err instanceof ApiError) {
     const code = (err.body as { error?: string } | null)?.error;
     if (code && SERIES_ERROR_COPY[code]) return SERIES_ERROR_COPY[code];
   }
-  return scheduleErrorMessage(err, fallback);
+  return scheduleErrorMessage(err, fallback, timezone);
 }

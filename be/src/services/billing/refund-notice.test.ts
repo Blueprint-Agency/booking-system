@@ -1,22 +1,32 @@
 import assert from 'node:assert'
+import { test } from 'node:test'
 import {
   SILENT_AFTER_DAYS,
   abandonedLine,
   abandonedReturnLine,
-  attendedNotice,
-  cancelledClassesLine,
+  attendedNotice as attendedNoticeIn,
+  cancelledClassesLine as cancelledClassesLineIn,
   composeAbandonedRefundEmail,
-  composeRefundEmail,
+  composeRefundEmail as composeRefundEmailIn,
   daysSilent,
   isSilent,
   isUntouched,
-  silenceNotice,
+  silenceNotice as silenceNoticeIn,
   voidedLine,
 } from './refund-notice'
 
 // 2026-06-11T16:00Z is 12 Jun 2026 in Singapore — the offset is the whole point
 // of reading these through the studio's clock rather than the server's.
 const SINCE = new Date('2026-06-11T16:00:00Z')
+
+/** The studio the cases below are dated for; Sydney's own cases name theirs. */
+const SINGAPORE = 'Asia/Singapore'
+const attendedNotice = (count: number, since: Date | null) => attendedNoticeIn(count, since, SINGAPORE)
+const cancelledClassesLine = (sessions: Parameters<typeof cancelledClassesLineIn>[0]) =>
+  cancelledClassesLineIn(sessions, SINGAPORE)
+const silenceNotice = (last: Date, now: Date) => silenceNoticeIn(last, now, SINGAPORE)
+const composeRefundEmail = (input: Omit<Parameters<typeof composeRefundEmailIn>[0], 'timezone'>) =>
+  composeRefundEmailIn({ ...input, timezone: SINGAPORE })
 
 // --- Untouched --------------------------------------------------------------
 // A Dormant plan, and any plan whose only bookings are still ahead of it, is
@@ -53,12 +63,10 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
   )
 }
 
-// --- the money sentence -----------------------------------------------------
-// Always the full amount — there is no partial refund, so no branch here can
-// ever print a part of one.
+// --- the entitlement sentence -----------------------------------------------
+// The amount is beside it in the email's details, checked with the whole email.
 {
-  const s = voidedLine('Monthly Unlimited', '280.00')
-  assert.ok(s.includes('S$280.00'), 'the amount refunded is named in full')
+  const s = voidedLine('Monthly Unlimited')
   assert.ok(s.includes('Monthly Unlimited'), 'the purchase is named')
   assert.ok(
     s.includes('no longer covers'),
@@ -76,7 +84,7 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
   assert.ok(line.includes('Vinyasa Flow'), 'the first class is named')
   assert.ok(line.includes('Yin Yoga'), 'the second class is named')
   // 2026-09-02T23:00Z is the 3rd in Singapore.
-  assert.ok(line.includes('3 Sept 2026'), 'the class time is read in Singapore, not UTC')
+  assert.ok(line.includes('Thu, 3 Sept, 7:00'), 'the class time is read in Singapore, not UTC')
   assert.ok(line.includes('2 upcoming bookings'), 'the count agrees with the list')
 }
 
@@ -104,9 +112,10 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
     packageName: '10-Class Pack',
     amountSgd: '280.00',
     cancelled: [{ name: 'Vinyasa Flow', startsAt: new Date('2026-09-02T23:00:00Z') }],
-    accountUrl: 'https://example.test/account',
   })
   assert.strictEqual(slug, 'purchase_refunded', 'the refund has its own slug')
+  // Always the full amount: there is no partial refund.
+  assert.strictEqual(variables.amount_refunded, 'S$280.00', 'the amount refunded is named in full')
   for (const [k, v] of Object.entries(variables)) {
     assert.ok(v.length > 0, `variable ${k} is filled`)
   }
@@ -116,7 +125,7 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
   )
 }
 
-// --- silence (#95) ----------------------------------------------------------
+// --- silence ----------------------------------------------------------
 // The clock runs from the LAST payment. A member who paid a second card
 // yesterday is mid-purchase; one who paid once a month ago has gone quiet.
 {
@@ -145,6 +154,34 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
   assert.ok(line.includes('7 Aug 2026'), 'the last payment date is read in Singapore')
 }
 
+// --- the same sentences on a Sydney studio's clock ----------------------------
+test('TEN-72 the refund notice, the cancelled-class line and the silence notice name dates and times on the studio\'s clock: Sydney, not Singapore', () => {
+  const SYDNEY = 'Australia/Sydney'
+  // 15:30 UTC on 2 September is 01:30 on the 3rd in Sydney (UTC+10), and 23:30 on the 2nd in Singapore.
+  const late = { name: 'Late Flow', startsAt: new Date('2026-09-02T15:30:00Z') }
+  assert.ok(cancelledClassesLineIn([late], SYDNEY).includes('Late Flow on Thu, 3 Sept, 1:30'))
+  assert.ok(cancelledClassesLineIn([late], SINGAPORE).includes('Late Flow on Wed, 2 Sept, 11:30'))
+  assert.strictEqual(
+    attendedNoticeIn(1, new Date('2026-06-11T15:00:00Z'), SYDNEY),
+    '1 class used (attended or no-show) since 12 Jun 2026',
+  )
+  assert.strictEqual(
+    attendedNoticeIn(1, new Date('2026-06-11T15:00:00Z'), SINGAPORE),
+    '1 class used (attended or no-show) since 11 Jun 2026',
+  )
+  const now = new Date('2026-09-07T00:00:00Z')
+  assert.ok(silenceNoticeIn(new Date('2026-08-06T15:00:00Z'), now, SYDNEY).endsWith('last paid 7 Aug 2026'))
+  assert.ok(silenceNoticeIn(new Date('2026-08-06T15:00:00Z'), now, SINGAPORE).endsWith('last paid 6 Aug 2026'))
+  const { variables } = composeRefundEmailIn({
+    clientName: 'Sarah',
+    packageName: '10-Class Pack',
+    amountSgd: '280.00',
+    cancelled: [late],
+    timezone: SYDNEY,
+  })
+  assert.ok(variables.cancelled_line?.includes('Thu, 3 Sept, 1:30'))
+})
+
 // --- what an abandoned refund returned --------------------------------------
 // The count and the total together: one button becomes one provider call per
 // payment, so a split purchase puts two lines on the statement.
@@ -156,9 +193,8 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
 // The abandoned sentence must NOT claim a package stopped covering bookings —
 // there was never one to end.
 {
-  const line = abandonedLine('10-Class Pack', '50.00')
-  assert.ok(line.includes('S$50.00'), 'the amount returned is named')
-  assert.ok(line.includes('10-Class Pack'), 'what they were buying is named')
+  const line = abandonedLine()
+  assert.ok(line.includes('returned in full'), 'all of it came back')
   assert.ok(!line.includes('no longer covers'), 'nothing was ever covering anything')
 }
 
@@ -170,9 +206,10 @@ const SINCE = new Date('2026-06-11T16:00:00Z')
     clientName: 'Sarah',
     itemName: '10-Class Pack',
     amountSgd: '50.00',
-    accountUrl: 'https://example.test/account',
   })
   assert.strictEqual(slug, 'purchase_refunded', 'it reuses the refund template')
+  assert.strictEqual(variables.amount_refunded, 'S$50.00', 'the amount returned is named')
+  assert.strictEqual(variables.package_name, '10-Class Pack', 'what they were buying is named')
   for (const [k, v] of Object.entries(variables)) {
     assert.ok(v.length > 0, `variable ${k} is filled`)
   }

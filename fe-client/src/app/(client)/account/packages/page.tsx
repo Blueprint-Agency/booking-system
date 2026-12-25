@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Ticket } from "lucide-react";
-import { cn, formatExpiryDate, formatSgd } from "@/lib/utils";
+import { cn, formatSgd } from "@/lib/utils";
+import { formatExpiryDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { coversAllLocations } from "@/lib/package-coverage";
 import { AllLocationsRow, CoversRow, LocationChip } from "@/components/ui/location-chip";
 import { useLocations } from "@/lib/classes";
@@ -11,6 +13,7 @@ import { AccountPageHeader } from "@/components/account/account-page-header";
 import { SegmentedTabs } from "@/components/account/segmented-tabs";
 import { StickyFilters } from "@/components/ui/sticky-filters";
 import { OpenPurchases } from "@/components/account/open-purchases";
+import { PaynowPayments } from "@/components/account/paynow-payments";
 import { CreditHistoryDisclosure } from "@/components/account/credit-history";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -87,8 +90,9 @@ export default function YourPackagesPage() {
         }
       />
 
-      {/* Money paid that has granted nothing yet (#93). */}
+      {/* Money paid that has granted nothing yet. */}
       <div className="mb-6 empty:hidden [&>*:first-child]:mt-0">
+        <PaynowPayments />
         <OpenPurchases purchases={openPurchases} partPayment={partPayment} failed={openPurchasesFailed} />
       </div>
 
@@ -152,17 +156,21 @@ function PackageCard({
   otherLocationName?: string | null;
   rateSgd?: string;
 }) {
+  const tz = useStudioZone();
   const isUnlimited = pkg.kind === "unlimited";
   const isPt = pkg.kind === "pt";
   const unitLabel = isPt ? "sessions" : "credits";
   const expired = pkg.ended && pkg.expiresAt != null && new Date(pkg.expiresAt).getTime() <= Date.now();
   const state = pkg.ended
     ? { label: expired ? "Expired" : "Used up", tone: "text-muted" }
-    : pkg.dormant
-      ? { label: "Not started", tone: "text-ink" }
-      : { label: "Active", tone: "text-sage" };
-  // Held back until the rate has loaded, so the card never offers it at S$0.
-  const offerAddOn = !pkg.ended && otherLocationName && Number(rateSgd) > 0;
+    : pkg.refundInProgress
+      ? { label: "Being refunded", tone: "text-muted" }
+      : pkg.dormant
+        ? { label: "Not started", tone: "text-ink" }
+        : { label: "Active", tone: "text-sage" };
+  // Held back until the rate has loaded, so the card never offers it at S$0,
+  // and from a plan being refunded, which an Add-On would end with.
+  const offerAddOn = !pkg.ended && !pkg.refundInProgress && otherLocationName && Number(rateSgd) > 0;
 
   return (
     <div className={cn(CARD, "p-4 sm:p-5", pkg.ended && "bg-card/60 shadow-none")}>
@@ -182,11 +190,11 @@ function PackageCard({
           <p className="mt-1 text-xs text-muted">
             {pkg.ended
               ? expired
-                ? `Expired ${formatExpiryDate(pkg.expiresAt!)}`
+                ? `Expired ${formatExpiryDate(tz, pkg.expiresAt!)}`
                 : `Every ${isPt ? "session" : "credit"} used`
               : pkg.dormant
                 ? dormantLine(pkg)
-                : `Expires ${formatExpiryDate(pkg.expiresAt!)}`}
+                : `Expires ${formatExpiryDate(tz, pkg.expiresAt!)}`}
           </p>
           {/* Shown only when the backend says it is bound — an open package
               says nothing rather than promising "any instructor". */}
@@ -201,7 +209,7 @@ function PackageCard({
               {pkg.crossLocationPaidSgd !== null && (
                 <LocationChip
                   name={otherLocationName ?? "Both studios"}
-                  until={pkg.expiresAt ? formatExpiryDate(pkg.expiresAt) : null}
+                  until={pkg.expiresAt ? formatExpiryDate(tz, pkg.expiresAt) : null}
                 />
               )}
             </CoversRow>

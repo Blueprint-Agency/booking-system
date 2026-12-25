@@ -3,10 +3,10 @@
  * and `client_packages.active` for a credit/session movement.
  *
  * Why it exists: `active` is what `bookClass` filters candidate packages on, and
- * `computeActive` (./validity.ts) is the stated rule for it. Two refund paths used to
- * bump the balance with raw SQL and never re-derive the flag, so a bundle that hit zero
- * (active=false) and was then refunded ended up holding credits nothing would spend.
- * Every movement now goes through here, so the flag can't drift from the balance again.
+ * `computeActive` (./validity.ts) is the stated rule for it. A refund that bumped the
+ * balance with raw SQL and never re-derived the flag would leave a bundle that hit zero
+ * (active=false) and was then refunded holding credits nothing would spend.
+ * Every movement goes through here, so the flag can't drift from the balance.
  *
  * Contract:
  *   - `debit` / `refund` take the caller's transaction handle — they NEVER open their own,
@@ -14,7 +14,12 @@
  *   - The package row is locked FOR UPDATE inside the movement (re-locking a row the caller
  *     already locked in the same transaction is a no-op), so the read-modify-write is safe.
  *   - Overdraw is refused here, so every caller gets the same typed error.
- *   - Each movement writes a **Credit movement** (`credit_movements`, #353): the cause,
+ *   - A debit from a package being refunded is refused here too, so no path that
+ *     spends can forget to ask. A return to one lands as usual.
+ *   - Whether a session or credit lands on a package is decided here and nowhere
+ *     else, after the row is held: a return to a Voided package moves nothing
+ *     and answers `landed: false`, which every caller records (`n_a`).
+ *   - Each movement writes a **Credit movement** (`credit_movements`): the cause,
  *     the booking it was for, who did it and the balance after — the history the member
  *     and staff read. A forfeit that leaves the balance alone (Late cancel, Keep credit,
  *     No-show) and an expiry are recorded too, through `recordMovement` / `recordExpired`.
@@ -29,12 +34,13 @@
  *   - `packages/expire.ts`, `packages/activation.ts` `sweepExpired` — the time-trigger
  *     that flips `active` on expiry; each records what it ended through `recordExpired`.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, ne, or } from 'drizzle-orm'
 import type { db } from '../../db'
 import { clientPackages } from '../../db/schema/packages'
-import { creditMovements, manualAdjustments } from '../../db/schema/ledger'
+import { creditMovements, manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import type { CancellationSource, creditMovementActorEnum, creditMovementCauseEnum } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { refundUnderwaySql } from '../billing/balance'
 import { applyMovement } from './validity'
 
 /** The handle `db.transaction(async tx => …)` hands its callback. */
@@ -51,7 +57,7 @@ export type CreditMovementActor = (typeof creditMovementActorEnum.enumValues)[nu
 export const actorOfSource = (source: CancellationSource): CreditMovementActor =>
   source === 'client' ? 'member' : source === 'system' ? 'system' : 'staff'
 
-export interface CreditMovementInput {
+interface CreditMovementInput {
   /**
    * The Tenant whose credits these are. Scopes the lookup alongside the owner,
    * so a package id borrowed from another studio names nothing here — a member's
@@ -81,11 +87,27 @@ export interface CreditMovementInput {
    * the record of the reasons credits moved outside one.
    */
   audit?: boolean
+  /**
+   * A debit by a caller that already read, with the package row held, that it is
+   * not being refunded. Asked again, a Refund recorded between the two reads
+   * would throw out of a choice already made, and a promotion inside another
+   * member's cancel would take that cancel down with it. The Refund's own unwind
+   * waits for the row and cancels the booking instead.
+   */
+  refundRead?: boolean
 }
 
-export interface MovementOutcome {
+interface MovementOutcome {
   remaining: number
   active: boolean
+  /**
+   * Whether the movement happened. A return to a **Voided** package does not:
+   * the ledger holds the package row and finds its Purchase refunded, so it
+   * moves nothing and writes no Credit movement and no audit row. Every caller
+   * that returns a session or credit records this answer, never its own read
+   * of the Voided state taken before the package was held (be/CONTEXT.md § Void).
+   */
+  landed: boolean
 }
 
 async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<MovementOutcome> {
@@ -112,8 +134,25 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
     .limit(1)
   if (!pkg) throw new NotFoundError('client_package_not_found')
 
+  // Read now the row is held, never before: a Refund's Void holds the row while
+  // it ends the package and marks the Purchase refunded before it lets go, so a
+  // return that waited for it sees the package Voided, and one that ran first
+  // landed before the Void and is Voided along with the package.
+  const voided = await isVoided(tx, input.tenantId, input.clientPackageId)
+  if (sign === 1 && voided) return { remaining: pkg.remaining ?? 0, active: false, landed: false }
+  if (sign === -1 && !input.refundRead && (await isBeingRefunded(tx, input.tenantId, input.clientPackageId))) {
+    throw new ConflictError('package_refund_in_progress', {
+      message: "That package is being refunded, so it can't be used.",
+    })
+  }
+
   const result = applyMovement(
-    { kind: pkg.kind, expiresAt: pkg.expiresAt, creditsOrSessionsRemaining: pkg.remaining },
+    {
+      kind: pkg.kind,
+      expiresAt: pkg.expiresAt,
+      creditsOrSessionsRemaining: pkg.remaining,
+      voided,
+    },
     sign * input.amount,
   )
   if (!result.ok) {
@@ -159,7 +198,99 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
     })
   }
 
-  return { remaining: result.remaining, active: result.active }
+  return { remaining: result.remaining, active: result.active, landed: true }
+}
+
+/**
+ * The package was **Voided**: its Purchase was Refunded (be/CONTEXT.md § Void).
+ * The Purchase's status is the record — the unwind's `active = false` alone is
+ * indistinguishable from a package spent to zero, which a returned credit
+ * rightly revives. Every re-derivation of `active` reads this, so nothing
+ * brings a Voided package back.
+ */
+export async function isVoided(tx: Pick<Handle, 'select'>, tenantId: string, clientPackageId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .innerJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .where(
+      and(
+        eq(clientPackages.tenantId, tenantId),
+        eq(clientPackages.id, clientPackageId),
+        eq(purchases.status, 'refunded'),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
+}
+
+/**
+ * Which of these packages are **being refunded**: staff pressed Refund on the
+ * Purchase that bought them and it has not finished (`refundUnderwaySql`). Such
+ * a package pays for nothing new. A standalone Cross-Location Add-On's own
+ * Purchase is not read, and a finished Refund is Void, not this.
+ *
+ * About to spend one, ask in a statement of its own once the row is held: a
+ * statement that waited for the row still reads payments as they stood before
+ * it waited, and would miss a Refund committed meanwhile.
+ */
+async function packagesBeingRefunded(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  clientPackageIds: readonly string[],
+): Promise<Set<string>> {
+  if (clientPackageIds.length === 0) return new Set()
+  const rows = await reader
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .innerJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .innerJoin(stripePayments, and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.purchaseId, purchases.id)))
+    .where(
+      and(
+        eq(clientPackages.tenantId, tenantId),
+        inArray(clientPackages.id, [...clientPackageIds]),
+        ne(purchases.status, 'refunded'),
+        refundUnderwaySql({ status: stripePayments.status, requestedAt: stripePayments.refundRequestedAt }),
+      ),
+    )
+  return new Set(rows.map(r => r.id))
+}
+
+/** Whether this one package is being refunded: `packagesBeingRefunded`. */
+export async function isBeingRefunded(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  clientPackageId: string,
+): Promise<boolean> {
+  return (await packagesBeingRefunded(reader, tenantId, [clientPackageId])).size > 0
+}
+
+/** Package rows already read (and held, when one is about to pay), each with whether it is being refunded. */
+export async function withRefundInProgress<T extends { id: string }>(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  rows: readonly T[],
+): Promise<Array<T & { refundInProgress: boolean }>> {
+  const refunding = await packagesBeingRefunded(reader, tenantId, rows.map(r => r.id))
+  return rows.map(r => ({ ...r, refundInProgress: refunding.has(r.id) }))
+}
+
+export async function lockPackages(
+  tx: Tx,
+  tenantId: string,
+  of: { packageIds?: readonly string[]; clientIds?: readonly string[] },
+): Promise<void> {
+  const named = [
+    ...(of.packageIds?.length ? [inArray(clientPackages.id, [...of.packageIds])] : []),
+    ...(of.clientIds?.length ? [inArray(clientPackages.clientId, [...of.clientIds])] : []),
+  ]
+  if (!named.length) return
+  await tx
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .where(and(eq(clientPackages.tenantId, tenantId), or(...named)))
+    .orderBy(clientPackages.id)
+    .for('update')
 }
 
 /** Spend `amount` credits/sessions. Throws 409 `insufficient_credits` rather than overdrawing. */
@@ -172,7 +303,7 @@ export function refundCredits(tx: Tx, input: CreditMovementInput): Promise<Movem
   return move(tx, input, 1)
 }
 
-export interface RecordedMovement {
+interface RecordedMovement {
   tenantId: string
   clientId: string
   clientPackageId: string
@@ -210,6 +341,31 @@ export async function recordMovement(tx: Handle, m: RecordedMovement): Promise<v
     actedByStaffId: m.actedByStaffId ?? null,
     note: m.note ?? null,
   })
+}
+
+/**
+ * A forfeit: the credit a cancel kept (a Late cancel, an over-cap one, a staff
+ * Keep credit), recorded as a `kept` Credit movement. A Voided package has no
+ * credit to keep, so nothing is recorded and the answer is `false`: the caller
+ * settles the cancel as `n_a`. Nothing moves, but the package row is held
+ * before Voided is read, as a return holds it: a Refund's Void holds the row
+ * while it ends the package, so a keep that waited for it finds it Voided and
+ * one that ran first is Voided along with the package. The row is the last lock
+ * a cancel takes, so holding it here changes no lock order.
+ */
+export async function keepCredit(
+  tx: Handle,
+  m: Pick<RecordedMovement, 'tenantId' | 'clientId' | 'clientPackageId' | 'actor' | 'bookingId' | 'actedByStaffId'>,
+): Promise<boolean> {
+  await tx
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .where(and(eq(clientPackages.tenantId, m.tenantId), eq(clientPackages.id, m.clientPackageId)))
+    .for('update')
+    .limit(1)
+  if (await isVoided(tx, m.tenantId, m.clientPackageId)) return false
+  await recordMovement(tx, { ...m, cause: 'kept' })
+  return true
 }
 
 /**

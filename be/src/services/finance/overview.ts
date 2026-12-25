@@ -15,7 +15,7 @@
 import { and, count, countDistinct, eq, gte, isNull, lt, lte, or } from 'drizzle-orm'
 import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
-import { clientPackages } from '../../db/schema/packages'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { clients } from '../../db/schema/identity'
 import { bookings } from '../../db/schema/bookings'
 import { classes } from '../../db/schema/schedule'
@@ -23,6 +23,8 @@ import { classTypes } from '../../db/schema/catalog'
 import { heldOnOpenPurchases } from '../billing/open-purchases'
 import { isMoneyIn } from './events'
 import { getFinance, type FinanceFilter } from './list'
+import { heldPackageEntityId } from '../catalog/entities'
+import { NO_ENTITY } from './entity'
 import { toCents } from './totals'
 import type { FinanceInstructorTotal, FinanceLine, FinanceTotals } from './totals'
 
@@ -32,7 +34,7 @@ import type { FinanceInstructorTotal, FinanceLine, FinanceTotals } from './total
  * do versus Unlimited versus Trial"; those three plus the Cross-Location Add-On
  * are all someone paying to come to class.
  */
-export type SaleCategory = 'classes' | 'pt' | 'workshops' | 'corporate' | 'merch'
+type SaleCategory = 'classes' | 'pt' | 'workshops' | 'corporate' | 'merch'
 
 const SALE_CATEGORY: Partial<Record<FinanceLine['type'], SaleCategory>> = {
   credit: 'classes',
@@ -48,7 +50,7 @@ const SALE_CATEGORY: Partial<Record<FinanceLine['type'], SaleCategory>> = {
 /** Fixed order, so the breakdown doesn't reshuffle itself between periods. */
 const CATEGORY_ORDER: readonly SaleCategory[] = ['classes', 'pt', 'workshops', 'corporate', 'merch']
 
-export interface CategorySales {
+interface CategorySales {
   category: SaleCategory
   /** Sum of List Price — sums to the Gross tile across all categories. */
   gross_sgd: number
@@ -58,7 +60,7 @@ export interface CategorySales {
   count: number
 }
 
-export interface MemberCounts {
+interface MemberCounts {
   /**
    * Members holding a live entitlement RIGHT NOW — an active, unexpired
    * package. The stock, not the flow: it does not change with a longer period
@@ -70,7 +72,7 @@ export interface MemberCounts {
   joined: number
 }
 
-export interface ClassPopularity {
+interface ClassPopularity {
   class_type_id: string
   name: string
   /** Attendances — check-ins, not bookings. A booked no-show is not popularity. */
@@ -82,12 +84,12 @@ export interface ClassPopularity {
   previous: number | null
 }
 
-export interface FinanceOverview {
+interface FinanceOverview {
   totals: FinanceTotals
   /** Sessions with no pay set. Excluded from Net, so Net has to say so. */
   unpriced_count: number
   /**
-   * Money taken against Purchases that have granted nothing yet (#93) — a
+   * Money taken against Purchases that have granted nothing yet — a
    * member who has paid one card of two and not yet come back for the second.
    *
    * **Not revenue, and never in Gross or Net.** A Purchase enters the figures
@@ -119,7 +121,7 @@ export function salesByCategory(rows: readonly FinanceLine[]): CategorySales[] {
     if (r.list_price_sgd == null || r.paid_sgd == null) continue
     // A Complimentary Package was never sold, so it is in no category's sales
     // either — the same rule `summarizeFinance` applies to the headline Gross,
-    // and the two have to agree or the page does not add up (#176).
+    // and the two have to agree or the page does not add up.
     if (r.complimentary) continue
     const t = acc.get(category) ?? { gross: 0, collected: 0, count: 0 }
     t.gross += toCents(r.list_price_sgd)
@@ -149,10 +151,13 @@ async function attendanceByClassType(
   tenantId: string,
   from: Date | undefined,
   to: Date | undefined,
+  entity: string | undefined,
 ) {
   const conds = [eq(bookings.tenantId, tenantId), eq(bookings.checkInState, 'attended')]
   if (from) conds.push(gte(classes.startsAt, from))
   if (to) conds.push(lt(classes.startsAt, to))
+  // Only the Class Types of that Entity ("No entity": those that name none).
+  if (entity) conds.push(entity === NO_ENTITY ? isNull(classTypes.entityId) : eq(classTypes.entityId, entity))
   return db
     .select({ id: classTypes.id, name: classTypes.name, attended: count() })
     .from(bookings)
@@ -180,9 +185,9 @@ async function classPopularity(
 ): Promise<ClassPopularity[]> {
   const prevWindow = previousWindow(filter.from, filter.to)
   const [current, previous] = await Promise.all([
-    attendanceByClassType(tenantId, filter.from, filter.to),
+    attendanceByClassType(tenantId, filter.from, filter.to, filter.entity),
     prevWindow
-      ? attendanceByClassType(tenantId, prevWindow.from, prevWindow.to)
+      ? attendanceByClassType(tenantId, prevWindow.from, prevWindow.to, filter.entity)
       : Promise.resolve([]),
   ])
   const before = new Map(previous.map(r => [r.id, r.attended]))
@@ -223,22 +228,42 @@ async function classPopularity(
  * be/docs/adr/0003.
  */
 async function memberCounts(tenantId: string, filter: FinanceFilter): Promise<MemberCounts> {
-  const [active] = await db
-    .select({ n: countDistinct(clientPackages.clientId) })
-    .from(clientPackages)
-    .innerJoin(clients, eq(clients.id, clientPackages.clientId))
-    .where(
-      and(
-        eq(clientPackages.tenantId, tenantId),
-        eq(clientPackages.active, true),
-        isNull(clients.deletedAt),
-        // Expiry flips `active` on a nightly sweep, so between the expiry and
-        // 01:00 SGT the flag is stale. The bound closes that window.
-        // A Dormant Unlimited Plan has no expiry yet (its clock starts at
-        // Activation). It is an entitlement the member holds, so it counts.
-        or(isNull(clientPackages.expiresAt), gte(clientPackages.expiresAt, clockNow())),
-      ),
-    )
+  const live = [
+    eq(clientPackages.tenantId, tenantId),
+    eq(clientPackages.active, true),
+    isNull(clients.deletedAt),
+    // Expiry flips `active` on a nightly sweep, so between the expiry and
+    // the nightly hour the flag is stale. The bound closes that window.
+    // A Dormant Unlimited Plan has no expiry yet (its clock starts at
+    // Activation). It is an entitlement the member holds, so it counts.
+    or(isNull(clientPackages.expiresAt), gte(clientPackages.expiresAt, clockNow())),
+  ]
+  // With an Entity: members holding a live plan whose source package is in it.
+  // A plan reads its Entity through its source package, as in the ledger, so a
+  // member holding two Entities is counted under each (and once for the studio,
+  // which is the unfiltered query below, untouched). "No entity": members
+  // holding a live plan with no source package, or one whose package names none.
+  const [active] = filter.entity
+    ? await db
+        .select({ n: countDistinct(clientPackages.clientId) })
+        .from(clientPackages)
+        .innerJoin(clients, eq(clients.id, clientPackages.clientId))
+        .leftJoin(
+          classPackages,
+          and(eq(classPackages.id, clientPackages.sourceClassPackageId), eq(classPackages.tenantId, tenantId)),
+        )
+        .leftJoin(ptPackages, and(eq(ptPackages.id, clientPackages.sourcePtPackageId), eq(ptPackages.tenantId, tenantId)))
+        .where(
+          and(
+            ...live,
+            filter.entity === NO_ENTITY ? isNull(heldPackageEntityId) : eq(heldPackageEntityId, filter.entity),
+          ),
+        )
+    : await db
+        .select({ n: countDistinct(clientPackages.clientId) })
+        .from(clientPackages)
+        .innerJoin(clients, eq(clients.id, clientPackages.clientId))
+        .where(and(...live))
 
   const joinedConds = [eq(clients.tenantId, tenantId), isNull(clients.deletedAt)]
   if (filter.from) joinedConds.push(gte(clients.joinedAt, filter.from))
@@ -250,14 +275,18 @@ async function memberCounts(tenantId: string, filter: FinanceFilter): Promise<Me
 
 /**
  * The overview for a period. Takes the same filter the ledger does so the two
- * can be driven by one set of controls, but reads only its date bounds — a
- * breakdown narrowed to one instructor is not an overview of anything.
+ * can be driven by one set of controls, but reads only its date bounds and its
+ * Entity — a breakdown narrowed to one instructor is not an overview of
+ * anything, but the Entity is the one filter that says which Entity
+ * the whole page is about, so the summary follows it exactly as the table does.
+ * The two stocks that are not about a period at all — what is held on open
+ * Purchases, and Members joined — stay studio-wide: neither has an Entity.
  */
 export async function getFinanceOverview(
   tenantId: string,
   filter: FinanceFilter,
 ): Promise<FinanceOverview> {
-  const period: FinanceFilter = { from: filter.from, to: filter.to }
+  const period: FinanceFilter = { from: filter.from, to: filter.to, entity: filter.entity }
   const [finance, members, classPopularityRows, held] = await Promise.all([
     getFinance(tenantId, period),
     memberCounts(tenantId, period),

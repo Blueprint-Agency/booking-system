@@ -8,6 +8,7 @@ import { mapStudio, renderPreflight } from './mapper'
 import { readAutopayDetail, type OptionSaleRow } from './readers'
 import { registerMatcher } from './register'
 import { constraintViolations } from './constraints'
+import { buildEmailTemplates } from '../../../src/db/seed/email-copy'
 import { REPORTS as REPORT_FILES, REPORT_RULES, readReports, transformMindbody, verifyImport } from './transform'
 
 /**
@@ -20,6 +21,8 @@ const FIXTURES = path.join(__dirname, 'fixtures')
 const REPORTS = path.join(FIXTURES, 'reports')
 const fixtureConfig = () => JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
 const TENANT = '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a'
+/** How many email templates a studio is seeded, read from the seed so it moves with it. */
+const SEEDED_TEMPLATE_COUNT = buildEmailTemplates({ clientUrl: 'https://app.test', portalUrl: 'https://portal.test', studio: { name: 'Test Studio' } }).length
 
 const run = (config: unknown = fixtureConfig(), tenantId = TENANT) =>
   transformMindbody({ reportsDir: REPORTS, config, tenantId })
@@ -35,10 +38,8 @@ test('the archive is for the Tenant it was built for, and asks for accounts to b
   const archive = await unpackArchive(zip)
   assert.equal(archive.manifest.tenant.id, TENANT)
   assert.equal(archive.manifest.ensureAccounts, true)
-  // Every template a provisioned studio gets, class_waitlist_promoted (#308),
-  // class_rule_cancelled (#323), pt_request_cancelled and
-  // corporate_purchase_confirmed (#359) and purchase_receipt (#388) included.
-  assert.equal(archive.rows.email_templates!.length, 38)
+  // Every template a provisioned studio gets: exactly the ones the seed builds.
+  assert.equal(archive.rows.email_templates!.length, SEEDED_TEMPLATE_COUNT)
   assert.equal(archive.rows.global_policy!.length, 1)
   assert.equal(archive.rows.pt_booking_config!.length, 1)
   assert.ok(archive.rows.clients!.every(r => r.auth_user_id === null), 'accounts are the importer s to make')
@@ -50,6 +51,98 @@ test('the archive is for the Tenant it was built for, and asks for accounts to b
   // Another target Tenant, other ids: two rehearsals on one database never collide.
   const other = await run(fixtureConfig(), '5c3a0e1f-2b4d-4e6f-8a9b-0c1d2e3f4a5b')
   assert.notEqual(other.ids.clients!['100000001'], ids.clients!['100000001'])
+})
+
+test('SUP-42 every Class Type the transform makes, the PT focus included, is in the one Entity the archive carries', async () => {
+  const { archive } = await run()
+  assert.equal(archive.rows.entities!.length, 1)
+  const [entity] = archive.rows.entities!
+  assert.equal(entity!.tenant_id, TENANT)
+  assert.equal(entity!.archived_at, null)
+  assert.equal(archive.manifest.counts.entities, 1)
+
+  const types = archive.rows.class_types!
+  assert.ok(types.some(t => t.name === 'Personal Training'), 'the PT focus is among them')
+  assert.ok(types.length >= 3)
+  for (const type of types) assert.equal(type.entity_id, entity!.id, `${type.name} is in the Entity`)
+})
+
+test('SUP-45 a config that names its Entity gets that one Entity, and every Class Type and package the transform makes is in it', async () => {
+  const { archive } = await run({ ...fixtureConfig(), entityName: '  Yoga ' })
+  assert.equal(archive.rows.entities!.length, 1)
+  const [entity] = archive.rows.entities!
+  assert.equal(entity!.name, 'Yoga', 'trimmed as the portal trims it')
+  assert.equal(entity!.slug, 'yoga')
+  assert.equal(entity!.position, 0)
+  for (const table of ['class_types', 'class_packages', 'pt_packages']) {
+    const rows = archive.rows[table]!
+    assert.ok(rows.length > 0, `${table} has rows to check`)
+    for (const row of rows) assert.equal(row.entity_id, entity!.id, `${table} ${row.name} is in the Entity`)
+  }
+
+  // Left out, the generic default every new studio gets.
+  const { archive: plain } = await run()
+  assert.equal(plain.rows.entities![0]!.name, 'All classes')
+
+  // A name that gives no link is refused, as the portal refuses it.
+  await assert.rejects(run({ ...fixtureConfig(), entityName: '!!!' }), (e: unknown) => e instanceof ConfigError && e.problems.some(p => p.startsWith('entityName')))
+})
+
+const PILATES = {
+  name: 'Pilates',
+  classTypes: ['Pilates', 'Pilates Private'],
+  packages: [
+    { name: 'Intro Group Package', description: '3 group classes. One per client.', kind: 'credit_bundle', trial: true, credits: 3, validityDays: 30, priceSgd: 130, promotion: { label: 'Launch price', specialPriceSgd: 99, endsAt: '2090-02-28T23:59:59+08:00' } },
+    { name: 'Monthly', kind: 'unlimited', durationMonths: 1, priceSgd: 300 },
+    { name: 'Intro Duet', kind: 'pt', trial: true, sessionType: '2on1', credits: 3, validityDays: 60, priceSgd: 480, instructorBound: true },
+  ],
+}
+
+test('SUP-47 a config naming other Entities gets each after the first, with its Class Types, its packages on sale (trials ticked) and their launch Promotions', async () => {
+  const { archive } = await run({ ...fixtureConfig(), entityName: 'Yoga', entities: [PILATES] })
+  const [yoga, pilates] = archive.rows.entities!
+  assert.deepEqual([pilates!.name, pilates!.slug, pilates!.position, pilates!.archived_at], ['Pilates', 'pilates', 1, null])
+  assert.equal(yoga!.position, 0)
+
+  const types = archive.rows.class_types!.filter(t => t.entity_id === pilates!.id)
+  assert.deepEqual(types.map(t => [t.name, t.archived_at]), [['Pilates', null], ['Pilates Private', null]])
+  // Its own rows, whatever an imported type in the first Entity is called.
+  assert.equal(new Set(archive.rows.class_types!.map(t => t.id)).size, archive.rows.class_types!.length)
+
+  const classPkgs = archive.rows.class_packages!.filter(p => p.entity_id === pilates!.id)
+  assert.deepEqual(
+    classPkgs.map(p => [p.name, p.kind, p.is_trial, p.credits, p.validity_days, p.duration_months, p.price_sgd, p.status]),
+    [
+      ['Intro Group Package', 'credit_bundle', true, 3, 30, null, '130.00', 'active'],
+      ['Monthly', 'unlimited', false, null, null, 1, '300.00', 'active'],
+    ],
+  )
+  const [duet] = archive.rows.pt_packages!.filter(p => p.entity_id === pilates!.id)
+  assert.deepEqual(
+    [duet!.name, duet!.session_type, duet!.is_trial, duet!.num_sessions, duet!.validity_days, duet!.instructor_bound, duet!.price_sgd],
+    ['Intro Duet', '2on1', true, 3, 60, true, '480.00'],
+  )
+
+  const [launch] = archive.rows.promotions!
+  assert.equal(archive.rows.promotions!.length, 1)
+  assert.deepEqual(
+    [launch!.parent_type, launch!.parent_id, launch!.kind, launch!.special_price_sgd, launch!.label, launch!.ends_at],
+    ['class_package', classPkgs[0]!.id, 'special_price', '99.00', 'Launch price', '2090-02-28T15:59:59.000Z'],
+  )
+  assert.ok(archive.rows.staff_users!.some(s => s.id === launch!.created_by_staff_id), 'made by a member of staff coming across')
+
+  // Nothing of the export lands in it.
+  assert.equal(archive.rows.client_packages!.filter(p => classPkgs.some(c => c.id === p.source_class_package_id)).length, 0)
+})
+
+test('SUP-47 another Entity that clashes with the first, or sells a package without what its kind needs, is refused', async () => {
+  const refused = async (entities: unknown[], starts: string) =>
+    assert.rejects(run({ ...fixtureConfig(), entityName: 'Yoga', entities } as never), (e: unknown) =>
+      e instanceof ConfigError && e.problems.some(p => p.startsWith(starts)),
+    )
+  await refused([{ name: 'yoga' }], 'entities[0] (yoga) has the link')
+  await refused([{ name: 'Pilates', packages: [{ name: 'Ten', kind: 'credit_bundle', priceSgd: 1 }] }], 'entities[0] (Pilates).packages[0] (Ten).credits')
+  await refused([{ name: 'Pilates', packages: [{ name: 'Duet', kind: 'pt', credits: 1, validityDays: 1, priceSgd: 1 }] }], 'entities[0] (Pilates).packages[0] (Duet).sessionType')
 })
 
 test('members: every profile, lower-cased email, join date in the studio timezone, placeholders gone', async () => {
@@ -192,7 +285,7 @@ test('the starter config is filled from the reports and refused until a person c
   )
 })
 
-/* ── The catalogue and what members hold of it (#178) ─────────────────────── */
+/* ── The catalogue and what members hold of it ─────────────────────── */
 
 test('the catalogue: sell is active at the config price, legacy is archived, skip and access passes are no row', async () => {
   const { archive } = await run()
@@ -292,8 +385,13 @@ test('an Unlimited Plan keeps its expiry, is homed where its member is, and a pa
 
 test('a trial held under two spellings is one trial, and a trial used up years ago is still a trial used', async () => {
   const { archive, ids } = await run()
-  const trials = archive.rows.client_packages!.filter(r => r.kind === 'trial')
+  const trials = archive.rows.client_packages!.filter(r => r.is_trial === true)
   assert.equal(new Set(trials.map(r => r.client_id)).size, trials.length, 'one trial per member, ever')
+  // A trial option is stored as a Credit Bundle with the trial box ticked, never as kind `trial`.
+  assert.ok(trials.length > 0 && trials.every(r => r.kind === 'credit_bundle'))
+  assert.equal(archive.rows.client_packages!.filter(r => r.kind === 'trial').length, 0)
+  assert.equal(archive.rows.class_packages!.filter(r => r.kind === 'trial').length, 0)
+  assert.equal(archive.rows.class_packages!.filter(r => r.is_trial === true).length, 1, 'the trial option is one Credit Bundle trial')
 
   const live = trials.find(r => r.client_id === ids.clients!['100000004'])!
   assert.deepEqual([live.active, live.credits_or_sessions_remaining, live.expires_at, live.amount_paid_sgd], [true, 2, '2090-01-02T15:59:59.000Z', '20.00'])
@@ -320,7 +418,7 @@ test('the preflight lists what is live in Mindbody and does not come across', as
 
 /**
  * Mindbody lets a pricing option be sold with no expiration at all. Such a
- * holding is not live by the rule the ticket sets — "not expired at download
+ * holding is not live by the liveness rule — "not expired at download
  * time" has no answer without a date — and the platform has no package that
  * never ends. It must still be a line in the preflight: what it must not do is
  * disappear, leaving a member holding credits nobody knows about.
@@ -407,7 +505,7 @@ test('the starter config proposes the catalogue from what was sold', async () =>
   assert.equal(proposed['Handstand Workshop - Twin']!.migrate, 'skip')
 })
 
-/* ── The timetable to come (#179) ─────────────────────────────────────────── */
+/* ── The timetable to come ─────────────────────────────────────────── */
 
 /** A class by what it is and when, as the timetable would read it. */
 const timetable = (archive: { rows: Record<string, Record<string, unknown>[]> }, ids: Record<string, Record<string, string>>) => {
@@ -680,7 +778,7 @@ test('the starter config proposes Rooms, class names, workshops, PT names and th
   ])
 })
 
-/* ── Workshops and retreats to come (#180) ────────────────────────────────── */
+/* ── Workshops and retreats to come ────────────────────────────────── */
 
 test('a future workshop: one Day per occurrence, one Tier per room type, and its instructors', async () => {
   const { archive, ids } = await run()
@@ -925,7 +1023,7 @@ test('verify: a class that lost a seat, and a class that lost itself, are both n
   assert.ok(differences.some(d => /: bookings: expected \d+, found \d+$/.test(d)), 'and by member')
 })
 
-/* ── The studio's past (#181) ─────────────────────────────────────────────── */
+/* ── The studio's past ─────────────────────────────────────────────── */
 
 /** The fixture with history from a cutoff. Purchases are the studio's separate decision. */
 const withHistory = (purchases = false, from = '2026-06-01') => {
@@ -1097,7 +1195,8 @@ test('past purchases are a separate opt-in, one per sale line, on the member who
 
   const { archive, ids } = await run(withHistory(true))
   const who = new Map(Object.entries(ids.clients!).map(([barcode, id]) => [id as string, barcode]))
-  const past = archive.rows.client_packages!.filter(p => p.active === false && p.kind === 'credit_bundle')
+  // Packs, not the trial (a Credit Bundle with the trial box ticked) used up years ago.
+  const past = archive.rows.client_packages!.filter(p => p.active === false && p.kind === 'credit_bundle' && p.is_trial !== true)
   assert.deepEqual(
     past
       .map(p => `${who.get(String(p.client_id))} ${p.amount_paid_sgd} ${p.list_price_sgd} ${p.purchased_at} ${p.expires_at} ${p.complimentary}`)
@@ -1165,7 +1264,7 @@ test('a sale and its return are one past purchase with one Refund, on a Purchase
   )!
   assert.equal(returned.active, false, 'a refunded purchase is not a live package')
   assert.ok(returned.purchase_id)
-  // Every paid past sale is a Purchase now (#284); the return closes this one as refunded.
+  // Every paid past sale is a Purchase; the return closes this one as refunded.
   assert.deepEqual(archive.rows.purchases!.filter(p => p.status === 'refunded'), [
     {
       id: returned.purchase_id,
@@ -1258,7 +1357,7 @@ test('history reaching back to a member s trial does not write them a second one
   // A trial bought in 2023, in the window and long used up. A member has one
   // trial ever — the platform holds them to it — and it came across already.
   const { archive, ids, preflight } = await run(withHistory(true, '2023-01-01'))
-  const trials = archive.rows.client_packages!.filter(p => p.kind === 'trial')
+  const trials = archive.rows.client_packages!.filter(p => p.is_trial === true)
   assert.equal(new Set(trials.map(p => p.client_id)).size, trials.length, 'no member holds two trials')
   assert.equal(trials.filter(p => p.client_id === ids.clients!['100000001']).length, 1)
   // The money it took is named, so it is not simply missing from Finance.
@@ -1665,7 +1764,7 @@ test('history: a late cancel carries its real time and who made it, from the Can
   assert.equal(run([]).row.cancelled_at, '2026-07-06T11:00:00.000Z', 'no report: dated at the class s start, as before')
 })
 
-/* ── Past classes, visits and PT as Mindbody recorded them (#219) ────────── */
+/* ── Past classes, visits and PT as Mindbody recorded them ────────── */
 
 /** A past Hatha from the fixture's timetable, moved to another day. */
 const pastHatha = (reports: Awaited<ReturnType<typeof readReports>>, d: number, month = 8) => {
@@ -1846,7 +1945,7 @@ test('history: past PT ends as it did — a no-show stays one, a late cancel is 
   )
 })
 
-/* ── Members, packages and weekly Class Series from report data (#220) ───── */
+/* ── Members, packages and weekly Class Series from report data ───── */
 
 /** A visit in the Attendance report, as its reader returns one. */
 const attended = (clientId: string, date: { year: number; month: number; day: number }, over: Record<string, unknown> = {}) => ({
@@ -2250,7 +2349,7 @@ test('each live autopay in Autopay Detail is a preflight line, to stop in Mindbo
   assert.match(renderPreflight(none.preflight), /## Autopays still live in Mindbody \(0\)\n\n[^\n]+\n$/)
 })
 
-/* ── Instructor Pay from the reports (#218) ──────────────────────────────── */
+/* ── Instructor Pay from the reports ──────────────────────────────── */
 
 test('historical Instructor Pay adds up to the Payroll Detail total: class pay, session pay and Manual Entries', async () => {
   const { archive, ids } = await run(withHistory())

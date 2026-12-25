@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarOff, Loader2, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -9,10 +9,15 @@ import {
   DialogFooter,
   EmptyState,
   Label,
+  LoadFailure,
   PageHeader,
   Textarea,
 } from "@/components/ui";
+import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import { LeaveCalendar } from "@/components/leave-calendar";
+import { useAttention } from "@/components/attention/attention-provider";
+import { useRequestDeepLink } from "@/components/attention/deep-links";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { openSignedUrl } from "@/lib/api";
 import { todayIso } from "@/lib/formatters";
@@ -79,11 +84,25 @@ function Applicant({ applicant }: { applicant: ApiAdminLeaveRequest["applicant"]
   );
 }
 
+// `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function AdminLeavePage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminLeaveView />
+    </Suspense>
+  );
+}
+
+function AdminLeaveView() {
   const { api, currentStaff } = useWorkspace();
+  const timezone = useStudioZone();
+  // The bell's count and the Leave badge follow a decision without waiting for the next poll.
+  const { refresh: refreshAttention } = useAttention();
+  /** The request a bell link named: shown on its status's tab, ringed and scrolled to. */
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [requests, setRequests] = useState<ApiAdminLeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
   const [tab, setTab] = useState<Filter>("pending");
   /** List is the default: this page exists to clear the pending queue, and the
    *  calendar answers a different question — who is away, and when. */
@@ -104,7 +123,8 @@ export default function AdminLeavePage() {
       );
       setRequests(res.leave_requests ?? []);
     } catch (err) {
-      setError(leaveErrorMessage(err, "Couldn't load leave requests"));
+      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+      if (!answeredElsewhere(err)) setError(loadError(err));
       setRequests([]);
     } finally {
       setLoading(false);
@@ -114,6 +134,24 @@ export default function AdminLeavePage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A link from the bell (`?request=`) shows that request: the list (the calendar
+  // is the other view), on the tab for the status it has now.
+  useRequestDeepLink(requests, loading, (r) => {
+    setView("list");
+    setTab(r.status);
+    setHighlightId(r.id);
+  });
+
+  useEffect(() => {
+    if (!highlightId) return;
+    document
+      .querySelectorAll(`[data-leave-id="${highlightId}"]`)
+      .forEach((el) => (el as HTMLElement).scrollIntoView?.({ block: "center" }));
+  }, [highlightId, tab, view, loading]);
+
+  const rowRing = (id: string) =>
+    id === highlightId ? " bg-accent/5 ring-1 ring-inset ring-accent" : "";
 
   const filtered = useMemo(
     () => requests.filter((r) => tab === "all" || r.status === tab),
@@ -134,6 +172,7 @@ export default function AdminLeavePage() {
       await api.post(`/portal/admin/leave/${r.id}/${action}`);
       toast.success(action === "approve" ? "Leave approved." : "Leave revoked.");
       await load();
+      refreshAttention();
     } catch (err) {
       toast.error(leaveErrorMessage(err, "Couldn't update that request"));
     } finally {
@@ -157,6 +196,7 @@ export default function AdminLeavePage() {
       setRejecting(null);
       setRejectReason("");
       await load();
+      refreshAttention();
     } catch (err) {
       toast.error(leaveErrorMessage(err, "Couldn't reject that request"));
     } finally {
@@ -176,7 +216,7 @@ export default function AdminLeavePage() {
   }
 
   // Mirrors the server rule: approved leave is only revocable before it starts.
-  const notStarted = (r: ApiAdminLeaveRequest) => r.start_date > todayIso();
+  const notStarted = (r: ApiAdminLeaveRequest) => r.start_date > todayIso(timezone);
 
   // One decision control, rendered in the phone card and the desktop table.
   const decision = (r: ApiAdminLeaveRequest) =>
@@ -224,12 +264,6 @@ export default function AdminLeavePage() {
         description="Leave requests from instructors and admins. Any admin can decide any request, their own included. Approving makes the absence binding — an instructor on approved leave can no longer be scheduled."
       />
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
-        </div>
-      )}
-
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         {/* Status filters belong to the list; the calendar shows every request
             it is allowed to show, so they are hidden rather than left inert. */}
@@ -248,7 +282,9 @@ export default function AdminLeavePage() {
                       : "border-border bg-card text-muted"
                   }`}
                 >
-                  {FILTER_LABEL[f]} ({count})
+                  {/* No count for a list that failed to load: it would read as 0. */}
+                  {FILTER_LABEL[f]}
+                  {!error && ` (${count})`}
                 </button>
               );
             })}
@@ -273,6 +309,14 @@ export default function AdminLeavePage() {
 
       {view === "calendar" ? (
         <LeaveCalendar />
+      ) : error ? (
+        <div className="rounded-xl border border-border bg-card shadow-soft">
+          <LoadFailure
+            what="the leave requests"
+            detail={error.detail}
+            onRetry={load}
+          />
+        </div>
       ) : loading ? (
         <div className="flex items-center justify-center py-16 text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
@@ -294,7 +338,7 @@ export default function AdminLeavePage() {
               sideways-scrolling table. */}
           <ul className="divide-y divide-border md:hidden">
             {filtered.map((r) => (
-              <li key={r.id} className="space-y-2 px-4 py-3 text-sm">
+              <li key={r.id} data-leave-id={r.id} className={`space-y-2 px-4 py-3 text-sm${rowRing(r.id)}`}>
                 <div className="flex items-start justify-between gap-3">
                   <Applicant applicant={r.applicant} />
                   <span className="shrink-0">
@@ -343,7 +387,7 @@ export default function AdminLeavePage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.map((r) => (
-                  <tr key={r.id} className="align-top hover:bg-warm/40">
+                  <tr key={r.id} data-leave-id={r.id} className={`align-top hover:bg-warm/40${rowRing(r.id)}`}>
                     <td className="px-3 py-2.5">
                       <Applicant applicant={r.applicant} />
                     </td>

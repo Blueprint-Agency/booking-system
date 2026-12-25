@@ -9,9 +9,12 @@ import { fetchApi } from "@/lib/api-url";
 import { cn } from "@/lib/utils";
 import { reportError } from "@/lib/report-error";
 import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
+import { PaymentWayPicker } from "./payment-way-picker";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
 import { BillToSheet } from "./bill-to-sheet";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 type BuyTarget =
   | { kind: "package"; packageKind: "class" | "pt" | "corporate"; packageId: string }
@@ -29,13 +32,14 @@ type AuthGateContext = "buy a package" | "book a workshop" | "buy merch";
  *
  * Signed out, the login modal sends the user to sign in and then on to the
  * review page when the purchase has one, or back to `gateHref` (the page they
- * were on) when it does not: merch, and a $0 item.
+ * were on) when it does not: merch, a $0 item, and any purchase with a
+ * `beforeProceed` step, which only that page can show.
  *
- * Every purchase is billed to the member's Billing details, free ones included
- * (#402). The review page asks for them itself; the direct path asks first, in
+ * Every purchase is billed to the member's Billing details, free ones included.
+ * The review page asks for them itself; the direct path asks first, in
  * a sheet over the page (`BillToSheet`), and buys once the member confirms.
  *
- * A studio that takes no online payments (#293) gets a sentence in place of a
+ * A studio that takes no online payments gets a sentence in place of a
  * paid button — a button that can only be refused is worse than being told.
  * A $0 purchase keeps its button: it never reaches the payment provider.
  */
@@ -49,6 +53,7 @@ export function BuyButton({
   children,
   loadingLabel = "Redirecting…",
   itemName,
+  beforeProceed,
 }: {
   target: BuyTarget;
   context: AuthGateContext;
@@ -57,7 +62,7 @@ export function BuyButton({
   priceSgd: string | number;
   /**
    * The purchase needs a choice only the review page can take — an Unlimited
-   * Plan's Home studio. The price no longer decides: a Promotion that drives the
+   * Plan's Home studio. The price does not decide: a Promotion that drives the
    * plan to $0 would otherwise post straight to the grant with no Location and be
    * refused, leaving a free plan nobody can buy.
    */
@@ -67,7 +72,14 @@ export function BuyButton({
   loadingLabel?: string;
   /** What is being bought, named in the Billing details sheet. */
   itemName?: string;
+  /**
+   * A step the member takes once signed in and before the purchase goes on —
+   * a trial's studio terms to accept. Called with the rest of the purchase,
+   * which it runs once they accept and drops if they back out.
+   */
+  beforeProceed?: (proceed: () => void) => void;
 }) {
+  const tz = useStudioZone();
   const router = useRouter();
   const getToken = getMemberToken;
   const { isSignedIn } = useMemberSession();
@@ -76,7 +88,10 @@ export function BuyButton({
   const [error, setError] = useState<string | null>(null);
   // The direct path asks who the purchase is billed to before it buys.
   const [askingBillTo, setAskingBillTo] = useState(false);
-  const onlinePayments = useOnlinePayments();
+  const paymentWays = usePaymentWays();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
+  const way = payingBy(paymentWays, pickedWay);
   const free = Number(priceSgd) <= 0;
 
   async function start(billingDetailsId: string) {
@@ -91,7 +106,7 @@ export function BuyButton({
           : target.kind === "merch"
             ? { merch_id: target.merchId }
             : { package_kind: target.packageKind, package_id: target.packageId };
-      const body = { ...item, billing_details_id: billingDetailsId };
+      const body = { ...item, billing_details_id: billingDetailsId, ...paidBy(way) };
 
       const res = await fetchApi(endpoint, {
         method: "POST",
@@ -110,7 +125,7 @@ export function BuyButton({
           status: res.status,
           body: data,
         });
-        setError(checkoutErrorMessage(data, "Could not start checkout. Please try again."));
+        setError(checkoutErrorMessage(data, "Could not start checkout. Please try again.", tz));
         setBusy(false);
         setAskingBillTo(false);
         return;
@@ -137,13 +152,15 @@ export function BuyButton({
         return;
       }
 
-      if (!data.url) {
+      const next = nextPaymentStep(data);
+      if (!next) {
         setError("Could not start checkout. Please try again.");
         setBusy(false);
         setAskingBillTo(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch (err) {
       reportError(err, { scope: "checkout", kind: target.kind });
       setError("Network error. Please try again.");
@@ -175,18 +192,24 @@ export function BuyButton({
               : null;
           if (!isSignedIn) {
             // Signed in, a purchase with a review step lands on it (§7, PAY-01);
-            // anything else comes back to the page it was bought from.
-            requireAuth(review ?? gateHref);
+            // anything else comes back to the page it was bought from. A step
+            // the member must take first (a trial's terms) lives on that page,
+            // so a purchase with one always comes back to it.
+            requireAuth(beforeProceed ? gateHref : (review ?? gateHref));
             return;
           }
           if (busy) return;
-          if (review) {
-            setBusy(true);
-            router.push(review);
-            return;
-          }
-          setError(null);
-          setAskingBillTo(true);
+          const proceed = () => {
+            if (review) {
+              setBusy(true);
+              router.push(review);
+              return;
+            }
+            setError(null);
+            setAskingBillTo(true);
+          };
+          if (beforeProceed) beforeProceed(proceed);
+          else proceed();
         }}
         className={cn(
           className,
@@ -207,7 +230,9 @@ export function BuyButton({
           busy={busy}
           onConfirm={(id) => void start(id)}
           onClose={() => setAskingBillTo(false)}
-        />
+        >
+          {!free && <PaymentWayPicker ways={paymentWays} value={way} onChange={setPickedWay} className="mt-5" />}
+        </BillToSheet>
       )}
       {gate}
     </>

@@ -49,11 +49,12 @@ Unauthenticated. Cache-friendly (HTTP `Cache-Control: public, max-age=60` where 
 | Method | Path | Effect |
 |---|---|---|
 | GET | `/locations` | List active locations |
-| GET | `/classes` | List `classes` rows where `lifecycle='active'` AND `starts_at >= now()`. Filters: `?location_id`, `?class_type_id`, `?level` (the class type's difficulty: `general`, `beginner`, `intermediate`, `advanced`), `?from`, `?to`, `?instructor_id`. Each card's `class_type` carries its `difficulty`. Includes `event_state` and `has_seats` (an online seat is free), computed at read. **No seat count is sent**: not `capacity_online`, not a booked count, not seats left — they are the studio's (`fe-client-features.md` §3.1). |
+| GET | `/entities` | The studio's live (non-archived) Entities in its order: `{ entities: [{ id, name, slug, has_live_packages }] }`; `has_live_packages` is true while a class, PT or corporate package in it is active and not removed. The member schedule's Entity buttons (#562) and the Packages menu (#561: only Entities with live packages are offered) read it. |
+| GET | `/classes` | List `classes` rows where `lifecycle='active'` AND `starts_at >= now()`. Filters: `?location_id`, `?class_type_id`, `?level` (the class type's difficulty: `general`, `beginner`, `intermediate`, `advanced`), `?from`, `?to`, `?instructor_id`, `?entity=<slug>` (an Entity's slug, any casing; a slug that names no live Entity of the studio, another studio's or an archived one's lists nothing; max 60 characters). Each card's `class_type` carries its `difficulty`, and the card carries `entity: { id, name, slug }` (the Entity of its Class Type, `null` only for a type with none). `/classes/:id` and `/me/classes`, `/me/classes/:id` carry the same `entity`. Workshops are not filtered by an Entity: `/me/workshops` ignores one (#562). Includes `event_state` and `has_seats` (an online seat is free), computed at read. **No seat count is sent**: not `capacity_online`, not a booked count, not seats left — they are the studio's (`fe-client-features.md` §3.1). |
 | GET | `/classes/:id` | Detail incl. instructor mini-profile, location, `has_seats` (no counts) |
 | — | ~~`/workshops`~~, ~~`/workshops/:id`~~ | **No public workshop read.** Workshops are members-only so a studio's programme, pricing and instructors can't be scraped without an account: signed out they `404`, and a member reads them from `/me/workshops` and `/me/workshops/:id` (same shapes as below). |
-| GET | `/packages` | List active class_packages + pt_packages. Each row carries resolved promotion fields. **Trial Pass first, then credit bundles, then unlimited, then PT** (matches fe-client `/packages` ordering per `fe-client-features.md` §6.1). |
-| GET | `/corporate-packages` | List active `corporate_packages`. Shape: `{ corporate_packages: [{ id, name, description, price_sgd, status }] }`. Same shape as the authenticated `/me/corporate-packages`. |
+| GET | `/packages` | List active class_packages + pt_packages. Each row carries resolved promotion fields. **Trial Pass first, then credit bundles, then unlimited, then PT** (matches fe-client `/packages` ordering per `fe-client-features.md` §6.1). Every package carries `entity: { id, name, slug }`. `?entity=<slug>` (any casing) narrows both lists to that Entity; a slug naming no live Entity of the studio (unknown, archived, another studio's) answers `200` with empty lists, and one over 60 characters `400`. The member app's "land on the first Entity" fallback is its own rule. |
+| GET | `/corporate-packages` | List active `corporate_packages`. Shape: `{ corporate_packages: [{ id, entity, name, description, price_sgd, status }] }`, with the same `?entity=<slug>` filter. Same shape as the authenticated `/me/corporate-packages`. |
 | GET | `/cancellation-policy` | The studio's cancellation rules as `global_policy` holds them: `{ class_window_hours, pt_window_hours, cancel_cap_enabled, cancel_cap_count, cancel_cap_cycle_days }` — with `cancel_cap_enabled` false the count and cycle are not applied and the member app says nothing of a cap (#318). The same row `evaluateCancellation` judges a cancel by, so what fe-client states and what the server enforces cannot drift. Not cached — a changed window reaches members on their next page load. `class_window_hours` is the window every class is judged by; no class carries its own. |
 | GET | `/online-payments` | Whether this studio takes card payments online: `{ online_payments }`, false until it has supplied its own payment account (#293). fe-client shows "This studio isn't taking online payments yet." in place of a paid buy button when false; a $0 purchase keeps its button. The same lookup a charge makes. Not cached. |
 | GET | `/merch` | List merch items where `archived_at IS NULL`, title-ordered. Shape: `{ merch: [{ id, title, description, price_sgd, image_url, archived_at }] }` — `image_url` is the unsigned R2 public URL (null when unset or storage unconfigured). Browse-only and priced the same for everyone, so there is no authenticated variant. |
@@ -76,6 +77,8 @@ Unauthenticated. Cache-friendly (HTTP `Cache-Control: public, max-age=60` where 
 Resolution is server-side via `services/promotions/resolve.ts:bestPriceFor(parent_type, parent_id)` — best-price-wins, deterministic tie-break on lowest `sort_id` (`fe-client-features.md` §6.1). The client never recomputes prices.
 
 **Cancellation Window** — one for every class: the studio's `class_window_hours` from `GET /cancellation-policy`, read when the member acts (`be/CONTEXT.md` § Cancellation Window). A class carries no window of its own; the per-class window of #313 and its `effective_cancel_window_hours` field were removed. Booking rows carry `cancel_deadline` (below).
+
+**Instructor pictures** (#471) — a class's `instructor` and `supporting_instructors[]`, a workshop detail's `instructors[]`, every row of `/instructors` (the PT checkout picker) and a PT package's `bound_instructor` on `/me/packages` (private sessions) each carry `photo_url`: the instructor's own Profile picture as a public URL, or null for initials. A picture is public, whoever reads it.
 
 **Package rule** (`be/CONTEXT.md` § Package rule) — every class in `/classes` and `/me/classes` carries only `restricted: boolean` (its rule is not *accepts all*), so a row can say "Some packages". `/classes/:id` and the authenticated `/me/classes/:id` carry the rule itself: `package_rule: { mode: 'all' | 'only' | 'except', packages: [{ id, name, kind, archived }] }`, the packages named Unlimited Plans first, then Credit Bundles, then Trials, each by name. Booking with a package the rule refuses, or with nothing it accepts, is `409 not_accepted`; so is joining the waitlist.
 
@@ -117,14 +120,15 @@ All endpoints prefixed with `/api/v1/me`.
 ### `me.ts`
 | Method | Path | Effect |
 |---|---|---|
-| GET | `/` | Own profile: `{ name, email, phone, gender, dob, joined_at, status, waiver_signed, display_prefs: { theme, font_size } }`. A null `display_prefs` field is one the member has not chosen. |
+| GET | `/` | Own profile: `{ name, email, phone, gender, photo_url, dob, joined_at, status, display_prefs: { theme, font_size } }`. A null `display_prefs` field is one the member has not chosen. `photo_url` is the member's Profile picture, or null for initials. |
+| POST | `/photo` | The member's own Profile picture (#471). Multipart, field `file`: a JPG, PNG or WebP of at most 5 MB, cropped square and shrunk by the browser. `{ photo_url }`. Another type is `400 image_type_not_allowed`, an empty file `400 image_empty`, over 5 MB `400 image_too_large`, a body past the limit `413 image_too_large`, each with a `message`. A deployment with no bucket or no public host for it (`R2_BUCKET_NAME` or `R2_PUBLIC_URL` unset) is `422 image_storage_unavailable`, before anything is stored. A new key every upload, `t/<tenant id>/avatars/<random uuid>.<ext>`; the replaced object is deleted after commit. An admin acting as the member is refused `403 forbidden`. |
+| DELETE | `/photo` | Clear the picture and delete its object: `{ photo_url: null }`. Refused to an admin acting as the member, as above. Deleting the member's account deletes the object too. |
 | PATCH | `/` | Update `name`, `phone`, `gender`, `dob`. The password is changed through the auth pool (§4f), not here, and changing the email is not offered. |
 | PATCH | `/display-prefs` | General settings (fe-client §8.2a): `{ theme?: 'light' \| 'dark', font_size?: 'small' \| 'medium' \| 'large' }`, at least one; a field left out keeps its value. Stored on `clients.theme` / `clients.font_size`, not audited. Returns the profile. |
-| GET | `/dashboard` | Aggregated home payload: next-up booking, package balances (credits + sessions remaining + days to expiry), referral conversions count. One round-trip for the `/account` landing page. |
-| GET | `/packages` | List `client_packages` for this client with each linked source (class_packages or pt_packages) and the `applied_promotion` frozen at purchase (if any). Each row carries `cross_location_paid_sgd` — null means the plan Covers its Home Location only. The `entitlements` block also carries `unlimited_plan_id` (the plan a **Cross-Location Add-On** would attach to), `unlimited_covers_both` (it already carries one) and `cross_location_rate_sgd` (the Global Policy rate right now), which is what the member surfaces quote the Add-On at. A member may hold several plans at once (be/docs/adr/0010), so the block also carries `unlimited_plans: [{ id, location, covers_both, running }]` — every live plan — and `class_family_running` / `pt_family_running` mean "any package of that Family is running". The same fields appear on `/me/class-packages`, where the schedule's blocked-class nudge reads them. |
+| GET | `/packages` | List `client_packages` for this client with each linked source (class_packages or pt_packages) and the `applied_promotion` frozen at purchase (if any). Each row carries `cross_location_paid_sgd` — null means the plan Covers its Home Location only — and `refund_in_progress`, true while the studio is refunding it and it can pay for nothing new (be/CONTEXT.md § Refund). The `entitlements` block also carries `unlimited_plan_id` (the plan a **Cross-Location Add-On** would attach to), `unlimited_covers_both` (it already carries one) and `cross_location_rate_sgd` (the Global Policy rate right now), which is what the member surfaces quote the Add-On at. A member may hold several plans at once (be/docs/adr/0010), so the block also carries `unlimited_plans: [{ id, location, covers_both, running }]` — every live plan — and `class_family_running` / `pt_family_running` mean "any package of that Family is running". The same fields appear on `/me/class-packages`, where the schedule's blocked-class nudge reads them. |
 | GET | `/packages/:id/credit-history` | One of the member's own packages' **Credit history** (#353): `{ history_from, movements: [{ id, at, cause, delta, balance_after, actor, booking: { id, kind, title, starts_at, cancelled_late } \| null }] }`, newest first. `cause` is `booked` / `returned` / `kept` / `no_show` / `expired` / `adjusted` / `pt_requested` / `pt_returned`; `actor` is `member` / `staff` / `system`. No staff name or note. Another member's package, or another studio's, is 404 `client_package_not_found`. See backend-architecture §4i `credit_movements`. |
 | GET | `/cards` | The member's **Saved Cards** (#185): `{ cards: [{ id, brand, last4, exp_month, exp_year }] }`, read live from the payment provider for the `payment_customers` row matching `(tenant, client, current Payment Account)`. Never a card number — the brand, last four and expiry are the whole of what this platform sees. A member who has saved none, or who is not a Provider Customer yet, gets `{ cards: [] }`: an empty list is the honest answer and not an error. |
-| DELETE | `/cards/:id` | Detach one Saved Card, so it is no longer offered. `:id` is a provider payment-method id (`pm_…`), not a uuid. The service fetches the method and compares its Customer with **this** member's before detaching anything — a card that is not theirs, and an id that does not exist, both answer 404 `card_not_found`, so the route cannot be used to ask whether a given card exists at this studio. A studio that has supplied no payment credentials of its own (#293) answers 409 `payments_not_configured`, as its checkout does, without asking any provider. Detached, not deleted: the provider keeps its record against the payments already made with it, which Refunds still need. |
+| DELETE | `/cards/:id` | Detach one Saved Card, so it is no longer offered. `:id` is a provider payment-method id (`pm_…`), not a uuid. The service fetches the method and compares its Customer with **this** member's before detaching anything — a card that is not theirs, and an id that does not exist, both answer 404 `card_not_found`, so the route cannot be used to ask whether a given card exists at this studio. A studio that has supplied no payment credentials of its own (#293) answers 409 `payments_not_configured`, as its checkout does, without asking any provider. An admin acting as the member is refused `403 forbidden` ("Only the member can remove their saved cards."), before any provider is asked; listing is allowed. Detached, not deleted: the provider keeps its record against the payments already made with it, which Refunds still need. |
 | GET | `/billing-details` | The member's **Billing details** (#399): `{ billing_details: [{ id, name, line1, line2, city, state, postcode, country, is_default, created_at, updated_at }] }`, oldest first; `line2` and `state` may be null, `country` is ISO 3166-1 alpha-2. At most three; one is the default while there are any. |
 | GET | `/billing-details/:id` | One of the member's own sets: `{ billing_details: {…} }`. Another member's, or another studio's, is 404 `billing_details_not_found` — as it is for every route below. |
 | POST | `/billing-details` | Add a set: `{ name, line1, line2?, city, state?, postcode, country? }` (country defaults to `SG`). 201 `{ billing_details: {…} }`. The member's first set becomes the default. A fourth is 409 `billing_details_limit` with a `message` telling them to edit or delete one; a missing, blank or over-long field, or a country that is not one, is 400 `invalid_request` with a `message` sentence. |
@@ -132,20 +136,20 @@ All endpoints prefixed with `/api/v1/me`.
 | DELETE | `/billing-details/:id` | Delete a set (a hard delete; Purchases keep their own copy). `{ deleted: true }`. Deleting the default makes the most recently added set left the default. |
 | POST | `/billing-details/:id/default` | Make a set the default, unsetting the old one. `{ billing_details: {…} }`. |
 | GET | `/packages/eligibility` | `{ trial_used: bool, holds_active_bundle: bool, holds_active_unlimited: bool }` — drives fe-client `/packages` gating per `fe-client-features.md` §6.1. `trial_used` is `true` if any `client_packages WHERE client_id=me AND kind='trial'` exists (active or expired). `holds_active_bundle` / `holds_active_unlimited` derive the "Bundle excludes Unlimited and vice versa" rule. Cheap query — call on every `/packages` page load. |
-| GET | `/corporate-packages` | List active `corporate_packages`: `{ corporate_packages: [{ id, name, description, price_sgd, status }] }`. Powers the fe-client Corporate catalog (`fe-client-features.md` §6.2). |
+| GET | `/corporate-packages` | List active `corporate_packages`: `{ corporate_packages: [{ id, entity, name, description, price_sgd, status }] }`. `GET /class-packages`, `/pt-packages` and this read each carry `entity` per package and take `?entity=<slug>` as the public reads do (#561; `/class-packages` still returns the member's `entitlements` for an unmatched slug). Powers the fe-client Corporate catalog (`fe-client-features.md` §6.2). |
 | GET | `/corporate-requests` | The client's own corporate requests: `{ corporate_requests: [{ id, status, package: { id, name }, created_at, cancelled_at, session: null \| { starts_at, ends_at, location_name, instructor_name } }] }`. `session` is populated when `status='scheduled'`. `cancelled_at` is when the studio cancelled it (the request's `resolved_at`), null unless `status='cancelled'` (#351) — only the studio cancels one, pending or scheduled — with the shared summary's `who_line` and `outcome_line` (`Cancelled by the studio`), null otherwise. Drives the corporate cards on My bookings. |
 | GET | `/workshop-bookings` | The client's own workshop places, any state: `{ workshop_bookings: [{ id, workshop_id, workshop_name, tier_id, tier_name, state, check_in_state, booked_at, cancelled_at, refund_outcome, code, qr_token, location: null \| { id, name, address }, starts_at, ends_at, amount_paid_sgd }] }`. `starts_at` / `ends_at` are the booked tier's first and last day (null before it has dates); `amount_paid_sgd` is what the place cost, frozen on the booking. A cancelled place (`state='cancelled'`, only the studio cancels one) carries `cancelled_at` and `refund_outcome`: `stripe_refunded` once its money went back to the card, else `n_a` (the studio arranges any refund) — and, on a cancelled place, the shared summary's `who_line` and `outcome_line` (`Refunded to your card`, `Cancelled by the studio · any refund is arranged by the studio`), which the Cancelled tab shows as sent (#351). Service: `services/workshops/my-bookings.ts`. (Mounted from `catalog.ts`.) |
 
 ### `catalog.ts` (authenticated browse)
 Same shape as `routes/public/catalog.ts` but adds:
 - `?include_my_bookings=true` — joins to indicate which sessions the client already booked.
-- `GET /classes/:id` — one class, signed in (be/docs/adr/0010): the public class detail plus `default_client_package_id` (the **Default payer**, or null when nothing is Eligible) and `my_packages: [{ id, name, kind, running, remaining, expires_at, activation_end_if_picked, location, eligible, reason }]` — every live class package of the member, classified against this class in default order (running soonest-ending first, then Dormant with Unlimited Plans before credit kinds, each in purchase order). `remaining` is null on an Unlimited Plan; `activation_end_if_picked` is the expiry a Dormant package would be stamped with if picked now (null on a running one); `location` is `{ id, name }` on an Unlimited Plan, else null; `reason` is null when `eligible`, else `not_accepted` / `location_not_covered` / `plan_expires_before_class` / `insufficient_credits`. What the Book sheet's package picker lists. A class that is not active is `404 class_not_found`. The class list stays anonymous and unchanged; packages are read only for the class opened. Service: `services/bookings/book.ts:memberPackagesForClass`.
+- `GET /classes/:id` — one class, signed in (be/docs/adr/0010): the public class detail plus `default_client_package_id` (the **Default payer**, or null when nothing is Eligible) and `my_packages: [{ id, name, kind, running, remaining, expires_at, activation_end_if_picked, location, eligible, reason }]` — every live class package of the member, classified against this class in default order (running soonest-ending first, then Dormant with Unlimited Plans before credit kinds, each in purchase order). `remaining` is null on an Unlimited Plan; `activation_end_if_picked` is the expiry a Dormant package would be stamped with if picked now (null on a running one); `location` is `{ id, name }` on an Unlimited Plan, else null; `reason` is null when `eligible`, else `not_accepted` / `package_refund_in_progress` / `location_not_covered` / `plan_expires_before_class` / `insufficient_credits`. Only packages of the class's Entity are listed (a Pilates package is not offered for a Yoga class). What the Book sheet's package picker lists. The class payload, here and on the public detail and both class lists, carries `entity: { id, name, slug }` (null for a Class Type with no Entity), the Entity the Book sheet's "buy a package" link names. A class that is not active is `404 class_not_found`. The class list stays anonymous and unchanged; packages are read only for the class opened. Service: `services/bookings/book.ts:memberPackagesForClass`.
 - `GET /instructors` — list of bookable instructors (powers the `/private-sessions` browse page per `fe-client-features.md` §5.1). Each row includes class-type eligibility for filter chips. **No stored availability calendar** — the PT Request form (§4d below) lets clients submit any preferred slot; admin schedules and resolves conflicts at approve time.
 
 ### `bookings.ts` (verification gate applies)
 | Method | Path | Effect |
 |---|---|---|
-| GET | `/bookings/upcoming` | `bookings WHERE client_id=me AND state='confirmed' AND session.starts_at >= now()`, joined to session detail. Every booking row (here, `/past`, `/cancelled` and `/:id`) carries `cancel_deadline`: the instant the class Cancellation Window opens, `starts_at − class_window_hours`, read now; a cancel after it is a Late cancel (#318) |
+| GET | `/bookings/upcoming` | `bookings WHERE client_id=me AND state='confirmed' AND session.starts_at >= now()`, joined to session detail. Every booking row (here, `/past`, `/cancelled` and `/:id`) carries `cancel_deadline`: the instant the class Cancellation Window opens, `starts_at − class_window_hours`, read now; a cancel after it is a Late cancel (#318). `class_moved` is true when the studio changed the class's start time under this booking (`be/CONTEXT.md` § Moved class): `cancel_deadline` is then `starts_at`. The list rows also carry `source` (`direct` \| `classpass`): a ClassPass booking offers no Cancel, as `DELETE /bookings/:id` refuses it |
 | GET | `/bookings/past` | `bookings WHERE client_id=me AND session.starts_at < now() AND state <> 'cancelled'` — what was held: attended, no-show, or started and never ticked, each with its `state` and `check_in_state` (fe-client-features §8.3). A cancelled booking is never here (#349) |
 | GET | `/bookings/cancelled` | The member's cancelled class bookings (`state='cancelled'`), **any start time**, newest cancellation first (#349). Each is a booking row as above plus the **cancellation summary** (`services/bookings/cancellation-summary.ts`, built from the booking's `refund_outcome` and credits spent and its `cancellations` row, so member and staff reads cannot drift): `cancelled_at` (the `cancellations` row's, else the booking's), `cancelled_by: 'member' \| 'studio'` (`member` only for `source='client'`; a staff cancel, a whole-class cancel, a Void, a Package rule change or no row at all is `studio`), `late` (a member's cancel inside the window — a Late cancel; never true for the studio's) and `outcome: 'credit_returned' \| 'credit_kept_late' \| 'credit_kept_over_cap' \| 'credit_kept' \| 'nothing_to_return'` (`nothing_to_return` when the outcome is `n_a` or nothing was spent; `credit_kept` is a staff Keep credit), and the card's two lines as the summary words them, which the app shows as sent: `who_line` (`You cancelled` \| `Cancelled`) and `outcome_line` (`Late cancel · credit not returned`, `Cancelled over your cap · credit not returned`, `Cancelled by the studio · credit returned`…) — staff read the same outcome line, of "their cap" (#352). Service: `listCancelledClassBookings` in `services/bookings/list.ts` |
 | GET | `/bookings/attendance` | `?period=week\|month\|quarter\|year\|all` (default `month`) `&on=YYYY-MM-DD` (optional, default today) — the practice summary behind **My practice** (#317, #340, #342; fe-client-features §8.1c). `{ period, from, to, has_previous, has_next, attended, attended_classes, attended_pt, attended_workshops, previous_attended, buckets: [{ starts_on, attended, booked }], sessions?: [{ kind: 'class'\|'pt', name, starts_at, status: 'attended'\|'booked' }], minutes, streak_weeks, usual_slot: { weekday, hour } \| null, top_class_types: [{ name, attended }], lifetime: { attended, since }, last_attended_at }`. A **session** is a `kind='class'` or `kind='pt'` booking with `check_in_state='attended'` — from `bookings`, not `check_ins`, so imported history counts; a class booking takes its class's times, a PT booking its PT session's. `attended` = `attended_classes` + `attended_pt`. Workshops count only in `attended_workshops` (attended, by the workshop's first day); no-shows, cancellations and pending check-ins never count as attended; corporate sessions are not bookings. Grouped by the session's start on the Tenant's own calendar, now from the shared clock. Each period is the one containing the day `on` (today when not given): `week`: Monday to Sunday **by day**; `month`: the calendar month **by day**; `quarter`: the month and the two before, in Monday weeks; `year`: the calendar year by month; `all`: by year from the first attended session. An `on` past the end of the period containing today is refused `422 period_in_future`; one before 1 January of the year of the member's first attended session (this year when there is none) `422 period_before_first_year`; one that is not a date `400`. `has_previous` says the day before `from` is not before that year, `has_next` that `to` is before today (both false for `all`); a client steps by asking for the day before `from` or after `to`. The first bucket is clipped to the period's first day; `from`/`to`, `starts_on` and `lifetime.since` are plain dates, `to` inclusive. A bucket's `booked` is the confirmed class bookings and scheduled PT sessions (booking `confirmed`, class / PT session `active`) in it not checked in (`check_in_state='pending'`) — still to come, or started and never ticked (nothing marks a no-show but staff), so a past period can carry them too. `sessions` is sent for `week` alone: every session in it attended or booked (as `booked` is), oldest first, `name` the class type's or "Private session". `previous_attended` is the equal-length period before (the week before, last month, the three months before, last year), `null` for `all`. `minutes` sums `ends_at − starts_at` of the period's attended sessions. `streak_weeks`, for a period containing today, is the current run of consecutive Monday weeks with an attended session, ending this week, or last week while this week has none yet (0 when neither has one); for a period that has ended, the longest such run inside it, counting only its own days (a run across a year end counts whole within a period that spans it). `usual_slot` is the most attended (ISO weekday, Monday 1; start hour 0–23) pair in the period, `null` under 3 sessions, a tie to the earliest weekday then hour. `top_class_types` is at most 3, classes only, most attended first, then by name. `lifetime` is every session ever attended and the day of the first (`since` null when none). `last_attended_at` is the start of the most recent attended session in any period. Service: `services/bookings/attendance.ts`, calendar `attendance-periods.ts` |
@@ -158,7 +162,7 @@ Same shape as `routes/public/catalog.ts` but adds:
 | Method | Path | Effect |
 |---|---|---|
 | GET | `/waitlist` | The member's live places in line, soonest class first: `{ entries: [{ id, class_id, name, instructor, location, starts_at, ends_at, joined_at, position }] }`. An entry on a class that has started is not listed. |
-| POST | `/waitlist/classes/:classId` | Join a full class's line → `201 { entry_id, position }`. No credit is debited and no package activated; the package is chosen again at promotion. Refusals, in this order, under the class row lock: `409 waitlist_disabled` (studio flag off) · `404 class_not_found` · `409 waitlist_closed { window_hours }` (the class starts within the Cancellation Window) · `409 already_booked` · `409 already_waitlisted` · `409 class_not_full` (a seat is free — book it) · `409 waitlist_full` · `409` with the booking's package-selection reason (`insufficient_credits`, `location_not_covered`, `plan_expires_before_class`). |
+| POST | `/waitlist/classes/:classId` | Join a full class's line → `201 { entry_id, position }`. No credit is debited and no package activated; the package is chosen again at promotion. Refusals, in this order, under the class row lock: `409 waitlist_disabled` (studio flag off) · `404 class_not_found` · `409 waitlist_closed { window_hours }` (the class starts within the Cancellation Window) · `409 already_booked` · `409 already_waitlisted` · `409 class_not_full` (a seat is free — book it) · `409 waitlist_full` · `409` with the booking's package-selection reason (`insufficient_credits`, `location_not_covered`, `plan_expires_before_class`, `package_refund_in_progress`). |
 | DELETE | `/waitlist/:entryId` | Leave the line → `204`, entry `withdrawn`. Not a cancellation: no `cancellations` row, no inbox item, nothing against the cap. `404 waitlist_entry_not_found` for an entry that is not the member's, not waiting, or on a class that has started. |
 
 **Promotion** is not a route: `cancelBooking` runs it (§4c step 10). Booking a class by hand while waiting on it (`POST /bookings/class`) closes the member's entry as `withdrawn`.
@@ -181,19 +185,23 @@ Per `admin-restructure.md` §9 and `fe-client-features.md` §5.2, the client-fac
 | GET | `/pt-sessions/:id` | Detail |
 | GET | `/pt-sessions/partner-lookup?email=<email>` | Exact-match email lookup for 2on1 partner autocomplete. Returns `{ found: false }` OR `{ found: true, client_id, name }`. Used by the request form — leaks nothing beyond presence + display name. |
 | POST | `/pt-sessions/request` | Submit. Body: `{ class_type_id?, location_id, session_type: '1on1'\|'2on1', client_package_id, slots: [{ proposed_date, start_time }, ...], message?, partner?: { kind: 'existing', co_client_id } \| { kind: 'new', name, email } }`. `location_id` is the studio the client wants the session at (required; powers the portal's workspace-scoped triage queue). See §4d. **Debits the source package immediately** — 1 session for 1on1, 2 for 2on1. 422 `insufficient_pt_sessions` if balance < required. 422 `partner_required` if 2on1 without `partner`. |
-| POST | `/pt-sessions/:id/cancel` | Cancel own request. Branches on current status — `pending` → `cancelled_before_scheduled` + refund; `scheduled` → `cancelled_after_scheduled` (the session returned in time under the Cancellation Cap, kept over it, refused `422 cancellation_window_passed` inside the PT window; cascades through linked `pt_sessions` + bookings, or on a manual session cancels only the caller's seat). Calls into the same `services/pt-sessions/cancel.ts:cancelPtRequest` the admin route uses, with `source='client'`. Idempotent on terminal states. |
+| POST | `/pt-sessions/:id/cancel` | Cancel own request. Branches on current status — `pending` → `cancelled_before_scheduled` + refund; `scheduled` → `cancelled_after_scheduled` (the session returned in time under the Cancellation Cap, kept over it, refused `422 cancellation_window_passed` inside the PT window; cascades through linked `pt_sessions` + bookings, or on a manual session cancels only the caller's seat). Calls into the same `services/pt-sessions/cancel.ts:cancelPtRequest` the admin route uses, with `source='client'`. Idempotent on terminal states. Runs again when Postgres aborts it for a deadlock (for instance against a Refund of the package), as the booking cancel's step list does; a request the Refund already cancelled answers `200` `noop`. |
 
 ### `purchases.ts` (verification gate applies)
 | Method | Path | Effect |
 |---|---|---|
-| POST | `/checkout/package` | `{ package_kind: 'class' \| 'pt' \| 'corporate', package_id, promo_code?, location_id? }` — creates Stripe checkout, returns `{ url }`. `location_id` is the Home Location the member picked on the review page: **required** for `class_packages.kind='unlimited'` (400 `unlimited_requires_location`), refused for every other kind (400 `location_only_applies_to_unlimited`). A member may hold any number of Unlimited Plans, homed at any Locations — a second plan, a renewal at another Location, a third live plan are all sold and land Dormant (be/docs/adr/0010 retired `unlimited_renewal_location_mismatch` and `unlimited_limit_reached`). The same rules run again in the grant; running them here is what stops a member being charged for a purchase the webhook would refuse. It rides the intent metadata as `location_id` so the webhook can freeze it onto `client_packages`. **Server resolves the best-price-wins promotion and the intent amount is derived from `effective_price_sgd`** — client-supplied price is never trusted. For `class_packages.kind='trial'`: pre-check the `(client_id) WHERE kind='trial'` partial unique index — 409 `trial_already_used` if the client already holds one. The intent metadata carries `applied_promotion_id` so the webhook can freeze it onto `client_packages`. **`package_kind='corporate'`** is paid by card at the package's `price_sgd`, with no Promotion and no Promo Code: its body is `{ package_kind, package_id, save_card? }` and nothing else — a `promo_code`, `part_payment_sgd`, `location_id`, `instructor_id` or `cross_location_add_on` is a 400, never ignored. `404 corporate_package_not_found` for another studio's or a deleted package, `400 corporate_package_not_active` for an archived one. The session is cards only and returns to `/account/bookings?type=corporate&submitted=corporate&package_id=…&session_id=…`. On success the webhook records a `stripe_payments` row (kind `corporate_package`) and auto-creates ONE pending `corporate_requests` row — it does **not** insert a `client_packages` row (no credits; the request is the entitlement). A package priced at zero makes the request at once and answers `201 { outcome: 'granted', corporate_request_id, free: true }`. There is no other way to make a Corporate Request: the free `POST /me/corporate-requests` form was removed (#374). See § Corporate branch. |
+| POST | `/checkout/package` | `{ package_kind: 'class' \| 'pt' \| 'corporate', package_id, promo_code?, location_id? }` — creates Stripe checkout, returns `{ url }`. `location_id` is the Home Location the member picked on the review page: **required** for `class_packages.kind='unlimited'` (400 `unlimited_requires_location`), refused for every other kind (400 `location_only_applies_to_unlimited`). A member may hold any number of Unlimited Plans, homed at any Locations — a second plan, a renewal at another Location, a third live plan are all sold and land Dormant (be/docs/adr/0010 retired `unlimited_renewal_location_mismatch` and `unlimited_limit_reached`). The same rules run again in the grant; running them here is what stops a member being charged for a purchase the webhook would refuse. It rides the intent metadata as `location_id` so the webhook can freeze it onto `client_packages`. **Server resolves the best-price-wins promotion and the intent amount is derived from `effective_price_sgd`** — client-supplied price is never trusted. For `class_packages.kind='trial'`: pre-check per Entity (the trial's own): 409 `trial_already_used` if the client ever held a trial in that Entity, 409 `trial_not_eligible` if they ever held any package of it. `GET /me/class-packages` carries `entitlements.trial_by_entity: { [entity_id]: { trial_used, trial_eligible } }` for each live Entity, beside the studio-wide `trial_used` / `trial_eligible`. The intent metadata carries `applied_promotion_id` so the webhook can freeze it onto `client_packages`. **`package_kind='corporate'`** is paid by card or PayNow at the package's `price_sgd`, with no Promotion and no Promo Code: its body is `{ package_kind, package_id, save_card?, payment_method? }` and nothing else — a `promo_code`, `part_payment_sgd`, `location_id`, `instructor_id` or `cross_location_add_on` is a 400, never ignored. `404 corporate_package_not_found` for another studio's or a deleted package, `400 corporate_package_not_active` for an archived one. The session is cards only and returns to `/account/bookings?type=corporate&submitted=corporate&package_id=…&session_id=…`. On success the webhook records a `stripe_payments` row (kind `corporate_package`) and auto-creates ONE pending `corporate_requests` row — it does **not** insert a `client_packages` row (no credits; the request is the entitlement). A package priced at zero makes the request at once and answers `201 { outcome: 'granted', corporate_request_id, free: true }`. There is no other way to make a Corporate Request: the free `POST /me/corporate-requests` form was removed (#374). See § Corporate branch. |
 | — | `billing_details_id` on checkout | **Bill to** (#401, #402). Every member purchase endpoint takes a required `billing_details_id`: `/checkout/package` (class, PT, the trial pass and corporate, S$0 ones included), `/checkout/workshop` (paid and free places), `/checkout/merch` (paid and free) and `/checkout/cross-location` (not its `/quote`). It is one of the member's own Billing details, resolved before anything is opened or claimed, its name and address copied onto the Purchase (`purchases.bill_to`) and from there onto the Receipt, which shows it under "Bill to" with the member's email. Another member's set, or one that does not exist, is 404 `billing_details_not_found`, nothing opened. Resuming an Open Purchase (`/purchases/:id/resume`) takes none: it keeps the Bill to the Purchase was opened with. Absent, the request is 400 `billing_details_required` (with a sentence in `message`), before anything is opened, claimed or granted, so an older app cannot open a Purchase that bills no one (#402). A free sale settled on the spot copies it as a paid one does, so its S$0.00 Receipt shows Bill to too. |
 | POST | `/checkout/cross-location/quote` | `{ client_package_id }` — prices the **Cross-Location Add-On** against a plan the member already holds (§5). Returns `{ client_package_id, months, rate_sgd, price_sgd }`: months is the plan's whole months remaining with part months rounded up, or its full stored Duration while Dormant, and the rate is read from Global Policy at this moment. 400 `cross_location_requires_unlimited`, 400 `cross_location_plan_not_live`, 409 `cross_location_already_added` — one Add-On per plan, never two. |
 | POST | `/checkout/cross-location` | `{ client_package_id }` — the same refusals, then its own Stripe session carrying `kind='cross_location_add_on'` and `client_package_id` in the metadata; the webhook fills `client_packages.cross_location_paid_sgd` on the named plan. Bought **with** a plan instead, it rides `/checkout/package` as `cross_location_add_on: true` — one session, two line items, `amount_sgd` (plan) plus `cross_location_sgd` (Add-On) equalling the charge. A Promo Code discounts the plan line only: the Add-On is a Global Policy rate, not a product. |
 | POST | `/checkout/workshop` | `{ workshop_id, workshop_tier_id }` — same. Server resolves the workshop's best-price-wins promotion plus tier-level early-bird (early_bird wins over regular, then promotion further reduces if applicable — see §4b for the ordering). Free workshops (effective_price = 0) **bypass Stripe entirely** and route through `/workshops/:id/register` semantics inline. |
 | POST | `/workshops/:id/register` | `{ workshop_tier_id }` — explicit free-workshop registration endpoint. Returns 409 if the resolved effective price is non-zero (client must use `/checkout/workshop`). Inserts a `bookings` row with `kind='workshop'`, `state='confirmed'`, `purchase_id=NULL` directly. Convenience: idempotent on `(client_id, workshop_tier_id)` — re-call returns the existing booking instead of erroring. |
 | POST | `/checkout/merch` | `{ merch_id }` — one item, no Promo Code and no review page: creates a Stripe checkout and returns `{ url }`. 404 `merch_not_found`, 400 `merch_not_available` (archived). A merch item priced at 0 bypasses Stripe and returns `{ outcome: 'granted', order_id, free: true }` with the order already written. The intent metadata carries `kind='merch'`, `merch_id`, `merch_title` and `amount_sgd`; the webhook records a `stripe_payments` row (kind `merch`) plus one `merch_orders` row, idempotent on the payment intent. Nothing is granted and nothing is booked — merch is handed over physically at the studio, which is what the fe-client notice says. |
-| GET | `/merch-orders` | This client's merch purchase history, newest first. Shape: `{ orders: [{ id, merch_id, title, amount_sgd, purchased_at }] }`. `title` and `amount_sgd` are frozen at purchase and `merch_id` goes null if the catalogue row is deleted, so history reads as what was actually bought. |
+| GET | `/merch-orders` | This client's merch purchase history, newest first. Shape: `{ orders: [{ id, merch_id, title, amount_sgd, purchased_at, refunded }] }`. `refunded` is true once the sale's money went back: nothing is left to collect. `title` and `amount_sgd` are frozen at purchase and `merch_id` goes null if the catalogue row is deleted, so history reads as what was actually bought. |
+| — | `payment_method` on checkout | `'card'` (the default when absent) or `'paynow'`, on every `/checkout/*` purchase. A card answers `{ url }`, a Stripe session that takes cards only. PayNow opens the Purchase and a **PayNow Payment** (be/docs/adr/0016) and answers `{ outcome: 'paynow', paynow_payment_id }`; it needs no Payment Account. `409 paynow_not_available` when the studio does not offer it, `400 paynow_card_only` with `part_payment_sgd`. `GET /checkout/options` says `paynow.enabled`, and the public `/online-payments` says `paynow` beside `online_payments` (cards). |
+| GET | `/paynow` | `{ payments: [{ id, kind, item_name, amount_sgd, status, submitted_at, reject_reason, created_at }] }`: submitted ones, unpaid ones from the last day, and ones marked not received in the last 14 days. |
+| GET | `/paynow/:id` | One payment, with `qr_url` while it is `awaiting` and `whatsapp: { number, message }`, the message filled in from the studio's own template. `404 paynow_payment_not_found` for anyone else's. |
+| POST | `/paynow/:id/submit` | "I've made the payment": `awaiting` → `submitted`, and nothing else. No grant and no payment row. A repeat is harmless; `409 paynow_payment_not_pending` once it was cancelled or marked not received. Never refused over a Promo Code: the member submits after the money has left, so it is accepted even when the capped code it was priced with ran out after its 31-minute hold lapsed, and the code may then go one over its cap. |
 
 ### `receipts.ts` (#384)
 The member's own **Receipts**: the studio's record of each completed Purchase, read exactly as it was issued (backend-architecture § `receipts`). Replaces the `invoices` stub, which answered 501.
@@ -206,11 +214,7 @@ The member's own **Receipts**: the studio's record of each completed Purchase, r
 
 Every kind of Purchase gets its Receipt the moment it is paid in full (#385): a class package (bundle, Unlimited Plan with its Add-On as a second line, trial pass), a PT package, a workshop place, Merch, a standalone Cross-Location Add-On and a corporate package, when the settling payment arrives through the webhook or the confirmation fallback; and every free path (a $0 trial, a fully discounted plan, a free workshop place, free Merch, a $0 corporate package) at once, a S$0.00 Receipt with `payments: []`. A Part Payment has none while the Purchase is Open; the payment that settles it issues one listing every payment. A Complimentary Package, an Abandoned Purchase and a migrated Purchase never get one. `POST /checkout/sync-session` answers with `receipt: { id, number }` for the session's Purchase once it has one, else `null`, which is how the confirmation page links to it.
 
-### `waiver.ts`
-| Method | Path | Effect |
-|---|---|---|
-| GET | `/waiver` | Singleton waiver body + own signature timestamp (or null) |
-| POST | `/waiver/sign` | Insert `waiver_signatures` (unique on `client_id` — second call is a 409, sign is one-time). Required during registration; clients without a signature are blocked from booking by a service-layer check on every booking write. |
+`POST /checkout/sync-session` `{ session_id }` records a paid session the webhook has not delivered yet, then answers `{ status, purchase, receipt }` from where the session's Purchase (the one its metadata names, else the one its payment was recorded against) stands now (`services/billing/checkout-outcome.ts`), so a reloaded confirmation page is told the truth about an old payment. `status` is `granted` (the Purchase is paid and delivered; `receipt` as above), `owing` (the payment counted towards a Balance still outstanding; `purchase` is that Open Purchase, as `GET /purchases` lists it), `refunded` (the studio refunded the Purchase), `abandoned` (the Purchase was closed with nothing granted: the payment reached a sale already closed, or the provider had already given it back, and the money goes back to the member) or `pending` (the provider has not marked the session paid, or nothing is owed or granted on its Purchase yet). `purchase` is null unless `owing`, and `receipt` null unless `granted`.
 
 ### `referral.ts`
 | Method | Path | Effect |
@@ -229,15 +233,16 @@ Every kind of Purchase gets its Receipt the moment it is paid in full (#385): a 
 services/bookings/book.ts:bookClass({ client_id, class_id, client_package_id? })
   ↓
 tx start
-1. Verify waiver_signatures exists for client_id → else 403 waiver_unsigned
-2. SELECT class FOR UPDATE (lock for capacity check)
+1. SELECT class FOR UPDATE (lock for capacity check)
    - lifecycle='active', starts_at > now() + 0  (no past bookings)
-3. SELECT bookings count WHERE class_id=X AND state='confirmed' → if >= class.capacity: 409 class_full
-4. Sweep the member's own expired-but-still-active rows (services/packages/activation.ts),
+2. SELECT bookings count WHERE class_id=X AND state='confirmed' → if >= class.capacity: 409 class_full
+3. Sweep the member's own expired-but-still-active rows (services/packages/activation.ts),
    then SELECT client_packages FOR UPDATE WHERE client_id=me AND active
    → services/packages/selection.ts:selectPackage (pure; be/docs/adr/0010)
    - CLASSIFY every live class package (bundle + Unlimited + trial; any number may
      be running at once): Eligible, or the first reason it is not —
+       package_refund_in_progress staff pressed Refund on its Purchase; read after the
+                                  rows are held (be/CONTEXT.md § Refund)
        location_not_covered       an Unlimited Plan that does not Cover the class's
                                   Location (Home Location, or any with the Add-On)
        plan_expires_before_class  running: expires_at < class start;
@@ -250,17 +255,17 @@ tx start
      running soonest-ending first, then Dormant with Unlimited before credit
      kinds, each in purchase order. Nothing Eligible → 409 with the reason of the
      first package in default order (none held → insufficient_credits).
-5. Insert bookings row: kind='class', class_id, client_package_id, state='confirmed',
+4. Insert bookings row: kind='class', class_id, client_package_id, state='confirmed',
    credits_or_sessions_used = (credit_bundle ? credit_cost : NULL),
    refund_outcome='n_a', check_in_state='pending'
-6. Generate qr_token + code via services/bookings/qr.ts
-7. If credit_bundle: UPDATE client_packages SET credits_or_sessions_remaining -= credit_cost
-7b. Activation (§3, ADR 0004): if the chosen package was Dormant, UPDATE client_packages
+5. Generate qr_token + code via services/bookings/qr.ts
+6. If credit_bundle: UPDATE client_packages SET credits_or_sessions_remaining -= credit_cost
+6b. Activation (§3, ADR 0004): if the chosen package was Dormant, UPDATE client_packages
    SET expires_at = booking moment + duration_months (Unlimited) or + validity_days
    (every other kind). One-way — no cancellation un-stamps it. Other packages of the
    family may be running beside it (ADR 0010); nothing refuses a second.
 tx commit
-8. 'class_booking_confirmed' email to the member (after commit, best-effort — a failed send is
+7. 'class_booking_confirmed' email to the member (after commit, best-effort — a failed send is
    logged and the booking stands; NTF-08): { client_name, class_name, date, instructor_name,
    location, qr_url, code, credits_line }. credits_line is one composed sentence
    (services/notifications/booking-email.ts): "This booking used 2 credits from Ten Pack, and
@@ -299,7 +304,10 @@ services/billing/create-intent.ts:workshopIntent({ client_id, workshop_id, works
      amount: effective_price * 100,
      currency: 'sgd',
      metadata: { kind: 'workshop', client_id, workshop_id, workshop_tier_id,
-                 applied_promotion_id: promotion?.id ?? null }
+                 applied_promotion_id: promotion?.id ?? null,
+                 list_price_sgd }
+     — the tier's regular price as checkout showed it, frozen here because the tier is admin-editable.
+     The Purchase keeps the same metadata, and the webhook books from the Purchase's copy.
    })
 6. Insert stripe_payments row: status='pending', kind='workshop', client_id, payment_intent_id
    (booking_id stays null until success — created in webhook)
@@ -316,7 +324,13 @@ tx start
    - If status='succeeded': webhook is a retry, no-op (idempotent)
 2. Insert bookings row: kind='workshop', workshop_id, workshop_tier_id, state='confirmed',
    client_package_id=NULL, refund_outcome='n_a', check_in_state='pending',
-   purchase_id=P            — the sale; a Refund routes on it, not on the intent (#92)
+   purchase_id=P            — the sale; a Refund routes on it, not on the intent (#92),
+   list_price_sgd = purchase.metadata.list_price_sgd — the List Price checkout showed, whether the sale
+   was paid in one go or across a Part Payment, and whatever an Admin did to the tier since.
+   (A Purchase from before checkout recorded one carries none, and is booked at the tier's price as it
+   stands, with an info log line. A List Price that is present but not an amount of dollars to the cent
+   is corrupt: the delivery fails and books nothing, so the provider redelivers it, and an error line
+   names the Purchase. The tier must still exist: a payment landing on a removed tier is given back, WSP-27.)
 3. Generate qr_token + code
 4. Update stripe_payments: status='succeeded', receipt_url = paymentIntent.charges.data[0].receipt_url (the provider's, kept as evidence)
 5. issueReceipt; enqueueEmail('workshop_purchase_confirmed', client.email, { workshop_name, date, qr_url, code, amount_paid, receipt_url }) — the member's Receipt, from the delivery that issued it (§13)
@@ -349,19 +363,28 @@ Free workshops do not insert a `stripe_payments` row. Since #383 the place opens
 services/bookings/cancel.ts:cancel({ booking_id, source: 'client' })
   ↓
 tx start
+0. Lock what the booking is for, before the booking, as every writer of its seats does (#439):
+   kind='class': the class FOR UPDATE; kind='pt': the session's pt_request, then the pt_session
 1. SELECT booking FOR UPDATE WHERE id=X AND client_id=me AND state='confirmed'
-2. session = load class | pt_session by booking.kind
+   a booking with source='classpass' → 409 classpass_booking_cancel_on_classpass
+   (the member cancels it on ClassPass, whose email cancels it here; staff still can)
+2. session = the class or pt_session locked in 0
 3. evaluation = services/policy/evaluate-cancellation({
      clientId: me, kind: booking.kind,
      sessionStartsAt: session.starts_at,
-     now()
+     now(), classMoved: booking.class_moved_at is set
    })
    → { refund: 'full' | 'forfeit', reason, wasWithinWindow, wasWithinCap }
    - kind='class' AND now() >= starts_at: 422 class_started (the evaluation throws it)
    - kind='pt' AND inside the PT window (or started): 422 cancellation_window_passed { window_hours }
    A class cancel inside its window is NOT refused: it is a Late cancel (#318) —
    refund='forfeit', wasWithinWindow=false. In time, refund='full' while under the
-   cap, or always when cancel_cap_enabled is false.
+   cap, or always when cancel_cap_enabled is false. With classMoved, refund='full'
+   whatever the window and the cap say (reason='class_moved').
+3b. kind='class' AND booking.seat='online' AND the class would promote (step 10): lock the head
+   of the line's time, then the booking's package and every package of the head's, in id order,
+   before any package is written — so two cancels that each promote the other take turns (#439).
+   Only the head: a member further back is locked if step 10 reaches them, as on any booking
 4. Settle (services/bookings/refund-outcome.ts:settleCancel — the preview's settlement too):
    - refund='full', something spent, a package to return it to: credits_or_sessions_used
      go back; refund_outcome='credit_returned' | 'session_returned'
@@ -370,27 +393,32 @@ tx start
    - kind='workshop': self-cancel of workshop NOT allowed in v1 (only admin can cancel a workshop and trigger refund). Return 400 workshop_cancel_unsupported.
 6. UPDATE booking: state='cancelled', cancelled_at, refund_outcome
 7. INSERT cancellations: source='client', was_within_window, was_within_cap, refund_fired (boolean per outcome), kind
-8. INSERT inbox_items: type='client_cancellation', payload={ ... }
 9. (no email inside the transaction — see 12)
 10. kind='class' AND booking.seat='online': services/waitlist/promote.ts:promoteFromWaitlist(tx, class_id, now)
     — outside the Cancellation Window only; fills free online seats from the line in (joined_at, id)
     order through the same booking path as POST /bookings/class; a member whose package cannot pay
     stays `waiting`. A buffer or overbook seat promotes nobody.
 tx commit
+   Postgres aborting 0-10 for a deadlock (40P01) or a serialization failure (40001) runs them again
+   from 0, up to four attempts (db/index.ts:retryingTransaction): an Admin act that holds this
+   booking's package can reach the same head further on (#439). An aborted attempt sends nothing.
 11. 'class_waitlist_promoted' email to each promoted member (after commit, best-effort)
 12. refund fired (an in-time cancel that returned what the booking used): 'class_cancelled_credit_returned'
     (class) or 'pt_cancelled_session_returned' (private session) to the member, after commit and
     best-effort, with a composed refund_line ("2 credits have been returned to your package.") — NTF-09.
-    A late or over-cap cancel sends nothing yet: the forfeited pair is not wired.
+    A cancel that kept what the booking spent (a late or over-cap one) sends
+    'class_cancelled_forfeited' / 'pt_cancelled_forfeited' instead, with a `reason_line` from
+    `policy/evaluate-cancellation.ts:forfeitLine` naming the window, the cap or both — NTF-52, NTF-53.
+    One that spent nothing (an Unlimited Plan) has nothing to keep and sends neither.
 ```
 
-`POST /pt-sessions/:id/cancel` emails `pt_request_cancelled` to the requester (and to a 2-on-1 partner whose seat went with it) after commit — the same email before and after scheduling, its `refund_line` present only when sessions came back (NTF-11). Leaving a manual session in time sends `pt_cancelled_session_returned`.
+`POST /pt-sessions/:id/cancel` emails `pt_request_cancelled` to the requester (and to a 2-on-1 partner whose seat went with it) after commit — the same email before and after scheduling, its `refund_line` present only when sessions came back (NTF-11). Leaving a manual session in time sends `pt_cancelled_session_returned`, or `pt_cancelled_forfeited` when the cap kept the session (NTF-53). A scheduled member request cancelled by its own member past the cap sends the requester `pt_cancelled_forfeited` instead, naming the cap, and not also `pt_request_cancelled`; a 2-on-1 partner, who kept nothing, still gets `pt_request_cancelled` (NTF-60).
 
-Every cancel of a class booking goes through this service — admin single-cancel, and the Refund and complimentary-removal unwinds (`packageVoided`) — so each promotes the same way.
+Every cancel of a class booking goes through this service — admin single-cancel, and the Refund and complimentary-removal unwinds (`packageVoided`) — so each promotes the same way. Those two unwinds lock every PT request, session, class and booking they will cancel, each kind in id order, before the package (be-portal §3b), so a member's cancel of one of those bookings at the same moment waits at its class or request, or the unwind waits for it (RFD-24, PKG-42).
 
 **Where a cancel shows.** Whatever its kind, the member reads a cancellation on My bookings' Cancelled tab the moment it is made, with when, who and the outcome (fe-client-features §8.1): a class from `GET /me/bookings/cancelled` (#349); a PT request or seat, a workshop place and a corporate request from `GET /me/pt-sessions`, `/me/workshop-bookings` and `/me/corporate-requests`, each carrying `cancelled_at` and its outcome (#351). None of them is on Past.
 
-The cap evaluation (step 3) is the load-bearing call. It reads `cancellations WHERE client_id=me AND source='client' AND cancelled_at >= now() - cycle_days` and counts — late cancels included, since every member cancel writes its row. With `global_policy.cancel_cap_enabled` false every cancel is within the cap; the rows are still written, so switching it back on counts the ones already in the cycle. The admin path (`be-portal.md` §3b) bypasses this — admins always get full refund and admin cancellations are excluded from cap by the `source='admin'` filter.
+The cap evaluation (step 3) is the load-bearing call. It reads `cancellations WHERE client_id=me AND source='client' AND cancelled_at >= now() - cycle_days` and counts — late cancels included, since every member cancel writes its row, but not a cancel of a booking whose class the studio moved (`bookings.class_moved_at` set). With `global_policy.cancel_cap_enabled` false every cancel is within the cap; the rows are still written, so switching it back on counts the ones already in the cycle. The admin path (`be-portal.md` §3b) bypasses this — admins always get full refund and admin cancellations are excluded from cap by the `source='admin'` filter.
 
 ### 4d. PT Request submission
 
@@ -413,9 +441,14 @@ tx start
    one is, 404 class_type_not_found / location_not_found, and so is an existing partner's
    co_client_id that is not a member here, 404 partner_client_not_found. Nothing is written or
    debited. (A foreign key cannot say this: its reference check skips Row-Level Security.)
+   Then the class type must be in the paying package's Entity (be/CONTEXT.md § Entity): 409
+   class_type_not_in_entity when both have one and they differ. A request naming no class type, a
+   package with no Entity and a class type with no Entity are all accepted. The member app picks the
+   class type first and greys PT packages of other Entities in its Pay with list; `/me/packages`
+   carries each package's `entity_id` and `/public/class-types` each type's.
 2. Validate slots[]: 1..N rows; end_time, where sent, > start_time; each proposed_date in
-   [today + min_book_in_advance_days, today + book_in_advance_days] (Singapore calendar
-   days, `pt_booking_config`, read on the app clock). Sooner is refused 400
+   [today + min_book_in_advance_days, today + book_in_advance_days] (the studio's calendar
+   days on its own clock, `pt_booking_config`, read on the app clock). Sooner is refused 400
    slot_date_too_soon { min_book_in_advance_days }; later, 400 slot_date_too_far
    { book_in_advance_days }. A studio with no config row reads as the seeded
    defaults (DEFAULT_PT_BOOKING_CONFIG: 3 and 7).
@@ -429,6 +462,10 @@ tx start
    WHERE id=client_package_id AND client_id=ctx.client_id.
    Required: kind='pt', not expired, session_type matches, credits_or_sessions_remaining >=
    (1 for 1on1, 2 for 2on1) → else 422 insufficient_pt_sessions.
+   Every slot must start (its date and start_time, a wall-clock time at the studio) by the package's expires_at,
+   or, on a Dormant package, by the expiry it would get if staff scheduled the request now
+   (now + validity_days); a slot starting at that instant is accepted (#444)
+   → else 409 package_expires_before_session { expires_at, message }, nothing debited.
    A Dormant pick is accepted whether or not another PT package is running (ADR 0010:
    any number of PT packages may run at once; pt_package_not_current is retired), and
    it STAYS Dormant: the request debits it but starts no clock. Staff scheduling the
@@ -437,13 +474,17 @@ tx start
 5. DEBIT the package: credits_or_sessions_remaining -= (1 for 1on1, 2 for 2on1).
    The debit is recorded against pt_requests.id via the manual_adjustments shape with
    reason='pt_request_submit' so cancellation can reverse it precisely.
+   A package being refunded is refused here → 409 package_refund_in_progress, nothing written.
 6. Insert pt_requests row: status='pending', class_type_id, location_id, session_type,
    co_client_id | co_client_name + co_client_email (depending on partner.kind),
    message, expires_at = now() + pt_request_ttl (see spine §5).
 7. Insert pt_request_slots rows for each entry in slots[].
-8. enqueueEmail('pt_request_submitted', client.email, { class_type_name, slots, partner_label }).
-9. enqueueEmail('pt_request_submitted_admin', studio_inbox, ...) — admin gets a heads-up email
-   so the WhatsApp follow-up can start without polling /admin/pt-requests.
+8. After commit: 'pt_request_submitted' to the requester alone (a switchable email; NTF-55,
+   NTF-56), best-effort. A request names no instructor, so its `instructor_name` reads "the
+   studio", and `starts_at` is every time the member proposed ("Thu, 8 Oct 2026, 9:00 am or …"),
+   as typed. A 2-on-1 partner is not mailed: they have not been asked and may have no account.
+9. (Not built.) A heads-up email to the studio's inbox, so the WhatsApp follow-up can start
+   without polling /admin/pt-requests. Admins read the queue.
 tx commit
 ```
 
@@ -451,13 +492,13 @@ The request becomes a `pt_sessions` row only when admin (or instructor) schedule
 
 Pending requests past `expires_at` are swept by the `pt-request-expiry` cron (every 5 min) — it routes through the same `services/pt-sessions/cancel.ts:cancelPtRequest` `'pending'` branch with `source='system'`, refunding the debit.
 
-**No Inbox row inserted** on submit — admin sees pending requests on `/admin/pt-requests`. Inbox rows are reserved for cancellation notifications per `admin-restructure.md` §13.
+Admin sees pending requests on `/admin/pt-requests`.
 
 ### 4e. Package purchase flow
 
 The dead `/checkout` page is live: every paid purchase — class/PT package, workshop tier, standalone Cross-Location Add-On — routes through the review step (`fe-client-features.md` §7) before Stripe. Routes live in `routes/client/purchases.ts`.
 
-`POST /me/checkout/validate-promo` — `{ code, package_kind + package_id | workshop_id + workshop_tier_id }`. A **preview, not a claim**: the code's place is claimed when checkout actually starts, not here. `services/packages/promo-redemption.ts:previewPromoCode()` normalises the code (trim, upper-case), matches it against the named product (the product travels with the code because the endpoint can't answer the scope case otherwise), and returns `{ valid: true, promo_code_id, discount_sgd, effective_price_sgd }` or `{ valid: false, reason }` — always `200`, never a thrown error, with the same one of five reasons checkout itself refuses on (`promo-codes.ts`: expired, cap reached, already redeemed, out of scope, unknown-or-archived — the last two share one message on purpose).
+`POST /me/checkout/validate-promo` — `{ code, package_kind + package_id | workshop_id + workshop_tier_id }`. A **preview, not a claim**: the code's place is claimed when checkout actually starts, not here. `services/packages/promo-redemption.ts:previewPromoCode()` normalises the code (trim, upper-case), matches it against the named product (the product travels with the code because the endpoint can't answer the scope case otherwise), and returns `{ valid: true, promo_code_id, discount_sgd, effective_price_sgd }` or `{ valid: false, reason }` — always `200`, never a thrown error, with the same one of six reasons checkout itself refuses on (`promo-codes.ts`: expired, cap reached, already redeemed, out of scope, `below_minimum` when the code would leave the product at S$0.01 to S$0.49, unknown-or-archived — the last two share one message on purpose).
 
 `POST /me/checkout/package` — `{ package_kind, package_id, promo_code?, location_id?, instructor_id?, cross_location_add_on? }`:
 
@@ -466,8 +507,11 @@ services/packages/purchase.ts
   ↓
 1. Load class_packages or pt_packages, validate status='active'
 2. Eligibility gates (mirror /me/packages/eligibility):
-   - class_packages.kind='trial' → reject 409 trial_already_used if client_packages row with kind='trial'
-     exists for this client (active OR expired). Defence-in-depth: the partial unique index will also catch.
+   - class_packages.kind='trial' → reject 409 trial_already_used if the client ever held a trial in the
+     trial's Entity (active OR expired), and 409 trial_not_eligible if they ever held any package of it
+     (`assertTrialEligible`, before any charge). Held packages with no catalogue source count against
+     every Entity. `grantPackage` repeats the first rule for every path that grants a trial, under the
+     client's `clients` row lock (`FOR NO KEY UPDATE`), because no unique index backs it any more.
    - class_packages.kind='unlimited' → assertPurchasableLocation(): location_id is REQUIRED
      (409 unlimited_requires_location). Nothing else: a member may hold any number of plans,
      homed at any Locations, running or Dormant (be/docs/adr/0010 retired
@@ -501,7 +545,11 @@ services/packages/purchase.ts
      currency: 'sgd',
      metadata: { kind: package_kind === 'class' ? 'class_package' : 'pt_package',
                  client_id, package_id, location_id, instructor_id, cross_location_sgd,
-                 applied_promotion_id, applied_promo_code_id }
+                 applied_promotion_id, applied_promo_code_id,
+                 credits_or_sessions, validity_days, duration_months, list_price_sgd }
+     — the last four are the sale's terms as checkout showed them (`services/packages/sold-terms.ts`),
+     frozen here because the catalogue row is admin-editable. The Purchase keeps the same metadata,
+     and the webhook grants from the Purchase's copy, so a Part Payment's Balance is granted on them too.
    }, { expires_at: matches the redemption hold when the code is capped, else the standard 24h })
 8. Insert stripe_payments: status='pending', kind, client_id, payment_intent_id
 9. Return { client_secret, effective_price_sgd, applied_promotion, applied_promo_code }
@@ -519,10 +567,16 @@ tx start
    source_class_package_id or source_pt_package_id,
    applied_promotion_id / applied_promo_code_id = intent.metadata (frozen — later edits won't rewrite),
    location_id = intent.metadata.location_id (unlimited only),
-   duration_months = the catalogue's duration, frozen (unlimited only),
+   duration_months = purchase.metadata.duration_months, frozen (unlimited only),
    cross_location_paid_sgd = intent.metadata.cross_location_sgd (unlimited only, nullable),
-   credits_or_sessions_remaining = (credit_bundle | trial ? credits : pt ? num_sessions : NULL),
-   validity_days = the catalogue's validity, frozen (every kind but unlimited),
+   credits_or_sessions_remaining = purchase.metadata.credits_or_sessions (NULL for unlimited),
+   validity_days = purchase.metadata.validity_days, frozen (every kind but unlimited),
+   list_price_sgd = purchase.metadata.list_price_sgd
+   (A Purchase from before checkout froze these terms carries no credits_or_sessions, validity_days or
+    duration_months, and is granted from the catalogue row as it stands, with an info log line. Terms
+    that are incomplete or malformed for the package's kind are refused, not granted: the delivery fails
+    and grants nothing, so the provider redelivers it, and an error line names the Purchase, the package
+    and the key at fault, for a human to repair the record by hand.)
    expires_at = NULL on every kind — every purchase lands Dormant and Activates on the
                 first booking it pays for (be/docs/adr/0004), whatever else the member
                 holds or has running (be/docs/adr/0010),
@@ -613,6 +667,7 @@ Members sign in with email and password through the Better Auth `client` pool (#
 
 1. fe-client `/register` collects `{ first_name, last_name, email, phone, gender, password }` (password 8–128 characters, confirmed on the page; gender optional to the API, any `client_gender` value, stored on the `clients` row) and asks the pool for a code: `POST /api/v1/auth/client/email-otp/send-verification-otp` `{ email, type: 'sign-in' }`.
 2. It sends the code with the details to **`POST /api/v1/public/members/register`** `{ email, otp, first_name, last_name, phone, gender?, password }` (`services/clients/register.ts`):
+   - The phone is held to the rule every member phone is (`services/clients/phone.ts`, as at Add customer and the profile edits): trimmed, 1–40 characters, an optional leading `+`, then digits grouped by spaces, hyphens or brackets, 7 to 15 digits in all. Anything else is 400 `phone_required` / `invalid_request` with a `message` the page shows, before the code is checked, so it costs no attempt.
    - 409 `already_member` if this studio already has a `clients` row for the address — sign in instead.
    - The code is checked; a wrong one is 400 `invalid_otp` / `otp_expired` (403 `too_many_attempts`) and writes nothing but the attempt.
    - Then, in one savepoint: this studio's `client_auth_users` row (a member of another studio has a separate login there, untouched — ADR 0006), its password (replacing any — the code just proved the email), the `clients` row with `auth_user_id`, the code spent, and the session — signed in through the pool's own `/sign-in/email`, so it meets the same origin check, rate limits, audit row and Tenant stamp as any sign-in.

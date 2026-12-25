@@ -1,4 +1,5 @@
 import assert from 'node:assert'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq } from 'drizzle-orm'
 import {
@@ -11,8 +12,8 @@ import {
 
 /**
  * Tenant isolation across every migrated surface — identity, policy, catalog and
- * schedule (#60), and the transactional core: bookings, check-ins, packages, the
- * credit ledger, finance and billing (#61).
+ * schedule, and the transactional core: bookings, check-ins, packages, the
+ * credit ledger, finance and billing.
  *
  * Two halves, for one reason:
  *
@@ -22,12 +23,11 @@ import {
  *   SQL. Tenant `acme` asking for classes, locations, instructors, class types
  *   or merch must never see northwind's.
  *
- * - **Writes go through the services.** These were written while every portal
- *   route sat behind a vendor JWT this harness could not mint, so the refusals are
- *   asserted one layer below the HTTP boundary, on exactly the functions those
- *   routes call, with the tenant the route would have passed. The harness's
- *   `signInAs` now signs in for real (#113); the signed-in half of isolation —
- *   a session from one studio refused at another — is `isolation-sessions.test.ts`.
+ * - **Writes go through the services.** The refusals are asserted one layer
+ *   below the HTTP boundary, on exactly the functions the portal routes call,
+ *   with the tenant the route would have passed. The signed-in half of
+ *   isolation — a session from one studio refused at another — is
+ *   `isolation-sessions.test.ts`.
  */
 
 const SOON = () => new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
@@ -98,7 +98,6 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
   let ptListSvc: typeof import('../services/pt-sessions/list')
   let ptCancelSvc: typeof import('../services/pt-sessions/cancel')
   let leaveSvc: typeof import('../services/leave/requests')
-  let inboxSvc: typeof import('../services/inbox')
   let flagsSvc: typeof import('../services/feature-flags')
 
   /** One studio's worth of rows: a class type, an instructor, a class, an item, a member. */
@@ -194,7 +193,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
       classId: cls.id,
     })
 
-    // The remaining-surfaces batch (#62): a workshop with one day and one tier,
+    // The remaining-surfaces batch: a workshop with one day and one tier,
     // and one pending leave request. Both are far enough out that the fixture
     // class cannot clash with them — a room conflict or a leave clash would
     // stand in for the tenant refusal these tests are about.
@@ -324,13 +323,6 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     await harness.db.execute(
       sql`DELETE FROM workshop_instructors WHERE workshop_id IN (${isolationWorkshops})`,
     )
-    // Before the workshops themselves — a cancellation files an inbox item that
-    // names the workshop it cancelled, and that is how it is found again.
-    await harness.db.execute(sql`
-      DELETE FROM inbox_items
-      WHERE payload ? 'isolation'
-         OR payload->>'workshopId' IN (SELECT id::text FROM (${isolationWorkshops}) w)
-    `)
     await harness.db.execute(sql`DELETE FROM workshops WHERE name LIKE '% Retreat' AND ${own}`)
     await harness.db.execute(sql`
       DELETE FROM leave_requests WHERE staff_user_id IN (
@@ -428,7 +420,6 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     ptListSvc = inTenantContext(await import('../services/pt-sessions/list'))
     ptCancelSvc = inTenantContext(await import('../services/pt-sessions/cancel'))
     leaveSvc = inTenantContext(await import('../services/leave/requests'))
-    inboxSvc = inTenantContext(await import('../services/inbox'))
     flagsSvc = await import('../services/feature-flags')
 
     // A run killed mid-flight leaves its fixtures behind, and their emails and
@@ -537,24 +528,20 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
   })
 
   test('a request that names no tenant is refused, not answered as tenant #1', async () => {
-    // This asserted the opposite while the platform still had one studio, and
-    // the assertion was the bug: answering as tenant #1 meant a caller that
-    // forgot to say whose data it wanted got northwind's, plausibly and
-    // silently. Nothing legitimate lands here — health, the webhooks, the super
-    // portal and tenant lookup are exempted before this middleware runs — so the
-    // absence is always a caller bug and 400 is what surfaces it.
+    // Answering as tenant #1 would mean a caller that forgot to say whose
+    // data it wanted got northwind's, plausibly and silently. Nothing legitimate
+    // lands here — health, the webhooks, the super portal and tenant lookup are
+    // exempted before this middleware runs — so the absence is always a caller
+    // bug and 400 is what surfaces it.
     const res = await harness.app.request('/api/v1/public/class-types')
     assert.equal(res.status, 400)
     assert.deepEqual(await res.json(), { error: 'tenant_required' })
   })
 
   test('a write that names no tenant is refused', async () => {
-    // The inverse of what the expand phase asserted here. While the services
-    // were being scoped batch by batch, `tenant_id` defaulted to tenant #1 so an
-    // un-migrated writer kept behaving as it always had. Every batch has landed,
-    // so #63 dropped that default — and a default that silently files somebody
-    // else's booking under the first tenant is exactly the quiet failure the plan
-    // exists to avoid. The write now fails at the database instead.
+    // `tenant_id` has no default: a default that silently files somebody else's
+    // booking under the first tenant is exactly the quiet failure the plan exists
+    // to avoid. The write fails at the database instead.
     await assert.rejects(
       () =>
         harness.db
@@ -827,7 +814,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
   // ── identity ──────────────────────────────────────────────────────────────
 
   test("the member directory never shows another tenant's members", async () => {
-    const forTwo = await clientsSvc.listClients(two.tenantId, {})
+    const { rows: forTwo } = await clientsSvc.listClientsPage(two.tenantId, { page: 1, pageSize: 500 })
     const ids = forTwo.map(r => r.id)
     assert.ok(ids.includes(two.clientId))
     assert.ok(!ids.includes(one.clientId))
@@ -1099,7 +1086,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     // The tiles are a sum over exactly those rows, so a leak would show up here
     // as somebody else's revenue.
     assert.equal(forTwo.totals.gross_sgd, 200)
-    assert.ok(!financeCsvSvc.financeCsv(forTwo).includes(`${one.slug} Bundle`))
+    assert.ok(!financeCsvSvc.financeCsv(forTwo, 'Australia/Sydney').includes(`${one.slug} Bundle`))
   })
 
   // ── billing ───────────────────────────────────────────────────────────────
@@ -1121,7 +1108,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
 
   test('a payment record carries its tenant, and the unwind reads it off there', async () => {
     // The provider's event names an intent and nothing else, so the payment row
-    // is where the tenant has to come from — and since #92 the payment is also
+    // is where the tenant has to come from — and the payment is also
     // the only route to the Purchase everything else routes on. Both studios
     // hold a purchase of the same shape; refunding one must not touch the other.
     const intent = 'pi_isolation_refund'
@@ -1184,7 +1171,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     }
   })
 
-  // ── workshops (#62) ───────────────────────────────────────────────────────
+  // ── workshops ───────────────────────────────────────────────────────
 
   /**
    * Studio two's fixture member, signed in on its member app. Workshops are
@@ -1312,7 +1299,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.ok(day, "northwind's workshop day was deleted from acme")
   })
 
-  // ── PT (#62) ──────────────────────────────────────────────────────────────
+  // ── PT ──────────────────────────────────────────────────────────────
 
   test("a PT request cannot be filed against another tenant's package", async () => {
     await assert.rejects(
@@ -1384,7 +1371,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.equal(notFound.found, false)
   })
 
-  // ── leave (#62) ───────────────────────────────────────────────────────────
+  // ── leave ───────────────────────────────────────────────────────────
 
   test("leave pools and requests belong to the staff member's own studio", async () => {
     // A Pool is materialised under the staff member's lock, so a cross-tenant
@@ -1477,10 +1464,10 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     )
   })
 
-  // ── content, inbox and the switchboard (#62) ──────────────────────────────
+  // ── content and the switchboard ─────────────────────────────────────
 
-  test('every tenant owns its own email templates, waiver and home page', async () => {
-    for (const table of [schema.emailTemplates, schema.waiver, schema.marketingContent]) {
+  test('every tenant owns its own email templates and home page', async () => {
+    for (const table of [schema.emailTemplates, schema.marketingContent]) {
       const rows = await harness.db.select().from(table as any)
       const tenants = new Set(rows.map((r: any) => r.tenantId))
       assert.ok(tenants.has(one.tenantId))
@@ -1488,14 +1475,14 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     }
 
     // The pair, not the slug, is what a template is found by: editing one
-    // studio's `welcome` must leave the other studio's alone.
+    // studio's `password_reset` must leave the other studio's alone.
     await harness.db
       .update(schema.emailTemplates)
       .set({ subject: 'isolation probe' })
       .where(
         and(
           eq(schema.emailTemplates.tenantId, two.tenantId),
-          eq(schema.emailTemplates.slug, 'welcome'),
+          eq(schema.emailTemplates.slug, 'password_reset'),
         ),
       )
     try {
@@ -1505,10 +1492,11 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
         .where(
           and(
             eq(schema.emailTemplates.tenantId, one.tenantId),
-            eq(schema.emailTemplates.slug, 'welcome'),
+            eq(schema.emailTemplates.slug, 'password_reset'),
           ),
         )
-      assert.notEqual(theirs?.subject, 'isolation probe')
+      assert.ok(theirs, 'the other studio holds the template')
+      assert.notEqual(theirs.subject, 'isolation probe')
     } finally {
       const { seedEmailTemplates } = await import('../db/seed/email-templates')
       await seedEmailTemplates(harness.db, {
@@ -1520,33 +1508,90 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     }
   })
 
-  test("an inbox item is filed under, and marked read by, its own tenant", async () => {
-    const { id } = await inboxSvc.insertInbox(one.tenantId, {
-      type: 'admin_cancel_workshop',
-      payload: { isolation: true, workshopId: one.workshopId },
-    })
+  test("CPS-18 mail to acme's ClassPass address is never visible to northwind, even the same email forwarded to both", async () => {
+    const { withTenant } = await import('../db')
+    const { classPassEmail } = await import('./classpass-email')
+    const receive = await import('../services/classpass/receive')
+    const settings = await import('../services/classpass/settings')
+    const inOne = <T>(fn: () => Promise<T>) => withTenant(one.tenantId, fn)
+    const inTwo = <T>(fn: () => Promise<T>) => withTenant(two.tenantId, fn)
+
     try {
-      const [filed] = await harness.db
-        .select()
-        .from(schema.inboxItems)
-        .where(eq(schema.inboxItems.id, id))
-      assert.equal(filed?.tenantId, one.tenantId)
+      const oneBefore = await inOne(() => settings.readClassPass(one.tenantId))
+      const twoBefore = await inTwo(() => settings.readClassPass(two.tenantId))
 
-      await inboxSvc.markRead(two.tenantId, id, two.instructorId)
-      const [afterForeign] = await harness.db
-        .select()
-        .from(schema.inboxItems)
-        .where(eq(schema.inboxItems.id, id))
-      assert.equal(afterForeign?.readAt, null, "acme marked northwind's notification read")
+      const email = classPassEmail()
+      await inTwo(() => receive.receiveClassPassEmail(two.tenantId, email))
+      const oneAfter = await inOne(() => settings.readClassPass(one.tenantId))
+      assert.deepEqual(oneAfter.counts, oneBefore.counts)
+      // A booking email with acme's import off: kept there for review (`import_off`).
+      assert.equal((await inTwo(() => settings.readClassPass(two.tenantId))).counts.review, twoBefore.counts.review + 1)
 
-      await inboxSvc.markRead(one.tenantId, id, one.instructorId)
-      const [afterOwn] = await harness.db
+      // Two studios forwarding one email each keep their own copy: the
+      // Message-ID is unique per studio, not across them.
+      const atNorthwind = await inOne(() => receive.receiveClassPassEmail(one.tenantId, email))
+      assert.equal(atNorthwind.duplicate, false)
+
+      // Northwind's context, naming acme: RLS lets it see and change none of acme's rows.
+      const crossRead = await inOne(() => settings.readClassPass(two.tenantId)).catch((err: unknown) => err)
+      assert.ok(crossRead instanceof Error, 'reading another studio\'s ClassPass settings is refused')
+      const rows = await harness.db
         .select()
-        .from(schema.inboxItems)
-        .where(eq(schema.inboxItems.id, id))
-      assert.ok(afterOwn?.readAt)
+        .from(schema.classpassInboundEmails)
+        .where(eq(schema.classpassInboundEmails.messageId, email.messageId))
+      assert.deepEqual(rows.map(r => r.tenantId).sort(), [one.tenantId, two.tenantId].sort())
     } finally {
-      await harness.db.delete(schema.inboxItems).where(eq(schema.inboxItems.id, id))
+      for (const tenantId of [one.tenantId, two.tenantId]) {
+        await harness.db.delete(schema.classpassInboundEmails).where(eq(schema.classpassInboundEmails.tenantId, tenantId))
+        await harness.db.delete(schema.classpassSettings).where(eq(schema.classpassSettings.tenantId, tenantId))
+      }
+    }
+  })
+
+  test("CPS-26 northwind and acme each map the same ClassPass location name to their own Location, and neither sees, changes or maps to the other's", async () => {
+    const { withTenant } = await import('../db')
+    const mappings = await import('../services/classpass/locations')
+    const inOne = <T>(fn: () => Promise<T>) => withTenant(one.tenantId, fn)
+    const inTwo = <T>(fn: () => Promise<T>) => withTenant(two.tenantId, fn)
+    const name = `isolation ${randomUUID().slice(0, 8)} - harbour`
+
+    try {
+      const atOne = await inOne(() => mappings.addClassPassLocationMapping(one.tenantId, { locationName: name, locationId: one.locationId }))
+      // The same name is unique per studio, not across them.
+      const atTwo = await inTwo(() => mappings.addClassPassLocationMapping(two.tenantId, { locationName: name, locationId: two.locationId }))
+
+      const listedAtOne = await inOne(() => mappings.listClassPassLocationMappings(one.tenantId))
+      assert.ok(listedAtOne.some(m => m.id === atOne.id))
+      assert.equal(listedAtOne.some(m => m.id === atTwo.id), false)
+
+      // Northwind, naming acme's mapping or acme's Location, finds nothing.
+      await assert.rejects(
+        inOne(() => mappings.changeClassPassLocationMapping(one.tenantId, atTwo.id, { locationId: one.locationId })),
+        (err: any) => err.code === 'classpass_mapping_not_found',
+      )
+      await assert.rejects(
+        inOne(() => mappings.removeClassPassLocationMapping(one.tenantId, atTwo.id)),
+        (err: any) => err.code === 'classpass_mapping_not_found',
+      )
+      await assert.rejects(
+        inOne(() => mappings.changeClassPassLocationMapping(one.tenantId, atOne.id, { locationId: two.locationId })),
+        (err: any) => err.code === 'location_not_found',
+      )
+      // Northwind's context, naming acme: RLS shows it none of acme's rows.
+      assert.deepEqual(await inOne(() => mappings.listClassPassLocationMappings(two.tenantId)).catch(() => []), [])
+
+      const rows = await harness.db
+        .select()
+        .from(schema.classpassLocationMappings)
+        .where(eq(schema.classpassLocationMappings.locationName, name))
+      assert.deepEqual(
+        rows.map(r => [r.tenantId, r.locationId]).sort(),
+        [[one.tenantId, one.locationId], [two.tenantId, two.locationId]].sort(),
+      )
+    } finally {
+      await harness.db
+        .delete(schema.classpassLocationMappings)
+        .where(eq(schema.classpassLocationMappings.locationName, name))
     }
   })
 

@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -12,11 +13,20 @@ import { usePathname, useRouter } from "next/navigation";
 import { AccessDenied } from "@/components/auth/access-denied";
 import { authFailure } from "@/lib/access-refusal";
 import { ApiError, makeApi, type Api } from "@/lib/api";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { reportError } from "@/lib/report-error";
 import { knownPermissions, mayDo, type InstructorPermission } from "@/lib/instructor-permissions";
 import { runsStudio } from "@/lib/staff-role";
 import { sessionTenantRefusal } from "@/lib/session-tenant";
 import { getPortalToken, signOutPortal, usePortalSession } from "@/lib/portal-auth";
+import {
+  assertLoadedInFull,
+  confirmArchive,
+  latestRead,
+  locationsToManage,
+  workspaceLocations,
+  type FullListStatus,
+} from "@/lib/location-list";
 import type { Location, StaffRole, StaffUser } from "@/types";
 
 /**
@@ -34,6 +44,7 @@ interface AuthMePayload {
   name: string;
   role: StaffRole;
   status: "pending" | "active" | "archived";
+  photo_url: string | null;
   /** The Instructor Permissions held: all three for an Admin (be/docs/adr/0012). */
   permissions?: string[];
   locations: Array<{ id: string; name: string; address: string | null }>;
@@ -61,13 +72,26 @@ function locationFromApi(row: LocationApiRow): Location {
 
 interface WorkspaceContextValue {
   loading: boolean;
+  /** Who is signed in could not be read (neither a sign-out nor a refusal): Try again is `refresh`. */
+  meFailed: boolean;
   currentStaff: StaffUser | null;
   role: StaffRole | null;
   /** The Instructor Permissions `me` reported, known keys only. */
   permissions: InstructorPermission[];
   /** Whether the signed-in staff member may do what `key` grants (`mayDo`). */
   may: (key: InstructorPermission) => boolean;
-  locations: Location[]; // all locations (incl archived) for admin views
+  /**
+   * What the workspace switcher and read-only screens list: the full list once
+   * it has loaded, the staff payload's short list (names, no phone or Maps link)
+   * until then. Never edit a location from this; use `manageableLocations`.
+   */
+  locations: Location[];
+  /** Every location, archived included, from the full read: empty unless it has loaded. */
+  manageableLocations: Location[];
+  /** Whether the full list has loaded; edit, archive and restore wait for "loaded". */
+  locationsStatus: FullListStatus;
+  /** Reads the full list again after it failed. */
+  retryLocations: () => Promise<void>;
   accessibleLocations: Location[];
   activeLocation: Location | null;
   activeLocationId: string | null;
@@ -84,6 +108,8 @@ interface WorkspaceContextValue {
   allStaff: StaffUser[]; // unused in prod; kept for DevRoleSwitcher compat
   api: Api | null;
   refresh: () => Promise<void>;
+  /** After the signed-in staff member uploads or removes their own picture. */
+  setOwnPhoto: (photoUrl: string | null) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -113,6 +139,8 @@ export function WorkspaceProvider({
   const pathname = usePathname();
 
   const [loading, setLoading] = useState(true);
+  // `/portal/auth/me` failed for a reason that is neither a sign-out nor a refusal.
+  const [meFailed, setMeFailed] = useState(false);
   /**
    * The backend's refusal code, when it has told us this session may not be
    * here. Held rather than acted on: a 403 is an answer about *this account on
@@ -122,7 +150,27 @@ export function WorkspaceProvider({
   const [currentStaff, setCurrentStaff] = useState<StaffUser | null>(null);
   // Read on every `me`, so a switch an Admin flipped shows after the next load.
   const [permissions, setPermissions] = useState<InstructorPermission[]>([]);
-  const [locations, setLocations] = useState<Location[]>([]);
+  // The staff payload's locations: names and addresses only. Kept apart from
+  // the full list, which a failed read must never be replaced by.
+  const [shortLocations, setShortLocations] = useState<Location[]>([]);
+  const [fullLocations, setFullLocations] = useState<Location[] | null>(null);
+  const [fullStatus, setFullStatus] = useState<"loading" | "loaded" | "failed">(
+    "loading",
+  );
+  // Which read of the full list may still land (see `latestRead`).
+  const fullReads = useRef(latestRead());
+  // Forgets the full list: rows gone, status back to loading (a read is due, so
+  // neither "loaded" over no rows nor an old failure stays), and any read still
+  // in flight cancelled so it cannot land on the next session.
+  const resetFullLocations = useCallback(() => {
+    fullReads.current.cancel();
+    setFullLocations(null);
+    setFullStatus("loading");
+  }, []);
+  const locations = useMemo(
+    () => workspaceLocations(shortLocations, fullLocations),
+    [shortLocations, fullLocations],
+  );
   const [activeLocationId, setActiveLocationIdState] = useState<string | null>(
     null,
   );
@@ -159,6 +207,7 @@ export function WorkspaceProvider({
   const loadMe = useCallback(async () => {
     if (!api) return;
     setLoading(true);
+    setMeFailed(false);
     try {
       const me = await api.get<AuthMePayload>("/portal/auth/me");
       const accessible = me.locations.map(l => ({
@@ -175,9 +224,10 @@ export function WorkspaceProvider({
         email: me.email,
         role: me.role,
         status: me.status,
+        photoUrl: me.photo_url,
       });
       setPermissions(knownPermissions(me.permissions));
-      setLocations(accessible);
+      setShortLocations(accessible);
       setDenied(null);
     } catch (err) {
       const failure =
@@ -202,16 +252,20 @@ export function WorkspaceProvider({
       if (failure.kind === "denied") {
         setDenied({ reason: failure.reason });
         setCurrentStaff(null);
-        setLocations([]);
+        setShortLocations([]);
+        resetFullLocations();
         return;
       }
-      // Network or unexpected — leave staff null so UI shows error/empty
-      // state. Re-thrown errors here would crash the whole admin app.
+      // Network or unexpected — leave staff null and say the workspace could
+      // not be loaded (`meFailed`), with Try again; a spinner that never ends
+      // would not. Re-thrown errors here would crash the whole admin app. A
+      // maintenance answer is the maintenance screen's to show.
       reportError(err, { scope: "workspace-auth-me" });
+      if (!answeredElsewhere(err)) setMeFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [api, signOutToLogin]);
+  }, [api, signOutToLogin, resetFullLocations]);
 
   // Once the session is known, fetch /auth/me — or send a signed-out visitor to
   // sign in, remembering where they were going.
@@ -220,7 +274,8 @@ export function WorkspaceProvider({
     if (!isSignedIn) {
       setLoading(false);
       setCurrentStaff(null);
-      setLocations([]);
+      setShortLocations([]);
+      resetFullLocations();
       setDenied(null);
       const next = `${pathname ?? ""}${window.location.search}`;
       router.replace(`/login?next=${encodeURIComponent(next)}`);
@@ -229,7 +284,8 @@ export function WorkspaceProvider({
     if (tenantRefusal) {
       setLoading(false);
       setCurrentStaff(null);
-      setLocations([]);
+      setShortLocations([]);
+      resetFullLocations();
       setDenied({ reason: tenantRefusal });
       return;
     }
@@ -237,19 +293,28 @@ export function WorkspaceProvider({
     // `pathname` is read, not watched: moving between pages while signed out is
     // already a redirect, and re-running the load on every navigation is not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn, tenantRefusal, loadMe, router]);
+  }, [isLoaded, isSignedIn, tenantRefusal, loadMe, router, resetFullLocations]);
 
   // For a studio admin, additionally fetch ALL locations (incl. archived) so the
   // Locations page + manage dialog can render archived rows.
   const refreshAllLocations = useCallback(async () => {
     if (!api || !currentStaff || !runsStudio(currentStaff.role)) return;
+    // Reads can overlap (a mutation refreshes while a Retry is in flight): only
+    // the latest one lands, success or failure.
+    const read = fullReads.current.begin();
     try {
       const data = await api.get<{ locations: LocationApiRow[] }>(
         "/portal/admin/locations",
         { include_archived: "true" },
       );
-      setLocations(data.locations.map(locationFromApi));
+      if (!fullReads.current.isCurrent(read)) return;
+      setFullLocations(data.locations.map(locationFromApi));
+      setFullStatus("loaded");
     } catch (err) {
+      if (!fullReads.current.isCurrent(read)) return;
+      // Still reported. The short list keeps the switcher working, but it is
+      // not the full list: edit, archive and restore wait for a read that works.
+      setFullStatus("failed");
       reportError(err, { scope: "workspace-all-locations" });
     }
   }, [api, currentStaff]);
@@ -258,10 +323,22 @@ export function WorkspaceProvider({
     void refreshAllLocations();
   }, [refreshAllLocations]);
 
+  const retryLocations = useCallback(async () => {
+    setFullStatus("loading");
+    await refreshAllLocations();
+  }, [refreshAllLocations]);
+
+  const locationsStatus: FullListStatus =
+    currentStaff && runsStudio(currentStaff.role) ? fullStatus : "idle";
+  const manageableLocations = useMemo(
+    () => locationsToManage(locationsStatus, fullLocations),
+    [locationsStatus, fullLocations],
+  );
+
   const accessibleLocations = useMemo(() => {
     if (!currentStaff) return [];
     // Every staff member works across all of the studio's active locations —
-    // matches the BE /auth/me rule. Location grants no longer narrow it.
+    // matches the BE /auth/me rule. Location grants do not narrow it.
     return locations.filter(l => !l.archivedAt);
   }, [locations, currentStaff]);
 
@@ -305,6 +382,9 @@ export function WorkspaceProvider({
   const updateLocation = useCallback(
     async (loc: Location) => {
       if (!api) return;
+      // The second guard: a row the full list did not give has a blank phone
+      // and Maps link that would be saved over the real ones.
+      assertLoadedInFull(fullLocations, locationsStatus, loc);
       await api.patch(`/portal/admin/locations/${loc.id}`, {
         name: loc.name,
         address: loc.address || null,
@@ -313,7 +393,7 @@ export function WorkspaceProvider({
       });
       await refreshAllLocations();
     },
-    [api, refreshAllLocations],
+    [api, fullLocations, locationsStatus, refreshAllLocations],
   );
 
   // Story 133: name what archiving strands before it happens. Here rather than
@@ -323,22 +403,14 @@ export function WorkspaceProvider({
     async (id: string) => {
       if (!api) return false;
       const loc = locations.find(l => l.id === id);
-      // The warning is informational — if the count can't be read, archiving
-      // still goes ahead rather than being blocked by it.
-      const count = await api
-        .get<{ count: number }>(`/portal/admin/locations/${id}/live-unlimited-count`)
-        .then(r => r.count)
-        .catch(() => 0);
-      if (
-        count > 0 &&
-        !window.confirm(
-          `${count} live Unlimited ${count === 1 ? "Plan calls" : "Plans call"} ` +
-            `${loc?.name ?? "this location"} home. Archiving it strands ` +
-            `${count === 1 ? "that member" : "those members"}. Archive anyway?`,
-        )
-      ) {
-        return false;
-      }
+      // The warning is informational: a count that can't be read does not block
+      // archiving, but it is said so, never taken as 0 (no one stranded).
+      const agreed = await confirmArchive(
+        () => api.get<{ count: number }>(`/portal/admin/locations/${id}/live-unlimited-count`),
+        loc?.name ?? "this location",
+        question => window.confirm(question),
+      );
+      if (!agreed) return false;
       await api.post(`/portal/admin/locations/${id}/archive`);
       await refreshAllLocations();
       return true;
@@ -367,6 +439,10 @@ export function WorkspaceProvider({
   const switchStaff = useCallback(() => {}, []);
   const updateStaffGrants = useCallback(() => {}, []);
 
+  const setOwnPhoto = useCallback((photoUrl: string | null) => {
+    setCurrentStaff(staff => (staff ? { ...staff, photoUrl } : staff));
+  }, []);
+
   const activeLocation = useMemo(
     () => accessibleLocations.find(l => l.id === activeLocationId) ?? null,
     [accessibleLocations, activeLocationId],
@@ -380,11 +456,15 @@ export function WorkspaceProvider({
 
   const value: WorkspaceContextValue = {
     loading,
+    meFailed,
     currentStaff,
     role: currentStaff?.role ?? null,
     permissions,
     may,
     locations,
+    manageableLocations,
+    locationsStatus,
+    retryLocations,
     accessibleLocations,
     activeLocation,
     activeLocationId,
@@ -398,6 +478,7 @@ export function WorkspaceProvider({
     allStaff: currentStaff ? [currentStaff] : [],
     api,
     refresh: loadMe,
+    setOwnPhoto,
   };
 
   // Replaces the shell rather than rendering inside it: every page under this

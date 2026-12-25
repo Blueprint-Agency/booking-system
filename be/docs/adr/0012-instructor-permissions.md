@@ -99,3 +99,11 @@ is per Tenant, like the staff row it hangs off.
   `take_pt_bookings` by #330, on every instructor PT request route, the queue read included;
   `manage_rosters` by #331, on member search, booking a member in, the waitlist routes and the
   booking cancel, gated where the instructor subtree mounts the factories it shares with the admin.
+
+## Amendment (2026-12-25): an Instructor marks no-shows on their own classes
+
+Marking a no-show, and undoing one, was an Admin's alone. An Instructor may now do both on a class
+they lead, the reach their check-in and cancel have (`assertMayWorkClass`); on anyone else's class it
+is `403 not_your_session`. It is attendance, so like check-in it is role membership and no switch
+gates it. A no-show still keeps the credit, and the Credit history names the Instructor. Marking one
+on a private session stays an Admin's; workshops have no no-shows.

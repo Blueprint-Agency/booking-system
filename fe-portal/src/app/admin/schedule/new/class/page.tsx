@@ -1,10 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
+import { toast } from "sonner";
 import { Button, Input, Label, PageHeader } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
+import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   ACCEPTS_ALL_DRAFT,
@@ -31,9 +33,16 @@ import {
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
-import { todayIso, currentHourTime } from "@/lib/formatters";
+import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
+import { atLocalTime } from "@/lib/local-day";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
-import { scheduleErrorMessage, slotFromParams } from "@/lib/schedule";
+import {
+  afterClassCreated,
+  classPrefillFromParams,
+  scheduleErrorMessage,
+  slotFromParams,
+} from "@/lib/schedule";
 import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
 import {
   fetchActiveClassTypes,
@@ -56,7 +65,8 @@ export default function NewClassPage() {
 
 function NewClassForm() {
   const router = useRouter();
-  const { api, activeLocationId } = useWorkspace();
+  const { api, activeLocationId, setActiveLocationId, accessibleLocations } = useWorkspace();
+  const timezone = useStudioZone();
   const waitlistsOn = useWaitlistsOn("admin");
   // Picking a slot on the timetable links here with that slot, so the form
   // opens on the day and time the admin already chose. The retired series
@@ -64,6 +74,10 @@ function NewClassForm() {
   const params = useSearchParams();
   const slot = slotFromParams(params);
   const [repeat, setRepeat] = useState(() => repeatWeeklyFromParams(params));
+  // A ClassPass review item's "Create class" also names a Location and a class
+  // type, and wants staff back on the ClassPass page afterwards.
+  const fromClassPass = classPrefillFromParams(params, [], []).fromClassPass;
+  const after = afterClassCreated(fromClassPass);
 
   const [classTypes, setClassTypes] = useState<CatalogClassType[]>([]);
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
@@ -79,8 +93,8 @@ function NewClassForm() {
   // With Repeat weekly on, `date` is the series' first date.
   const [date, setDate] = useState(slot?.date ?? "");
   const [lastDate, setLastDate] = useState("");
-  const [startTime, setStartTime] = useState(slot?.start ?? currentHourTime());
-  const [endTime, setEndTime] = useState(slot?.end ?? currentHourTime(1));
+  const [startTime, setStartTime] = useState(slot?.start ?? currentHourTime(timezone));
+  const [endTime, setEndTime] = useState(slot?.end ?? currentHourTime(timezone, 1));
   const [capacity, setCapacity] = useState<Capacity>({
     waitlist: 0,
     onlineBooking: 18,
@@ -107,6 +121,8 @@ function NewClassForm() {
         setClassTypes(ct);
         setInstructors(ins);
         setRooms(rm);
+        const wantedType = classPrefillFromParams(params, [], ct).classTypeId;
+        if (wantedType) setClassTypeId((picked) => picked || wantedType);
       } catch (err) {
         if (cancelled) return;
         setCatalogError(
@@ -117,7 +133,17 @@ function NewClassForm() {
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api]); // eslint-disable-line react-hooks/exhaustive-deps -- the address is read once, as the catalog arrives
+
+  // A Location named in the address switches the workspace to it, once, when it
+  // is one of the studio's live Locations: the form's Location is the workspace's.
+  const locationPrefilled = useRef(false);
+  useEffect(() => {
+    if (locationPrefilled.current || accessibleLocations.length === 0) return;
+    locationPrefilled.current = true;
+    const wanted = classPrefillFromParams(params, accessibleLocations, []).locationId;
+    if (wanted && wanted !== activeLocationId) setActiveLocationId(wanted);
+  }, [accessibleLocations, activeLocationId, setActiveLocationId, params]);
 
   // Location is driven by the workspace switcher in the top nav — keep this
   // state in sync so room filtering and the create payload stay correct.
@@ -141,8 +167,8 @@ function NewClassForm() {
     }
     if (!date || !lastDate) return "Pick a first and a last date.";
     if (endTime <= startTime) return "End time must be after start time.";
-    const ruleProblem = packageRuleProblem(packageRule);
-    if (ruleProblem) return ruleProblem;
+    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    if (problem) return problem;
     return {
       class_type_id: classTypeId,
       main_instructor_id: mainInstructorId,
@@ -173,22 +199,26 @@ function NewClassForm() {
     e.preventDefault();
     if (!api) return;
     if (repeat) {
-      if (await series.create()) router.push("/admin/schedule");
+      if (await series.create()) {
+        if (after.toast) toast.success(after.toast);
+        router.push(after.href);
+      }
       return;
     }
     if (!classTypeId || !mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
     void difficulty;
 
-    const startsAt = new Date(`${date}T${startTime}:00`);
-    const endsAt = new Date(`${date}T${endTime}:00`);
+    // Wall times at the studio, whatever zone this browser is in.
+    const startsAt = atLocalTime(timezone, date, startTime);
+    const endsAt = atLocalTime(timezone, date, endTime);
     if (endsAt <= startsAt) {
       setSubmitError("End time must be after start time.");
       return;
     }
-    const ruleProblem = packageRuleProblem(packageRule);
-    if (ruleProblem) {
-      setSubmitError(ruleProblem);
+    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    if (problem) {
+      setSubmitError(problem);
       return;
     }
 
@@ -213,9 +243,10 @@ function NewClassForm() {
         instructor_pay_sgd: payOrNull(mainPay),
         package_rule: packageRuleBody(packageRule),
       });
-      router.push("/admin/schedule");
+      if (after.toast) toast.success(after.toast);
+      router.push(after.href);
     } catch (err) {
-      setSubmitError(scheduleErrorMessage(err, "Failed to create class"));
+      setSubmitError(scheduleErrorMessage(err, "Failed to create class", timezone));
       setSubmitting(false);
     }
   }
@@ -223,10 +254,10 @@ function NewClassForm() {
   return (
     <div className="mx-auto max-w-3xl">
       <Link
-        href="/admin/schedule"
+        href={after.href}
         className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
       >
-        <ArrowLeft className="h-3.5 w-3.5" /> Back to Schedule
+        <ArrowLeft className="h-3.5 w-3.5" /> {fromClassPass ? "Back to ClassPass" : "Back to Schedule"}
       </Link>
       <PageHeader
         title="New class"
@@ -352,7 +383,8 @@ function NewClassForm() {
                 id="d"
                 required
                 type="date"
-                min={todayIso()}
+                min={todayIso(timezone)}
+                max={LATEST_DATE}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
               />
@@ -418,7 +450,7 @@ function NewClassForm() {
         )}
 
         <div className="flex justify-end gap-2">
-          <Link href="/admin/schedule">
+          <Link href={after.href}>
             <Button type="button" variant="ghost">
               Cancel
             </Button>

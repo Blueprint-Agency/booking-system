@@ -25,9 +25,9 @@ The single backend serves **both** `fe-portal` and `fe-client`. `fe-portal` is t
 | Database | **Postgres** |
 | Validation | **Zod** |
 | Auth | **Better Auth**, self-hosted — three pools on separate tables: `client`, `staff`, `platform` (per §15b session isolation). Bearer sessions. See `docs/adr/0004-self-hosted-auth-with-better-auth.md` |
-| File storage | **Cloudflare R2** (S3-compatible via `@aws-sdk/client-s3`) — presigned PUT for public imagery, server-side upload + signed GET for private documents (§6c) |
+| File storage | **Cloudflare R2** (S3-compatible via `@aws-sdk/client-s3`) — server-side multipart upload for imagery (merch photos, Profile pictures) and private documents, signed GET for the documents (§6c) |
 | Background jobs | **`node-cron`** for non-critical periodic jobs (reminders, expiry sweeps); **BullMQ** (Redis-backed) added when the durable refund flow lands. Until then, no Redis dependency. |
-| Email | **Resend** HTTP API (transactional, 22 templates per §17). One API key, two envelope addresses on the platform's verified domain — see §6d. |
+| Email | **Resend** HTTP API (transactional; each studio's seeded templates, each switchable on or off by the studio unless locked — §4j `email_switches`). One API key, one envelope address on the platform's verified domain — see §6d. |
 | Payments | **Stripe** (Payment Intents + Refund API; no Subscriptions in v1) |
 
 ---
@@ -69,14 +69,12 @@ be/
     │   │   ├── # availability.ts      # REMOVED in v1 — see §4f (replaced by pt_requests)
     │   │   ├── bookings.ts            # bookings, cancellations, check_ins
     │   │   ├── ledger.ts              # manual_adjustments, credit_movements, audit_log, audit_log_archive, stripe_payments
-    │   │   ├── content.ts             # email_templates, email_log, waiver, waiver_signatures, marketing_content
-    │   │   ├── inbox.ts               # inbox_items
+    │   │   ├── content.ts             # email_templates, email_switches, email_log, marketing_content
     │   │   ├── ops.ts                 # feature_flags
     │   │   └── relations.ts           # All Drizzle `relations()` declarations
     │   ├── seed/
     │   │   ├── run.ts                 # Orchestrator (idempotent)
-    │   │   ├── email-templates.ts     # Seed 22 default templates per §17b
-    │   │   ├── waiver.ts              # Seed placeholder waiver body per §18a
+    │   │   ├── email-templates.ts     # Test fixture: the old email_templates rows (§4j)
     │   │   ├── marketing.ts           # Seed marketing_content singleton with placeholder copy
     │   │   └── policy.ts              # Seed defaults: global_policy, pt_booking_config
     │   └── migrations/                # drizzle-kit-generated SQL
@@ -95,15 +93,13 @@ be/
     │   │   │   ├── promotions.ts      # CRUD nested under class_packages / pt_packages / workshops (§5d, §19)
     │   │   │   ├── workshops.ts       # workshops CRUD + days + tiers + tier_day junction (§19)
     │   │   │   ├── schedule.ts        # class create/edit/admin-cancel + workshop admin-cancel (§7)
-    │   │   │   ├── pt-requests.ts     # PT Request triage queue — approve/decline/schedule (§9)
+    │   │   │   ├── pt-requests.ts     # PT Request triage queue — schedule/cancel; a request is never declined (§9)
     │   │   │   ├── pt-sessions.ts     # admin cancel of confirmed PT sessions
     │   │   │   ├── bookings.ts        # admin cancel + roster
     │   │   │   ├── check-in.ts        # generic page + per-session (§11)
-    │   │   │   ├── inbox.ts           # list, mark read, approve/decline PT (§13)
     │   │   │   ├── clients.ts         # list, profile, status toggle, adjustments (§16)
     │   │   │   ├── staff.ts           # list, invite, revoke, archive, resend invite (§15)
-    │   │   │   ├── notifications.ts   # email template editor (§17)
-    │   │   │   ├── waiver.ts          # edit waiver text + signed count (§18)
+    │   │   │   ├── emails.ts          # list the studio's emails, switch one on or off
     │   │   │   ├── marketing.ts       # edit hero / pricing / footer copy
     │   │   │   └── feature-flags.ts   # toggle ops flags
     │   │   └── instructor/            # gated by require-role('instructor'|'admin')
@@ -113,17 +109,16 @@ be/
     │   │       ├── check-in.ts        # own (QR + code + manual)
     │   │       ├── pt-requests.ts     # PT requests for own sessions
     │   │       │  # availability.ts   # REMOVED — Availability system gone (§4f)
-    │   │       └── profile.ts         # own bio / photo
+    │   │       └── profile.ts         # own bio (the picture is portal/profile.ts, every staff member's)
     │   │
     │   ├── client/                    # Owned by fe-client dev — client pool session + require-active
     │   │   ├── index.ts               # Mounts all client routers under /api/v1/me
-    │   │   ├── me.ts                  # profile, dashboard (§16, fe-client /account)
+    │   │   ├── me.ts                  # profile (§16, fe-client /account)
     │   │   ├── catalog.ts             # browse classes, workshops, packages, instructor availability for PT picker
     │   │   ├── bookings.ts            # book + cancel + view own + QR
     │   │   ├── pt-sessions.ts         # submit request + view own + cancel
     │   │   ├── purchases.ts           # initiate Stripe checkout (package or workshop)
     │   │   ├── receipts.ts            # own Receipts: list (dates, pages) + one (#384) + its PDF (#386)
-    │   │   ├── waiver.ts              # read for sign + sign endpoint
     │   │   └── referral.ts            # own referral code + conversion stats
     │   │
     │   ├── public/                    # Unauthenticated reads — no session required
@@ -151,8 +146,7 @@ be/
     │   ├── pt-sessions/
     │   │   ├── request.ts             # Client submits pt_requests row (no inbox insert in v1)
     │   │   ├── schedule.ts            # scheduleFromRequest — converts pt_requests → pt_sessions + bookings
-    │   │   ├── decline.ts             # Decline / expire / cancel a pt_requests row
-    │   │   └── cancel.ts              # Cancel a confirmed pt_sessions row
+    │   │   └── cancel.ts              # Cancel a pt_requests row (pending or scheduled) and its pt_sessions row; the expiry sweep ends a lapsed pending one here
     │   ├── promotions/
     │   │   └── resolve.ts             # bestPriceFor(parent_type, parent_id) — best-price-wins resolver
     │   ├── packages/
@@ -177,8 +171,6 @@ be/
     │   │   ├── profile.ts             # GET/PATCH self profile
     │   │   ├── dashboard.ts           # Next-up + balances aggregation
     │   │   └── admin-views.ts         # List + detail aggregations for admin clients page
-    │   ├── inbox.ts                   # Insert / mark read / resolve action
-    │   ├── waiver.ts                  # Read singleton + sign
     │   ├── marketing.ts               # Read + update marketing_content
     │   ├── referrals.ts               # Code generate + conversion grant via manual_adjustments
     │   └── feature-flags.ts           # Read (cached) + toggle
@@ -200,13 +192,13 @@ be/
     │   ├── stripe.ts                  # Stripe SDK + signed webhook verification
     │   ├── r2.ts                      # S3 client + private-bucket put + signed-GET helpers
     │   ├── mailer.ts                  # Resend transport (API key + two from-addresses from env) + send wrapper
-    │   ├── time.ts                    # SGT (`Asia/Singapore`) conversions
+    │   ├── studio-time.ts             # The studio's clock: its zone (`tenants.timezone`) is an argument — calendar day, wall time → instant, day window, N days ahead, cached formatter
     │   ├── richtext.ts                # Sanitise/render rich text bodies (waiver, workshop description, email)
     │   ├── capacity.ts                # `getBookedCount(classId | workshopTierId)` query helpers
     │   └── feature-flags-cache.ts     # In-memory cache populated at boot + on toggle
     │
     ├── jobs/
-    │   ├── cron.ts                    # `node-cron` registrations — daily 03:00 SGT
+    │   ├── cron.ts                    # `node-cron` registrations — a 15-minute tick that asks each Tenant whether it is its hour (`jobs/local-time.ts`)
     │   ├── handlers/
     │   │   ├── checkin-nag.ts         # Every 15 min — sessions ended 24h ago with `pending` check-in (built as services/bookings/check-in-nag.ts)
     │   │   ├── credit-expiry.ts       # Daily — client_packages expiring in ~7 days
@@ -252,7 +244,7 @@ The `portal/*` prefix mirrors the `staff` pool boundary: one auth gate for both 
 
 Per-audience endpoint enumeration, mount internals, middleware stacks, and business flows are documented in:
 
-- **`be-portal.md`** — staff auth (admin + instructor), endpoint tables per route file, portal-driven flows (staff invitations, schedule create, admin cancel + refund fanout, manual adjustments, PT approval, inbox, etc.).
+- **`be-portal.md`** — staff auth (admin + instructor), endpoint tables per route file, portal-driven flows (staff invitations, schedule create, admin cancel + refund fanout, manual adjustments, PT approval, etc.).
 - **`be-client.md`** — member auth + verification gate, public reads, client endpoints, client-driven flows (registration, booking, self-cancel, purchases, referral conversion).
 
 ### File ownership
@@ -279,6 +271,7 @@ All tables use `id uuid primary key default gen_random_uuid()` unless noted. Tim
 | name | text | not null |
 | phone | text | not null |
 | gender | enum `client_gender` | nullable — values: `female`, `male`, `non_binary`, `prefer_not_to_say`. Optional at registration. |
+| photo_r2_key | text | nullable — the member's own **Profile picture**, `t/<tenant id>/avatars/<uuid>.<ext>`, set only by the member (§6c). Served as `photo_url`. |
 | dob | date | nullable — optional at registration; client may add later via `/account/profile`. |
 | status | enum `client_status` | not null, default `'active'` — values: `active`, `suspended` |
 | suspended_at | timestamptz | nullable |
@@ -301,6 +294,7 @@ All tables use `id uuid primary key default gen_random_uuid()` unless noted. Tim
 | name | text | not null |
 | role | enum `staff_role` | not null — `admin`, `instructor`. Rank is admin > instructor: nobody edits a staff member who outranks them, and only an admin changes a role (`services/auth/staff-rank.ts`). See `be/docs/adr/0006-two-staff-roles.md`. |
 | status | enum `staff_status` | not null, default `'pending'` — `pending`, `active`, `archived` |
+| photo_r2_key | text | nullable — the staff member's own **Profile picture**, admins and instructors alike, set only by them (§6c). Moved here from `instructors` (#471). Served as `photo_url`. |
 | annual_leave_days | int | not null, default 14 — **Assigned Days**, annual. Per staff member, admins included, set on the staff profile by an admin. The input to next year's Pool, not a balance (#315). |
 | medical_leave_days | int | not null, default 14 — Assigned Days, medical. |
 | study_leave_days | int | not null, default 7 — Assigned Days, study. |
@@ -313,7 +307,7 @@ All tables use `id uuid primary key default gen_random_uuid()` unless noted. Tim
 
 **Hard delete: never** (per §15c). Archive only. Email uniqueness enforces "one email = one staff account."
 
-**Workspace semantics.** `locations.id` doubles as the workspace identifier referenced here. All workspace-scoped portal reads (Schedule, Workshops, Check-in, Inbox) filter by the selected location — see `be-portal.md` §1 for the middleware contract. An admin may select any of the studio's active locations; there are no per-staff location grants (the `granted_location_ids` column was dropped in the two-roles migration — ADR 0006).
+**Workspace semantics.** `locations.id` doubles as the workspace identifier referenced here. All workspace-scoped portal reads (Schedule, Workshops, Check-in) filter by the selected location — see `be-portal.md` §1 for the middleware contract. An admin may select any of the studio's active locations; there are no per-staff location grants (the `granted_location_ids` column was dropped in the two-roles migration — ADR 0006).
 
 **Last-admin guard.** Archiving a staff member, or changing their role away from `admin`, is refused when the target is the studio's only active admin — `role = 'admin'`, `status = 'active'`, not soft-deleted. The count and the write run in one transaction, so two concurrent removals cannot both pass. Delete requires an already-archived row and so needs no check of its own; signing a staff member out everywhere is not guarded. Changing your own role and archiving yourself stay refused. The guard lives in one place in the staff service, and every removal path calls it.
 
@@ -340,6 +334,11 @@ All tables use `id uuid primary key default gen_random_uuid()` unless noted. Tim
 id, name (text, not null), address (text), gmaps_url (text), phone (text), archived_at (nullable).
 **Indexes:** `(archived_at)`.
 
+#### `entities` — what a studio sells packages under (Yoga, Pilates)
+
+id, name (text, not null), slug (text, not null), position (integer, not null), archived_at (nullable), created_at, updated_at. Every studio has at least one; each studio created, restored or migrated starts with "All classes" (migration 0143, `provisionTenant`, an archive that predates the table).
+**Indexes:** `(tenant_id, position)`; unique `(tenant_id, lower(name))` and `(tenant_id, lower(slug))`, each **among non-archived rows only**, so an archived Entity gives its name and slug back. Nothing references it yet; Class Types and the catalogue packages take a nullable `entity_id` in later changes.
+
 #### `rooms` — physical spaces, location-scoped
 
 id, location_id (uuid, FK → locations.id, on delete restrict, not null), name (text, not null), capacity (integer, not null, CHECK `> 0` — reference metadata only; does **not** cap a session's booking capacity), archived_at (nullable).
@@ -361,7 +360,7 @@ id, name (text, not null), description (text, nullable — short blurb shown to 
 | Column | Type | Constraints |
 |---|---|---|
 | staff_user_id | uuid | PK + FK → staff_users.id, on delete cascade |
-| photo_r2_key | text | nullable |
+| photo_r2_key | text | nullable — **retired** (#471): the picture is on `staff_users.photo_r2_key`, where migration `instructor_photos_to_staff` copied it. Nothing reads or writes it; a later deploy drops it. |
 | bio | text | nullable |
 | phone | text | nullable — overrides staff_users.phone if needed (admin doc §3 lists this) |
 
@@ -369,7 +368,7 @@ The **Assigned Days** (`annual_leave_days`, `medical_leave_days`, `study_leave_d
 
 #### `leave_conflicts` — declared **Leave Conflicts** (§17)
 
-Two instructors an admin has declared cannot be away at the same time. Replaced `instructors.in_cover_group` and `global_policy.cover_group_leave_cap`, both dropped in `0024_retire_cover_group.sql`; the survey behind that decision is `docs/md/research-cover-group-ux.md`.
+Two instructors an admin has declared cannot be away at the same time. Replaced `instructors.in_cover_group` and `global_policy.cover_group_leave_cap`, both dropped in `0024_retire_cover_group.sql`; the survey behind that decision is `docs/archive/research-cover-group-ux.md`.
 
 | Column | Type | Constraints |
 |---|---|---|
@@ -450,7 +449,7 @@ updated_at, updated_by_staff_id (FK).
 | status | enum `package_status` | `active`, `archived` |
 | archived_at | timestamptz | nullable |
 
-**Indexes:** `(status, kind)`. Partial unique index `(kind) WHERE kind='trial' AND status='active'` is **not** applied — multiple active Trial Pass definitions are allowed at the catalogue level; the one-per-client gate is enforced on `client_packages`, not here.
+**Indexes:** `(status, kind)`. A trial is `is_trial` on a row of either kind, not a kind (migration 0152 took `trial` out of the enum); several active trials are allowed at the catalogue level, and the once-per-type-per-Entity gate is enforced at purchase, not here.
 
 **CHECK:** kind-specific column requirements (Postgres CHECK constraint):
 - `credit_bundle` → credits NOT NULL, validity_days NOT NULL, duration_months NULL
@@ -576,8 +575,9 @@ A member's place in a class's line (`spec-waitlist.md` §3). Not a booking: it h
 | resolved_at | timestamptz | when status left `waiting` |
 | booking_id | uuid | FK → bookings.id; set exactly when `promoted` (CHECK) |
 | resolved_by | text | `system`, `client`, or a staff id |
+| classpass_reservation_id | text | nullable (migration 0154). Set on a **ClassPass waiting entry** (be/CONTEXT.md): a ClassPass booking that found the class full, written by `classPassBookClass` in `services/bookings/book.ts`. Promotion books it as a ClassPass booking with this reservation ID |
 
-The line is `waiting` rows of one class ordered by `(joined_at, id)`; a position is counted at read time, never stored. A `waiting` row on a class that has started reads as expired before the sweep reaches it. **Indexes:** partial unique `(tenant_id, class_id, client_id) WHERE status = 'waiting'`; `(tenant_id, class_id, status, joined_at)`; `(tenant_id, client_id, status)`.
+The line is `waiting` rows of one class ordered by `(joined_at, id)`; a position is counted at read time, never stored. A `waiting` row on a class that has started reads as expired before the sweep reaches it. **Indexes:** partial unique `(tenant_id, class_id, client_id) WHERE status = 'waiting'`; partial unique `(tenant_id, classpass_reservation_id) WHERE status = 'waiting' AND classpass_reservation_id IS NOT NULL`; `(tenant_id, class_id, status, joined_at)`; `(tenant_id, client_id, status)`.
 
 **Indexes:** `(starts_at)` for timetable range queries, `(instructor_id, starts_at)`, `(location_id, starts_at)`, `(class_type_id)`, `(lifecycle, starts_at)`.
 
@@ -677,7 +677,7 @@ The simplified v1 flow has **no in-app back-and-forth** — all negotiation is o
 | message | text | nullable — free-form note from client |
 | status | enum `pt_request_status` | not null, default `'pending'` — `pending`, `scheduled`, `cancelled_before_scheduled`, `cancelled_after_scheduled`, `attended` (mirrored from booking check-in) |
 | expires_at | timestamptz | not null — `created_at + ttl` from `pt_booking_config` (sweep job, §5) |
-| scheduled_pt_session_id | uuid | FK → pt_sessions.id, nullable — set when status=`scheduled` |
+| scheduled_pt_session_id | uuid | FK → pt_sessions.id, nullable, `ON DELETE restrict` (migration `0140`, #508) — set when status=`scheduled`. A session a request names is cancelled, never deleted |
 | resolved_at, resolved_by_staff_id | | nullable — set on scheduled or either cancellation; staff id NULL for client-initiated / system (expiry) |
 | cancel_source | `cancellation_source` | nullable — who cancelled it: `client`, `admin`, `instructor` or `system` (an expiry, a Complimentary Package's Remove). A pending request has no `cancellations` row, so this is how its reads tell a Remove — which names its admin in `resolved_by_staff_id` — from a staff cancel (#352, migration 0103). Null while live and on requests cancelled before it |
 | created_at | timestamptz | not null |
@@ -743,14 +743,14 @@ Unlike `pt_requests`, the cancelled state is a **single** `cancelled` value (no 
 | client_id | uuid | FK → clients.id, **on delete restrict** — the purchasing member |
 | corporate_package_id | uuid | FK → corporate_packages.id, **on delete restrict** |
 | status | enum `corporate_request_status` | not null, default `'pending'` — `pending`, `scheduled`, `cancelled`, `attended` |
-| purchase_id | uuid | FK → purchases.id, **nullable**, on delete restrict — the Purchase that paid for it (migration `0110`), set by the webhook and by checkout's nothing-to-pay path. A full Refund of that Purchase cancels the request while it is `pending` (§14). Null on requests made before the link existed. |
+| purchase_id | uuid | FK → purchases.id, **nullable**, on delete restrict — the Purchase that paid for it (migration `0110`), set by the webhook and by checkout's nothing-to-pay path. A full Refund of that Purchase cancels the request while it is `pending` (§14). At most one request per Purchase (migration `0137`): a second payment on it, or a second write at once, gets the request already made. Null on requests made before the link existed, and on a duplicate migration `0137` left without it (the request furthest along kept the Purchase). |
 | message | text | nullable |
 | scheduled_corporate_session_id | uuid | FK → corporate_sessions.id, **nullable** — set when status=`scheduled`. Deferred circular FK (see note below). |
 | resolved_at | timestamptz | nullable — set on scheduled / cancelled / attended |
 | resolved_by_staff_id | uuid | FK → staff_users.id, nullable |
 | created_at | timestamptz | not null, default now() |
 
-**Indexes:** `(status, created_at)` — drives the `/admin/corporate-requests` triage queue; `(client_id, status)` for the client's own list.
+**Indexes:** `(status, created_at)` — drives the `/admin/corporate-requests` triage queue; `(client_id, status)` for the client's own list; `(tenant_id, purchase_id) unique where not null` — one request per Purchase.
 
 #### `corporate_sessions` (created when a corporate request is scheduled by admin)
 
@@ -805,8 +805,11 @@ The previously-specified `instructor_availability_recurring` and `instructor_ava
 | qr_token | text | unique, not null — encoded into QR |
 | code | text | unique, not null — `RT-` + 6 Crockford-base32 chars (e.g. `RT-A4F2K9`); see §7 Per-booking codes for alphabet + lookup rules |
 | purchase_id | uuid | FK → `purchases`, unique where not null — set only on a workshop booking, whose booking IS the purchase. Null for class and PT bookings, which a plan paid for (#92) |
+| source | enum `booking_source` | `direct` (default, every booking made through ReserveToday) or `classpass` — a **ClassPass booking**: a class seat ClassPass paid for, with no package and 0 credits used (#408) |
+| classpass_reservation_id | text | nullable — ClassPass's reservation ID, set exactly when `source` = `classpass`; unique per Tenant where not null (`bookings_classpass_reservation_unique`), so one reservation books once. CHECK `bookings_classpass_shape`: a ClassPass booking is a class booking with no `client_package_id` |
 | booked_at | timestamptz | not null |
 | cancelled_at | timestamptz | nullable |
+| class_moved_at | timestamptz | nullable — when the studio changed the start time of the class under this confirmed booking. Set, the member may cancel free until the class starts and it does not count toward the cap; never cleared |
 
 Workshop bookings cover **the tier**, not individual days. Per-day attendance / waitlist offerings are derived: the tier's `workshop_tier_days` rows enumerate which days the booking grants access to. Per-day capacity counts are computed by joining `bookings → workshop_tier_days` and counting confirmed rows whose tier covers that day. See `lib/capacity.ts:getWorkshopDayBookedCount(workshop_day_id)`.
 
@@ -832,7 +835,7 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 | booking_id | uuid | FK → bookings.id |
 | client_id | uuid | FK → clients.id (denormalised for query) |
 | kind | enum | `class`, `pt` (workshops not represented; admin-cancel still logged but excluded) |
-| source | enum | `client`, `admin`, `instructor`, `system` (a Void, a Remove, a Package rule change; #350) — only `client` counts toward the cap |
+| source | enum | `client`, `admin`, `instructor`, `system` (a Void, a Remove, a Package rule change; #350), `classpass` (ClassPass's cancellation email for a ClassPass booking, refund outcome `n_a`; #412, migration 0125) — only `client` counts toward the cap |
 | cancelled_by_staff_id | uuid | FK → staff_users.id; the staff member behind an `admin` / `instructor` cancel, null for `client`, `system` and rows before #350 |
 | was_within_window, was_within_cap, refund_fired | boolean | not null |
 | cancelled_at | timestamptz | not null |
@@ -865,7 +868,7 @@ tenant_id, id, client_id (FK), client_package_id (FK, `ON DELETE cascade` — th
 | `booked` (−n) | a class booking (member, staff, waitlist Promotion), a manual PT seat | yes |
 | `returned` (+n) | a cancel that returns the credit or session — member in time, staff Return credit, a whole-class cancel, a Void / Remove / Package rule change (`system`), a scheduled PT session's cancel | yes |
 | `kept` (0) | a Late cancel, an over-cap cancel, a staff Keep credit | yes |
-| `no_show` (0) | staff marking a No-show | yes |
+| `no_show` (0) | staff marking a No-show, each time; the Credit history reads out only the one that stands | yes |
 | `expired` (0) | the expiry sweep (nightly, or run early for one member on the booking path); `balance_after` is what the package still held | no |
 | `adjusted` (±n or 0) | every staff edit on the profile, and a Complimentary Package's grant (`recordAdjustment`); `note` is its reason | no |
 | `pt_requested` (−n) / `pt_returned` (+n) | a PT request's debit and the sessions a pending request returns (cancel or expiry); a PT type change | no |
@@ -911,7 +914,7 @@ id, payment_intent_id (text unique), amount_sgd, kind enum (`workshop`, `class_p
 
 tenant_id (uuid not null, FK → tenants), id (uuid PK), purchase_id (uuid not null, FK → purchases.id restrict), client_id (uuid nullable, FK → clients.id restrict; nullable for permanent deletion only), number (integer not null), display_number (text not null — the prefix and the zero-padded sequence as issued, `R-000123`), issued_at (timestamptz not null, default now()), seller_name (text not null), seller_business_name (renamed from seller_legal_name by migration 0115), seller_registration_number, seller_address, seller_footer (text, nullable), seller_email (text, nullable — the studio's contact email, its reply-to address `tenant_settings.mail_reply_to` as of issue, read through `current_tenant_mail_identity()`; #403 / migration 0119), buyer_name, buyer_email (text, nullable), bill_to (jsonb, nullable — the Purchase's `bill_to` as of issue, #401 / migration 0118; null reads as the buyer's name and email under "Bill to"), kind (purchase_kind not null), lines (jsonb not null — the Purchase's lines, in the shape above), subtotal_sgd (numeric(10,2) — the sum of quantity × List Price), discount_sgd (numeric(10,2)), total_sgd (numeric(10,2) — the Purchase's frozen total), payments (jsonb not null, default `[]` — `{ method, cardBrand, cardLast4, wallet, amountSgd, paidAt }` for each succeeded or refunded payment, oldest first; empty for a $0 Purchase), refunded_at (timestamptz, nullable).
 
-The studio's own record of one completed Purchase. **A snapshot, never recomputed**: the studio's display name (`tenant_settings.display_name`, else `tenants.name`), the member's name and email, the lines, totals and payments are copied on at issue, and nothing is joined back when it is read. A Purchase that opened before it had lines gets one line under its item name for the whole total. No tax line and nothing derived from the total. Written only by `issueReceipt(tx, tenantId, purchaseId)` (`services/receipts/issue.ts`), inside the transaction that settles the Purchase; idempotent per Purchase. Wired to every settle path (#385): the webhook, for every kind, once the payment that brings the Balance to zero is banked (so a Part Payment's Receipt lists every payment), and `openSettledPurchase`, which every free path opens its Purchase through. Never for a Complimentary Package, an Open or Abandoned Purchase, or a migrated one. **A Refund stamps it** (#392): `markPurchaseRefunded`, the write that flips the Purchase to `refunded` once every payment is back, calls `stampReceiptRefunded` in the same transaction, which sets `refunded_at` to that transaction's time where it is still null and changes nothing else, so a Purchase paid across two cards gets its one stamp when the second refund lands and a redelivered `charge.refunded` never moves the date. An Abandoned Purchase has no Receipt to stamp. **The backfill** (#394): `npm run -s receipts:backfill [-- <studio-slug>]` (`services/receipts/backfill-cli.ts`, one-off, run where the database is; when, in `deployment.md` § Receipts for sales made before Receipts) issues a Receipt through `issueReceipt` for every paid or refunded Purchase with none, except a migrated one (`source_sale_id`), in `coalesce(settled_at, created_at)` order, so its numbers continue the studio's sequence, each dated when its sale was paid (`issueReceipt`'s `issuedAt`). A refunded one is stamped with the latest `stripe_payments.refunded_at` of its payments. It sends no email. One transaction per studio, as `booking_app` in that studio's Tenant context. A second run issues nothing. **Business details (#391, migration 0113; #398, migration 0115)** are five `tenant_settings` columns the studio owns: `business_name` (text not null), `receipt_prefix` (text not null, default `R`), `receipt_registration_number`, `receipt_address`, `receipt_footer` (text, nullable). The **Business name** is the one name the studio trades under; it replaced `receipt_legal_name`, which migration 0115 carried into it (else the display name, else `tenants.name`, the Domain name) before dropping it. Its trigger `tenant_settings_business_name` fills a row written with no Business name the same way, so a restore through migration 0038's writer or `createTenant` is never nameless. Set by the studio's admin (`PUT /portal/admin/settings/business-details`) or by the super portal at creation (`business_details` on `POST /platform/tenants`; a blank or absent Business name is the Domain name), checked by `cleanBusinessDetails` (`services/tenants/business-details.ts`): the Business name is required, trimmed, at most 200 characters. `issueReceipt` numbers the Receipt under the prefix as it stands (`display_number`, frozen) and copies the other four onto `seller_business_name`, `seller_registration_number`, `seller_address`, `seller_footer`, so a later edit, rename or prefix change reaches only the Receipts issued after it, and the sequence never restarts. They are printed on every Receipt, so `booking_app` holds SELECT on them as on the branding columns (`src/db/roles.ts`). The studio archive carries them beside migration 0038's settings reader, and a restore writes them back; an archive exported before they existed leaves the studio's own, and one exported before #398 has its Legal name (and each Receipt's) read as the Business name (`transfer-upgrade.ts`).
+The studio's own record of one completed Purchase. **A snapshot, never recomputed**: the studio's display name (`tenant_settings.display_name`, else `tenants.name`), the member's name and email, the lines, totals and payments are copied on at issue, and nothing is joined back when it is read. A Purchase that opened before it had lines gets one line under its item name for the whole total. No tax line and nothing derived from the total. Written only by `issueReceipt(tx, tenantId, purchaseId)` (`services/receipts/issue.ts`), inside the transaction that settles the Purchase; idempotent per Purchase. Wired to every settle path (#385): the webhook, for every kind, once the payment that brings the Balance to zero is banked (so a Part Payment's Receipt lists every payment), and `openSettledPurchase`, which every free path opens its Purchase through. Never for a Complimentary Package, an Open or Abandoned Purchase, or a migrated one. **A Refund stamps it** (#392): `markPurchaseRefunded`, the write that flips the Purchase to `refunded` once every payment is back, calls `stampReceiptRefunded` in the same transaction, which sets `refunded_at` to that transaction's time where it is still null and changes nothing else, so a Purchase paid across two cards gets its one stamp when the second refund lands and a redelivered `charge.refunded` never moves the date. An Abandoned Purchase has no Receipt to stamp. **The backfill** (#394): `npm run -s receipts:backfill [-- <studio-slug>]` (`services/receipts/backfill-cli.ts`, one-off, run where the database is; when, in `deployment.md` § Receipts for sales made before Receipts) issues a Receipt through `issueReceipt` for every paid or refunded Purchase with none, except a migrated one (`source_sale_id`), in `coalesce(settled_at, created_at)` order, so its numbers continue the studio's sequence, each dated when its sale was paid (`issueReceipt`'s `issuedAt`). A refunded one is stamped with the latest `stripe_payments.refunded_at` of its payments. It sends no email. One transaction per studio, as `booking_app` in that studio's Tenant context. A second run issues nothing. **Business details (#391, migration 0113; #398, migration 0115)** are five `tenant_settings` columns the studio owns: `business_name` (text not null), `receipt_prefix` (text not null, default `R`), `receipt_registration_number`, `receipt_address`, `receipt_footer` (text, nullable). The **Business name** is the one name the studio trades under; it replaced `receipt_legal_name`, which migration 0115 carried into it (else the display name, else `tenants.name`, the Domain name) before dropping it. Its trigger `tenant_settings_business_name` fills a row written with no Business name the same way, so a restore through migration 0038's writer is never nameless. Set by the studio's admin (`PUT /portal/admin/settings/business-details`) or by the super portal at creation (`business_details` on `POST /platform/tenants`; a blank or absent Business name is the Domain name), checked by `cleanBusinessDetails` (`services/tenants/business-details.ts`): the Business name is required, trimmed, at most 200 characters. `issueReceipt` numbers the Receipt under the prefix as it stands (`display_number`, frozen) and copies the other four onto `seller_business_name`, `seller_registration_number`, `seller_address`, `seller_footer`, so a later edit, rename or prefix change reaches only the Receipts issued after it, and the sequence never restarts. They are printed on every Receipt, so `booking_app` holds SELECT on them as on the branding columns (`src/db/roles.ts`). The studio archive carries them beside migration 0038's settings reader, and a restore writes them back; an archive exported before they existed leaves the studio's own, and one exported before #398 has its Legal name (and each Receipt's) read as the Business name (`transfer-upgrade.ts`).
 
 **Indexes:** `(tenant_id, purchase_id) unique` — one Receipt per Purchase, which is what makes a redelivery or the confirmation page's fallback find the one already issued; `(tenant_id, number) unique`, `(tenant_id, display_number) unique`, `(tenant_id, client_id, issued_at)`, and `purchase_id`, `client_id` for their foreign keys. Row-Level Security like every domain table (written in the migration as well as swept). Permanent deletion keeps the row with `client_id`, `buyer_name` and `buyer_email` emptied (`member-tables.ts`), and a member's data export carries their Receipts. In the studio archive, restored with the same numbers.
 
@@ -931,7 +934,7 @@ tenant_id (uuid not null, FK → tenants), id (uuid PK), client_id (uuid not nul
 
 tenant_id (uuid PK, FK → tenants.id on delete cascade), provider (text, not null, default `'stripe'`), account_id (text, not null), secret_key_sealed (text, not null), webhook_secret_sealed (text, not null), webhook_endpoint_id (text, nullable — the endpoint the platform created on the studio's account, #294; null on rows saved before then), created_at, updated_at.
 
-A studio's **own** payment-provider account: its credentials, so every call on that studio's behalf is made against that account rather than the platform's. Not Stripe Connect — there is no connected account and no `Stripe-Account` header; an account here is a *key*. See `be/docs/adr/0004-tenant-supplied-payment-credentials.md`.
+A studio's **own** payment-provider account: its credentials, so every call on that studio's behalf is made against that account rather than the platform's. Not Stripe Connect — there is no connected account and no `Stripe-Account` header; an account here is a *key*. See `be/docs/adr/0013-tenant-supplied-payment-credentials.md`.
 
 **A Tenant with no row here takes no online payments** (#293, `be/docs/adr/0007-every-studio-sells-on-its-own-account.md`): its checkouts are refused `409 payments_not_configured` before a Purchase opens, and only $0 purchases — which never reach the provider — go through. There is no platform account to fall back to.
 
@@ -941,88 +944,62 @@ A studio's **own** payment-provider account: its credentials, so every call on t
 
 ### 4j. Content
 
-#### `email_templates` (§17)
+#### Email copy (no table)
 
-id, slug (text unique per Tenant — 35 seeded values), subject (text), body_html (text), updated_at, updated_by_staff_id (FK).
+**Every email is rendered from code when it is sent.** `services/notifications/email-copy.ts` holds the words, one entry per slug in `STUDIO_EMAILS` (`switches.ts`), so an email with no copy does not compile. Nothing is stored per studio: a wording change reaches every studio's next email with no data migration. The studio's name and logo (`tenantMailIdentity`) and its two apps' origins (`requireTenantUrl`, from its Slug) are read on each send, so a renamed studio needs nothing rewritten. An environment that configures no origin for an app makes the send throw rather than mail a dead or borrowed link.
 
-**Slug list (34, plus the three sign-in slugs in `services/auth/sign-in-mail.ts`)** — the seed (`db/seed/email-copy.ts`) and the `TemplateSlug` union (`services/notifications/send.ts`) must agree on every entry, and `db/seed/email-copy.test.ts` fails the build if they drift:
-```
-welcome
-client_invite
-password_reset
-class_booking_confirmed
-class_waitlist_promoted                # sent by services/waitlist/promote.ts when a freed online seat books the head of the line
-pt_request_submitted
-pt_session_approved
-pt_session_declined
-pt_request_expired                     # NEW — sweep job (§5) marks pending requests past expires_at
-pt_request_cancelled                   # a PT Request cancelled before or after scheduling (#359, NTF-11)
-workshop_purchase_confirmed
-workshop_waitlist_promoted             # NEW — fired when cancellation frees a seat and waitlist promotes (deferred behaviour, slug seeded now)
-class_cancelled_credit_returned
-class_cancelled_forfeited
-pt_cancelled_session_returned
-pt_cancelled_forfeited
-admin_cancel_class
-admin_cancel_pt
-admin_cancel_workshop
-instructor_cancel_class                # goes to every active admin, not to a member
-leave_request_submitted                # goes to every active admin
-leave_approved
-leave_rejected
-leave_revoked
-package_purchase_confirmed             # every paid/comped package EXCEPT a trial, which has its own slug below
-purchase_refunded
-credit_expiry_reminder                 # also fires for trial pass expiry — `remaining_line` is composed per kind so a trial is never told about "credits"
-instructor_invite
-admin_invite
-checkin_nag
-referral_credited
-trial_pass_purchase_confirmed          # NEW — distinct from package_purchase_confirmed; trial copy is friendlier ("welcome to your first 3 classes")
-corporate_purchase_confirmed           # a paid corporate package: no credits, the studio arranges the session (be-client § Corporate branch)
-purchase_receipt                       # Merch (paid or free) and a standalone Cross-Location Add-On: the Receipt is the email (#388, migration 0114 for older studios)
-```
+**One structure.** An email is an `EmailSpec` (`services/notifications/render.ts`), plain text in named slots that are always drawn in one order: heading (what happened), greeting, at most one short line, the details box, the outcome in money or credits, one button, fine print. A second link exists only on the workshop and trial confirmations. The copy never writes markup, every value is escaped in the renderer, and an empty slot is not drawn. `services/mail/layout.test.ts` holds every email to it, the super portal's two included.
 
-**The unreachable-slug gap is closed.** `pt_request_expired` and `workshop_waitlist_promoted` are now members of `TemplateSlug`, are declared in `TEMPLATE_VARIABLES`, and `db/seed/email-copy.test.ts` asserts slug-for-slug parity in both directions, so the class of gap that left the purchase templates unsent for months cannot reopen silently.
+**One date format**, `services/notifications/email-dates.ts`, matching the member app: "Thu, 12 Jun, 4:00 pm" for a time, "Tue, 24 Nov 2026" for a day that can be months out, on the studio's clock.
 
-**Templates with no sender (copy ready, wiring outstanding).** Every row now carries real copy, but a template only reaches a member when some service calls it. These have no caller in `be/src`, and the copy is written not to promise otherwise:
+What each email is given by its sender is `TEMPLATE_VARIABLES` (`variables.ts`), and `email-copy.test.ts` fails when the copy reads a name that is not listed or leaves a listed one unread. There is no `welcome`, `referral_credited`, `pt_session_declined`, `workshop_waitlist_promoted` or `classpass_overbooked`: nothing sends any of them.
 
-| Slug | Where the sender belongs |
-|---|---|
-| `welcome` | Sign-in mail is the auth pools' own (`services/auth/sign-in-mail.ts`); wire this only if the studio wants its own. (`password_reset` is sent: it is the member's set-password link, #173.) |
-| `class_cancelled_forfeited`, `pt_cancelled_forfeited` | `services/bookings/cancel.ts` — needs `reason_line` from `policy/evaluate-cancellation.ts:forfeitLine`. |
-| `pt_session_approved`, `pt_session_declined`, `pt_request_expired` | `services/pt-sessions/schedule.ts` and `cancel.ts:expireStaleSessions`. |
-| `referral_credited` | `services/referrals.ts`. |
+#### `email_templates` (unused)
 
-**The booking and cancellation emails (#359).** Sent after the action commits, never able to undo or fail it: a send fault is a failed `email_log` row, and a missing template or a failed read is reported (`shared/logger.ts`) and swallowed — the same contract as the purchase confirmations. Composed sentences live in `services/notifications/booking-email.ts` (pure), the reads and sends in `send-booking-email.ts`. Links are variables built per send from the studio's own origin (`classes_url`, `account_url`, `workshops_url`, `checkin_url`), so the default wording names no origin and migration 0108 could write it into studios created before it (it updates a row only while it is still byte-identical to its old default, adds a missing one, and touches nothing else).
+id, slug (text unique per Tenant), subject (text), body_html (text), updated_at, updated_by_staff_id (FK). The copy each studio was given when it was created, from before emails were rendered from code. **Nothing reads or writes it; dropping it is a later deploy** (migrations/README.md rule 0: the build before this one reads it, and must stay able to be rolled back to). After such a rollback a studio created since has no rows, and that older build cannot send its mail until the deploy rolls forward. When the table goes, `db/seed/email-copy.ts`, `db/seed/email-templates.ts` and the tests of the migrations that rewrote it (0105, 0108, 0109, 0114, 0117, 0138, 0139) go with it: the first two hold the old wording for those tests only.
+
+**The booking and cancellation emails (#359).** Sent after the action commits, never able to undo or fail it: a send fault is a failed `email_log` row, and a failed read is reported (`shared/logger.ts`) and swallowed — the same contract as the purchase confirmations. Composed sentences live in `services/notifications/booking-email.ts` (pure), the reads and sends in `send-booking-email.ts`.
 
 | Slug | Sent by | To | Says |
 |---|---|---|---|
-| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead) | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
+| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead); `services/waitlist/staff.ts`, staff's Add to class inside the Cancellation Window | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
 | `class_cancelled_credit_returned`, `pt_cancelled_session_returned` | `services/bookings/cancel.ts` (a member's own cancel whose refund fired), and a member leaving a manual session in time (`pt-sessions/manual.ts`) | the member | `refund_line`: what came back |
-| `admin_cancel_class` | `services/bookings/cancel-class.ts`, admin or main-instructor cancel | every member booked | `refund_line`: the credits returned, or that the booking used none |
+| `class_cancelled_forfeited`, `pt_cancelled_forfeited` | `services/bookings/cancel.ts` (a member's own cancel that spent something and kept it, in place of the returned email), a member leaving a manual session past the cap (`pt-sessions/manual.ts`), and a member cancelling their own scheduled request past the cap (`pt-sessions/cancel.ts`, in place of `pt_request_cancelled`, NTF-60) | the member | `reason_line`: `policy/evaluate-cancellation.ts:forfeitLine`, the window, the cap or both. A cancel that spent nothing (an Unlimited Plan) sends none |
+| `pt_request_submitted` | `services/pt-sessions/request.ts`, after the request commits (`notifications/send-pt-request-email.ts`) | the requester | `starts_at`: every time the member proposed, as typed; `instructor_name` is "the studio", as a request names none |
+| `pt_session_approved` | `services/pt-sessions/schedule.ts`, after the schedule commits | every member the session booked (the requester and a 2-on-1 partner) | the instructor, the Location, the time and a link to their bookings |
+| `pt_request_expired` | `services/pt-sessions/cancel.ts:cancelPtRequest`, when `expireStaleSessions` ends a pending request (not a Remove, not a member's own cancel) | the requester | the times they had proposed; `refund_line`, the sessions the package took back (empty where a Refund had Voided it, which takes none) |
+| `admin_cancel_class` | `services/bookings/cancel-class.ts`, admin or main-instructor cancel, and each unbooked class a series end cancels (`services/schedule/series.ts`) | every member booked, and every member still waiting in its line (spec-waitlist §6), once each | `refund_line`: the credits returned, or that the booking used none; to a waiting member, that their place in line took nothing from their package |
 | `admin_cancel_pt` | `services/pt-sessions/cancel.ts` → `manual.ts`, staff cancelling a manual session | every member seated | `refund_line`: the session returned |
 | `admin_cancel_workshop` | `services/workshops/cancel.ts` | every attendee | `amount_paid` in `sgdText` form; nothing is refunded automatically (#272), so it says the refund is being arranged |
 | `pt_request_cancelled` | `services/pt-sessions/cancel.ts`, a member's request cancelled before or after scheduling by the member, an admin or the instructor (not an expiry or a Remove) | the requester, and a 2-on-1 partner | `session_line`, and `refund_line` only when sessions came back |
-| `checkin_nag` | the `sendCheckInNags` job (§5) | the Instructor, each active Admin copied | the session, its date and the members still unmarked |
+| `checkin_nag` | the `sendCheckInNags` job (§5) | the Instructor alone (their bell already lists it for Admins); every active Admin only when the Instructor is archived | the session, its date and the members still unmarked |
 | `credit_expiry_reminder` | `services/packages/expire.ts:sendLapsingAlerts` | the member | `remaining_line`, composed with `notifications/purchase-email.ts:contentsLine` |
 
-A staff cancel of one booking (`/bookings/:id/cancel`) sends nothing (#320).
-| `workshop_waitlist_promoted` | deferred with waitlist behaviour itself. |
+**What staff did to a booking, a payment or an account** is sent by `services/notifications/send-notices.ts`. All of these are locked. The same file sends `purchase_refunded` for a refunded Purchase with no package behind it (`billing/refunds.ts`: a workshop place, Merch, a standalone Add-On, a corporate package). `pt_session_approved` also goes to members staff put on a session: a manual session, a member added to one, a partner joining on a type change.
+
+| Slug | Sent by | To | Says |
+|---|---|---|---|
+| `booking_cancelled_by_studio` | `services/bookings/cancel.ts`, a staff cancel of one booking (`/bookings/:id/cancel`, source `admin` or `instructor`, #320) | the member | the studio cancelled it, the class still runs, and whether the credits (sessions) were returned or kept, or that it used none; on a ClassPass booking, to ask ClassPass about its credits |
+| `class_changed` | `services/schedule/classes.ts:updateClass`, an edit that moves `starts_at` or the Location | every member with a confirmed booking since before the edit, not a ClassPass booking, nor one the same edit promoted from the waitlist | the new time or place beside the old; the booking stands, and after a new time it is free to cancel until the class starts |
+| `pt_session_changed` | `services/pt-sessions/schedule.ts:updatePtSession`, the same for a private session; nothing for one that had already started, unless it moves to a time still to come | every member who was on it and still is (a partner who left on a type change gets `booking_cancelled_by_studio`) | the same |
+| `workshop_changed` | `services/workshops/tell-attendees.ts`, round every admin save of a workshop's days or Location | every holder of a ticket that covers a moved day still to come, or of any when the Location moved; one email per save | the new times and place beside the old |
+| `complimentary_removed` | `services/packages/complimentary.ts`, a Remove that cancelled something (a 2-on-1 partner gets `booking_cancelled_by_studio`) | the member | the package, and each booking and pending request it cancelled |
+| `paynow_payment_rejected` | `services/paynow/payments.ts:rejectPaynowPayment` | the paying member | staff's reason, the item and amount, and a link to the payment page |
+| `client_email_changed_notice` | `services/clients/change-email.ts` | the old address (not a `.invalid` placeholder) | the new address; the old one no longer signs in |
+
+#### `email_switches` (#467)
+
+id, slug (text, unique per Tenant), enabled (bool). A studio's switch for one of its emails. **No row is on**: a studio that never touched a switch sends everything, which is how migration 0136 left every existing studio. The first change an admin makes writes the row; switching back on keeps it, so every `email_switch_changed` audit row about that email targets one id. It travels in a studio archive by the catalogue rule (it has a `tenant_id`).
+
+Which emails exist, what each is called on the portal's Emails page, who receives each and which are locked is one map in code, `STUDIO_EMAILS` (`services/notifications/switches.ts`): 31 to members and 12 to staff, every slug some sender sends. The send path takes only those slugs (`StudioEmailSlug`), so a sender cannot ship an unclassified email, and `switches.test.ts` holds the list to the spec's. The admin API is `routes/portal/admin/emails.ts` (be-portal.md).
 
 #### `email_log`
 
-id, template_slug (text), recipient_email (text), recipient_user_id (uuid, nullable), recipient_user_kind enum (`client`, `staff`), subject_rendered (text), body_rendered (text), status enum (`queued`, `sent`, `failed`, then Resend's webhook outcomes `delivery_delayed`, `delivered`, `bounced`, `complained`, `suppressed` — outcomes only move forward), smtp_message_id (text, nullable — the Resend email id the webhook matches on), smtp_response (text, nullable — last line of SMTP server response), error (text, nullable), queued_at, sent_at, outcome_at (nullable — when the webhook last moved status past `sent`).
+id, template_slug (text), recipient_email (text), recipient_user_id (uuid, nullable), recipient_user_kind enum (`client`, `staff`), subject_rendered (text), body_rendered (text), status enum (`queued`, `sent`, `failed`, `skipped` — an email the studio switched off, logged and never handed to the mailer — then Resend's webhook outcomes `delivery_delayed`, `delivered`, `bounced`, `complained`, `suppressed` — outcomes only move forward, and never onto a `skipped` row), smtp_message_id (text, nullable — the Resend email id the webhook matches on), smtp_response (text, nullable — last line of SMTP server response), error (text, nullable), queued_at, sent_at, outcome_at (nullable — when the webhook last moved status past `sent`).
 
 **Indexes:** `(recipient_user_id, queued_at desc)`, `(status)`, `(template_slug, queued_at desc)`.
 
-#### `waiver` (singleton — §18)
-
-id, body_html (text), updated_at, updated_by_staff_id (FK).
-
-#### `waiver_signatures`
-
-id, client_id (FK, **unique** — one signature per client), signed_at.
+**Waivers are not being built** (#233), and the `waiver` and `waiver_signatures` tables are gone (#508, migration `0141`). `tenant_settings.waiver_text` is a different thing and is not touched.
 
 #### `marketing_content` (singleton)
 
@@ -1058,28 +1035,11 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 **Read pattern:** `lib/feature-flags-cache.ts` loads all rows at boot into an in-memory map; admin toggle (`PATCH /api/v1/portal/admin/feature-flags/:key`) updates DB + invalidates cache (process-local — multi-instance deploys would need a pub/sub trigger, deferred).
 
-**Subsumed tables (drop during reshape).** The existing `/be` scaffolding had `cancellation_requests` and `refund_requests` tables modelling an admin-approval workflow. These are not used in v1 — the spec's automated cancellation flow + `inbox_items` (for any actionable cases) cover the same surface area without introducing an admin-resolution queue. Drop both tables when reshaping the schema.
+**Subsumed tables (drop during reshape).** The existing `/be` scaffolding had `cancellation_requests` and `refund_requests` tables modelling an admin-approval workflow. These are not used in v1 — the spec's automated cancellation flow covers the same surface area without introducing an admin-resolution queue. Drop both tables when reshaping the schema.
 
 ### 4l. Inbox (§13)
 
-#### `inbox_items`
-
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid | PK |
-| type | enum | `client_cancellation`, `admin_cancel_class_pt`, `admin_cancel_workshop` |
-| payload | jsonb | denormalised display data — keys vary by type, validated by Zod at insert time |
-| read_at, read_by_staff_id | | nullable |
-| created_at | timestamptz | not null |
-
-**Indexes:** `(type, read_at, created_at desc)` for filter + unread count.
-
-**PT requests are no longer Inbox items.** Per `admin-restructure.md` §13, PT request triage moved to its own dedicated page (`/admin/pt-requests`) backed by the `pt_requests` table (§4e). The Inbox is now purely a read-only notification feed — the `action_taken` / `action_at` / `action_by_staff_id` / `source_pt_session_id` columns were dropped along with the `pt_request` type value.
-
-**Payload schemas (Zod, validated at write):**
-- `client_cancellation` → `{ client_id, client_name, session_kind, session_id, session_label, cancelled_at, refund_result }`
-- `admin_cancel_class_pt` → `{ actor_staff_id, actor_name, session_kind, session_id, session_label, cancelled_at, clients_refunded }`
-- `admin_cancel_workshop` → `{ actor_staff_id, actor_name, workshop_id, workshop_name, cancelled_at, total_refunded_sgd, attendees_refunded }`
+**The admin Inbox is not being built** (#237): its routes are gone, no cancel writes to it (#434), and the `inbox_items` table and its `inbox_item_type` enum are dropped (#508, migration `0141`). PT request triage lives on its own page (`/admin/pt-requests`) backed by the `pt_requests` table (§4e). What staff are told is the bell's To do and Updates (`be/docs/adr/0015`; what it shows is `admin-restructure.md` §13).
 
 ---
 
@@ -1091,22 +1051,21 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 | Job | Schedule | Handler |
 |---|---|---|
-| `email` send | Triggered (not scheduled) — invoked by any service via `services/notifications/send.ts:enqueueEmail()`, executed inline against the SMTP transport | Render template + variables → `lib/mailer.ts` (Nodemailer) → write `email_log`. In v1 this is synchronous (no queue); failures are logged and surfaced in `email_log.status='failed'` with `error` populated from the Nodemailer rejection |
-| `sendCheckInNags` | Every 15 min, per Tenant (`jobs/index.ts`, `services/bookings/check-in-nag.ts`) | An active class or private session that ended at least 24 hours ago (and no more than 72 — older ones, which predate the job, are never nagged) with a confirmed booking still `check_in_state='pending'`, and no `checkin_nag_sent_at` yet → stamp `checkin_nag_sent_at` (the claim, so each session is nagged once), then send `checkin_nag` to its Instructor (link: `/instructor/check-in`) and to every active Admin of the studio but them (link: `/admin/check-in`). A failed send is a failed `email_log` row, not retried. |
+| `email` send | Triggered (not scheduled) — invoked by any service through `services/notifications/send.ts` (`sendTemplatedEmail`, `emailEveryAdmin`, both ending in `deliver`), usually after commit | Render the copy with its variables → write `email_log` → `lib/mailer.ts` (Resend, through the send gate). An email the studio switched off (`email_switches`) is written `skipped` and never handed to the mailer; a locked one never reads its switch. Failures are logged and surfaced in `email_log.status='failed'` with `error` from the provider's refusal |
+| `sendCheckInNags` | Every 15 min, per Tenant (`jobs/index.ts`, `services/bookings/check-in-nag.ts`) | An active class or private session that ended at least 24 hours ago (and no more than 72 — older ones, which predate the job, are never nagged), with a roster row still undecided as the check-in desk counts it (`services/bookings/session-check-in.ts`), and no `checkin_nag_sent_at` yet. On a class, a row is undecided when its booking is `confirmed` or `no_show` and still `check_in_state='pending'`. On a private session, it is a member on the session whose seat (their confirmed booking, else their latest) is still `pending`, or who has no booking at all → stamp `checkin_nag_sent_at` (the claim, so each session is nagged once), then send `checkin_nag` to its Instructor alone (link: `/instructor/check-in`). Admins are not copied, since their bell lists the unfinished check-in; only when that Instructor is archived does it go to every active Admin instead (link: `/admin/check-in`). A failed send is a failed `email_log` row, not retried. |
 | `credit-expiry` (`sendLapsingAlerts`) | Daily 08:00 in each Tenant's own `timezone` (`jobs/index.ts`) | Find the Tenant's active Credit Bundles and trials with credits left where `expires_at` between now+6.5d and now+7.5d → send `credit_expiry_reminder` email. The window is one day wide and the job runs once a day, so each package is reminded once. The renderer has no conditionals, so the kind branch happens in code: `remaining_line` is composed with `notifications/purchase-email.ts:contentsLine`, which says "2 classes" for a trial and "2 class credits" for a bundle. |
-| `pt-request-expiry` | Hourly (`node-cron`) | Find `pt_requests WHERE status='pending' AND expires_at < now()` → update `status='expired'`, set `resolved_at=now()`, `resolved_by_staff_id=NULL`, then `enqueueEmail('pt_request_expired', client.email, …)`. Stale requests must not linger in the admin queue. |
+| `pt-request-expiry` (`expireStaleSessions`) | Every 5 min (`node-cron`) | Find `pt_requests WHERE status='pending' AND expires_at < now()` → each through `cancelPtRequest` as `source='system'`, `expired`: `status='cancelled_before_scheduled'`, `resolved_at=now()`, `resolved_by_staff_id=NULL`, the debit refunded, then, after commit, `pt_request_expired` to the requester. Stale requests must not linger in the admin queue. |
 | `promotion-status` | Not a cron — **query-time derivation**. A `promotions` row is "active right now" iff `status='active' AND now() BETWEEN starts_at AND ends_at`. Computed in `services/promotions/resolve.ts:bestPriceFor(parent_type, parent_id)`. No background sweep needed; the windowed predicate is cheap given the `(parent_type, parent_id, status, starts_at, ends_at)` index. | — |
-| Workshop admin-cancel refunds | Triggered (not scheduled) by admin route | For each booking in workshop: call Stripe Refund API → on success, update booking `state='cancelled'`, `refund_outcome='stripe_refunded'`; emit one inbox item for the workshop. **v1: synchronous.** **Future: BullMQ with idempotency key = booking_id.** |
+| Workshop admin-cancel | Triggered (not scheduled) by admin route | `services/workshops/cancel.ts:cancelWorkshop`: each confirmed booking on the workshop → `state='cancelled'`, `refund_outcome='n_a'`. Nobody is refunded automatically (#272): an Admin refunds a paid booking from the member's page. After commit, every attendee is emailed (NTF-10). No Inbox item is written. |
 | Class waitlist promote | Triggered (not scheduled) — `services/bookings/cancel.ts` calls `services/waitlist/promote.ts:promoteFromWaitlist` inside the cancel transaction, under the class row lock, when a confirmed **online** seat is cancelled outside the Cancellation Window. Books the first member in line whose package can pay (same path as a member booking), skips the rest without dropping them, and sends `class_waitlist_promoted` after commit (`spec-waitlist.md` §5). | — |
 | `expireWaitlists` | Every 5 min, per Tenant (`jobs/index.ts`) | `waitlist_entries` still `waiting` on a class whose `starts_at` has passed → `expired`. Reads already treat them so. |
-| Workshop waitlist promote | **Deferred — not in v1.** Slug `workshop_waitlist_promoted` is seeded so the template editor surfaces it. When waitlist behaviour lands, this becomes a triggered handler on booking-cancel that picks the oldest waitlist row for each affected day and offers it. | — |
+| Workshop waitlist promote | **Not built.** Workshops have no waitlist (`spec-waitlist.md` §12), and no template is seeded for it. When it is built, it becomes a triggered handler on booking-cancel that picks the oldest waitlist row for each affected day and offers it, with an email of its own. | — |
 
 ### BullMQ (added when refund durability is required)
 
 | Queue | Trigger | Handler |
 |---|---|---|
 | `stripe-refund` | Workshop admin-cancel route enqueues one job per booking | Worker calls Stripe Refund API; idempotency key = booking_id. Replaces the synchronous v1 path. |
-| `stripe-refund` | Workshop admin-cancel route | For each booking in workshop: call Stripe Refund API → on success, update booking `state='cancelled'`, `refund_outcome='stripe_refunded'`; emit inbox item once for the workshop |
 
 **No `flip-event-state` job.** Event state is computed at read time by `services/policy/event-state.ts`.
 **No `cycle-reset` job.** Cancellation cap is computed dynamically in `services/policy/evaluate-cancellation.ts` from `cancellations` table filtered by `cancelled_at >= now() - cycle_days`.
@@ -1142,17 +1101,24 @@ See `docs/adr/0004-self-hosted-auth-with-better-auth.md` for the decision.
 - **Idempotency.** Stripe's event IDs are deduplicated against `stripe_payments.payment_intent_id` (and a separate `stripe_webhook_events` table for raw event de-dupe — minor, can add later).
 - **Each studio charges on its own account, and only there (#100, #293).** Every provider call goes through one Tenant-bound accessor, `stripeForTenant` (`be/src/lib/stripe.ts`), and `providerAccountForTenant` is the single place that answers which account it is on: the studio's own credentials (§4i `tenant_payment_credentials`), or `null` — no online payments, refused `payments_not_configured`. No Stripe key lives in the environment. The member app reads `GET /public/online-payments` before offering a paid buy button. **No statement descriptor suffix** is sent: the studio's own statement already carries its name, and the 22-character limit is measured against a prefix this platform cannot read. A Refund is made against the payment's own account (`stripeForProviderAccount`); a payment recorded against the platform's former account (`provider_account_id` null) is refused `payment_on_platform_account` and refunded from the Stripe dashboard. See `be/docs/adr/0007-every-studio-sells-on-its-own-account.md`.
 - **Webhooks, one endpoint per studio.** `/api/v1/webhooks/stripe/{slug}` is a studio's own (the platform account's shared `/api/v1/webhooks/stripe` is gone, #293): its account signs with its own secret, so the studio has to be settled **before** the signature can be checked, and the URL is the only part of a delivery fixed before the body is read. Exactly one secret is tried — no fallback, no sweep of every studio — and the tenant the URL named is carried into the handler, which refuses any event whose body routes elsewhere (`refuseWrongTenant`). Every refusal on that endpoint is the same flat 400, so a URL cannot be used to enumerate which studios take their own money.
+- **Stripe calls made under a row lock are deliberate.** A studio request is one transaction (`withTenant`, opened by `middleware/tenant.ts`), and so is a webhook delivery, so a `FOR UPDATE` taken in it is held across every provider call after it until commit. Five paths rely on this: `resumePurchaseCheckout` (`lockPurchase`, `billing/open-purchases.ts`) and `issueOpenPurchaseRefund` (`billing/refunds.ts`) hold the Purchase while they expire its open payment page and then create the next one or refund it, `holdPromoCode` (`packages/promo-redemption.ts`) holds the Promo Code while `endEarlierCheckouts` expires the member's earlier page for it, and a webhook delivery holds its Purchase from `purchaseForPayment` (`billing/webhook-handler.ts`) while it reads charges back and refunds a late payment (`returnLatePayment`), and a workshop checkout (`holdWorkshopAgainstTierRemoval`, `workshops/tiers.ts`) holds the workshop row `FOR KEY SHARE` from before it reads the tier until the request commits, across the provider's create-session call. Only writers that take that row `FOR UPDATE` wait, up to one Stripe round trip: a tier removal, a schedule save and a workshop cancel. Another member's checkout and an Admin's edit of the basics do not wait. The lock keeps each provider call and the row write that records it one step, so a second tap, tab or delivery waits and then acts on the first one's result, and one Purchase never gets two live payment pages, a discount paid twice, or a refund and a payment decided on each other's stale rows (RFD-23). The cost is a pooled connection and the locked row held for each Stripe round trip, and that cost is accepted.
+- **A refund can arrive before the payment it returns is recorded.** `returnLatePayment` asks Stripe for the refund inside the delivery that records the payment, so `charge.refunded` can land before that delivery commits and find no payment row. When the charge's metadata names the studio whose endpoint received it, the handler throws `RefundAheadOfPayment` and the route answers 503 with a `warn` line, not an `error` line, so Stripe sends it again once the payment is there (RFD-26). A charge that names no studio, or another one, is still a silent 200.
+- **A paid Trial Pass whose grant is refused is given back.** Eligibility is checked when checkout starts, so a member can open and pay two Trial Pass checkouts. The second grant is refused `trial_already_used`; the delivery records the payment, closes its Purchase Abandoned and returns every payment on it through `returnLatePayment`, with its Promo Code (PKG-43).
+- **A paid workshop place whose tier was removed is given back the same way.** A tier is held while a sale on it can still be paid (`payableSalesOfWorkshopTier`), but a payment made inside that day can reach the studio after it, from a late delivery or the confirmation page's `sync-session`. The booking finds no tier (`workshop_tier_not_found`), and the delivery records the payment, closes the Purchase Abandoned and returns it, answering 200 so the provider stops retrying (WSP-27).
 - **Known gap, observed but not fixed by `spec-pre-launch-batch.md`:** if the payment provider's own automatic receipt emails are switched on in the dashboard, a paid purchase produces two emails — ours, the branded one carrying the QR code and the activation sentence, and theirs, a bare payment record. Confirm this setting is off before go-live; nothing in the code prevents it either way.
 
 ### 6c. Cloudflare R2
 
 - S3-compatible. `@aws-sdk/client-s3` with R2 endpoint and credentials.
-- **One bucket** (`R2_BUCKET_NAME`, optional in env like the rest of the storage settings), served by `R2_PUBLIC_URL`. It holds workshop covers, instructor photos **and** instructor Supporting Documents.
+- **One bucket** (`R2_BUCKET_NAME`, optional in env like the rest of the storage settings), served by `R2_PUBLIC_URL`. It holds workshop covers, merch photos, Profile pictures **and** Supporting Documents.
 - **Everything in it is public.** An object is readable by anyone who holds its key, with no expiry. There is no private bucket: `R2_PRIVATE_BUCKET_NAME` existed briefly and was removed. Read this before you put anything else in here.
-  - For a Supporting Document the key is the only protection, which is why `supportingDocumentKey` is `supporting-documents/{instructorId}/{requestId}.{ext}` — two UUIDs — and why no read path serialises it. That is obscurity, not access control. Splitting the documents back into a bucket with public access disabled is the fix if this is ever judged insufficient. Objects written before the rename keep their `medical-certificates/…` path: the key is stored per request, never recomputed.
+  - For a Supporting Document the key is the only protection, which is why `supportingDocumentKey` is `supporting-documents/{instructorId}/{requestId}/{uploadId}.{ext}` — three UUIDs — and why no read path serialises it. That is obscurity, not access control. Splitting the documents back into a bucket with public access disabled is the fix if this is ever judged insufficient. Objects written before the rename keep their `medical-certificates/…` path: the key is stored per request, never recomputed.
 - **Two upload flows.** Which one applies is a property of the caller, not of the bucket.
-- **Imagery — presigned PUT (intended, not yet built).** Backend issues presigned PUT URL with content-type and 5 MB cap → fe uploads directly → fe POSTs the returned key back to backend, backend stores in `instructors.photo_r2_key` / `workshops.cover_r2_key` / `workshop_images.r2_key`. No code writes these keys yet; instructor photo upload is deferred (`spec-instructor-leave.md` Out of Scope).
+- **Imagery — server-side upload.** There is no presigned PUT; it was planned and never built. A merch photo (`POST /portal/admin/merch/:id/image`) and a **Profile picture** (`POST /me/photo` for a member, `POST /portal/profile/photo` for any staff member) are POSTed to the API as multipart, field `file`, through `routes/uploaded-file.ts`, and checked on the server: JPG, PNG or WebP, at most 5 MB, not empty, with `bodyLimit` answering `413` with a sentence first. The server does no image processing; the apps crop a picture square and shrink it to 512×512 before upload. Workshop cover and gallery keys are still sent as strings by an admin and checked by `assertOwnObjectKeys`.
+  - **Profile pictures** (`services/profile-pictures/pictures.ts`, #471) live on `clients.photo_r2_key` and `staff_users.photo_r2_key`, set only by their owner: no route takes a key or a file for someone else, and an admin acting as a member or a colleague is refused. Every upload is a new key, `t/<tenant id>/avatars/<random uuid>.<ext>`, because the CDN caches what it serves and staging and production share the bucket, so a key is never overwritten or reused. The CDN serves these keys `public, max-age=86400` with no `immutable`, unlike every other key's year (`cdn/README.md`), so a removed or erased picture stops showing within a day. An upload is refused `422 image_storage_unavailable` before anything is stored when there is no bucket or no public host (`R2_PUBLIC_URL`). The row is swapped under a lock, and the replaced object is deleted after commit as a Supporting Document's is (`lib/r2.ts#deleteUnreferencedObject`): the first attempt is awaited, bounded by the storage deadline (8 s), and only the retries run off the request; a key outside the studio's own folder is never deleted. An upload whose save fails deletes the object it just stored. Removing a picture, and deleting a member's account, delete the object the same way. While `instructors.photo_r2_key` exists, a staff member's picture change writes the same key there too, for the build before #471, which reads it during a deploy and after a rollback; that ends when the column is dropped. Every read path serialises the key as `photo_url` (`publicObjectUrl`), never as a key. A studio archive carries the keys on the rows, so a restored studio shows the same pictures; an archive from before #471 has its instructors' photos moved onto their staff rows (`transfer-upgrade.ts`).
 - **Supporting Documents — server-side upload (implemented).** The file is POSTed to the API as multipart, field `file` (`POST /portal/leave/:id/document`, the self-service mount both roles share since #315), and is accepted on a medical or study request and never on an annual one → Hono's `bodyLimit` refuses an oversized body before it is buffered at all → the service validates the declared content type and the *real* byte length against the allow-list (`image/jpeg`, `image/png`, `application/pdf`; 5 MB) → `lib/r2.ts#putObject` writes the object → the key is written to `leave_requests.supporting_document_r2_key` only once the object is safely in the bucket.
+  - **Only a pending or approved request takes one** (`rules.checkRequestTakesDocument`). A rejected, withdrawn, cancelled or revoked request is refused `409 document_request_closed` with a sentence naming its status. The rule is checked before the upload and again after it: no row lock is held across the R2 call, so the row is locked (`FOR UPDATE`) only once the object is in the bucket, and its status read again. When a reject, withdraw, cancel or revoke committed during the upload, the new object is deleted and the upload is refused the same way.
+  - **Each upload has a key of its own** (`supporting-documents/{instructorId}/{requestId}/{uploadId}.{ext}`), so a refused upload never writes over the file its request holds, even one of the same type. The row only ever points at a key its own upload committed. A second upload that is taken deletes the file it replaced once the request commits (`afterCommit`); a key from before the studio prefix is left in place. `lib/r2.ts#deleteObject` refuses any key outside the studio's `t/<tenant id>/` folder. The first delete attempt is awaited, bounded by the storage deadline (8 s); a delete the bucket fails is retried off the request (`OFF_REQUEST_RETRY`), and reported only if every try fails. So a hung bucket delays the reply by up to 8 s: for a replaced file the wait is in the `afterCommit` step the reply waits for (§7 After-commit work), and for a refused upload it happens while the request's row lock is held, so an admin's decision on that request can wait behind it.
   - **Why this one is not presigned.** Type and size are checked at a trust boundary the server controls rather than announced to a browser.
 - **Supporting Document reads — signed GET.** `lib/r2.ts#signedObjectUrl` mints a 5-minute signed URL per request, generated on demand and never stored, after the service has decided the caller may see the row (the owning instructor, or any admin). On a public bucket the expiry is a courtesy: the same object is reachable unsigned through `R2_PUBLIC_URL`.
 
@@ -1161,13 +1127,11 @@ See `docs/adr/0004-self-hosted-auth-with-better-auth.md` for the decision.
 - **Transport.** `lib/mailer.ts` constructs one Resend client at boot from `RESEND_API_KEY`. One envelope address in the domain verified on Resend, the constant `noreply@reservetoday.app`, for members and staff alike. Every send passes through one in-process send gate (`lib/send-gate.ts`): paced under Resend's team rate limit, credential mail (codes, resets) ahead of everyday mail, bounded retries on rate-limit / 5xx / network failures, no retry on quota refusals, an idempotency key and `kind` / `template` / `tenant` tags on every message. A Tenant's display name and `Reply-To` are applied per send (`docs/md/mail-identity.md`). Under `NODE_ENV=test` a null transport accepts and discards every message.
 - **Provider swap** is confined to the `MailTransport` interface in `lib/mailer.ts`; callers see `sendMail()` only.
 - **Attachments.** A message can carry files: `sendTemplatedEmail` and `sendMail()` take an optional `attachments` list (filename, content type, bytes), the groundwork for the Receipt PDF on the purchase confirmations (#380). The Resend transport sends each as base64 `content` with its `filename` and `contentType`; the null transport's capture (`discardedMail`) keeps them as sent, so a test can read them back. A message with none carries no `attachments` field at all, so it reaches Resend exactly as before. `email_log` keeps the rendered subject and body, not the files.
-- **The Receipt in an email (#387).** `withReceipt(input, receipt)` (`services/receipts/email.ts`) adds a Receipt to a templated send: `receipt_url` (the member's Receipt in the booking app) and `receipt_number` filled, the PDF attached, and the Receipt itself (`receiptHtml`, the one design every screen shows; see **One Receipt design** under the PDF) passed as `appendixHtml`, which the frame (`services/notifications/frame.ts`) draws under the studio's rendered body. The block is system markup, escaped where it is built, because the template renderer escapes every variable it substitutes; the studio's copy is untouched. The four purchase confirmations carry it, sent only by the delivery that issued the Receipt; the `purchase_receipt` email (#388) and the admin resend (#390) are to send through the same function. The resend (`services/receipts/resend.ts`) sends what `send-purchase-email.ts:purchaseEmail(tenantId, receipt)` composes, the one place that knows which email each kind of Purchase sends (`purchase_receipt` for Merch and a standalone Add-On), addressed to the member's current email; a free package carries no Purchase of its own, so a free package sale finds the package it granted from what every free sale has recorded since #169 (`packageGrantedBy`): the member's package of the product the sale's metadata names (`package_id`), with no Purchase and not complimentary, granted in the checkout's one transaction, so its `purchased_at` is the sale's `created_at`. A Receipt of any age, backfilled ones included, resends.
-- **Server-side rendering** via `services/notifications/render.ts`:
-  - Parse template body for `{{variable}}` tokens
-  - Validate against `services/notifications/variables.ts` allow-list per slug (this is what powers the §17c amber flag in fe — same source of truth)
-  - Substitute values; sanitise (XSS safe — rich text from admin trusted, but variables themselves escaped)
+- **The Receipt in an email (#387).** `withReceipt(input, receipt)` (`services/receipts/email.ts`) adds a Receipt to a templated send: `receipt_url` (the member's Receipt in the booking app) and `receipt_number` filled, the PDF attached, and the Receipt itself (`receiptHtml`, the one design every screen shows; see **One Receipt design** under the PDF) passed as `appendixHtml`, which the frame (`services/notifications/frame.ts`) draws under the copy. The block is system markup, escaped where it is built. The four purchase confirmations carry it, sent only by the delivery that issued the Receipt; the `purchase_receipt` email (#388) and the admin resend (#390) are to send through the same function. The resend (`services/receipts/resend.ts`) sends what `send-purchase-email.ts:purchaseEmail(tenantId, receipt)` composes, the one place that knows which email each kind of Purchase sends (`purchase_receipt` for Merch and a standalone Add-On), addressed to the member's current email; a free package carries no Purchase of its own, so a free package sale finds the package it granted from what every free sale has recorded since #169 (`packageGrantedBy`): the member's package of the product the sale's metadata names (`package_id`), with no Purchase and not complimentary, granted in the checkout's one transaction, so its `purchased_at` is the sale's `created_at`. A Receipt of any age, backfilled ones included, resends.
+- **Server-side rendering**: the copy (`services/notifications/email-copy.ts`) fills one structure (`render.ts`), framed in the shared design with the studio's name and logo (`frame.ts`, `services/mail/layout.ts`). See § 4j Email copy. A variable the sender does not supply leaves its row or sentence out. The wording is not editable by a studio (#467).
+- **Switches (#467).** A studio switches individual emails on or off (`email_switches`, `routes/portal/admin/emails.ts`). `send.ts` reads the switch for every studio email before it reads or renders anything, and `emailEveryAdmin` reads it once for all its admins: a switched-off, switchable email is filed `skipped` in `email_log` and never reaches `sendMail()`. A send that announces something staff did to the member (`staffAction`, today a class booking an admin or instructor made) is sent whatever the switch says. A locked email (`STUDIO_EMAILS` in `services/notifications/switches.ts`) never reads its switch. The super portal's `platform_*` mail does not pass `deliver` and has no switch.
 - **After commit.** Mail that announces a write is queued with `afterCommit` and sent once the request's (or job's, or delivery's) transaction has committed — §7 After-commit work.
-- **Logging.** One `email_log` row per recipient per send. On send success, store Resend's email `id` in `smtp_message_id` (column name kept from the SMTP era; `smtp_response` is now always null). On a refused send, store the error in `error` and set `status='failed'`.
+- **Logging.** One `email_log` row per recipient per send. On send success, store Resend's email `id` in `smtp_message_id` (column name kept from the SMTP era; `smtp_response` is now always null). On a refused send, store the error in `error` and set `status='failed'`. A switched-off email's row is `status='skipped'`, with no `sent_at` and an empty subject and body: nothing was rendered.
 - **No bounce webhook.** Resend exposes `email.bounced` / `email.complained` webhooks; v1 does not consume them. Add as a route under `routes/webhooks/` later — out of scope for v1.
 - **Testing.** Local dev uses `SMTP_HOST=localhost` + `mailpit` or `mailhog` running on port 1025; staging uses the production provider with a sandboxed sender domain.
 
@@ -1196,7 +1160,7 @@ Used by `services/bookings/cancel.ts` (client path). Admin path bypasses this �
 
 `services/billing/refunds.ts` — a Refund voids the purchase it paid for, cancels every future booking on it, and hands any Promo Code redemption back. There is no partial refund and no separate admin revoke; the full amount is the only amount.
 
-`issueRefund()` is the portal button (`routes/portal/admin/clients.ts POST /clients/:id/packages/:packageId/refund`, admin, mandatory typed reason): it calls `stripe.refunds.create` and returns — nothing is unwound here. `unwindRefund()`, driven entirely by the `charge.refunded` webhook, does all of it: stamps `stripe_payments.status='refunded'`, sets `client_packages.active=false` (the same lever the nightly expiry sweep already pulls), cancels every future booking the purchase paid for through the existing cancel service (`source: 'admin'`, so waitlist promotion comes free), and returns the redemption row to `refunded` (not deleted — the ledger is the only record of a buy-refund-buy loop). Because the dashboard route and the button route both resolve to the same webhook, **a refund issued from Stripe's own dashboard unwinds identically to one issued from the portal** — the two are indistinguishable by construction, and every step is a no-op on a second delivery.
+`issueRefund()` is the portal button (`routes/portal/admin/clients.ts POST /clients/:id/packages/:packageId/refund`, admin, mandatory typed reason): it calls `stripe.refunds.create` and returns — nothing is unwound here. `unwindRefund()`, driven entirely by the `charge.refunded` webhook, does all of it: stamps `stripe_payments.status='refunded'`, sets `client_packages.active=false` (the same lever the nightly expiry sweep already pulls), cancels every future booking the purchase paid for through the existing cancel service (`source: 'system'`, so waitlist promotion comes free), and returns the redemption row to `refunded` (not deleted — the ledger is the only record of a buy-refund-buy loop). Because the dashboard route and the button route both resolve to the same webhook, **a refund issued from Stripe's own dashboard unwinds identically to one issued from the portal** — the two are indistinguishable by construction, and every step is a no-op on a second delivery. **An unwind that fails fails its delivery** and leaves nothing changed: the whole unwind is one transaction, run again from the start when Postgres aborts it for a deadlock, and when all four attempts are aborted (or any other error is thrown) the webhook answers `500` and everything rolls back. The provider redelivers, and the redelivery runs the unwind again, a no-op on whatever already completed (`db/index.ts:retryingTransaction`; RFD-35 to RFD-37).
 
 Eligibility is a notice, not a gate: `refundStatesFor()` computes whether a purchase is **Untouched** (no booking on it attended or no-showed) and the portal shows a warning above the button when it is not, but the button stays clickable — the override is recorded on the audit row rather than blocked by the database.
 
@@ -1206,16 +1170,16 @@ Scope: class packages, PT packages and workshops. A refunded workshop payment ca
 
 The member is told with a new `purchase_refunded` slug, composed the same way the four purchase-confirmation emails are (`be-client.md` §4e) — the provider's own receipt says money moved; this one names the classes that were cancelled.
 
-### After-commit work (mail)
+### After-commit work
 
-**Mail announcing a write is sent only once that write has committed — through `afterCommit(fn)` (`be/src/db/index.ts`), never inline in a service.** A studio request is ONE transaction: the tenant middleware wraps it in `withTenant` (`middleware/tenant.ts`), so a service's own `db.transaction` is only a savepoint inside it, and "after the service's transaction" is still before COMMIT. A send there holds the request's row locks (a class's `FOR UPDATE`) across the mail provider's call, and a database error on the mail path aborts the request's transaction under a write the route has already answered.
+**Mail announcing a write is sent only once that write has committed — through `afterCommit(fn)` (`be/src/db/index.ts`), never inline in a service.** So is the delete of a file the write let go of (a replaced Supporting Document, a replaced or forgotten Profile picture): the file goes only once nothing points at it. A studio request is ONE transaction: the tenant middleware wraps it in `withTenant` (`middleware/tenant.ts`), so a service's own `db.transaction` is only a savepoint inside it, and "after the service's transaction" is still before COMMIT. A send there holds the request's row locks (a class's `FOR UPDATE`) across the mail provider's call, and a database error on the mail path aborts the request's transaction under a write the route has already answered.
 
 - `afterCommit(fn)` queues `fn` on the transaction the **outermost** `withTenant` opened: the request's, a scheduled job's per-Tenant step (`jobs/index.ts`), a Stripe delivery's (`services/billing/webhook-handler.ts`). It runs once that transaction commits, in the order registered, each in a Tenant context and transaction of its own.
 - A rollback drops what was queued; so does a rolled-back savepoint (`db.transaction` inside a Tenant context) for what was queued inside it.
-- A failure is reported (`after-commit work failed`) and goes no further: it never changes the response or undoes the write. The outermost `withTenant` awaits the work before returning, so a request answers once its mail is handed over.
+- A failure is reported (`after-commit work failed`) and goes no further: it never changes the response or undoes the write. The outermost `withTenant` awaits the work before returning, so a request answers once its mail is handed over, and once the first attempt at each file delete has finished (bounded by the storage deadline, 8 s; only the retries of a failed delete run in the background).
 - Called outside any Tenant context it throws: there is no transaction to wait for, and that is a wiring bug.
 
-Users today: the booking confirmation, every cancellation email (member, admin, instructor, workshop, PT), every waitlist promotion email (from a cancel, a class's package-rule change and a staff add from the line) and the rule change's `class_rule_cancelled`, every purchase confirmation — paid ones from the Stripe delivery, free ones (a free Trial Pass, a purchase a discount took to zero, a free workshop tier, a free corporate package) from the request — and the check-in nag — whose claim stamps therefore commit before any nag is sent (`services/bookings/check-in-nag.ts`).
+Users today: the delete of the Supporting Document a later upload replaced (`services/leave/requests.ts`), the delete of a Profile picture that was replaced or forgotten (`services/profile-pictures/pictures.ts`), the booking confirmation, every cancellation email (member, admin, instructor, workshop, PT), every waitlist promotion email (from a cancel, a class's package-rule change and a staff add from the line) and the rule change's `class_rule_cancelled`, every purchase confirmation — paid ones from the Stripe delivery, free ones (a free Trial Pass, a purchase a discount took to zero, a free workshop tier, a free corporate package) from the request — the leave emails (the admins' submission email, and the applicant's approval, rejection or revocation email, `services/leave/requests.ts`), the platform-worded member notices (`services/notifications/send-notices.ts`: a staff cancel of one booking, a moved class, a PayNow payment not found, a member's changed email) and the check-in nag — whose claim stamps therefore commit before any nag is sent (`services/bookings/check-in-nag.ts`).
 
 ### Audit middleware
 
@@ -1244,7 +1208,19 @@ A booking that must get the same codes every time it is written derives the byte
 
 ### Timezone
 
-All timestamps stored UTC. `lib/time.ts` exposes SGT (`Asia/Singapore`) helpers for: cycle anchors, day-boundary edge cases (e.g. "7 days before expiry" calculated in SGT), schedule cron timing.
+Instants are stored UTC (`timestamptz`); plain dates (a Leave Request's days, a Class Series' dates, a PT request slot's date and time, the Term) are stored as the calendar day they name. Every date and time a person reads, and every day boundary a rule decides on, is on **the studio's own clock**: its IANA zone in `tenants.timezone`, fixed when the studio is created (`docs/adr/0009-every-date-is-on-the-studios-clock.md`).
+
+`lib/studio-time.ts` is the one place instants turn into that clock and back. Every function takes the zone as an argument, and nothing has a default zone, a UTC fallback or a fixed offset; a service that needs the zone is handed it or reads it once through `tenantTimezone(tenantId)` (the cached Tenant row). It provides:
+
+- `localDate(zone, instant)`: the calendar day an instant falls on, and so "today" from the app's clock;
+- `instantAt(zone, date, 'HH:MM')`: the instant of a wall-clock time on a date;
+- `dayWindow(zone, from, to?)`: a run of days as the half-open window from local midnight to the next local midnight;
+- `plusCalendarDays`, `addDays`, `daysBetween`: calendar-day arithmetic ("N days ahead" counts days, not multiples of 24 hours);
+- `zoneFormat(zone, locale, options)`: a formatter cached per zone, locale and layout.
+
+Daylight saving is the zone's rules on that date, never a stored offset. A wall time in a spring-forward gap resolves one hour later; a wall time that occurs twice at fall-back resolves to the first occurrence; a day is 23 or 25 hours long on a transition day; the Half Day boundary is 13:00 wall time. A daily job that targets an hour a zone skips that day does not run that day (`jobs/local-time.ts`).
+
+Leave (day and Half Day windows, clashes, the Leave Year, notice), the PT Book in advance window and slot times, Receipt filters, dates and CSVs, the Finance CSV, every email's dates and times, and Staff attention are all on this clock. The server process's own zone is no part of any of them (the tests run in `TZ=UTC`; production's `TZ` still reads `Asia/Kuala_Lumpur` until its own deploy).
 
 ### Referral conversion crediting
 
@@ -1259,7 +1235,7 @@ Per `fe-client-features.md`: when a referee makes their **first paid** booking (
 3. Insert `manual_adjustments` row: `client_id = referrer`, `client_package_id = chosen`, `delta = credits granted`, `reason = 'referral_conversion'`, `acted_by_staff_id = NULL`.
 4. Update referee: `UPDATE clients SET referral_credit_granted_at = now() WHERE id = referee`.
 5. Write `audit_log` row: `actor_type='system'`, `action='referral.converted'`, target = referrer's `clients.id`.
-6. Send referrer an email (template slug `referral_credited` — add to the seeded list in §17b alongside the existing 21).
+6. (Not built.) No email tells the referrer: the `referral_credited` template was retired with the welcome one, and nothing sends either. A referrer who is credited reads it in their balance.
 
 **Idempotency:** the `referral_credit_granted_at` UPDATE in step 4 is inside the webhook transaction. On retry, step 1 short-circuits because the column is now non-null. No double-grant possible.
 
@@ -1272,8 +1248,6 @@ The "first paid" gate is implicit: the referee's first successful Stripe payment
 ### Seed (`db/seed/`)
 
 Run idempotently on fresh deployment:
-- **email-templates.ts** — inserts the 22 templates with default subject + body
-- **waiver.ts** — inserts the singleton waiver row with placeholder body
 - **policy.ts** — inserts singleton `global_policy` and `pt_booking_config` with sensible defaults
 
 ---
@@ -1286,7 +1260,7 @@ Run idempotently on fresh deployment:
 - All cron handlers in §5 (run via `node-cron`), including the new **`pt-request-expiry`** hourly sweep.
 - Referral chain populated AND reward-grant logic wired (see §7 Referral conversion crediting).
 - **Promotions** (admin-published, best-price-wins resolved at purchase) — see §4d `promotions`. **Promo Codes** (typed by the member, crossing products, capped) ship separately in migration `0016` — see `spec-pre-launch-batch.md` §9–§11.
-- **Trial Pass** as a first-class `class_packages.kind` with server-enforced one-per-client.
+- **Trials** as the `is_trial` tick on a class or PT package, with server-enforced once-per-type-per-Entity.
 - **Multi-day workshops** with derived tier capacity and per-day waitlist scaffolding (workshop waitlist *promotion* remains deferred — `spec-waitlist.md` §12).
 - **Class waitlist** (`spec-waitlist.md`, #152): `waitlist_entries`, join / leave / list under `/me/waitlist`, the catalogue's `waitlist` object, automatic promotion on an online-seat cancel outside the Cancellation Window with the `class_waitlist_promoted` email, the `expireWaitlists` sweep, and the studio switch `feature_flags.waitlist_enabled` (unset = off; joins refused, existing lines still promote).
 - **Workspace scoping** — selected-location filter on all workspace-scoped portal reads.
@@ -1303,7 +1277,7 @@ Run idempotently on fresh deployment:
 - ~~Typed promo codes at checkout.~~ **Superseded — Promo Codes ship.** See `spec-pre-launch-batch.md` §9–§11 and migration `0016`. The model built is **not** the one sketched here: there is no used-count on the code row (a second source of truth that drifts) and no valid-from window (a code does nothing until someone hands it out; `archived` covers "made, not yet running"). Three tables — `promo_codes`, `promo_code_products` (scope, no FK on `product_id`), `promo_code_redemptions` (the ledger, one row per member per code) — with the rules in `services/packages/promo-codes.ts` and admin CRUD in `services/packages/promo-code-admin.ts`. A Promo Code is typed and crosses products; a **Promotion** (§4d) applies itself to one product inside a window. The two are distinct mechanisms and `be/CONTEXT.md` § Discounts is the glossary. Redeeming a code at checkout is wired separately.
 - ~~**Class waitlist.**~~ **Superseded — the class waitlist ships** (see "This phase" above and `spec-waitlist.md`). Promotion books the member directly rather than offering a time-bound claim, so `waitlist_entries` has no offer columns. Workshop and PT waitlists stay out of v1 (`spec-waitlist.md` §12).
 - **WhatsApp / SMS / push notifications.** Email-only in v1.
-- ~~**Multi-tenant SaaS surface.** This backend serves one studio exclusively; no tenant scoping.~~ **Superseded — multi-tenancy shipped.** `tenant_id` on all 64 domain tables, Row-Level Security as the fail-closed backstop, hostname-resolved Tenants, and no studio named anywhere in the repo. See `multi-tenancy-plan.md`, `spec-tenant-resolution.md` and `docs/adr/0002-shared-schema-row-level-security.md`. What is still out of scope is the **plan/billing** layer for studios.
+- ~~**Multi-tenant SaaS surface.** This backend serves one studio exclusively; no tenant scoping.~~ **Superseded — multi-tenancy shipped.** `tenant_id` on all 66 domain tables, Row-Level Security as the fail-closed backstop, hostname-resolved Tenants, and no studio named anywhere in the repo. See `multi-tenancy-plan.md`, `spec-tenant-resolution.md` and `docs/adr/0002-shared-schema-row-level-security.md`. What is still out of scope is the **plan/billing** layer for studios.
 
 ---
 

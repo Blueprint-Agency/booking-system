@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { startTestApp, integrationTestsEnabled, inTenantContext, SKIP_REASON, type TestApp } from './harness'
 
 /**
- * The **Complimentary Package** (#176) — a catalogue package an admin gives at
+ * The **Complimentary Package** — a catalogue package an admin gives at
  * no charge — against a real database, because everything that makes a comp a
  * comp lives where the pure tests cannot reach it: it goes through the same
  * grant a sale does (so it lands Dormant and the Family and one-trial rules
@@ -173,7 +173,8 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     trialCatalogId = (
       await classPackagesSvc.createClassPackage(tenantId, {
         name: `${NAME_PREFIX} Trial`,
-        kind: 'trial',
+        kind: 'credit_bundle',
+        isTrial: true,
         credits: 1,
         validityDays: 7,
         priceSgd: '20.00',
@@ -349,7 +350,7 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     await give(clientId, { packageId: trialCatalogId })
     await give(clientId)
 
-    const directory = await clientsSvc.listClients(tenantId, {})
+    const { rows: directory } = await clientsSvc.listClientsPage(tenantId, { page: 1, pageSize: 500 })
     const member = directory.find(c => c.id === clientId)
     assert.ok(member)
     assert.equal(member.converted, false, 'the Trial Funnel is not flattered by comps')
@@ -389,6 +390,64 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
       )
     assert.ok(audit, 'the removal is in the audit log')
     assert.equal((audit.payload as { reason?: string }).reason, 'given to the wrong member')
+  })
+
+  const removalMail = (clientId: string) =>
+    harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientUserId, clientId), eq(schema.emailLog.templateSlug, 'complimentary_removed')))
+
+  test('NTF-73 removing a complimentary package emails the member once, naming every booking it cancelled; one that cancelled nothing emails nobody', async () => {
+    const clientId = await newMember()
+    const { clientPackageId } = await give(clientId)
+    // Clear of the slots `newClass` picks itself, and inside the package's 30 days.
+    const startsAt = [new Date(soon(1).getTime() + 2 * HOUR), new Date(soon(2).getTime() + 2 * HOUR)]
+    for (const at of startsAt) await bookSvc.bookClass(tenantId, { clientId, classId: await newClass(at) })
+    const remove = (who: string, id: string) =>
+      compSvc.removeComplimentaryPackage(tenantId, {
+        clientId: who,
+        clientPackageId: id,
+        reason: 'given to the wrong member',
+        actedByStaffId: staffId,
+      })
+
+    assert.equal((await remove(clientId, clientPackageId)).cancelledBookings, 2)
+
+    const { emailWhen } = await import('../services/notifications/email-dates')
+    const [tenant] = await harness.db.select().from(schema.tenants).where(eq(schema.tenants.id, tenantId))
+    const told = await removalMail(clientId)
+    assert.deepEqual(told.map(t => [t.tenantId, t.status]), [[tenantId, 'sent']])
+    assert.ok(told[0]!.bodyRendered.includes(`${NAME_PREFIX} Bundle`), 'the package is named')
+    for (const at of startsAt) {
+      const named = `${NAME_PREFIX} Flow on ${emailWhen(tenant!.timezone).format(at)}`
+      assert.ok(told[0]!.bodyRendered.includes(named), `names ${named}`)
+    }
+    assert.ok(!told[0]!.bodyRendered.includes('given to the wrong member'), "staff's own reason is not the member's to read")
+
+    await assert.rejects(() => remove(clientId, clientPackageId), (err: { code?: string }) => err.code === 'client_package_not_found')
+    assert.equal((await removalMail(clientId)).length, 1, 'a second removal sends nothing')
+
+    const unused = await newMember()
+    const given = await give(unused)
+    await remove(unused, given.clientPackageId)
+    assert.deepEqual(await removalMail(unused), [])
+
+    // A private session request nobody has scheduled has no booking, and is ended too.
+    const asked = await newMember()
+    const pt = await give(asked, { packageKind: 'pt', packageId: ptCatalogId })
+    await harness.db.insert(schema.ptRequests).values({
+      tenantId,
+      clientId: asked,
+      locationId,
+      sessionType: '1on1',
+      status: 'pending',
+      debitedClientPackageId: pt.clientPackageId,
+      expiresAt: soon(3),
+    })
+    await remove(asked, pt.clientPackageId)
+    const [ended] = await removalMail(asked)
+    assert.ok(ended?.bodyRendered.includes('Private session request'), 'the request is named')
   })
 
   test('remove is refused once a class it paid for was attended, and on a package nobody comped', async () => {

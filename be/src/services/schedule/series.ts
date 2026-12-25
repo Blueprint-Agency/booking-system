@@ -28,13 +28,17 @@ import {
   classSeries,
   classSeriesSupportingInstructors,
 } from '../../db/schema/schedule'
-import { classTypes } from '../../db/schema/catalog'
+import { assertClassTypeInStudio } from '../catalog/class-types'
 import { bookings } from '../../db/schema/bookings'
 import { loadTenantById } from '../tenants/tenants'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { assertRoomInLocation } from './room-conflicts'
-import { findClash, type SubjectClash } from './occupancy'
+import { assertHasCapacity } from './classes'
+import { cancelClassInTx } from '../bookings/cancel-class'
+import { eventSubjects, findClash, lockOccupancy, type SubjectClash } from './occupancy'
+import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, exec, replaceRoster, type Tx } from './roster'
+import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
 import {
   ACCEPTS_ALL,
   nameRule,
@@ -58,7 +62,7 @@ import {
 } from './series-dates'
 
 /** "One year" per create or extend: a typo in the last date cannot make hundreds of classes. */
-export const MAX_RANGE_DAYS = 366
+const MAX_RANGE_DAYS = 366
 
 export interface SeriesTemplate {
   classTypeId: string
@@ -96,8 +100,6 @@ export interface PreviewDate extends Occurrence {
   /** Empty = the class can be created on this date. */
   clashes: SubjectClash[]
 }
-
-export type SeriesRow = typeof classSeries.$inferSelect
 
 export interface SeriesDetail extends SeriesTemplate {
   packageRule: PackageRule
@@ -139,6 +141,7 @@ export async function createSeries(
   const occurrences = await planCreate(tenantId, input, now)
   const packageRule = input.packageRule ? await validateRule(db, tenantId, input.packageRule) : ACCEPTS_ALL
   const created = await db.transaction(async tx => {
+    await lockOccupancy(tx, tenantId, takenBy(input))
     await ensureInstructors(
       tenantId,
       [input.mainInstructorId, ...input.supportingInstructors.map(s => s.instructorId)],
@@ -186,8 +189,20 @@ export async function createSeries(
       occurrences,
       input.createdByStaffId,
     )
+    // One update per instructor for the whole series, linked to its first class
+    // (the classes are in date order). Extending it later tells no one: they
+    // already teach it.
+    await recordSessionAssigned(
+      tenantId,
+      input.createdByStaffId,
+      { kind: 'class', id: classIds[0]! },
+      { main: [input.mainInstructorId], supporting: input.supportingInstructors.map(s => s.instructorId) },
+      { series: true, tx },
+    )
     return { id: row.id, classIds }
   })
+  // ClassPass bookings kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, created.classIds, input.createdByStaffId)
   return { series: await getSeries(tenantId, created.id), classIds: created.classIds }
 }
 
@@ -246,6 +261,7 @@ export async function extendSeries(
       })
       .where(and(eq(classSeries.tenantId, tenantId), eq(classSeries.id, seriesId)))
     if (plan.occurrences.length === 0) return []
+    await lockOccupancy(tx, tenantId, takenBy(plan.template))
     await ensureInstructors(
       tenantId,
       [plan.template.mainInstructorId, ...plan.template.supportingInstructors.map(s => s.instructorId)],
@@ -253,6 +269,8 @@ export async function extendSeries(
     )
     return createClasses(tx, tenantId, seriesId, plan.template, plan.occurrences, input.actorStaffId)
   })
+  // ClassPass bookings kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, classIds, input.actorStaffId)
   return { series: await getSeries(tenantId, seriesId), classIds }
 }
 
@@ -353,7 +371,9 @@ export async function endSeries(
     const boundary = zonedInstant(endedFrom, '00:00', timezone)
     const cutoff = boundary > now ? boundary : now
     // Locked the way a booking locks its class (services/bookings/book.ts), so
-    // a booking cannot land between the count below and the cancel.
+    // a booking cannot land between the count below and the cancel. In id
+    // order, as a Refund's unwind and a Complimentary Remove take the classes
+    // they cancel bookings on (`lockForCancel`).
     const future = await tx
       .select({ id: classes.id, startsAt: classes.startsAt })
       .from(classes)
@@ -365,6 +385,7 @@ export async function endSeries(
           gte(classes.startsAt, cutoff),
         ),
       )
+      .orderBy(classes.id)
       .for('update')
     if (future.length === 0) return { endedFrom, cancelledClassIds: [], bookedClasses: [] }
 
@@ -385,12 +406,8 @@ export async function endSeries(
     const booked = new Map(counts.map(c => [c.classId, Number(c.cnt)]))
 
     const unbooked = future.filter(c => !booked.has(c.id)).map(c => c.id)
-    // Nobody to refund or tell, so the flip is all class-cancel would do here.
-    if (unbooked.length) {
-      await tx
-        .update(classes)
-        .set({ lifecycle: 'cancelled', cancelledAt: now, cancelledByStaffId: input.actorStaffId })
-        .where(and(eq(classes.tenantId, tenantId), inArray(classes.id, unbooked)))
+    for (const classId of unbooked) {
+      await cancelClassInTx(tx, tenantId, { classId, actorStaffId: input.actorStaffId })
     }
     return {
       endedFrom,
@@ -497,26 +514,31 @@ async function withClashes(
   occurrences: Occurrence[],
   tx?: Tx,
 ): Promise<PreviewDate[]> {
-  const instructorIds = [
-    template.mainInstructorId,
-    ...template.supportingInstructors.map(s => s.instructorId),
-  ]
   const out: PreviewDate[] = []
   for (const o of occurrences) {
     const window = { startsAt: o.startsAt, endsAt: o.endsAt }
     const clashes: SubjectClash[] = []
-    const room = await findClash(tenantId, { kind: 'room', id: template.roomId }, window, undefined, tx)
-    if (room) clashes.push(room)
-    for (const id of instructorIds) {
-      const busy = await findClash(tenantId, { kind: 'instructor', id }, window, undefined, tx)
-      if (busy) clashes.push(busy)
+    for (const subject of takenBy(template)) {
+      const clash = await findClash(tenantId, subject, window, undefined, tx)
+      if (clash) clashes.push(clash)
     }
     out.push({ ...o, clashes })
   }
   return out
 }
 
-/** The commit: check every date again, then create every class or none. */
+function takenBy(template: Pick<SeriesTemplate, 'roomId' | 'mainInstructorId' | 'supportingInstructors'>) {
+  return eventSubjects(template.roomId, [
+    template.mainInstructorId,
+    ...template.supportingInstructors.map(s => s.instructorId),
+  ])
+}
+
+/**
+ * The commit: check every date again, then create every class or none. The
+ * caller holds the series' room and roster (`lockOccupancy`), so a class or
+ * session saved for them meanwhile is seen here.
+ */
 async function createClasses(
   tx: Tx,
   tenantId: string,
@@ -587,8 +609,9 @@ function assertTemplate(t: SeriesTemplate): void {
   // Same-day only: a class that runs past midnight is not something a weekly
   // timetable has, and allowing it would make "the date" of an occurrence ambiguous.
   if (t.endTime <= t.startTime) throw new BadRequestError('end_time_before_start_time')
-  const supporting = t.supportingInstructors.map(s => s.instructorId)
-  if (supporting.includes(t.mainInstructorId)) {
+  assertHasCapacity(t)
+  const supporting = t.supportingInstructors.map(s => s.instructorId.toLowerCase())
+  if (supporting.includes(t.mainInstructorId.toLowerCase())) {
     throw new BadRequestError('supporting_instructor_duplicates_main')
   }
   if (new Set(supporting).size !== supporting.length) {
@@ -599,12 +622,7 @@ function assertTemplate(t: SeriesTemplate): void {
 /** The room, location and class type are this studio's and in use. */
 async function assertTemplateRefs(tenantId: string, t: SeriesTemplate): Promise<void> {
   await assertRoomInLocation(tenantId, t.roomId, t.locationId)
-  const [type] = await db
-    .select({ id: classTypes.id })
-    .from(classTypes)
-    .where(and(eq(classTypes.tenantId, tenantId), eq(classTypes.id, t.classTypeId)))
-    .limit(1)
-  if (!type) throw new NotFoundError('class_type_not_found')
+  await assertClassTypeInStudio(tenantId, t.classTypeId)
 }
 
 function assertWithinYear(from: PlainDate, to: PlainDate): void {

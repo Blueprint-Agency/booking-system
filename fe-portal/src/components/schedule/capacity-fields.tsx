@@ -1,4 +1,5 @@
 "use client";
+import { useId } from "react";
 import { Label } from "@/components/ui";
 import { capacityLine } from "@/lib/capacity";
 import { waitlistFieldLabel } from "@/lib/class-waitlist";
@@ -55,10 +56,14 @@ function Field({
   value: number;
   onChange: (v: string) => void;
 }) {
+  const id = useId();
   return (
     <div className="space-y-1">
-      <Label className="text-xs">{label}</Label>
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
       <input
+        id={id}
         type="number"
         min={0}
         step={1}

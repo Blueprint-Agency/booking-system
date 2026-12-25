@@ -5,10 +5,12 @@ import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import { bookings } from '../../db/schema/bookings'
 import { classes, classSupportingInstructors } from '../../db/schema/schedule'
-import { classTypes, instructors, locations, rooms } from '../../db/schema/catalog'
+import { classTypes, entities, instructors, locations, rooms } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { classDifficultyEnum } from '../../db/enums'
 import { NotFoundError } from '../../shared/errors'
+import { liveEntityWithSlug, type EntityRef } from '../catalog/entities'
+import { ENTITY_SLUG_MAX } from '../catalog/entity-rules'
 import { readRosters, type Tx } from './roster'
 import { countSeats, countSeatsByClass, seatsOf, spotsLeft, type SeatCounts } from '../bookings/seats'
 import { lineupsOf } from './lineup'
@@ -18,18 +20,21 @@ import { namedClassRule, namedRuleJson } from './package-rules'
 import { classCancelWindow } from '../policy/cancel-window'
 import { localDateOf, zonedInstant } from './series-dates'
 import { loadTenantById } from '../tenants/tenants'
+import { dateTime } from '../../shared/date-time'
 
-export interface LocationLite {
+interface LocationLite {
   id: string
   name: string
   address: string | null
   gmaps_url: string | null
 }
 
-export interface ClassCardPayload {
+interface ClassCardPayload {
   id: string
-  class_type: { id: string; name: string; difficulty: ClassLevel }
-  instructor: { id: string; name: string }
+  class_type: { id: string; name: string; difficulty: ClassLevel; entity_id: string | null }
+  /** Null only for a Class Type with no Entity (a fixture, or an old archive's). */
+  entity: EntityRef | null
+  instructor: { id: string; name: string; photo_url: string | null }
   main_instructor_id: string
   supporting_instructor_ids: string[]
   /** Back-compat — [main, ...supporting]. */
@@ -61,32 +66,35 @@ export interface ClassCardPayload {
   effective_cancel_window_hours: number
 }
 
-export interface ClassDetailPayload extends ClassCardPayload {
-  class_type: { id: string; name: string; difficulty: ClassLevel; description: string | null }
+interface ClassDetailPayload extends ClassCardPayload {
+  class_type: { id: string; name: string; difficulty: ClassLevel; description: string | null; entity_id: string | null }
   location: { id: string; name: string; address: string | null; gmaps_url: string | null } | null
-  supporting_instructors: { id: string; name: string }[]
+  supporting_instructors: { id: string; name: string; photo_url: string | null }[]
   /** Which packages may pay for the class, each named (be/CONTEXT.md § Package rule). */
   package_rule: ReturnType<typeof namedRuleJson>
 }
 
-export type ClassLevel = (typeof classDifficultyEnum.enumValues)[number]
+type ClassLevel = (typeof classDifficultyEnum.enumValues)[number]
 
-export interface ClassListFilters {
+interface ClassListFilters {
   from?: Date
   to?: Date
   locationId?: string
   instructorId?: string
   classTypeId?: string
   level?: ClassLevel
+  /** A live Entity's slug, in any casing. One that names no live Entity of the studio lists nothing. */
+  entitySlug?: string
 }
 
-export const classFiltersSchema = z.object({
+const classFiltersSchema = z.object({
   location_id: z.string().uuid().optional(),
   instructor_id: z.string().uuid().optional(),
   class_type_id: z.string().uuid().optional(),
   level: z.enum(classDifficultyEnum.enumValues).optional(),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  entity: z.string().min(1).max(ENTITY_SLUG_MAX).optional(),
+  from: dateTime('A from time').optional(),
+  to: dateTime('A to time').optional(),
 })
 
 export function parseClassFilters(raw: Record<string, string>): ClassListFilters {
@@ -96,9 +104,20 @@ export function parseClassFilters(raw: Record<string, string>): ClassListFilters
     instructorId: q.instructor_id,
     classTypeId: q.class_type_id,
     level: q.level,
+    entitySlug: q.entity,
     from: q.from ? new Date(q.from) : undefined,
     to: q.to ? new Date(q.to) : undefined,
   }
+}
+
+/** The Entity columns a class read selects, as the payload's `entity`. */
+function entityRef(r: {
+  classEntityId: string | null
+  entityName: string | null
+  entitySlug: string | null
+}): EntityRef | null {
+  if (!r.classEntityId || r.entityName === null || r.entitySlug === null) return null
+  return { id: r.classEntityId, name: r.entityName, slug: r.entitySlug }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -108,7 +127,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * "Today" is the studio's own day on the app clock: midnight in its timezone,
  * never the server's.
  */
-export function resolveWindow(timezone: string, from?: Date, to?: Date): { from: Date; to: Date } {
+function resolveWindow(timezone: string, from?: Date, to?: Date): { from: Date; to: Date } {
   const start = from ?? zonedInstant(localDateOf(clockNow(), timezone), '00:00', timezone)
   let end = to ?? new Date(start.getTime() + 28 * DAY_MS)
   if (end.getTime() - start.getTime() > 90 * DAY_MS) {
@@ -146,6 +165,10 @@ export async function listClassCards(
   if (filters.instructorId) conds.push(eq(classes.mainInstructorId, filters.instructorId))
   if (filters.classTypeId) conds.push(eq(classes.classTypeId, filters.classTypeId))
   if (filters.level) conds.push(eq(classTypes.difficulty, filters.level))
+  // An archived Entity is not one a member can choose, so its slug selects nothing.
+  if (filters.entitySlug) {
+    conds.push(liveEntityWithSlug(filters.entitySlug))
+  }
 
   const rows = await db
     .select({
@@ -153,8 +176,12 @@ export async function listClassCards(
       classTypeId: classes.classTypeId,
       className: classTypes.name,
       classDifficulty: classTypes.difficulty,
+      classEntityId: classTypes.entityId,
+      entityName: entities.name,
+      entitySlug: entities.slug,
       instructorId: classes.mainInstructorId,
       instructorName: staffUsers.name,
+      instructorPhotoKey: staffUsers.photoR2Key,
       locationId: classes.locationId,
       locationName: locations.name,
       locationAddress: locations.address,
@@ -170,6 +197,7 @@ export async function listClassCards(
     })
     .from(classes)
     .innerJoin(classTypes, eq(classes.classTypeId, classTypes.id))
+    .leftJoin(entities, and(eq(entities.id, classTypes.entityId), eq(entities.tenantId, tenantId)))
     .innerJoin(instructors, eq(classes.mainInstructorId, instructors.staffUserId))
     .innerJoin(staffUsers, eq(instructors.staffUserId, staffUsers.id))
     .innerJoin(locations, eq(classes.locationId, locations.id))
@@ -205,8 +233,13 @@ export async function listClassCards(
     const supporting = supportingByClass.get(r.id) ?? []
     return {
       id: r.id,
-      class_type: { id: r.classTypeId, name: r.className, difficulty: r.classDifficulty },
-      instructor: { id: r.instructorId, name: r.instructorName || 'Instructor' },
+      class_type: { id: r.classTypeId, name: r.className, difficulty: r.classDifficulty, entity_id: r.classEntityId ?? null },
+      entity: entityRef(r),
+      instructor: {
+        id: r.instructorId,
+        name: r.instructorName || 'Instructor',
+        photo_url: publicObjectUrl(r.instructorPhotoKey),
+      },
       main_instructor_id: r.instructorId,
       supporting_instructor_ids: supporting,
       instructor_ids: [r.instructorId, ...supporting],
@@ -249,8 +282,12 @@ export async function getClassDetail(
       className: classTypes.name,
       classDifficulty: classTypes.difficulty,
       classDescription: classTypes.description,
+      classEntityId: classTypes.entityId,
+      entityName: entities.name,
+      entitySlug: entities.slug,
       instructorId: classes.mainInstructorId,
       instructorName: staffUsers.name,
+      instructorPhotoKey: staffUsers.photoR2Key,
       locationId: classes.locationId,
       locationName: locations.name,
       locationAddress: locations.address,
@@ -266,6 +303,7 @@ export async function getClassDetail(
     })
     .from(classes)
     .innerJoin(classTypes, eq(classes.classTypeId, classTypes.id))
+    .leftJoin(entities, and(eq(entities.id, classTypes.entityId), eq(entities.tenantId, tenantId)))
     .innerJoin(instructors, eq(classes.mainInstructorId, instructors.staffUserId))
     .innerJoin(staffUsers, eq(instructors.staffUserId, staffUsers.id))
     .innerJoin(locations, eq(classes.locationId, locations.id))
@@ -290,6 +328,7 @@ export async function getClassDetail(
     .select({
       instructorId: classSupportingInstructors.instructorId,
       name: staffUsers.name,
+      photoKey: staffUsers.photoR2Key,
     })
     .from(classSupportingInstructors)
     .leftJoin(staffUsers, eq(staffUsers.id, classSupportingInstructors.instructorId))
@@ -300,14 +339,25 @@ export async function getClassDetail(
       ),
     )
   const supporting = supportingRows
-    .map(s => ({ id: s.instructorId, name: s.name ?? 'Instructor' }))
+    .map(s => ({ id: s.instructorId, name: s.name ?? 'Instructor', photo_url: publicObjectUrl(s.photoKey) }))
     .sort((a, b) => a.id.localeCompare(b.id))
   const supportingIds = supporting.map(s => s.id)
 
   return {
     id: r.id,
-    class_type: { id: r.classTypeId, name: r.className, difficulty: r.classDifficulty, description: r.classDescription },
-    instructor: { id: r.instructorId, name: r.instructorName || 'Instructor' },
+    class_type: {
+      id: r.classTypeId,
+      name: r.className,
+      difficulty: r.classDifficulty,
+      description: r.classDescription,
+      entity_id: r.classEntityId ?? null,
+    },
+    entity: entityRef(r),
+    instructor: {
+      id: r.instructorId,
+      name: r.instructorName || 'Instructor',
+      photo_url: publicObjectUrl(r.instructorPhotoKey),
+    },
     main_instructor_id: r.instructorId,
     supporting_instructor_ids: supportingIds,
     supporting_instructors: supporting,
@@ -409,11 +459,11 @@ export async function listActiveLocations(tenantId: string): Promise<
   }))
 }
 
-export interface InstructorLite {
+interface InstructorLite {
   id: string
   name: string
   bio: string | null
-  avatar_url: string | null
+  photo_url: string | null
 }
 
 /**
@@ -429,7 +479,7 @@ export async function listActiveInstructors(
     .select({
       staffUserId: instructors.staffUserId,
       bio: staffUsers.bio,
-      photoR2Key: instructors.photoR2Key,
+      photoR2Key: staffUsers.photoR2Key,
       name: staffUsers.name,
       status: staffUsers.status,
       archivedAt: staffUsers.archivedAt,
@@ -450,7 +500,7 @@ export async function listActiveInstructors(
     id: r.staffUserId,
     name: r.name || 'Instructor',
     bio: r.bio,
-    avatar_url: publicObjectUrl(r.photoR2Key),
+    photo_url: publicObjectUrl(r.photoR2Key),
   }))
 }
 

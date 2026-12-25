@@ -131,9 +131,8 @@ yet is named by its Domain name (`tenants.name`), as the row would name it.
 The Business name **supersedes `mail_from_name`**, which is no longer read. The
 column stays: the super portal's restore writes it, and archives carry it, but
 nothing a member receives depends on it. The same name
-heads the email's frame, fills `{{studio_name}}` wherever a template names the
-studio (the seeded copy does in its subjects and bodies; migration 0117 swapped
-it in for the name the studios created before were given), and is the charge
+heads the email's frame, is what its subject and words call the studio (read on
+every send, `be/src/services/notifications/email-copy.ts`), and is the charge
 description on a member's card statement. Saving Business details forgets the
 cached identity, so a rename reaches the next email.
 

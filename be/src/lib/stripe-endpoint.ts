@@ -1,6 +1,6 @@
 /**
  * Where the payment provider is reached: Stripe itself, or — for the browser
- * journeys on a pull request (#207) — a stand-in on the CI runner, so a run
+ * journeys on a pull request — a stand-in on the CI runner, so a run
  * makes no call to real Stripe and needs no Stripe key.
  *
  * `STRIPE_API_URL` is an origin (`http://127.0.0.1:12111`), handed to the SDK
@@ -10,7 +10,7 @@
  * stand-in would "grant" every plan it is asked about. Its own file, with no
  * imports, so `src/env.ts` can refuse it at boot without a cycle.
  */
-export type StripeEndpoint = { host?: string; port?: number; protocol?: 'http' | 'https' }
+type StripeEndpoint = { host?: string; port?: number; protocol?: 'http' | 'https' }
 
 export function stripeEndpoint(url: string | undefined, appEnv: string): StripeEndpoint {
   if (!url) return {}

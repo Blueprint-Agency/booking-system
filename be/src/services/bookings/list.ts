@@ -7,7 +7,7 @@
  *
  * Past holds only what was held. A cancelled booking is on Cancelled from the
  * moment it is cancelled, with the summary of its cancellation
- * (`cancellation-summary.ts`) — fe-client-features §8.3, #349.
+ * (`cancellation-summary.ts`) — fe-client-features §8.3.
  */
 import { and, asc, desc, eq, gte, lt, ne, sql } from 'drizzle-orm'
 import { db } from '../../db'
@@ -16,7 +16,7 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { clientPackages } from '../../db/schema/packages'
-import type { ClientPackageKind } from '../../db/enums'
+import type { BookingSource, ClientPackageKind } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { classCancelWindow } from '../policy/cancel-window'
@@ -46,11 +46,15 @@ export interface ClassBookingRow {
   code: string
   /**
    * When the studio's class Cancellation Window opens, read now: a cancel after
-   * this instant is a Late cancel (#318).
+   * this instant is a Late cancel. The class's start when `classMoved`.
    */
   cancelDeadline: Date
+  /** The studio changed the class's start time under this booking: free to cancel until it starts. */
+  classMoved: boolean
   /** The package that paid; null when none did. */
   clientPackageId: string | null
+  /** `classpass`: made on ClassPass, so cancelled there, not here. */
+  source: BookingSource
 }
 
 const baseSelect = {
@@ -73,6 +77,8 @@ const baseSelect = {
   state: bookings.state,
   qrToken: bookings.qrToken,
   code: bookings.code,
+  source: bookings.source,
+  classMovedAt: bookings.classMovedAt,
 }
 
 type Raw = {
@@ -95,6 +101,8 @@ type Raw = {
   state: string
   qrToken: string
   code: string
+  source: BookingSource
+  classMovedAt: Date | null
 }
 
 const HOUR_MS = 3_600_000
@@ -118,8 +126,10 @@ function toRow(r: Raw, windowHours: number): ClassBookingRow {
     state: r.state as ClassBookingRow['state'],
     qrToken: r.qrToken,
     code: r.code,
-    cancelDeadline: new Date(r.startsAt.getTime() - windowHours * HOUR_MS),
+    cancelDeadline: r.classMovedAt ? r.startsAt : new Date(r.startsAt.getTime() - windowHours * HOUR_MS),
+    classMoved: r.classMovedAt !== null,
     clientPackageId: r.clientPackageId,
+    source: r.source,
   }
 }
 
@@ -215,6 +225,7 @@ export async function listCancelledClassBookings(
           wasWithinWindow: r.recordWithinWindow,
           wasWithinCap: r.recordWithinCap,
           cancelledAt: r.recordCancelledAt,
+          classMovedAt: r.classMovedAt,
         }),
       }),
     }

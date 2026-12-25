@@ -19,14 +19,15 @@ import { NotFoundError } from '../../shared/errors'
 import { readRoster, readRosters } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { confirmedPlacesByDay, tierHasRoom } from './capacity'
+import { earlyBirdApplies } from './book'
 
-export type WorkshopRow = typeof workshops.$inferSelect
+type WorkshopRow = typeof workshops.$inferSelect
 
 interface InstructorLite {
   id: string
   name: string
   bio: string | null
-  avatar_url: string | null
+  photo_url: string | null
 }
 
 interface LocationLite {
@@ -191,9 +192,15 @@ async function buildCard(
   let min: number | null = null
   let hasDiscount = false
   for (const t of tiers) {
-    const candidates: number[] = [Number(t.effective_price_sgd)]
-    if (t.early_bird_price_sgd != null) candidates.push(Number(t.early_bird_price_sgd))
-    const tierMin = Math.min(...candidates)
+    // The price checkout would charge for this tier now (`tierEffectivePrice`):
+    // its early-bird price while that applies, else its promoted price. An
+    // early bird whose cutoff has passed is no longer a price anyone can pay.
+    const earlyBird = earlyBirdApplies({
+      regularPriceSgd: t.regular_price_sgd,
+      earlyBirdPriceSgd: t.early_bird_price_sgd,
+      earlyBirdCutoffAt: t.early_bird_cutoff_at,
+    })
+    const tierMin = Number(earlyBird ? t.early_bird_price_sgd : t.effective_price_sgd)
     if (min === null || tierMin < min) min = tierMin
     if (Number(t.effective_price_sgd) < Number(t.regular_price_sgd)) hasDiscount = true
   }
@@ -253,6 +260,9 @@ export async function listActiveWorkshopCards(tenantId: string): Promise<Worksho
 
   const cards: WorkshopCardPayload[] = []
   for (const w of ws) {
+    // Not on sale until it has a tier: the API builds a workshop in steps, and
+    // one between its basics and its first tier has no price to buy at.
+    if (!tiersByWorkshop.get(w.id)?.length) continue
     cards.push(
       await buildCard(
         w,
@@ -288,6 +298,8 @@ export async function getWorkshopDetailPayload(
   const { daysByWorkshop, tiersByWorkshop } = await loadCommon(tenantId, [w.id])
   const days = daysByWorkshop.get(w.id) ?? []
   const tiers = tiersByWorkshop.get(w.id) ?? []
+  // As the card list leaves it out: no tier, nothing a member can buy.
+  if (tiers.length === 0) throw new NotFoundError('workshop_not_found')
 
   const [locRow] = await db
     .select()
@@ -316,7 +328,7 @@ export async function getWorkshopDetailPayload(
       .select({
         id: instructors.staffUserId,
         bio: staffUsers.bio,
-        photoR2Key: instructors.photoR2Key,
+        photoR2Key: staffUsers.photoR2Key,
         name: staffUsers.name,
       })
       .from(instructors)
@@ -337,7 +349,7 @@ export async function getWorkshopDetailPayload(
         id: r.id,
         name: r.name || 'Instructor',
         bio: r.bio,
-        avatar_url: publicObjectUrl(r.photoR2Key),
+        photo_url: publicObjectUrl(r.photoR2Key),
       }))
   }
 

@@ -18,6 +18,8 @@ import type {
 } from '../../db/schema/packages'
 import type { PromoCodeKind, PromoCodeProduct } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
+import { toCents } from '../../shared/money'
+import { isChargeable } from '../../shared/sale-price'
 
 export type PromoCodeRow = typeof promoCodes.$inferSelect
 export type PromoCodeProductRow = typeof promoCodeProducts.$inferSelect
@@ -30,7 +32,7 @@ export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 export const GENERATED_CODE_LENGTH = 8
 
 /** Custom codes: 3–24 of [A-Z0-9-]. Mirrors the promo_codes_code_format check. */
-export const CODE_FORMAT = /^[A-Z0-9-]{3,24}$/
+const CODE_FORMAT = /^[A-Z0-9-]{3,24}$/
 
 /** Entry is case- and whitespace-insensitive; the normalised form is stored and compared. */
 export function normaliseCode(input: string): string {
@@ -60,15 +62,17 @@ export interface ProductRef {
 }
 
 /**
- * Five outcomes, four of them specific. `not_recognised` deliberately covers
+ * Six outcomes, five of them specific. `not_recognised` deliberately covers
  * both an unknown code and an archived one — separating them would turn the
- * validation endpoint into a code-guessing oracle.
+ * validation endpoint into a code-guessing oracle. `below_minimum` is a code
+ * that would leave the product at S$0.01 to S$0.49, which no card can be charged.
  */
-export type PromoCodeRefusal =
+type PromoCodeRefusal =
   | 'expired'
   | 'fully_claimed'
   | 'already_redeemed'
   | 'out_of_scope'
+  | 'below_minimum'
   | 'not_recognised'
 
 /**
@@ -86,7 +90,7 @@ export const HOLD_MINUTES = 30
  * added to the Hold as well as the session, so the two still end at the same
  * instant — which is the property that matters.
  */
-export const HOLD_CUSHION_SECONDS = 60
+const HOLD_CUSHION_SECONDS = 60
 
 export function holdExpiryFrom(now: Date): Date {
   return new Date(now.getTime() + HOLD_MINUTES * 60_000 + HOLD_CUSHION_SECONDS * 1000)
@@ -106,12 +110,14 @@ export function refusalMessage(refusal: PromoCodeRefusal, productName: string): 
       return "You've already used this code"
     case 'out_of_scope':
       return `This code doesn't apply to ${productName}`
+    case 'below_minimum':
+      return `This code would bring ${productName} below S$0.50, the least a card can be charged`
     case 'not_recognised':
       return "We don't recognise that code"
   }
 }
 
-export type PromoCodeEvaluation =
+type PromoCodeEvaluation =
   | { ok: true; discountSgd: string; effectivePriceSgd: string }
   | { ok: false; refusal: PromoCodeRefusal }
 
@@ -206,7 +212,7 @@ export function moneyOffFor(code: PromoCodeRow, basePriceSgd: string): string {
   return Math.min(raw, base).toFixed(2)
 }
 
-export interface EvaluateInput {
+interface EvaluateInput {
   /** null when no row matched the typed text — indistinguishable from archived. */
   code: PromoCodeRow | null
   /** Scope rows for this code. Ignored when `appliesToAll`. */
@@ -255,5 +261,9 @@ export function evaluatePromoCode(input: EvaluateInput): PromoCodeEvaluation {
   const discountSgd = moneyOffFor(code, input.basePriceSgd)
   const base = Number(input.basePriceSgd)
   const effective = Number.isFinite(base) ? Math.max(base - Number(discountSgd), 0) : 0
-  return { ok: true, discountSgd, effectivePriceSgd: effective.toFixed(2) }
+  const effectivePriceSgd = effective.toFixed(2)
+  // The product's own price, whatever is bought beside it: the review step asks
+  // about the product alone, and checkout must give the same answer.
+  if (!isChargeable(toCents(effectivePriceSgd))) return { ok: false, refusal: 'below_minimum' }
+  return { ok: true, discountSgd, effectivePriceSgd }
 }

@@ -15,17 +15,30 @@ import { useLocations, useClassTypes } from "@/lib/classes";
 import { PreferredClassType } from "@/components/booking/preferred-class-type";
 import { usePtSessionsApi, HALF_HOUR_TIMES, formatSlotTime } from "@/lib/pt-sessions";
 import { ApiError } from "@/lib/api";
+import { refundInProgressCopy } from "@/lib/booking-copy";
+import { reportError } from "@/lib/report-error";
+import { partnerLookupFailure } from "@/lib/partner-lookup";
 import {
   ptSlotDateProblem,
   ptWindowDates,
   ptWindowNotice,
   ptWindowRefusal,
-  sgDatePlus,
 } from "@/lib/pt-booking-window";
+import { datePlus, localClock } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { usePtBookingWindow } from "@/lib/use-pt-booking-window";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { cn } from "@/lib/utils";
-import { initialPtPick, ptPickRows, sessionTypeLabel, sessionsWord } from "@/lib/pt-package-picker";
+import {
+  initialPtPick,
+  ptLatestDate,
+  ptLatestEnd,
+  ptPickRows,
+  ptSlotEndProblem,
+  ptSlotStart,
+  sessionTypeLabel,
+  sessionsWord,
+} from "@/lib/pt-package-picker";
 import { ConfirmPtRequestSheet, slotLabel } from "@/components/private-sessions/confirm-pt-request-sheet";
 import { RequestSentCelebration } from "@/components/celebration/request-sent-celebration";
 
@@ -38,31 +51,49 @@ function apiErrorCode(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+function serverSentence(err: unknown): string | null {
+  if (!(err instanceof ApiError) || !err.body || typeof err.body !== "object") return null;
+  const message = (err.body as { message?: unknown }).message;
+  return typeof message === "string" && message ? message : null;
+}
+
 // The next hour as `HH:00`, so a new slot starts on a time the picker offers.
-// In studio time, as the slot's date is (`sgDatePlus`): the runtime's own zone
+// In studio time, as the slot's date is (`datePlus`): the runtime's own zone
 // is UTC on the server and the member's wherever they are.
-function nextHourTime() {
-  const hour = Number(
-    new Date().toLocaleString("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Singapore" }),
-  );
+function nextHourTime(timezone: string) {
+  const hour = Number(localClock(timezone, Date.now()).slice(0, 2));
   return `${String((hour + 1) % 24).padStart(2, "0")}:00`;
 }
 
-function emptySlot(): Slot {
-  return { proposedDate: "", startTime: nextHourTime() };
+function emptySlot(timezone: string): Slot {
+  return { proposedDate: "", startTime: nextHourTime(timezone) };
+}
+
+/** No package can pay for this kind of session, so the request cannot be sent. */
+function NoPackageNotice({ sessionType }: { sessionType: "1on1" | "2on1" }) {
+  return (
+    <div role="status" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
+      You don&apos;t have an active {sessionTypeLabel(sessionType)} PT package yet.{" "}
+      <Link href="/packages#private" className="underline font-medium hover:text-ink">
+        Buy a private session package
+      </Link>{" "}
+      to continue.
+    </div>
+  );
 }
 
 export default function PrivateSessionsPage() {
+  const tz = useStudioZone();
   const router = useRouter();
   const { pt1on1, pt2on1, packages, loading: pkgLoading } = useClientPackages();
   const { data: locations } = useLocations();
   const { data: classTypes } = useClassTypes();
   const ptApi = usePtSessionsApi();
-  // The studio's Book in advance window, on its Singapore calendar whatever the
-  // device's zone. Until it has loaded the picker only rules out today and
+  // The studio's Book in advance window, on the studio's own calendar whatever
+  // the device's zone. Until it has loaded the picker only rules out today and
   // earlier, which no window allows; the server stays the enforcement.
   const bookingWindow = usePtBookingWindow();
-  const dateBounds = bookingWindow ? ptWindowDates(bookingWindow) : { earliest: sgDatePlus(1), latest: undefined };
+  const dateBounds = bookingWindow ? ptWindowDates(bookingWindow, tz) : { earliest: datePlus(tz, 1), latest: undefined };
 
   const ptPackages = useMemo(() => packages.filter((p) => p.kind === "pt"), [packages]);
 
@@ -70,7 +101,7 @@ export default function PrivateSessionsPage() {
   // Null is "Any" — the default; the member may narrow it to one class type.
   const [classTypeId, setClassTypeId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState<string>("");
-  const [slots, setSlots] = useState<Slot[]>(() => [emptySlot()]);
+  const [slots, setSlots] = useState<Slot[]>(() => [emptySlot(tz)]);
   const [message, setMessage] = useState<string>("");
   // The confirm sheet, where the member picks which package pays: it decides
   // the instructor too, so it is theirs to choose and not ours to guess.
@@ -90,20 +121,26 @@ export default function PrivateSessionsPage() {
   // Partner state (2on1 only).
   const [partnerEmail, setPartnerEmail] = useState<string>("");
   const [partnerLookup, setPartnerLookup] = useState<
-    { state: "idle" } | { state: "found"; clientId: string; name: string } | { state: "not_found" }
+    | { state: "idle" }
+    | { state: "found"; clientId: string; name: string }
+    | { state: "not_found" }
+    // The lookup itself failed: the studio has not said whether this is a member.
+    | { state: "failed" }
+    // The backend refused the email as badly formed.
+    | { state: "invalid_email" }
   >({ state: "idle" });
   const [partnerName, setPartnerName] = useState<string>("");
 
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  // Set when the user submits without enough PT sessions — prompts them to buy.
+  // Set when the member presses Send with no package to pay with.
   const [showBuyPrompt, setShowBuyPrompt] = useState(false);
 
   function setSlot(i: number, patch: Partial<Slot>) {
     setSlots((prev) => prev.map((s, j) => (i === j ? { ...s, ...patch } : s)));
   }
   function addSlot() {
-    setSlots((prev) => [...prev, emptySlot()]);
+    setSlots((prev) => [...prev, emptySlot(tz)]);
   }
   function removeSlot(i: number) {
     setSlots((prev) => prev.filter((_, j) => j !== i));
@@ -123,8 +160,13 @@ export default function PrivateSessionsPage() {
       } else {
         setPartnerLookup({ state: "not_found" });
       }
-    } catch {
-      setPartnerLookup({ state: "not_found" });
+    } catch (err) {
+      // A badly formed email is the member's to correct; the lookup failing is
+      // not "not a member yet", which would invite a duplicate account for
+      // someone who may already be a member.
+      const failure = partnerLookupFailure(err);
+      if (failure === "failed") reportError(err, { scope: "partner-lookup" });
+      setPartnerLookup({ state: failure });
     }
   }
 
@@ -138,15 +180,18 @@ export default function PrivateSessionsPage() {
         return;
       }
       const problem = bookingWindow
-        ? ptSlotDateProblem(s.proposedDate, i + 1, bookingWindow)
+        ? ptSlotDateProblem(s.proposedDate, i + 1, bookingWindow, tz)
         : s.proposedDate < dateBounds.earliest
           ? `Time ${i + 1}: pick a date from tomorrow on.`
           : null;
-      if (problem) errs.push(problem);
+      const ends = problem ?? ptSlotEndProblem(s, i + 1, latestEnd, tz);
+      if (ends) errs.push(ends);
     });
     if (sessionType === "2on1") {
       if (!partnerEmail.trim()) errs.push("Partner email is required for a 2-on-1.");
       else if (partnerLookup.state === "idle") errs.push("Run partner lookup first.");
+      else if (partnerLookup.state === "invalid_email") errs.push("Enter a valid email for your partner.");
+      else if (partnerLookup.state === "failed") errs.push("Check your partner's email again.");
       else if (partnerLookup.state === "not_found" && !partnerName.trim()) errs.push("Partner name is required when they're not yet a member.");
     }
     return errs;
@@ -178,6 +223,13 @@ export default function PrivateSessionsPage() {
     const code = apiErrorCode(err);
     if (code === ERROR_CODES.insufficient_pt_credit) {
       return `That package no longer has ${sessionsWord(requestCost)} left. Pick another, or buy a package.`;
+    }
+    if (code === ERROR_CODES.package_refund_in_progress) return refundInProgressCopy();
+    if (code === ERROR_CODES.class_type_not_in_entity) {
+      return "That package isn't for the class type you picked. Pick another package, or change the class type.";
+    }
+    if (code === ERROR_CODES.package_expires_before_session) {
+      return serverSentence(err) ?? "That package runs out before one of your times. Pick an earlier time, or another package.";
     }
     if (code === ERROR_CODES.slot_date_too_soon || code === ERROR_CODES.slot_date_too_far) {
       return (
@@ -231,13 +283,26 @@ export default function PrivateSessionsPage() {
 
   const balanceForType = (t: "1on1" | "2on1") => (t === "2on1" ? pt2on1 : pt1on1);
   const requestCost = computedSessionType === "2on1" ? 2 : 1;
+  const latestStart = useMemo(() => {
+    const starts = slots.filter((s) => s.proposedDate && s.startTime).map((s) => ptSlotStart(s, tz));
+    return starts.length ? Math.max(...starts) : null;
+  }, [slots, tz]);
   // Every PT package of this session type, each able to pay or greyed with the
   // reason — the confirm sheet's list. Any number of PT packages may run at
   // once (be/docs/adr/0010), so a Dormant pick simply starts.
+  // The class type is picked before the package, so it narrows the packages: a
+  // private session's class type is in its paying package's Entity. "Any", or a
+  // class type with no Entity, rules none out.
+  const classTypeEntityId = classTypeId ? (classTypes?.find((t) => t.id === classTypeId)?.entity_id ?? null) : null;
   const pickRows = useMemo(
-    () => ptPickRows(ptPackages, computedSessionType, requestCost),
-    [ptPackages, computedSessionType, requestCost],
+    () => ptPickRows(ptPackages, computedSessionType, requestCost, tz, latestStart, Date.now(), classTypeEntityId),
+    [ptPackages, computedSessionType, requestCost, tz, latestStart, classTypeEntityId],
   );
+  const latestEnd = useMemo(
+    () => ptLatestEnd(ptPackages.filter((p) => p.sessionType === computedSessionType)),
+    [ptPackages, computedSessionType],
+  );
+  const latestDate = ptLatestDate(dateBounds.latest, latestEnd, tz);
   const hasPackageForType = pickRows.length > 0;
   const locationName = locations?.find((l) => l.id === locationId)?.name ?? null;
   const classTypeName = classTypeId ? (classTypes?.find((t) => t.id === classTypeId)?.name ?? null) : null;
@@ -262,7 +327,7 @@ export default function PrivateSessionsPage() {
           <div>
             <h2 className="text-base font-bold text-ink">Request a private session</h2>
             <p className="mt-0.5 text-sm text-muted">
-              Suggest a few times. We confirm on WhatsApp.
+              Pick a few times that work for you, and we&apos;ll confirm your session on WhatsApp.
             </p>
           </div>
           {!showSessionTypeChoice && (
@@ -300,6 +365,8 @@ export default function PrivateSessionsPage() {
             </div>
           )}
 
+          {!hasPackageForType && <NoPackageNotice sessionType={computedSessionType} />}
+
           <div>
             <label className="text-sm font-medium text-ink mb-1.5 block" htmlFor="location">
               Location
@@ -321,12 +388,12 @@ export default function PrivateSessionsPage() {
           <div>
             <p className="text-sm font-medium text-ink mb-2">
               Times that suit you
-              <span className="ml-1.5 font-normal text-muted">More options confirm faster</span>
+              <span className="ml-1.5 font-normal text-muted">Provide more options to help us confirm your booking faster.</span>
             </p>
             {bookingWindow && (
               <p className="mb-3 inline-flex items-start gap-1.5 rounded-xl border border-cyan/40 bg-cyan/10 px-3 py-1.5 text-xs font-medium text-cyan-deep">
                 <CalendarRange className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-                {ptWindowNotice(bookingWindow)}
+                {ptWindowNotice(bookingWindow, tz)}
               </p>
             )}
             <div className="space-y-3">
@@ -349,7 +416,7 @@ export default function PrivateSessionsPage() {
                         id={`slot-${i}-date`}
                         type="date"
                         min={dateBounds.earliest}
-                        max={dateBounds.latest}
+                        max={latestDate}
                         value={s.proposedDate}
                         onChange={(e) => setSlot(i, { proposedDate: e.target.value })}
                         className="w-full min-h-[44px] rounded-lg border border-ink/10 bg-card px-3 py-2 text-sm text-ink focus:outline-none focus:border-accent"
@@ -428,6 +495,23 @@ export default function PrivateSessionsPage() {
                   <CheckCircle2 size={14} /> {partnerLookup.name} — existing member.
                 </p>
               )}
+              {partnerLookup.state === "invalid_email" && (
+                <p role="alert" className="mt-2 inline-flex items-center gap-1.5 text-xs text-error">
+                  <AlertCircle size={14} /> Please enter a valid email.
+                </p>
+              )}
+              {partnerLookup.state === "failed" && (
+                <p role="alert" className="mt-2 inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-error">
+                  <AlertCircle size={14} /> Couldn&apos;t check that email.
+                  <button
+                    type="button"
+                    onClick={runPartnerLookup}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Try again
+                  </button>
+                </p>
+              )}
               {partnerLookup.state === "not_found" && (
                 <div className="mt-2 space-y-2">
                   <p className="inline-flex items-center gap-1.5 text-xs text-muted">
@@ -459,17 +543,8 @@ export default function PrivateSessionsPage() {
             />
           </div>
 
-          {showBuyPrompt && (
-            <div className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
-              {!hasPackageForType
-                ? `You don't have an active ${computedSessionType === "2on1" ? "2-on-1" : "1-on-1"} PT package yet.`
-                : `You need ${requestCost} ${computedSessionType === "2on1" ? "2-on-1" : "1-on-1"} session${requestCost === 1 ? "" : "s"} in one active package to submit this request.`}{" "}
-              <Link href="/packages#private" className="underline font-medium hover:text-ink">
-                Buy a private session package
-              </Link>{" "}
-              to continue.
-            </div>
-          )}
+          {/* Said again beside Send, where a member who scrolled past it is looking. */}
+          {showBuyPrompt && !hasPackageForType && <NoPackageNotice sessionType={computedSessionType} />}
 
           {errors.length > 0 && (
             <ul className="rounded-xl border border-error/30 bg-error/10 p-3 text-xs text-error space-y-1">

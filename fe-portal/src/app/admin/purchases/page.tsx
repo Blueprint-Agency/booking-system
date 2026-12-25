@@ -1,11 +1,15 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { purchaseParam, withWantedFirst } from "@/lib/attention";
 import { AlertTriangle, Loader2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge, Button, EmptyState, PageHeader, Pagination, usePaged } from "@/components/ui";
+import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
+import { useRead } from "@/lib/use-read";
 import { RefundDialog } from "@/components/clients/refund-dialog";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { runsStudio } from "@/lib/staff-role";
 import { ApiError } from "@/lib/api";
@@ -19,7 +23,7 @@ import {
 import { formatDate } from "@/lib/formatters";
 
 /**
- * Purchases a member part-paid and never came back to (#95).
+ * Purchases a member part-paid and never came back to.
  *
  * Money the studio is holding against nothing granted — no plan, no credits, no
  * place — that nobody has touched for a long time. It is a list and a button and
@@ -46,49 +50,56 @@ interface ApiSilentPurchase {
   /** The backend's own sentence. The portal derives no domain rule. */
   silence_notice: string;
   payment_count: number;
-  /** Whether a Refund is already on its way (#275) — the button is withheld while one is. */
+  /** Whether a Refund is already on its way — the button is withheld while one is. */
   refund_progress: RefundProgress;
   created_at: string;
   grants_nothing: boolean;
 }
 
+// `useSearchParams` (the bell's `?purchase=` link) needs a Suspense boundary.
 export default function UnfinishedPurchasesPage() {
+  return (
+    <Suspense fallback={null}>
+      <UnfinishedPurchases />
+    </Suspense>
+  );
+}
+
+function UnfinishedPurchases() {
   const { api, role } = useWorkspace();
-  // The same gate the member detail page puts on its Refund buttons — the role
-  // split this was written against (superadmin) no longer exists.
+  const timezone = useStudioZone();
+  const search = useSearchParams();
+  // The purchase the bell linked to: listed first and highlighted. If it is gone
+  // (refunded, paid, dismissed) the page opens as normal.
+  const wanted = purchaseParam(`?${search.toString()}`);
+  const highlighted = useRef<HTMLDivElement | null>(null);
+  // The same gate the member detail page puts on its Refund buttons.
   const canRefund = runsStudio(role);
 
-  const [rows, setRows] = useState<ApiSilentPurchase[]>([]);
-  const [silentAfterDays, setSilentAfterDays] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [refundFor, setRefundFor] = useState<ApiSilentPurchase | null>(null);
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get<{
-        purchases: ApiSilentPurchase[];
-        silent_after_days: number;
-      }>("/portal/admin/purchases/silent");
-      setRows(res.purchases);
-      setSilentAfterDays(res.silent_after_days);
-    } catch (err) {
-      setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // Held money is never drawn as "nothing": a failed read has no rows, no count
+  // and no total, only the failure line.
+  const { read, retry: load } = useRead(
+    "silent",
+    (client) =>
+      client.get<{ purchases: ApiSilentPurchase[]; silent_after_days: number }>(
+        "/portal/admin/purchases/silent",
+      ),
+    { scope: "purchases-silent" },
+  );
+  const rows: readonly ApiSilentPurchase[] = read.status === "loaded" ? read.data.purchases : [];
+  const silentAfterDays = read.status === "loaded" ? read.data.silent_after_days : null;
+  const loading = read.status === "loading";
+  const error = read.status === "failed";
 
   // Count and held total cover every row, not just the page on screen.
   const heldTotal = rows.reduce((sum, r) => sum + Number(r.paid_sgd), 0);
-  const { visible, pagination } = usePaged(rows);
+  const { visible, pagination } = usePaged(withWantedFirst(rows, wanted));
+
+  useEffect(() => {
+    highlighted.current?.scrollIntoView({ block: "center" });
+  }, [loading, wanted]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -103,13 +114,11 @@ export default function UnfinishedPurchasesPage() {
         Nothing is refunded automatically — every one of these is somebody&apos;s decision.
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
+      {error ? (
+        <div className="rounded-xl border border-border bg-card">
+          <LoadFailure what="the partial payments" onRetry={load} />
         </div>
-      )}
-
-      {loading ? (
+      ) : loading ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading partial payments…
         </div>
@@ -136,7 +145,11 @@ export default function UnfinishedPurchasesPage() {
             {visible.map((p) => (
               <div
                 key={p.id}
-                className="rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5"
+                ref={p.id === wanted ? highlighted : undefined}
+                data-highlighted={p.id === wanted ? "true" : undefined}
+                className={`rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5 ${
+                  p.id === wanted ? "ring-2 ring-accent" : ""
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                   {/* Wraps rather than truncates: on a phone the amount leaves
@@ -150,7 +163,7 @@ export default function UnfinishedPurchasesPage() {
                       >
                         {p.client_name}
                       </Link>{" "}
-                      · started {formatDate(p.created_at)}
+                      · started {formatDate(timezone, p.created_at)}
                     </p>
                     <p className="mt-1 text-xs text-muted">{p.silence_notice}</p>
                     {refundProgressTag(p.refund_progress) && (
@@ -218,7 +231,7 @@ export default function UnfinishedPurchasesPage() {
               // The backend's own sentence — "2 payments returned, totalling
               // S$120.00". One press of the button becomes one return per
               // payment, and that count is what the statement will show. A
-              // Refund Stripe refused part-way is a warning, not a success (#275).
+              // Refund Stripe refused part-way is a warning, not a success.
               const t = refundReplyToast("unfinished", res, res.returned_line);
               if (t.tone === "warning") toast.warning(t.message, { duration: 15000 });
               else toast.success(t.message);

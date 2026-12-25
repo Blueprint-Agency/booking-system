@@ -2,8 +2,8 @@
  * Creating a studio, end to end.
  *
  * A Tenant is not one row. It is a row in `tenants`, a row in `tenant_settings`,
- * its own transactional email copy, its cancellation policy, and — when one is
- * named — its first admin:
+ * its cancellation policy, its first Entity, and — when one is named — its first
+ * admin:
  * a `staff` pool account, a pending `staff_users` row linked to it, and an
  * invitation mailed to them. All of it is ours, in one database, so none of it
  * waits on anyone else's API.
@@ -13,7 +13,7 @@
  * and `importTenant` refuses to merge into rows that are already there.
  *
  * The failure mode this file exists to rule out is the half-created Tenant: a
- * row with no settings, no copy, or a first admin who was never told. So:
+ * row with no settings, no policy, or a first admin who was never told. So:
  *
  *  - **Everything written is one transaction.** It commits together or not at
  *    all, the first admin's account and invitation included.
@@ -27,9 +27,9 @@
  */
 import { and, isNull, ne, sql } from 'drizzle-orm'
 import { currentTenantId, db, withTenant } from '../../db'
-import { seedEmailTemplates } from '../../db/seed/email-templates'
+import { seedEntities } from '../../db/seed/entities'
 import { seedPolicy } from '../../db/seed/policy'
-import { emailTemplates } from '../../db/schema/content'
+import { entities } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { tenants, tenantSettings } from '../../db/schema/tenancy'
 import type { TenantRow } from '../../db/schema/tenancy'
@@ -44,7 +44,7 @@ import { assertUsableSlug } from './slug'
 import { DEFAULT_TIMEZONE, termEndDate, todayFor, type TermMonths } from './term-dates'
 import { activateAfterFirstStaff, forgetCachedTenants, loadTenantById } from './tenants'
 
-export interface ProvisionTenantInput {
+interface ProvisionTenantInput {
   slug: string
   name: string
   timezone?: string
@@ -65,15 +65,15 @@ export interface ProvisionTenantInput {
    */
   termMonths?: TermMonths
   /**
-   * The studio's Business details from its first Receipt and email (#391,
-   * #398). A blank or omitted Business name is the Domain name (`name`), so a
+   * The studio's Business details from its first Receipt and email. A blank
+   * or omitted Business name is the Domain name (`name`), so a
    * new studio is never nameless; the rest omitted leaves the default prefix
    * and no details, for its admin to set.
    */
   businessDetails?: BusinessDetailsInput
 }
 
-export interface ProvisionedTenant {
+interface ProvisionedTenant {
   tenant: TenantRow
   /** Null when no first admin was asked for — see `adminEmail` above. */
   admin: { id: string; email: string; name: string } | null
@@ -112,12 +112,11 @@ function requirePortalUrl(slug: string): string {
 
 /**
  * Mail a first admin their invitation, inside the new studio's context so the
- * mail is in its copy and logged in its `email_log`. Signed by the studio: no
+ * mail is in its name and logged in its `email_log`. Signed by the studio: no
  * colleague invited them.
  *
  * Never throws. It runs after the commit, so the studio and the invitation
- * already stand; a mail that cannot be built — a restored studio whose own copy
- * lacks the invitation template, say — is reported, and resending the
+ * already stand; a mail that cannot be built is reported, and resending the
  * invitation from the studio's staff list is the way to try again.
  */
 async function mailFirstAdmin(input: {
@@ -218,24 +217,20 @@ export async function provisionTenant(input: ProvisionTenantInput): Promise<Prov
 
       await tx.insert(tenantSettings).values({ tenantId: tenant.id, ...businessDetails })
 
-      // The studio's own words, in its own voice, pointing at its own
-      // hostnames. `sendTemplatedEmail` throws when the (tenant, slug) row is
-      // missing — deliberately, because sending another studio's wording is
-      // worse than sending nothing — so without this every templated email a
-      // new studio ever sends fails, the first admin's invitation included.
+      // Its cancellation policy: without one, cancelling, the waitlist and the
+      // Policy page all answer `policy_not_seeded`.
       //
       // Skipped for a studio created to receive an archive, and that is not
       // an oversight. `importTenant` refuses any target that already holds
-      // rows — email templates included — and the archive carries the
-      // studio's own templates, edits and all. The other route in,
-      // `inviteFirstAdmin`, seeds them at the point it establishes that no
+      // rows, and the archive brings the studio's own. The other route in,
+      // `inviteFirstAdmin`, writes it at the point it establishes that no
       // archive is coming.
-      if (adminEmail) await seedEmailTemplates(tx, tenant)
-
-      // Its cancellation policy (#318), held back for the same reason: without
-      // one, cancelling, the waitlist and the Policy page all answer
-      // `policy_not_seeded`, and an archive brings the studio's own.
       if (adminEmail) await seedPolicy(tx, tenant)
+
+      // Its first Entity, "All classes", held back for the same reason: the
+      // archive brings the studio's own Entities, and `importTenant` refuses a
+      // studio that already holds rows in `entities`.
+      if (adminEmail) await seedEntities(tx, tenant)
 
       // Skipped entirely when no first admin was named. An empty
       // `staff_users` is a legitimate end state — it is the only one an
@@ -330,31 +325,17 @@ export async function inviteFirstAdmin(
       .limit(1)
     if (existing) throw new ConflictError('tenant_already_has_staff')
 
-    // The templates provisioning held back. A studio opened empty is a studio
-    // waiting for an archive, and an archive brings its own copy; giving it the
-    // first admin is the moment that stops being true, so this is where the
-    // default copy is written instead.
-    //
-    // Only when it has none, and the check is the point rather than caution: an
-    // archive whose staff were all archived leaves `staff_users` looking empty
-    // to the guard above while `email_templates` is full of the studio's own
-    // edited wording, and seeding over that would replace copy a studio wrote
-    // with copy the platform ships.
-    const [templates] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(emailTemplates)
-    if ((templates?.n ?? 0) === 0) {
-      await seedEmailTemplates(db, {
-        id: tenant.id,
-        slug: tenant.slug,
-        name: tenant.name,
-        timezone: tenant.timezone,
-      })
-    }
-    // The default cancellation policy (#318), likewise. A policy an archive
+    // The default cancellation policy provisioning held back. A studio opened
+    // empty is a studio waiting for an archive, which brings its own; giving it
+    // the first admin is the moment that stops being true. A policy an archive
     // brought is the studio's own and stays: the seed writes nothing over a row
     // that is there.
     await seedPolicy(db, tenant)
+    // Its first Entity, likewise — but only when it has none, because a studio
+    // restored from an archive has its own Entities, possibly all renamed, and
+    // "All classes" beside them would be an Entity nobody asked for.
+    const [entityCount] = await db.select({ n: sql<number>`count(*)::int` }).from(entities)
+    if ((entityCount?.n ?? 0) === 0) await seedEntities(db, tenant)
 
     try {
       return await writePendingStaff(db, { tenantId, email, name, role: 'admin', invitedByStaffId: null })

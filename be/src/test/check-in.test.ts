@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.checkin.test`
@@ -13,10 +14,10 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /**
- * Front-desk check-in over real HTTP (#192): a member's QR or typed code,
+ * Front-desk check-in over real HTTP: a member's QR or typed code,
  * scanned by staff, ticks them `attended` on the roster.
  *
- * Every rule the ticket names has a test here — the scan by token and by code,
+ * Every rule of check-in has a test here — the scan by token and by code,
  * the idempotent second scan, the Check-in Window either side, the refusals
  * (unknown, cancelled booking, cancelled class, wrong day, another studio's
  * code, an instructor on somebody else's class), and today's roster.
@@ -242,7 +243,6 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     const ours = `%@${DOMAIN}`
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staffIds = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM check_ins WHERE booking_id IN (SELECT id FROM bookings WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
@@ -376,7 +376,7 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.ok(past.body.message)
   })
 
-  test("a manual tick still works on a past day's roster, where a scan is closed", async () => {
+  test("CHK-14 a manual tick still works on a past day's roster, where a scan is closed", async () => {
     const gil = await member(one, 'Gil Cleanup')
     const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
     const { bookingId, code } = await book(gil, classId)
@@ -386,6 +386,62 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     const res = await tick(adminAtOne, bookingId, true)
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.equal((await bookingRow(bookingId)).checkInState, 'attended')
+  })
+
+  test('CHK-12 an instructor scanning or ticking their own class before its window opens is refused, and the booking stays pending', async () => {
+    const hal = await member(one, 'Hal Early')
+    const { bookingId, code, qrToken } = await book(hal, await addClass(one, 3 * DAY, teacherAtOne))
+
+    for (const res of [
+      await scan(teacherAtOne, { code }, 'instructor'),
+      await scan(teacherAtOne, { qr_token: qrToken }, 'instructor'),
+      await tick(teacherAtOne, bookingId, true, 'instructor'),
+    ]) {
+      assert.equal(res.status, 422, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'check_in_not_open')
+    }
+    assert.equal((await bookingRow(bookingId)).checkInState, 'pending')
+    assert.equal((await checkInsOf(bookingId)).length, 0)
+  })
+
+  test('CHK-13 a booking scanned, undone, then ticked reads attended once, by the latest method and time', async () => {
+    const ida = await member(one, 'Ida Again')
+    const { bookingId, code } = await book(ida, await addClass(one, 5 * MINUTE, teacherAtOne))
+
+    assert.equal((await scan(teacherAtOne, { code }, 'instructor')).body.outcome, 'checked_in')
+    const [first] = await checkInsOf(bookingId)
+    assert.equal(first?.method, 'code')
+    assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+    assert.equal((await tick(teacherAtOne, bookingId, true, 'instructor')).status, 200)
+
+    const rows = await checkInsOf(bookingId)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.method, 'manual')
+    assert.ok(rows[0]!.checkedInAt > first!.checkedInAt, 'the time is the second check-in’s')
+    const onRoster = (await today(teacherAtOne, 'instructor')).sessions.flatMap(s => s.roster).filter(r => r.booking_id === bookingId)
+    assert.deepEqual(
+      onRoster.map(r => [r.check_in_state, r.method]),
+      [['attended', 'manual']],
+    )
+  })
+
+  test('CHK-26 two staff scanning one booking at the same moment: one checks it in, the other is told it already is, one row', async () => {
+    const jon = await member(one, 'Jon Twice')
+    const { bookingId, code } = await book(jon, await addClass(one, 5 * MINUTE, teacherAtOne))
+
+    const results = await inFlightTogether(harness.db, sql`SELECT id FROM bookings WHERE id = ${bookingId}`, [
+      () => scan(adminAtOne, { code }),
+      () => scan(teacherAtOne, { code }, 'instructor'),
+    ])
+
+    assert.deepEqual(
+      results.map(r => [r.status, r.body.outcome]),
+      [
+        [200, 'checked_in'],
+        [200, 'already_checked_in'],
+      ],
+    )
+    assert.equal((await checkInsOf(bookingId)).length, 1)
   })
 
   test('CHK-25 a PT session is checked in the same way, and listed with the day', async () => {
@@ -619,6 +675,100 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.ok(listed, "tomorrow's class inside the window is on today's list")
     assert.equal(listed.roster.find(r => r.bookingId === bookingId)?.checkInState, 'pending')
     assert.ok(!list.sessions.some(s => s.id === later), "a class whose window has not opened stays tomorrow's")
+  })
+
+  test("CHK-29 a past day's desk lists that day's session, an instructor sees only their own, and either can finish its check-in", async () => {
+    const [tenant] = await harness.db
+      .select({ timezone: schema.tenants.timezone })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, one.id))
+    const tz = tenant!.timezone
+    const past = dates.addDays(dates.localDateOf(new Date(), tz), -3)
+    // Midday, three studio-days ago: no other test's class shares the day.
+    const startsAt = dates.zonedInstant(past, '12:00', tz)
+    // Booked while still ahead, as a member can, then moved back in time.
+    const mine = await addClass(one, 5 * MINUTE, teacherAtOne)
+    const theirs = await addClass(one, 5 * MINUTE, otherTeacherAtOne)
+    const ida = await member(one, 'Ida Overdue')
+    const jon = await member(one, 'Jon Overdue')
+    const idaBooking = await book(ida, mine)
+    const jonBooking = await book(jon, mine)
+    await book(await member(one, 'Kit Overdue'), theirs)
+    for (const id of [mine, theirs]) {
+      await harness.db
+        .update(schema.classes)
+        .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+        .where(eq(schema.classes.id, id))
+    }
+
+    const listFor = async (who: Staff, audience: 'admin' | 'instructor', query: string) => {
+      const res = await harness.app.request(`/api/v1/portal/${audience}/check-in${query}`, { headers: who.headers })
+      return { status: res.status, body: (await res.json()) as any }
+    }
+
+    const asAdmin = await listFor(adminAtOne, 'admin', `?date=${past}`)
+    assert.equal(asAdmin.status, 200, JSON.stringify(asAdmin.body))
+    assert.equal(asAdmin.body.date, past)
+    const ids = asAdmin.body.sessions.map((s: any) => s.id)
+    assert.ok(ids.includes(mine) && ids.includes(theirs), 'the admin sees every session of that day')
+
+    const asTeacher = await listFor(teacherAtOne, 'instructor', `?date=${past}`)
+    assert.deepEqual(
+      asTeacher.body.sessions.map((s: any) => s.id),
+      [mine],
+      'the instructor sees only what they teach',
+    )
+
+    // With no date the desk is today's, which carries neither.
+    const todays = await today(adminAtOne)
+    assert.ok(!todays.sessions.some(s => s.id === mine))
+
+    const byAdmin = await tick(adminAtOne, idaBooking.bookingId, true)
+    assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.body))
+    const byTeacher = await tick(teacherAtOne, jonBooking.bookingId, true, 'instructor')
+    assert.equal(byTeacher.status, 200, JSON.stringify(byTeacher.body))
+    const after = await listFor(adminAtOne, 'admin', `?date=${past}`)
+    const roster = after.body.sessions.find((s: any) => s.id === mine).roster
+    assert.deepEqual(
+      roster.map((r: any) => r.check_in_state),
+      ['attended', 'attended'],
+    )
+
+    const bad = await listFor(adminAtOne, 'admin', '?date=2026-02-31')
+    assert.equal(bad.status, 400)
+  })
+
+  test("CHK-28 the Check-in Window and a no-show's start both turn on the app's clock: a scan is refused before the window opens and taken once it has, the desk lists the class on its day, and a no-show is taken once it starts", async () => {
+    const minutes = await windowOf(one)
+    assert.ok(minutes > 1, 'the seeded window is wide enough to test inside')
+    const startsAt = new Date(Date.now() + 4 * DAY)
+    const classId = await addClassAt(one, startsAt, teacherAtOne)
+    const { bookingId, code } = await book(await member(one, 'Ola Clock'), classId)
+    const absent = await book(await member(one, 'Pip Clock'), classId)
+    try {
+      harness.clock.set(new Date(startsAt.getTime() - (minutes + 1) * MINUTE))
+      const early = await scan(adminAtOne, { code })
+      assert.equal(early.status, 422, JSON.stringify(early.body))
+      assert.equal(early.body.error, 'check_in_not_open')
+
+      harness.clock.set(new Date(startsAt.getTime() - (minutes - 1) * MINUTE))
+      const inside = await scan(adminAtOne, { code })
+      assert.equal(inside.status, 200, JSON.stringify(inside.body))
+      assert.equal((await bookingRow(bookingId)).checkInState, 'attended')
+      const listed = (await today(adminAtOne)).sessions.find(s => s.id === classId)
+      assert.ok(listed, "the desk's list for the clock's day carries the class")
+      assert.equal(listed.roster.find(r => r.booking_id === bookingId)?.check_in_state, 'attended')
+
+      harness.clock.set(new Date(startsAt.getTime() + MINUTE))
+      const noShow = await harness.app.request(`/api/v1/portal/admin/bookings/${absent.bookingId}/no-show`, {
+        method: 'POST',
+        headers: adminAtOne.headers,
+      })
+      assert.equal(noShow.status, 200, await noShow.clone().text())
+      assert.equal((await bookingRow(absent.bookingId)).checkInState, 'no_show')
+    } finally {
+      harness.clock.reset()
+    }
   })
 
   test('the window is the studio’s to set', async () => {

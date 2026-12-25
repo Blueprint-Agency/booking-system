@@ -1,5 +1,5 @@
 // Wire shape for the admin PT-request triage queue.
-// Mirrors be/src/routes/portal/admin/pt-sessions.ts `serialize()`.
+// Mirrors be/src/routes/portal/pt-request-routes.ts `ptRequestJson()`.
 
 export type PtStatus =
   | "pending"
@@ -103,7 +103,7 @@ export interface ApiPtRequest {
   expires_at: string | null;
   resolved_at: string | null;
   refund_outcome: PtRefundOutcome;
-  client: { id: string; name: string; email: string };
+  client: { id: string; name: string; email: string; photo_url: string | null };
   // The member's preferred class type; null when they asked for "any".
   class_type: { id: string; name: string } | null;
   location: { id: string; name: string };
@@ -152,7 +152,7 @@ export const PT_STATUS_LABEL: Record<PtStatus, string> = {
   pending: "pending",
   scheduled: "scheduled",
   // A PT request holds sessions, not money — what comes back is the session, and
-  // "refunded" is kept for money going back through Stripe (#275).
+  // "refunded" is kept for money going back through Stripe.
   cancelled_before_scheduled: "cancelled (session returned)",
   cancelled_after_scheduled: "cancelled",
   attended: "attended",
@@ -172,6 +172,12 @@ export function ptRefundLabel(outcome: PtRefundOutcome): string | null {
   return null;
 }
 
+/** The tab a request sits on now: where a link to it has to open the list. */
+export function ptFilterFor(r: ApiPtRequest): PtFilter {
+  const tabs: PtFilter[] = ["pending", "scheduled", "cancelled", "attended"];
+  return tabs.find((f) => ptInFilter(r, f)) ?? "all";
+}
+
 export function ptInFilter(r: ApiPtRequest, f: PtFilter): boolean {
   if (f === "all") return true;
   if (f === "cancelled") {
@@ -184,7 +190,7 @@ export function ptInFilter(r: ApiPtRequest, f: PtFilter): boolean {
 }
 
 /**
- * The queue row's line under the member's name. A manual session (#338) had
+ * The queue row's line under the member's name. A manual session had
  * no request from the member — no proposed slots, class type or message — so
  * it reads "Manual" and names who and where it was put on instead.
  */

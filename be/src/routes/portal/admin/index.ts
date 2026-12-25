@@ -3,6 +3,7 @@ import { requireRole } from '../../../middleware/require-role'
 
 import locations from './locations'
 import rooms from './rooms'
+import entities from './entities'
 import classTypes from './class-types'
 import instructors from './instructors'
 import policy from './policy'
@@ -20,34 +21,36 @@ import bookings from './bookings'
 import finance from './finance'
 import leave from './leave'
 import checkIn from './check-in'
-import inbox from './inbox'
 import clients from './clients'
 import staff from './staff'
-import notifications from './notifications'
-import waiver from './waiver'
+import emails from './emails'
 import marketing from './marketing'
 import featureFlags from './feature-flags'
 import impersonate from './impersonate'
 import purchases from './purchases'
 import receipts from './receipts'
 import settings from './settings'
+import classpass from './classpass'
+import paynow from './paynow'
 
 /**
  * Role gating for the portal /admin subtree: a studio's admins run the whole
- * studio (#148), so every surface here takes the same gate. Instructors have
+ * studio, so every surface here takes the same gate. Instructors have
  * their own subtree and are refused all of this one.
  */
 const app = new Hono()
   .use('*', requireRole('admin'))
 
   // ── Route mounts ────────────────────────────────────────────────────────
-  // Unfinished purchases (#95): the money the studio is holding against nothing
+  // Unfinished purchases: the money the studio is holding against nothing
   // granted, and the one place it can be given back.
   .route('/purchases', purchases)
-  // Every Receipt in the studio (#389), read exactly as each member reads theirs.
+  // Every Receipt in the studio, read exactly as each member reads theirs.
   .route('/receipts', receipts)
   .route('/locations', locations)
   .route('/rooms', rooms)
+  // The studio's Entities: what it sells packages under.
+  .route('/entities', entities)
   .route('/class-types', classTypes)
   .route('/instructors', instructors)
   .route('/policy', policy)
@@ -65,15 +68,18 @@ const app = new Hono()
   .route('/finance', finance)
   .route('/leave', leave)
   .route('/check-in', checkIn)
-  .route('/inbox', inbox)
   .route('/clients', clients)
   .route('/', impersonate)
   .route('/staff', staff)
-  .route('/notifications', notifications)
-  .route('/waiver', waiver)
+  // The studio's emails, each switched on or off for the whole studio.
+  .route('/emails', emails)
   .route('/marketing', marketing)
   .route('/feature-flags', featureFlags)
-  // The studio's own settings: the receipt details (#391).
+  // The studio's own settings: the receipt details.
   .route('/settings', settings)
+  // ClassPass import: the studio's ClassPass address and what arrives at it.
+  .route('/classpass', classpass)
+  // PayNow paid to the studio's own QR: payments to confirm, and its settings.
+  .route('/paynow', paynow)
 
 export default app

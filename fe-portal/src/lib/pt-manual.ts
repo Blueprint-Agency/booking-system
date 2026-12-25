@@ -1,4 +1,4 @@
-// A manual private session (#336): one staff put on the Schedule with its
+// A manual private session: one staff put on the Schedule with its
 // members, no member request behind it. This module words the member's
 // packages for a seat, the warnings staff may accept with Add anyway, and a
 // refused create, and builds the create call's body. Shapes mirror
@@ -8,9 +8,11 @@ import { ApiError, type Api } from "@/lib/api";
 import type { ErrorCode } from "@/lib/error-codes";
 import type { PackageOption, StaffRole } from "@/lib/class-seats";
 import { formatDate } from "@/lib/formatters";
+import { atLocalTime } from "@/lib/local-day";
 import { payOrNull } from "@/lib/pay";
 import { scheduleErrorMessage } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
+import type { Lifecycle } from "@/types";
 
 export type PtSessionType = "1on1" | "2on1";
 
@@ -19,6 +21,8 @@ export type SeatRefusal =
   | "package_expired"
   | "insufficient_pt_credit"
   | "package_not_consumable"
+  | "package_refund_in_progress"
+  | "package_expires_before_session"
   | "bound_to_other_instructor";
 
 export type SeatWarning = "session_type_mismatch" | "bound_to_other_instructor";
@@ -35,7 +39,7 @@ export interface SeatCandidate {
   eligible: boolean;
   reason: SeatRefusal | null;
   warnings: SeatWarning[];
-  /** Dormant only: the end date a seat would stamp on it now. */
+  /** Dormant only: the end date a seat would stamp on it now, also when that end is why it can't pay. */
   activation_end_if_picked: string | null;
 }
 
@@ -47,30 +51,50 @@ export interface SeatCandidates {
 }
 
 /**
- * The member's packages for a seat on a session of this type. The admin names
- * the session's instructor; the instructor route reads against the caller.
+ * The member's packages for a seat on a session of this type, and from this
+ * start once one is chosen. The admin names the session's instructor; the
+ * instructor route reads against the caller.
  */
 export function fetchSeatCandidates(
   api: Api,
   role: StaffRole,
-  input: { clientId: string; sessionType: PtSessionType; instructorId: string },
+  input: { clientId: string; sessionType: PtSessionType; instructorId: string; startsAt: string | null },
 ): Promise<SeatCandidates> {
+  const start = input.startsAt ? { starts_at: input.startsAt } : {};
   return role === "admin"
     ? api.get<SeatCandidates>("/portal/admin/pt-sessions/seat-candidates", {
         client_id: input.clientId,
         session_type: input.sessionType,
         instructor_id: input.instructorId,
+        ...start,
       })
     : api.get<SeatCandidates>("/portal/instructor/pt-requests/seat-candidates", {
         client_id: input.clientId,
         session_type: input.sessionType,
+        ...start,
       });
 }
 
+/**
+ * The form's date and start time as the instant the create call sends, or null
+ * while either is unset. The wall time is the studio's (`timezone`), whatever
+ * zone the browser is in.
+ */
+export function sessionStartIso(timezone: string, date: string, startTime: string): string | null {
+  if (!date || !startTime) return null;
+  const at = atLocalTime(timezone, date, startTime);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
 /** A member booked elsewhere at the session's time is asked about first (`./time-clash`). */
-export function createManualSession(api: Api, role: StaffRole, body: ManualSessionBody): Promise<unknown> {
+export function createManualSession(
+  api: Api,
+  timezone: string,
+  role: StaffRole,
+  body: ManualSessionBody,
+): Promise<unknown> {
   const path = role === "admin" ? "/portal/admin/pt-sessions/manual" : "/portal/instructor/pt-requests/manual";
-  return withClashConfirm("session", (extra) => api.post(path, { ...body, ...extra }));
+  return withClashConfirm("session", timezone, (extra) => api.post(path, { ...body, ...extra }));
 }
 
 /** How many members a session of this type seats. */
@@ -90,15 +114,28 @@ const REFUSAL_NOTE: Record<SeatRefusal, string> = {
   package_expired: "Expired",
   insufficient_pt_credit: "No sessions left",
   package_not_consumable: "Voided",
+  package_refund_in_progress: "Being refunded",
+  package_expires_before_session: "Ends before this session",
   bound_to_other_instructor: "Bound to another instructor",
 };
 
-function optionLabel(p: SeatCandidate): string {
+/** Why a greyed package can't pay; one that ends too soon names its end. */
+function refusalNote(timezone: string, p: SeatCandidate): string {
+  if (p.reason === "package_expires_before_session") {
+    if (p.expires_at) return `Ends ${formatDate(timezone, p.expires_at, "d MMM yyyy")}, before this session`;
+    if (p.activation_end_if_picked) {
+      return `Would run until ${formatDate(timezone, p.activation_end_if_picked, "d MMM yyyy")}, before this session`;
+    }
+  }
+  return p.reason ? REFUSAL_NOTE[p.reason] : "Can't pay for this session";
+}
+
+function optionLabel(timezone: string, p: SeatCandidate): string {
   const parts = [p.name ?? "PT package"];
   if (p.sessions_left !== null) parts.push(`${p.sessions_left} ${p.sessions_left === 1 ? "session" : "sessions"} left`);
   if (p.session_type) parts.push(sessionTypeLabel(p.session_type));
   if (p.bound_instructor) parts.push(`bound to ${p.bound_instructor.name}`);
-  if (p.expires_at) parts.push(`ends ${formatDate(p.expires_at, "d MMM yyyy")}`);
+  if (p.expires_at) parts.push(`ends ${formatDate(timezone, p.expires_at, "d MMM yyyy")}`);
   return parts.join(" · ");
 }
 
@@ -117,7 +154,7 @@ export interface SeatChoice {
  * than one can pay, Ineligible ones listed greyed with their reason so staff
  * can tell the member why, and a Dormant one saying when it would run until.
  */
-export function seatChoice(res: SeatCandidates): SeatChoice {
+export function seatChoice(res: SeatCandidates, timezone: string): SeatChoice {
   const eligible = res.packages.filter((p) => p.eligible);
   const defaultId = res.default_client_package_id ?? eligible[0]?.id ?? null;
   return {
@@ -131,14 +168,12 @@ export function seatChoice(res: SeatCandidates): SeatChoice {
           : null,
     options: res.packages.map((p) => ({
       id: p.id,
-      label: optionLabel(p),
+      label: optionLabel(timezone, p),
       disabled: !p.eligible,
       note: !p.eligible
-        ? p.reason
-          ? REFUSAL_NOTE[p.reason]
-          : "Can't pay for this session"
+        ? refusalNote(timezone, p)
         : p.activation_end_if_picked
-          ? `Starts today, runs until ${formatDate(p.activation_end_if_picked, "d MMM yyyy")}`
+          ? `Starts today, runs until ${formatDate(timezone, p.activation_end_if_picked, "d MMM yyyy")}`
           : null,
     })),
   };
@@ -185,6 +220,8 @@ export interface ManualSessionFields {
   endTime: string;
   /** The pay field's text; ignored on the instructor route. */
   pay: string;
+  /** The studio's IANA zone: the date and times above are wall times there, whatever the browser's zone. */
+  timezone: string;
 }
 
 export interface ManualSessionBody {
@@ -214,8 +251,8 @@ export function manualSessionBody(
   if (!f.locationId || !f.roomId) return "Pick a location and room.";
   if (role === "admin" && !f.instructorId) return "Pick an instructor.";
   if (!f.date) return "Pick a date.";
-  const startsAt = new Date(`${f.date}T${f.startTime}:00`);
-  const endsAt = new Date(`${f.date}T${f.endTime}:00`);
+  const startsAt = atLocalTime(f.timezone, f.date, f.startTime);
+  const endsAt = atLocalTime(f.timezone, f.date, f.endTime);
   if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) return "Pick a valid date and time.";
   if (endsAt <= startsAt) return "End time must be after start time.";
   const pay = role === "admin" ? payOrNull(f.pay) : null;
@@ -258,7 +295,7 @@ function seatProblem(s: ManualSeat, remedy = ""): string | null {
   return null;
 }
 
-/* ------------------------ After it exists (#338) ------------------------ */
+/* ------------------------ After it exists ------------------------ */
 
 /** A private session as its detail page holds it, enough to judge what staff may do. */
 export interface ManualSessionState {
@@ -281,8 +318,55 @@ export function canAddMember(s: ManualSessionState): boolean {
 /** What staff are asked before cancelling the whole session. */
 export function ptCancelConfirm(s: Pick<ManualSessionState, "origin">): string {
   return isManual(s)
-    ? "Cancel this private session? Each member gets their session back on the package it was paid from."
-    : "Cancel this private session? Customer bookings will be cancelled and credits returned.";
+    ? "Cancel this private session? Each member gets their session back on the package it was paid from, unless that package has been refunded."
+    : "Cancel this private session? The member who asked for it gets their session back on the package it was paid from, unless that package has been refunded.";
+}
+
+const PENDING_CANCEL_CONSEQUENCE =
+  "Cancel this pending request? The sessions it was holding go back to the requester's package.";
+const SESSIONLESS_CANCEL_CONSEQUENCE =
+  "Cancel this scheduled request? It has no session on the Schedule. The sessions it was holding go back to the requester's package, unless that package has been refunded.";
+
+/** The request as the PT Requests drawer holds it, enough to word its cancel. */
+interface CancellableRequest {
+  status: string;
+  session: { starts_at: string } | null;
+}
+
+/**
+ * What the drawer offers on a scheduled request: Cancel session before its
+ * session starts, nothing once it has, and Cancel request when it has no
+ * session (it named none, or its session is gone).
+ */
+export function scheduledCancelOffer(
+  r: CancellableRequest,
+  now: Date = new Date(),
+): "cancel_session" | "cancel_request" | "started" {
+  if (!r.session) return "cancel_request";
+  return canCancelSession({ lifecycle: "active", starts_at: r.session.starts_at }, now)
+    ? "cancel_session"
+    : "started";
+}
+
+/** The cancel dialog's title and warning for a request. */
+export function ptCancelWording(r: CancellableRequest & { origin?: "member" | "portal" | null }): {
+  title: string;
+  consequence: string;
+} {
+  if (r.status !== "scheduled") return { title: "Cancel request", consequence: PENDING_CANCEL_CONSEQUENCE };
+  if (!r.session) return { title: "Cancel request", consequence: SESSIONLESS_CANCEL_CONSEQUENCE };
+  return { title: "Cancel session", consequence: ptCancelConfirm({ origin: r.origin ?? null }) };
+}
+
+/**
+ * Staff may cancel a private session only before it starts: the backend refuses
+ * one that is running or has ended unticked (`session_already_started`).
+ */
+export function canCancelSession(
+  s: { lifecycle: Lifecycle; starts_at: string },
+  now: Date = new Date(),
+): boolean {
+  return s.lifecycle === "active" && now.getTime() < new Date(s.starts_at).getTime();
 }
 
 export interface AddMemberBody {
@@ -315,7 +399,7 @@ export function downgradeConfirm(clients: { name: string; is_requester: boolean 
   const leaving = downgradeLeaving(clients);
   if (leaving.length === 0) return "Change this session to 1-on-1?";
   const names = leaving.map((c) => c.name).join(" and ");
-  return `Change this session to 1-on-1? ${names} ${leaving.length === 1 ? "is" : "are"} taken off it and ${leaving.length === 1 ? "gets their session" : "get their sessions"} back on their own package.`;
+  return `Change this session to 1-on-1? ${names} ${leaving.length === 1 ? "is" : "are"} taken off it and ${leaving.length === 1 ? "gets their session" : "get their sessions"} back on their own package, unless that package has been refunded.`;
 }
 
 export interface RetypeBody {
@@ -342,16 +426,22 @@ export function retypeBody(to: PtSessionType, partner: ManualSeat | null): Retyp
   };
 }
 
-export function addSessionMember(api: Api, role: StaffRole, sessionId: string, body: AddMemberBody): Promise<unknown> {
-  return withClashConfirm("session", (extra) => api.post(`${sessionsPath(role)}/${sessionId}/members`, { ...body, ...extra }));
+export function addSessionMember(
+  api: Api,
+  timezone: string,
+  role: StaffRole,
+  sessionId: string,
+  body: AddMemberBody,
+): Promise<unknown> {
+  return withClashConfirm("session", timezone, (extra) => api.post(`${sessionsPath(role)}/${sessionId}/members`, { ...body, ...extra }));
 }
 
 export function removeSessionMember(api: Api, role: StaffRole, sessionId: string, clientId: string): Promise<unknown> {
   return api.del(`${sessionsPath(role)}/${sessionId}/members/${clientId}`);
 }
 
-export function retypeSession(api: Api, sessionId: string, body: RetypeBody): Promise<unknown> {
-  return withClashConfirm("session", (extra) =>
+export function retypeSession(api: Api, timezone: string, sessionId: string, body: RetypeBody): Promise<unknown> {
+  return withClashConfirm("session", timezone, (extra) =>
     api.patch(`/portal/admin/pt-sessions/sessions/${sessionId}`, { ...body, ...extra }),
   );
 }
@@ -377,7 +467,7 @@ function sessionsPath(role: StaffRole): string {
   return role === "admin" ? "/portal/admin/pt-sessions/sessions" : "/portal/instructor/pt-requests/sessions";
 }
 
-// A refused remove, add, type change or cancel, in staff terms (#335, #337).
+// A refused remove, add, type change or cancel, in staff terms.
 const SESSION_ACTION_COPY: Partial<Record<ErrorCode, string>> = {
   booking_attended: "That member has checked in, so their seat can't be given back.",
   session_ended: "This session has ended, so its members can't change.",
@@ -390,13 +480,21 @@ const SESSION_ACTION_COPY: Partial<Record<ErrorCode, string>> = {
   partner_required: "Add the partner who joins the 2-on-1.",
   session_full: "This session has no free seat.",
   cannot_cancel: "This session can no longer be cancelled.",
+  session_already_started: "This session has already started, so it can no longer be cancelled.",
   not_your_request: "This session is not one you are teaching.",
 };
 
 /** A refused action on an existing session; the seat rule's codes read as on create. */
-export function sessionActionErrorMessage(err: unknown, fallback: string): string {
+export function sessionActionErrorMessage(err: unknown, fallback: string, timezone: string): string {
   const code = err instanceof ApiError ? errorCode(err) : undefined;
-  return (code && (SESSION_ACTION_COPY[code] ?? CREATE_ERROR_COPY[code])) || scheduleErrorMessage(err, fallback);
+  // A started session refuses a cancel and a type change alike. The type
+  // change's refusal carries its own sentence, which names what was tried; the
+  // cancel's carries none, and keeps the cancel wording below.
+  if (err instanceof ApiError && code === "session_already_started") {
+    const sentence = (err.body as { message?: unknown } | null)?.message;
+    if (typeof sentence === "string" && sentence) return sentence;
+  }
+  return (code && (SESSION_ACTION_COPY[code] ?? CREATE_ERROR_COPY[code])) || scheduleErrorMessage(err, fallback, timezone);
 }
 
 // A refused create, in staff terms. A room or instructor clash is not here: it
@@ -407,6 +505,7 @@ const CREATE_ERROR_COPY: Partial<Record<ErrorCode, string>> = {
   package_expired: "That package has expired.",
   insufficient_pt_credit: "That package has no sessions left.",
   package_not_consumable: "That package has been voided.",
+  package_refund_in_progress: "That package is being refunded, so it can't be used.",
   bound_to_other_instructor: "That package is bound to another instructor. Ask an admin to add this member.",
   seat_needs_override: "A member's package has changed and needs Add anyway. Check the members and save again.",
   session_full: "Too many members for this session type.",
@@ -416,7 +515,7 @@ const CREATE_ERROR_COPY: Partial<Record<ErrorCode, string>> = {
   client_package_not_found: "That package can no longer pay for this session.",
 };
 
-// Reading a member's packages refuses them as adding them would (#337).
+// Reading a member's packages refuses them as adding them would.
 const READ_ERROR_COPY: Partial<Record<ErrorCode, string>> = {
   client_not_found: "That member can't be found.",
   client_blocked: "That member's account is blocked.",
@@ -426,9 +525,9 @@ function errorCode(err: ApiError): ErrorCode | undefined {
   return (err.body as { error?: string } | null)?.error as ErrorCode | undefined;
 }
 
-export function manualSessionErrorMessage(err: unknown): string {
+export function manualSessionErrorMessage(err: unknown, timezone: string): string {
   const code = err instanceof ApiError ? errorCode(err) : undefined;
-  return (code && CREATE_ERROR_COPY[code]) || scheduleErrorMessage(err, "Couldn't create the session");
+  return (code && CREATE_ERROR_COPY[code]) || scheduleErrorMessage(err, "Couldn't create the session", timezone);
 }
 
 /** Why the member's packages can't be read at all (another studio's, deleted, blocked). */

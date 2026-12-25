@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Archive, RotateCcw, Pencil, Loader2, Users, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ import {
 } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
+import { refusalMessage } from "@/lib/refusal-message";
 
 interface ApiRoom {
   id: string;
@@ -117,7 +119,7 @@ export default function RoomsPage() {
           toast.error("A room with that name already exists at this location.");
           return;
         }
-        toast.error(`Save failed (HTTP ${err.status}).`);
+        toast.error(refusalMessage(err, `Save failed (HTTP ${err.status}).`));
       } else {
         toast.error("Save failed.");
       }
@@ -261,12 +263,7 @@ function SkeletonList() {
 
 function ErrorBlock({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="mt-6 rounded-xl border border-error/30 bg-error/5 px-4 py-6 text-center">
-      <p className="text-sm text-error">Failed to load: {message}</p>
-      <Button size="sm" variant="ghost" onClick={onRetry} className="mt-2">
-        <Loader2 className="h-3.5 w-3.5" /> Retry
-      </Button>
-    </div>
+    <LoadFailure what="the rooms" onRetry={onRetry} className="mt-6 rounded-xl border border-border bg-card" />
   );
 }
 
@@ -389,6 +386,7 @@ function RoomDialog({
             id="room-name"
             required
             autoFocus
+            maxLength={120}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Studio A, Main Hall"

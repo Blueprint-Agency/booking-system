@@ -141,8 +141,6 @@ describe('after-commit work', { skip: integrationTestsEnabled ? false : SKIP_REA
       const ours = `%@${DOMAIN}`
       const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
       const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-      await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM clients WHERE email LIKE ${ours})`)
-      await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'cancelledByStaffId' IN (SELECT id::text FROM staff_users WHERE email LIKE ${ours})`)
       await harness.db.execute(sql`DELETE FROM credit_movements WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
@@ -357,7 +355,7 @@ describe('after-commit work', { skip: integrationTestsEnabled ? false : SKIP_REA
       .returning({ id: schema.clients.id })
     const [trial] = await harness.db
       .insert(schema.classPackages)
-      .values({ tenantId: one.id, name: `${NAME} first class`, kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00', status: 'active' })
+      .values({ tenantId: one.id, name: `${NAME} first class`, kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00', status: 'active' })
       .returning({ id: schema.classPackages.id })
     const held = async () =>
       (await harness.db.select({ id: schema.clientPackages.id }).from(schema.clientPackages).where(eq(schema.clientPackages.clientId, client!.id))).length

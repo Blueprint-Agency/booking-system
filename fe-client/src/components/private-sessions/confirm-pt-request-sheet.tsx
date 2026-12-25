@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { CalendarClock, Loader2, MapPin, Sparkles, UsersRound } from "lucide-react";
+import { Avatar } from "@/components/ui/avatar";
 import { Portal } from "@/components/ui/portal";
 import {
   BTN_PRIMARY,
@@ -14,7 +15,8 @@ import {
   SHEET_TEXT,
   SHEET_TITLE,
 } from "@/components/ui/styles";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { formatPlainDate } from "@/lib/studio-time";
 import { formatSlotTime } from "@/lib/pt-sessions";
 import { sessionTypeLabel, sessionsWord, type PtPickRow } from "@/lib/pt-package-picker";
 import type { LivePackage } from "@/lib/use-client-packages";
@@ -30,9 +32,13 @@ export interface PtRequestSummary {
   partnerName: string | null;
 }
 
-/** `2026-10-01` + `09:00` → "Thu, 1 Oct · 9:00 am". Noon UTC keeps the day the member picked. */
+/**
+ * `2026-10-01` + `09:00` → "Thu, 1 Oct · 9:00 am". The date and the time are
+ * the studio's wall clock as the member picked them, so there is no zone to
+ * convert between.
+ */
 export function slotLabel(s: { proposedDate: string; startTime: string }): string {
-  return `${formatDate(`${s.proposedDate}T12:00:00Z`)} · ${formatSlotTime(s.startTime)}`;
+  return `${formatPlainDate(s.proposedDate)} · ${formatSlotTime(s.startTime)}`;
 }
 
 /**
@@ -73,7 +79,9 @@ export function ConfirmPtRequestSheet({
   const blocked = !rows.some((r) => r.eligible)
     ? rows.length === 0
       ? `You don't have a ${type} PT package yet.`
-      : `None of your ${type} packages has ${sessionsWord(cost)} left.`
+      : rows.some((r) => r.entityMismatch)
+        ? `None of your ${type} packages can pay for the class type you picked. Go back and choose another class type, or Any.`
+        : `None of your ${type} packages has ${sessionsWord(cost)} left.`
     : null;
 
   return (
@@ -152,7 +160,12 @@ export function ConfirmPtRequestSheet({
                         <span className="block text-sm font-medium text-ink break-words">{pkg.name}</span>
                         <span className="block text-xs text-muted">{meta}</span>
                         {pkg.boundInstructor && (
-                          <span className="mt-0.5 block text-xs font-medium text-accent-deep">
+                          <span className="mt-1 flex items-center gap-1.5 text-xs font-medium text-accent-deep">
+                            <Avatar
+                              name={pkg.boundInstructor.name}
+                              photoUrl={pkg.boundInstructor.photo_url}
+                              className="h-6 w-6 bg-accent/15 text-[10px]"
+                            />
                             Sessions with {pkg.boundInstructor.name}
                           </span>
                         )}

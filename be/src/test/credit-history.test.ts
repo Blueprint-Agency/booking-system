@@ -13,7 +13,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * Credit history (#353), over real HTTP: every movement of a member's credits
+ * Credit history, over real HTTP: every movement of a member's credits
  * is recorded against the booking that caused it, and the member (My packages)
  * and staff (the profile's per-package history) read it back newest first,
  * each row carrying the balance after it.
@@ -225,7 +225,6 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     const ours = `%@${DOMAIN}`
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
@@ -328,6 +327,59 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(summary(await historyOf(who, pkg)), summary(history))
   })
 
+  test('TEN-80 a package\'s expiry change is worded on the studio\'s clock: the refusal names the booking\'s time and day, and the credit-history line the new date, as Sydney reads them', async () => {
+    const who = await member(two, 'sydneyexpiry')
+    const pkg = await give(two, who, 5)
+    // The class starts at 00:30 on 12 August 2031 in Sydney (UTC+10); it is 14:30 UTC on the 11th. The package runs past it.
+    const startsAt = new Date('2031-08-11T14:30:00Z')
+    const classId = await addClass(two, startsAt.getTime() - Date.now())
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ expiresAt: new Date('2031-09-01T12:00:00Z') })
+      .where(eq(schema.clientPackages.id, pkg))
+    await book(who, classId)
+
+    const edit = (expiresAt: Date) =>
+      harness.app.request(`/api/v1/portal/admin/clients/${who.clientId}/packages/${pkg}/expiry`, {
+        method: 'POST',
+        headers: { ...two.admin.headers, ...json },
+        body: JSON.stringify({ expires_at: expiresAt.toISOString(), reason: 'Desk correction' }),
+      })
+    const refused = await expectStatus(await edit(new Date('2031-08-11T14:00:00Z')), 409)
+    assert.equal(refused.error, 'expiry_before_paid_booking')
+    assert.match(String(refused.message), /pays for a booking at 12:30 am on \w{3},? 12 Aug 2031\./)
+
+    // 14:30 UTC on the 12th is 00:30 on the 13th in Sydney, though still the 12th in UTC.
+    await expectStatus(await edit(new Date('2031-08-12T14:30:00Z')), 200)
+    const [adjustment] = await harness.db
+      .select({ reason: schema.manualAdjustments.reason })
+      .from(schema.manualAdjustments)
+      .where(eq(schema.manualAdjustments.clientPackageId, pkg))
+    assert.equal(adjustment?.reason, 'Expiry changed from 2031-09-01 to 2031-08-13: Desk correction')
+
+    // The control, at a Singapore studio: 16:30 UTC on the 12th is 00:30 on the 13th there too (UTC+8),
+    // and the line states that studio day, not the UTC one.
+    const sing = await member(one, 'singexpiry')
+    const singPkg = await give(one, sing, 5)
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ expiresAt: new Date('2031-09-01T12:00:00Z') })
+      .where(eq(schema.clientPackages.id, singPkg))
+    await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/clients/${sing.clientId}/packages/${singPkg}/expiry`, {
+        method: 'POST',
+        headers: { ...one.admin.headers, ...json },
+        body: JSON.stringify({ expires_at: '2031-08-12T16:30:00.000Z', reason: 'Desk correction' }),
+      }),
+      200,
+    )
+    const [singAdjustment] = await harness.db
+      .select({ reason: schema.manualAdjustments.reason })
+      .from(schema.manualAdjustments)
+      .where(eq(schema.manualAdjustments.clientPackageId, singPkg))
+    assert.equal(singAdjustment?.reason, 'Expiry changed from 2031-09-01 to 2031-08-13: Desk correction')
+  })
+
   test('CRD-23 a No-show is recorded on its booking as credit kept, with the staff member who marked it', async () => {
     const who = await member(one, 'noshow')
     const pkg = await give(one, who, 3)
@@ -346,6 +398,52 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(history.movements[0]!.booking?.id, bookingId)
     assert.equal(history.movements[0]!.staff_name, 'Avery Admin')
     await assertReconciles(pkg, history, 3)
+  })
+
+  test('CRD-31 a No-show taken back leaves the history, one marked again reads once, and the ledger keeps every mark', async () => {
+    const who = await member(one, 'remarked')
+    const pkg = await give(one, who, 3)
+    const classId = await addClass(one)
+    const bookingId = await book(who, classId)
+    const startsAt = new Date(Date.now() - HOUR / 2)
+    await harness.db.update(schema.classes).set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) }).where(eq(schema.classes.id, classId))
+
+    const mark = async () =>
+      expectStatus(
+        await harness.app.request(`/api/v1/portal/admin/bookings/${bookingId}/no-show`, { method: 'POST', headers: one.admin.headers }),
+        200,
+      )
+    const tick = async (attended: boolean) =>
+      expectStatus(
+        await harness.app.request('/api/v1/portal/admin/check-in/manual', {
+          method: 'POST',
+          headers: { ...one.admin.headers, ...json },
+          body: JSON.stringify({ booking_id: bookingId, attended }),
+        }),
+        200,
+      )
+    // Staff and the member read the same movements.
+    const reads = async (expected: Array<[string, number]>, when: string) => {
+      const staff = await staffHistoryOf(one.admin, who, pkg)
+      assert.deepEqual(summary(staff), expected, `staff, ${when}`)
+      assert.deepEqual(summary(await historyOf(who, pkg)), expected, `member, ${when}`)
+      await assertReconciles(pkg, staff, 3)
+    }
+
+    await mark()
+    await reads([['no_show', 0], ['booked', -1]], 'marked')
+    await tick(false)
+    await reads([['booked', -1]], 'taken back')
+    await mark()
+    await reads([['no_show', 0], ['booked', -1]], 'marked again')
+    // Arriving late clears a no-show too.
+    await tick(true)
+    await reads([['booked', -1]], 'checked in')
+    await tick(false)
+    await reads([['booked', -1]], 'check-in taken back')
+
+    const ledger = await harness.db.select().from(schema.creditMovements).where(eq(schema.creditMovements.bookingId, bookingId))
+    assert.equal(ledger.filter(m => m.cause === 'no_show').length, 2, 'the ledger still holds both marks')
   })
 
   test('CRD-24 a PT request debit and the sessions its cancel returned are recorded, by the member', async () => {

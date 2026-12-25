@@ -8,13 +8,7 @@ import { TENANT_ONE_ID, SECOND_TENANT_ID } from '../schema/tenancy'
  * missing `WHERE tenant_id = ?` looks correct when there is only one tenant's
  * rows to return.
  *
- * This file used to hold a real customer's name, premises, branding URLs and
- * WhatsApp number, described as "the one file in the backend that names a
- * studio". That was already an improvement on the scattering it replaced, but it
- * still shipped one studio's identity inside every other studio's product — a
- * fresh deployment came up already knowing who it was. It does not any more.
- *
- * A studio now arrives the two ways `db/seed/run.ts` describes, both from the
+ * A studio arrives the two ways `db/seed/run.ts` describes, both from the
  * super portal and neither from here: **created** (`services/tenants/provision.ts`)
  * or **restored** from an archive (`services/tenants/transfer.ts`). Its name,
  * premises, branding and copy are rows in `tenants` / `tenant_settings`, written
@@ -30,7 +24,7 @@ import { TENANT_ONE_ID, SECOND_TENANT_ID } from '../schema/tenancy'
 /** The fixture studios' slugs. Invented names, deliberately unremarkable. */
 export const TENANT_ONE_SLUG = 'northwind'
 export const SECOND_TENANT_SLUG = 'acme'
-export type TenantProvisioning = {
+type TenantProvisioning = {
   /** As its members know it. */
   name: string
   /** IANA zone — drives every "daily at 01:00" job. */
@@ -58,6 +52,11 @@ export type TenantProvisioning = {
    * phone number), omits the surface entirely.
    */
   copy?: Record<string, string>
+  /**
+   * The studio's Entities, in display order. Omitted means
+   * the one every studio starts with, "All classes".
+   */
+  entities?: string[]
   /** Real premises, in the order a member should see them. */
   locations: Array<{
     name: string
@@ -91,6 +90,11 @@ const FIRST_FIXTURE: TenantProvisioning = {
     // allocated), so a fixture cannot message a real person.
     'contact.whatsapp': '6580000000',
   },
+  // Two Entities, so a missing `tenant_id` on `entities` returns a count the other
+  // fixture's single Entity visibly does not have. The first is the default
+  // every studio starts with, so what other fixtures put in "the first Entity"
+  // lands in the same place as in any studio.
+  entities: ['All classes', 'Pilates'],
   locations: [
     {
       name: 'Harbour Studio',

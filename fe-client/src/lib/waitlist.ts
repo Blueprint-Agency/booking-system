@@ -12,7 +12,7 @@
  */
 import type { Api } from "./api.ts";
 import { ERROR_CODES } from "./error-codes.ts";
-import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy } from "./booking-copy.ts";
+import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy, refundInProgressCopy } from "./booking-copy.ts";
 
 /** The member's own entry, as the catalogue's `waitlist.my_entry` states it. */
 export interface WaitlistPlace {
@@ -178,6 +178,8 @@ export function waitlistRefusal(
       // Booking's copy. A join names no package: the Default payer is chosen
       // at promotion, and this is the first reason in default order.
       return { kind: "message", msg: planRunsOutCopy() };
+    case ERROR_CODES.package_refund_in_progress:
+      return { kind: "message", msg: refundInProgressCopy() };
     case ERROR_CODES.not_accepted:
       // A join names no package, so this is the server saying the class's
       // Package rule takes none of them (`refusalOf` in selection.ts).

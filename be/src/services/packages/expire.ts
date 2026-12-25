@@ -2,10 +2,11 @@ import { and, eq, gt, gte, inArray, isNotNull, lt, lte } from 'drizzle-orm'
 import { currentTenantId, db } from '../../db'
 import { clientPackages, classPackages } from '../../db/schema/packages'
 import { clients } from '../../db/schema/identity'
-import { tenants } from '../../db/schema/tenancy'
 import { now } from '../../lib/clock'
+import { emailDay } from '../notifications/email-dates'
+import { tenantTimezone } from '../tenants/tenants'
 import { reportError } from '../../shared/logger'
-import { contentsLine } from '../notifications/purchase-email'
+import { contentsLine, presentedKind } from '../notifications/purchase-email'
 import { sendTemplatedEmail } from '../notifications/send'
 import { recordExpired } from './ledger'
 
@@ -61,6 +62,7 @@ export async function sendLapsingAlerts(): Promise<void> {
     .select({
       id: clientPackages.id,
       kind: clientPackages.kind,
+      isTrial: clientPackages.isTrial,
       remaining: clientPackages.creditsOrSessionsRemaining,
       expiresAt: clientPackages.expiresAt,
       clientId: clients.id,
@@ -75,7 +77,7 @@ export async function sendLapsingAlerts(): Promise<void> {
       and(
         eq(clientPackages.tenantId, tenantId),
         eq(clientPackages.active, true),
-        inArray(clientPackages.kind, ['credit_bundle', 'trial']),
+        eq(clientPackages.kind, 'credit_bundle'),
         gt(clientPackages.creditsOrSessionsRemaining, 0),
         gte(clientPackages.expiresAt, new Date(at.getTime() + 6.5 * DAY_MS)),
         lt(clientPackages.expiresAt, new Date(at.getTime() + 7.5 * DAY_MS)),
@@ -83,16 +85,10 @@ export async function sendLapsingAlerts(): Promise<void> {
     )
   if (!lapsing.length) return
 
-  const [tenant] = await db.select({ timezone: tenants.timezone }).from(tenants).where(eq(tenants.id, tenantId))
-  const date = new Intl.DateTimeFormat('en-GB', {
-    timeZone: tenant!.timezone,
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+  const date = emailDay(await tenantTimezone(tenantId))
 
   for (const row of lapsing) {
-    // One member's missing template or bad address must not cost the rest of
+    // One member's failed send must not cost the rest of
     // the studio their reminder.
     try {
       await sendTemplatedEmail({
@@ -101,20 +97,14 @@ export async function sendLapsingAlerts(): Promise<void> {
         recipient: { email: row.clientEmail, userId: row.clientId, userKind: 'client' },
         variables: {
           client_name: row.clientName,
-          package_name: row.packageName ?? 'Your package',
+          // The subject reads "Your … expires", so the fallback is only the noun.
+          package_name: row.packageName ?? 'package',
           expires_at: date.format(row.expiresAt!),
-          remaining_line: contentsLine(row.kind, row.remaining),
+          remaining_line: contentsLine(presentedKind(row.kind, row.isTrial), row.remaining),
         },
       })
     } catch (err) {
       reportError(err, 'credit expiry reminder failed', { scope: 'lapsing-alerts', tenantId, clientPackageId: row.id })
     }
   }
-}
-
-/**
- * Daily cron: notify clients whose packages have just expired.
- */
-export async function sendExpiredNotifications(): Promise<void> {
-  // TODO: notify clients with packages expired in last 24h
 }

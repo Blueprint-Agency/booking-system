@@ -8,7 +8,7 @@ Staff identity is `admin` or `instructor` — a studio's portal has exactly thes
 
 | Role | Authority |
 |---|---|
-| **Admin** | Runs the studio. Global catalog + policy owner: creates locations, edits class types, configures all packages and their promotions, promo codes, Global Policy, Waiver, Marketing and feature flags. Manages Staff (including other admins), Clients, Workshops and Rooms with full read/write — nothing is read-only — and can impersonate a member. Sees every active location of the studio. |
+| **Admin** | Runs the studio. Global catalog + policy owner: creates locations, edits class types, configures all packages and their promotions, promo codes, Global Policy, Marketing and feature flags. Manages Staff (including other admins), Clients, Workshops and Rooms with full read/write — nothing is read-only — and can impersonate a member. Sees every active location of the studio. |
 | **Instructor** | Teaching staff. Uses the instructor portal (`/instructor/*`; routes in `be-portal.md` §4) scoped to their own sessions. Cannot reach any `/admin/*` surface. |
 
 - There are no location grants: an admin's accessible locations are all of the studio's active locations.
@@ -21,16 +21,16 @@ Locations are workspaces. Surfaces are partitioned as follows:
 
 | Tier | Surfaces |
 |---|---|
-| **Global (admin-only)** | Locations CRUD, Class Types, Rooms, Packages → Classes, Packages → Workshops, Packages → Private Sessions, Promotions (nested in packages), Global Policy, Waiver, Staff |
+| **Global (admin-only)** | Locations CRUD, Class Types, Rooms, Packages → Classes, Packages → Private Sessions, Promotions (nested in packages), Global Policy, Staff |
 | **Workspace-scoped** | Schedule, Check-in, PT Requests (clients pick a `location_id` at request time — see §9) |
 | **Cross-workspace (global)** | Clients — cross-location credits mean a client record spans workspaces; admin sees and manages every client (kebab actions, expiry edits, set-balance, manual adjustments, block/unblock) |
 
-> **Workshops are a global package surface.** Like Classes and Private Sessions, Packages → Workshops is **not** filtered by the topbar workspace switcher — it lists every workshop across all locations. Each workshop still carries a `location_id` chosen in the editor (its days' rooms come from that location); the surface is simply not workspace-scoped.
+> **Workshops live on the Schedule.** There is no Packages → Workshops page and no list of workshops: one is created with "+ Workshop" on the Schedule, and clicking it there opens its editor (§7c). Each workshop carries a `location_id` chosen in the editor (its days' rooms come from that location), so its days show on that workspace's Schedule.
 
 ### Workspace switcher (topbar)
 
 - The admin shell topbar carries a `<WorkspaceSwitcher />` dropdown listing the studio's active locations. The sidebar **no longer has a "Locations" entry** — moved into this dropdown's "Manage locations" modal.
-- The active location is global state, persisted in localStorage under `rt.activeLocationId`. All workspace-scoped pages (Schedule, Rooms, Check-in, PT Requests) read it directly — there are **no per-page LocationFilterChips** and **no CheckinLocationPill**. (Workshops is **not** workspace-scoped — see the Workshops note above.)
+- The active location is global state, persisted in localStorage under `rt.activeLocationId`. All workspace-scoped pages (Schedule, Rooms, Check-in, PT Requests) read it directly — there are **no per-page LocationFilterChips** and **no CheckinLocationPill**.
 - Dropdown contents:
   - List of the studio's active locations (current marked).
   - "+ Add location" and "Manage locations" (modal CRUD reusing `LocationFormDialog`).
@@ -39,6 +39,23 @@ Locations are workspaces. Surfaces are partitioned as follows:
   - Anyone else with no location to open → "No workspace access — contact an admin" empty state.
   - Otherwise pass-through.
 
+### Account menu and My profile (topbar)
+
+- The topbar's right-hand button shows the signed-in staff member's own **Profile picture**, or their initials when they have none (`photo_url` on `/portal/auth/me`). It opens the account menu: **My profile** and **Sign out**.
+- **My profile** goes to `/admin/profile` for an admin and `/instructor/profile` for an instructor. An admin who also teaches is still an admin, with one staff row and so one picture: they use `/admin/profile`.
+- `/admin/profile` (#468) shows the admin's name, email and role, read-only (an admin edits their own details from the Staff page), and the **Picture** field. The instructor's profile page carries the same Picture field above their bio.
+- **Picture field.** Upload (or Change) picks a photo; the browser opens it in a framing dialog, where the staff member drags it and zooms (up to 4×) until the circle shows what they want. **Use picture** draws the framed square onto a 512×512 JPEG in the browser and uploads it to `POST /portal/profile/photo`; the server only checks type and size. **Remove** calls `DELETE /portal/profile/photo` and the initials come back. A refusal shows the API's own sentence. The topbar picture changes at once. The field only ever acts on the caller's own picture: no portal control changes anyone else's.
+
+### The studio's clock
+
+Every date and time in the staff portal, and every time an admin or instructor types into it, is read on **the studio's time zone** (`tenants.timezone`), never the browser's. An admin travelling abroad, or a Platform administrator acting as the studio, who schedules a 19:00 class makes a 19:00 class at the studio, and the instructor and the member read it at 19:00. The zone arrives with the slug lookup the proxy already makes, through the brand object the root layout provides (`useStudioZone`); no new endpoint or header. Three modules in `fe-portal/src/lib` take it as an argument and are the only way a date reaches the screen: `studio-time.ts` (the rules), `formatters.ts` (printing) and `local-day.ts` (the day an instant falls on, and the instants a day spans).
+
+- **A day** is the half-open window from the studio's midnight to the next midnight, so 23 or 25 hours on a daylight-saving change. The schedule's day, week and month views and its List (the Admin's and the Instructor's), the leave calendar and every date-range filter (Finance, Teaching log, Receipts) open and end on the studio's midnights, and "Today", "This week" and "This month" are the studio's.
+- **A typed wall time** (a class, a private session, a workshop day, an early-bird cutoff, a corporate session) is the studio's wall clock, turned into an instant through the zone's rules on that date: one in a spring-forward gap lands an hour later, one that occurs twice takes its first occurrence. A picked day (a package's expiry, a promotion, a promo code's last day, a manual finance entry) runs to the studio's midnight or the last instant of the studio's day.
+- **A plain date** (a leave day, a birthday, a series' first date) names a day, not a moment, and reads as that day in every zone.
+- **No studio, no clock.** The super portal's own hostname has no zone and reading one is an error, never UTC; a zone this browser does not know shows a notice in place of the app rather than a blank screen.
+- **How long ago** ("Active 3 hours ago") is elapsed time and the same on any clock.
+
 ### Sidebar structure
 
 **Visual layout** (top to bottom):
@@ -46,9 +63,9 @@ Locations are workspaces. Surfaces are partitioned as follows:
 - **Finance**: Finance (§20) — first, because it is the surface an owner opens most and the one every other page eventually reports into.
 - **Config**: Class Types, Promo Codes. **A Promo Code sits in Config, not Packages**: it crosses products, so it belongs with the building blocks rather than inside any one catalogue (contrast a Promotion, which belongs to exactly one product and is edited there).
 - **Packages**: Classes, Workshops, Private Sessions, Corporate, Merch (global, shared across locations). Merch is shop-floor stock (mats, props, apparel) rather than catalogue governance, but like the rest of Packages it is managed by admins.
-- **People**: Customers, Corporate Requests, Staff, Leave, My leave (members + staff accounts). **Leave** is the queue of every staff member's requests, each labelled with the applicant's role, where any admin decides any request, their own included. **My leave** (`/admin/my-leave`) is the admin's own balances, request form, documents and history, the same page instructors have at `/instructor/leave` (#315). **Corporate Requests sits here, not in the workspace zone** — a request records no `location_id` until it is scheduled, so there is nothing for the switcher to filter it by; it is a person asking, which is what People is.
-- **Settings**: Global Policy, Waiver, Business details (location-independent policy + config). **Business details** (#391, #398, `/admin/business-details`, admins only) sets what the studio's business documents say about it: first its **Business name** (required), the name it trades under, then the registration number, address and footer note its Receipts print, and the Receipt number prefix (default `R`), with a live preview of the number the next Receipt will take under the prefix being typed. A save applies to Receipts issued afterwards; earlier ones keep what they were issued with. The super portal's New studio form takes the same fields, optional: its "Domain name" field is `tenants.name`, the platform's own label, and a blank Business name is that Domain name. **Instructors are merged into Staff** — the Staff page has **Admin** and **Instructors** tabs. "+ Invite staff" (Admin tab) invites a staff member, and its role picker offers only Admin and Instructor; "+ Add instructor" (Instructors tab) routes to the instructor creation flow (which still captures bio, photo, and eligible class types). Instructor rows link to their detail page. There is no separate "Instructors" sidebar item.
-- **Workspace zone** (bottom, separated by a divider, under a header showing the active location's name): **Schedule, Rooms, Check-in, PT Requests**. All are filtered by `activeLocationId`; flipping the switcher reloads them. **PT Requests is workspace-scoped** — clients pick a `location_id` at request time, so the triage queue shows only the active location's requests.
+- **People**: Customers, Corporate Requests, Staff, Leave, My leave (members + staff accounts). **ClassPass** (#407, `/admin/classpass`, admins only) is not here but in the workspace zone, right under PT Requests: its bookings and review queue, and its badge, are the active location's; its Setup tab is where the studio sets up the import — see §21. **Leave** is the queue of every staff member's requests, each labelled with the applicant's role, where any admin decides any request, their own included. **My leave** (`/admin/my-leave`) is the admin's own balances, request form, documents and history, the same page instructors have at `/instructor/leave` (#315). **Corporate Requests sits here, not in the workspace zone** — a request records no `location_id` until it is scheduled, so there is nothing for the switcher to filter it by; it is a person asking, which is what People is.
+- **Settings**: Global Policy, Business details, Emails, Features (location-independent policy + config). **Emails** (#467, `/admin/emails`, admins only) switches each of the studio's emails on or off — see §16. **Business details** (#391, #398, `/admin/business-details`, admins only) sets what the studio's business documents say about it: first its **Business name** (required), the name it trades under, then the registration number, address and footer note its Receipts print, and the Receipt number prefix (default `R`), with a live preview of the number the next Receipt will take under the prefix being typed. A save applies to Receipts issued afterwards; earlier ones keep what they were issued with. The super portal's New studio form takes the same fields, optional: its "Domain name" field is `tenants.name`, the platform's own label, and a blank Business name is that Domain name. **Instructors are merged into Staff** — the Staff page has **Admin** and **Instructors** tabs. "+ Invite staff" (Admin tab) invites a staff member, and its role picker offers only Admin and Instructor; "+ Add instructor" (Instructors tab) routes to the instructor creation flow (which still captures bio and eligible class types, and no photo: the instructor sets their own picture). Instructor rows link to their detail page. There is no separate "Instructors" sidebar item.
+- **Workspace zone** (bottom, separated by a divider, under a header showing the active location's name): **Schedule, Check-in, PT Requests, ClassPass, Rooms**. All are filtered by `activeLocationId`; flipping the switcher reloads them. **PT Requests is workspace-scoped** — clients pick a `location_id` at request time, so the triage queue shows only the active location's requests.
 
 `NavItem.workspaceScoped` marks the workspace-zone items; it is distinct from `NavItem.scope`, which only governs role visibility (admin vs instructor). The build-order below is the recommended *setup* sequence, not the visual order.
 
@@ -61,13 +78,13 @@ Locations are workspaces. Surfaces are partitioned as follows:
 4. Global Policy — cancellation cap (applies to all clients across all session types)
 
 **Packages + Policies** (configure before creating scheduled sessions):
-5. Classes — Trial Pass, credit bundles, unlimited memberships (+ promotions)
+5. Classes — credit bundles and unlimited memberships, any of them a trial (+ promotions)
 6. Private Sessions — PT packages (+ promotions)
 7. Workshops — multi-day workshop editor (housed under Packages; global/shared, not workspace-scoped — each workshop still picks its own location)
 
 **Schedule:**
 8. Schedule
-   - **Timetable** — unified calendar view of all sessions (classes + workshops + confirmed PT) scoped to the active workspace
+   - **Timetable** — unified calendar view of all sessions (classes + workshops + PT) scoped to the active workspace
    - **Create Schedule** — every flow starts by arming the grid and clicking a slot (§7f):
      - Class instance (class type, instructor, date/time, duration, capacity, credit cost, difficulty)
      - Workshop — the slot becomes the first day of a new workshop in the Packages editor (§7c)
@@ -79,19 +96,18 @@ Locations are workspaces. Surfaces are partitioned as follows:
 10. Session Detail Pages (class / workshop / PT)
 11. Check-in
 12. Cancellation & Refund Mechanics
-13. Inbox
+13. Inbox — not being built
 14. Roles & Invitations
 
 **Clients & Content:**
 15. Clients
-16. Notifications (Email Templates)
-17. Waivers
+16. Emails (a switch per email)
+17. Waivers — not being built
 
 **Completed this phase:**
 - 14. Roles & Invitations
 - 15. Clients (list, profile, credit balance, history, manual adjustments)
-- 16. Notifications (email template management) — built against fixture templates, then hidden (#277); see §16
-- 17. Waivers
+- 16. Emails: a switch per email, on the portal's Emails page and the admin API behind it (#467); the template editor is deleted; see §16
 
 **Next phase (see §19):**
 - Dashboard
@@ -121,6 +137,7 @@ Locations are the workspace boundary — every scoped surface (Schedule, Rooms, 
 - List active locations as cards; archived locations at the bottom with an "Archived" badge + Restore button.
 - "+ Add location" opens the shared `LocationFormDialog`.
 - Cold start (zero active locations): admin sees the "Add your first location" CTA card via `LocationGate`.
+- **Edits wait for the full list.** The signed-in staff payload lists each location without its phone number or Maps link, enough for the workspace switcher; the admin locations read (`include_archived=true`) has every field. The modal and the Locations page list, edit, archive and restore only from that read. While it is loading they say so; if it failed they show an error line with Retry and offer none of those actions (Add stays, and the switcher keeps working from the short list). The update helper also refuses a row the full list did not give, so a blank phone and Maps link can never be saved over the real ones (#496).
 
 **Deletion rules:**
 - **Hard delete** — only if zero linked data exists across all tables (location has never been used).
@@ -149,6 +166,8 @@ Locations are the workspace boundary — every scoped surface (Schedule, Rooms, 
 - **Blocked** — if any upcoming or ongoing session uses this class type. Parents are also blocked while any child still has linked data.
 - Archived class types appear at bottom of list with Restore option.
 
+**Entity (#557).** Every class type belongs to an Entity (`be/CONTEXT.md` § Entity). The class type dialog has an **Entity** dropdown on a top-level type, defaulting to the studio's first, with "+ New entity". Picking a parent hides the dropdown and shows the parent's Entity read-only: a sub-type shares it. Changing a top-level type's Entity (with its sub-types) first shows "N upcoming classes and M bookings are reached; nothing is cancelled" (`GET /class-types/:id/entity-preview`); the move itself cancels no booking. Each row and parent group shows its Entity as a badge once the studio has two or more.
+
 ---
 
 ## 3. Instructors
@@ -157,13 +176,13 @@ Locations are the workspace boundary — every scoped surface (Schedule, Rooms, 
 
 **Fields per instructor:**
 - Name
-- Profile photo
+- Profile picture (shown, never edited here)
 - Bio
 - Phone number
 - Email
 - Eligible class types (multi-select from the shared Class Types catalogue)
 
-**All fields are editable.**
+**All fields but the picture are editable.** A Profile picture is set only by its owner: the instructor on their own profile page, an admin on their own **My profile** page (#468). No admin can upload, replace or remove anyone else's, and **Add instructor** takes no photo. The staff dialog shows the person's picture read-only, with "Only {first name} can change this picture." (on the admin's own row, a link to My profile instead). Pictures also show on the staff list, and members' pictures on the customers list and profile, the check-in desk, the PT and corporate request drawers and class rosters, each with initials when there is none.
 No location assignment in v1. No pay rate in app (handled externally).
 
 **Page behaviour:**
@@ -238,20 +257,17 @@ Single source of truth for client-initiated class and PT cancellation. Workshops
 
 **Cancellation policy lives in §4 Global Policy — not configured here.**
 
-`ClassPackageKind = "credit_bundle" | "unlimited" | "trial"`. Page lists Trial Pass first, then credit bundles, then unlimited memberships.
+**Every package belongs to an Entity** (Packages → Classes, Packages → Private Sessions and Packages → Corporate alike; `be/CONTEXT.md` § Entity, `be-portal.md` § Package Entities). Each package form opens with an **Entity** dropdown that starts on the studio's first Entity and offers "+ New entity", which creates one in place (`POST /portal/admin/entities`) and selects it. Each card names its Entity, and the list has an Entity filter that is hidden while the studio has one. Editing a package and choosing a different Entity first asks the move preview how many members hold it and says so ("N members hold this package. It moves with it, and nothing is cancelled."); Save waits for that answer. A package in an Entity that has been archived cannot be unarchived until it is moved to a live one.
 
-### 5a. Trial Pass (one-per-client, quota-based)
+`ClassPackageKind = "credit_bundle" | "unlimited"`, each with an `isTrial` tick. The page lists credit bundles, then unlimited memberships, each group with its trials first.
 
-A standalone, quota-based pack that any client may purchase **once only** — enforced at purchase time. A warning header above the section explains the one-per-client rule.
+### 5a. Trials (a tick on a package, once per member per type)
 
-**Trial Pass fields:**
-- `name` (e.g. "First-timer Trial")
-- `description` — short copy shown on the client packages page
-- `price_sgd`
-- `credits` — count of trial classes included
-- `validity_days: number | null` — optional; `null` means no expiry
-- Active / Archived toggle
-- `promotions: Promotion[]` (see §5d)
+A trial is not a kind of package (`be/CONTEXT.md` § Trial). The class package form (Credit bundle / Unlimited) and the PT package form (1-on-1 / 2-on-1) each carry a **Trial** checkbox under the type choice, with a line saying who it is for ("For members new to group classes in this Entity…", "…new to 1-on-1 sessions…"). It is taken on create only (`is_trial`): editing a saved package shows the tick disabled, with "Set when the package is created; it can't be changed after." A trial needs a description, as the old Trial Pass did. Its card carries a **Trial** badge, on the Classes page and on Private Sessions alike, and a member's held Unlimited or PT trial shows a Trial badge beside its kind on their profile.
+
+The rule the server keeps: a member may buy one trial of each Trial Type (group, 1on1, 2on1) per Entity, ever, and only while new to that type there. An Admin may still comp a trial to a member who has held other packages, but not a second one of the same type in the same Entity.
+
+The old **Trial Pass** section, and its "Multiple active trial passes" warning, are gone: a studio may sell several trials (a group one and a 1-on-1 one, say), and members see each in its own tab.
 
 ### 5b. Credit Bundle package fields
 - `name` (e.g. "5-class pack")
@@ -284,7 +300,7 @@ A standalone, quota-based pack that any client may purchase **once only** — en
 
 **Surfacing:**
 - Active and future promotions render as pills on the `/admin/classes` package cards.
-- The Trial Pass section may also carry promotions, evaluated identically.
+- A trial carries promotions like any package, evaluated identically.
 
 ---
 
@@ -332,8 +348,9 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 
 ### 7a. Timetable
 
-- Google Calendar-style unified view of all classes, workshops, and confirmed private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching workspace via the topbar re-renders the calendar.
-- Admin navigates by day / week / month.
+- Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching workspace via the topbar re-renders the calendar.
+- Admin navigates by day / week / month, or switches to **List**.
+- **List view** (`components/schedule/schedule-list-view.tsx`, `lib/schedule-list.ts`): one month at a time (the arrows step a month, the heading names it), laid out in its weeks, Monday to Sunday and cut to the month at either end. Each week is a section that opens and closes, headed by its dates and how many sessions it holds; inside, the days that have something on, each row with the time, name, instructors, location, booked/capacity, waitlist and a Cancelled badge, its kind told by its colour (the grid's tint and left stripe, explained by the legend). A click anywhere on the row opens the same page as the grid's block (a row's own action, such as an Instructor's Cancel, keeps its click). In the month holding today the weeks already over start closed; any other month opens whole. The Type and Instructor filters narrow it like the grids. The view rides in the address (`?view=list`) like the others, and arming a "+" from it opens the week grid to pick the slot. An Instructor's My schedule has the same List, with Cancel on a class they lead.
 
 **Filters (no Location filter — workspace is global now):**
 - Instructor — dropdown of all instructors
@@ -342,7 +359,7 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 
 **What influences the timetable:**
 - Admin creates a class instance → immediately appears on the Schedule timetable AND occupies that slot on the assigned instructor's calendar.
-- Admin creates a workshop in `/admin/packages/workshops` → each `WorkshopDay` auto-renders on the Schedule timetable as one tile with a `Day N/M` chip. The scheduler can *start* that creation (§7c) but the workshop is still configured and saved in the Packages editor.
+- Admin creates a workshop from the Schedule's "+ Workshop" (§7c) → each `WorkshopDay` auto-renders on the Schedule timetable as one tile with a `Day N/M` chip.
 - Admin (or assigned instructor in a later phase) schedules a PT session from a PT Request (§9) → confirmed session appears on the Schedule timetable AND occupies that slot on the instructor's calendar.
 
 **Admin-initiated cancellation:**
@@ -350,9 +367,7 @@ When admin cancels a class, workshop, or PT session from the Schedule, all booke
 
 - **Class cancelled by admin** → full credit returned to each booked client's package. In-app, automatic.
 - **PT cancelled by admin** → full session returned to client's PT package. In-app, automatic.
-- **Workshop cancelled by admin** → automatic Stripe money refund to each attendee, fired immediately on cancellation. No manual settlement.
-
-In all three cases, an Inbox notification is generated (see §13).
+- **Workshop cancelled by admin** → nobody is refunded automatically (#272). An admin refunds each paid place from the member's Workshop purchases card, and the bell lists the unrefunded ones (`workshop_cancelled_unrefunded`).
 
 ### 7b. Create Schedule — Class Instance
 
@@ -384,11 +399,11 @@ Classes made by a series show a repeat mark on the Schedule. Their detail page s
 
 ### 7c. Workshops on the Schedule
 
-Workshops are still *configured* under Packages (§7e) — the scheduler only picks when one starts.
+The Schedule is the only place a workshop is created and edited; there is no workshop page under Packages and no list of workshops.
 
-- The scheduler's **"+ Workshop"** button arms the timetable grid (§7f). Clicking a slot opens the Packages workshop editor at `/admin/packages/workshops/new` with that slot as the workshop's **first day** — date, start and end pre-filled, range mode ready to extend across further days. Nothing is saved until the admin completes the editor.
-- Existing workshops are never re-picked from the scheduler: their `WorkshopDay` tiles already render on the timetable automatically (one tile per day, `Day N/M` chip).
-- Cancelling a workshop still happens from the Schedule detail page (cancellation rules unchanged — full automatic Stripe refund to all attendees per §7a).
+- The scheduler's **"+ Workshop"** button arms the timetable grid (§7f). Clicking a slot opens the workshop editor at `/admin/schedule/new/workshop` with that slot as the workshop's **first day** — date, start and end pre-filled, range mode ready to extend across further days. Nothing is saved until the admin completes the editor (Basics → Days → Tiers, §18); saving or leaving goes back to the timetable on the week it was left on.
+- An existing workshop opens straight in the same editor, at `/admin/schedule/workshop/:id/edit`, from any of its `WorkshopDay` tiles (one tile per day, `Day N/M` chip) or its row in the List; saving or leaving goes back to the timetable. There is no separate workshop page: `/admin/schedule/workshop/:id` goes on to the editor.
+- Cancelling a workshop happens from the editor's **Cancel workshop** (nobody is refunded automatically — an admin refunds each paid place, per §7a). A cancelled workshop's editor shows a **Cancelled** badge in its place.
 
 **"+ Corporate" picker (replaces the old direct-create).** The scheduler's **"+ Corporate"** button opens a picker of **pending corporate requests** — selecting one opens the schedule dialog (instructor, location, room, date/time). The old "+ corporate" package dropdown and the `/admin/schedule/new/corporate` direct-create page (which took a freeform client name) are **removed**: a `corporate_session` is now created **only** by scheduling a corporate request, and its client name is derived from the member record. See §9b.
 
@@ -411,9 +426,15 @@ A shared `<CapacityFields />` block appears on every scheduling form, reading "A
 
 **Session page** (admin and instructor): **Booked** `attending / attendance capacity` (e.g. 8 / 16); **Seats** `online used / online · buffer used / buffer`, plus "N overbooked" when any; the roster tags each buffer and overbook row; **Add member** searches the studio's members and books one on; when the member holds more than one package that can pay, a **Pay with** select opens on their row with the Default payer chosen and Ineligible packages greyed with their reason (a Dormant one says "Starts today, runs until {date}"), and with one or none the booking goes straight through (#333). The timetable cell reads `attending / attendance capacity`. An instructor reaches this page for the classes they lead.
 
-### 7e. Workshops are configured under Packages (not Schedule)
+### 7e. No Workshops page under Packages
 
-Workshops live at `/admin/packages/workshops` — workspace-scoped (each workshop is tied to a `location_id`, so admins see only their workspace's workshops). See §18 for the full spec.
+The old Packages → Workshops list and its `/admin/packages/workshops` pages are gone, with no redirect: workshops are created and edited on the Schedule (§7c). Each is tied to a `location_id`, so it shows on that workspace's Schedule. See §18 for the full spec.
+
+### 7g. An Instructor's Full studio schedule
+
+An Instructor's schedule page (`/instructor/schedule`) has a dropdown beside its "+" buttons: **My schedule** (the default: their own classes, private sessions, workshops and corporate sessions) or **Full studio schedule** (titled "Studio schedule"): the whole studio's timetable, read from `GET /portal/instructor/schedule/studio`. That means every instructor's classes with their booked/capacity and waiting counts, private sessions with their members' names, workshops and corporate sessions, so an instructor picks a slot knowing what else is on. It draws in the same day, week, month and List views, and the "+ Class" / "+ PT Session" buttons work on it as on My schedule. Its filters add **Instructor** (active instructors, from `GET /portal/instructor/catalog/instructors`) and, with more than one location, **Location** to Type. Only the instructor's own class or private session opens its page (and offers Cancel); another instructor's entry shows but opens nothing, so other classes' rosters stay unseen. The choice is kept for the tab (session storage), like the position.
+
+**Entity filter** (#563). With two or more Entities, the Admin's Schedule and both Instructor scopes (My schedule and Full studio schedule) add an **Entity** pill to Filters (All, then each Entity in the studio's order; the Instructor's list comes from `GET /portal/instructor/catalog/entities`). It narrows classes by their Class Type's Entity on the server, so it holds in every view (Day, Week, Month, List) and counts in the Filters badge and Clear all. Workshops, private sessions and corporate sessions stay in view under every choice. With one Entity the pill is not shown and the schedule reads as before. The choice is not kept across visits.
 
 ---
 
@@ -469,7 +490,7 @@ PT Requests carry a `location_id` chosen by the client at request time. The `/ad
   - **Location + Room**: required; room must belong to the chosen location.
   - **2on1 + partner is not yet a member** → admin is prompted to create the partner's client account first (via a "+ Create partner" inline action) before submit; the scheduler refuses to save until `co_client_id` is populated.
   - `<CapacityFields />` defaults from session type (`1on1` → `online_booking: 1, buffer: 0, waitlist: 0`; `2on1` → `online_booking: 2`).
-- **Cancel** (admin) is a single-confirm action — no decline note. Branches on current status (see §9e).
+- **Cancel** (admin) is a single-confirm action — no decline note. Branches on current status (see §9e). A `scheduled` request with a session offers **Cancel session** until the session starts; one with **no session** (it named none, or its session is gone) offers **Cancel request** at any time, and the sessions it was holding go back to the requester's package (#545).
 
 ### 9d. Two converging entry points
 
@@ -478,7 +499,7 @@ Scheduling a request goes through `ScheduleFromRequestDialog` from either of two
 1. **From PT Requests** → row drawer → "Schedule" button.
 2. **From Schedule** → "+ PT Session" button → picker dialog listing pending requests → same dialog.
 
-**Add manually (#336).** The "+ PT Session" picker also offers **Add manually**, whether or not requests are pending, for a session agreed outside the app. It opens `ManualPtSessionDialog` seeded with the clicked slot: session type (1-on-1 / 2-on-1), date, start and end, instructor, instructor pay (optional, as on the class form), Location and room. Below the form, a member search and roster like the class roster's seats one member on a 1-on-1 and up to two on a 2-on-1, nobody twice. Each member row reads the member's PT packages for the chosen type and instructor (`GET …/seat-candidates`, re-read when either changes): the one that can pay is shown, or a **Pay with** select when more than one can, each named with its sessions left, type, bound instructor and end date (a Dormant one says when it would run until), Ineligible ones greyed with their reason. A package that bends what the member bought — the other session type, or (Admin only) bound to another instructor — shows a warning band with **Add anyway**; for an Instructor another coach's package is a refusal. Saving is refused with no member, and sends `override` only when staff accepted a warning. The **Instructor** portal reaches the same dialog from **PT session** on My schedule: the instructor is them and not editable, and pay is left for an admin.
+**Add manually (#336).** The "+ PT Session" picker also offers **Add manually**, whether or not requests are pending, for a session agreed outside the app. It opens `ManualPtSessionDialog` seeded with the clicked slot: session type (1-on-1 / 2-on-1), date, start and end, instructor, instructor pay (optional, as on the class form), Location and room. Below the form, a member search and roster like the class roster's seats one member on a 1-on-1 and up to two on a 2-on-1, nobody twice. Each member row reads the member's PT packages for the chosen type, instructor and start (`GET …/seat-candidates`, re-read when any of them changes): the one that can pay is shown, or a **Pay with** select when more than one can, each named with its sessions left, type, bound instructor and end date (a Dormant one says when it would run until), Ineligible ones greyed with their reason. A package that ends before the start is Ineligible, greyed "Ends 1 May 2031, before this session" (a Dormant one "Would run until …"), and the next package that runs until the start pays instead; it is never offered with **Add anyway** (#445). Add member and **Change to 2-on-1** read the packages against the session's own start the same way. A package that bends what the member bought — the other session type, or (Admin only) bound to another instructor — shows a warning band with **Add anyway**; for an Instructor another coach's package is a refusal. Saving is refused with no member, and sends `override` only when staff accepted a warning. The **Instructor** portal reaches the same picker from **"+ PT Session"** on My schedule, which arms the grid as the Admin's does: the picker lists the pending requests that instructor may take at the workspace location, and the schedule dialog and Add manually are the Admin's with the instructor fixed to them and no pay or partner-link fields (pay is left for an admin).
 
 The invariant still holds: a manual session is created with a portal-origin request behind it (be-portal.md § `/pt-requests/manual`).
 
@@ -490,11 +511,11 @@ Credit deduction happens **on submit**, not on schedule. 1 session debited for `
 |---|---|---|
 | `→ pending` | Client submits | n/a (credits debited) |
 | `pending → scheduled` | Admin schedules (creates `pt_sessions` + per-client `bookings`) | n/a |
-| `pending → cancelled_before_scheduled` | Client or admin cancels while pending **or** request expires | **Refund** — 1 (1on1) or 2 (2on1) sessions returned to the source package |
-| `scheduled → cancelled_after_scheduled` | Client or admin cancels after scheduling | **No refund (v1)** — cascade-cancels the `pt_sessions` row + every booking on it; bookings marked `state='cancelled'`, `refund_outcome='forfeited'` |
-| `scheduled → attended` | Check-in on the linked PT booking flips the mirrored status | n/a |
+| `pending → cancelled_before_scheduled` | Client or admin cancels while pending **or** request expires | **Refund** — 1 (1on1) or 2 (2on1) sessions returned to the source package, unless it has been Voided by a Refund |
+| `scheduled → cancelled_after_scheduled` | Client or staff cancel after scheduling, staff only before the session starts (`session_already_started`, #241) | Cascade-cancels the `pt_sessions` row + every booking on it. **Staff: full refund** to the source package (`session_returned`). **Client:** refused inside the PT window; outside it the cancellation cap decides (`session_returned` or `forfeited`). A Voided package gets nothing back (`n_a`) |
+| `scheduled → attended` | The completion job, once the session has ended | n/a — a staff cancel after this is refused `session_already_started` (#434) |
 
-Both the cancel-before and cancel-after paths fire the same client email (subject differs only in whether a refund line is included). The matching admin Inbox entry uses `type='admin_cancel_class_pt'`.
+Both the cancel-before and cancel-after paths fire the same client email (subject differs only in whether a refund line is included).
 
 ### 9b. Corporate Requests (`/admin/corporate-requests`)
 
@@ -524,32 +545,30 @@ The client reflects status back on `/account/corporate` (`fe-client-features.md`
 
 ## 10. Session Detail Pages
 
-Every scheduled item (class, workshop, PT) becomes clickable on the Schedule timetable and opens its own dedicated detail page.
+Every scheduled item (class, workshop, PT) is clickable on the Schedule timetable. A class, PT or corporate session opens its own dedicated detail page; a workshop opens straight in its editor (§7c), which has no roster.
 
 **Common shape (all three types):**
 - Header: title, type badge (Class / Workshop / PT), date/time, location, instructor(s)
-- Event state chip: `scheduled` / `ongoing` / `completed` (auto-flipped by system based on time)
+- Event state chip: `scheduled` / `ongoing` / `completed` (auto-flipped by system based on time), or `cancelled` once the event is cancelled. A cancelled class or workshop also reads Cancelled on the Instructor's My schedule, with no Cancel (#251). A cancelled private session does the same: it stays on the instructor's My schedule and on the admin timetable, with its members' names, marked Cancelled, rather than vanishing, because that is what a cancelled class does there (#445).
 - Summary: capacity, booked count, full booking details
 - Attendees list (roster)
 - Per-row booking actions where applicable
 
 **Class detail page additions:**
-- Each roster row shows a read-only **Checked in** tag once the member is attended (or **No-show**). Attendance is not marked here — that is the check-in desk's alone (§11)
-- Cancel-this-instance action (admin) → triggers full credit refund + Inbox notification
+- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; a **No-show** is marked and undone here too, by an Admin or by the Instructor who leads the class. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
+- **Who taught it** — once a class has started or ended, Edit class keeps only its main and supporting instructors open, so the person who really taught is the one paid; every other field shows locked, with a line saying why. The amount beside the main instructor goes to whoever is picked and can be changed for them; the pay of someone who stays is changed in Finance. No member is emailed. Classes only.
+- Cancel-this-instance action (admin) → triggers full credit refund
 - **Cancel** on each confirmed, not-attended roster row (admin on any class; instructor on a class they lead) → the staff cancel dialog, Return credit or Keep credit (§12)
 - **Cancelled (n)** (#352) — a collapsed section under the roster, on the admin page and the instructor's session page alike: each booking cancelled off the class with the member's name (linked to their profile for an admin), when it was cancelled and by whom (Member / the staff member's name / Automatic / Studio), and where the credit went in the profile's words; a Late cancel reads "Late cancel · credit not returned", marked as a warning. These rows carry no check-in and no Cancel. A cancelled class shows who was booked here, open from the start, instead of "No bookings yet."
 - **Packages accepted** — the class's Package rule as a sentence ("All group packages" / "Only: …" / "All except: …"), on the admin page and the instructor's session page. The admin editor changes it with the same `PackageRuleField` as §7b. A change that would cancel bookings is previewed first (`PATCH …/classes/:id` with `preview: true` → `{ would_cancel: n }`): above zero, a confirm step says **"This will cancel N bookings"** before anything is saved. Saving cancels exactly the bookings paid by a package the class no longer accepts (never one already checked in) — each refunded in full to the package that paid, its seat offered to the waitlist, not counted against the member's cancellations, and the member emailed `class_rule_cancelled`. A change that cancels nobody saves without the confirm.
 
-**Workshop detail page additions:**
-- Per-tier breakdown (which tier each attendee bought)
-- No check-in (workshops are not check-in tracked)
-- Cancel workshop action (admin) → cancels its bookings; nobody is refunded automatically. Each paid booking stays refundable from the member's Workshop purchases card (#272)
+**Workshops** have no detail page (§7c): the editor carries **Cancel workshop** (admin) → cancels its bookings; nobody is refunded automatically. Each paid booking stays refundable from the member's Workshop purchases card (#272). Workshops are not check-in tracked.
 
 **PT detail page additions:**
 - Single client (1-on-1) or two clients (2-on-1)
 - Check-in row (QR / code / manual — see §11)
 - Check-in state chip: `pending` / `completed`
-- Cancel-this-session action (admin or assigned instructor) → full session return + Inbox notification
+- Cancel-this-session action (admin or assigned instructor) → full session return
 - Members panel: each member with their check-in and the package paying their seat (name, sessions left)
 - **Manual sessions (#338).** A session staff added manually (§9d) carries a **Manual** badge here and on the PT Requests list and drawer, which hide the request-only fields (proposed slots, preferred class type, message, bound instructor). While it is to come, the Members panel manages it: **Remove** takes one member off, their session back on their own package, the others staying; **Add member** fills a free seat through the same member search, package pick and Add anyway band as Add manually (an Instructor is refused another coach's package); and, an Admin's alone, **Change to 1-on-1** confirms which partner leaves and refunds them, while **Change to 2-on-1** asks for the partner through that same add-member row, who pays one session from their own package. The edit form's Format select is not shown for a manual session. Refusals are worded from their error code. The **Instructor** portal opens the same page for a private session they run from My schedule (`/instructor/schedule/pt/:id`): the members, Remove and Add member on a manual one, and Cancel — no pay, editing or type change.
 
@@ -570,9 +589,9 @@ Per-booking codes are **unique** — the system resolves both client identity an
 
 | Surface | Methods available | Use case |
 |---|---|---|
-| Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place attendance is marked. Front-desk daily driver |
+| Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place a member is checked in. Front-desk daily driver |
 
-The class session page shows each member's check-in but does not change it.
+The class session page shows each member's check-in and can take it back, and a no-show is marked there, but it does not check anyone in. (Reversed: it used to change no attendance at all. Staff are on the class page when they find a wrong mark, so it is put right there; see § Class detail page additions.)
 
 Both admin and instructor can perform check-in (instructor scoped to own sessions).
 
@@ -586,6 +605,8 @@ There is no location filter on the desk: it follows the workspace switcher's loc
 **Marking and unmarking.** A member not yet in has **Mark as attended** — one tap. Once attended the button reads **Attended**; tapping it turns it into **Undo?**, with the note "Their check-in is removed. The credit stays spent — to return it, cancel the booking afterwards." beside it, and a second tap unmarks them. Tapping elsewhere, pressing Escape or waiting four seconds leaves them attended.
 
 Unmarking only removes the check-in; it never returns the credit the booking spent.
+
+**No-show.** On the desk and the class page, for an Admin on any class or private session and for an Instructor on the classes they lead (a private session's is an Admin's alone), a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
 
 **State machines:**
 
@@ -602,7 +623,7 @@ No automatic no-show flip. Forfeits only fire when admin/instructor manually mar
 **Pending check-in surfacing:**
 - Dashboard alert chip: "N sessions need check-in finalised" → links to filtered list.
 - Schedule timetable visual cue: completed event with pending check-in shows an amber dot.
-- 24h email nag: if a session's check-in is still `pending` 24h after event end, email assigned instructor (cc admin).
+- 24h email nag: if a session's check-in is still `pending` 24h after event end, email the assigned instructor. Admins are not copied (their bell lists the unfinished check-in from an hour after the session); they are emailed instead only when that instructor has been archived.
 
 ---
 
@@ -629,10 +650,10 @@ Consolidated reference for all cancellation paths.
 |---|---|
 | Class | Full credit return to all booked clients (in-app, automatic) |
 | PT | Full session return to client (in-app, automatic) |
-| Workshop | Full Stripe money refund to all attendees (in-app, automatic, immediate) |
+| Workshop | Nobody is refunded automatically (#272); an admin refunds each paid place, and the bell lists the unrefunded ones |
 
 - Always 100%, overrides cap and window.
-- Generates an Inbox notification (§13).
+- Nothing goes back to a package that has been refunded (be/CONTEXT.md § Void), so the confirmation says "unless that package has been refunded" rather than promising credits back. A private session is cancellable only before it starts (`session_already_started`, #241), so Cancel session is not offered on one that has.
 
 **Staff-initiated — one member's class booking** (#320):
 
@@ -648,33 +669,27 @@ Every staff cancel asks, in one shared dialog, with **neither option pre-selecte
 - A staff cancel **never counts toward the member's Cancellation Cap** (§4).
 - A booking marked attended is refused (`booking_attended`) until it is unticked (§11); a workshop is refunded, not cancelled; a private session is cancelled as a PT request.
 - A freed online seat goes to the head of the waitlist under the usual rules and the class's effective window.
-- No member email.
+- The member is emailed (`booking_cancelled_by_studio`, locked): the studio cancelled their booking, the class still runs, and whether what it used was returned or kept; on a ClassPass booking, to ask ClassPass about its credits. (Reversed: this used to send nothing.)
 
-**Refund inbox: does not exist as a separate actionable queue.** All refunds (credit, session, money) are automated. The Inbox surfaces them informationally only.
+**Refund inbox: does not exist.** All refunds (credit, session, money) are automated, and there is no admin Inbox (§13).
 
 ---
 
 ## 13. Inbox
 
-> **Hidden (#277).** The Inbox screen read fixture data and described cancellations as refunds they are not (a Workshop cancel refunds nobody; a class cancel returns credits, not money). It has been removed from the portal until it is wired to real data — a separate ticket. The design below is the target for that work, not a description of the shipped portal.
+> **Not being built** (product decision, 2026-10-24; #237 closed as not planned). There is no `/admin/inbox` page, no unread count and no `/portal/admin/inbox` route. A cancellation shows on the session's roster and the member's profile. PT request triage has its own page (`/admin/pt-requests`, §9).
 
-Single workspace-scoped inbox at `/admin/inbox`. Filter tabs by notification type. One sidebar item with total unread count for the active workspace.
+> **The bell is a different thing** (#476). Both portal shells carry a notification bell for work waiting on the signed-in person and the few changes they need to hear about. It is not this Inbox: it is not a shared feed of cancellations, and nothing in it is shared read state. See `be/docs/adr/0015-staff-attention-is-derived-updates-are-per-recipient.md` and `be/CONTEXT.md` § Staff (Attention item, Update, Dismissal).
 
-PT request triage **does not live here** — it has its own dedicated page (`/admin/pt-requests`, §9). The Inbox is now purely a notification feed.
+**What the bell shows.**
 
-**Notification types:**
-
-| # | Type | Trigger | Shape | Actionable? |
-|---|---|---|---|---|
-| 1 | **Client cancellation** | Client cancels a class or PT | Feed-style row: client, session, time-of-cancel, refund result (credit returned / forfeited) | No — read/unread only |
-| 2 | **Admin cancellation — class/PT** | Admin cancels a class or PT instance | Feed-style row: actor, session, time-of-cancel, count of clients refunded | No — read/unread only |
-| 3 | **Admin cancellation — workshop** | Admin cancels a workshop | Feed-style row: actor, workshop, time-of-cancel, total SGD refunded, count of attendees refunded | No — read/unread only |
-
-**Shape conventions:**
-- Informational rows (1–3): mark read individually or bulk; no other actions on the row. To drill into a client pattern, admin navigates to the client profile from the row.
-- Filter chips: All / Unread / By type / Date range.
-
-**Unread count** surfaces as a chip on the dashboard and on the sidebar Inbox item, scoped to the active workspace.
+- **The bell.** Its red number is the rows under To do and nothing else ("99+" past 99). Unread Updates with nothing to do are a dot with no number. The panel opens on To do, or on Updates when there is nothing to do and something new.
+- **To do.** **Today** leads: anything whose deadline is inside 24 hours or has passed (a free seat, an overbooked class, a request about to expire, leave about to start), soonest first, never cut short. Then the areas, each by deadline and then oldest first, five rows at most, with a row of every kind before a second of any. Empty, it reads "You're all caught up."
+- **A row** is a title of about six words, the thing first, and one short detail; the link is the action. It says one time: the date in its detail, or its age.
+- **One situation, one row.** Unfinished check-ins, class series running out, a cancelled workshop's unrefunded places, member emails bouncing, and ClassPass emails from one unlinked location are a row each. Where no page lists what is behind it, opening the row lists it in the panel.
+- **Dismissing** says what it means (Keep class, Keep waiting, Keep payment), acts at once for every admin, and offers Undo for a few seconds.
+- **Updates.** What happened to your own schedule, leave or permissions, and for admins an instructor's cancellation. Assignments, cancellations, and changes of time or place that one person makes in one go are one row each ("6 classes added to your schedule", "6 classes changed"). Being taken off a session, or its new lead, is always a row of its own.
+- **Not in the bell**, because it is how the studio stands rather than work that arose: sessions with no pay (Finance, Needs pay), members with no email (Customers, No email), staff with no email or a lapsed email change (their row on Staff), card payments not set up (Settings, PayNow), and who has joined (Staff).
 
 ---
 
@@ -686,7 +701,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 | Role | How created | Authority |
 |---|---|---|
-| **Admin** | A studio's first admin arrives with the studio (created or restored through the super portal); further admins are invited by an admin | Everything in the portal: Locations, Class Types, all Packages + Promotions, Promo Codes, Global Policy, Waiver, Notifications, Marketing, feature flags, Staff (including other admins), Clients, Workshops, Rooms, and member impersonation. Sees every active location of the studio. |
+| **Admin** | A studio's first admin arrives with the studio (created or restored through the super portal); further admins are invited by an admin | Everything in the portal: Locations, Class Types, all Packages + Promotions, Promo Codes, Global Policy, Emails (§16), Marketing, feature flags, Staff (including other admins), Clients, Workshops, Rooms, and member impersonation. Sees every active location of the studio. |
 | **Instructor** | Invited by an admin | The instructor portal only, scoped to their own sessions. What they may do there beyond teaching is set per person by their **Instructor Permissions** (below). |
 
 - Roles are **mutually exclusive** — one email = one staff account = one role.
@@ -713,7 +728,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 - **Per studio.** A person who teaches at two studios is trusted separately by each.
 - Every change goes through the staff audit trail like any other staff edit.
 - **On the Staff page.** Each active Instructor's row in the Instructors tab carries the three switches, and flipping one saves at once. The staff dialog lists them by name and its edit form offers them while the person stays an Instructor; a change from Admin to Instructor sets them after that save, since the backend then holds the grant (all three, or what they had before a promotion).
-- **In the instructor portal.** The portal learns the switches from `me`, and one helper (`fe-portal/src/lib/instructor-permissions.ts`, Admin always yes) decides every button they govern. With Schedule classes off, New class, Repeat weekly and the per-class Cancel are gone from My schedule, and the New class page says to ask an admin. With Take PT bookings off, PT Requests leaves the instructor's navigation and its pending badge is not fetched; PT sessions an admin schedules for them stay on My schedule and the check-in desk. With Manage rosters off, the session page of a class they lead keeps the roster (names, booking codes, check-in state) and the Waitlist, but Add member (and its offer to put a member in the line), each booking's Cancel and the Waitlist's Add to class and Remove are gone, as is the check-in desk's "Add to class on the class page" link beside a class's waitlist.
+- **In the instructor portal.** The portal learns the switches from `me`, and one helper (`fe-portal/src/lib/instructor-permissions.ts`, Admin always yes) decides every button they govern. With Schedule classes off, "+ Class", Repeat weekly and the per-class Cancel (on My schedule's List and on the class page) are gone, and the New class page says to ask an admin. With Take PT bookings off, "+ PT Session" leaves My schedule, PT Requests leaves the instructor's navigation and its pending badge is not fetched; PT sessions an admin schedules for them stay on My schedule and the check-in desk. With Manage rosters off, the session page of a class they lead keeps the roster (names, booking codes, check-in state) and the Waitlist, but Add member (and its offer to put a member in the line), each booking's Cancel and the Waitlist's Add to class and Remove are gone, as is the check-in desk's "Add to class on the class page" link beside a class's waitlist.
 - **Rollout (#327).** This section is the target. The backend stores and serves all three and enforces Schedule classes (#328); the portal's switches, refusal message and Schedule classes hiding follow (#329); Take PT bookings is enforced and hidden end to end (#330); Manage rosters is enforced and hidden end to end (#331).
 
 ### 14b. Invitation rules
@@ -761,11 +776,12 @@ The page is **Customers** in the nav and lives at `/admin/customers`; `/admin/cl
 - The position (search, filter, sort, page, page size) is kept in the address bar (`?q=&filter=&sort=&page=&size=`), so opening a customer and pressing Back returns to the same page.
 - Each row shows: name, email, phone, join date, status chip. Row → the customer's profile.
 
-**Trials filter — the trial funnel.** Selecting **Trials** narrows the list to members who bought a Trial Pass and answers the three questions about them in one screen: how many bought a trial, how many attended it, how many converted. Three tiles sit above the list (each with its share of trials), and the table swaps Joined for **Trial started**, adds **Attended**, and reads the status column as **Converted** / **Follow up**.
+**Trials filter — the trial funnel.** Selecting **Trials** narrows the list to members who bought a trial of any type and answers the three questions about them in one screen: how many bought a trial, how many attended it, how many converted. Three tiles sit above the list (each with its share of trials), and the table swaps Joined for **Trial started**, adds **Attended**, and reads the status column as **Converted** / **Follow up**.
 
 - **Attended** is attendance *on the trial package*, never the member's attendance overall — someone who skipped their trial and returned later on a bundle reads zero, and zero is the follow-up signal.
 - **Converted** means they paid for a package that is not another trial. A comped grant is not a conversion; a second trial is not one either.
 - The tiles count **every member the filter and search match**, across all pages — the backend returns them as `funnel` beside the page — so a search narrows the figures with the list rather than contradicting it, and the page size never changes them.
+- **By Entity (#565).** A studio with two or more Entities gets an **Entity** select beside the pills, shown only under **Trials** (hidden at one Entity). Chosen, the list keeps members with a trial in that Entity, the tiles' heading names it ("Pilates trials"), **Attended** counts classes that Entity's trial paid for, and **Converted** means they paid for a non-trial, non-comp package of that Entity. The choice is part of the address-bar position (`entity=`), is sent to the list read as `entity`, and is dropped when the admin leaves Trials.
 - The funnel lives here rather than on Finance because it is a question about a client, not about a period (`be/docs/adr/0003-finance-reads-as-a-general-ledger.md`).
 - "+ Customer" adds a member (`POST /portal/admin/clients`) with the details sign-up asks for: first and last name, email, phone (country picker, Singapore first) and gender. **Email them an invite** is on by default and sends the `client_invite`; turned off, nothing is mailed and the studio tells the member itself. Either way the account has no password, and the member's first sign-in mails them the set-password link. Most members self-register via the client app or arrive by import.
 
@@ -776,7 +792,6 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 **Personal details (read-only):**
 - Name, email, phone — sourced from registration or import; the email is changeable (#176), the rest is not editable by admin in v1.
 - Join date, gender and date of birth when given, referral source (who referred them, linked to their profile).
-- Waiver signed date, or "Waiver not signed" (see §17).
 - **Attendance strip** under the name: sessions attended, no-shows, late cancels and the last visit, counted over every booking the member has ever had (not just the history listed below). Late cancels are class cancels whose credit was kept (`forfeited`) — a member's Late cancel, an over-cap cancel or staff's Keep credit; a private session's kept session is not one (`be/CONTEXT.md` § Late cancel).
 
 **Packages & memberships:**
@@ -814,7 +829,7 @@ Two states: **Active** and **Blocked**.
 - **Active** — default. Client can browse, book, and cancel normally.
 - **Blocked** — client is locked out of the booking app entirely (their sessions at the studio ended, refused a new one, and rejected by `requireActiveClient`) and hidden from the default directory listing. Existing upcoming bookings are unaffected (not auto-cancelled).
 
-Admins block from the client profile ("Block") and reverse it from the banner on the same page ("Unblock"). Blocked clients are reachable via the admin-only **Blocked** filter on the clients list. No reason note required (internal action).
+Admins block from the client profile ("Block") and reverse it from the banner on the same page ("Unblock"). Blocked clients are reachable via the admin-only **Blocked** filter on the clients list. Beside it, **No email** lists members imported without an address, and **Bouncing** those the studio's email isn't reaching, each with why (bounced, marked as spam, blocked by the mail provider) and since when; the bell's bouncing row opens it. No reason note required (internal action).
 
 No hard delete — client records are never permanently removed (preserves booking history, check-in records, refund audit trail).
 
@@ -838,31 +853,51 @@ The actions on a client's active-package kebab, all written into the same immuta
 
 **Rules:**
 - Balance cannot go below zero — adjustment / set-balance is blocked if it would result in a negative balance.
+- A refunded package (Voided, be/CONTEXT.md § Void) offers none of these actions, expired or used up as it may also read; the backend refuses each with `package_voided`. An expired or used-up package that was never refunded keeps them all.
 - Every action is recorded with timestamp, acting admin, package, delta, reason — immutable.
 - _As built (#353):_ the old **"Package adjustments"** list is replaced by **Credit history**, one package at a time (a picker of the member's packages, current and past). Each row is a Credit movement (backend-architecture §4i) in words — Booked, Returned, Late cancel · credit not returned, Over the cancellation limit · credit not returned, Staff cancel · credit not returned, No-show · credit not returned, Expired, Adjusted by staff, Private session requested, Request cancelled · returned — never a raw code like `client_cancellation_refund`. It shows the signed amount, the class or private session and its time, the staff member's name (or Member / System), an adjustment's reason, and the balance after; an expiry shows what it took and a balance of 0. Newest first, with "History from <date>" at its foot. Read by `GET /portal/admin/clients/:id/packages/:pid/credit-history`; each action above writes its ledger row and its movement together.
 - Adjustments do not affect cancellation cap counter (§4) — they are an admin override, not a client action.
 
 ---
 
-## 16. Notifications (Email Templates)
+## 16. Emails
 
-> **Hidden (#277).** The Notifications screen listed fixture templates, including `admin_cancel_*` emails no backend code sends, and omitted `purchase_refunded`, which it does send. It has been removed from the portal and its nav entry until the list can be read from the emails the backend actually sends — a separate ticket. The design below is the target for that work, not a description of the shipped portal.
+> **Switches, not a template editor (#467).** A studio turns individual emails on or off; it does not edit their wording. The template editor this section used to describe, and its `/portal/admin/notifications` stub routes, are deleted.
 
 ### 16a. Overview
 
-- Every trigger event always fires its email — no per-template enable/disable toggle.
-- Each template ships with seeded default content (subject + body). Admin can customise; the seed is the fallback for a fresh deployment.
-- No rendered preview mode — admin edits and saves directly.
-- Body uses a **rich text editor** (headings, bold, italic, bullet points, links).
-- Variables use `{{variable_name}}` syntax. The editor **detects variables inline** — known variables are highlighted; unknown variables are flagged in amber. A reference panel alongside the editor lists all valid variables for that specific template.
+- The **Emails** page (`/admin/emails`, Settings group beside Business details and Global Policy, admins only) lists every email the API returns for the studio, in two groups: **To members** and **To staff**, each in the API's order. Each email is a row with a plain-language name (for example "Class booking confirmed", "Check-in reminder to the instructor"), which the API gives with each email from the one classification, and one switch for the whole studio.
+- **Flipping a switch saves at once.** The switch moves straight away and stays disabled until the API answers; a refusal puts it back and shows the API's sentence in a toast. There is no Save button.
+- **Every switch starts on**, for new and existing studios, so nothing changes until an admin turns one off.
+- **Some emails are always on.** They are listed greyed out with a disabled switch and no explanation line: sign-in and account mail (sign-in code, password resets, staff 2FA, invitations, the staff email-change link and notice), money (purchase confirmations, receipts, refunds), and anything staff or the system did to a member's booking (the studio cancelled a class, PT session or workshop; an accepted-packages change cancelled a booking; a PT request was cancelled, scheduled or lapsed; a waitlist promotion booked and charged the member).
+- **A booking staff made always confirms.** "Class booking confirmed" is switchable for the bookings members make themselves. When an admin or instructor books a member onto a class, the member is sent the confirmation whatever the switch says. It is still one email and one row on the page.
+- **A switched-off email leaves a trace.** It is not sent, and the email log records a `skipped` row, so support can answer "why didn't I get an email?".
+- **Every change is in the studio's audit log** (who, which email, from, to). Instructors cannot see or change the switches: the page and its nav item are admin-only, and the API refuses them. Members never get email settings. The super portal has no controls over a studio's switches in v1.
+- The switches travel in a studio's archive and restore.
+- Each email's wording is the platform's, the same for every studio, with the studio's own name, logo and links; it is not editable. It is rendered from code on every send (`backend-architecture.md` § Email copy).
+
+The one classification of every email, which the send check, the API and the page all read, is `STUDIO_EMAILS` in `be/src/services/notifications/switches.ts`:
+
+| Group | Switchable | Locked |
+|---|---|---|
+| To members | `class_booking_confirmed`, `class_cancelled_credit_returned`, `class_cancelled_forfeited`, `pt_cancelled_session_returned`, `pt_cancelled_forfeited`, `pt_request_submitted`, `credit_expiry_reminder` | `sign_in_code`, `password_reset`, `client_invite`, `package_purchase_confirmed`, `trial_pass_purchase_confirmed`, `corporate_purchase_confirmed`, `purchase_receipt`, `workshop_purchase_confirmed`, `purchase_refunded`, `admin_cancel_class`, `admin_cancel_pt`, `admin_cancel_workshop`, `class_rule_cancelled`, `pt_request_cancelled`, `pt_session_approved`, `pt_request_expired`, `class_waitlist_promoted`, `booking_cancelled_by_studio`, `class_changed`, `pt_session_changed`, `workshop_changed`, `complimentary_removed`, `paynow_payment_rejected`, `client_email_changed_notice` |
+| To staff | `checkin_nag`, `instructor_cancel_class`, `leave_request_submitted`, `leave_approved`, `leave_rejected`, `leave_revoked` | `staff_two_factor_code`, `staff_password_reset`, `admin_invite`, `instructor_invite`, `staff_email_change_link`, `staff_email_changed_notice` |
+
+- `pt_request_cancelled` is one email for a member's and a staff cancel, so it is locked whole. `checkin_nag` goes to the instructor alone (to every admin only when that instructor is archived).
+- Seven tell the member what staff did to their booking, money or account, so all seven are locked: `booking_cancelled_by_studio` (staff cancelled one booking), `class_changed`, `pt_session_changed` and `workshop_changed` (it moved time or Location), `complimentary_removed` (removing a complimentary package cancelled their bookings), `paynow_payment_rejected` (staff did not find a PayNow transfer) and `client_email_changed_notice` (to the old address when an admin changes a member's email).
+- `classpass_overbooked` is gone: nothing sent it once a ClassPass booking on a full class started waiting in line instead of taking an Overbook seat.
+- `pt_session_approved` (staff scheduling a request is its approval) and `pt_request_expired` (the studio's machinery ended it) are staff or system acts on a member's request, so both are locked. `pt_request_submitted` and the two forfeited cancels answer the member's own act, as their siblings do, so they are switchable.
+- The super portal's own `platform_*` mail is not a studio's and is not listed. `welcome`, `referral_credited`, `pt_session_declined` and `workshop_waitlist_promoted` are no longer templates at all: nothing would have sent any of them (a request is never declined in the app, §9, staff schedule or cancel it; a workshop has no waitlist to promote from, `spec-waitlist.md` §12), and migration 0138 removed their rows.
 
 ### 16b. Template List
+
+The emails' triggers, for reference. The variables column is what this spec first asked for; what each email is given today is `be/src/services/notifications/variables.ts`, and what it says is `email-copy.ts` beside it. The struck rows are not sent and are not on the Emails page.
 
 **Auth**
 
 | # | Template | Trigger | Recipient | Key variables |
 |---|---|---|---|---|
-| 1 | Welcome | Client completes registration | New client | `{{client_name}}`, `{{studio_name}}` |
+| 1 | ~~Welcome~~ | Retired: no `welcome` template exists | — | — |
 | 2 | Password reset | Client requests password reset | Client | `{{client_name}}`, `{{reset_link}}`, `{{expiry_time}}` |
 
 **Bookings**
@@ -870,9 +905,10 @@ The actions on a client's active-package kebab, all written into the same immuta
 | # | Template | Trigger | Recipient | Key variables |
 |---|---|---|---|---|
 | 3 | Class booking confirmed | Client books a class | Client | `{{client_name}}`, `{{class_name}}`, `{{instructor_name}}`, `{{date}}`, `{{time}}`, `{{location}}`, `{{credits_used}}`, `{{credits_remaining}}` |
-| 4 | PT request submitted | Client submits PT request (§9) | Client | `{{client_name}}`, `{{instructor_name}}`, `{{requested_date}}`, `{{requested_time}}` |
-| 5 | PT session approved | Admin/instructor approves PT request | Client | `{{client_name}}`, `{{instructor_name}}`, `{{date}}`, `{{time}}`, `{{location}}` |
-| 6 | PT session declined | Admin/instructor declines PT request | Client | `{{client_name}}`, `{{instructor_name}}`, `{{requested_date}}`, `{{requested_time}}`, `{{decline_note}}` |
+| 4 | PT request submitted | Client submits PT request (§9) | Client | `{{client_name}}`, `{{instructor_name}}` (the studio: a request names no instructor), `{{starts_at}}` (every time proposed) |
+| 5 | PT session approved | Admin/instructor schedules the PT request (§9, the implicit approval) | Client, and a 2on1 partner | `{{client_name}}`, `{{instructor_name}}`, `{{starts_at}}`, `{{location}}`, `{{qr_url}}` |
+| 6 | ~~PT session declined~~ | Retired: a request is never declined in the app, staff schedule or cancel (§9), and no `pt_session_declined` template exists | — | — |
+| 6b | PT request expired | The expiry job ends a pending request unanswered | Client | `{{client_name}}`, `{{instructor_name}}` (the studio), `{{starts_at}}` (every time proposed), `{{refund_line}}` (the sessions the package took back; empty for a package a Refund Voided) |
 | 7 | Workshop purchase confirmed | Client purchases a workshop tier | Client | `{{client_name}}`, `{{workshop_name}}`, `{{tier_name}}`, `{{date}}`, `{{location}}`, `{{amount_paid}}` |
 
 **Client-initiated cancellations**
@@ -880,9 +916,9 @@ The actions on a client's active-package kebab, all written into the same immuta
 | # | Template | Trigger | Recipient | Key variables |
 |---|---|---|---|---|
 | 8 | Class cancelled — credit returned | Client cancels within cap + within window | Client | `{{client_name}}`, `{{class_name}}`, `{{date}}`, `{{credits_returned}}` |
-| 9 | Class cancelled — forfeited | Client cancels late or over cap | Client | `{{client_name}}`, `{{class_name}}`, `{{date}}`, `{{forfeit_reason}}` |
+| 9 | Class cancelled — forfeited | Client cancels late or over cap and the credit is kept (an Unlimited Plan's cancel spent none, so sends none) | Client | `{{client_name}}`, `{{class_name}}`, `{{date}}`, `{{reason_line}}` (`forfeitLine`) |
 | 10 | PT cancelled — session returned | Client cancels within cap + within window | Client | `{{client_name}}`, `{{instructor_name}}`, `{{date}}`, `{{sessions_returned}}` |
-| 11 | PT cancelled — forfeited | Client cancels late or over cap | Client | `{{client_name}}`, `{{instructor_name}}`, `{{date}}`, `{{forfeit_reason}}` |
+| 11 | PT cancelled — forfeited | A member's cancel of a private session booking, of their own scheduled request, or of their seat on a manual session, keeps the session (past the cap; inside the window it is refused) | Client | `{{client_name}}`, `{{instructor_name}}`, `{{starts_at}}`, `{{reason_line}}` (`forfeitLine`) |
 
 **Admin-initiated cancellations**
 
@@ -906,54 +942,19 @@ The actions on a client's active-package kebab, all written into the same immuta
 |---|---|---|---|---|
 | 17 | Instructor invite | Admin creates instructor profile (§14b) | New instructor | `{{instructor_name}}`, `{{studio_name}}`, `{{invite_link}}`, `{{expiry_days}}` |
 | 18 | Admin invite | Admin sends admin invite (§14b) | Invitee | `{{studio_name}}`, `{{invite_link}}`, `{{expiry_days}}` |
-| 19 | Check-in nag | Check-in still `pending` 24h after event end (§11) | Assigned instructor (cc admin) | `{{instructor_name}}`, `{{session_name}}`, `{{date}}`, `{{pending_count}}`, `{{checkin_link}}` |
-
-### 16c. Template Editor
-
-**Fields:**
-- **Subject** — plain text input; supports variables.
-- **Body** — rich text editor; supports headings, bold, italic, bullet points, links, and variables.
-
-**Variable behaviour:**
-- Variables written as `{{variable_name}}`.
-- Editor highlights known variables inline as the admin types.
-- Unknown or misspelled variables flagged in amber with a tooltip ("Unrecognised variable — will render as blank").
-- Reference panel alongside the editor lists all valid variables for the open template with a short description of each.
-
-**Save behaviour:**
-- Save button active whenever unsaved changes exist.
-- Save replaces the current template body + subject for that trigger.
-- No versioning or rollback in v1 — admin can manually restore by re-typing or referencing the seeded defaults (documented externally).
+| 19 | Check-in nag | Check-in still `pending` 24h after event end (§11) | Assigned instructor | `{{instructor_name}}`, `{{session_name}}`, `{{date}}`, `{{pending_count}}`, `{{checkin_link}}` |
 
 ---
 
 ## 17. Waivers
 
-Single studio-wide liability waiver. One page at `/admin/waivers`.
-
-### 17a. Waiver Text
-
-- Admin edits the waiver body via a **rich text editor** (headings, bold, italic, bullet points, links).
-- Ships with seeded placeholder text for a fresh deployment.
-- Save replaces the current waiver body — no versioning, no rollback in v1.
-- Updating the text does **not** require existing signed clients to re-sign. Their original acceptance timestamp stands.
-
-### 17b. Client Signing
-
-- Waiver is presented during **registration** — client must tick an acceptance checkbox to complete account creation. Hard block: no account without acceptance.
-- Acceptance timestamp is recorded per client at the moment of sign-up.
-- No manual "mark as signed" action for admin — signing is self-service only.
-
-### 17c. Admin Visibility
-
-- **Client profile (§15b):** shows "Waiver signed — [date]" as a read-only field.
-- **`/admin/waivers` page:** shows total signed count alongside the editor. No per-client list on this page — individual signed dates live on each client profile.
+> **Not being built** (product decision, 2026-10-24; #233 closed as not planned). There is no waiver editor, no waiver at registration and no waiver line on a client's profile; the portal's `/admin/waiver` page, the member app's `/waiver` page and their routes are gone.
 
 ---
 
-## 18. Workshops (multi-day, under Packages)
+## 18. Workshops (multi-day, on the Schedule)
 
-Workshops are configured at `/admin/packages/workshops` — **workspace-scoped** (each workshop carries a `location_id`, so admins see only their workspace's workshops). They no longer have a creation surface in the scheduler (see §7c).
+Workshops are created and edited from the Schedule (§7c) — **workspace-scoped** (each workshop carries a `location_id`, so its days show on that workspace's Schedule). There is no Packages → Workshops page.
 
 ### 18a. Data shape
 
@@ -985,6 +986,8 @@ Workshops are configured at `/admin/packages/workshops` — **workspace-scoped**
 2. **Days** — date entry (range mode or individual dates) with per-day `start_time`, `end_time`, `base_price_sgd`, and `<CapacityFields />`.
 3. **Tiers** — at least one tier required. Each tier picks which `day_ids` it covers, a name, regular price, and optional early-bird price + cutoff.
 
+*As built:* a new workshop and an edit are each saved in one request (`POST /workshops`, `PATCH /workshops/:id`), and a refused save changes nothing.
+
 ### 18c. Derived tier capacity
 
 Tier capacity is **derived**, never stored:
@@ -1001,7 +1004,22 @@ In the scheduler, each `WorkshopDay` auto-renders as one tile with a `Day N/M` c
 
 ### 18e. Cancellation
 
-Unchanged from prior spec: workshops are non-refundable and non-cancellable by clients. Only admin can cancel a workshop (full automatic Stripe refund to all attendees per §7a).
+Unchanged from prior spec: workshops are non-refundable and non-cancellable by clients. Only admin can cancel a workshop (nobody is refunded automatically; an admin refunds each paid place, per §7a).
+
+---
+
+## 18f. A failed read is not data (as built, #521)
+
+The staff portal draws a failed read as a failure, never as an empty list, a zero or "Unknown" (`fe-portal/src/lib/failed-read.ts`; the member app's rule is `fe-client-features` § 9.3). Where a screen cannot stand without a read, it replaces the list with one line, "Couldn't load the staff list." and so on, with **Try again** (`components/ui/load-failure.tsx`); where it can, the line sits beside what did load.
+
+- **Waiting, not failing.** A `401` on any call that sent the person's token ends the session (`lib/session-expiry.ts`, wired in `lib/api.ts`, handled by `lib/portal-auth.ts`): the token is forgotten and the session reads as signed out, so a studio's portal (`lib/workspace-context.tsx`) and the super portal (`components/platform/platform-shell.tsx`) each send the person to `/login?next=…`. A `503 maintenance` answer is the maintenance screen (`components/layout/maintenance-gate.tsx`). A screen whose read got either draws no failure of its own. A `401` on a call with no token, or a late one for a token since replaced, ends nothing.
+- **Lists.** Staff, Leave, PT requests, Corporate requests (the tab's old rows are dropped on a failed tab switch), Partial payments, Merch, Features, the Studios list on the super portal, Finance's transactions and period figures, the admin and instructor timetables, My schedule, the Instructor's PT requests, the Teaching log and My leave each say what could not be loaded, with no tab count (a "(0)") and no empty state beside it. The pickers behind "+ PT" and "+ Corporate" say they couldn't load the pending requests, not "No pending PT requests."
+- **Searches and forms.** A failed member search (Add member on a roster, a private session's seat) says "Couldn't search members.", not "No members match.". Scheduling a PT request says it couldn't load the instructors and rooms rather than calling the bound coach no longer active, and cannot be submitted until they load. The workshop editor says it couldn't load the locations, instructors and rooms and cannot be saved until they do. The ClassPass setup guide says it couldn't check the locations waiting in review. The super portal's Studios page says when it couldn't check for running imports, and the maintenance switch says when it couldn't be read.
+- **The bell.** When the first notification summary read fails the bell shows a warning mark ("!") and reads "couldn't check what needs attention", and the panel's To do tab shows no count; the sidebar badges draw nothing until a summary has loaded. Once a summary has loaded, a failed poll keeps the last number.
+- **Shell.** If `/portal/auth/me` fails for any reason but a sign-out or a refusal, the page says it couldn't load the workspace, with Try again, instead of a spinner that never ends.
+- **Archiving a location.** If the count of live Unlimited Plans that call the location home cannot be read, the confirmation says the app couldn't check, so archiving may strand members, and asks. The count is never taken as 0.
+- **Refreshes and pickers.** A re-read that fails after the list was loaded keeps the rows under a notice saying so (Staff), never in place of them; one that fails with nothing loaded replaces the list. The instructor pickers on the scheduling screens mark every instructor "leave not checked" when the leave read fails, instead of saying nothing. The corporate session page says when it couldn't load its package, whose name and link are then missing. The bell keeps each workspace's counts apart, so a failed read at one never shows another's.
+- **One line.** Every failed read in the portal is the same line, `components/ui/load-failure.tsx`: "Couldn't load …" with a **Try again** whose accessible name says what it retries.
 
 ---
 
@@ -1028,7 +1046,52 @@ The studio's money in one place, replacing the admin Payroll surface. Full behav
 - **Its own sidebar group, at the top.** Not Packages (it is not a catalogue) and not Settings (it is not config).
 - **Admin.** Admins read the records and edit instructor pay.
 - **Workspace-agnostic.** Most purchases record no Location at all, so filtering the ledger by the switcher would silently drop them; the Location filter on the page carries an explicit **Unattributed** bucket instead.
-- **The overview reads a period and nothing else.** The other filters narrow the table below them and never the figures above — a headline that moved because of a control the reader has scrolled past reads as a fact.
+- **The overview reads a period and an Entity, and nothing else.** The other filters narrow the table below them and never the figures above — a headline that moved because of a control the reader has scrolled past reads as a fact. The **Entity** filter (All entities, each Entity, **No entity**) is the exception and sits beside the period for that reason: it narrows the tiles, Active Members, Class Popularity, the table and the CSV together. It is shown only when the studio has two or more Entities. Every row, and the CSV, carries an **Entity** column (a faint "No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen the Active Members tile says whose members it counts; Joined and Held on partial payments stay studio-wide and say so.
 - The trial funnel is **not** here; it is the Customers page's Trials filter (§15a).
+
+---
+
+## 21. ClassPass (`/admin/classpass`)
+
+Admins only (in the workspace zone under the active location, right under PT Requests, with the ClassPass badge); an Instructor never sees it. The studio forwards ClassPass's emails here so that ClassPass bookings land on the studio's own roster (#407). Built so far (#409):
+
+The header shows whether the import is on. Below it are two tabs, kept in the address as `?tab=bookings|setup`:
+
+- **Bookings**: the ClassPass bookings and what needs a person. **Needs review** (the review list below), **ClassPass bookings**, and **Roster check** (a one-line "Your rosters match" when nothing differs). Its tab counts the review items, roster differences and New bookings. There is no over-capacity section: a ClassPass booking for a full class goes on the class's waitlist, and shows in ClassPass bookings as waitlisted.
+  - **It follows the workspace switcher**, and so do its tab's count and the sidebar badge: bookings on the active location's classes, and the review items and roster differences whose ClassPass location is mapped to it. A review item with no live location of its own (its location not mapped yet, not in the email, or mapped to a location since archived) shows, and counts, at every location, so it can't be missed (`services/classpass/location-scope.ts`); so do rosters that couldn't be checked. Switching starts every list at its first page. The bell still counts every location, and its link switches to the item's own.
+  - **Pages.** Each list shows 25 rows at a time with the portal's shared pager (25 to 100 a page), hidden while everything fits on one. Dealing with a row keeps the page. A bell link's item is put first. **Confirm all N** and the counts cover every page.
+- **ClassPass bookings** lists every ClassPass booking at the location under a heading per day of its class (Today, Tomorrow, then the date), with **Upcoming** (classes that haven't ended, soonest first) and **Past week** (latest first). Each row names the member (linked to their profile; a name typed all in lower case reads capitalised, `displayName` in `lib/person-name.ts`), and the class's time, name and Location (linked to the class). On the right it shows an Overbook seat if it holds one, and its status: **New**, Confirmed (hover for who confirmed it), Checked in, No-show, or Cancelled (struck through). The import puts a booking straight on its roster; until an Admin confirms it, it is **New**, with **Confirm** beside it, and the heading says how many are new, with **Confirm all N** when there is more than one. Confirming books, cancels and sends nothing. A booking an Admin makes from Needs review is confirmed as they make it. New bookings count on the ClassPass sidebar badge, never in the bell.
+  - **Remove.** A live booking (not cancelled, not checked in) on a class that hasn't ended has **Remove**, which asks first: "Remove {member} from {class}?", "This only removes them here. Cancel the booking in ClassPass too, or they may still turn up." Confirming cancels it through the staff cancel the class roster uses (`POST /portal/admin/bookings/:id/cancel`; a ClassPass booking spent no credit, so there is nothing to return or keep). The list, the page's status and the sidebar badge refresh; a refusal shows the server's sentence in the dialog.
+  - **Waitlisted rows.** A ClassPass member put on a full class's waitlist is listed too, badged **Waitlisted · class full** with "#N in line"; once their place ends it reads **Didn't get a seat** (the class started), **Removed from waitlist** or **Cancelled** (they cancelled on ClassPass). These rows link to the class like the others, are never New, and have no actions: staff add them to the class or remove them from the class page's waitlist panel, where they carry the ClassPass badge and read "Booked through ClassPass" instead of a package.
+- **Setup**: the setup guide, the import switch and ClassPass address, Locations, and **Emails received** (a line saying how many and when the last one came, then a count for each outcome that has any). Its tab shows the steps done, e.g. `3/5`, until the guide is complete.
+
+The page opens on Setup until the guide is complete, and on Bookings after. A bell link to a review item (`?review=<id>`) always opens Bookings.
+
+- **Import switch.** On or off; off to start. While it is off, a trusted ClassPass booking or cancellation email is kept for review ("Arrived while the import was off"), and switching it on doesn't place those: the Admin books or dismisses each. Rosters and other ClassPass mail are kept as ignored either way.
+- **ClassPass address.** The studio's private address, with a Copy button and a **Regenerate** action that confirms first: the old address stops working at once, and the studio has to change its Gmail forwarding to the new one. Where the deployment has no inbound domain the page says the address isn't available yet.
+- **Setup guide** (top of the Setup tab). Five numbered steps in plain words for a studio owner using Gmail on a computer, each with a check that ticks itself from the status's `setup` facts (`setupGuide`, `lib/classpass.ts`); the first step not done is highlighted, and the steps after it stay readable:
+  1. **Turn on ClassPass and copy your address** — a Turn on button and the address with Copy. Ticks when the import is on.
+  2. **Add your address as a forwarding address in Gmail** (gear → See all settings → Forwarding and POP/IMAP → Add a forwarding address). Ticks when Gmail's forwarding confirmation has arrived, with a code or a confirmation link, or once ClassPass's own mail is getting through (step 3), since forwarding evidently works. A link shows as **Confirm forwarding in Gmail**, opening it in a new tab, with a note that it must be opened where the studio's Gmail is signed in (only a `https://mail-settings.google.com/mail/vf-…` link is offered); a code (Gmail's older format) shows with Copy.
+  3. **Confirm the address and forward only ClassPass's emails** — confirm (the link, or the code under Verify), then a filter From `noreply@info.classpass.com` → Create filter → Forward it to the address. A warning box: keep **Disable forwarding** selected on the Forwarding page, or *all* the studio's email is forwarded; only ClassPass's go through the filter. Ticks when the first trusted ClassPass email of any kind arrives; the Daily Roster comes daily, so this may take up to a day.
+  4. **Match your ClassPass location names** — the location names waiting in review (each once, with how many bookings wait on it) with the review list's Location picker and **Map location**, and a link down to the Locations panel. Ticks once there is a mapping. A name ClassPass writes later that isn't mapped is a review item on the Bookings tab, not setup coming undone.
+  5. **Test it with a real booking** — book with your own ClassPass account, find it on the class's roster with the ClassPass badge, cancel it on ClassPass and see it go; if it doesn't show, a link to the Bookings tab. Ticks when the first ClassPass booking has been made.
+
+  While a step is still to be done the page reads the status again every 10 seconds (not while the tab is hidden), so ticks appear by themselves, and re-reads the review list when new mail has arrived; it stops once all five are done. Then the guide folds into an **All set** banner with **Show setup guide**.
+- **Locations** (#410). The ClassPass location mapping editor: each name ClassPass writes for a location in its emails, as stored (lower case, single spaces, every dash `-`), with a Location picker that changes it at once and a Remove button; below, a form to add a name and choose its Location. Only live Locations are offered; a mapping whose Location has since been archived says so. Adding a second spelling of a mapped name is refused with "already mapped". Adding or changing a mapping imports the open review items from that name that now match, and the review list and status refresh.
+- **Emails received.** When the last email arrived, and how many have been kept by outcome (imported, waitlisted, cancelled, no change, ignored, refused, unreadable, for review), listing only the outcomes that have any.
+
+- **Needs review** (#413). The ClassPass review list: every ClassPass booking email the import couldn't place, oldest first. Each is one row: the member (capitalised when typed all in lower case), the class, its time and its location (the mapped Location's name, else the name ClassPass wrote), a badge with its reason (location not mapped, no class at that time, more than one class at that time, class cancelled, member removed, member already on the class, couldn't read the email), and one line saying what to do (`reviewNextStep`, `lib/classpass-review.ts`). The row leads with the one action that fixes it: **Map location** for an unmapped location, **Create class** when there is no class at that time, **Book into a class** for any other booking that couldn't be placed, **Dismiss** for a repeat, a removed member, a cancellation or an email that names no member. The other actions are quiet text buttons. **Create class** opens the new-class form filled in from the email (`createClassHref`): the booking's day and start time on the studio's clock, an hour long, its mapped Location (switching the workspace to it), and the class type whose name matches ClassPass's class name (none picked if no active type matches). Once the class is created the form returns to this tab with "Class created. Any ClassPass bookings for it have been booked in.": creating a class re-runs the review, which books the items that now match it. Beside it, **Pick another class** is the Book into a class picker, then Dismiss. **Details** opens the member's email, the ClassPass location, the reservation ID and when it arrived, plus a **Show the email** toggle that shows the email as it arrived (HTML in a sandboxed frame, or its text). With nothing open the list reads "Nothing to review". A cancellation kept while the import was off is badged **Cancellation** and can only be dismissed; an item whose placing failed reads "Couldn’t be imported". **Book into a class** (offered on a booking when the email named the reservation and the member, and the member hasn't been removed; the class gives the time and place) lists the live classes within a day of the booking's time, nearest first, as a list to pick one from (class, time and Location in full), and **Book {member}** books them as a ClassPass booking; **Dismiss** closes it without booking. An item whose location isn't mapped has a Location picker and **Map location**, which saves the mapping (or uses one already made to that Location) and imports every open item from that location that now matches, and refreshes the Locations panel; the toast says how many were imported and how many are still for review. Refusals read as words (already booked, already on the class, someone has already dealt with it). A closed item leaves the list, and the import status counts refresh.
+  - **Dismissed.** The heading's **To review / Dismissed** switch lists the items dismissed at this location, latest first, each saying who dismissed it and when, with **Restore**; the toast after dismissing has **Undo**, which does the same. Restoring puts the item back in To review and runs the import on it once more, so if its class has been made meanwhile the member is booked (or waitlisted) at once, and the toast says which. Nothing is booked by itself while the import is off, for a booking kept because it was off, or once its time has passed. One the member has cancelled on ClassPass is badged **Cancelled on ClassPass** and has no Restore.
+- **Roster check** (#415). ClassPass's `ClassPass Daily Roster` emails from the last week, compared with the ClassPass bookings on the classes they list, at the mapped Location: each difference is a row naming the member, the class and its start, and either **On ClassPass, not on roster** (ClassPass lists them; the class roster has no ClassPass booking for them) or **On roster, not on ClassPass** (a ClassPass booking ClassPass doesn't list). Names are compared ignoring case. A roster whose listing isn't mapped is listed as couldn't be checked. Nothing is booked or cancelled for the Admin; they act by hand.
+
+Still to come behind the same page: the ClassPass badge on the roster (§10) and the member's profile (§15b).
+
+## 22. PayNow (`/admin/paynow`, `/admin/paynow-settings`)
+
+PayNow paid to the studio's own QR, confirmed by an admin (be/docs/adr/0016). Admins only.
+
+- **PayNow payments** (Finance, with a sidebar badge). **To confirm**: each payment a member says they made, longest waiting first. **Confirm payment** opens a confirmation screen with the customer, the purchase and the amount, and says to check the bank first because a screenshot isn't proof. **Not received** asks for a reason, which the member sees. **Past payments** below lists what was decided and by whom, can still confirm one whose money turned up late, and records the refund of Merch, an Add-On or a corporate package. The same payments show on the customer's page (§15b) and in the bell.
+- **PayNow** (Settings). The switch, whether card payments are connected, the QR picture, and the WhatsApp number and message, with a live example. It can't be switched on without a QR and a number. Switching it off stops new checkouts; payments already begun can still be finished and confirmed.
+- **Refunds.** A package or workshop place paid by PayNow is refunded where any other is. The dialog says the admin sends the money back themselves.
 
 ---

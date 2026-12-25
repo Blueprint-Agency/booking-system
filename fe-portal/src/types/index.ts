@@ -24,16 +24,8 @@ export interface ClassType {
   description: string;
   difficulty: ClassTypeDifficulty;
   parentId: string | null;
-  archivedAt: string | null;
-}
-
-export interface Instructor {
-  id: string; // matches staff_users.id where role=instructor
-  name: string;
-  email: string;
-  phone: string;
-  bio: string;
-  photoUrl: string | null;
+  /** The Entity it is in (a sub-type's is its parent's). Null for a row the API sent none for. */
+  entityId: string | null;
   archivedAt: string | null;
 }
 
@@ -43,20 +35,6 @@ export interface Capacity {
   waitlist: number;
   onlineBooking: number;
   buffer: number;
-}
-
-// --- Policy (§4, §6 booking config) ---
-
-export interface GlobalPolicy {
-  cancelCapCount: number;
-  cancelCapCycleDays: number;
-  classWindowHours: number;
-  ptWindowHours: number;
-  updatedAt: string;
-}
-
-export interface PtBookingConfig {
-  bookInAdvanceDays: number;
 }
 
 // --- Promotions (cross-cutting on packages) ---
@@ -75,15 +53,24 @@ export interface Promotion {
 
 // --- Packages (§5, §6) ---
 
-export type ClassPackageKind = "credit_bundle" | "unlimited" | "trial";
+/** What a class package is. A trial is a tick on one of these (`isTrial`), not a kind of its own. */
+export type ClassPackageKind = "credit_bundle" | "unlimited";
 
 export interface ClassPackage {
   id: string;
+  /** The Entity it is sold under. Optional: a row from an API that predates Entities has none. */
+  entityId?: string | null;
+  entityName?: string | null;
   name: string;
   description: string;
   kind: ClassPackageKind;
-  credits: number | null;       // credit_bundle + trial
-  validityDays: number | null;  // credit_bundle + trial (required for both)
+  /**
+   * A trial: for members new to group classes in its Entity, once each. Set
+   * when the package is made and fixed after.
+   */
+  isTrial: boolean;
+  credits: number | null;       // credit_bundle only
+  validityDays: number | null;  // credit_bundle only (required)
   durationMonths: number | null;  // unlimited only — whole calendar months
   priceSgd: number;
   status: "active" | "archived";
@@ -94,6 +81,9 @@ export type PtSessionType = "1on1" | "2on1";
 
 export interface PtPackage {
   id: string;
+  /** The Entity it is sold under; see `ClassPackage.entityId`. */
+  entityId?: string | null;
+  entityName?: string | null;
   name: string;
   sessionType: PtSessionType;
   numSessions: number;
@@ -104,6 +94,8 @@ export interface PtPackage {
    * already sold keep the binding they were sold with.
    */
   instructorBound: boolean;
+  /** A trial: for members new to this session type in its Entity, once each. Fixed once made. */
+  isTrial: boolean;
   priceSgd: number;
   status: "active" | "archived";
   promotions: Promotion[];
@@ -126,29 +118,6 @@ export interface ClientPackage {
 
 export type Lifecycle = "active" | "cancelled";
 export type EventState = "scheduled" | "ongoing" | "completed" | "cancelled";
-
-export interface ClassInstance {
-  id: string;
-  classTypeId: string;
-  instructorId: string;
-  locationId: string;
-  startsAt: string;
-  endsAt: string;
-  capacity: Capacity;
-  creditCost: number;
-  difficulty: ClassTypeDifficulty;
-  lifecycle: Lifecycle;
-  cancelledAt: string | null;
-  cancelledByStaffId: string | null;
-}
-
-export interface Room {
-  id: string;
-  locationId: string;
-  name: string;
-  capacity: number;
-  archivedAt: string | null;
-}
 
 export interface WorkshopDay {
   id: string;
@@ -191,20 +160,6 @@ export interface Workshop {
   cancelledByStaffId: string | null;
 }
 
-export interface PtSession {
-  id: string;
-  instructorId: string;
-  locationId: string | null;
-  startsAt: string;
-  endsAt: string;
-  sessionType: PtSessionType;
-  capacity: Capacity;
-  clientIds: string[];
-  lifecycle: Lifecycle;
-  cancelledAt: string | null;
-  cancelledByStaffId: string | null;
-}
-
 // --- Corporate Requests ---
 // Request-driven corporate flow (mirrors PT requests). A member buys a
 // corporate package → BE auto-creates one pending request. Note: unlike PT,
@@ -223,7 +178,7 @@ export interface CorporateRequest {
   message: string | null;
   createdAt: string;
   resolvedAt: string | null;
-  client: { id: string; name: string; email: string };
+  client: { id: string; name: string; email: string; photo_url: string | null };
   package: { id: string; name: string };
   session: null | {
     id: string;
@@ -232,37 +187,6 @@ export interface CorporateRequest {
     locationName: string | null;
     instructorName: string | null;
   };
-}
-
-// --- Bookings (§10, §12) ---
-
-export type BookingKind = "class" | "workshop" | "pt";
-export type BookingState = "confirmed" | "cancelled" | "no_show";
-export type CheckInState = "pending" | "attended" | "no_show" | "n_a";
-export type RefundOutcome =
-  | "credit_returned"
-  | "session_returned"
-  | "stripe_refunded"
-  | "forfeited"
-  | "n_a";
-
-export interface Booking {
-  id: string;
-  clientId: string;
-  kind: BookingKind;
-  classId: string | null;
-  workshopId: string | null;
-  workshopTierId: string | null;
-  ptSessionId: string | null;
-  clientPackageId: string | null;
-  state: BookingState;
-  creditsOrSessionsUsed: number | null;
-  refundOutcome: RefundOutcome;
-  checkInState: CheckInState;
-  qrToken: string;
-  code: string;
-  bookedAt: string;
-  cancelledAt: string | null;
 }
 
 // --- Identity (§15, §16) ---
@@ -276,21 +200,6 @@ export interface StaffUser {
   email: string;
   role: StaffRole;
   status: StaffStatus;
-}
-
-export interface Client {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  joinedAt: string;
-  referredByClientId: string | null;
-  waiverSignedAt: string;
-}
-
-// --- Waiver (§18) ---
-
-export interface Waiver {
-  bodyHtml: string;
-  updatedAt: string;
+  /** Their own Profile picture, or null for initials. */
+  photoUrl: string | null;
 }

@@ -15,8 +15,8 @@ const BUNDLE_NAME = `Gates pass ${run}`
 const HOUR = 60 * 60 * 1000
 
 /**
- * The super portal and the studios, kept out of each other over real HTTP
- * (#364): a platform session cannot act inside a studio, a studio session
+ * The super portal and the studios, kept out of each other over real HTTP:
+ * a platform session cannot act inside a studio, a studio session
  * cannot see the platform, and neither has a way to rewrite a studio's audit
  * trail.
  *
@@ -168,7 +168,6 @@ describe('super portal gates', { skip: integrationTestsEnabled ? false : SKIP_RE
       const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
       const staffIds = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
       await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
-      await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
       await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM credit_movements WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM stripe_payments WHERE client_id IN (${clients})`)
@@ -320,7 +319,7 @@ describe('super portal gates', { skip: integrationTestsEnabled ? false : SKIP_RE
 
     // A request that would do something if it were let through.
     const valid: Record<string, { body?: unknown; query?: string }> = {
-      'POST /api/v1/platform/tenants': { body: { slug: `gates-new-${run}`, name: 'Gates New' } },
+      'POST /api/v1/platform/tenants': { body: { slug: `gates-new-${run}`, name: 'Gates New', timezone: 'Asia/Singapore' } },
       'PATCH /api/v1/platform/tenants/:id/status': { body: { status: 'suspended' } },
       'PUT /api/v1/platform/tenants/:id/term': { body: { start_date: '2026-01-01', months: 3 } },
       'POST /api/v1/platform/tenants/:id/slug': { body: { slug: `gates-moved-${run}` } },
@@ -403,7 +402,7 @@ describe('super portal gates', { skip: integrationTestsEnabled ? false : SKIP_RE
     // fields in the body. The portal's as the admin and as the instructor, the
     // platform's as the Platform administrator.
     //
-    // No act deletes an audit row (#375, docs/adr/0008). Two touch them, each as
+    // No act deletes an audit row (docs/adr/0008). Two touch them, each as
     // a consequence of deleting something else, never an audit row on its own
     // (and an audit row's id names neither): permanently deleting a member keeps
     // the trail about them with their personal data replaced (AUD-07,

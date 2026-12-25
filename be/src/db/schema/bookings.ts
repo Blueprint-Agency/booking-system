@@ -11,6 +11,7 @@ import {
   bookingKindEnum,
   bookingStateEnum,
   bookingSeatEnum,
+  bookingSourceEnum,
   refundOutcomeEnum,
   checkinStateEnum,
   cancellationKindEnum,
@@ -49,8 +50,22 @@ export const bookings = pgTable(
     state: bookingStateEnum('state').notNull().default('confirmed'),
     // The seat a class booking holds (spec-waitlist.md §2). Counted only by
     // `services/bookings/seats.ts`. The default is the backfill: every class
-    // booking before this column came through the member route.
+    // booking made before seats existed came through the member route.
     seat: bookingSeatEnum('seat').notNull().default('online'),
+    // How the booking reached the studio. A ClassPass booking was paid
+    // for by ClassPass: no package, no credits, no money here.
+    source: bookingSourceEnum('source').notNull().default('direct'),
+    // ClassPass's own reservation ID, on a ClassPass booking only. Unique within
+    // the Tenant, so the same ClassPass reservation books once.
+    classpassReservationId: text('classpass_reservation_id'),
+    // When an Admin confirmed they have seen this ClassPass booking, and who.
+    // The import books straight onto the roster; until confirmed it is listed as
+    // New on the ClassPass page. One booked from ClassPass review is confirmed by
+    // the Admin who booked it. Null on every other booking.
+    classpassConfirmedAt: timestamp('classpass_confirmed_at', { withTimezone: true }),
+    classpassConfirmedByStaffId: uuid('classpass_confirmed_by_staff_id').references(() => staffUsers.id, {
+      onDelete: 'restrict',
+    }),
     // Workshop money, frozen at purchase (§15). Required for kind = 'workshop',
     // null for every other kind — class and PT bookings are paid for by a package
     // and their money stays on the client_packages row. A free workshop records a
@@ -63,7 +78,7 @@ export const bookings = pgTable(
     qrToken: text('qr_token').notNull(),
     code: text('code').notNull(),
     /**
-     * The sale that bought this seat (#92) — set only on a workshop booking,
+     * The sale that bought this seat — set only on a workshop booking,
      * whose booking IS the purchase. A class or PT booking is paid for by a
      * plan, so its money hangs off `client_package_id` and this stays null,
      * exactly as the payment intent it replaces did.
@@ -73,6 +88,12 @@ export const bookings = pgTable(
     }),
     bookedAt: timestamp('booked_at', { withTimezone: true }).notNull().defaultNow(),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    // When the studio last changed the start time of the class under this
+    // confirmed booking. Set, the member may cancel free until the class starts,
+    // outside the Cancellation Cap (`services/policy/evaluate-cancellation.ts`),
+    // and it is never cleared. Null on every other booking, one made after the
+    // change and a ClassPass one included.
+    classMovedAt: timestamp('class_moved_at', { withTimezone: true }),
   },
   table => ({
     // Each foreign key's own index, for the lookup deleting its parent makes
@@ -81,6 +102,9 @@ export const bookings = pgTable(
     appliedPromoCodeIdFkIdx: index('bookings_applied_promo_code_id_fk_idx').on(table.appliedPromoCodeId),
     appliedPromotionIdFkIdx: index('bookings_applied_promotion_id_fk_idx').on(table.appliedPromotionId),
     classIdFkIdx: index('bookings_class_id_fk_idx').on(table.classId),
+    classpassConfirmedByStaffIdFkIdx: index('bookings_classpass_confirmed_by_staff_id_fk_idx').on(
+      table.classpassConfirmedByStaffId,
+    ),
     clientIdFkIdx: index('bookings_client_id_fk_idx').on(table.clientId),
     clientPackageIdFkIdx: index('bookings_client_package_id_fk_idx').on(table.clientPackageId),
     ptSessionIdFkIdx: index('bookings_pt_session_id_fk_idx').on(table.ptSessionId),
@@ -101,12 +125,24 @@ export const bookings = pgTable(
     qrTokenUnique: uniqueIndex('bookings_qr_token_unique').on(table.tenantId, table.qrToken),
     codeUnique: uniqueIndex('bookings_code_unique').on(table.tenantId, table.code),
     checkInStateIdx: index('bookings_check_in_state_idx').on(table.tenantId, table.checkInState),
-    // One booking per Purchase — the index that decides a redelivery race, in
-    // the place the payment intent's used to. Partial: only a workshop booking
+    // One booking per Purchase — the index that decides a redelivery race.
+    // Partial: only a workshop booking
     // is a purchase of its own, so every other booking leaves it null.
     purchaseUnique: uniqueIndex('bookings_purchase_unique')
       .on(table.tenantId, table.purchaseId)
       .where(sql`${table.purchaseId} IS NOT NULL`),
+    // One booking per ClassPass reservation in a studio: what settles the same
+    // reservation arriving twice. Another studio's reservations are its own.
+    classpassReservationUnique: uniqueIndex('bookings_classpass_reservation_unique')
+      .on(table.tenantId, table.classpassReservationId)
+      .where(sql`${table.classpassReservationId} IS NOT NULL`),
+    // A ClassPass booking is a class seat ClassPass paid for: it carries its
+    // reservation ID and no package. Only a ClassPass booking carries one.
+    classpassShape: check(
+      'bookings_classpass_shape',
+      sql`(${table.source} = 'classpass') = (${table.classpassReservationId} IS NOT NULL)
+        AND (${table.source} <> 'classpass' OR (${table.kind} = 'class' AND ${table.clientPackageId} IS NULL))`,
+    ),
     kindFkClass: check(
       'bookings_kind_class_fk',
       sql`${table.kind} <> 'class' OR (${table.classId} IS NOT NULL AND ${table.workshopId} IS NULL AND ${table.ptSessionId} IS NULL)`,
@@ -141,7 +177,7 @@ export const cancellations = pgTable(
     kind: cancellationKindEnum('kind').notNull(),
     source: cancellationSourceEnum('source').notNull(),
     // The staff member who cancelled (source admin or instructor); null for a
-    // member's own cancel, a `system` one, and every row written before #350.
+    // member's own cancel, a `system` one, and every row written before cancellations recorded who.
     cancelledByStaffId: uuid('cancelled_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
     wasWithinWindow: boolean('was_within_window').notNull(),
     wasWithinCap: boolean('was_within_cap').notNull(),
@@ -202,8 +238,18 @@ export const waitlistEntries = pgTable(
     bookingId: uuid('booking_id').references(() => bookings.id, { onDelete: 'restrict' }),
     /** Who resolved it, for the audit trail: `system`, `client`, or a staff id. */
     resolvedBy: text('resolved_by'),
+    /**
+     * Set on a ClassPass waiting entry: a ClassPass booking that found the
+     * class full and was put in its line instead. ClassPass's reservation ID,
+     * which the booking it becomes on promotion carries. Null on a member's own.
+     */
+    classpassReservationId: text('classpass_reservation_id'),
   },
   table => ({
+    // One live ClassPass waiting entry per reservation in a studio.
+    classpassReservationUnique: uniqueIndex('waitlist_entries_classpass_reservation_unique')
+      .on(table.tenantId, table.classpassReservationId)
+      .where(sql`${table.status} = 'waiting' AND ${table.classpassReservationId} IS NOT NULL`),
     bookingIdFkIdx: index('waitlist_entries_booking_id_fk_idx').on(table.bookingId),
     classIdFkIdx: index('waitlist_entries_class_id_fk_idx').on(table.classId),
     clientIdFkIdx: index('waitlist_entries_client_id_fk_idx').on(table.clientId),

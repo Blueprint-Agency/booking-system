@@ -117,6 +117,19 @@ assert.strictEqual(
   computeActive({ kind: 'unlimited', expiresAt: EARLIER, creditsOrSessionsRemaining: null }, NOW),
   false,
 )
+// A Voided package is never active, whatever its balance and expiry say: a
+// Refund ended it, and no later movement or edit may make it live again.
+assert.strictEqual(computeActive({ ...bundle(5), voided: true }, NOW), false)
+assert.strictEqual(computeActive({ ...bundle(5, null), voided: true }, NOW), false)
+assert.strictEqual(
+  computeActive({ kind: 'unlimited', expiresAt: LATER, creditsOrSessionsRemaining: null, voided: true }, NOW),
+  false,
+)
+{
+  const r = ok(applyMovement({ ...bundle(0), voided: true }, +1, NOW))
+  assert.strictEqual(r.remaining, 1)
+  assert.strictEqual(r.active, false, 'a credit landing on a voided package does not revive it')
+}
 
 // --- calendar-month Duration ------------------------------------------------
 // The defect this arithmetic exists to prevent: a naive `setMonth` rolls 31 August
@@ -151,7 +164,7 @@ assert.strictEqual(
 
 // --- activation expiry ------------------------------------------------------
 // The ONE rule for a package's end date: the moment it Activates plus the
-// length frozen on it. Nothing stamps an expiry at purchase any more.
+// length frozen on it. Nothing stamps an expiry at purchase.
 
 assert.strictEqual(
   activationExpiry(
@@ -188,6 +201,20 @@ assert.strictEqual(
   activationExpiry({ kind: 'credit_bundle', durationMonths: null, validityDays: null }, NOW),
   null,
 )
+
+// A length frozen before the catalogue capped it can be past what a Date holds
+// (a 2,000,000,000-day bundle). It runs the longest length a package may
+// carry instead of yielding an Invalid Date that throws once serialised.
+assert.strictEqual(
+  activationExpiry({ kind: 'credit_bundle', durationMonths: null, validityDays: 2_000_000_000 }, NOW)?.toISOString(),
+  addDays(NOW, 3650).toISOString(),
+  'validity past ten years runs ten years',
+)
+assert.strictEqual(
+  activationExpiry({ kind: 'unlimited', durationMonths: 2_000_000_000, validityDays: null }, NOW)?.toISOString(),
+  addMonths(NOW, 120).toISOString(),
+  'a Duration past ten years runs ten years',
+)
 assert.strictEqual(
   activationExpiry({ kind: 'unlimited', durationMonths: null, validityDays: null }, NOW),
   null,
@@ -220,7 +247,6 @@ assert.strictEqual(
 // Every kind is Dormant until its first booking, not only an Unlimited Plan.
 assert.strictEqual(isDormant({ kind: 'credit_bundle', expiresAt: null }), true)
 assert.strictEqual(isDormant({ kind: 'pt', expiresAt: null }), true)
-assert.strictEqual(isDormant({ kind: 'trial', expiresAt: null }), true)
 
 // Activated: the clock is running and has not run out. An expired package is
 // neither Dormant nor Activated — it is over.
@@ -243,7 +269,6 @@ assert.strictEqual(computeActive(bundle(0, null), NOW), false, 'a Dormant bundle
 // One Activated package per family: classes are one family, PT the other.
 assert.strictEqual(familyOf('credit_bundle'), 'class')
 assert.strictEqual(familyOf('unlimited'), 'class')
-assert.strictEqual(familyOf('trial'), 'class')
 assert.strictEqual(familyOf('pt'), 'pt')
 
 // --- the Cross-Location Add-On's months and price ---------------------------

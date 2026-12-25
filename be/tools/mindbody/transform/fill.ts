@@ -49,6 +49,19 @@ export type StudioAnswers = {
   notWorkshopCategories: string
   /** Decision 15, until settled: whether a proposed workshop is migrated. */
   workshopsMigrate: boolean
+  /**
+   * The name of the one Entity everything imported is in: every Class Type, the
+   * PT focus too, and every class and PT package. Left out, the generic default
+   * every new studio gets ("All classes").
+   */
+  entityName?: string
+  /**
+   * The studio's other Entities, after that one: lines of practice it started
+   * that Mindbody never knew, each with its Class Types and the packages (and
+   * any launch Promotion) it sells from launch. Copied into the config as they
+   * are (`entities` in `config.ts` documents each field).
+   */
+  entities?: unknown[]
   /** What a PT appointment is called (case-insensitive pattern). Default: "PT" or "personal training". */
   ptPattern?: string
   /** How active staff get in: `active` (no invitation) or `invite`. */
@@ -117,7 +130,7 @@ export type StudioAnswers = {
 }
 
 /** Decision 21 where the answers name no figure: the switch on, every class at 0 until staff set one. */
-export const DEFAULT_WAITLIST = { enabled: true, capacity: 0 } as const
+const DEFAULT_WAITLIST = { enabled: true, capacity: 0 } as const
 
 const pattern = (source: string) => new RegExp(source, 'i')
 /** One key per name the way a person reads it: NFKC-folded, single-spaced, case-folded. */
@@ -226,7 +239,7 @@ function completeWorkshops(c: Json, answers: StudioAnswers, facts: ReportFacts, 
 }
 
 /** Starter + answers + facts → one filled config (before `outputs` are applied). */
-export function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, staff: StaffFact[], notes?: string[]): Json {
+function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, staff: StaffFact[], notes?: string[]): Json {
   const c = structuredClone(starter) as Json
   const norm = normaliseStaffName
   const optionKey = nameKey
@@ -273,8 +286,18 @@ export function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportF
   c.offSiteVenues = answers.offSiteVenues
 
   // Workshops, retreats and courses: their own service category, never the class timetable.
+  // A category with a `workshops` entry is one too, even with no day on the schedule any more
+  // (a retreat whose dates the studio took down while places on it are still held).
   const classLike = pattern(`^(${answers.notWorkshopCategories})$`)
-  c.workshopCategories = facts.categories.filter(cat => !classLike.test(cat.trim()))
+  const onSchedule = facts.categories.filter(cat => !classLike.test(cat.trim()))
+  const categoryKeys = new Set(onSchedule.map(nameKey))
+  c.workshopCategories = [...onSchedule]
+  for (const w of c.workshops as Json[]) {
+    const cat = w.category as string
+    if (categoryKeys.has(nameKey(cat))) continue
+    categoryKeys.add(nameKey(cat))
+    c.workshopCategories.push(cat)
+  }
   for (const w of c.workshops) if (w.migrate == null) w.migrate = answers.workshopsMigrate
 
   c.ptAppointmentNames = facts.ptNames
@@ -405,6 +428,10 @@ export function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportF
 
   // 17. History.
   c.history = answers.history
+  // The Entity everything imported is in, where the studio has named it.
+  if (answers.entityName !== undefined) c.entityName = answers.entityName
+  // The studio's other Entities, with what each sells: `validateConfig` checks them.
+  if (answers.entities !== undefined) c.entities = answers.entities
   // 21. Waitlists.
   c.waitlist = { ...DEFAULT_WAITLIST, ...answers.waitlist, classTypes: { ...answers.waitlist?.classTypes } }
   // How each Mindbody payment method is filed: the answers' table, as it is.

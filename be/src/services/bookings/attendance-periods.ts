@@ -1,11 +1,11 @@
 /**
- * The calendar behind a member's practice summary (#317, "My practice" #340):
+ * The calendar behind a member's practice summary ("My practice"):
  * which days a timeframe covers, how it is cut into buckets, and which days it
  * is compared against — and the two figures read off the calendar, the weeks
  * in a row and the usual slot.
  *
  * Each timeframe is the one containing a day — today, or an earlier day the
- * member stepped back to (#342):
+ * member stepped back to:
  *
  *   - week:    Monday to Sunday, a bucket per day.
  *   - month:   the calendar month, a bucket per day.
@@ -40,7 +40,7 @@ export interface DateSpan {
   to: PlainDate
 }
 
-export interface AttendancePlan extends DateSpan {
+interface AttendancePlan extends DateSpan {
   period: AttendancePeriod
   /** Each bucket's first day, ascending. A bucket runs to the day before the
    *  next one starts; the last runs to `to`. */
@@ -63,7 +63,7 @@ export interface BucketCount {
 }
 
 /** A start on the Tenant's calendar: its day and its hour, 0–23. */
-export interface SessionStart {
+interface SessionStart {
   day: PlainDate
   hour: number
 }
@@ -165,7 +165,7 @@ export function attendancePlan(
 const earliestDay = (today: PlainDate, firstAttendedOn: PlainDate | null): PlainDate =>
   firstOfYear(firstAttendedOn ?? today)
 
-export type AnchorRefusal = 'period_in_future' | 'period_before_first_year'
+type AnchorRefusal = 'period_in_future' | 'period_before_first_year'
 
 /**
  * Why the timeframe `period` containing `on` cannot be shown, or null when it

@@ -11,9 +11,10 @@ import {
 } from '../../services/bookings/check-in'
 import { BadRequestError } from '../../shared/errors'
 import { tenantId } from '../../middleware/tenant'
+import { plainDate } from '../../shared/plain-date'
 
 /**
- * The check-in surface (#192), mounted twice: at `/admin/check-in` and at
+ * The check-in surface, mounted twice: at `/admin/check-in` and at
  * `/instructor/check-in`. The two differ only in `source`, and what that
  * changes — an instructor reaches their own sessions only — is decided in the
  * service, so the two mounts cannot drift.
@@ -23,6 +24,12 @@ import { tenantId } from '../../middleware/tenant'
 const scanBody = z
   .object({ qr_token: z.string().min(1).max(200).optional(), code: z.string().min(1).max(40).optional() })
   .refine(b => (b.qr_token === undefined) !== (b.code === undefined))
+
+// A real calendar day in the studio's own time; none means today.
+const dayQuery = z.object({
+  location_id: z.string().uuid().optional(),
+  date: plainDate('A date').optional(),
+})
 
 const refuseScanBody = (result: { success: boolean }) => {
   if (!result.success) {
@@ -65,6 +72,7 @@ function dayView(d: CheckInDay) {
         booking_id: r.bookingId,
         client_id: r.clientId,
         name: r.name,
+        photo_url: r.photoUrl,
         code: r.code,
         state: r.state,
         check_in_state: r.checkInState,
@@ -72,6 +80,7 @@ function dayView(d: CheckInDay) {
         checked_in_at: r.checkedInAt?.toISOString() ?? null,
         seat: r.seat,
         promoted_from_waitlist: r.promotedFromWaitlist,
+        source: r.bookingSource,
       })),
       waitlist: s.waitlist.map(w => ({
         entry_id: w.entryId,
@@ -85,12 +94,13 @@ function dayView(d: CheckInDay) {
 
 export function checkInRoutes(source: CheckInSource) {
   return new Hono()
-    .get('/', zValidator('query', z.object({ location_id: z.string().uuid().optional() })), async c => {
-      const { location_id } = c.req.valid('query')
+    .get('/', zValidator('query', dayQuery), async c => {
+      const { location_id, date } = c.req.valid('query')
       const day = await listCheckInDay(tenantId(c), {
         staffId: c.get('staffUserId'),
         source,
         ...(location_id ? { locationId: location_id } : {}),
+        ...(date ? { date } : {}),
       })
       return c.json(dayView(day))
     })
@@ -101,7 +111,7 @@ export function checkInRoutes(source: CheckInSource) {
         staffId: c.get('staffUserId'),
         source,
       })
-      c.set('auditTarget' as any, { table: 'bookings', id: res.bookingId })
+      c.set('auditTarget', { table: 'bookings', id: res.bookingId })
       return c.json(scanView(res))
     })
     .post(
@@ -115,7 +125,7 @@ export function checkInRoutes(source: CheckInSource) {
           attended,
           source,
         })
-        c.set('auditTarget' as any, { table: 'bookings', id: booking_id })
+        c.set('auditTarget', { table: 'bookings', id: booking_id })
         return c.json({ check_in_state: res.checkInState })
       },
     )

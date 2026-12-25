@@ -4,9 +4,10 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Download, Loader2, ReceiptText, Search } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, Input, PageHeader, Pagination, Select } from "@/components/ui";
+import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, Select } from "@/components/ui";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { ReceiptStatusBadge as StatusBadge } from "@/components/receipts/receipt-status-badge";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { downloadFile } from "@/lib/download";
@@ -30,7 +31,7 @@ import {
 const SEARCH_DEBOUNCE_MS = 300;
 
 /**
- * Every Receipt in the studio (#389), newest first: searched by receipt
+ * Every Receipt in the studio, newest first: searched by receipt
  * number, member name or email, and narrowed by day, kind and status. Each row
  * opens the Receipt as the member sees it. Admins only; the backend refuses an
  * instructor every receipt route.
@@ -52,6 +53,7 @@ export default function ReceiptsPageRoute() {
 
 function ReceiptsList() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const searchParams = useSearchParams();
   // Read once: afterwards the list owns its position and writes it back.
   const [state, setState] = useState<ReceiptsState>(() => readReceiptsState(searchParams.toString()));
@@ -110,7 +112,7 @@ function ReceiptsList() {
   const detailHref = (id: string) => `/admin/receipts/${id}`;
 
   // Every Receipt the search and filters keep, every page of them, for the
-  // bookkeeper (#390). Fetched with the staff session, as the PDF is.
+  // bookkeeper. Fetched with the staff session, as the PDF is.
   const [exporting, setExporting] = useState(false);
   const exportCsv = async () => {
     setExporting(true);
@@ -196,12 +198,7 @@ function ReceiptsList() {
             <Loader2 className="h-4 w-4 animate-spin" /> Loading receipts…
           </div>
         ) : error && !loading ? (
-          <div className="py-12 text-center">
-            <p className="text-sm text-error">Failed to load: {error}</p>
-            <Button size="sm" variant="ghost" onClick={() => setAttempt((n) => n + 1)} className="mt-2">
-              Retry
-            </Button>
-          </div>
+          <LoadFailure what="the receipts" onRetry={() => setAttempt((n) => n + 1)} className="py-12" />
         ) : rows.length === 0 && total === 0 && !filtered ? (
           <EmptyState
             icon={ReceiptText}
@@ -226,7 +223,7 @@ function ReceiptsList() {
                     <div className="mt-1 truncate text-sm text-ink">{r.item}</div>
                     <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
                       <span className="truncate">{buyerOf(r)}</span>
-                      <span>{formatDate(r.issued_at, "d MMM yyyy")}</span>
+                      <span>{formatDate(timezone, r.issued_at, "d MMM yyyy")}</span>
                     </div>
                   </Link>
                 </li>
@@ -257,7 +254,7 @@ function ReceiptsList() {
                           {r.number}
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-sm text-muted">{formatDate(r.issued_at, "d MMM yyyy")}</td>
+                      <td className="whitespace-nowrap px-5 py-3 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
                       <td className="max-w-[16rem] px-5 py-3">
                         <div className="truncate text-sm text-ink">{r.buyer_name ?? "Deleted member"}</div>
                         {r.buyer_email && (

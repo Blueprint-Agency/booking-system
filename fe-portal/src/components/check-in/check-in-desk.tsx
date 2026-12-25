@@ -1,6 +1,8 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LoadFailure } from "@/components/ui/load-failure";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
@@ -19,31 +21,37 @@ import {
   Users,
 } from "lucide-react";
 import { Avatar, Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
+import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
 import { QrScanner } from "@/components/check-in/qr-scanner";
 import { ApiError } from "@/lib/api";
 import {
   checkInBase,
   checkInErrorMessage,
   createScanGate,
+  deskHref,
   nowLineIndex,
+  parseDeskParams,
   pickActiveSession,
   rosterRowMatches,
   sessionKey,
   sessionPhase,
   type CheckInAudience,
   type CheckInDay,
+  type DeskParams,
   type CheckInRosterRow,
   type CheckInSession,
-  type CheckInState,
   type ScanResult,
   type SessionPhase,
 } from "@/lib/check-in";
-import { formatDate, formatTime } from "@/lib/formatters";
-import { untickConfirmCopy } from "@/lib/untick-confirm";
+import { formatPlainDay, formatTime } from "@/lib/formatters";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { localDay } from "@/lib/local-day";
+import { decidesNoShows, markedStates, offersNoShow } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useAttention } from "@/components/attention/attention-provider";
 
 /**
- * The check-in desk (#192) — one component for both audiences. The admin desk
+ * The check-in desk — one component for both audiences. The admin desk
  * sees every session today at the workspace switcher's location; the
  * instructor desk the sessions they teach. That difference is the backend's
  * (the instructor mount refuses anyone else's booking), so here `audience`
@@ -85,17 +93,17 @@ const PHASE_BADGE: Record<SessionPhase, { label: string; tone: "neutral" | "acce
   ended: { label: "Ended", tone: "neutral" },
 };
 
-function sessionLine(s: Pick<CheckInSession, "starts_at" | "ends_at">) {
-  return `${formatTime(s.starts_at)}–${formatTime(s.ends_at)}`;
+function sessionLine(timezone: string, s: Pick<CheckInSession, "starts_at" | "ends_at">) {
+  return `${formatTime(timezone, s.starts_at)}–${formatTime(timezone, s.ends_at)}`;
 }
 
 function attendedCount(s: CheckInSession) {
   return s.roster.filter((r) => r.check_in_state === "attended").length;
 }
 
-function scanBanner(res: ScanResult): Banner {
+function scanBanner(timezone: string, res: ScanResult): Banner {
   const where = res.session.location?.name;
-  const detail = [res.session.name, formatTime(res.session.starts_at), where].filter(Boolean).join(" · ");
+  const detail = [res.session.name, formatTime(timezone, res.session.starts_at), where].filter(Boolean).join(" · ");
   const key = sessionKey(res.session);
   return res.outcome === "checked_in"
     ? {
@@ -128,8 +136,28 @@ function refusalBanner(err: unknown): Banner {
   };
 }
 
+/**
+ * The desk reads `?date=&session=` (see `parseDeskParams`), so it sits under a
+ * Suspense boundary and starts afresh whenever the link changes.
+ */
 export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
+  return (
+    <Suspense fallback={null}>
+      <CheckInDeskFromLink audience={audience} />
+    </Suspense>
+  );
+}
+
+function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
+  const search = useSearchParams();
+  return <Desk key={search.toString()} audience={audience} params={parseDeskParams(search)} />;
+}
+
+function Desk({ audience, params }: { audience: CheckInAudience; params: DeskParams }) {
   const { api, accessibleLocations, activeLocationId } = useWorkspace();
+  // A mark can finish a session the bell counts, so the bell is read again too.
+  const { refresh: refreshAttention } = useAttention();
+  const timezone = useStudioZone();
   const base = checkInBase(audience);
 
   // The admin desk follows the workspace switcher's location (the one filter
@@ -137,11 +165,16 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
   // their own sessions.
   const locationId = audience === "admin" && accessibleLocations.length > 1 ? activeLocationId : null;
 
-  const [view, setView] = useState<View>("scan");
+  // A link may name another day and a session on it (an overdue check-in); the
+  // wrapper remounts this desk when the link changes.
+  const { date: linkDate, session: linkSession } = params;
+  const otherDay = linkDate !== null && linkDate !== localDay(timezone);
+
+  const [view, setView] = useState<View>(linkSession ? "rosters" : "scan");
   const [day, setDay] = useState<CheckInDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const [pickedKey, setPickedKey] = useState<string | null>(linkSession);
   const [now, setNow] = useState(() => new Date());
 
   const [code, setCode] = useState("");
@@ -153,6 +186,7 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
 
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
+  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
 
   // The latest request wins: a slow answer for the old location must not
   // overwrite the new one. `loading` is raised by whoever asks for a visible
@@ -163,7 +197,11 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
       if (!api) return;
       const seq = ++loadSeq.current;
       try {
-        const res = await api.get<CheckInDay>(base, locationId ? { location_id: locationId } : undefined);
+        const query = {
+          ...(locationId ? { location_id: locationId } : {}),
+          ...(otherDay && linkDate ? { date: linkDate } : {}),
+        };
+        const res = await api.get<CheckInDay>(base, Object.keys(query).length ? query : undefined);
         if (seq !== loadSeq.current) return;
         setDay(res);
         setLoadError(null);
@@ -175,7 +213,7 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
         if (seq === loadSeq.current) setLoading(false);
       }
     },
-    [api, base, locationId],
+    [api, base, locationId, otherDay, linkDate],
   );
 
   // Subscribe to the backend: read now, then every minute. Both reads land in
@@ -217,9 +255,10 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
       setScanning(true);
       try {
         const res = await api.post<ScanResult>(`${base}/scan`, body);
-        setBanner(scanBanner(res));
+        setBanner(scanBanner(timezone, res));
         setPickedKey(sessionKey(res.session));
         void load({ quiet: true });
+        refreshAttention();
         return true;
       } catch (err) {
         setBanner(refusalBanner(err));
@@ -229,7 +268,7 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
         setScanning(false);
       }
     },
-    [api, base, load],
+    [api, base, load, refreshAttention, timezone],
   );
 
   const onQrToken = useCallback(
@@ -253,40 +292,43 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
     else codeRef.current?.select();
   }
 
+  /** Draw a mark that went through at once, then read the day again behind it. */
+  function showMarked(bookingId: string, to: "attended" | "pending" | "no_show") {
+    const attended = to === "attended";
+    setDay((prev) =>
+      prev
+        ? {
+            ...prev,
+            sessions: prev.sessions.map((s) => ({
+              ...s,
+              roster: s.roster.map((r) =>
+                r.booking_id === bookingId
+                  ? {
+                      ...r,
+                      ...markedStates(to),
+                      method: attended ? "manual" : null,
+                      checked_in_at: attended ? new Date().toISOString() : null,
+                    }
+                  : r,
+              ),
+            })),
+          }
+        : prev,
+    );
+    void load({ quiet: true });
+    refreshAttention();
+  }
+
   async function mark(row: CheckInRosterRow, attended: boolean) {
     if (!api || busyBookingId) return;
     setBusyBookingId(row.booking_id);
     setRosterError(null);
     try {
-      const res = await api.post<{ check_in_state: CheckInState }>(`${base}/manual`, {
-        booking_id: row.booking_id,
-        attended,
-      });
-      setDay((prev) =>
-        prev
-          ? {
-              ...prev,
-              sessions: prev.sessions.map((s) => ({
-                ...s,
-                roster: s.roster.map((r) =>
-                  r.booking_id === row.booking_id
-                    ? {
-                        ...r,
-                        check_in_state: res.check_in_state,
-                        method: attended ? "manual" : null,
-                        checked_in_at: attended ? new Date().toISOString() : null,
-                      }
-                    : r,
-                ),
-              })),
-            }
-          : prev,
-      );
-      void load({ quiet: true });
+      await api.post(`${base}/manual`, { booking_id: row.booking_id, attended });
+      showMarked(row.booking_id, attended ? "attended" : "pending");
     } catch (err) {
-      setRosterError(
-        `${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo the check-in")}`,
-      );
+      setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo that")}`);
+      void load({ quiet: true });
     } finally {
       setBusyBookingId(null);
     }
@@ -325,6 +367,20 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
           </Button>
         }
       />
+
+      {otherDay && linkDate && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-soft">
+          <span>
+            Showing {formatPlainDay(linkDate)}, not today. You can still tick members in.
+          </span>
+          <Link
+            href={deskHref(`/${audience}/check-in`, {})}
+            className="font-medium text-accent hover:underline"
+          >
+            Back to today
+          </Link>
+        </div>
+      )}
 
       <ViewSwitch view={view} onChange={setView} sessionCount={day ? sessions.length : null} />
 
@@ -420,22 +476,20 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
             <Loader2 className="h-4 w-4 animate-spin" /> Loading today&apos;s sessions…
           </div>
         ) : loadError && !day ? (
-          <div
-            role="alert"
-            className="rounded-xl border border-error/30 bg-error/5 p-6 text-center text-sm text-error"
-          >
-            <p>{loadError}</p>
-            <Button size="sm" variant="ghost" onClick={reload} className="mt-2">
-              Retry
-            </Button>
-          </div>
+          <LoadFailure
+            what="today's sessions"
+            onRetry={reload}
+            className="rounded-xl border border-border bg-card"
+          />
         ) : sessions.length === 0 ? (
           <div className="rounded-xl border border-border bg-card shadow-soft">
             <EmptyState
               icon={CalendarX}
-              title="No sessions today"
+              title={otherDay ? "No sessions that day" : "No sessions today"}
               description={
-                audience === "admin"
+                otherDay
+                  ? "Nothing here for that day. The session may have been cancelled."
+                  : audience === "admin"
                   ? "Nothing on the schedule here today. A scanned code still finds its own session."
                   : "You aren't teaching anything today."
               }
@@ -445,6 +499,7 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
           <div className="grid items-start gap-4 md:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:gap-6">
             <SessionRail
               day={day}
+              otherDay={otherDay}
               sessions={sessions}
               selectedKey={selectedKey}
               now={now}
@@ -461,11 +516,26 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
                 phase={sessionPhase(selected, now)}
                 busyBookingId={busyBookingId}
                 error={rosterError}
+                now={now}
                 onMark={(row, attended) => void mark(row, attended)}
+                onNoShow={(row) => {
+                  setRosterError(null);
+                  setNoShowFor({ bookingId: row.booking_id, name: row.name });
+                }}
               />
             )}
           </div>
         )}
+        <NoShowDialog
+          audience={audience}
+          target={noShowFor}
+          onClose={() => setNoShowFor(null)}
+          onMarked={(t) => {
+            setNoShowFor(null);
+            showMarked(t.bookingId, "no_show");
+          }}
+          onRefused={() => void load({ quiet: true })}
+        />
       </div>
     </div>
   );
@@ -591,6 +661,7 @@ function ResultBanner({
 
 /** The session members are arriving for, under the code box: how full the door is, one tap from its roster. */
 function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Date; onOpen: () => void }) {
+  const timezone = useStudioZone();
   const phase = PHASE_BADGE[sessionPhase(session, now)];
   const attended = attendedCount(session);
   return (
@@ -601,7 +672,7 @@ function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Dat
       </div>
       <p className="truncate font-medium text-ink">{session.name}</p>
       <p className="truncate text-xs text-muted">
-        {sessionLine(session)}
+        {sessionLine(timezone, session)}
         {session.instructor ? ` · ${session.instructor.name}` : ""}
       </p>
       <Progress attended={attended} total={session.roster.length} className="mt-3" />
@@ -640,7 +711,9 @@ function SessionRail({
   selectedKey,
   now,
   onPick,
+  otherDay,
 }: {
+  otherDay: boolean;
   day: CheckInDay | null;
   sessions: CheckInSession[];
   selectedKey: string | null;
@@ -657,7 +730,7 @@ function SessionRail({
     >
       <div className="mb-2 md:mb-0 md:border-b md:border-border md:px-4 md:py-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-          {day ? `Today · ${formatDate(`${day.date}T00:00:00`)}` : "Today"}
+          {day ? `${otherDay ? "" : "Today · "}${formatPlainDay(day.date)}` : otherDay ? "Sessions" : "Today"}
         </h2>
         {day && (
           <p className="mt-0.5 text-xs text-muted">
@@ -687,10 +760,11 @@ function SessionRail({
 }
 
 function NowLine({ now }: { now: Date }) {
+  const timezone = useStudioZone();
   return (
     <li role="presentation" className="hidden items-center gap-2 px-2 py-1 md:flex" data-testid="check-in-now-line">
       <span className="text-[11px] font-semibold uppercase tracking-wider text-error tabular-nums">
-        Now {formatTime(now.toISOString())}
+        Now {formatTime(timezone, now.toISOString())}
       </span>
       <span className="h-px flex-1 bg-error/50" />
     </li>
@@ -712,6 +786,7 @@ function SessionRailItem({
   nowLine: Date | null;
   onPick: () => void;
 }) {
+  const timezone = useStudioZone();
   const attended = attendedCount(s);
   const total = s.roster.length;
   const waiting = s.waitlist?.length ?? 0;
@@ -739,8 +814,8 @@ function SessionRailItem({
             <span aria-hidden="true" className="absolute inset-y-2 left-0 hidden w-0.5 rounded-full bg-accent md:block" />
           )}
           <span className="w-14 shrink-0 tabular-nums">
-            <span className="block text-sm font-semibold text-ink">{formatTime(s.starts_at)}</span>
-            <span className="block text-[11px] text-muted">{formatTime(s.ends_at)}</span>
+            <span className="block text-sm font-semibold text-ink">{formatTime(timezone, s.starts_at)}</span>
+            <span className="block text-[11px] text-muted">{formatTime(timezone, s.ends_at)}</span>
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
@@ -785,15 +860,20 @@ function Roster({
   phase,
   busyBookingId,
   error,
+  now,
   onMark,
+  onNoShow,
 }: {
   audience: CheckInAudience;
   session: CheckInSession;
   phase: SessionPhase;
   busyBookingId: string | null;
   error: string | null;
+  now: Date;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
+  onNoShow: (row: CheckInRosterRow) => void;
 }) {
+  const timezone = useStudioZone();
   const [query, setQuery] = useState("");
   const rows = [...session.roster].sort((a, b) => a.name.localeCompare(b.name));
   const shown = rows.filter((r) => rosterRowMatches(r, query));
@@ -820,7 +900,7 @@ function Roster({
           </div>
           <h3 className="break-words text-lg font-semibold text-ink">{session.name}</h3>
           <p className="mt-0.5 text-sm text-muted">
-            {sessionLine(session)}
+            {sessionLine(timezone, session)}
             {session.instructor ? ` · ${session.instructor.name}` : ""}
             {where ? ` · ${where}` : ""}
           </p>
@@ -830,7 +910,7 @@ function Roster({
 
       {notOpen && (
         <p className="mx-4 mt-3 rounded-md bg-paper px-3 py-2 text-xs text-muted sm:mx-5">
-          Check-in opens at {formatTime(session.check_in_opens_at)}.
+          Check-in opens at {formatTime(timezone, session.check_in_opens_at)}.
         </p>
       )}
       {error && (
@@ -871,6 +951,8 @@ function Roster({
               busy={busyBookingId === r.booking_id}
               locked={busyBookingId !== null || notOpen}
               onMark={onMark}
+              onNoShow={offersNoShow(audience, r, session.starts_at, now, session.kind) ? onNoShow : undefined}
+              canUndoNoShow={decidesNoShows(audience, session.kind)}
             />
           ))}
         </ul>
@@ -973,13 +1055,19 @@ function RosterRow({
   busy,
   locked,
   onMark,
+  onNoShow,
+  canUndoNoShow,
 }: {
   row: CheckInRosterRow;
   href: string | null;
   busy: boolean;
   locked: boolean;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
+  /** Set where this row may be marked a no-show (`offersNoShow`). */
+  onNoShow?: (row: CheckInRosterRow) => void;
+  canUndoNoShow: boolean;
 }) {
+  const timezone = useStudioZone();
   const state = row.check_in_state;
   return (
     <li
@@ -992,7 +1080,7 @@ function RosterRow({
       }`}
     >
       <MemberName name={row.name} href={href} className="flex min-w-0 flex-1 items-center gap-3">
-        <Avatar name={row.name} size={36} className="hidden min-[400px]:flex" />
+        <Avatar name={row.name} src={row.photo_url} size={36} className="hidden min-[400px]:flex" />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium text-ink group-hover:text-accent group-hover:underline">
@@ -1007,13 +1095,14 @@ function RosterRow({
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
             <span className="font-mono">{row.code}</span>
+            {row.source === "classpass" && <Badge tone="accent">ClassPass</Badge>}
             {row.promoted_from_waitlist && <Badge tone="cyan">Promoted from waitlist</Badge>}
             {row.seat === "buffer" && <Badge>Buffer</Badge>}
             {row.seat === "overbook" && <Badge tone="warning">Overbook</Badge>}
             {state === "attended" && (
               <Badge tone="sage">
                 <Check className="mr-1 h-3 w-3" />
-                {row.checked_in_at ? `In ${formatTime(row.checked_in_at)}` : "Attended"}
+                {row.checked_in_at ? `In ${formatTime(timezone, row.checked_in_at)}` : "Attended"}
                 {row.method && row.method !== "manual" ? ` · ${row.method.toUpperCase()}` : ""}
               </Badge>
             )}
@@ -1023,97 +1112,57 @@ function RosterRow({
         </div>
       </MemberName>
       {state === "attended" ? (
-        <UndoButton row={row} busy={busy} locked={locked} onUndo={() => onMark(row, false)} />
+        <UndoButton
+          name={row.name}
+          bookingId={row.booking_id}
+          busy={busy}
+          locked={locked}
+          onUndo={() => onMark(row, false)}
+        />
       ) : state === "n_a" ? null : (
-        <Button
-          type="button"
-          className="h-11 w-40 px-4"
-          disabled={locked}
-          onClick={() => onMark(row, true)}
-          data-testid="check-in-tick"
-          aria-label={`Mark ${row.name} as attended`}
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          Mark as attended
-        </Button>
+        // Stacked on a phone, so the name beside them keeps its room.
+        <div className="flex shrink-0 flex-col-reverse items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
+          {onNoShow && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 px-3"
+              disabled={locked}
+              onClick={() => onNoShow(row)}
+              data-testid="check-in-no-show"
+              aria-label={`Mark ${row.name} as a no-show`}
+            >
+              No-show
+            </Button>
+          )}
+          {state === "no_show" && canUndoNoShow && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 px-3"
+              disabled={locked}
+              onClick={() => onMark(row, false)}
+              data-testid="check-in-undo-no-show"
+              aria-label={`Undo the no-show for ${row.name}`}
+            >
+              <Undo2 className="h-4 w-4" />
+              Undo no-show
+            </Button>
+          )}
+          <Button
+            type="button"
+            className="h-11 w-40 px-4"
+            disabled={locked}
+            onClick={() => onMark(row, true)}
+            data-testid="check-in-tick"
+            aria-label={`Mark ${row.name} as attended`}
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+            Mark as attended
+          </Button>
+        </div>
       )}
     </li>
   );
 }
 
-/** How long "Undo?" waits for its second tap before settling back to Attended. */
-const UNDO_ARMED_MS = 4000;
-
-/**
- * An attended member's button. Unmarking takes two taps on the same spot:
- * the first turns "Attended" into "Undo?", the second sends it. Tapping
- * elsewhere, or waiting, leaves them attended.
- */
-function UndoButton({
-  row,
-  busy,
-  locked,
-  onUndo,
-}: {
-  row: CheckInRosterRow;
-  busy: boolean;
-  locked: boolean;
-  onUndo: () => void;
-}) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = window.setTimeout(() => setArmed(false), UNDO_ARMED_MS);
-    return () => window.clearTimeout(t);
-  }, [armed]);
-
-  const hintId = `undo-hint-${row.booking_id}`;
-  return (
-    <div className="relative shrink-0">
-      <Button
-        type="button"
-        variant="secondary"
-        className={`h-11 w-40 px-3 ${
-          armed
-            ? "border-error/40 bg-error/10 text-error hover:bg-error/15"
-            : "border-sage/40 bg-sage/10 text-sage hover:bg-sage/15"
-        }`}
-        disabled={locked}
-        onClick={() => {
-          if (armed) {
-            setArmed(false);
-            onUndo();
-          } else {
-            setArmed(true);
-          }
-        }}
-        onBlur={() => setArmed(false)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setArmed(false);
-        }}
-        data-testid="check-in-undo"
-        data-armed={armed}
-        aria-label={armed ? `Undo check-in for ${row.name}? Tap again to confirm` : `${row.name} is attended. Tap to undo`}
-        aria-describedby={armed ? hintId : undefined}
-      >
-        {busy ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : armed ? (
-          <Undo2 className="h-4 w-4" />
-        ) : (
-          <Check className="h-4 w-4" />
-        )}
-        {armed ? "Undo?" : "Attended"}
-      </Button>
-      {armed && (
-        <p
-          id={hintId}
-          role="status"
-          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] leading-snug text-muted shadow-soft animate-fade-in"
-        >
-          {untickConfirmCopy(row.name).body}
-        </p>
-      )}
-    </div>
-  );
-}

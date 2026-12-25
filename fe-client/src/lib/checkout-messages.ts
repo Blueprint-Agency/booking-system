@@ -3,7 +3,7 @@ import { NO_ONLINE_PAYMENTS } from "./online-payments-rule.ts";
 import { clashFromBody, clashWhat } from "./clash.ts";
 
 /**
- * A refused checkout, in words (#274).
+ * A refused checkout, in words.
  *
  * The backend writes the sentence itself where only it can — a Part Payment
  * amount checked against a balance it owns — and sends it as `message`. Every
@@ -15,6 +15,16 @@ import { clashFromBody, clashWhat } from "./clash.ts";
  * Pure, so it is testable without a browser.
  */
 export type CheckoutErrorBody = { error?: string; message?: string } | null | undefined;
+
+/**
+ * What stands in the Promo Code box's place when there is no price for a code
+ * to reduce (a free trial, a Promotion that took the price to zero), so a typed
+ * code is never quietly ignored. Null shows the box. The price is the item's
+ * own: an Add-On beside it is money a code never reaches.
+ */
+export function promoCodeNotNeeded(itemPriceCents: number): string | null {
+  return itemPriceCents === 0 ? "This is already free, so you don't need a promo code." : null;
+}
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ERROR_CODES.workshop_full]: "This workshop is full.",
@@ -53,6 +63,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ERROR_CODES.cross_location_already_added]: "This plan already covers every location.",
   [ERROR_CODES.cross_location_plan_not_live]: "The add-on needs a current unlimited plan to attach to.",
   [ERROR_CODES.cross_location_requires_unlimited]: "The add-on is only for unlimited plans.",
+  [ERROR_CODES.package_refund_in_progress]: "This plan is being refunded, so you can't buy an add-on for it.",
   [ERROR_CODES.cross_location_nothing_to_charge]: "Your plan has no time left to add other locations to.",
   [ERROR_CODES.client_package_not_found]: "We couldn't find that plan on your account.",
   [ERROR_CODES.promo_code_invalid]: "That code can't be used on this purchase.",
@@ -65,7 +76,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
 /** Looks like a code rather than a sentence — `workshop_full`, not "It's full." */
 const isCode = (text: string) => /^[a-z0-9_]+$/.test(text);
 
-export function checkoutErrorMessage(body: CheckoutErrorBody, fallback: string): string {
+export function checkoutErrorMessage(body: CheckoutErrorBody, fallback: string, timezone: string): string {
   if (!body) return fallback;
   const sentence = body.message?.trim();
   if (sentence && !isCode(sentence)) return sentence;
@@ -74,7 +85,7 @@ export function checkoutErrorMessage(body: CheckoutErrorBody, fallback: string):
   if (code === ERROR_CODES.time_clash) {
     const clash = clashFromBody(body);
     return clash
-      ? `You're booked into ${clashWhat(clash)}, which overlaps this workshop. You can only be in one place at a time.`
+      ? `You're booked into ${clashWhat(clash, timezone)}, which overlaps this workshop. You can only be in one place at a time.`
       : "You're booked into something else during this workshop. You can only be in one place at a time.";
   }
   return (code && MESSAGES[code as ErrorCode]) || fallback;

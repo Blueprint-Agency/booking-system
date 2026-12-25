@@ -445,6 +445,8 @@ That partial unique index does three jobs: it *is* the one-use-per-member rule, 
 3. Payment succeeds → the webhook flips the row to `consumed` and stamps the time and the payment intent.
 4. The member walks away → the hold lapses. Nothing sweeps it.
 
+**A member's second checkout takes their own hold over.** The upsert in step 1 updates their row rather than refusing them, but the earlier checkout's session already carries the discount, so before the row is retaken every session of theirs still open on this code is expired at the provider. A session the provider says is already complete means they have paid with the code and the webhook is on its way: the new checkout is refused as already redeemed. A session whose state the provider will not confirm refuses the new checkout as `checkout_session_busy` rather than leave two payable pages. The code row lock is held for the whole checkout request, so two tabs cannot interleave.
+
 **A used slot is `status = 'consumed' OR held_until > now()`.** Stale holds stop counting because the query says so — no cron job, no reservation sweeper, no second expiry mechanism to reason about. Because the hold and the payment session end together, payment is refused after the hold lapses, so **a member who has paid can never be told the code ran out** — the outcome the hard cap threatened.
 
 The short session applies **only** when the code carries a cap. Uncapped and code-free checkouts keep the standard 24 hours.
@@ -638,7 +640,7 @@ The Pool, its materialisation, its lazy open on first read and its per-instructo
 
 The file rules do not change: JPG, PNG or PDF, 5MB, validated server-side before a byte reaches storage, read back through a short-lived signed URL by admins and superadmins only.
 
-**The document is optional, and one request holds one file.** Not required at submission, for study or for medical. Requiring it breaks the shape of the upload — the storage key derives from the request id, so the file can only be posted *after* the row exists, and requiring it would mean either inverting the upload flow for one type or a request that exists half-made until a file lands. The key stays deterministic per request, so a second upload replaces the first. No multi-file model, no versioning.
+**The document is optional, and one request holds one file.** Not required at submission, for study or for medical. Requiring it breaks the shape of the upload — the storage key derives from the request id, so the file can only be posted *after* the row exists, and requiring it would mean either inverting the upload flow for one type or a request that exists half-made until a file lands. The key stays deterministic per request, so a second upload replaces the first. _(Superseded: each upload now has a key of its own, and the replaced file is deleted after commit — #456, #463; see `backend-architecture.md` §6c.)_ No multi-file model, no versioning.
 
 **The emails are untouched.** The four leave templates interpolate the leave type as a raw string and stay exactly as they are — "Chris requested study leave — 12 Aug", "your study leave on 12 Aug has been approved" all read correctly. No display-label variable, no template edit, no reseed. The portal already formats for the screen and gains one label entry.
 
@@ -650,7 +652,7 @@ The file rules do not change: JPG, PNG or PDF, 5MB, validated server-side before
 
 ### 17. Leave Caps and Leave Conflicts
 
-> **Revised 2026-08-17, after shipping.** This section originally specified a **Cover Group** — one flat, studio-wide ticked set of instructors with its own cap counting every Leave Type. It shipped and was replaced the same day by the **Leave Conflict**: explicit pairs. The survey behind that decision, including the option it recommended and the reason pairs were taken instead, is `docs/md/research-cover-group-ux.md` — linked rather than restated. What follows describes what is in the code. The peak rule, the half-day handling, the pending-counts trade and the no-override stance below are unchanged by the swap.
+> **Revised 2026-08-17, after shipping.** This section originally specified a **Cover Group** — one flat, studio-wide ticked set of instructors with its own cap counting every Leave Type. It shipped and was replaced the same day by the **Leave Conflict**: explicit pairs. The survey behind that decision, including the option it recommended and the reason pairs were taken instead, is `docs/archive/research-cover-group-ux.md` — linked rather than restated. What follows describes what is in the code. The peak rule, the half-day handling, the pending-counts trade and the no-override stance below are unchanged by the swap.
 
 **Two rules, one pure measurement.** Neither is "no two instructors on the same day":
 

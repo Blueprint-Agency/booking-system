@@ -1,26 +1,30 @@
 /**
  * The sentences a purchase confirmation is made of (§13).
  *
- * The renderer is `{{var}}` substitution with HTML-escaping and **no
- * conditionals**, so a template cannot say two things. Any fragment-shaped
- * variable therefore produces a wrong sentence for some package kind — a bare
- * credit count reads as nothing at all on an Unlimited Plan, and a bare date is
- * a lie on one bought Dormant. Every variable here is a whole composed
- * sentence, which is what keeps ONE template correct for four kinds without
- * touching the renderer.
+ * A fragment is a wrong sentence for some package kind — a bare credit count
+ * reads as nothing at all on an Unlimited Plan, and a bare date is a lie on one
+ * bought Dormant. Every variable here is a whole composed phrase or sentence,
+ * which is what keeps ONE email correct for four kinds.
  *
- * Pure on purpose: it imports the studio's clock and nothing else, so the
- * copy that promises Activation can be checked without a database, an SMTP
- * server or a payment provider.
+ * Pure on purpose: it imports the date formatters and nothing else, so
+ * the copy that promises Activation can be checked without a database, an SMTP
+ * server or a payment provider. The studio's zone is handed in.
  */
-import { sgFormat } from '../../lib/time'
 import { sgdText, toCents } from '../../shared/money'
 import { isDormant } from '../packages/validity'
+import { emailDay } from './email-dates'
 
+/**
+ * A package as the member is told of it. `trial` is a Credit Bundle trial,
+ * which counts classes: a first-timer has never heard of a credit. Read it off
+ * the stored row with `presentedKind`; it is no stored kind.
+ */
 export type PurchasedKind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
 
-/** "14 Feb 2027" — a date a member reads, in the studio's only clock. */
-const SG_DATE = sgFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+/** The kind a held package is told as: a Credit Bundle with the trial box ticked is a `trial`. */
+export function presentedKind(kind: 'credit_bundle' | 'unlimited' | 'trial' | 'pt', isTrial: boolean): PurchasedKind {
+  return kind === 'credit_bundle' && isTrial ? 'trial' : kind
+}
 
 /** Both forms are spelled out — four nouns do not need an English pluraliser. */
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -34,7 +38,7 @@ export function contentsLine(
   kind: PurchasedKind,
   creditsOrSessions: number | null,
   /**
-   * The **Bound Instructor** a PT package's sessions are with (#109); null on
+   * The **Bound Instructor** a PT package's sessions are with; null on
    * an open package. It is folded into this sentence rather than given a
    * variable of its own, because a template cannot say two things: a separate
    * `instructor_line` would render a dangling label on every unbound purchase.
@@ -76,8 +80,9 @@ export function validityLine(
   expiresAt: Date | null,
   durationMonths: number | null,
   validityDays: number | null,
+  timezone: string,
 ): string {
-  if (isDormant({ kind, expiresAt })) {
+  if (isDormant({ kind: kind === 'trial' ? 'credit_bundle' : kind, expiresAt })) {
     const length =
       kind === 'unlimited'
         ? plural(durationMonths ?? 0, 'month', 'months')
@@ -88,11 +93,11 @@ export function validityLine(
         : ['your first class', 'when you make your first booking']
     return `Valid ${length} from ${first} — your package activates ${when}.`
   }
-  return expiresAt ? `Expires ${SG_DATE.format(expiresAt)}` : 'See your account for the expiry date'
+  return expiresAt ? `Expires ${emailDay(timezone).format(expiresAt)}` : 'See your account for the expiry date'
 }
 
 /**
- * What the member paid, as a receipt prints it (#370): "S$120.00", the form
+ * What the member paid, as a receipt prints it: "S$120.00", the form
  * the studio's other member-facing money takes (`sgdText`: refund notices,
  * part payments). A free purchase prints the zero amount rather than nothing,
  * because a receipt that leaves the line blank reads as an error.
@@ -107,18 +112,25 @@ export function amountPaid(amountSgd: string): string {
  * A first-timer's welcome and a $150 receipt are not the same email, and with
  * no conditionals in the renderer, different copy has no other home.
  *
- * Read off the granted package's **kind**, not the path that granted it: a
+ * Read off the granted package's trial flag, not the path that granted it: a
  * *priced* trial goes through the payment provider and the webhook, so a
- * path-based branch would send it the paid-package email.
+ * path-based branch would send it the paid-package email. A group trial (a
+ * Credit Bundle or Unlimited one) gets the welcome, whose copy is about booking a
+ * first class. A PT trial gets the package email: its sessions are scheduled with
+ * the studio, and that email names them and their instructor
+ * (be/CONTEXT.md § Trial).
  */
 export function purchaseSlug(
+  isTrial: boolean,
   kind: PurchasedKind,
 ): 'package_purchase_confirmed' | 'trial_pass_purchase_confirmed' {
-  return kind === 'trial' ? 'trial_pass_purchase_confirmed' : 'package_purchase_confirmed'
+  return isTrial && kind !== 'pt' ? 'trial_pass_purchase_confirmed' : 'package_purchase_confirmed'
 }
 
 export interface PurchaseEmailInput {
   kind: PurchasedKind
+  /** Sold as a trial (`client_packages.is_trial`). */
+  isTrial: boolean
   clientName: string
   packageName: string
   creditsOrSessions: number | null
@@ -136,12 +148,14 @@ export interface PurchaseEmailInput {
    */
   amountPaidSgd: string
   /**
-   * The member's Receipt in the booking app (#387), paid or free; null only
+   * The member's Receipt in the booking app, paid or free; null only
    * for a grant no Receipt was issued for.
    */
   receiptUrl: string | null
   /** Where a grant with no Receipt points instead — the page that lists what they own. */
   accountUrl: string
+  /** The studio's zone: a date in the email is its day. */
+  timezone: string
 }
 
 /**
@@ -154,21 +168,23 @@ export function composePurchaseEmail(input: PurchaseEmailInput): {
   slug: ReturnType<typeof purchaseSlug>
   variables: Record<string, string>
 } {
+  const kind = presentedKind(input.kind, input.isTrial)
   return {
-    slug: purchaseSlug(input.kind),
+    slug: purchaseSlug(input.isTrial, kind),
     variables: {
       client_name: input.clientName,
       package_name: input.packageName,
       contents_line: contentsLine(
-        input.kind,
+        kind,
         input.creditsOrSessions,
         input.boundInstructorName ?? null,
       ),
       validity_line: validityLine(
-        input.kind,
+        kind,
         input.expiresAt,
         input.durationMonths,
         input.validityDays,
+        input.timezone,
       ),
       amount_paid: amountPaid(input.amountPaidSgd),
       receipt_url: input.receiptUrl || input.accountUrl,

@@ -133,7 +133,7 @@ async function signInAs(
   const origin = frontendOrigin(pool, tenant)
   // A client address of its own, as the proxy in front of the API would set.
   // Without one every sign-in in a test process shares the limiter's single
-  // no-address bucket (#114), and a suite that signs in a dozen people is
+  // no-address bucket, and a suite that signs in a dozen people is
   // throttled for doing so.
   const forwardedFor = harnessAddress()
   const fromFrontend: Record<string, string> =
@@ -169,7 +169,7 @@ export function harnessAddress(): string {
 
 /**
  * The person's login in `pool` — at `tenant`, for the studio pools, whose logins
- * are per studio (#231) — with the harness password as its credential.
+ * are per studio — with the harness password as its credential.
  */
 async function ensureCredential(
   db: PostgresJsDatabase<typeof schema>,
@@ -295,6 +295,18 @@ async function setUp(): Promise<Shared> {
   }
 
   const client = postgres(TEST_DATABASE_URL!, { max: 1 })
+  try {
+    return await setUpOn(client)
+  } catch (err) {
+    // The connection holds the run lock. Left open, the next file's own attempt
+    // would wait for ever on a lock its own process holds, and every other run
+    // on this database behind it.
+    await client.end({ timeout: 5 })
+    throw err
+  }
+}
+
+async function setUpOn(client: Shared['client']): Promise<Shared> {
   const db = drizzle(client, { schema })
 
   // The database is this run's until its last file has finished. The files
@@ -510,19 +522,19 @@ async function seedAll(db: PostgresJsDatabase<typeof schema>): Promise<void> {
   const { seedLocations } = await import('../db/seed/locations')
   const { seedRooms } = await import('../db/seed/rooms')
   const { seedPolicy } = await import('../db/seed/policy')
+  const { seedEntities } = await import('../db/seed/entities')
   const { seedEmailTemplates } = await import('../db/seed/email-templates')
-  const { seedWaiver } = await import('../db/seed/waiver')
   const { seedMarketing } = await import('../db/seed/marketing')
   for (const tenant of seededTenants()) {
     await seedLocations(db, tenant)
     await seedRooms(db, tenant)
     await seedPolicy(db, tenant)
+    await seedEntities(db, tenant)
     // A tenant's own content, for the same reason: an email template resolved
     // by (tenant, slug) is missing for tenant #2 unless it is seeded for
     // tenant #2, and a leave decision that cannot render is a test failure
     // about the wrong thing.
     await seedEmailTemplates(db, tenant)
-    await seedWaiver(db, tenant)
     await seedMarketing(db, tenant)
   }
 }

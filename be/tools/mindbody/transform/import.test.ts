@@ -6,6 +6,7 @@ import path from 'node:path'
 import { and, eq, lte, sql } from 'drizzle-orm'
 import { frontendOrigin, integrationTestsEnabled, SKIP_REASON, startTestApp, inTenantContext, type TestApp } from '../../../src/test/harness'
 import { withEnv } from '../../../src/test/with-env'
+import { buildEmailTemplates } from '../../../src/db/seed/email-copy'
 
 const OPERATOR = 'mindbody-operator@platform.test'
 
@@ -113,7 +114,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     return dir
   }
 
-  /** The studio as it is with its past brought across from a cutoff (#181). */
+  /** The studio as it is with its past brought across from a cutoff. */
   const withHistory = (purchases = false): Edit => config => {
     config.history = { from: '2026-06-01', purchases }
   }
@@ -142,7 +143,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
 
   test('the zip imports into a freshly provisioned studio, which opens, and its people can sign in', async () => {
     // A member who is already on the platform at another studio has a login
-    // there. Logins are per studio (#231): the import makes this studio its own,
+    // there. Logins are per studio: the import makes this studio its own,
     // and leaves the other studio's alone.
     const existing = await ensureAuthUser(harness.db, 'client', {
       tenantId: harness.tenants.one.id,
@@ -213,10 +214,16 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.equal(await count('locations', studio.tenant.id), 2)
     // Hatha and Vinyasa Flow, plus the Personal Training focus the PT import needs.
     assert.equal(await count('class_types', studio.tenant.id), 3)
-    // Every template a provisioned studio gets, class_waitlist_promoted (#308),
-    // class_rule_cancelled (#323), pt_request_cancelled and
-    // corporate_purchase_confirmed (#359) and purchase_receipt (#388) included.
-    assert.equal(await count('email_templates', studio.tenant.id), 38)
+    // All of them in the studio's one Entity, which came across in the archive.
+    const studioEntities = await harness.db.select({ id: schema.entities.id }).from(schema.entities).where(eq(schema.entities.tenantId, studio.tenant.id))
+    assert.equal(studioEntities.length, 1)
+    const placed = await harness.db.select({ entityId: schema.classTypes.entityId }).from(schema.classTypes).where(eq(schema.classTypes.tenantId, studio.tenant.id))
+    assert.deepEqual(placed.map(r => r.entityId), [studioEntities[0]!.id, studioEntities[0]!.id, studioEntities[0]!.id])
+    // Every template a provisioned studio gets: exactly the ones the seed builds.
+    assert.equal(
+      await count('email_templates', studio.tenant.id),
+      buildEmailTemplates({ clientUrl: 'https://app.test', portalUrl: 'https://portal.test', studio: { name: 'Test Studio' } }).length,
+    )
     assert.equal(await count('clients', studio.tenant.id), 8)
 
     // A member cancellation reads the policy, and finds the studio's own.
@@ -317,7 +324,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.equal(discardedMail.length, before)
   })
 
-  /* ── Packages (#178) ─────────────────────────────────────────────────────── */
+  /* ── Packages ─────────────────────────────────────────────────────── */
 
   type MemberPackage = {
     id: string
@@ -492,7 +499,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     const [trial] = await harness.db
       .select({ id: schema.classPackages.id })
       .from(schema.classPackages)
-      .where(and(eq(schema.classPackages.tenantId, studio.tenantId), eq(schema.classPackages.kind, 'trial')))
+      .where(and(eq(schema.classPackages.tenantId, studio.tenantId), eq(schema.classPackages.isTrial, true)))
 
     await assert.rejects(
       comp.giveComplimentaryPackage(studio.tenantId, {
@@ -523,7 +530,35 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.deepEqual(body.pt_packages.map(p => `${p.name}:${p.price_sgd}`), ['PT - Bundle of 10:1200.00'])
   })
 
-  /* ── The timetable to come (#179) ──────────────────────────────────────── */
+  test('SUP-43 every imported package, sold or held, is in the studio\'s one Entity, which the zip carries', async () => {
+    const studio = await importedStudio()
+    const owner = await harness.signInAs('staff', 'owner@example.test', studio)
+    const read = async (path: string) => {
+      const res = await get(`/api/v1/portal/admin/${path}`, owner)
+      assert.equal(res.status, 200, await res.clone().text())
+      return (await res.json()) as Record<string, any>
+    }
+
+    const { entities } = await read('entities')
+    assert.equal(entities.length, 1, 'the studio arrives with exactly one Entity')
+    const [all] = entities
+    assert.equal(all.name, 'All classes')
+    assert.equal(all.position, 0)
+
+    // `status` is left out, so the legacy packages that are held and no longer sold are read too.
+    const classPackages = (await read('class-packages')).class_packages as { name: string; entity_id: string; entity: { name: string } }[]
+    const ptPackages = (await read('pt-packages')).pt_packages as { name: string; entity_id: string }[]
+    assert.ok(classPackages.length >= 5 && ptPackages.length >= 1, 'sold and legacy packages alike were imported')
+    for (const p of [...classPackages, ...ptPackages]) assert.equal(p.entity_id, all.id, `${p.name} is in the studio's Entity`)
+    assert.equal(classPackages[0]!.entity.name, 'All classes')
+    // What is on sale is what keeps the Entity from being archived: the sold ones, not the legacy.
+    assert.deepEqual(
+      { class_packages: all.in_use.class_packages, pt_packages: all.in_use.pt_packages },
+      { class_packages: 3, pt_packages: 1 },
+    )
+  })
+
+  /* ── The timetable to come ──────────────────────────────────────── */
 
   /** The whole imported timetable, as the portal lists it. */
   const timetableOf = async (headers: Record<string, string>, query = '') => {
@@ -654,7 +689,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     )
   })
 
-  /* ── Workshops and retreats to come (#180) ─────────────────────────────── */
+  /* ── Workshops and retreats to come ─────────────────────────────── */
 
   test('an imported workshop is in the portal with its days, tiers, instructors and attendees', async () => {
     const studio = await importedStudio()
@@ -742,7 +777,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     ])
   })
 
-  /* ── The studio's past (#181) ──────────────────────────────────────────── */
+  /* ── The studio's past ──────────────────────────────────────────── */
 
   test('a member s past reads back as it happened: attended, a no-show, and a late cancel that is not a seat', async () => {
     const studio = await importedStudio(withHistory())
@@ -757,7 +792,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
       `${new Date(b.starts_at as string).toISOString()} ${b.name} ${b.state}/${b.check_in_state}`
 
     // Past holds what was held; a cancellation is on Cancelled from the
-    // moment it is cancelled (fe-client-features §8.3, #349).
+    // moment it is cancelled (fe-client-features §8.3).
     assert.deepEqual(
       past.map(line).sort(),
       [

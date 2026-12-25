@@ -1,24 +1,24 @@
 import { z } from 'zod'
 import type { SeatCandidate } from '../../services/pt-sessions/manual'
+import { dateTime } from '../../shared/date-time'
+import { endsAfterStart, endsAfterStartIssue, paySgdSchema } from './parse'
 
 /**
  * `POST …/manual`: a private session staff create with its members, no member
- * request behind it (#334). One shape for the admin and instructor surfaces;
+ * request behind it. One shape for the admin and instructor surfaces;
  * the instructor route drops `instructor_id` and uses the caller.
  *
  * `members` names every attendee — one for a 1on1, up to two for a 2on1,
  * never none. Each may name the package that pays; absent, the Default payer
  * does. `override` is staff saying "Add anyway" to a `seat_needs_override`.
  */
-const isoDate = z.string().refine(v => !Number.isNaN(Date.parse(v)), { message: 'invalid iso datetime' })
 
 const manualFields = {
   session_type: z.enum(['1on1', '2on1']),
   location_id: z.string().uuid(),
   room_id: z.string().uuid(),
-  starts_at: isoDate,
-  ends_at: isoDate,
-  instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  starts_at: dateTime('A start time'),
+  ends_at: dateTime('An end time'),
   members: z
     .array(
       z.object({
@@ -32,16 +32,20 @@ const manualFields = {
   allow_clash: z.boolean().optional(),
 }
 
-const endsAfterStart = (v: { starts_at: string; ends_at: string }) => new Date(v.ends_at) > new Date(v.starts_at)
-const endsAfterStartIssue = { message: 'ends_at must be after starts_at', path: ['ends_at'] }
-
+// Only an Admin sets pay: blank leaves the session Unpriced and an Admin prices
+// it later from Finance. The Instructor's body has no such field, so one sent is
+// ignored and their session is left unpriced, as their classes are.
 export const adminManualSessionSchema = z
-  .object({ ...manualFields, instructor_id: z.string().uuid() })
+  .object({
+    ...manualFields,
+    instructor_id: z.string().uuid(),
+    instructor_pay_sgd: paySgdSchema.optional(),
+  })
   .refine(endsAfterStart, endsAfterStartIssue)
 
 export const instructorManualSessionSchema = z.object(manualFields).refine(endsAfterStart, endsAfterStartIssue)
 
-type ManualBody = z.infer<typeof instructorManualSessionSchema>
+type ManualBody = z.infer<typeof adminManualSessionSchema> | z.infer<typeof instructorManualSessionSchema>
 
 /** The body's fields in the service's shape, bar the instructor and the actor. */
 export function manualSessionFields(body: ManualBody) {
@@ -51,7 +55,7 @@ export function manualSessionFields(body: ManualBody) {
     roomId: body.room_id,
     startsAt: new Date(body.starts_at),
     endsAt: new Date(body.ends_at),
-    instructorPaySgd: body.instructor_pay_sgd ?? null,
+    instructorPaySgd: ('instructor_pay_sgd' in body ? body.instructor_pay_sgd : null) ?? null,
     members: body.members.map(m => ({ clientId: m.client_id, clientPackageId: m.client_package_id ?? null })),
     override: body.override === true,
     allowClash: body.allow_clash === true,
@@ -59,7 +63,7 @@ export function manualSessionFields(body: ManualBody) {
 }
 
 /**
- * `POST …/sessions/:id/members`: one more member on a manual session (#337),
+ * `POST …/sessions/:id/members`: one more member on a manual session,
  * with the same seat rule, package pick and `override` as at creation.
  */
 export const addManualMemberSchema = z.object({
@@ -85,8 +89,8 @@ export function addedMemberJson(clientId: string, seat: { bookingId: string; cli
 }
 
 /**
- * `DELETE …/sessions/:id/members/:clientId`: one member off a manual session
- * (#335), their session returned to their own package.
+ * `DELETE …/sessions/:id/members/:clientId`: one member off a manual session,
+ * their session returned to their own package.
  */
 export const removeMemberParam = z.object({ id: z.string().uuid(), clientId: z.string().uuid() })
 
@@ -96,12 +100,14 @@ export function removedMemberJson(res: { refundOutcome: string; refundedSessions
 
 /**
  * `GET …/seat-candidates`: the member's PT packages read against a session's
- * shape, so the form can ask before the session exists. The instructor route
- * drops `instructor_id` and reads against the caller.
+ * shape and, once chosen, its start, so the form can ask before the session
+ * exists. The instructor route drops `instructor_id` and reads against the
+ * caller.
  */
 const seatCandidateFields = {
   client_id: z.string().uuid(),
   session_type: z.enum(['1on1', '2on1']),
+  starts_at: dateTime('A start time').optional(),
 }
 
 export const adminSeatCandidatesQuery = z.object({ ...seatCandidateFields, instructor_id: z.string().uuid() })

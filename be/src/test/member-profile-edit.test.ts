@@ -5,10 +5,10 @@ import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from
 import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
 
 /**
- * A Member's profile (#281): an admin edits name, gender and phone from the
+ * A Member's profile: an admin edits name, gender and phone from the
  * customer page, and a Member sets their own gender.
  *
- * Over the real routes, like the email change (#176) beside it: the admin edit
+ * Over the real routes, like the email change beside it: the admin edit
  * is refused to an instructor by the role gate, to another studio's admin by
  * the Tenant scope, and for a blocked Member by the service — three different
  * layers, each of which only an HTTP request passes through.
@@ -205,6 +205,85 @@ describe('member profile edit', { skip: integrationTestsEnabled ? false : SKIP_R
     const invalid = await me('PATCH', { gender: 'other' })
     assert.equal(invalid.status, 400, invalid.text)
     assert.equal((await me('GET')).body.gender, null, 'an invalid value changes nothing')
+  })
+
+  test('ACC-51 a phone that is not a phone number, or a name past 160 characters, is refused with a reason, from the member app and the customer page alike', async () => {
+    const member = await newMember()
+    const me = (body: unknown) => call('PATCH', '/me', member.headers, body)
+
+    for (const phone of ['not a phone <script>', '+65 9123 4567 <b>', '12345', '+1234567890123456', '++6591234567']) {
+      for (const res of [await me({ phone }), await editProfile(member.clientId, { phone })]) {
+        assert.equal(res.status, 400, `${phone}: ${res.text}`)
+        assert.match(String(res.body.message), /phone/i, `${phone} says why: ${res.text}`)
+      }
+    }
+    const long = await me({ name: 'x'.repeat(161) })
+    assert.equal(long.status, 400, long.text)
+    assert.match(String(long.body.message), /160/, long.text)
+    assert.deepEqual(
+      { name: (await detail(member.clientId)).name, phone: (await detail(member.clientId)).phone },
+      { name: 'Ada Lovelace', phone: '+6591234567' },
+      'a refused save changes nothing',
+    )
+    assert.deepEqual(await edits(member.clientId), [])
+
+    // A number written the ways people write one is still a number.
+    for (const phone of ['+65 9876 5432', '(65) 9123-4567', '91234567']) {
+      const saved = await me({ phone })
+      assert.equal(saved.status, 200, `${phone}: ${saved.text}`)
+      assert.equal(saved.body.phone, phone)
+    }
+    const named = await me({ name: 'y'.repeat(160) })
+    assert.equal(named.status, 200, named.text)
+  })
+
+  test('CUS-27 Add customer refuses a phone that is not a phone number with the reason the profile edit gives, and adds no member', async () => {
+    const add = (email: string, phone: string) =>
+      call('POST', '/portal/admin/clients', adminOne.headers, { name: 'Phone Probe', email, phone, send_invite: false })
+
+    for (const [i, phone] of ['not a phone <script>', '+65 9123 4567 <b>', '12345', '+1234567890123456', '++6591234567'].entries()) {
+      const email = fixtures.at(`bad-phone-${i}`)
+      const res = await add(email, phone)
+      assert.equal(res.status, 400, `${phone}: ${res.text}`)
+      assert.equal(res.body.error, 'invalid_request', `${phone}: ${res.text}`)
+      assert.match(String(res.body.message), /7 to 15 digits/, `${phone} says why: ${res.text}`)
+      const rows = await harness.db.select().from(schema.clients).where(eq(schema.clients.email, email))
+      assert.deepEqual(rows, [], `${phone} adds no member`)
+    }
+
+    const added = await add(fixtures.at('good-phone'), '(65) 9123-4567')
+    assert.equal(added.status, 201, added.text)
+    assert.equal(added.body.phone, '(65) 9123-4567')
+  })
+
+  test('CUS-28 Add customer and the Admin email change refuse an address that is not one, and Add customer a blank or over-long name, 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
+    const add = (body: Record<string, unknown>) =>
+      call('POST', '/portal/admin/clients', adminOne.headers, { phone: '+65 9123 4567', send_invite: false, ...body })
+
+    const refusals = [
+      { body: { name: 'Email Probe', email: 'aisha@gmail' }, says: /email address/i },
+      { body: { name: 'Email Probe', email: 'not an email' }, says: /email address/i },
+      { body: { name: '', email: fixtures.at('blank-name') }, says: /name/i },
+      { body: { name: 'n'.repeat(161), email: fixtures.at('long-name') }, says: /name.*160/i },
+    ]
+    for (const { body, says } of refusals) {
+      const res = await add(body)
+      assert.equal(res.status, 400, `${JSON.stringify(body).slice(0, 60)}: ${res.text}`)
+      assert.equal(res.body.error, 'invalid_request', res.text)
+      assert.match(String(res.body.message), says, res.text)
+      const rows = await harness.db.select().from(schema.clients).where(eq(schema.clients.email, String(body.email)))
+      assert.deepEqual(rows, [], `${body.email} adds no member`)
+    }
+
+    const member = await newMember()
+    for (const email of ['aisha@gmail', 'not an email']) {
+      const res = await call('POST', `/portal/admin/clients/${member.clientId}/email`, adminOne.headers, { email })
+      assert.equal(res.status, 400, `${email}: ${res.text}`)
+      assert.equal(res.body.error, 'invalid_request', res.text)
+      assert.match(String(res.body.message), /email address/i, res.text)
+    }
+    const [row] = await harness.db.select({ email: schema.clients.email }).from(schema.clients).where(eq(schema.clients.id, member.clientId))
+    assert.equal(row!.email, member.email, 'a refused email change leaves the address')
   })
 
   test('ACC-20 a member saves their theme and text size to their account, one at a time, and an invalid or empty save is refused', async () => {

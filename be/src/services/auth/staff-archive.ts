@@ -7,13 +7,11 @@
  *     with two of them has a way back in either way.
  *   - Already-archived target is a no-op (idempotent).
  *
- * These used to be keyed on a deploy-time email variable: one address, seeded into the
- * one studio a deployment had, protected from archival and the only account
- * allowed to touch another top-rank account. Studios now arrive by provisioning or
- * restore and carry no seeded address, so that check answered `false` for every
- * real row — which turned "only the main account may archive its peers"
- * into "nobody may, ever". The rule that was actually wanted is the one below:
- * count the admins, and refuse to reach zero.
+ * They are not keyed on a deploy-time email variable. Studios arrive by
+ * provisioning or restore and carry no seeded address, so a check against one
+ * would answer `false` for every real row — which would turn "only the main
+ * account may archive its peers" into "nobody may, ever". The rule is the one
+ * below: count the admins, and refuse to reach zero.
  *
  * After the DB flip the target's Better Auth sessions at this studio are
  * deleted, in the same transaction, so they're booted from the portal
@@ -36,15 +34,18 @@ import {
   withLeaveFigures,
   type StaffLeaveFigures,
 } from '../leave/requests'
-import type { InstructorPermission } from '../../db/enums'
+import { ALL_INSTRUCTOR_PERMISSIONS, type InstructorPermission } from '../../db/enums'
+import { recordUpdate } from '../attention/updates'
 import { endStaffSessionsAt } from './auth-users'
 import {
   assertPermissionsTargetInstructor,
   ensureInstructorProfile,
+  resolveInstructorPermissions,
   withInstructorPermissions,
   writeInstructorPermissions,
 } from './instructor-permissions'
 import { recordStaffAct } from './staff-acts'
+import { assertBioWithin } from './staff-bio'
 import { isTopRank, STAFF_EDIT_REFUSAL_MESSAGE, staffEditRefusal, TOP_RANK_ROLES } from './staff-rank'
 
 export type StaffUserRow = typeof staffUsers.$inferSelect
@@ -109,7 +110,7 @@ export interface ArchiveStaffInput {
   tenantId: string
   targetStaffId: string
   actorStaffId: string
-  /** The acting staff member's request, for the `auth_events` row (#119). */
+  /** The acting staff member's request, for the `auth_events` row. */
   from?: Headers
 }
 
@@ -352,6 +353,7 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // so "make them an admin and grant permissions" is refused as one request.
   // Before any write, so a refusal writes nothing.
   if (patch.permissions !== undefined) assertPermissionsTargetInstructor(patch.role ?? target.role)
+  assertBioWithin(patch.bio, target.bio)
   if (changingRole) {
     if (targetStaffId === actorStaffId) {
       throw new ForbiddenError('self_role_edit_forbidden', {
@@ -419,7 +421,21 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // change of role to Admin leaves the row alone, permissions included.
   if (changingRole && row.role === 'instructor') await ensureInstructorProfile(db, tenantId, targetStaffId)
   if (patch.permissions !== undefined) {
+    // What they held before this save: their row, or the default of all three.
+    const held = await resolveInstructorPermissions({ id: targetStaffId, tenantId, role: 'instructor' })
     await writeInstructorPermissions(db, tenantId, targetStaffId, patch.permissions)
+    // Told what changed, in this transaction; a save that changes
+    // nothing, or an admin editing themselves, tells no one.
+    const now = new Set(patch.permissions)
+    const granted = ALL_INSTRUCTOR_PERMISSIONS.filter(k => now.has(k) && !held.has(k))
+    const revoked = ALL_INSTRUCTOR_PERMISSIONS.filter(k => !now.has(k) && held.has(k))
+    if ((granted.length > 0 || revoked.length > 0) && targetStaffId !== actorStaffId) {
+      await recordUpdate(tenantId, 'permissions_changed', [targetStaffId], {
+        actorName: actor.name,
+        granted,
+        revoked,
+      })
+    }
   }
   const [profile] = await withInstructorPermissions(tenantId, await withLeaveFigures(tenantId, [row]))
   return profile ?? row

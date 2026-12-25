@@ -4,11 +4,13 @@ import { clientAuthUsers } from '../../db/schema/auth'
 import { endClientSessionsAt } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
 import { forgetProviderCustomers } from '../billing/payment-customers'
+import { forgetPicture } from '../profile-pictures/pictures'
+import { openPurchasesForBareTickets } from './kept-workshop-ticket'
 import { getClientById } from './manage'
 import { MEMBER_TABLES, eraseSteps } from './member-tables'
 
 /**
- * Permanently delete a member at this studio, on their request (#144). Beside
+ * Permanently delete a member at this studio, on their request. Beside
  * blocking (`softDeleteClient`), which stays the reversible option.
  *
  * Every row `MEMBER_TABLES` finds for them goes, except the rows each table's
@@ -16,11 +18,11 @@ import { MEMBER_TABLES, eraseSteps } from './member-tables'
  * them, which is never deleted — which stay with the member's identity removed.
  * What is kept, and why, is `docs/md/member-data-retention.md`.
  *
- * **It reaches outside the database too.** Since #185 a member is a Customer at
+ * **It reaches outside the database too.** A member is a Customer at
  * the payment provider, with cards kept against them, and neither is a row this
  * studio owns. Both go, first, for the reason given at the call below.
  *
- * **Their login here goes too.** A login is one studio's own (#231), so this
+ * **Their login here goes too.** A login is one studio's own, so this
  * studio's login for the member is theirs to delete, with its password and
  * sessions. The same person's login at another studio is another row, and is
  * never looked at.
@@ -46,7 +48,7 @@ export async function deleteMemberPermanently(input: {
 
   await endClientSessionsAt(db, tenantId, member.authUserId)
 
-  // Their record at the payment provider, and the cards kept against it (#185).
+  // Their record at the payment provider, and the cards kept against it.
   //
   // **Before the rows go, because the rows are how it is found.** Once
   // `payment_customers` is deleted there is nothing left that knows the member
@@ -66,12 +68,22 @@ export async function deleteMemberPermanently(input: {
   // are logged with the ids needed to finish by hand.
   await forgetProviderCustomers(tenantId, member.id)
 
+  // Before the loop takes the bookings: a workshop ticket with no Purchase gets
+  // one, so its money has an accounts row to be kept on.
+  await db.execute(openPurchasesForBareTickets(tenantId, member.id))
+
   // Backwards, so a row is dealt with before the row it references.
   for (const entry of [...MEMBER_TABLES].reverse()) {
     const table = sql.identifier(entry.table)
     for (const step of eraseSteps(entry)) {
       if ('delete' in step) {
-        await db.execute(sql`DELETE FROM ${table} WHERE tenant_id = ${tenantId} AND ${step.delete(key)}`)
+        // The member's own row hands back its Profile picture as it goes, so a
+        // picture changed since the read above is the one deleted.
+        const picture = entry.table === 'clients' ? sql` RETURNING photo_r2_key` : sql``
+        const gone = await db.execute<{ photo_r2_key?: string | null }>(
+          sql`DELETE FROM ${table} WHERE tenant_id = ${tenantId} AND ${step.delete(key)}${picture}`,
+        )
+        for (const row of gone) forgetPicture(tenantId, row.photo_r2_key ?? null)
       } else if ('anonymise' in step) {
         // Each row is rewritten from its own contents, so it is read whole and
         // rewritten here — then every row goes back in one statement, however

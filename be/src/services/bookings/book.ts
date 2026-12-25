@@ -15,26 +15,27 @@
  * client's package rows are locked too so a double-click can't double-debit —
  * and so a Dormant package has exactly one writer at Activation.
  */
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { classes } from '../../db/schema/schedule'
-import { bookings } from '../../db/schema/bookings'
+import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
 import { classPackages, clientPackages } from '../../db/schema/packages'
-import { locations } from '../../db/schema/catalog'
+import { classTypes, locations } from '../../db/schema/catalog'
 import type { BookingSeat } from '../../db/enums'
 import { generateBookingCodes } from './qr'
 import { countSeats, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
-import { debitCredits } from '../packages/ledger'
+import { debitCredits, withRefundInProgress } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
 import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
-import { lineState, settleWaitingOnBooking } from '../waitlist/line'
+import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
 import { clashError, lockMemberTime, memberClash, type HeldWindow } from './member-time'
 import { readClassRule } from '../schedule/package-rules'
 import type { PackageRuleMode } from '../../db/enums'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
+import { isUniqueViolation } from '../../db/unique-violation'
 import { sendClassBookingEmail } from '../notifications/send-booking-email'
 
 export interface BookClassInput {
@@ -59,7 +60,8 @@ export interface BookClassResult {
   qrToken: string
   code: string
   seat: BookingSeat
-  paidWith: PaidWith
+  /** The package that paid; null on a ClassPass booking, which ClassPass paid for. */
+  paidWith: PaidWith | null
 }
 
 /** A member booking themselves: an online seat or nothing. */
@@ -85,7 +87,7 @@ export interface StaffBookClassInput {
   allowClash?: boolean
   /**
    * The package staff picked for the member, as the member would on the Book
-   * sheet (#333): refused with its own reason unless it is Eligible. Absent,
+   * sheet: refused with its own reason unless it is Eligible. Absent,
    * the Default payer pays.
    */
   clientPackageId?: string | null
@@ -180,8 +182,182 @@ async function bookIntoClass(
   // the class lock is not held across the send and a mail fault cannot undo a
   // seat that is already the member's. A waitlist promotion books through
   // `payAndBook` and sends its own email (../waitlist/promote.ts).
-  afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
+  afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId, input.role === 'member' ? 'member' : 'staff'))
   return booking
+}
+
+export interface ClassPassBookClassInput {
+  clientId: string
+  classId: string
+  /** ClassPass's reservation ID: one booking per reservation in a studio. */
+  reservationId: string
+}
+
+/**
+ * What a ClassPass booking became: a seat (`booked`, with the booking), or a
+ * ClassPass waiting entry in the full class's line (`waitlisted`).
+ */
+export type ClassPassBookResult =
+  | ({ placed: 'booked' } & BookClassResult)
+  | { placed: 'waitlisted'; entryId: string; position: number }
+
+/**
+ * A ClassPass booking: a seat ClassPass already sold the member, so it
+ * is recorded rather than asked for. The same booking as any other — the class
+ * lock, the seat count, the roster — with the ClassPass payer in `payAndBook`:
+ *
+ * - no package pays and no credit is spent;
+ * - seats go in the staff order, Online → Buffer, and past both it never takes
+ *   an Overbook seat: the member goes into the class's line as a ClassPass
+ *   waiting entry (`waitlisted`), whatever the line's own rules say — the
+ *   studio switch, the Cancellation Window, the line's size, a package or a
+ *   clash. ClassPass already promised the member a spot, so staff decide;
+ * - a class that has started still takes it (the email can arrive late), and a
+ *   clashing booking of the member's does not stop it;
+ * - it withdraws the member's waiting Waitlist entry for the class, as their
+ *   own booking does, and sends the member nothing.
+ *
+ * A reservation ID the studio already holds as a booking or a live ClassPass
+ * waiting entry is `classpass_reservation_taken`, decided by the unique
+ * indexes. Inside a Tenant context `db.transaction` is a savepoint, so that
+ * refusal leaves the caller's transaction usable.
+ */
+export async function classPassBookClass(tenantId: string, input: ClassPassBookClassInput): Promise<ClassPassBookResult> {
+  const now = clockNow()
+  try {
+    return await db.transaction(async (tx): Promise<ClassPassBookResult> => {
+      const cls = await lockClass(tx, tenantId, input.classId)
+      if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
+      await assertStudioMember(tx, tenantId, input.clientId)
+      if (await holdsSeat(tx, tenantId, input.clientId, input.classId)) throw new ConflictError('already_booked')
+
+      // Staff's order without the overbook seat: Online, then Buffer.
+      const decision = seatFor(await countSeats(tx, tenantId, input.classId), cls, 'admin', false)
+      if (!decision.ok) return { placed: 'waitlisted', ...(await waitClassPass(tx, tenantId, cls.id, input, now)) }
+
+      const paid = await payAndBook(tx, tenantId, cls, {
+        clientId: input.clientId,
+        seat: decision.seat,
+        clientPackageId: null,
+        classPass: { reservationId: input.reservationId },
+        allowClash: true,
+        now,
+        by: 'system',
+      })
+      if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
+
+      // Booked while waiting in the line: the place in it is spent, as when the
+      // member books the class themselves. A class that has started is past its
+      // line, which the expiry sweep marks `expired` (spec-waitlist.md §6).
+      if (cls.startsAt > now) {
+        await settleWaitingOnBooking(tx, tenantId, {
+          classId: input.classId,
+          clientId: input.clientId,
+          by: 'client',
+          now,
+        })
+      }
+
+      return { placed: 'booked', ...paid.booking }
+    })
+  } catch (err) {
+    if (
+      isUniqueViolation(err, 'bookings_classpass_reservation_unique') ||
+      isUniqueViolation(err, 'waitlist_entries_classpass_reservation_unique')
+    ) {
+      throw new ConflictError('classpass_reservation_taken')
+    }
+    throw err
+  }
+}
+
+/**
+ * Seats a ClassPass waiting entry on the class it waits on, which the caller
+ * has locked: a ClassPass booking with the entry's reservation ID — no package,
+ * no credits, never confirmed by an Admin yet, so New on the ClassPass page —
+ * and a clash never stops it, as on import. Null, writing nothing, when the
+ * reservation is already a booking here.
+ */
+export async function bookClassPassEntry(
+  tx: Tx,
+  tenantId: string,
+  cls: LockedClass,
+  entry: { clientId: string; reservationId: string },
+  seat: BookingSeat,
+  now: Date,
+): Promise<BookClassResult | null> {
+  const [taken] = await tx
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classpassReservationId, entry.reservationId)))
+    .limit(1)
+  if (taken) return null
+  const paid = await payAndBook(tx, tenantId, cls, {
+    clientId: entry.clientId,
+    seat,
+    clientPackageId: null,
+    classPass: { reservationId: entry.reservationId },
+    allowClash: true,
+    now,
+    by: 'system',
+  })
+  if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
+  return paid.booking
+}
+
+/**
+ * Puts a ClassPass booking that found the class full into its line, at the
+ * back. A member already waiting there by their own join keeps their place, and
+ * the place becomes the ClassPass reservation's; one already waiting for
+ * another ClassPass reservation on this class is `already_booked`.
+ */
+async function waitClassPass(
+  tx: Tx,
+  tenantId: string,
+  classId: string,
+  input: ClassPassBookClassInput,
+  now: Date,
+): Promise<{ entryId: string; position: number }> {
+  const [own] = await tx
+    .select({ id: waitlistEntries.id, classpassReservationId: waitlistEntries.classpassReservationId })
+    .from(waitlistEntries)
+    .where(
+      and(
+        eq(waitlistEntries.tenantId, tenantId),
+        eq(waitlistEntries.classId, classId),
+        eq(waitlistEntries.clientId, input.clientId),
+        eq(waitlistEntries.status, 'waiting'),
+      ),
+    )
+    .for('update')
+    .limit(1)
+  let entryId: string
+  if (own) {
+    if (own.classpassReservationId) throw new ConflictError('already_booked')
+    await tx
+      .update(waitlistEntries)
+      .set({ classpassReservationId: input.reservationId })
+      .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, own.id)))
+    entryId = own.id
+  } else {
+    const [entry] = await tx
+      .insert(waitlistEntries)
+      // `clock_timestamp()`, as a member's join: the line is in arrival order.
+      .values({
+        tenantId,
+        clientId: input.clientId,
+        classId,
+        status: 'waiting',
+        joinedAt: sql`clock_timestamp()`,
+        classpassReservationId: input.reservationId,
+      })
+      .returning({ id: waitlistEntries.id })
+    entryId = entry!.id
+  }
+  // A class that has started has no live line: the entry is past it, and the
+  // expiry sweep marks it `expired` (spec-waitlist.md §6).
+  const line = await waitingLine(tx, tenantId, classId, now)
+  return { entryId, position: line.findIndex(e => e.id === entryId) + 1 || line.length + 1 }
 }
 
 /** An instructor reaches their own classes only — the same rule as check-in. */
@@ -215,6 +391,8 @@ export interface LockedClass {
   mainInstructorId: string
   /** The class's Package rule mode; its list is read by `readClassRule` when it has one. */
   packageRuleMode: PackageRuleMode
+  /** The Entity of the class's Class Type: which packages can pay for a seat on it. */
+  entityId: string | null
 }
 
 /**
@@ -236,10 +414,14 @@ export async function lockClass(tx: Tx, tenantId: string, classId: string): Prom
       lifecycle: classes.lifecycle,
       mainInstructorId: classes.mainInstructorId,
       packageRuleMode: classes.packageRuleMode,
+      entityId: classTypes.entityId as SQL<string | null>,
     })
     .from(classes)
+    .innerJoin(classTypes, and(eq(classTypes.tenantId, classes.tenantId), eq(classTypes.id, classes.classTypeId)))
     .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
-    .for('update')
+    // Only the class row: its Class Type is read, not locked, or every booking
+    // of one type would queue behind the one before it.
+    .for('update', { of: classes })
     .limit(1)
   return cls
 }
@@ -266,7 +448,6 @@ type CandidateKind = CandidatePackage['kind']
 const KIND_NAME: Record<CandidateKind, string> = {
   credit_bundle: 'Credit bundle',
   unlimited: 'Unlimited',
-  trial: 'Trial pass',
   pt: 'PT package',
 }
 
@@ -276,22 +457,30 @@ export function packageDisplayName(kind: CandidateKind, catalogueName: string | 
 }
 
 /** `paid_with` as the member's and the staff booking responses both carry it. */
-export function serializePaidWith(p: PaidWith) {
-  return { client_package_id: p.id, name: p.name, kind: p.kind }
+export function serializePaidWith(p: PaidWith | null) {
+  return p && { client_package_id: p.id, name: p.name, kind: p.kind }
 }
 
 /**
  * The member's packages that could pay for a class, as selection reads them,
- * with the catalogue name the Book sheet and staff are shown. Add
- * `.for('update', { of: clientPackages })` when about to spend one — Postgres
- * refuses to lock the nullable side of the outer join.
+ * with the catalogue name the Book sheet and staff are shown. Pass `lock` when
+ * about to spend one: the rows are then held before whether each is being
+ * refunded is read.
  */
-export function candidatePackages(reader: Tx | typeof db, tenantId: string, clientId: string) {
-  return reader
+export async function candidatePackages(
+  reader: Tx | typeof db,
+  tenantId: string,
+  clientId: string,
+  opts: { lock?: boolean } = {},
+) {
+  const query = reader
     .select({
       id: clientPackages.id,
       kind: clientPackages.kind,
       sourceClassPackageId: clientPackages.sourceClassPackageId,
+      // A held package belongs to the Entity of the catalogue package it was
+      // bought as. None where it has no source: it is then in no Entity.
+      entityId: classPackages.entityId,
       creditsOrSessionsRemaining: clientPackages.creditsOrSessionsRemaining,
       expiresAt: clientPackages.expiresAt,
       locationId: clientPackages.locationId,
@@ -312,6 +501,9 @@ export function candidatePackages(reader: Tx | typeof db, tenantId: string, clie
         eq(clientPackages.active, true),
       ),
     )
+  // Postgres refuses to lock the nullable side of the outer join.
+  const rows = opts.lock ? await query.for('update', { of: clientPackages }) : await query
+  return withRefundInProgress(reader, tenantId, rows)
 }
 
 export type PayAndBookResult =
@@ -352,6 +544,12 @@ export async function payAndBook(
     seat: BookingSeat
     /** The member's or staff's pick; null where nobody picked, and the Default payer pays. */
     clientPackageId: string | null
+    /**
+     * The ClassPass payer: ClassPass paid for this seat. No package is
+     * chosen, nothing is debited, and the booking records its source and
+     * ClassPass's reservation ID. `clientPackageId` is ignored.
+     */
+    classPass?: { reservationId: string }
     /** Staff were shown the member's clash and booked anyway. */
     allowClash?: boolean
     now: Date
@@ -375,18 +573,42 @@ export async function payAndBook(
     if (clash) return { ok: false, refusal: 'time_clash', clash }
   }
 
+  if (input.classPass) {
+    const { qrToken, code } = generateBookingCodes()
+    const [row] = await tx
+      .insert(bookings)
+      .values({
+        tenantId,
+        clientId,
+        kind: 'class',
+        classId: cls.id,
+        clientPackageId: null,
+        state: 'confirmed',
+        seat: input.seat,
+        // Zero, not null: the roster and the cancel preview read "nothing spent".
+        creditsOrSessionsUsed: 0,
+        source: 'classpass',
+        classpassReservationId: input.classPass.reservationId,
+        qrToken,
+        code,
+      })
+      .returning({ id: bookings.id })
+    return { ok: true, booking: { bookingId: row!.id, qrToken, code, seat: input.seat, paidWith: null } }
+  }
+
   // Pick a package to pay with (lock the client's rows).
   // A package whose expiry has passed since the nightly sweep still says
   // `active`. Sweep the member's own rows first so the rows read below are the
   // ones the cron would leave — the same flip it does, a day early.
   await sweepExpired(tx, tenantId, clientId, now)
-  const pkgs = await candidatePackages(tx, tenantId, clientId).for('update', { of: clientPackages })
+  const pkgs = await candidatePackages(tx, tenantId, clientId, { lock: true })
 
   const choice = selectPackage({
     packages: pkgs,
     classLocationId: cls.locationId,
     classStartsAt: cls.startsAt,
     creditCost: cls.creditCost,
+    classEntityId: cls.entityId,
     rule: await readClassRule(tx, tenantId, cls),
     clientPackageId: input.clientPackageId,
     now,
@@ -443,6 +665,8 @@ export async function payAndBook(
       ...(typeof input.by === 'string' ? { actor: input.by } : { actor: 'staff', actedByStaffId: input.by.staffId }),
       // See ledger.ts — a class debit is on its booking, not in the audit rows.
       audit: false,
+      // Read by `candidatePackages` with the rows held; selection refused it otherwise.
+      refundRead: true,
     })
   }
 
@@ -493,7 +717,7 @@ export async function memberPackagesForClass(
 }
 
 /**
- * The same read for staff about to book a member (#333) — what the roster's
+ * The same read for staff about to book a member — what the roster's
  * package select lists. A member of another studio is `client_not_found`, and
  * an instructor reads only a class they teach, as they book only onto one.
  */
@@ -527,8 +751,10 @@ async function readBookableClass(tenantId: string, classId: string) {
       lifecycle: classes.lifecycle,
       packageRuleMode: classes.packageRuleMode,
       mainInstructorId: classes.mainInstructorId,
+      entityId: classTypes.entityId as SQL<string | null>,
     })
     .from(classes)
+    .innerJoin(classTypes, and(eq(classTypes.tenantId, classes.tenantId), eq(classTypes.id, classes.classTypeId)))
     .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
     .limit(1)
   return cls && cls.lifecycle === 'active' ? cls : null
@@ -554,6 +780,7 @@ async function classifyForClass(tenantId: string, clientId: string, cls: Bookabl
     classLocationId: cls.locationId,
     classStartsAt: cls.startsAt,
     creditCost: cls.creditCost,
+    classEntityId: cls.entityId,
     rule: await readClassRule(db, tenantId, cls),
     now,
   })

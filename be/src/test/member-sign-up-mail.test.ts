@@ -15,7 +15,7 @@ const run = Date.now().toString(36)
 const DOMAIN = `${run}.sign-up-mail.test`
 
 /**
- * The member sign-up and sign-in rows no other file owns (#226), and the mail
+ * The member sign-up and sign-in rows no other file owns, and the mail
  * they send, read back from the test mail capture and the send log.
  *
  * Written from the AUTH and NTF rows of the Scenario Inventory
@@ -168,15 +168,13 @@ describe('member sign-up and its mail over HTTP', { skip: integrationTestsEnable
     assert.equal(staffPasswordAtMemberApp.token, null)
   })
 
-  test('NTF-02, NTF-22 "forgot password" mails the member the studio\'s own password_reset template, logged under that studio', async () => {
-    const [template] = await harness.db
-      .select()
-      .from(schema.emailTemplates)
-      .where(and(eq(schema.emailTemplates.tenantId, one.id), eq(schema.emailTemplates.slug, 'password_reset')))
-    assert.ok(template, 'the studio has a password_reset template')
-    const studioSubject = `Your reset link ${run}`
-    await harness.db.update(schema.emailTemplates).set({ subject: studioSubject }).where(eq(schema.emailTemplates.id, template.id))
-    try {
+  test('NTF-02, NTF-22 "forgot password" mails the member the password_reset email in their studio\'s name, logged under that studio', async () => {
+    const { tenantDisplayName } = await import('../services/tenants/mail-identity')
+    const { withTenant } = await import('../db')
+    const nameOf = (id: string) => withTenant(id, () => tenantDisplayName(id))
+    const [here, there] = [await nameOf(one.id), await nameOf(two.id)]
+    assert.notEqual(here, there)
+    {
       const email = at('forgot')
       await memberOf(one, email)
       const res = await post('/api/v1/public/members/password-link', memberApp(one), { email })
@@ -185,28 +183,28 @@ describe('member sign-up and its mail over HTTP', { skip: integrationTestsEnable
 
       const mail = mailTo(email)
       assert.equal(mail.length, 1, 'one email')
-      assert.equal(mail[0]!.subject, studioSubject, 'the studio\'s own saved subject')
+      assert.equal(mail[0]!.subject, 'Set your password')
+      assert.ok(mail[0]!.text!.includes(`the password for your ${here} account`), 'in the studio\'s name')
       assert.match(mail[0]!.html, /set-password/)
 
       const [row] = await logRows(email)
       assert.equal(row?.tenantId, one.id)
       assert.equal(row?.templateSlug, 'password_reset')
       assert.equal(row?.recipientUserKind, 'client')
-      assert.equal(row?.subjectRendered, studioSubject)
+      assert.equal(row?.subjectRendered, 'Set your password')
       assert.equal(row?.status, 'sent')
       assert.ok(row?.queuedAt && row.sentAt, 'the send is timed')
 
-      // The other studio's member gets that studio's template, not this one's.
+      // The other studio's member gets that studio's name, not this one's.
       const elsewhere = at('forgot-elsewhere')
       await memberOf(two, elsewhere)
       assert.equal((await post('/api/v1/public/members/password-link', memberApp(two), { email: elsewhere })).status, 200)
       const [theirs] = mailTo(elsewhere)
       assert.ok(theirs)
-      assert.notEqual(theirs.subject, studioSubject)
+      assert.ok(theirs.text!.includes(`the password for your ${there} account`))
+      assert.ok(!theirs.html.includes(here), "never the first studio's name")
       const [theirRow] = await logRows(elsewhere)
       assert.equal(theirRow?.tenantId, two.id)
-    } finally {
-      await harness.db.update(schema.emailTemplates).set({ subject: template.subject }).where(eq(schema.emailTemplates.id, template.id))
     }
   })
 })

@@ -21,20 +21,27 @@ export type SelectionRefusal =
   | "insufficient_credits"
   | "location_not_covered"
   | "plan_expires_before_class"
+  | "package_refund_in_progress"
   /** The class's Package rule accepts none of the member's packages. */
   | "not_accepted";
 
 /** Whether the member's packages could pay if they were added now. */
 export type WaitlistPaymentStatus =
   | { status: "pending"; package_name: string }
-  | { status: "cannot_pay"; reason: SelectionRefusal };
+  | { status: "cannot_pay"; reason: SelectionRefusal }
+  /** A ClassPass booking for a full class: ClassPass pays, no package is asked. */
+  | { status: "classpass" };
 
 export interface WaitlistRow {
   entry_id: string;
   position: number;
   client: { id: string; name: string };
   joined_at: string;
+  /** How the member joined: on their own, or through a ClassPass booking for a full class. */
+  source: "member" | "classpass";
   payment_status: WaitlistPaymentStatus;
+  /** Credits Add to class would spend now; 0 on an Unlimited plan, null when no package can pay. */
+  credits_to_spend: number | null;
 }
 
 /** The waitlist fields of a class's session read. */
@@ -49,14 +56,33 @@ const CANNOT_PAY: Record<SelectionRefusal, string> = {
   insufficient_credits: "no package with enough credits",
   location_not_covered: "their plan doesn't cover this studio",
   plan_expires_before_class: "their plan ends before the class",
+  package_refund_in_progress: "their package is being refunded",
   not_accepted: NOT_ACCEPTED_REASON,
 };
 
-/** "Pending: <package>" or "Can't pay: <reason>". */
+/** "Pending: <package>", "Can't pay: <reason>", or "Booked through ClassPass". */
 export function paymentStatusLine(p: WaitlistPaymentStatus): string {
+  if (p.status === "classpass") return "Booked through ClassPass";
   return p.status === "pending"
     ? `Pending: ${p.package_name}`
     : `Can't pay: ${CANNOT_PAY[p.reason] ?? p.reason}`;
+}
+
+/**
+ * What Add to class would cost the member, read beside the button before staff
+ * press it. Null when there is nothing to say: no package can pay, which the
+ * row already says, or ClassPass paid.
+ */
+export function addToClassCost(row: Pick<WaitlistRow, "payment_status" | "credits_to_spend">): string | null {
+  const { payment_status: p, credits_to_spend: n } = row;
+  if (p.status !== "pending" || n == null) return null;
+  if (n === 0) return `Adding them spends no credit: ${p.package_name} covers it.`;
+  return `Adding them spends ${n} ${n === 1 ? "credit" : "credits"} from ${p.package_name}.`;
+}
+
+/** Whether the row's payment is settled: a package can pay, or ClassPass does. */
+export function waitlistCanPay(p: WaitlistPaymentStatus): boolean {
+  return p.status !== "cannot_pay";
 }
 
 /** The session page's "Waitlist N / M" stat. */
@@ -86,8 +112,8 @@ export type StaffBookingPrompt =
  * to the waitlist?", an instructor "Add to the waitlist?". A closed line leaves
  * the plain full-class question.
  */
-export function staffBookingPrompt(err: unknown, role: StaffRole): StaffBookingPrompt {
-  const refusal = staffBookingRefusal(err, role);
+export function staffBookingPrompt(err: unknown, role: StaffRole, timezone: string): StaffBookingPrompt {
+  const refusal = staffBookingRefusal(err, role, timezone);
   if (refusal.kind !== "full") return refusal;
   const open = err instanceof ApiError && (err.body as { waitlist_open?: boolean } | null)?.waitlist_open === true;
   if (!open) return { ...refusal, canWaitlist: false };
@@ -103,11 +129,12 @@ export function staffBookingPrompt(err: unknown, role: StaffRole): StaffBookingP
  */
 export function staffJoinWaitlist(
   api: Api,
+  timezone: string,
   role: StaffRole,
   classId: string,
   clientId: string,
 ): Promise<{ entry_id: string; position: number }> {
-  return withClashConfirm("class", (extra) =>
+  return withClashConfirm("class", timezone, (extra) =>
     api.post(`/portal/${role}/schedule/classes/${classId}/waitlist`, { client_id: clientId, ...extra }),
   );
 }
@@ -120,12 +147,12 @@ const JOIN_REFUSAL_COPY: Record<string, string> = {
 };
 
 /** Why staff couldn't put a member in the line: the member's own join refusals, in staff terms. */
-export function staffJoinRefusal(err: unknown): string {
+export function staffJoinRefusal(err: unknown, timezone: string): string {
   if (!(err instanceof ApiError)) return "Network error";
   const refused = permissionRefusal(err);
   if (refused) return refused;
   const clash = timeClashOf(err);
-  if (clash) return timeClashRefusal(clash);
+  if (clash) return timeClashRefusal(clash, timezone);
   const body = err.body as { error?: string; window_hours?: number } | null;
   if (body?.error === "waitlist_closed") {
     return `This class starts within ${body.window_hours ?? "a few"} hours, so the waitlist has closed.`;
@@ -146,12 +173,13 @@ export function staffJoinRefusal(err: unknown): string {
  */
 export function promoteWaitlistEntry(
   api: Api,
+  timezone: string,
   role: StaffRole,
   classId: string,
   entryId: string,
   overbook = false,
 ): Promise<StaffBookingResult> {
-  return withClashConfirm("class", (extra) =>
+  return withClashConfirm("class", timezone, (extra) =>
     api.post<StaffBookingResult>(`/portal/${role}/schedule/classes/${classId}/waitlist/${entryId}/promote`, {
       ...(overbook ? { overbook: true } : {}),
       ...extra,
@@ -179,12 +207,12 @@ export type AddToClassRefusal =
  * package that can't pay above all — is shown on the row, and the member keeps
  * their place.
  */
-export function addToClassRefusal(err: unknown, role: StaffRole): AddToClassRefusal {
+export function addToClassRefusal(err: unknown, role: StaffRole, timezone: string): AddToClassRefusal {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
   if (code === "waitlist_entry_not_found") {
     return { kind: "error", message: "This member is no longer on the waitlist." };
   }
-  const refusal = staffBookingRefusal(err, role);
+  const refusal = staffBookingRefusal(err, role, timezone);
   if (refusal.kind === "error") return refusal;
   return role === "admin"
     ? { kind: "full", message: "No seats left. Overbook?", canOverbook: true }

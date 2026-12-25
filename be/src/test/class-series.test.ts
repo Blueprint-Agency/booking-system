@@ -11,7 +11,7 @@ import {
 import { addDays, isoWeekday } from '../services/schedule/series-dates'
 
 /**
- * Class Series (#175), over real HTTP as a studio admin: preview, create,
+ * Class Series, over real HTTP as a studio admin: preview, create,
  * extend, end — and the classes it makes behaving like any class.
  *
  * Every row hangs off a room, a class type and an instructor made here, so no
@@ -134,7 +134,6 @@ describe('class series', { skip: integrationTestsEnabled ? false : SKIP_REASON }
     await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name LIKE ${`${TAG}%`}`)
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'classId' IN (SELECT id::text FROM classes WHERE class_type_id = ${classTypeId})`)
     await harness.db.execute(sql`DELETE FROM class_supporting_instructors WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM classes WHERE class_type_id = ${classTypeId}`)
     await harness.db.execute(sql`DELETE FROM class_series WHERE class_type_id = ${classTypeId}`)
@@ -178,6 +177,50 @@ describe('class series', { skip: integrationTestsEnabled ? false : SKIP_REASON }
       last_date: addDays(monday(0), 400),
     })
     assert.equal((await json(res, 400)).error, 'series_range_too_long')
+  })
+
+  test('SCH-41 a series whose first, last or excluded date has a five-digit year is refused 400 invalid_request with a sentence naming the field', async () => {
+    for (const [over, says] of [
+      [{ first_date: '20260-01-05' }, /first date/i],
+      [{ last_date: '20260-01-05' }, /last date/i],
+      [{ excluded_dates: ['20260-01-05'] }, /skipped date|excluded date/i],
+    ] as const) {
+      const body = await json(await send('/series/preview', admin.headers, 'POST', { ...template(), ...over }), 400)
+      assert.equal(body.error, 'invalid_request', JSON.stringify(body))
+      assert.match(String(body.message), says, JSON.stringify(body))
+      assert.match(String(body.message), /date like/i, JSON.stringify(body))
+    }
+  })
+
+  test('SCH-39 an instructor id sent in capitals is that instructor: a series naming them twice, or as main and supporting, is refused and nothing is created', async () => {
+    const twice = {
+      ...template(),
+      supporting_instructors: [
+        { instructor_id: helper.id, pay_sgd: 30 },
+        { instructor_id: helper.id.toUpperCase(), pay_sgd: 30 },
+      ],
+    }
+    const mainToo = { ...template(), supporting_instructors: [{ instructor_id: teacher.id.toUpperCase(), pay_sgd: 30 }] }
+    // The other side of the same comparison: the main instructor's id in capitals, and the same instructor in lower case as supporting.
+    const mainInCapitals = {
+      ...template(),
+      main_instructor_id: teacher.id.toUpperCase(),
+      supporting_instructors: [{ instructor_id: teacher.id.toLowerCase(), pay_sgd: 30 }],
+    }
+    for (const path of ['/series/preview', '/series']) {
+      assert.equal((await json(await send(path, admin.headers, 'POST', twice), 400)).error, 'duplicate_supporting_instructor')
+      assert.equal((await json(await send(path, admin.headers, 'POST', mainToo), 400)).error, 'supporting_instructor_duplicates_main')
+      assert.equal((await json(await send(path, admin.headers, 'POST', mainInCapitals), 400)).error, 'supporting_instructor_duplicates_main')
+    }
+    const made = await harness.db.select().from(schema.classSeries).where(eq(schema.classSeries.classTypeId, classTypeId))
+    assert.deepEqual(made, [])
+
+    const capitals = {
+      ...template(),
+      main_instructor_id: teacher.id.toUpperCase(),
+      supporting_instructors: [{ instructor_id: helper.id.toUpperCase(), pay_sgd: 30 }],
+    }
+    assert.equal((await json(await send('/series/preview', admin.headers, 'POST', capitals), 200)).dates.length, 4)
   })
 
   let seriesId!: string

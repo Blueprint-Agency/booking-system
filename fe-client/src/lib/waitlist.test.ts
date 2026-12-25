@@ -113,6 +113,13 @@ test("the package-selection refusals read as they do when booking", () => {
   assert.doesNotMatch(runsOut.msg, /once it has ended|next package/);
 });
 
+test("RFD-52 a join refused because the package is being refunded says so", () => {
+  assert.deepEqual(waitlistRefusal("package_refund_in_progress", {}), {
+    kind: "message",
+    msg: "This package is being refunded, so it can't be used.",
+  });
+});
+
 test("a join the class's package rule refuses says so and stops the row offering the line", () => {
   assert.deepEqual(waitlistRefusal("not_accepted", {}), {
     kind: "message",

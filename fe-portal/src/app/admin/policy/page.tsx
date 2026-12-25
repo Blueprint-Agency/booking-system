@@ -1,14 +1,17 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Save, Info, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Input, Label, PageHeader } from "@/components/ui";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { ptBookingWindowProblem } from "@/lib/pt-requests";
 
 interface PolicyState {
-  /** Whether cancellations past the count keep their credit (#318). */
+  /** Whether cancellations past the count keep their credit. */
   cancelCapEnabled: boolean;
   cancelCapCount: number;
   cancelCapCycleDays: number;
@@ -17,9 +20,9 @@ interface PolicyState {
   leaveCarryOverCapDays: number;
   studyLeaveCap: number;
   crossLocationRateSgd: number;
-  /** Whether members may split a purchase across two cards (#93). */
+  /** Whether members may split a purchase across two cards. */
   partPaymentEnabled: boolean;
-  /** How long before a session starts the door opens for check-in (#192). */
+  /** How long before a session starts the door opens for check-in. */
   checkInOpensMinutesBefore: number;
   bookInAdvanceDays: number;
   /** The earliest a member may propose a private session, in days after today. */
@@ -116,6 +119,7 @@ function diffGlobal(saved: PolicyState, draft: PolicyState) {
 
 export default function PolicyPage() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [policy, setPolicy] = useState<PolicyState>(emptyPolicy);
   const [draft, setDraft] = useState<PolicyState>(emptyPolicy);
   const [loading, setLoading] = useState(true);
@@ -272,12 +276,11 @@ export default function PolicyPage() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-3xl rounded-xl border border-error/30 bg-error/5 p-6 text-center">
-        <p className="text-sm text-error">Failed to load: {error}</p>
-        <Button size="sm" variant="ghost" onClick={load} className="mt-2">
-          Retry
-        </Button>
-      </div>
+      <LoadFailure
+        what="the cancellation policy"
+        onRetry={load}
+        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+      />
     );
   }
 
@@ -331,6 +334,7 @@ export default function PolicyPage() {
                 id="cap-count"
                 type="number"
                 min={0}
+                max={999}
                 disabled={!draft.cancelCapEnabled}
                 value={draft.cancelCapCount}
                 onChange={(e) =>
@@ -344,6 +348,7 @@ export default function PolicyPage() {
                 id="cap-cycle"
                 type="number"
                 min={1}
+                max={365}
                 disabled={!draft.cancelCapEnabled}
                 value={draft.cancelCapCycleDays}
                 onChange={(e) =>
@@ -445,6 +450,7 @@ export default function PolicyPage() {
                 id="class-window"
                 type="number"
                 min={0}
+                max={8760}
                 value={draft.classWindowHours}
                 onChange={(e) =>
                   setDraft({ ...draft, classWindowHours: Number(e.target.value) })
@@ -457,6 +463,7 @@ export default function PolicyPage() {
                 id="pt-window"
                 type="number"
                 min={0}
+                max={8760}
                 value={draft.ptWindowHours}
                 onChange={(e) =>
                   setDraft({ ...draft, ptWindowHours: Number(e.target.value) })
@@ -708,7 +715,7 @@ export default function PolicyPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs text-muted">
             {policy.updatedAt
-              ? `Last updated ${new Date(policy.updatedAt).toLocaleString()}`
+              ? `Last updated ${formatDateTime(timezone, policy.updatedAt)}`
               : "Not yet saved."}
           </span>
           <div className="flex gap-2">

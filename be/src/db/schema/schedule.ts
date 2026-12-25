@@ -458,8 +458,8 @@ export const workshopInstructors = pgTable(
 )
 
 // ============================================================================
-// workshop_tiers (§4e / §19) — capacity column REMOVED (derived via workshop_tier_days).
-// Pricing uses numeric(10,2) (was text in the old schema).
+// workshop_tiers (§4e / §19) — capacity is derived via workshop_tier_days, not stored.
+// Pricing uses numeric(10,2).
 // ============================================================================
 
 export const workshopTiers = pgTable(
@@ -524,8 +524,14 @@ export const workshopTierDays = pgTable(
 // scheduling, matching live availability and class type expertise.
 // ----------------------------------------------------------------------------
 // Circular-FK note: pt_requests.scheduled_pt_session_id → pt_sessions.id, while
-// pt_sessions.pt_request_id → pt_requests.id. The reverse FK is declared on
-// pt_sessions below; the pt_requests side is left as a plain uuid column.
+// pt_sessions.pt_request_id → pt_requests.id. Each side is nullable, which is
+// what lets a studio be written back — `transfer-order.ts` breaks the cycle on
+// one of them, `pt_requests.scheduled_pt_session_id`, written NULL and filled
+// in afterwards, and cleared first by a delete — and lets a member's request go
+// while the instructor's session stays. The
+// pt_sessions side is declared on pt_sessions below; this one names its
+// column through `AnyPgColumn`, which is how drizzle declares a reference to a
+// table not yet defined.
 // ============================================================================
 
 export const ptRequests = pgTable(
@@ -554,7 +560,7 @@ export const ptRequests = pgTable(
     coClientEmail: text('co_client_email'),
     message: text('message'),
     status: ptRequestStatusEnum('status').notNull().default('pending'),
-    // `portal` for a manual session's request (#334): written by staff and
+    // `portal` for a manual session's request: written by staff and
     // scheduled in the same transaction, with no slots, no expiry and no debit
     // of its own — each attendee's booking names the package that paid.
     origin: ptRequestOriginEnum('origin').notNull().default('member'),
@@ -564,9 +570,13 @@ export const ptRequests = pgTable(
     }),
     // When a pending request lapses. Null on a `portal` request, which is never pending.
     expiresAt: timestamp('expires_at', { withTimezone: true }),
-    // FK to pt_sessions.id added via a separate foreignKey() declaration below to break the
-    // circular reference at TS-declaration time.
-    scheduledPtSessionId: uuid('scheduled_pt_session_id'),
+    // The session this request was scheduled as. `restrict`, like every reference
+    // that is not a row's own child: nothing deletes a session (a cancel flips
+    // its lifecycle), so a delete that would leave a request naming nothing is
+    // refused rather than quietly clearing the request's pointer.
+    scheduledPtSessionId: uuid('scheduled_pt_session_id').references((): AnyPgColumn => ptSessions.id, {
+      onDelete: 'restrict',
+    }),
     // The client_packages row debited at submit, so a cancel-while-pending refunds the exact package.
     debitedClientPackageId: uuid('debited_client_package_id').references(() => clientPackages.id, {
       onDelete: 'restrict',
@@ -586,11 +596,11 @@ export const ptRequests = pgTable(
     resolvedByStaffId: uuid('resolved_by_staff_id').references(() => staffUsers.id, {
       onDelete: 'restrict',
     }),
-    // Who cancelled it (#352): the member, a staff member, or the studio's
+    // Who cancelled it: the member, a staff member, or the studio's
     // machinery — an expiry, a Complimentary Package's Remove. A pending
     // request has no `cancellations` row, so this is its only record of who:
     // a Remove names its admin in `resolved_by_staff_id`, yet is no staff
-    // cancel. Null while live, and on a request cancelled before #352.
+    // cancel. Null while live, and on a request cancelled before the source was recorded.
     cancelSource: cancellationSourceEnum('cancel_source'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -602,6 +612,7 @@ export const ptRequests = pgTable(
     debitedClientPackageIdFkIdx: index('pt_requests_debited_client_package_id_fk_idx').on(table.debitedClientPackageId),
     locationIdFkIdx: index('pt_requests_location_id_fk_idx').on(table.locationId),
     resolvedByStaffIdFkIdx: index('pt_requests_resolved_by_staff_id_fk_idx').on(table.resolvedByStaffId),
+    scheduledPtSessionIdFkIdx: index('pt_requests_scheduled_pt_session_id_fk_idx').on(table.scheduledPtSessionId),
     statusCreatedIdx: index('pt_requests_status_created_idx').on(table.tenantId, table.status, table.createdAt),
     clientStatusIdx: index('pt_requests_client_status_idx').on(table.tenantId, table.clientId, table.status),
     // Backs the portal's location-scoped pending-request list.
@@ -656,7 +667,7 @@ export const ptSessions = pgTable(
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
     // UNIQUE — every session is scheduled from a request. Null only once the member who
-    // made the request is permanently deleted (#144): the request goes with them, and
+    // made the request is permanently deleted: the request goes with them, and
     // the session, which is the instructor's and any partner's too, stays. No DB FK
     // declared here to avoid the circular FK at create time; it is added below via foreignKey().
     ptRequestId: uuid('pt_request_id'),
@@ -734,25 +745,6 @@ export const ptSessions = pgTable(
     ),
   }),
 )
-
-// NOTE: The reverse FK from pt_requests.scheduled_pt_session_id → pt_sessions.id is NOT
-// declarable inside the `ptRequests` pgTable builder (the `ptSessions` symbol is not yet
-// resolved at that point and forward declaration in JS module scope is messy). drizzle-kit
-// 0.31.x does not currently emit an "add FK" follow-up SQL for table-level foreignKey() refs
-// that are declared on the OTHER table.
-//
-// TODO (migration hand-edit): append the following to the generated 0001_*.sql after
-// pt_sessions is created:
-//
-//   ALTER TABLE pt_requests
-//     ADD CONSTRAINT pt_requests_scheduled_pt_session_fk
-//     FOREIGN KEY (scheduled_pt_session_id)
-//     REFERENCES pt_sessions(id)
-//     ON DELETE SET NULL
-//     DEFERRABLE INITIALLY DEFERRED;
-//
-// The DEFERRABLE clause lets us insert a pt_sessions row inside a transaction that also
-// updates pt_requests.scheduled_pt_session_id without tripping a sequencing failure.
 
 // ============================================================================
 // pt_session_clients — unchanged (M:N supports 2-on-1)
@@ -916,8 +908,9 @@ export const corporateRequests = pgTable(
       .references(() => corporatePackages.id, { onDelete: 'restrict' }),
     status: corporateRequestStatusEnum('status').notNull().default('pending'),
     // The Purchase that paid for it, so refunding the Purchase can close the
-    // request. Null on a request made before the link existed, and on one made
-    // without a purchase.
+    // request. Null on a request made before the link existed, on one made
+    // without a purchase, and on a duplicate whose Purchase migration 0137 left
+    // with another request.
     purchaseId: uuid('purchase_id').references((): AnyPgColumn => purchases.id, {
       onDelete: 'restrict',
     }),
@@ -942,6 +935,9 @@ export const corporateRequests = pgTable(
     clientIdFkIdx: index('corporate_requests_client_id_fk_idx').on(table.clientId),
     corporatePackageIdFkIdx: index('corporate_requests_corporate_package_id_fk_idx').on(table.corporatePackageId),
     purchaseIdFkIdx: index('corporate_requests_purchase_id_fk_idx').on(table.purchaseId),
+    purchaseUnique: uniqueIndex('corporate_requests_purchase_unique')
+      .on(table.tenantId, table.purchaseId)
+      .where(sql`${table.purchaseId} IS NOT NULL`),
     resolvedByStaffIdFkIdx: index('corporate_requests_resolved_by_staff_id_fk_idx').on(table.resolvedByStaffId),
     statusCreatedIdx: index('corporate_requests_status_created_idx').on(
       table.tenantId,

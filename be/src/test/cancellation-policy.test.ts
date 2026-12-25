@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 
 const run = Date.now().toString(36)
@@ -16,7 +16,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /**
- * The cancellation policy over real HTTP (#214): when a member's cancel returns
+ * The cancellation policy over real HTTP: when a member's cancel returns
  * the credit, when it is refused, when it is recorded but forfeited, and what
  * an Admin's cancel — of one booking or of a whole class — puts back.
  *
@@ -215,7 +215,7 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
   const cancel = (who: Member, bookingId: string) =>
     harness.app.request(`/api/v1/me/bookings/${bookingId}`, { method: 'DELETE', headers: who.headers })
 
-  /** An admin's cancel, choosing Return credit — what every admin cancel did before #320 asked. */
+  /** An admin's cancel, choosing Return credit. */
   const adminCancel = (as: Record<string, string>, bookingId: string) =>
     harness.app.request(`/api/v1/portal/admin/bookings/${bookingId}/cancel`, {
       method: 'POST',
@@ -279,6 +279,9 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
 
   const ptCancel = (who: Member, requestId: string) =>
     harness.app.request(`/api/v1/me/pt-sessions/${requestId}/cancel`, { method: 'POST', headers: who.headers })
+
+  const adminPtCancel = (as: Record<string, string>, requestId: string) =>
+    harness.app.request(`/api/v1/portal/admin/pt-sessions/${requestId}/cancel`, { method: 'POST', headers: as })
 
   const instructorPtCancel = (as: Record<string, string>, requestId: string) =>
     harness.app.request(`/api/v1/portal/instructor/pt-requests/${requestId}/cancel`, { method: 'POST', headers: as })
@@ -375,6 +378,51 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     return ids
   }
 
+  type HarnessTx = Parameters<Parameters<TestApp['db']['transaction']>[0]>[0]
+
+  const bothInFlight = (
+    packageIds: string[],
+    first: () => Response | Promise<Response>,
+    second: () => Response | Promise<Response>,
+  ) =>
+    bothQueuedBehind(
+      tx => tx.select({ id: schema.clientPackages.id }).from(schema.clientPackages).where(inArray(schema.clientPackages.id, packageIds)).for('update'),
+      first,
+      second,
+    )
+
+  async function bothQueuedBehind(
+    hold: (tx: HarnessTx) => Promise<unknown>,
+    first: () => Response | Promise<Response>,
+    second: () => Response | Promise<Response>,
+  ): Promise<[Response, Response]> {
+    const responses = await harness.db.transaction(async tx => {
+      const [holder] = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
+      await hold(tx)
+      const queued = async (calls: number) => {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const [waiting] = await tx.execute<{ n: number }>(sql`
+            WITH RECURSIVE queue(pid) AS (
+              SELECT pid FROM pg_locks WHERE NOT granted AND ${holder!.pid}::int = ANY(pg_blocking_pids(pid))
+              UNION
+              SELECT l.pid FROM pg_locks l, queue q WHERE NOT l.granted AND q.pid = ANY(pg_blocking_pids(l.pid))
+            )
+            SELECT count(*)::int AS n FROM queue`)
+          if (waiting!.n >= calls) return
+          assert.ok(Date.now() < deadline, `cancel ${calls} never queued behind the held rows`)
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      }
+      const firstResponse = first()
+      await queued(1)
+      const secondResponse = second()
+      await queued(2)
+      return [firstResponse, secondResponse] as const
+    })
+    return Promise.all(responses)
+  }
+
   before(async () => {
     harness = await startTestApp()
     schema = await import('../db/schema')
@@ -395,14 +443,13 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const workshops = sql`SELECT id FROM workshops WHERE name = ${WORKSHOP_NAME}`
     const ptRequests = sql`SELECT id FROM pt_requests WHERE client_id IN (${clients})`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'cancelledByStaffId' IN (SELECT id::text FROM (${staff}) s)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_supporting_instructors WHERE pt_session_id IN (SELECT id FROM pt_sessions WHERE pt_request_id IN (${ptRequests}))`)
+    await harness.db.execute(sql`UPDATE pt_requests SET scheduled_pt_session_id = NULL WHERE id IN (${ptRequests})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE pt_request_id IN (${ptRequests})`)
     await harness.db.execute(sql`DELETE FROM pt_request_slots WHERE pt_request_id IN (${ptRequests})`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
@@ -513,8 +560,8 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     assert.equal(await balanceOf(bundle), 1)
     await assertLedger(bundle)
 
-    // Too late to move the other for free: it is a late cancel like any other
-    // (#318) — the place is freed and the credit stays spent.
+    // Too late to move the other for free — it is a late cancel like any other:
+    // the place is freed and the credit stays spent.
     harness.clock.set(shifted(t0, 5 * DAY - classWindowHours * HOUR + MINUTE))
     const lateCancel = await expectStatus(await cancel(dee, lateBooking), 200)
     assert.equal(lateCancel.refund_outcome, 'forfeited')
@@ -575,7 +622,7 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     assert.equal(record.refundFired, false)
 
     // Late and over the cap: both reasons, and the late cancel goes through
-    // (#318) with nothing — not even part of the two credits — coming back.
+    // with nothing — not even part of the two credits — coming back.
     harness.clock.set(lateAt)
     assert.equal((await judge(lateAt)).reason, 'late_and_over_cap')
     assert.equal((await judge(lateAt)).refund, 'forfeit')
@@ -685,6 +732,151 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     assert.equal(record.refundFired, false)
   })
 
+  test('CXL-67 two in-time class cancels by one member at once, one short of the cap: one returns its credit and the other forfeits', async () => {
+    try {
+      await expectStatus(await patchPolicy(one.admin.headers, { cancel_cap_count: 2 }), 200)
+      const t0 = aWeekOut()
+      harness.clock.set(t0)
+      const ray = await member(one, 'ray')
+      const bundle = await give(one, ray, 'credit_bundle', { credits: 10 })
+      await cancelInTime(one, ray, t0, 1)
+      const first = await bookOk(ray, await addClass(one, shifted(t0, 6 * DAY)))
+      const second = await bookOk(ray, await addClass(one, shifted(t0, 7 * DAY)))
+      assert.equal(await balanceOf(bundle), 8)
+
+      const responses = await bothInFlight([bundle], () => cancel(ray, first), () => cancel(ray, second))
+      const outcomes = await Promise.all(responses.map(async res => (await expectStatus(res, 200)).refund_outcome))
+      assert.deepEqual(outcomes.sort(), ['credit_returned', 'forfeited'])
+      assert.equal(await balanceOf(bundle), 9)
+      await assertLedger(bundle)
+      const records = [await cancellationOf(first), await cancellationOf(second)]
+      assert.deepEqual(records.map(r => r?.wasWithinCap).sort(), [false, true])
+      assert.deepEqual(records.map(r => r?.refundFired).sort(), [false, true])
+    } finally {
+      await restorePolicies()
+    }
+  })
+
+  test('CXL-67 a class cancel and a PT cancel by one member at once, one short of the shared cap: one is refunded and the other forfeits', async () => {
+    try {
+      await expectStatus(await patchPolicy(one.admin.headers, { cancel_cap_count: 2 }), 200)
+      const t0 = aWeekOut()
+      harness.clock.set(t0)
+      const sid = await member(one, 'sid')
+      const bundle = await give(one, sid, 'credit_bundle', { credits: 10 })
+      const pack = await give(one, sid, 'pt', { credits: 3 })
+      await cancelInTime(one, sid, t0, 1)
+      const bookingId = await bookOk(sid, await addClass(one, shifted(t0, 6 * DAY)))
+      const requestId = await ptRequestOk(sid, one, pack)
+      await schedulePt(one, requestId, ptStart(t0, 4))
+      assert.equal(await balanceOf(bundle), 9)
+      assert.equal(await balanceOf(pack), 2)
+
+      const [classRes, ptRes] = await bothInFlight(
+        [bundle, pack],
+        () => cancel(sid, bookingId),
+        () => ptCancel(sid, requestId),
+      )
+      const creditBack = (await expectStatus(classRes, 200)).refund_outcome === 'credit_returned'
+      const sessionBack = (await expectStatus(ptRes, 200)).refundOutcome === 'session_returned'
+      assert.notEqual(creditBack, sessionBack, 'exactly one of the two is refunded')
+      assert.equal(await balanceOf(bundle), creditBack ? 10 : 9)
+      assert.equal(await balanceOf(pack), sessionBack ? 3 : 2)
+      await assertLedger(bundle)
+      await assertLedger(pack)
+      const records = [await cancellationOf(bookingId), await cancellationOf((await ptBookingOf(requestId)).id)]
+      assert.deepEqual(records.map(r => r?.wasWithinCap).sort(), [false, true])
+      assert.deepEqual(records.map(r => r?.refundFired).sort(), [false, true])
+    } finally {
+      await restorePolicies()
+    }
+  })
+
+  test('PT-136 a member cancels their private session’s booking while an Admin cancels its request: the two take turns, and the session comes back once', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const wes = await member(one, 'wes')
+    const pack = await give(one, wes, 'pt', { credits: 3 })
+    const requestId = await ptRequestOk(wes, one, pack)
+    await schedulePt(one, requestId, ptStart(t0, 4))
+    const booking = await ptBookingOf(requestId)
+    assert.equal(await balanceOf(pack), 2)
+
+    const [bookingRes, requestRes] = await bothInFlight(
+      [pack],
+      () => cancel(wes, booking.id),
+      () => adminPtCancel(one.admin.headers, requestId),
+    )
+    assert.equal((await expectStatus(bookingRes, 200)).refund_outcome, 'session_returned')
+    await expectStatus(requestRes, 200)
+
+    assert.equal(await balanceOf(pack), 3)
+    assert.equal((await refundsOn(pack)).length, 1)
+    await assertLedger(pack)
+    assert.equal((await cancellationOf(booking.id))?.refundFired, true)
+    const [request] = await harness.db.select().from(schema.ptRequests).where(eq(schema.ptRequests.id, requestId))
+    assert.equal(request?.status, 'cancelled_after_scheduled')
+    const [session] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.id, booking.ptSessionId!))
+    assert.equal(session?.lifecycle, 'cancelled')
+  })
+
+  test('PT-137 a member cancels their private session’s booking while an Admin changes it to two-to-one: the two take turns, the change is refused session_cancelled, and nothing is debited for it', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const abe = await member(one, 'abe')
+    const xan = await member(one, 'xan')
+    const pack = await give(one, abe, 'pt', { credits: 3 })
+    const requestId = await ptRequestOk(abe, one, pack)
+    await schedulePt(one, requestId, ptStart(t0, 4))
+    const booking = await ptBookingOf(requestId)
+    assert.equal(await balanceOf(pack), 2)
+
+    const [bookingRes, retypeRes] = await bothInFlight(
+      [pack],
+      () => cancel(abe, booking.id),
+      () =>
+        harness.app.request(`/api/v1/portal/admin/pt-sessions/sessions/${booking.ptSessionId}`, {
+          method: 'PATCH',
+          headers: { ...one.admin.headers, ...json },
+          body: JSON.stringify({ session_type: '2on1', co_client_id: xan.clientId }),
+        }),
+    )
+    assert.equal((await expectStatus(bookingRes, 200)).refund_outcome, 'session_returned')
+    await expectStatus(retypeRes, 409, 'session_cancelled')
+
+    assert.equal(await balanceOf(pack), 3)
+    assert.equal((await refundsOn(pack)).length, 1)
+    await assertLedger(pack)
+    const onSession = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.ptSessionId, booking.ptSessionId!))
+    assert.deepEqual(onSession.map(b => [b.clientId, b.state]), [[abe.clientId, 'cancelled']])
+    const [session] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.id, booking.ptSessionId!))
+    assert.equal(session?.lifecycle, 'cancelled')
+    assert.equal(session?.sessionType, '1on1')
+  })
+
+  test('CXL-68 an Admin cancels a whole class while a member cancels their booking on it: the two take turns, and the credit comes back once', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const cal = await member(one, 'cal')
+    const bundle = await give(one, cal, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one, shifted(t0, 3 * DAY))
+    const bookingId = await bookOk(cal, classId)
+    assert.equal(await balanceOf(bundle), 4)
+
+    const [classRes, bookingRes] = await bothQueuedBehind(
+      tx => tx.select({ id: schema.classes.id }).from(schema.classes).where(eq(schema.classes.id, classId)).for('update'),
+      () => adminCancelClass(one.admin.headers, classId),
+      () => cancel(cal, bookingId),
+    )
+    await expectStatus(classRes, 200)
+    await expectStatus(bookingRes, 409, 'not_cancellable')
+
+    assert.equal(await balanceOf(bundle), 5)
+    assert.equal((await refundsOn(bundle)).length, 1)
+    await assertLedger(bundle)
+    assert.equal((await bookingRow(bookingId)).state, 'cancelled')
+  })
+
   test('CXL-15 no-shows and admin-made cancellations in the cycle do not count: the member’s early cancel is refunded', async () => {
     const t0 = aWeekOut()
     const { cancelCapCount, cancelCapCycleDays } = await policyOf(one)
@@ -780,6 +972,42 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
       assert.equal((await ptBookingOf(requestId)).state, 'confirmed')
       assert.equal(await balanceOf(pack), 1)
       await assertLedger(pack)
+    } finally {
+      await restorePolicies()
+    }
+  })
+
+  test('CXL-66 a cap, cycle or window past its most is refused with a reason an Admin can read, not a server error, and the policy is unchanged', async () => {
+    try {
+      const before = await policyOf(one)
+      for (const body of [
+        { class_window_hours: 99_999_999_999 },
+        { cancel_cap_cycle_days: 99_999_999_999 },
+        { pt_window_hours: 99_999_999_999 },
+        { cancel_cap_count: 99_999_999_999 },
+        { class_window_hours: 8_761 },
+        { pt_window_hours: 8_761 },
+        { cancel_cap_cycle_days: 366 },
+        { cancel_cap_count: 1_000 },
+      ]) {
+        const refused = await expectStatus(await patchPolicy(one.admin.headers, body), 400, 'invalid_policy')
+        assert.equal(typeof refused.message, 'string', JSON.stringify(body))
+      }
+      const after = await policyOf(one)
+      assert.deepEqual(
+        [after.classWindowHours, after.ptWindowHours, after.cancelCapCycleDays, after.cancelCapCount],
+        [before.classWindowHours, before.ptWindowHours, before.cancelCapCycleDays, before.cancelCapCount],
+      )
+
+      // Each most is itself a policy.
+      const saved = await expectStatus(
+        await patchPolicy(one.admin.headers, { class_window_hours: 8_760, pt_window_hours: 8_760, cancel_cap_cycle_days: 365, cancel_cap_count: 999 }),
+        200,
+      )
+      assert.deepEqual(
+        [saved.class_window_hours, saved.pt_window_hours, saved.cancel_cap_cycle_days, saved.cancel_cap_count],
+        [8_760, 8_760, 365, 999],
+      )
     } finally {
       await restorePolicies()
     }
@@ -995,7 +1223,7 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     await assertLedger(bundle)
   })
 
-  test('CXL-26 an Instructor cancelling their own PT session returns it to the member’s package and raises an Inbox item', async () => {
+  test('CXL-26 an Instructor cancelling their own PT session returns it to the member’s package', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const { ptWindowHours } = await policyOf(one)
@@ -1027,18 +1255,10 @@ describe('cancellation policy over HTTP', { skip: integrationTestsEnabled ? fals
     const record = await cancellationOf(booking.id)
     assert.ok(record)
     assert.equal(record.kind, 'pt')
-    // Staff-made, so it never counts toward the member's cap. Whether it should
-    // read `instructor` like the class path rather than today's `admin` is #239.
+    // Staff-made, so it never counts toward the member's cap; its `source` is not
+    // pinned beyond being something other than `client`.
     assert.notEqual(record.source, 'client')
     assert.equal(record.refundFired, true)
-
-    const inbox = await harness.db
-      .select()
-      .from(schema.inboxItems)
-      .where(and(eq(schema.inboxItems.tenantId, one.id), sql`${schema.inboxItems.payload}->>'ptRequestId' = ${requestId}`))
-    assert.equal(inbox.length, 1)
-    assert.equal(inbox[0]!.type, 'admin_cancel_class_pt')
-    assert.equal((inbox[0]!.payload as Record<string, unknown>).actorStaffId, one.instructor.id)
   })
 
   test('CXL-28, CXL-29, CXL-30 an Admin cancelling a class stamps it and cancels every booking: credits back in full whatever the window or cap, Unlimited ones n_a', async () => {

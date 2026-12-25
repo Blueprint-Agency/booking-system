@@ -10,7 +10,7 @@
  */
 
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import { db } from '../../db'
+import { afterCommit, db } from '../../db'
 import { clients } from '../../db/schema/identity'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { clientPackages, ptPackages } from '../../db/schema/packages'
@@ -18,13 +18,16 @@ import { ptRequests, ptRequestSlots } from '../../db/schema/schedule'
 import { ptBookingConfig } from '../../db/schema/policy'
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { DEFAULT_PT_BOOKING_CONFIG } from '../../db/seed/policy'
-import { sweepExpired } from '../packages/activation'
+import { assertPackageCoversSession, sweepExpired } from '../packages/activation'
 import { debitCredits, type Tx } from '../packages/ledger'
 import { ptSessionCost } from './cost'
-import { daysBetween, sgToday } from '../../lib/time'
+import { daysBetween, instantAt, localDate, plusCalendarDays } from '../../lib/studio-time'
 import { now as clockNow } from '../../lib/clock'
+import { sendPtRequestSubmittedEmail } from '../notifications/send-pt-request-email'
+import { tenantTimezone } from '../tenants/tenants'
+import { entitiesMatch } from '../catalog/entity-rules'
 
-/** The days after today, in Singapore, a member may propose a private session on. */
+/** The days after today, on the studio's clock, a member may propose a private session on. */
 export interface PtBookingWindow {
   /** Earliest: at least this many days after today. */
   minDays: number
@@ -55,9 +58,9 @@ export async function readPtBookingWindow(tenantId: string): Promise<PtBookingWi
 }
 
 export interface PtRequestSlotInput {
-  /** YYYY-MM-DD (local Singapore date). */
+  /** YYYY-MM-DD (the studio's calendar date). */
   proposedDate: string
-  /** HH:mm 24h, local. */
+  /** HH:mm 24h, a wall-clock time at the studio. */
   startTime: string
   /**
    * HH:mm 24h, local. Retired — members now propose a start time only — but
@@ -95,11 +98,12 @@ export async function submitPtRequest(
 ): Promise<{ ptRequestId: string }> {
   if (input.slots.length === 0) throw new BadRequestError('no_slots')
   const window = await readPtBookingWindow(tenantId)
-  // The studio's Book in advance window, counted in Singapore days from today:
-  // no sooner than its minimum, so it has time to arrange the session, and no
-  // later than its maximum.
+  // The studio's Book in advance window, counted in the studio's calendar days
+  // from today: no sooner than its minimum, so it has time to arrange the
+  // session, and no later than its maximum.
   // The app's clock (lib/clock), like every other rule that turns on "now".
-  const today = sgToday(clockNow())
+  const timezone = await tenantTimezone(tenantId)
+  const today = localDate(timezone, clockNow())
   for (const s of input.slots) {
     const daysAhead = daysBetween(today, s.proposedDate)
     if (daysAhead < window.minDays) {
@@ -113,7 +117,7 @@ export async function submitPtRequest(
   if (input.sessionType === '2on1' && !input.partner) throw new BadRequestError('partner_required')
   if (input.sessionType === '1on1' && input.partner) throw new BadRequestError('partner_not_allowed')
 
-  return db.transaction(async tx => {
+  const submitted = await db.transaction(async tx => {
     // The same clock the window above was read on, so a request's expiry, the
     // expiry sweep and the dates it was allowed agree.
     const now = clockNow()
@@ -126,8 +130,11 @@ export async function submitPtRequest(
         kind: clientPackages.kind,
         active: clientPackages.active,
         expiresAt: clientPackages.expiresAt,
+        durationMonths: clientPackages.durationMonths,
+        validityDays: clientPackages.validityDays,
         remaining: clientPackages.creditsOrSessionsRemaining,
         sessionType: ptPackages.sessionType,
+        entityId: ptPackages.entityId,
       })
       .from(clientPackages)
       .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
@@ -147,10 +154,24 @@ export async function submitPtRequest(
     if (pkg.kind !== 'pt') throw new BadRequestError('not_a_pt_package')
     if (pkg.sessionType !== input.sessionType) throw new BadRequestError('session_type_mismatch')
 
-    await assertOwnReferences(tx, tenantId, input)
+    const classTypeEntityId = await assertOwnReferencesAndReadClassTypeEntity(tx, tenantId, input)
+    // The Class Type is in the paying package's Entity (be/CONTEXT.md § Entity).
+    // A package or Class Type with no Entity restricts nothing, as before
+    // Entities, and a request naming no Class Type has nothing to check. Before
+    // anything is debited or written.
+    if (!entitiesMatch(pkg.entityId, classTypeEntityId)) {
+      throw new ConflictError('class_type_not_in_entity', {
+        class_type_id: input.classTypeId,
+        client_package_id: pkg.id,
+      })
+    }
 
     const notExpired = pkg.expiresAt === null || pkg.expiresAt > now
     if (!pkg.active || !notExpired) throw new ConflictError('package_not_consumable')
+    // A proposed slot is a wall-clock time at the studio.
+    for (const s of input.slots) {
+      assertPackageCoversSession(pkg, instantAt(timezone, s.proposedDate, s.startTime), now, timezone)
+    }
 
     // The member picks which PT package pays, and any number may run at once
     // (be/docs/adr/0010). A Dormant pick stays Dormant: a PT package Activates
@@ -161,12 +182,14 @@ export async function submitPtRequest(
     const cost = ptSessionCost(input.sessionType)
     if ((pkg.remaining ?? 0) < cost) throw new ConflictError('insufficient_pt_credit')
 
-    const expiresAt = new Date(now)
-    expiresAt.setDate(expiresAt.getDate() + window.maxDays)
+    // The request waits as many calendar days as the window reaches ahead, at
+    // the same time of day on the studio's clock.
+    const expiresAt = plusCalendarDays(timezone, now, window.maxDays)
 
     // Debit through the credit ledger: it re-derives `active` and writes the
     // credit-movement audit row, so the cancel/expiry refund is reversible to
-    // the exact package (backend-architecture §4, parity with classes).
+    // the exact package (backend-architecture §4, parity with classes). It also
+    // refuses a package being refunded (`package_refund_in_progress`).
     await debitCredits(tx, {
       tenantId,
       clientId: input.clientId,
@@ -206,6 +229,9 @@ export async function submitPtRequest(
 
     return { ptRequestId: req!.id }
   })
+  // Once the request has committed: the requester is told it was received.
+  afterCommit(() => sendPtRequestSubmittedEmail(tenantId, submitted.ptRequestId))
+  return submitted
 }
 
 /**
@@ -218,8 +244,16 @@ export async function submitPtRequest(
  * And each is still in use (be-client.md §4d step 1): an archived or deleted
  * Location or class type is refused as a missing one is, and the partner must
  * pass `assertPartnerEligible`, the rule linking a partner later applies.
+ *
+ * Returns the Entity of the class type it has just read, so the caller checks it
+ * against the paying package's without a second read: null when no class type is
+ * named or the one named has no Entity.
  */
-async function assertOwnReferences(tx: Tx, tenantId: string, input: PtRequestInput): Promise<void> {
+async function assertOwnReferencesAndReadClassTypeEntity(
+  tx: Tx,
+  tenantId: string,
+  input: PtRequestInput,
+): Promise<string | null> {
   const [location] = await tx
     .select({ id: locations.id })
     .from(locations)
@@ -234,9 +268,10 @@ async function assertOwnReferences(tx: Tx, tenantId: string, input: PtRequestInp
     .limit(1)
   if (!location) throw new NotFoundError('location_not_found')
 
+  let classTypeEntityId: string | null = null
   if (input.classTypeId) {
     const [classType] = await tx
-      .select({ id: classTypes.id })
+      .select({ id: classTypes.id, entityId: classTypes.entityId })
       .from(classTypes)
       .where(
         and(
@@ -248,6 +283,7 @@ async function assertOwnReferences(tx: Tx, tenantId: string, input: PtRequestInp
       )
       .limit(1)
     if (!classType) throw new NotFoundError('class_type_not_found')
+    classTypeEntityId = (classType.entityId as string | null) ?? null
   }
 
   if (input.partner?.kind === 'existing') {
@@ -259,6 +295,7 @@ async function assertOwnReferences(tx: Tx, tenantId: string, input: PtRequestInp
     if (!partner) throw new NotFoundError('partner_client_not_found')
     assertPartnerEligible(input.clientId, partner)
   }
+  return classTypeEntityId
 }
 
 /**

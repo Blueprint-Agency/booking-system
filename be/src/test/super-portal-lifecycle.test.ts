@@ -9,7 +9,7 @@ const DOMAIN = `${run}.lifecycle.test`
 const OPERATOR = `operator@${DOMAIN}`
 
 /**
- * A studio's life as the super portal runs it, over real HTTP (#365): creating
+ * A studio's life as the super portal runs it, over real HTTP: creating
  * one and the addresses it may not take, suspending and reactivating it, giving
  * it its first Admin, following its imports and setting its Term.
  *
@@ -183,7 +183,7 @@ describe('super portal studio lifecycle', { skip: integrationTestsEnabled ? fals
     const taken = await throwawayStudio('life-taken')
     const firstAdmin = `first-admin@${DOMAIN}`
     const create = (slug: string) =>
-      platform('POST', '/tenants', { slug, name: 'Lifecycle refused', admin_email: firstAdmin, term_months: 3 })
+      platform('POST', '/tenants', { slug, name: 'Lifecycle refused', timezone: 'Asia/Singapore', admin_email: firstAdmin, term_months: 3 })
 
     // The reserved list as be/CONTEXT.md § Slug names it, and the browser journeys' prefix.
     const reserved = ['admin', 'api', 'portal', 'www', 'dev', 'staging', 'app', 'mail', 'clerk', 'assets']
@@ -226,14 +226,14 @@ describe('super portal studio lifecycle', { skip: integrationTestsEnabled ? fals
     const shortest = `l${run.slice(-2)}`
     const longest = `life-${run}-${'x'.repeat(63 - `life-${run}-`.length)}`
     for (const slug of [shortest, longest]) {
-      const created = expectReply(await platform('POST', '/tenants', { slug, name: 'Lifecycle bound' }), 201, undefined, slug)
+      const created = expectReply(await platform('POST', '/tenants', { slug, name: 'Lifecycle bound', timezone: 'Asia/Singapore' }), 201, undefined, slug)
       throwaways.push({ id: created.tenant.id, slug })
       assert.equal(created.tenant.slug, slug)
       assert.ok(await tenantBySlug(slug), `${slug} is a studio`)
     }
 
     // Only the Platform administrator creates a studio.
-    await refusedToOutsiders('POST', '/tenants', { slug: `life-outsider-${run}`, name: 'Lifecycle outsider' })
+    await refusedToOutsiders('POST', '/tenants', { slug: `life-outsider-${run}`, name: 'Lifecycle outsider', timezone: 'Asia/Singapore' })
     assert.equal(await tenantBySlug(`life-outsider-${run}`), null)
   })
 
@@ -554,5 +554,35 @@ describe('super portal studio lifecycle', { skip: integrationTestsEnabled ? fals
     const row = await tenantBySlug(studio.slug)
     assert.deepEqual({ start_date: row!.termStartDate, end_date: row!.termEndDate }, kept)
     assert.equal(row!.status, 'active')
+  })
+
+  test('SUP-37 a New studio, first Admin or Term form with a studio or admin name past 200 characters, an email that is not one, or a start date with a five-digit year, is refused 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
+    const studio = await throwawayStudio('life-sentences')
+    const sentence = (reply: Reply, says: RegExp, what: string) => {
+      expectReply(reply, 400, 'invalid_request', what)
+      assert.match(String(reply.body?.message), says, `${what}: ${JSON.stringify(reply.body)}`)
+    }
+    const create = (over: Record<string, unknown>) =>
+      platform('POST', '/tenants', { slug: `life-said-${run}`, name: 'Lifecycle said', timezone: 'Asia/Singapore', admin_email: `said@${DOMAIN}`, term_months: 3, ...over })
+    await writesNothing('every refused form', async () => {
+      sentence(await create({ name: 'n'.repeat(201) }), /studio name.*200/i, 'a long studio name')
+      sentence(await create({ name: '' }), /studio name/i, 'a blank studio name')
+      sentence(await create({ admin_name: 'n'.repeat(201) }), /admin.*name.*200/i, 'a long admin name')
+      sentence(
+        await platform('POST', `/tenants/${studio.id}/admin`, { admin_email: 'not an email' }),
+        /email address/i,
+        'an invite to an address that is not one',
+      )
+      sentence(
+        await platform('POST', `/tenants/${studio.id}/admin`, { admin_email: `said@${DOMAIN}`, admin_name: 'n'.repeat(201) }),
+        /admin.*name.*200/i,
+        'an invite with a long name',
+      )
+      sentence(
+        await platform('PUT', `/tenants/${studio.id}/term`, { start_date: '20310-05-10', months: 3 }),
+        /date/i,
+        'a five-digit year',
+      )
+    })
   })
 })

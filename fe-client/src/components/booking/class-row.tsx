@@ -3,18 +3,19 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarX, Check, UserRound, MapPin, Loader2, Lock, Ticket, X } from "lucide-react";
-import { cn, formatDate, formatSgd } from "@/lib/utils";
+import { CalendarX, Check, MapPin, Loader2, Lock, Ticket, X } from "lucide-react";
+import { cn, formatSgd } from "@/lib/utils";
+import { Avatar } from "@/components/ui/avatar";
 import { Select } from "@/components/ui/select";
 import { Portal } from "@/components/ui/portal";
 import { ApiError, apiErrorCode as errCode, useApi } from "@/lib/api";
-import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy } from "@/lib/booking-copy";
+import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy, refundInProgressCopy } from "@/lib/booking-copy";
 import { RESTRICTED_HINT } from "@/lib/package-rule";
 import { bookSignInPath } from "@/lib/book-return";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
-import { formatClassTime, type ApiClassCard, type ClassEntitlements } from "@/lib/classes";
+import { type ApiClassCard, type ClassEntitlements } from "@/lib/classes";
 import { clashButton, clashFromBody, clashNote, clashRefusal, type ApiClash } from "@/lib/clash";
 import { credits, planCoverage } from "@/lib/package-picker";
 import {
@@ -39,12 +40,15 @@ import {
 import { toast } from "sonner";
 import { LeaveWaitlistDialog } from "@/components/booking/leave-waitlist-dialog";
 import { ConfirmBookingSheet } from "@/components/booking/confirm-booking-sheet";
+import { packagesHref } from "@/lib/entities";
 import { ClassDetailOverlay } from "@/components/booking/class-detail-overlay";
 import { BookedCelebration } from "@/components/booking/booked-celebration";
 import { CancelBookingDialog, type CancelOutcome } from "@/components/account/cancel-booking-dialog";
 import type { ApiBooking } from "@/components/account/class-bookings";
 import { canCancelClass } from "@/lib/cancellation-copy";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
+import { formatClassTime, formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 /** `POST /me/bookings/class`: the booking, and the package that paid for it. */
 interface BookClassResponse {
@@ -81,6 +85,7 @@ export function ClassRow({
   /** The automatic Book Now has been taken. */
   onAutoBooked?: () => void;
 }) {
+  const tz = useStudioZone();
   const router = useRouter();
   const api = useApi();
   const [showNoPackage, setShowNoPackage] = useState(false);
@@ -224,7 +229,7 @@ export function ClassRow({
         // Booked into something else at this time since the schedule was read.
         const found = clashFromBody(err instanceof ApiError ? err.body : null);
         if (found) setClash(found);
-        setBookError({ title: "Time clash", msg: clashRefusal(found) });
+        setBookError({ title: "Time clash", msg: clashRefusal(found, tz) });
       } else if (code === ERROR_CODES.class_already_started) {
         setBookError({ msg: "This class has already started." });
       } else if (code === ERROR_CODES.location_not_covered) {
@@ -243,6 +248,9 @@ export function ClassRow({
         // changed since the sheet read it. Another package may still be taken,
         // so the row keeps its Book button.
         setBookError({ msg: notAcceptedCopy() });
+      } else if (code === ERROR_CODES.package_refund_in_progress) {
+        // Staff pressed Refund since the sheet read it.
+        setBookError({ msg: refundInProgressCopy() });
       } else if (code === ERROR_CODES.client_package_not_found) {
         // The picked package ended or was used up since the sheet read it.
         setBookError({ msg: "That package can't pay for this class any more. Open the class again to pick another." });
@@ -261,7 +269,7 @@ export function ClassRow({
     if (errCode(err) === ERROR_CODES.time_clash) {
       const found = clashFromBody(body);
       if (found) setClash(found);
-      setBookError({ title: "Time clash", msg: clashRefusal(found) });
+      setBookError({ title: "Time clash", msg: clashRefusal(found, tz) });
       return;
     }
     const out = waitlistRefusal(errCode(err), body, planLocationName);
@@ -455,7 +463,7 @@ export function ClassRow({
         className={cn(shape, "bg-ink/5 text-muted hover:bg-ink/10 transition-colors")}
       >
         <CalendarX className="h-3.5 w-3.5" aria-hidden />
-        {clashButton(clash)}
+        {clashButton(clash, tz)}
       </button>
     ) : action === "full" ? (
       <span className={cn(shape, "bg-ink/5 text-muted")}>Full</span>
@@ -479,7 +487,7 @@ export function ClassRow({
         {booking ? "Booking…" : "Book Now"}
       </button>
     );
-  const timeRange = `${formatClassTime(cls.starts_at)} – ${formatClassTime(cls.ends_at)}`;
+  const timeRange = `${formatClassTime(tz, cls.starts_at)} – ${formatClassTime(tz, cls.ends_at)}`;
 
   return (
     <div className="relative px-4 py-3.5 first:rounded-t-2xl last:rounded-b-2xl md:px-5 md:py-4">
@@ -490,7 +498,7 @@ export function ClassRow({
       <button
         type="button"
         onClick={() => setShowDetail(true)}
-        aria-label={`Details: ${cls.class_type.name}, ${formatDate(cls.starts_at)} ${timeRange}`}
+        aria-label={`Details: ${cls.class_type.name}, ${formatDate(tz, cls.starts_at)} ${timeRange}`}
         className="absolute inset-0 h-full w-full cursor-pointer rounded-[inherit] hover:bg-ink/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent transition-colors"
       />
       {/* Dim the row only — not the plan nudge below, which is the way
@@ -500,9 +508,9 @@ export function ClassRow({
         {/* Time — its own column once there is room */}
         <div className="hidden sm:block w-[76px] shrink-0 tabular-nums">
           <div className="text-[15px] font-bold tracking-tight text-ink">
-            {formatClassTime(cls.starts_at)}
+            {formatClassTime(tz, cls.starts_at)}
           </div>
-          <div className="text-xs text-muted">{formatClassTime(cls.ends_at)}</div>
+          <div className="text-xs text-muted">{formatClassTime(tz, cls.ends_at)}</div>
           {/* Until the cost has a column of its own. */}
           <div className="md:hidden mt-0.5 text-xs text-muted">{credits(cls.credit_cost)}</div>
         </div>
@@ -519,8 +527,12 @@ export function ClassRow({
             {cls.class_type.name}
           </h3>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-              <UserRound className="h-3.5 w-3.5 shrink-0 text-ink/30" aria-hidden />
+            <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+              <Avatar
+                name={cls.instructor.name}
+                photoUrl={cls.instructor.photo_url}
+                className="h-5 w-5 bg-ink/[0.08] text-[9px] text-ink/60"
+              />
               <span className="truncate">{cls.instructor.name}</span>
             </span>
             {showLocation && locationName && (
@@ -585,7 +597,7 @@ export function ClassRow({
       {/* What the clash is with, and the way through: the other booking. */}
       {action === "clash" && clash && (
         <div className="relative mt-2.5 rounded-lg bg-ink/[0.03] px-3 py-2 text-xs text-muted">
-          {clashNote(clash)}{" "}
+          {clashNote(clash, tz)}{" "}
           <Link href="/account/bookings?type=class" className="underline underline-offset-2 hover:text-ink transition-colors">
             My bookings
           </Link>
@@ -667,7 +679,7 @@ export function ClassRow({
             <p className={SHEET_TEXT}>Nothing you hold can pay for it. Pick a package, then come back and book.</p>
             <div className={SHEET_ACTIONS}>
               <button onClick={() => setShowNoPackage(false)} className={BTN_SECONDARY}>Not now</button>
-              <Link href="/packages" className={BTN_PRIMARY}>Buy a Package</Link>
+              <Link href={packagesHref(cls.entity)} className={BTN_PRIMARY}>Buy a Package</Link>
             </div>
           </div>
         </div>

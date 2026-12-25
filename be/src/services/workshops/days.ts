@@ -7,12 +7,15 @@ import {
 } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
 import { ConflictError, NotFoundError, BadRequestError } from '../../shared/errors'
-import { assertRoomAvailable, assertRoomInLocation } from '../schedule/room-conflicts'
+import { assertRoomInLocation } from '../schedule/room-conflicts'
+import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 // The tenant gate every entry point here starts with: the workshop exists AND
 // is this tenant's, so an id borrowed from another studio is
 // `workshop_not_found` before any day is read, written or deleted. One
 // definition, shared with ./tiers.ts.
 import { getWorkshop as ensureWorkshop } from './publish'
+import { readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopDayRow = typeof workshopDays.$inferSelect
 
@@ -25,6 +28,15 @@ export interface CreateDayInput {
   capacityOnline: number
   capacityWaitlist?: number
   capacityBuffer?: number
+}
+
+type Places = Pick<CreateDayInput, 'capacityOnline' | 'capacityWaitlist' | 'capacityBuffer'>
+
+function assertDayHasCapacity(p: Places): void {
+  if (p.capacityOnline + (p.capacityWaitlist ?? 0) + (p.capacityBuffer ?? 0) > 0) return
+  throw new BadRequestError('capacity_required', {
+    message: 'Give the workshop day at least one online, buffer or waitlist place.',
+  })
 }
 
 export async function listDays(tenantId: string, workshopId: string): Promise<WorkshopDayRow[]> {
@@ -43,31 +55,58 @@ export async function createDay(
 ): Promise<WorkshopDayRow> {
   const w = await ensureWorkshop(tenantId, workshopId)
   if (input.endsAt <= input.startsAt) throw new BadRequestError('ends_at_must_be_after_starts_at')
+  assertDayHasCapacity(input)
   await assertRoomInLocation(tenantId, input.roomId, w.locationId)
-  await assertRoomAvailable(tenantId, input.roomId, input.startsAt, input.endsAt)
-  const [row] = await db
-    .insert(workshopDays)
-    .values({
-      tenantId,
-      workshopId,
-      ord: input.ord,
-      roomId: input.roomId,
+  return db.transaction(async tx => {
+    await assertAvailable(tx, tenantId, eventSubjects(input.roomId, []), {
       startsAt: input.startsAt,
       endsAt: input.endsAt,
-      basePriceSgd: input.basePriceSgd,
-      capacityOnline: input.capacityOnline,
-      capacityWaitlist: input.capacityWaitlist ?? 0,
-      capacityBuffer: input.capacityBuffer ?? 0,
     })
-    .returning()
-  return row!
+    const [row] = await tx
+      .insert(workshopDays)
+      .values({
+        tenantId,
+        workshopId,
+        ord: input.ord,
+        roomId: input.roomId,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        basePriceSgd: input.basePriceSgd,
+        capacityOnline: input.capacityOnline,
+        capacityWaitlist: input.capacityWaitlist ?? 0,
+        capacityBuffer: input.capacityBuffer ?? 0,
+      })
+      .returning()
+    return row!
+  })
 }
 
+/** One day edited on its own: `updateDay`, and its ticket holders told when it moved. */
+export function editDay(
+  tenantId: string,
+  workshopId: string,
+  dayId: string,
+  patch: Partial<CreateDayInput>,
+  actorStaffId?: string,
+): Promise<WorkshopDayRow> {
+  return tellingAttendees(tenantId, workshopId, () => updateDay(tenantId, workshopId, dayId, patch, actorStaffId))
+}
+
+/** A day as part of a save that tells the ticket holders itself; on its own, `editDay`. */
 export async function updateDay(
   tenantId: string,
   workshopId: string,
   dayId: string,
   patch: Partial<CreateDayInput>,
+  /** Who made the edit: the workshop's instructors are told of a change by anyone else. */
+  actorStaffId?: string,
+  /**
+   * Who is told of a move: the instructors the day keeps. Left out, it is whoever
+   * is on the workshop now. A save that also changes the roster passes the ones
+   * on both sides of it, so one it adds is not told the day moved (they are told
+   * they were scheduled) and one it removes is told only that they were removed.
+   */
+  told?: { mainId: string | null; instructorIds: string[] },
 ): Promise<WorkshopDayRow> {
   const w = await ensureWorkshop(tenantId, workshopId)
   const [existing] = await db
@@ -88,34 +127,60 @@ export async function updateDay(
   if (nextEnds <= nextStarts) {
     throw new BadRequestError('ends_at_must_be_after_starts_at')
   }
+  assertDayHasCapacity({
+    capacityOnline: patch.capacityOnline ?? existing.capacityOnline,
+    capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
+    capacityBuffer: patch.capacityBuffer ?? existing.capacityBuffer,
+  })
 
   // Re-run room validation when the room, start, or end changes.
   const nextRoomId = patch.roomId ?? existing.roomId
   const roomChanged = patch.roomId !== undefined && patch.roomId !== existing.roomId
   const timeChanged = patch.startsAt !== undefined || patch.endsAt !== undefined
-  if (nextRoomId && (roomChanged || timeChanged)) {
-    await assertRoomInLocation(tenantId, nextRoomId, w.locationId)
-    await assertRoomAvailable(tenantId, nextRoomId, nextStarts, nextEnds, {
-      kind: 'workshop_day',
-      id: dayId,
-    })
-  }
+  const movedRoom = roomChanged || timeChanged ? nextRoomId : null
+  if (movedRoom) await assertRoomInLocation(tenantId, movedRoom, w.locationId)
 
-  const [row] = await db
-    .update(workshopDays)
-    .set({
-      ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
-      ...(patch.roomId !== undefined ? { roomId: patch.roomId } : {}),
-      ...(patch.startsAt !== undefined ? { startsAt: patch.startsAt } : {}),
-      ...(patch.endsAt !== undefined ? { endsAt: patch.endsAt } : {}),
-      ...(patch.basePriceSgd !== undefined ? { basePriceSgd: patch.basePriceSgd } : {}),
-      ...(patch.capacityOnline !== undefined ? { capacityOnline: patch.capacityOnline } : {}),
-      ...(patch.capacityWaitlist !== undefined ? { capacityWaitlist: patch.capacityWaitlist } : {}),
-      ...(patch.capacityBuffer !== undefined ? { capacityBuffer: patch.capacityBuffer } : {}),
+  return db.transaction(async tx => {
+    await assertAvailable(
+      tx,
+      tenantId,
+      eventSubjects(movedRoom, []),
+      { startsAt: nextStarts, endsAt: nextEnds },
+      { kind: 'workshop_day', id: dayId },
+    )
+    const [row] = await tx
+      .update(workshopDays)
+      .set({
+        ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
+        ...(patch.roomId !== undefined ? { roomId: patch.roomId } : {}),
+        ...(patch.startsAt !== undefined ? { startsAt: patch.startsAt } : {}),
+        ...(patch.endsAt !== undefined ? { endsAt: patch.endsAt } : {}),
+        ...(patch.basePriceSgd !== undefined ? { basePriceSgd: patch.basePriceSgd } : {}),
+        ...(patch.capacityOnline !== undefined ? { capacityOnline: patch.capacityOnline } : {}),
+        ...(patch.capacityWaitlist !== undefined ? { capacityWaitlist: patch.capacityWaitlist } : {}),
+        ...(patch.capacityBuffer !== undefined ? { capacityBuffer: patch.capacityBuffer } : {}),
+      })
+      .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.id, dayId)))
+      .returning()
+    // The instructors are told when someone else moved the day or its room.
+    const instructors = told ?? (await readInstructors(tenantId, 'workshop', workshopId))
+    const snapshotOf = (d: { startsAt: Date; endsAt: Date; roomId: string | null }) => ({
+      startsAt: d.startsAt,
+      endsAt: d.endsAt,
+      roomId: d.roomId,
+      locationId: w.locationId,
+      ...instructors,
     })
-    .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.id, dayId)))
-    .returning()
-  return row!
+    await recordSessionChanged(tenantId, {
+      actorStaffId,
+      kind: 'workshop',
+      sessionId: workshopId,
+      subject: w.name,
+      before: snapshotOf(existing),
+      after: snapshotOf(row!),
+    })
+    return row!
+  })
 }
 
 /**

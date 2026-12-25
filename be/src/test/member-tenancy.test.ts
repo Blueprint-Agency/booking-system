@@ -19,7 +19,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * A member's studio is the only studio their requests can see or touch (#368).
+ * A member's studio is the only studio their requests can see or touch.
  *
  * Two studios, each with its own catalogue, Locations, staff and members, and
  * the same person a member of both. Every test acts over HTTP on one studio's
@@ -159,16 +159,27 @@ describe('a member sees and touches only their own studio', { skip: integrationT
       .values({ tenantId: tenant.id, name: `${NAME} ${tenant.slug} workshop`, locationId: location!.id, createdByStaffId: admin.id })
       .returning({ id: schema.workshops.id })
     const dayStarts = new Date(startsAt.getTime() + 10 * DAY)
-    await harness.db.insert(schema.workshopDays).values({
-      tenantId: tenant.id,
-      workshopId: workshop!.id,
-      ord: 1,
-      roomId: room!.id,
-      startsAt: dayStarts,
-      endsAt: new Date(dayStarts.getTime() + HOUR),
-      basePriceSgd: '80.00',
-      capacityOnline: 10,
-    })
+    const [day] = await harness.db
+      .insert(schema.workshopDays)
+      .values({
+        tenantId: tenant.id,
+        workshopId: workshop!.id,
+        ord: 1,
+        roomId: room!.id,
+        startsAt: dayStarts,
+        endsAt: new Date(dayStarts.getTime() + HOUR),
+        basePriceSgd: '80.00',
+        capacityOnline: 10,
+      })
+      .returning({ id: schema.workshopDays.id })
+    // A tier, so the workshop is on sale: members are not offered one without.
+    const [tier] = await harness.db
+      .insert(schema.workshopTiers)
+      .values({ tenantId: tenant.id, workshopId: workshop!.id, name: 'Full', regularPriceSgd: '80.00', ord: 1 })
+      .returning({ id: schema.workshopTiers.id })
+    await harness.db
+      .insert(schema.workshopTierDays)
+      .values({ tenantId: tenant.id, workshopTierId: tier!.id, workshopDayId: day!.id })
     return {
       ...tenant,
       locationId: location!.id,
@@ -248,8 +259,13 @@ describe('a member sees and touches only their own studio', { skip: integrationT
   async function proposableDate(at: Studio): Promise<string> {
     const window = await expectStatus(await send('/api/v1/public/pt-booking-config', memberApp(at)), 200)
     const days = Math.min(window.book_in_advance_days as number, (window.min_book_in_advance_days as number) + 1)
-    const { sgToday } = await import('../lib/time')
-    const today = sgToday(new Date())
+    const { localDate } = await import('../lib/studio-time')
+    // The window counts the studio's own days, so today is read on its clock.
+    const [tenant] = await harness.db
+      .select({ timezone: schema.tenants.timezone })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, at.id))
+    const today = localDate(tenant!.timezone, new Date())
     const [y, m, d] = today.split('-').map(Number) as [number, number, number]
     return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
   }
@@ -498,48 +514,28 @@ describe('a member sees and touches only their own studio', { skip: integrationT
 
   /* ── mail ───────────────────────────────────────────────────────────── */
 
-  test('TEN-09 with two studios’ own wording of one template, a trigger at studio two is worded by studio two’s row, never studio one’s', async () => {
-    const template = (tenantId: string) =>
-      harness.db
-        .select()
-        .from(schema.emailTemplates)
-        .where(and(eq(schema.emailTemplates.tenantId, tenantId), eq(schema.emailTemplates.slug, 'sign_in_code')))
-    const [originalOne] = await template(one.id)
-    const [originalTwo] = await template(two.id)
-    assert.ok(originalOne && originalTwo, 'each studio holds its own sign_in_code row')
-    const wording = (at: Studio) => ({
-      subject: `Your ${at.slug} code ${run}`,
-      bodyHtml: `<p>wording-of-${at.slug}-${run}</p><p><b>{{code}}</b></p>`,
-    })
-    try {
-      for (const [at, row] of [[one, originalOne], [two, originalTwo]] as const) {
-        await harness.db.update(schema.emailTemplates).set(wording(at)).where(eq(schema.emailTemplates.id, row.id))
-      }
+  test('TEN-09 an email triggered at studio two is in studio two’s name, never studio one’s, and logged as studio two’s', async () => {
+    const { tenantDisplayName } = await import('../services/tenants/mail-identity')
+    const { withTenant } = await import('../db')
+    const nameOf = (at: Studio) => withTenant(at.id, () => tenantDisplayName(at.id))
+    const [nameOne, nameTwo] = [await nameOf(one), await nameOf(two)]
+    assert.notEqual(nameOne, nameTwo)
 
-      const email = emailFor('fay')
-      const code = await requestCode(two, email)
-      const sent = discardedMail.filter(m => m.to === email)
-      assert.equal(sent.length, 1, 'one email for one trigger')
-      assert.equal(sent[0]!.subject, wording(two).subject)
-      assert.ok(sent[0]!.html.includes(`wording-of-${two.slug}-${run}`), "studio two's body was sent")
-      assert.ok(!sent[0]!.html.includes(`wording-of-${one.slug}-${run}`), "studio one's wording reached studio two's member")
-      assert.ok(!sent[0]!.subject.includes(one.slug))
-      assert.ok(sent[0]!.html.includes(code))
+    const email = emailFor('fay')
+    const code = await requestCode(two, email)
+    const sent = discardedMail.filter(m => m.to === email)
+    assert.equal(sent.length, 1, 'one email for one trigger')
+    const subject = `Your ${nameTwo} sign-in code`
+    assert.equal(sent[0]!.subject, subject)
+    assert.ok(sent[0]!.html.includes(nameTwo) && sent[0]!.html.includes(code))
+    assert.ok(!sent[0]!.html.includes(nameOne), "studio one's name reached studio two's member")
 
-      const logged = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, email))
-      assert.deepEqual(
-        logged.map(r => [r.tenantId, r.templateSlug, r.subjectRendered]),
-        [[two.id, 'sign_in_code', wording(two).subject]],
-      )
-      assert.ok(!logged[0]!.bodyRendered.includes(`wording-of-${one.slug}`))
-    } finally {
-      for (const row of [originalOne, originalTwo]) {
-        await harness.db
-          .update(schema.emailTemplates)
-          .set({ subject: row.subject, bodyHtml: row.bodyHtml })
-          .where(eq(schema.emailTemplates.id, row.id))
-      }
-    }
+    const logged = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, email))
+    assert.deepEqual(
+      logged.map(r => [r.tenantId, r.templateSlug, r.subjectRendered]),
+      [[two.id, 'sign_in_code', subject]],
+    )
+    assert.ok(!logged[0]!.bodyRendered.includes(nameOne))
   })
 
   /* ── PT requests ────────────────────────────────────────────────────── */

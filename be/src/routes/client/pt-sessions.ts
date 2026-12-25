@@ -5,9 +5,10 @@ import { submitPtRequest } from '../../services/pt-sessions/request'
 import { cancelPtRequest } from '../../services/pt-sessions/cancel'
 import { listClientPtRequests, lookupPartnerByEmail } from '../../services/pt-sessions/list'
 import { tenantId } from '../../middleware/tenant'
+import { plainDate } from '../../shared/plain-date'
 
 const slotSchema = z.object({
-  proposedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  proposedDate: plainDate('A proposed date'),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
   // Retired: members propose a start time only. Still accepted so an app
   // loaded before the change can submit.
@@ -51,7 +52,7 @@ function serializeRequest(r: Awaited<ReturnType<typeof listClientPtRequests>>[nu
     cancelled_at: r.cancellation?.cancelledAt?.toISOString() ?? null,
     cancelled_by: r.cancellation?.cancelledBy ?? null,
     expired: r.cancellation?.expired ?? false,
-    // The shared summary's lines (#351): the card renders them as sent.
+    // The shared summary's lines: the card renders them as sent.
     who_line: r.cancellation?.member.who ?? null,
     outcome_line: r.cancellation?.member.outcome ?? null,
     slots: r.slots.map(s => ({ proposed_date: s.proposedDate, start_time: s.startTime, end_time: s.endTime })),

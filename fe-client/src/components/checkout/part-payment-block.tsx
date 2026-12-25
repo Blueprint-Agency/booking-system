@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Part Payment at checkout (#93).
+ * Part Payment at checkout.
  *
  * On "Full payment" (the default) the checkout behaves exactly as it always
  * has. On "Partial payment", the member says what this card will take —
@@ -18,7 +18,7 @@
  * after paying has been misled by the interface, not by the studio.
  */
 import { AlertCircle, CreditCard } from "lucide-react";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, formatSgd } from "@/lib/utils";
 
 export function PartPaymentBlock({
   enabled,
@@ -54,7 +54,7 @@ export function PartPaymentBlock({
           too, and a member should see both before picking. */}
       <div className="grid grid-cols-2 gap-2">
         {[
-          { split: false, title: "Full payment", detail: formatCurrency(totalSgd) },
+          { split: false, title: "Full payment", detail: formatSgd(totalSgd) },
           { split: true, title: "Partial payment", detail: "Pay the rest later" },
         ].map(option => (
           <label
@@ -82,7 +82,7 @@ export function PartPaymentBlock({
       </div>
       {!checked && (
         <p className="mt-2 text-xs text-muted">
-          If your card has a daily limit below {formatCurrency(totalSgd)}, make a
+          If your card has a daily limit below {formatSgd(totalSgd)}, make a
           partial payment now and pay the rest with another card.
         </p>
       )}
@@ -103,13 +103,13 @@ export function PartPaymentBlock({
               aria-label="Amount to pay now"
             />
             <span className="text-xs text-muted">
-              of {formatCurrency(totalSgd)}
+              of {formatSgd(totalSgd)}
             </span>
           </div>
 
           {remainder > 0 && (
             <p className="text-xs text-muted">
-              {formatCurrency(remainder)} left to pay. It will be waiting on your
+              {formatSgd(remainder)} left to pay. It will be waiting on your
               account page, and stays open until it&apos;s paid in full or refunded
               by the studio.
             </p>

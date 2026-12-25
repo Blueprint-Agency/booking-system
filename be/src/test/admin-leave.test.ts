@@ -9,7 +9,7 @@ const DOMAIN = `${run}.admin-leave.test`
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * Leave belongs to a staff member, not an instructor profile (#315): an admin
+ * Leave belongs to a staff member, not an instructor profile: an admin
  * files leave exactly as an instructor does, through the one self-service mount
  * both roles share, and decides it on the same queue — their own request
  * included. Leave Conflicts and the study Leave Cap stay instructor-only.
@@ -251,6 +251,20 @@ describe('admin leave over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     await file(adminAnna, 'medical')
     assert.equal(mailTo(adminAnna.email, 'leave_request_submitted').length, before.anna, 'the applicant is not told')
     assert.equal(mailTo(adminBruno.email, 'leave_request_submitted').length, before.bruno + 1)
+  })
+
+  test('NTF-77 the submission email is headed by who and the dates in short, the year only because it is another one', async () => {
+    const dates = nextDates(3)
+    await file(adminAnna, 'medical', dates)
+    const day = (date: string, opts: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`))
+    const month = (date: string) => day(date, { month: 'short' })
+    const [from, to] = [Number(dates.start.slice(8)), Number(dates.end.slice(8))]
+    const short =
+      month(dates.start) === month(dates.end)
+        ? `${from}–${to} ${month(dates.end)} ${YEAR}`
+        : `${from} ${month(dates.start)} – ${to} ${month(dates.end)} ${YEAR}`
+    assert.equal(mailTo(adminBruno.email, 'leave_request_submitted').at(-1)!.subject, `Leave request: ${adminAnna.name}, ${short}`)
   })
 
   test('LEV-128 admins never count toward the study Leave Cap, in either direction', async () => {

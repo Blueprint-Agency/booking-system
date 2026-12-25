@@ -63,14 +63,26 @@ A member can cancel a **class** until it starts (`422 class_started` after). The
 |---|---|---|---|---|
 | Class (credit-paid) | Credit returned | Cancelled, credit lost | Late cancellation, credit lost | Refused |
 | Class (Unlimited) | Place freed, nothing to return | Place freed, nothing to return | Late cancellation, place freed | Refused |
+| Class the studio moved to another start time after it was booked | As in time | As in time | As in time | Refused |
 | Private (pending) | Sessions returned | Sessions returned | Sessions returned | — |
 | Private (scheduled) | Session returned | Cancelled, session lost | Refused | Refused |
 
-Workshops are not cancelled by members (non-refundable). Every member cancel is recorded and counts toward the cap — Unlimited ones and late ones included — and they are recorded with the cap off too, so switching it back on counts the ones already in the cycle.
+Workshops are not cancelled by members (non-refundable). Every member cancel is recorded and counts toward the cap — Unlimited ones and late ones included, a class the studio moved excepted (`be/CONTEXT.md` § Moved class) — and they are recorded with the cap off too, so switching it back on counts the ones already in the cycle.
 
-fe-client reads the numbers from `GET /public/cancellation-policy` — none are compiled in — and states them on the schedule before a member books, in the cancel dialogs, and in the PT footnote. Each upcoming class booking carries `cancel_deadline` and says "Cancel by {time} to avoid a late cancellation." (or "Cancelling now is a late cancellation."); Cancel is offered on every confirmed booking until the class starts. The class cancel dialog reads the booking's `cancel_preview` from `GET /me/bookings/:id` when it opens — the server's own answer, cap included — and warns "This is a late cancellation — your credit won't be returned." when it applies. Member-facing copy never says "refund" for a credit or session coming back; a refund is money. Copy lives in `fe-client/src/lib/cancellation-copy.ts`.
+fe-client reads the numbers from `GET /public/cancellation-policy` — none are compiled in — and states them on the schedule before a member books, in the cancel dialogs, and in the PT footnote. Each upcoming class booking carries `cancel_deadline` and says "Cancel by {time} to avoid a late cancellation." (or "Cancelling now is a late cancellation."); one with `class_moved` says instead, on its card, its overlay and in its cancel dialog, "The studio changed the time, so you can cancel free until it starts." Cancel is offered on every confirmed booking until the class starts. The class cancel dialog reads the booking's `cancel_preview` from `GET /me/bookings/:id` when it opens — the server's own answer, cap included — and warns "This is a late cancellation — your credit won't be returned." when it applies. Member-facing copy never says "refund" for a credit or session coming back; a refund is money. Copy lives in `fe-client/src/lib/cancellation-copy.ts`.
 
 Reschedule is implemented as cancel + rebook — re-evaluated against policy.
+
+### 0.7 The studio's clock
+
+Every date and time in the member app is read on **the studio's time zone** (`tenants.timezone`), never the member's device and never a fixed Singapore offset: a class at 6:00 pm is 6:00 pm to a member on holiday in another zone, because the room opens at the studio's 6:00 pm. The zone arrives with the slug lookup the proxy already makes, through the brand object the root layout provides (`useStudioZone`), and every screen formats and counts through one module that takes it as an argument (`fe-client/src/lib/studio-time.ts`).
+
+- **A day** is the half-open window from the studio's midnight to the next midnight, so 23 or 25 hours long on a daylight-saving change. The schedule opens at the studio's midnight and groups classes under the studio's days.
+- **"N days ahead"** (the private-session Book in advance window) counts calendar days of the studio, not multiples of 24 hours.
+- **What the server stamps, the app mirrors.** A package's end is the server's UTC arithmetic — its validity in 24-hour days from the moment it starts, and the Add-On's months as UTC calendar months — so across a daylight-saving change an end sits an hour off the studio's wall clock. The PT picker's "Runs until" and the Add-On's part-month sentence follow the server's rule, not the studio's calendar, so they never contradict what the server will accept or charge.
+- **No studio, no clock.** Outside a studio (the bare root domain) there is no zone and reading one is an error, never UTC; a zone this browser does not know shows a notice in place of the app rather than a blank screen.
+- **A wall time** the member picks for a private session (date and start time) is the studio's wall clock. One in a spring-forward gap lands an hour later; one that occurs twice takes its first occurrence.
+- **A plain date** (a proposed session day) names a day, not a moment, and is shown as that day whatever the zone.
 
 ---
 
@@ -146,20 +158,9 @@ Reschedule is implemented as cancel + rebook — re-evaluated against policy.
 **Where admin comes in**
 - Admin can trigger a password reset email/SMS on behalf of a user.
 
-### 1.5 Waiver `/waiver`
+### 1.5 Waiver
 
-**Business logic**
-- One-time legal acknowledgement: Assumption of Risk, Release of Liability, Medical Disclaimer, Photo/Video Release, etc.
-- Required **once before the first paid booking**.
-- A `waiverSignedAt` timestamp is stored on the user record. Pages that need a signed waiver gate on this.
-
-**User journey**
-- Long-form scrollable text → checkbox "I have read and agree" → "Continue" CTA.
-- After signing, user returns via `?next=` to the action they were attempting.
-
-**Where admin comes in**
-- Admin sees waiver status per user.
-- Admin can re-request waiver (e.g., after a policy revision).
+**Not being built** (product decision, 2026-10-24; #233 closed as not planned). There is no `/waiver` page; a member is never asked to sign a waiver, and nothing is gated on one.
 
 ---
 
@@ -214,10 +215,11 @@ _As built:_ there is no separate pricing page: `/pricing` redirects (308) to `/p
 **Layout & controls**
 - _As built:_ a signed-in member's next booking leads the schedule as the same ticket "Your bookings" opens with (§8.1, `ComingUp`), Cancel included; a cancel there re-reads the feed.
 - _As built:_ the cancellation rules sit under the filters in a **yellow-framed "Cancellation policy" notice**, collapsed to its title with a chevron — a tap opens it — one short line each, led by a bold label (`classPolicyPoints`): **Early cancellation** (at least 2 hours before class): you get your credit back. **Late cancellation** (under 2 hours before class): you lose the credit. **Limit**: 3 cancellations every 30 days. Past that, you lose the credit even if you cancel early. The window stated is the studio's class window (`class_window_hours` from `GET /cancellation-policy`), the one every class is judged by. A cancel dialog whose credit comes back names it ("You're cancelling at least 4 hours before class, so you'll get your 1 credit back."). The Book sheet keeps the full sentence (`classBookingPolicy`). The cancel dialog frames its notice amber whenever the credit will stay spent — late, or over the cap — and names the cap.
-- _As built:_ each row is time · class and instructor · location · cost · action; from `md` up the location and the cost are columns of their own, so they line up down the day whatever the instructor's name. Every **Book Now** (row, class detail, Book sheet's "Book class", workshop "Book now") wears the studio accent (`BTN_BOOK`).
+- _As built:_ each row is time · class and instructor · location · cost · action; the instructor's name sits beside their Profile picture, or their initials when they have none (`components/ui/avatar.tsx`). From `md` up the location and the cost are columns of their own, so they line up down the day whatever the instructor's name. Every **Book Now** (row, class detail, Book sheet's "Book class", workshop "Book now") wears the studio accent (`BTN_BOOK`).
 - The schedule shows the next **10 days** (today and the nine after it), grouped by day. Past classes and days with no classes are left out.
 - The days are an **accordion, at most one open**. The soonest day with classes opens by default; each collapsed day shows its label ("Today", "Tomorrow", or the weekday, with the date) and its class count. Tapping a collapsed day opens it and closes the one that was open; tapping the open day closes it, leaving none open. Days slide open and shut (no slide with reduced motion). The open day's header stays pinned under the top bar while its classes scroll.
 - After a day opens, the page scrolls so its first class sits a quarter of the way down the screen (or as near as the foot of the page allows). After the open day is closed, if its header is above the screen, the page scrolls it back to just under the top bar.
+- **Entity buttons** (#562, spec #554 "Entities"). In a studio with **two or more non-archived Entities**, a row of buttons (Yoga · Pilates) sits at the top of the filter row, in the studio's order, with **no "All"**: one Entity is always chosen, and the schedule shows only its classes (`GET /public/classes?entity=<slug>`; sub-types follow their parent's Entity). A first visit opens on the studio's first Entity; after that, on the member's last pick, remembered in this hostname's `localStorage` (`rt.client.schedule-entity`, a slug; reads and writes are wrapped, so with storage unavailable the page renders and opens on the first Entity). A remembered Entity that has since been archived falls back to the first. Choosing another Entity clears the instructor pick. A studio with one Entity shows no buttons and the page is as before. The schedule waits for the Entities and the remembered pick before it reads classes, so it never shows one Entity and then jumps. A class sent here to book (`?book=<id>`) opens on that class's own Entity. The empty day list reads "No {Entity} classes scheduled yet". Workshops are not on the schedule (they are the Workshops page) and are not filtered by an Entity. Pure rules and the remembered pick: `fe-client/src/lib/entities.ts` (CAT-27..29).
 - Filter row above the schedule: location select and instructor select. _As built:_ the schedule is **one Location's at a time**: the location select has no "All locations" option, because two studios' classes side by side read as repeats and were booked at the wrong one. It opens on the Location a signed-in member's Unlimited Plans are all homed at when none carries the Cross-Location Add-On (the only studio those plans pay at), and on the first Location otherwise; the feed waits for the member's plans rather than show one studio and jump to another. The filter row pins under the top bar once the page scrolls past it, as the filter rows on Workshops, the packages shop, My bookings and My packages do, and the open day's header pins beneath it. If a filter leaves the open day empty, the soonest remaining day opens. The instructor select lists everyone teaching in the window whichever instructor is picked, so the member can switch straight to another: the schedule is read for the picked location only and narrowed to the picked instructor on the page, and the select lists every main instructor in that read.
 
 **Per-row layout (one class)**
@@ -251,6 +253,7 @@ _As built:_ there is no separate pricing page: `/pricing` redirects (308) to `/p
   | `reason` | Row says |
   |---|---|
   | `not_accepted` | "Not accepted for this class" — the class's **Package rule** does not take it (be/CONTEXT.md § Package rule) |
+  | `package_refund_in_progress` | "Being refunded" — the studio pressed Refund on it (be/CONTEXT.md § Refund) |
   | `location_not_covered` | "Covers {Location} only", with the Cross-Location Add-On link beside it (§7) |
   | `plan_expires_before_class` | "Ends before this class" |
   | `insufficient_credits` | "Not enough credits" |
@@ -267,7 +270,7 @@ There is no other way to choose: the old "use N credits" shortcut on a blocked r
 **Class detail overlay.** Tapping anywhere on a class row opens the class's detail — the row's own Book / Join waitlist button still acts directly and does not open it. A wide panel from `sm`, a full-height sheet on phones; rendered on `document.body`, focus-trapped, closing on Escape and on the backdrop, and fitting 360px with its own scroll. It reads `GET /public/classes/:id` signed out and `GET /me/classes/:id` signed in, for the class opened only, and shows:
 
 - the class type and its description; the date, start, end and length;
-- the instructor and every supporting instructor;
+- the instructor and every supporting instructor, each with their Profile picture or initials;
 - the Location with its address and a map link, and the room;
 - the credit cost, and **Availability**: "Available", or, full, "Full · waitlist open", "Full · waitlist closed" or "Full" (`lib/class-detail.ts` `seatsLine`) — never a count;
 - the effective Cancellation Window;
@@ -286,7 +289,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 | `class_not_full` | "A spot just opened in this class — you can book it now." (the row is re-read and offers Book Now) |
 | `already_waitlisted` / `already_booked` | Nothing to explain: the row is re-read and shows the member's place or "Booked" |
 | `insufficient_credits` | The "You need a package" popup, as for booking |
-| `location_not_covered` / `plan_expires_before_class` / `not_accepted` | The booking's own copy for the same refusal |
+| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` | The booking's own copy for the same refusal |
 | anything else | The generic "Something went wrong. Please try again." dialog |
 
 **My Bookings** (`/account/classes`) lists the member's places in line in a **Waitlisted** group above Upcoming — class, instructor, location, time, "#N in line" and "Leave waitlist" (confirm dialog, then the banner *"Left the waitlist."*). Read from `GET /me/waitlist` in the same load as the bookings. When a seat opens the member is booked automatically and the class moves to Upcoming (`spec-waitlist.md` §5).
@@ -296,7 +299,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 2. Scrolls/clicks day on the date strip → list of classes for that day.
 3. Optionally narrows with location/instructor/level filters.
 4. Clicks **Book Now** on a row → routed to `/booking/confirmation?sessionId=...`.
-5. If unverified or unsigned-waiver, intercepted → routed through the appropriate gate first (waiver, OTP), then back via `?next=`.
+5. If unverified, intercepted → routed through the OTP gate first, then back via `?next=`.
 
 **Where admin comes in**
 - Admin builds session templates (recurring patterns), generates instances, manages cancellations/substitutions.
@@ -308,7 +311,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 **Business logic**
 - This is a **pre-confirmation reserve step** (not a success page) for class bookings — confirms session details, shows credit balance, lets user pick which package the credit is drawn from (if multiple), and exposes the cancellation window. *(Not built as a page: the class's details are the class detail overlay and the package choice the Book sheet's picker, both in §3.1 — BKG-06.)*
 - For workshop purchases and package buys, this page acts as the success endpoint after `/checkout` completes.
-- Requires auth + verified user + signed waiver.
+- Requires auth + verified user.
 
 **User journey (class flow)**
 1. Lands on page with session summary (title, instructor, time, location).
@@ -337,7 +340,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 - Workshops are **paid directly** — credits cannot be used. The card carries a clarification note: *"Direct payment only — credits cannot be used."*
 - Status: upcoming / fully enrolled / ended.
 - Free workshops (price 0) use **"Register"** copy and skip checkout entirely — go directly to a confirmation success page.
-- Optional **waitlist** per `WorkshopDay` (capacity now decomposed into `waitlist + online_booking + buffer` — see admin spec).
+- A **waitlist** per `WorkshopDay` is **not built**: workshops have no waitlist to join, queue or promote from (`spec-waitlist.md` §12), and a full workshop reads "Fully Enrolled". The capacity columns exist (`waitlist + online_booking + buffer`, see admin spec) and nothing reads the waitlist one.
 - Promotions on workshops follow the same best-price-wins resolution as packages (§6.1).
 
 **List layout**
@@ -355,21 +358,16 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 |---|---|
 | Available, paid | "Purchase" |
 | Available, free | "Register" |
-| Full + waitlist enabled | "Join waitlist" |
-| Full, no waitlist | "Fully Enrolled" (disabled) |
+| Full | "Fully Enrolled" (disabled) |
 | Past | "Workshop Ended" (disabled) |
 
-**Waitlist enrollment UX**
-1. User taps "Join waitlist" on a full workshop.
-2. Confirmation toast: *"You're on the waitlist. We'll notify you if a seat opens."*
-3. Studio cancellation frees a seat → user receives notification (email/in-app) with a time-bound CTA to confirm and pay.
-4. If user doesn't claim within window, next person on waitlist is offered.
+**Waitlist enrollment UX** — _not built._ A workshop has no "Join waitlist" button, no waitlist toast, and no email or in-app offer when a seat frees (`spec-waitlist.md` §12); a full workshop is "Fully Enrolled".
 
 ### 4.2 Workshop detail `/workshops/[id]`
 
 **Business logic**
 - Acts as the pre-purchase confirmation page. Shows workshop details, the day schedule (one row per `WorkshopDay`), all available tiers (each with the `day_ids` it covers rendered as date chips), and the terms note ("Direct payment only — credits cannot be used").
-- _As built:_ the dates under the title always carry the year (Singapore time, `formatWorkshopDates`): one day "Fri, 5 Mar 2027"; consecutive days date to date, "Fri, 5 – Sun, 7 Mar 2027"; days with gaps as their runs, "Sat, 15 – Sun, 16 Aug · Sat, 22 – Sun, 23 Aug 2026". The list's cards read start to end the same way.
+- _As built:_ the dates under the title always carry the year (on the studio's clock, `formatWorkshopDates`): one day "Fri, 5 Mar 2027"; consecutive days date to date, "Fri, 5 – Sun, 7 Mar 2027"; days with gaps as their runs, "Sat, 15 – Sun, 16 Aug · Sat, 22 – Sun, 23 Aug 2026". The list's cards read start to end the same way.
 - Honors `?tier=...` from the list page to preselect a tier.
 - The selected tier renders its effective price (regular or early-bird, plus any active promotion via best-price-wins) and the derived seats-left count (`min` of constituent days' availability).
 - Submit → `/checkout` with workshop + tier in cart.
@@ -379,7 +377,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 - Free workshops skip checkout: tap "Register" → success page with QR + add-to-calendar.
 
 **Where admin comes in**
-- Admin (superadmin) creates / edits workshops at `/admin/packages/workshops` via the three-stage editor (Basics → Days → Tiers). Workspace-scoped — each workshop is pinned to one `location_id`.
+- Admin (superadmin) creates workshops from the Schedule's "+ Workshop" and edits them from the workshop's Schedule page, via the three-stage editor (Basics → Days → Tiers). Workspace-scoped — each workshop is pinned to one `location_id`.
 - Admin sets per-day capacity (`waitlist + online_booking + buffer`), base price, and time window. Tier capacity is derived, never edited directly.
 - Admin sees rosters per day and can manually add / remove attendees.
 
@@ -410,7 +408,7 @@ Fields, in order:
 1. **Location** — dropdown of the studio's active locations (from `/public/locations`), required. Routes the request to the right workspace queue in the portal; the studio defaults the scheduled session to this location (and can still change it at scheduling time).
 2. **Session type** — 1-on-1 or 2-on-1. Gated by which PT package(s) the client owns; if they hold only one type, that option is auto-selected and the radio is hidden.
 3. **Preferred class type** — **Any** (the default) or **Selected**. Choosing Selected opens an overlay (a bottom sheet on a phone, a dialog from `sm` up) listing the active class types; the pick shows under the toggle with a "Change" button. Any sends no `class_type_id`. Helps the admin pick an instructor.
-4. **Proposed slots** — 1..N rows of `{ date, start_time }`: a start time only, no end — the session's length is settled when the studio schedules it. Date picked via calendar within the studio's **Book in advance** window: at least its minimum (3 days by default) and at most its maximum days after today, on the Singapore calendar (`GET /public/pt-booking-config`). A light-blue notice over the times states it, e.g. "Book at least 3 days ahead, up to 7 days ahead (Wed 1 Oct – Sun 5 Oct)", and the picker is capped to match; the form checks each date itself in those words rather than the browser's validation bubble, and the server refuses either side (`slot_date_too_soon`, `slot_date_too_far`), read back as the same rule. Start time from a list on the hour and half hour (`00` / `30`). "Add another slot" button below the last row. Multiple slots maximise the chance the studio can schedule one of them.
+4. **Proposed slots** — 1..N rows of `{ date, start_time }`: a start time only, no end — the session's length is settled when the studio schedules it. Date picked via calendar within the studio's **Book in advance** window: at least its minimum (3 days by default) and at most its maximum days after today, on the studio's calendar (`GET /public/pt-booking-config`), counted in calendar days of the studio's time zone whatever zone the member's device is in. A light-blue notice over the times states it, e.g. "Choose dates 3 to 7 days from today (Wed 1 Oct – Sun 5 Oct)", and the picker is capped to match; the form checks each date itself in those words rather than the browser's validation bubble, and the server refuses either side (`slot_date_too_soon`, `slot_date_too_far`), read back as the same rule. The picker also stops at the day the furthest-running PT package of the session type ends — its expiry, or for a Dormant one its length from now — and a time after that end is named before sending ("no package of yours runs past 9:00 am on Tue 24 Nov"); the server refuses one as `package_expires_before_session` and its sentence is shown (#444). Start time from a list on the hour and half hour (`00` / `30`). "Add another slot" button below the last row. Multiple slots maximise the chance the studio can schedule one of them.
 5. **Note** — optional free-form message to the studio.
 
 The studio can write back on the request: when it schedules a time none of the proposed slots, its **note** shows on the booking under "A different time from the ones you proposed"; when it cancels, its **reason** shows under "Why the studio cancelled". Both attendees of a 2-on-1 see them.
@@ -428,7 +426,7 @@ The studio can write back on the request: when it schedules a time none of the p
 **User journey**
 1. From `/private-sessions`, tap "Request a Private Session".
 2. Fill the form: location, session type, preferred class type, one or more proposed start times, optional note, partner (if 2-on-1).
-3. **Send request · N sessions** checks the form, then opens the **request sheet** — the PT request's Book sheet (§3.1), where nothing is debited yet (`components/private-sessions/confirm-pt-request-sheet.tsx`). The form itself has no package field. *"Request a {1-on-1 \| 2-on-1} session?"* states the Location, preferred class type (or "Any class type"), the partner and each proposed time, then **Pay with**: every PT package of that session type as a radio list, each with its sessions left and its clock ("starts when your first session is scheduled" while Dormant, else "until {date}"), and "Sessions with {instructor}" on a bound one. The first that can pay starts ticked; one with fewer sessions than the request needs is greyed with *"Only N sessions left — this request needs M"*. The cost line reads "Uses N sessions from {package}". With none able to pay, the sheet says so and offers **See packages**. **Send request** submits with the picked package; a refusal shows inside the sheet. A member with no PT package of that type at all still gets the "Buy a private session package" prompt on the form. Helpers: `lib/pt-package-picker.ts`.
+3. **Send request · N sessions** checks the form, then opens the **request sheet** — the PT request's Book sheet (§3.1), where nothing is debited yet (`components/private-sessions/confirm-pt-request-sheet.tsx`). The form itself has no package field. *"Request a {1-on-1 \| 2-on-1} session?"* states the Location, preferred class type (or "Any class type"), the partner and each proposed time, then **Pay with**: every PT package of that session type as a radio list, each with its sessions left and its clock ("starts when your first session is scheduled" while Dormant, else "until {date}"), and "Sessions with {instructor}" beside the instructor's Profile picture (or initials) on a bound one. The first that can pay starts ticked; one with fewer sessions than the request needs is greyed with *"Only N sessions left — this request needs M"*, and one that runs out before the last proposed time with *"Runs until {time} on {date}, before one of your times"*. With a preferred class type picked, a package sold under another Entity is greyed with *"Not for the class type you picked — choose another class type, or Any"* (a package or class type with no Entity rules none out; the server refuses the mismatch as `class_type_not_in_entity`). The cost line reads "Uses N sessions from {package}". With none able to pay, the sheet says so and offers **See packages**. **Send request** submits with the picked package; a refusal shows inside the sheet. A member with no PT package of that type at all still gets the "Buy a private session package" prompt on the form. Helpers: `lib/pt-package-picker.ts`.
 4. Sent → the **"Request sent!"** celebration (as §3.1's, without a calendar — there is no time yet): a light line about hearing back on WhatsApp, and what was asked for, when and where. **Done** goes to `/account/private-sessions`, the new request in the **Pending** group.
 5. Studio takes over on WhatsApp, then schedules in `/admin/pt-requests` → the member's app shows the **"Approved!"** celebration with the final time, place and instructor and Add to Google Calendar (§11.2), and the row moves to **Confirmed** on `/account/private-sessions`. _(No approval email is sent yet.)_
 6. If the studio can't accommodate any proposed slot and the WhatsApp negotiation fails, either side can **cancel** the request from their UI. While `pending`, cancel refunds credits.
@@ -436,7 +434,7 @@ The studio can write back on the request: when it schedules a time none of the p
 **Where admin comes in**
 - **`/admin/pt-requests`** triage page is the single surface — see admin-restructure.md §9.
 - The system enforces the invariant: **no `PtSession` exists without a backing `PtRequest`** in v1.
-- Instructor profile pages on the staff side manage bio, photo, and eligible class types (no `available` flag, no availability slots — the surface was removed).
+- Instructor profile pages on the staff side manage bio, Profile picture (the instructor's own upload; an admin cannot set it), and eligible class types (no `available` flag, no availability slots — the surface was removed).
 
 ---
 
@@ -444,17 +442,20 @@ The studio can write back on the request: when it schedules a time none of the p
 
 ### 6.1 Packages `/packages`
 
+**By Entity (#561).** A studio with two or more Entities that have packages on sale shows one Entity's packages at a time: the side rail's **Packages** item opens into one link per such Entity, in the studio's order, each at `/packages/<entity-slug>`; the page is titled with the Entity it shows (Yoga, not Packages), and on a phone that title is itself a dropdown of the same Entities, so it holds any number of them (the bottom bar keeps its one Packages tab). An Entity with nothing on sale is left out. Each Entity page is the page below, showing only that Entity's packages (Group, Private and Corporate alike), and its hash deep links (`#trial`, `#unlimited`, `#1on1`, …) work on it. `/packages` and a slug naming no Entity with packages open on the first Entity, in place. A studio with one such Entity (or whose Entities cannot be read) sees exactly the page below, every package unfiltered, with no menu. Signing in from a card returns to the Entity's own page.
+
 **Business logic**
+- **Trials live with their own kind** (be/CONTEXT.md § Trial). A trial is a Credit Bundle, Unlimited, 1-on-1 or 2-on-1 package with the studio's trial box ticked, so there is no Trial tab: each trial is a card in its own kind's tab, ahead of the rest, with a **Trial** badge (in place of Promo) and the accent border. It is bought like any card of its kind (an Unlimited trial picks its Home studio, a bound PT trial its instructor, on the review page), after the studio's trial terms when it has any. **One per member per Trial Type per Entity, ever**, enforced server-side: a previous trial of that type in that Entity (active or expired) makes the button "Not eligible"; any other package of that type held there makes it "New members only" — so a Pilates group regular may still buy the Pilates 1-on-1 trial. Each card reads `entitlements.trial_by_entity_type[entity_id][type]` (`GET /me/class-packages`; `group`, `1on1`, `2on1`), and a closed trial puts one note above its tab's cards, naming the Entity when the page shows trials of more than one. `#trial` opens the first tab holding a trial.
 - Four-section catalogue:
-  1. **Trial Pass** — quota-based intro pack (e.g. 3 trial classes / 30 days / S$30). **One purchase per client, ever** — enforced server-side at purchase time. A previously-purchased trial (active or expired) blocks further trial purchases and the card's button renders disabled as "Not eligible" ("New members only" for a member who holds other packages).
+  1. ~~**Trial Pass**~~ Superseded by the trial tick above: an intro pack is now a Credit Bundle trial (e.g. 3 classes / 30 days / S$30), in the Credit bundles tab.
   2. **Credit Bundles** — N credits, validity in days, fixed SGD price. Examples: Bundle of 10 (S$300 / 90d), Bundle of 20 (S$550 / 180d), Bundle of 30/50/100.
   3. **Unlimited** — duration-based (1 / 3 / 6 months) at a fixed price; lets the holder book unlimited group classes **at one Home Location, chosen at checkout** (§7) — never both, unless the plan also carries a paid Cross-Location Add-On. The card reads "Covers one studio — you choose at checkout," not "Valid across both locations."
   4. **VIP Private Sessions** — 1-on-1 or 2-on-1 packs with a session count.
 - **Where a package works.** A Trial Pass or Credit Bundle card carries a "Covers" row under its validity line holding one map-pin **All locations** chip — the same pill an Unlimited plan uses for its Locations, and the same wording at a studio with one Location. The Account's active packages card shows it in the same row where an Unlimited plan lists its Locations. _As built:_ the shop's Unlimited card carries one **One home studio, chosen at checkout** chip in that row, and a PT card an **All locations** chip (it replaced the "Any location" feature line), so every card answers "where?" in the same place.
 - **How long it lasts.** The line under the headline reads **"Use within N days of your first class"** (PT: "…of your first session"; an Unlimited card: "Starts at your first class"). N is the studio's own `validity_days`, printed as stored — to show 60 rather than 59, the studio edits the package's validity in the portal.
 - A user holding a Bundle cannot purchase Unlimited (and vice versa) until the existing one expires or is exhausted. UI flags this and blocks purchase with copy. Trial Pass and VIP are independent and can co-exist with any other holding.
-- Trial sits at the top of the page above the Credits / Unlimited toggle. VIP sits as an independent fourth section.
-- Who may buy a trial, and what happens if they turn out not to qualify, is **studio policy** and so studio data: `tenant_settings.copy->>'trial.terms'` (plain text). When set, it shows above the trial cards and in an acknowledgement dialog before checkout, whose checkbox reads `trial.acknowledgement` (a neutral "I have read and accept these terms." when unset). When `trial.terms` is unset there is no notice and no dialog.
+- ~~Trial sits at the top of the page above the Credits / Unlimited toggle.~~ Each trial sits first in its own kind's tab (above). VIP sits as an independent fourth section.
+- Who may buy a trial, and what happens if they turn out not to qualify, is **studio policy** and so studio data: `tenant_settings.copy->>'trial.terms'` (plain text). When set, it shows in an acknowledgement dialog when the member buys any trial, before checkout, whose checkbox reads `trial.acknowledgement` (a neutral "I have read and accept these terms." when unset). When `trial.terms` is unset there is no notice and no dialog.
 
 **Promotions (best-price-wins)**
 - Any package may carry one or more **promotions** configured in admin (percent off or explicit special price, with start/end windows).
@@ -467,12 +468,12 @@ The studio can write back on the request: when it schedules a time none of the p
 1. User reviews tiers. **Highlight badge** marks the recommended bundle (e.g., "Best value" on Bundle of 20). Each card shows credit count / session count, validity in days, price (with best-promo applied if any), and any "pending purchase" indicator.
 2. Click **Buy Now** on a card → routed to a confirmation step (`/checkout/confirmation` or inline review) showing package name, credits/sessions, validity, original + effective price + applied promo label, and any conflict warning (e.g. "Trial Pass already used" or "You already have an active Unlimited").
 3. Click **Confirm Purchase** → `/checkout`.
-4. On success → `/booking/confirmation` (success variant) and entitlement appears in `/account` (My Packages section, grouped per studio).
+4. On success → `/booking/confirmation` (success variant) and entitlement appears in `/account` (My Packages section, grouped per studio). _As built:_ the page says only what the sync answered (`lib/checkout-return.ts`). A Purchase the studio refunded reads "This purchase has been refunded", and one closed with nothing granted reads "We couldn't complete this purchase", each saying nothing was added to the account and the payment goes back the way the member paid (card or PayNow), never "You're all set!" or a Receipt link. The not-completed page offers to buy it again only "If you still need it", because a member who already holds a Trial Pass cannot.
 
 **Where admin comes in**
 - Admin manages the **Products catalogue** — trial pass, bundle definitions, unlimited durations, VIP packs, pricing, validity, highlight flags, archive/un-archive.
 - Admin (superadmin) configures **promotions** nested inside each package (percent or special-price, with windows).
-- The server enforces the **one-trial-per-client** rule at the purchase endpoint.
+- The server enforces the **one-trial-per-client-per-Entity** rule at the purchase endpoint.
 - Admin needs reporting on package sales (revenue mix, conversion).
 - Admin (superadmin) can grant/issue a package manually (e.g., promo, refund replacement) and can edit expiry / set balance on a client's active packages via the kebab menu.
 
@@ -488,7 +489,7 @@ The studio can write back on the request: when it schedules a time none of the p
 2. On success → a pending corporate request is created; the user lands on `/account/corporate` (§8.8) with a WhatsApp contact button (number the studio's own `tenant_settings.copy->>'contact.whatsapp'`).
 3. Studio negotiates on WhatsApp, then schedules → the request flips to **Scheduled** (date/time, location, instructor shown), and the member's app shows the **"Approved!"** celebration with Add to Google Calendar (§11.2). After the session, it moves to **done** (attended). Either side can end up at **Cancelled**.
 
-_As built (#374):_ the catalogue is the **Corporate** tab of `/packages` (`/packages#corporate`). **Buy** goes to `/checkout?package=<id>&kind=corporate`, which shows the package at its price with no Promo Code field and no Part Payment, and pays by card only (`POST /me/checkout/package` with `package_kind: 'corporate'`). The confirmed payment makes the one pending request; there is no request form and no free way to send one. The member lands on their corporate bookings (`/account/bookings?type=corporate`, where `/account/corporate` redirects) with the **"Request sent!"** celebration (§5.2 step 4) naming the package, and the studio's WhatsApp button when the studio has set a number. A corporate package priced at zero skips the checkout's payment and lands there the same way.
+_As built (#374):_ the catalogue is the **Corporate** tab of `/packages` (`/packages#corporate`). **Buy** goes to `/checkout?package=<id>&kind=corporate`, which shows the package at its price with no Promo Code field and no Part Payment, and pays by card or, where the studio offers it, PayNow (`POST /me/checkout/package` with `package_kind: 'corporate'`). The confirmed payment makes the one pending request; there is no request form and no free way to send one. The member lands on their corporate bookings (`/account/bookings?type=corporate`, where `/account/corporate` redirects) with the **"Request sent!"** celebration (§5.2 step 4) naming the package, and the studio's WhatsApp button when the studio has set a number. A paid return waits for the checkout sync first: a Purchase it says was refunded or abandoned made no request, so the page shows the confirmation page's refunded or not-completed words instead of the celebration and the WhatsApp button (`corporateLanding` in `lib/corporate-return.ts`). A corporate package priced at zero skips the checkout's payment and lands there the same way.
 
 **Where admin comes in**
 - Admin (superadmin) manages corporate packages under Packages.
@@ -541,6 +542,8 @@ The dead `/checkout` page from the earlier spec is gone. `/checkout` is now a re
 6. **Home studio, restated** *(unlimited)* — "Your home studio is Harbour Studio for the next 6 months." directly above Pay, so the member passes the irreversible choice twice before money moves.
 7. **Pay.** A discount that takes the total to $0 skips the payment step entirely and grants immediately, the same free path packages and free workshop tiers already use.
 
+**Your instructor** *(Instructor-Bound PT package)* — the studio's active instructors as radios (`GET /public/instructors`), each with their Profile picture (or initials), name and bio; Pay stays disabled and reads "Choose your instructor to continue" until one is picked.
+
 **Two entry points for a standalone Add-On purchase** against a plan the member already holds — no new Unlimited purchase involved: the nudge on a blocked class (below), and the plan card on the account page. Same review page, entered with the target plan's id instead of a catalogue item.
 
 **The blocked class is a nudge, not an ad.** On `/classes`, a class outside a member's plan coverage is shown, not hidden — the row dims, takes a "Not in your plan" lock chip where the Book button was, and carries one line under a hairline: "Your plan covers **Harbour Studio** only. [Add Parkside Studio for $30/month]". The link is weighted below the class itself — a louder treatment was tried and rejected because this state repeats on every wrong-Location class in the week's schedule, and at that density an accent border and a filled button read as an ad break. Coverage is read across **every** plan the member holds (`entitlements.unlimited_plans`), not one; a member who also holds credits, or a second plan homed at that Location, pays with it by picking it on the Book sheet (§3.1). *(The "· or [use 1 credit]" link that used to follow is gone with `use_credits` — `be/docs/adr/0010-several-packages-run-per-family.md`.)* A blocked class never silently spends a credit.
@@ -552,7 +555,8 @@ The dead `/checkout` page from the earlier spec is gone. `/checkout` is now a re
 | Paid class / PT package | `package_purchase_confirmed` |
 | Paid workshop | `workshop_purchase_confirmed` |
 | Paid corporate package | `corporate_purchase_confirmed` |
-| Free trial pass | `trial_pass_purchase_confirmed` |
+| Group trial (Credit Bundle or Unlimited), paid or free | `trial_pass_purchase_confirmed` |
+| PT trial, paid or free | `package_purchase_confirmed` |
 | Free workshop tier | `workshop_purchase_confirmed` |
 | Merch, paid or free | `purchase_receipt` |
 | Standalone Cross-Location Add-On | `purchase_receipt` |
@@ -561,7 +565,7 @@ Every purchase succeeds even if the email fails to send — the send is a fire-a
 
 - Two-column layout on the payment step: **order summary** (left) — item, qty, subtotal, GST line, promo line, total; **payment form** (right) — card number, expiry, CVC, name on card, "Pay S$XX".
 - Failure → inline error, retry without losing form state.
-- Phase 1: card only. PayNow / GrabPay are slated for a later phase but the layout reserves space for alternative payment buttons.
+- **Card or PayNow.** Stripe's page takes cards only. Where the studio has turned PayNow on, the review step (and the Merch sheet and the Add-On page) asks **How to pay**: Card, or PayNow by the studio's own QR (be/docs/adr/0016). A Part Payment is by card only. PayNow goes to `/checkout/paynow/[id]`: the QR, the exact price, and **I've made the payment**. That grants nothing. The page then says **Waiting for the studio to confirm**, with a button that opens WhatsApp to the studio's number with its message filled in. The payment shows on `/account` and My packages as **Pending confirmation** until staff confirm it, or **Payment not found** with their reason.
 
 **User journey**
 1. User arrives from a Buy Now (packages) or Purchase (workshops) flow, or from an Add-On nudge on a blocked class / a plan card.
@@ -663,11 +667,15 @@ What the member attended in a week, month or year, from `GET /me/bookings/attend
 - Save → patches user record, returns success toast.
 
 **User journey**
-- Linear form with two sections (Personal info / Password).
+- Linear form with three sections (Personal info / Saved cards / Password).
 - Errors inline, submit disabled until dirty.
 
 **Where admin comes in**
-- Admin can edit any of these fields on a user (including email override) for support cases.
+- Admin can edit any of these fields on a user (including email override) for support cases. Not the Profile picture: only the member sets it.
+
+**Saved cards (as built, #522).** A **Saved cards** card sits between Personal info and Password (`components/account/saved-cards-card.tsx`), listing the cards the member kept while paying, each as brand, last four and expiry (*Expired 04/26* in red once past; a card is good to the end of its month), read fresh on every visit from `GET /me/cards` and never cached. There is no add-a-card button: a card is kept at checkout. **Remove** opens a question in the card's own row, not a browser dialog: *"Remove this card?"* with **Keep card** (focused first) and **Remove card**, which sends `DELETE /me/cards/:id`; the card leaves the list at once, the list is read again quietly, focus moves to the next card's **Remove** (or to the *Saved cards* heading when none is left) and a polite status line says *"Visa ending 4242 removed."*. The confirming button is named by its visible words, **Remove card**. A card another device already removed (`404 card_not_found`) counts as removed. A remove that fails re-reads the list quietly so the rows match the server, keeps the card, and says *"Couldn't remove Visa ending 4242. It's still saved. Please try again."* once that read confirms the card is there, or *"It may still be saved."* when the read failed too; a refusal's own sentence (e.g. the studio takes no card payments) replaces *Please try again*. An admin impersonating the member sees the cards with no **Remove**, and the line *"Only the member can remove their saved cards."*: the API refuses them (`403 forbidden`) anyway. A network the app has no name for is spoken from the provider's code (*Cartes bancaires*), and the provider's `unknown` reads as *Card*. While the read loads the card says *"Loading your cards…"*; *"You don't have any saved cards."* is said only once the read succeeded and returned none. A read that failed says *"Couldn't load your saved cards."* with **Try again**, never the empty line (§9.3). Rules in `lib/saved-cards.ts`, the read and remove in `lib/use-saved-cards.ts`.
+
+**Profile picture (as built, #472).** A card above Personal info shows the member's picture, or their initials when they have none, with **Upload picture** (**Replace picture** once they have one) and **Remove** (`components/account/profile-picture-card.tsx`). The picked file opens a crop dialog: the picture in a square box under a circle mask, dragged (or moved with the arrow keys) and zoomed (up to 4×) inside it, never past its edges. **Save picture** draws the square onto a canvas at 512×512 and uploads it (`POST /me/photo`, field `file`): a PNG or WebP stays one, anything else becomes a JPG, so the file sent is always a type the server takes (`lib/square-crop.ts`, `lib/avatar-image.ts`). A file the browser cannot read is refused before upload with *"We couldn't read that picture. Choose a JPG, PNG or WebP."*; an upload the server refuses shows its own sentence. **Remove** sends `DELETE /me/photo`. Either way the top bar and the account header redraw from the answer at once: each upload has a new URL, so no cached old picture shows. An admin impersonating the member sees the picture with no Upload or Remove, and the line *"Only the member can change their own picture."*: the API refuses them anyway.
 
 ### 8.2a General settings `/account/settings` (as built)
 
@@ -787,17 +795,24 @@ The names and addresses the member's Receipts are made out to: up to **three** s
 - **Authenticated**: Logo | Classes | Workshops | Private Sessions | Packages | Corporate | My Bookings | Avatar dropdown (Account, My QR, Logout).
 - Mobile: hamburger drawer with the same items.
 - Sticky top, transparent on landing hero, solid on scroll/interior pages.
-- No credit balance in the top bar: the avatar alone, which opens `/account`, where each package shows its own balance.
+- No credit balance in the top bar: the avatar alone, which opens `/account`, where each package shows its own balance. The avatar is the member's Profile picture, or their initials when they have none or it will not load (`lib/avatar.ts`); the account header draws the same.
 
 ### 9.2 Footer
 
-- Studio info, location addresses, social links, legal links (Terms, Privacy), copyright.
-- (No "For Business" / SaaS marketing link — a studio's client app is for that studio's members, not a pitch surface for the platform.)
-- _As built_ (`components/layout/site-footer.tsx`), on every member page of a studio's address and below the page's `<main>`: the studio's name and tagline (`tenant_settings`), its footer text (`marketing_content.footer_text`, read from `GET /public/marketing`), each active Location's name and address (the name linking to its map when `gmaps_url` is set), its social links (`tenant_settings.copy` keys `social.instagram`, `social.facebook`), its legal links (`legal.terms_url`, `legal.privacy_url`) and "© {year} {studio}". Each piece is shown only when the studio has set it, a link only when it is an http(s) address (`lib/site-footer.ts`); nothing is hard-coded and nothing names the platform (CAT-07).
+- None. The member app has no footer: every page ends where its content does.
 
 **Where admin comes in**
-- Footer copy is editable from admin.
 - Logo, favicon, and brand colours live under Settings → Branding in fe-portal.
+
+### 9.3 Paused studio and refused sessions (as built, #250)
+
+- **Paused page.** While the studio is suspended (by the super portal, or because its Term has ended), every page of its address shows only the studio's logo or name and "This studio is closed right now", with a line saying nothing on the member's account has changed and a "Check again" button that reloads. No balance, timetable, Book Now, Sign up or login is drawn. The root layout decides it from the status the slug lookup reports (`lib/brand.ts` `isStudioPaused`), so the first paint is already the paused page; any `403 tenant_suspended` answer later in the visit swaps the app for it too (`components/studio-gate.tsx`, `lib/studio-refusal.ts`). The copy names no studio. The backend refuses the studio's whole member surface meanwhile (multi-tenancy-plan § Suspension).
+- **Another studio's session.** A `403 tenant_mismatch` answer forgets this address's token and shows "You were signed in at a different studio", with Sign in (`/login`) and Browse classes. Another studio's token is normally answered `401 invalid_token` (TEN-43), which signs the member out as any expired session does.
+- **A failed load is not data.** A read that fails with nothing to show is never drawn as 0 credits or an empty list (`lib/failed-read.ts`): a refusal answered elsewhere (session expiry, the two above, maintenance) keeps it loading, only a read that opts in reads a `404` as not found (today the workshop detail alone, which draws "Workshop not found" with "All workshops"; a `404` anywhere else is a failure), and any other failure shows the app's error page (`app/error.tsx`). Four places need more than that, because the page can stand without the read or the read is only an option:
+  - **An unknown session.** If the app cannot find out whether this browser is signed in (the session read failed with anything but a `401`, and the browser holds a session token), every page that draws from who is signed in shows the error page, never the sign-in page, Log in, Sign up or a signed-out version of itself. Try again asks the backend about the session first and shows the member signed in, as they were, once it answers. A browser with no token is signed out; so is a session the backend refuses (`401`); the paused, other-studio and maintenance pages keep their own. Better Auth keeps the last session through a failed re-read, so only a visit's first read can be unknown, and the token is never cleared (`lib/member-session-view.ts`, `lib/member-auth.ts`). The telemetry identification in the root layout draws nothing and does not throw.
+  - **Partial bookings.** My bookings, a day of My activity and Up next read upcoming classes (essential: a failure is the error page) apart from past classes, private sessions, workshops, corporate requests and the waitlist. What loaded is drawn, with one line above it naming the kinds that did not ("Couldn't load your private sessions and workshops.") and Try again, which re-reads them in place. While any is missing the per-phase counts and every empty state are withheld, so a filter for a missing kind shows the line, never "nothing here" (`lib/booking-gaps.ts`). Up next draws the soonest booking that loaded with "Some of your bookings couldn't be checked, so this may not be your next one." (on the timetable's ticket too), and with nothing to draw says "Couldn't load what's next." and never "Nothing booked yet."
+  - **Part Payment.** A failed read of the studio's checkout options is a third answer, apart from on and off: wherever Part Payment would be offered (checkout, and an Open Purchase on Account, My packages and the confirmation page) the page says it couldn't check whether this payment can be split, with Try again. Part Payment is never offered then, and the whole Balance can still be paid. The Corporate tab of Packages likewise says "Couldn't load corporate packages." with Try again, never "No corporate packages on offer right now."
+  - **Partner lookup and booking window.** A failed partner lookup on a 2-on-1 request says "Couldn't check that email." with Try again, and the request is refused ("Check your partner's email again.") until a lookup answers; "Not a member yet" is shown only when the studio said so. An email the backend refuses as badly formed (a `400`) is not a failed lookup: it says "Please enter a valid email." with no Try again, and the request is refused ("Enter a valid email for your partner.") until the email is corrected. The private session booking window is a studio rule read like the cancellation policy, so a failed read is the page's error state, not a form that states no limit.
 
 ---
 
@@ -815,12 +830,12 @@ For every fe-client feature above, admin must own at least the **write side** of
 | Packages | Products catalogue — Trial Pass, bundles, unlimited, VIP — with nested promotions (best-price-wins); manual grants + expiry edits + set-balance via client kebab |
 | Checkout | Transactions, refunds, payment provider settings, tax/GST |
 | Account dashboard | Membership ops on user profile (extend / pause / cancel / contact) |
-| Account profile | User detail editor (incl. waiver re-request) |
+| Account profile | User detail editor |
 | My Classes / Workshops / Private Sessions | Per-user booking history; attendance overrides |
 | Receipts | Every Receipt in the studio; open, download, resend, CSV; receipt details and prefix (no void, no editing) |
 | Referral | Referral graph, attribution audit, reward config |
 | Layout / branding | Studio settings: branding, locations, marketing copy, footer |
-| Notifications & messages | Template library, channel routing, per-event toggles, send audit log |
+| Notifications & messages | Per-email on/off switches (the Emails page), send audit log |
 | Cross-cutting | Reports, feature flags |
 
 Anything in the right column without strong representation in `fe-portal` today is a candidate for the next planning pass.
@@ -851,6 +866,8 @@ These are the in-app and channel touchpoints triggered by booking and payment ev
 
 ### 11.2 Out-of-session events (push to email / WhatsApp / in-app inbox)
 
+A studio may switch some of these emails off (§11.3); a member of that studio then gets no email for that event.
+
 | Event | Channel(s) | Notes |
 |---|---|---|
 | Booking confirmation (any) | Email | Includes per-booking QR link |
@@ -866,10 +883,11 @@ These are the in-app and channel touchpoints triggered by booking and payment ev
 
 ### 11.3 Where admin comes in
 
-- Admin maintains the **template library** for every event row above (copy, brand voice, language).
-- Admin sets which channels are enabled per event (e.g., disable WhatsApp for receipts but keep it on for waitlist alerts).
-- Admin can resend any individual notification from a user-detail page (support recovery).
-- Admin needs an audit log of "what was sent to whom, when, with what result" — for compliance and ops debugging.
+- The wording of each email is the studio's seeded copy; nobody edits it (#467).
+- An admin switches individual emails on or off for the whole studio (`admin-restructure.md` §16). Every switch starts on. Of the member emails, only the booking confirmation, the own-cancel confirmations (credit or session returned) and the credit expiry reminder can be switched off; sign-in and account mail, purchase confirmations, receipts, refunds, and anything staff or the system did to a member's booking (a studio cancellation, a waitlist promotion, a booking staff made for the member) always go out.
+- A member has no email settings, now or later.
+- A switched-off email is not sent and is logged `skipped` in the studio's email log (`email_log`), beside what was sent, to whom, when and with what result, so support can answer "I never got the email".
+- Admin can resend a Receipt from the studio's Receipts list (support recovery).
 
 ---
 
@@ -877,7 +895,7 @@ These are the in-app and channel touchpoints triggered by booking and payment ev
 
 - **Credits vs sessions are different currencies** — never let admin tooling accidentally let a private-session pack pay for a group class, or vice versa.
 - **Bundle and Unlimited are mutually exclusive at the user level** — admin issuance flow must enforce this.
-- **Trial Pass is one-per-client, ever** — server-enforced at purchase. A previous trial (active or expired) blocks new purchases.
+- **A trial is one-per-client per Trial Type per Entity, ever** — server-enforced at purchase. A previous trial of the same type (group, 1-on-1 or 2-on-1) in the same Entity (active or expired) blocks new purchases of that type there; another type, or another Entity, is still open.
 - **PT bookings are request-driven** — clients submit preferred slots, the studio schedules. No public instructor availability calendar in v1. Session deduction happens when the studio schedules, not on submit. Invariant: no `PtSession` exists without a backing `PtRequest`.
 - **Workshop tier capacity is derived** — `min(day capacity for day in tier.day_ids)`. Never store or trust a tier-level capacity number on the client; ask the server.
 - **Promotions use best-price-wins** — when multiple promotions are active on a package or workshop, the lowest effective price wins (deterministic tie-break on lowest id).

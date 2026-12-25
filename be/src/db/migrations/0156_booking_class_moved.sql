@@ -1,0 +1,1 @@
+ALTER TABLE "bookings" ADD COLUMN "class_moved_at" timestamp with time zone;

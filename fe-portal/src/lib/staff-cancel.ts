@@ -1,4 +1,4 @@
-// A staff member cancels one member's class booking (#320), from the class
+// A staff member cancels one member's class booking, from the class
 // roster (admin and instructor) or the admin member profile. Every cancel asks
 // Return credit or Keep credit, with neither picked; the backend's
 // `cancel_preview` on the row carries everything the question needs.
@@ -18,11 +18,16 @@ export interface StaffCancelPreview {
   unlimited: boolean;
   /** The class is already inside its Cancellation Window. */
   late: boolean;
+  /**
+   * The studio changed the class's time, so the member may cancel free until it
+   * starts. Optional: an older backend sends nothing, which reads as no.
+   */
+  free_as_moved?: boolean;
 }
 
 export interface StaffCancelCopy {
   title: string;
-  /** Whether the class is inside its window — said on every cancel. */
+  /** Whether the class is inside its window, or free to cancel as moved — said on every cancel. */
   window: string;
   /** The choice; null when the booking spent nothing and there is none. */
   options: { value: StaffCredit; label: string }[] | null;
@@ -37,9 +42,11 @@ export function staffCancelCopy(p: StaffCancelPreview, name: string): StaffCance
   const spent = p.credits > 0;
   return {
     title: `Cancel ${name}'s booking?`,
-    window: p.late
-      ? "The class is already inside its cancellation window."
-      : "The class is not yet inside its cancellation window.",
+    window: p.free_as_moved
+      ? "The studio changed this class's time, so they can cancel free until it starts."
+      : p.late
+        ? "The class is already inside its cancellation window."
+        : "The class is not yet inside its cancellation window.",
     options: spent
       ? [
           {

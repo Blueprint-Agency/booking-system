@@ -17,10 +17,10 @@ import {
   SHEET_TEXT,
   SHEET_TITLE,
 } from "@/components/ui/styles";
-import { cn, formatDate, formatSgd } from "@/lib/utils";
+import { cn, formatSgd } from "@/lib/utils";
 import { apiErrorCode, useApi } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { fetchMemberClass, formatClassTime, type ApiClassCard } from "@/lib/classes";
+import { fetchMemberClass, type ApiClassCard } from "@/lib/classes";
 import {
   activationLine,
   costLine,
@@ -31,10 +31,13 @@ import {
   type MyClassPackage,
 } from "@/lib/package-picker";
 import { ruleSentence, type ApiPackageRule } from "@/lib/package-rule";
+import { packagesHref } from "@/lib/entities";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
-import { classBookingPolicy } from "@/lib/cancellation-copy";
+import { classBookingNotice } from "@/lib/cancellation-copy";
+import { formatClassTime, formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 type Load =
   | { state: "loading" }
@@ -65,6 +68,7 @@ export function ConfirmBookingSheet({
   onConfirm: (clientPackageId: string, choices: number) => void;
   onClose: () => void;
 }) {
+  const tz = useStudioZone();
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
   const policy = useCancellationPolicy();
@@ -109,7 +113,7 @@ export function ConfirmBookingSheet({
   // a row may be greyed "Not accepted for this class".
   const rule = load.state === "ready" && load.rule.mode !== "all" ? load.rule : null;
   const pickedPkg = packages.find((p) => p.id === picked && p.eligible) ?? null;
-  const blocked = load.state === "ready" ? nothingEligibleCopy(packages) : null;
+  const blocked = load.state === "ready" ? nothingEligibleCopy(packages, cls.entity?.name) : null;
   // Held back until the rate has loaded, so the link never quotes S$0.
   const offerAddOn = !!cls.location && Number(addOnRateSgd) > 0;
 
@@ -131,7 +135,7 @@ export function ConfirmBookingSheet({
             Book {cls.class_type.name}?
           </h3>
           <p className="mt-1 text-sm font-medium text-ink/80 tabular-nums">
-            {formatDate(cls.starts_at)} · {formatClassTime(cls.starts_at)} – {formatClassTime(cls.ends_at)}
+            {formatDate(tz, cls.starts_at)} · {formatClassTime(tz, cls.starts_at)} – {formatClassTime(tz, cls.ends_at)}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
             {cls.location && (
@@ -174,7 +178,7 @@ export function ConfirmBookingSheet({
                     {packages.map((p) => {
                       const checked = pickedPkg?.id === p.id;
                       const reason = reasonText(p);
-                      const starts = checked ? activationLine(p) : null;
+                      const starts = checked ? activationLine(p, tz) : null;
                       return (
                         <div key={p.id}>
                           <label
@@ -198,7 +202,7 @@ export function ConfirmBookingSheet({
                             />
                             <span className="min-w-0">
                               <span className="block text-sm font-medium text-ink break-words">{p.name}</span>
-                              <span className="block text-xs text-muted">{packageMeta(p)}</span>
+                              <span className="block text-xs text-muted">{packageMeta(p, tz)}</span>
                               {starts && (
                                 <span className="mt-0.5 block text-xs font-medium text-accent-deep">{starts}</span>
                               )}
@@ -230,14 +234,16 @@ export function ConfirmBookingSheet({
           )}
 
           {policy && (
-            <p className={SHEET_TEXT}>{classBookingPolicy(policy)}</p>
+            <p className={SHEET_TEXT}>
+              {classBookingNotice(policy, cls, pickedPkg && pickedPkg.kind === "unlimited")}
+            </p>
           )}
           <div className={SHEET_ACTIONS}>
             <button type="button" onClick={close} disabled={booking} className={BTN_SECONDARY}>
               Not now
             </button>
             {blocked ? (
-              <button type="button" onClick={() => router.push("/packages")} className={BTN_PRIMARY}>
+              <button type="button" onClick={() => router.push(packagesHref(cls.entity))} className={BTN_PRIMARY}>
                 See packages
               </button>
             ) : (

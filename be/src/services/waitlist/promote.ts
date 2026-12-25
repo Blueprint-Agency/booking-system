@@ -18,11 +18,14 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import type { Tx } from '../schedule/roster'
-import { holdsSeat, lockClass, payAndBook } from '../bookings/book'
+import { bookClassPassEntry, holdsSeat, lockClass, payAndBook } from '../bookings/book'
+import { lockMemberTime } from '../bookings/member-time'
+import { lockPackages } from '../packages/ledger'
 import { countSeats } from '../bookings/seats'
 import { sendTemplatedEmail } from '../notifications/send'
-import { loadTenantById } from '../tenants/tenants'
+import { tenantTimezone } from '../tenants/tenants'
 import { reportError } from '../../shared/logger'
+import { emailWhen } from '../notifications/email-dates'
 import { beforeWindow, nextToPromote, waitlistClosesAt, type PromotionOutcome } from './rules'
 import { waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
@@ -32,14 +35,18 @@ export interface Promotion {
   bookingId: string
   clientId: string
   classId: string
+  /** A ClassPass waiting entry, booked as a ClassPass booking: its member is not emailed. */
+  classPass?: boolean
 }
 
 /**
  * Fill the class's free online seats from its line, in order. A member whose
  * package cannot pay now, or who holds a booking at an overlapping time, is
  * skipped and stays `waiting` — buying a package, or cancelling the other
- * booking, puts them back in contention for the next seat. Returns who was booked, for the
- * caller to email once the transaction has committed.
+ * booking, puts them back in contention for the next seat. A ClassPass waiting
+ * entry is booked as a ClassPass booking (`bookClassPassEntry`): ClassPass
+ * paid, so no package is asked for and a clash does not skip it. Returns who
+ * was booked, for the caller to email once the transaction has committed.
  */
 export async function promoteFromWaitlist(
   tx: Tx,
@@ -47,11 +54,9 @@ export async function promoteFromWaitlist(
   classId: string,
   now: Date,
 ): Promise<Promotion[]> {
-  const cls = await lockClass(tx, tenantId, classId)
-  if (!cls || cls.lifecycle !== 'active') return []
-  if (!beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now)) return []
-
-  const line = await waitingLine(tx, tenantId, classId, now)
+  const promotable = await promotableLine(tx, tenantId, classId, now)
+  if (!promotable) return []
+  const { cls, line } = promotable
   const outcomes = new Map<string, PromotionOutcome>()
   const promoted: Promotion[] = []
 
@@ -68,34 +73,107 @@ export async function promoteFromWaitlist(
       continue
     }
 
-    // Nobody is there to pick, so the Default payer pays. A member who has
-    // since booked something at an overlapping time is skipped, not moved:
-    // nobody is there to say "book anyway".
-    const paid = await payAndBook(tx, tenantId, cls, { clientId: next.clientId, seat: 'online', clientPackageId: null, now, by: 'system' })
-    if (!paid.ok) {
-      outcomes.set(next.id, paid.refusal)
+    const stillWaiting = and(
+      eq(waitlistEntries.tenantId, tenantId),
+      eq(waitlistEntries.id, next.id),
+      eq(waitlistEntries.status, 'waiting'),
+    )
+    const [claimed] = await tx
+      .select({ id: waitlistEntries.id })
+      .from(waitlistEntries)
+      .where(stillWaiting)
+      .for('update', { skipLocked: true })
+      .limit(1)
+    if (!claimed) {
+      outcomes.set(next.id, 'not_waiting')
       continue
+    }
+
+    let bookingId: string
+    if (next.classpassReservationId) {
+      const booked = await bookClassPassEntry(
+        tx,
+        tenantId,
+        cls,
+        { clientId: next.clientId, reservationId: next.classpassReservationId },
+        'online',
+        now,
+      )
+      if (!booked) {
+        outcomes.set(next.id, 'already_booked')
+        continue
+      }
+      bookingId = booked.bookingId
+    } else {
+      // Nobody is there to pick, so the Default payer pays. A member who has
+      // since booked something at an overlapping time is skipped, not moved:
+      // nobody is there to say "book anyway".
+      const paid = await payAndBook(tx, tenantId, cls, { clientId: next.clientId, seat: 'online', clientPackageId: null, now, by: 'system' })
+      if (!paid.ok) {
+        outcomes.set(next.id, paid.refusal)
+        continue
+      }
+      bookingId = paid.booking.bookingId
     }
 
     await tx
       .update(waitlistEntries)
-      .set({ status: 'promoted', bookingId: paid.booking.bookingId, resolvedAt: now, resolvedBy: 'system' })
-      .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, next.id)))
+      .set({ status: 'promoted', bookingId, resolvedAt: now, resolvedBy: 'system' })
+      .where(stillWaiting)
     outcomes.set(next.id, 'promoted')
-    promoted.push({ entryId: next.id, bookingId: paid.booking.bookingId, clientId: next.clientId, classId })
+    promoted.push({
+      entryId: next.id,
+      bookingId,
+      clientId: next.clientId,
+      classId,
+      ...(next.classpassReservationId ? { classPass: true } : {}),
+    })
   }
 
   return promoted
 }
 
+async function promotableLine(tx: Tx, tenantId: string, classId: string, now: Date) {
+  const cls = await lockClass(tx, tenantId, classId)
+  if (!cls || cls.lifecycle !== 'active') return null
+  if (!beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now)) return null
+  return { cls, line: await waitingLine(tx, tenantId, classId, now) }
+}
+
+export async function lockPromotionHead(
+  tx: Tx,
+  tenantId: string,
+  classId: string,
+  refundPackageId: string | null,
+  now: Date,
+): Promise<void> {
+  const promotable = await promotableLine(tx, tenantId, classId, now)
+  const head = promotable && nextToPromote(promotable.line, new Map())
+  if (!head) return
+  await lockMemberTime(tx, tenantId, [head.clientId])
+  await lockPackages(tx, tenantId, { clientIds: [head.clientId], packageIds: refundPackageId ? [refundPackageId] : [] })
+}
+
 /**
  * Email each promoted member `class_waitlist_promoted` (§11). Runs after the
  * booking has committed and never throws: a missing template or a mail fault
- * must not undo a seat that is already theirs. Failures are reported.
+ * must not undo a seat that is already theirs. Failures are reported. A
+ * ClassPass waiting entry's member is not emailed: they are ClassPass's, not
+ * a member of the app, and ClassPass already told them they have a spot.
  */
-export async function sendPromotionEmails(tenantId: string, promotions: readonly Promotion[]): Promise<void> {
+export async function sendPromotionEmails(tenantId: string, all: readonly Promotion[]): Promise<void> {
+  const promotions = all.filter(p => !p.classPass)
+  if (promotions.length === 0) return
   // One window for every class: read once, on the first email that needs it.
   let windowHours: number | undefined
+  // The studio's clock, once for every email.
+  let when: Intl.DateTimeFormat
+  try {
+    when = emailWhen(await tenantTimezone(tenantId))
+  } catch (err) {
+    reportError(err, 'waitlist promotion email failed', { scope: 'waitlist' })
+    return
+  }
   for (const p of promotions) {
     try {
       const [row] = await db
@@ -115,16 +193,6 @@ export async function sendPromotionEmails(tenantId: string, promotions: readonly
         .where(and(eq(classes.tenantId, tenantId), eq(classes.id, p.classId)))
         .limit(1)
       if (!row) continue
-      const tenant = await loadTenantById(tenantId)
-      const timeZone = tenant?.timezone ?? 'UTC'
-      const date = new Intl.DateTimeFormat('en-GB', {
-        timeZone,
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      })
-      const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true })
       windowHours ??= await classCancelWindow(tenantId)
       const cancelBy = waitlistClosesAt(row.startsAt, windowHours)
 
@@ -135,11 +203,10 @@ export async function sendPromotionEmails(tenantId: string, promotions: readonly
         variables: {
           client_name: row.clientName,
           class_name: row.className,
-          date: date.format(row.startsAt),
-          time: time.format(row.startsAt),
-          location_name: row.locationName,
+          date: when.format(row.startsAt),
+          location: row.locationName,
           instructor_name: row.instructorName || 'your instructor',
-          cancel_by: `${date.format(cancelBy)}, ${time.format(cancelBy)}`,
+          cancel_by: when.format(cancelBy),
         },
       })
     } catch (err) {

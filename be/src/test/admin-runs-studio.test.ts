@@ -5,11 +5,10 @@ import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from
 import { buyCorporatePackage, forgetPurchases } from './corporate-purchase'
 
 /**
- * A studio admin runs the whole studio (#148), over real HTTP.
+ * A studio admin runs the whole studio, over real HTTP.
  *
- * Every portal surface that used to be closed to admins opens to them;
- * clients, workshops and rooms stop being read-only for them. An instructor
- * keeps exactly what they had: none of it.
+ * Every portal surface opens to admins; clients, workshops and rooms are not
+ * read-only for them. An instructor has none of it.
  */
 describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   let harness!: TestApp
@@ -21,6 +20,7 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
   const DOMAIN = `admin-runs-${run}.test`
   const TAG = `arun-${run}`
   const at = (name: string) => `${name}@${DOMAIN}`
+  let entityId!: string
 
   const send = (path: string, headers: Record<string, string>, method = 'GET', body?: unknown) =>
     harness.app.request(`/api/v1/portal/admin${path}`, {
@@ -67,6 +67,15 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
       .limit(1)
     assert.ok(seededLocation, 'the fixture studio has a seeded location')
     location = seededLocation
+    // Packages are sold under an Entity, which the routes require: the studio's first.
+    const [firstEntity] = await harness.db
+      .select({ id: schema.entities.id })
+      .from(schema.entities)
+      .where(eq(schema.entities.tenantId, one.id))
+      .orderBy(schema.entities.position)
+      .limit(1)
+    assert.ok(firstEntity, 'the fixture studio has an Entity')
+    entityId = firstEntity.id
   })
 
   after(async () => {
@@ -91,8 +100,6 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
       .from(schema.staffAuthUsers)
       .where(like(schema.staffAuthUsers.email, `%@${DOMAIN}`))
     const pattern = `${TAG}%`
-    await harness.db.execute(sql`
-      DELETE FROM inbox_items WHERE payload->>'workshopId' IN (SELECT id::text FROM workshops WHERE name LIKE ${pattern})`)
     await harness.db.execute(sql`DELETE FROM workshop_instructors WHERE workshop_id IN (SELECT id FROM workshops WHERE name LIKE ${pattern})`)
     await harness.db.execute(sql`DELETE FROM workshops WHERE name LIKE ${pattern}`)
     // Sessions before rooms: a corporate session may sit in this run's room,
@@ -130,14 +137,14 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
     await harness.db.delete(schema.staffAuthUsers).where(like(schema.staffAuthUsers.email, `%@${DOMAIN}`))
   }
 
-  /** One write in each group that used to be closed or read-only to admins. */
+  /** One write in each group admins run. */
   const writes = (): Array<{ group: string; method: string; path: string; body?: unknown }> => [
     { group: 'locations', method: 'POST', path: '/locations', body: { name: `${TAG} Studio` } },
     { group: 'class types', method: 'POST', path: '/class-types', body: { name: `${TAG} Flow` } },
     { group: 'instructors', method: 'POST', path: '/instructors', body: { email: at(`teacher-${Math.random().toString(36).slice(2)}`), name: 'New Teacher' } },
-    { group: 'class packages', method: 'POST', path: '/class-packages', body: { name: `${TAG} Ten`, kind: 'credit_bundle', credits: 10, validity_days: 90, price_sgd: 200 } },
-    { group: 'PT packages', method: 'POST', path: '/pt-packages', body: { name: `${TAG} PT`, session_type: '1on1', num_sessions: 5, validity_days: 90, price_sgd: 400 } },
-    { group: 'corporate packages', method: 'POST', path: '/corporate-packages', body: { name: `${TAG} Corp`, price_sgd: '900.00' } },
+    { group: 'class packages', method: 'POST', path: '/class-packages', body: { name: `${TAG} Ten`, entity_id: entityId, kind: 'credit_bundle', credits: 10, validity_days: 90, price_sgd: 200 } },
+    { group: 'PT packages', method: 'POST', path: '/pt-packages', body: { name: `${TAG} PT`, entity_id: entityId, session_type: '1on1', num_sessions: 5, validity_days: 90, price_sgd: 400 } },
+    { group: 'corporate packages', method: 'POST', path: '/corporate-packages', body: { name: `${TAG} Corp`, entity_id: entityId, price_sgd: '900.00' } },
     { group: 'promo codes', method: 'POST', path: '/promo-codes', body: { label: `${TAG} Promo`, kind: 'percent', percent_off: 10, applies_to_all: true } },
     { group: 'policy', method: 'PATCH', path: '/policy/global', body: {} },
     { group: 'clients', method: 'POST', path: '/clients', body: { name: 'Ada Lovelace', email: at(`member-${Math.random().toString(36).slice(2)}`), phone: '+6591234567' } },
@@ -147,13 +154,12 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
   /**
    * Writes whose handler is not built yet (they answer 501) or that need a row
    * the test would have to invent first: what they prove here is only that the
-   * role gate lets an admin through, which is all this ticket changes.
+   * role gate lets an admin through.
    */
   const gated = (): Array<{ group: string; method: string; path: string; body?: unknown }> => [
     { group: 'corporate sessions', method: 'POST', path: `/corporate-sessions/${crypto.randomUUID()}/cancel` },
     { group: 'bookings', method: 'POST', path: `/bookings/${crypto.randomUUID()}/cancel` },
-    { group: 'notifications', method: 'PATCH', path: '/notifications/templates/welcome', body: {} },
-    { group: 'waiver', method: 'PATCH', path: '/waiver', body: {} },
+    { group: 'emails', method: 'PATCH', path: '/emails/welcome', body: { enabled: false } },
     { group: 'marketing', method: 'PATCH', path: '/marketing', body: {} },
     { group: 'feature flags', method: 'PATCH', path: '/feature-flags/anything', body: {} },
     { group: 'workshops', method: 'POST', path: `/workshops/${crypto.randomUUID()}/cancel` },
@@ -203,7 +209,7 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
       .where(and(eq(schema.rooms.locationId, location.id), sql`${schema.rooms.name} NOT LIKE ${`${TAG}%`}`))
       .limit(1)
     assert.ok(room, 'the seeded location has a room')
-    const pkg = await ok(await send('/corporate-packages', admin.headers, 'POST', { name: `${TAG} Offsite`, price_sgd: '900.00' }))
+    const pkg = await ok(await send('/corporate-packages', admin.headers, 'POST', { name: `${TAG} Offsite`, entity_id: entityId, price_sgd: '900.00' }))
 
     // A corporate session only comes from a member's Corporate Request (admin-restructure §7c).
     const email = at('corporate-client')
@@ -213,7 +219,7 @@ describe('admins run the studio', { skip: integrationTestsEnabled ? false : SKIP
       .insert(schema.clients)
       .values({ tenantId: one.id, email, name: `${TAG} Client`, phone: '+6591234570', authUserId: authUser!.id })
       .returning({ id: schema.clients.id })
-    // The member pays for the package; the payment is what makes the request (#374).
+    // The member pays for the package; the payment is what makes the request.
     const requestId = await buyCorporatePackage(harness, schema, { clientId: client!.id }, one, pkg.corporatePackage.id)
 
     // Far out and at a random hour, so no fixture class holds the room or the instructor.

@@ -1,6 +1,6 @@
 /**
  * What a member's cancel of one class booking would do, asked before they
- * confirm it (#318) — the `cancel_preview` their cancel dialog reads.
+ * confirm it — the `cancel_preview` their cancel dialog reads.
  *
  * The same evaluation and the same settlement `cancelBooking` runs, without
  * writing: whether it would be a Late cancel, and whether the credit would come
@@ -11,8 +11,8 @@ import { evaluateCancellation } from '../policy/evaluate-cancellation'
 import type { ClassBookingRow } from './list'
 import { settleCancel } from './refund-outcome'
 
-export interface CancelPreview {
-  /** Inside the class's window: a Late cancel, the credit kept. */
+interface CancelPreview {
+  /** A Late cancel, the credit kept: inside the class's window, and the studio had not moved the class. */
   late: boolean
   /** Whether the credits spent come back to the package. */
   creditBack: boolean
@@ -41,6 +41,7 @@ export async function previewMemberClassCancel(
     kind: 'class',
     sessionStartsAt: booking.startsAt,
     now,
+    classMoved: booking.classMoved,
   })
   const { refundFired } = settleCancel({
     kind: 'class',
@@ -50,7 +51,7 @@ export async function previewMemberClassCancel(
     returnable: booking.clientPackageId !== null,
   })
   return {
-    late: !evaluation.wasWithinWindow,
+    late: !evaluation.wasWithinWindow && !booking.classMoved,
     creditBack: refundFired,
     credits: booking.creditsUsed,
     unlimited: booking.wasUnlimited,

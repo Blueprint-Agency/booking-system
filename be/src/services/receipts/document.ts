@@ -5,7 +5,7 @@
  * the member's and the admin's Receipt pages) only lay this out; neither
  * words, formats or orders anything of its own, so they cannot drift apart.
  *
- * Laid out as a business receipt (#403), top to bottom:
+ * Laid out as a business receipt, top to bottom:
  *
  * - the title, "Receipt", with the studio's logo on the right, or its
  *   Business name in the logo's place;
@@ -32,8 +32,9 @@
 import { eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { tenantSettings } from '../../db/schema/tenancy'
-import { sgFormat } from '../../lib/time'
+import { zoneFormat } from '../../lib/studio-time'
 import { sgdText, toCents } from '../../shared/money'
+import { tenantTimezone } from '../tenants/tenants'
 import { billToAddressLines } from '../billing-details/address'
 import type { LineDiscount, PurchaseLine } from '../billing/purchase-lines'
 import { cardBrandName, methodName } from '../finance/methods'
@@ -47,6 +48,8 @@ export interface ReceiptStudio {
   name: string
   /** The address of its logo, or null for the Business name alone. */
   logoUrl: string | null
+  /** Its zone: every date on the Receipt is the day on the studio's clock. */
+  timezone: string
 }
 
 /** A line in a block: the first of a block is set strong, the rest muted. */
@@ -105,7 +108,7 @@ export interface ReceiptDocument {
   credit: typeof PLATFORM_CREDIT
 }
 
-const day = sgFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const dayIn = (timezone: string) => zoneFormat(timezone, 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 const money = (sgd: string): string => sgdText(toCents(sgd))
 /** An amount taken off. A hyphen, not a minus sign: the PDF's standard fonts have no minus. */
 const off = (sgd: string): string => `-${money(sgd)}`
@@ -115,7 +118,7 @@ const off = (sgd: string): string => `-${money(sgd)}`
  * `Apple Pay · Visa •••• 4242`, `PayNow`. The Receipt pages no longer word it
  * themselves: they frame the `html` drawn from this.
  */
-export const paymentLabel = (p: ReceiptPayment): string => {
+const paymentLabel = (p: ReceiptPayment): string => {
   if (p.method === 'card' || p.cardBrand) {
     const card = [p.cardBrand ? cardBrandName(p.cardBrand) : 'Card', p.cardLast4 ? `•••• ${p.cardLast4}` : null]
       .filter(Boolean)
@@ -145,17 +148,22 @@ export async function receiptStudio(receipt: Pick<ReceiptRow, 'tenantId' | 'sell
     .from(tenantSettings)
     .where(eq(tenantSettings.tenantId, receipt.tenantId))
     .limit(1)
-  return { name: settings?.displayName || receipt.sellerName, logoUrl: settings?.logoUrl || null }
+  return {
+    name: settings?.displayName || receipt.sellerName,
+    logoUrl: settings?.logoUrl || null,
+    timezone: await tenantTimezone(receipt.tenantId),
+  }
 }
 
 /** The Receipt, worded and ordered, ready to lay out. Pure. */
 export function receiptDocument(receipt: ReceiptRow, studio: ReceiptStudio): ReceiptDocument {
+  const day = dayIn(studio.timezone)
   const paid = receipt.payments.length > 0
   // The day the last payment, the one that settled it, was made; the day it
   // was issued where none was.
   const paidOn = paid ? day.format(new Date(receipt.payments.at(-1)!.paidAt)) : null
-  // The name it trades under, as issued; a Receipt from before #398 that
-  // carried none names the studio as it then called itself.
+  // The name it trades under, as issued; a Receipt issued before the Business
+  // name existed carries none and names the studio as it then called itself.
   const sellerName = receipt.sellerBusinessName?.trim() || receipt.sellerName
 
   const facts: ReceiptDocument['facts'] = [
@@ -170,7 +178,7 @@ export function receiptDocument(receipt: ReceiptRow, studio: ReceiptStudio): Rec
     ...textLines(receipt.sellerAddress).map(muted),
     ...(receipt.sellerEmail ? [muted(receipt.sellerEmail)] : []),
   ]
-  // Bill to the Billing details the Purchase chose (#401); where it chose
+  // Bill to the Billing details the Purchase chose; where it chose
   // none, the member by their name and email.
   const billed: ReceiptBlockLine[] = receipt.billTo
     ? [{ text: receipt.billTo.name, strong: true }, ...billToAddressLines(receipt.billTo).map(muted)]

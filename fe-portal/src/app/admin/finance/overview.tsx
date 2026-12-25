@@ -17,6 +17,7 @@ import { useState } from "react";
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { formatSgd } from "@/lib/formatters";
 import {
+  NO_ENTITY_LABEL,
   SALE_CATEGORY_LABEL,
   type ClassPopularity,
   type FinanceOverview,
@@ -45,10 +46,13 @@ const CATEGORY_COLOR: Record<SaleCategory, string> = {
 export function OverviewPanel({
   data,
   unpricedCount,
+  entityName,
 }: {
   data: FinanceOverview;
   /** Sessions with no pay set — Net excludes them, so Net must say so. */
   unpricedCount: number;
+  /** The Entity the figures are narrowed to ("No entity" included); null/absent for the whole studio. */
+  entityName?: string | null;
 }) {
   const { members } = data;
   return (
@@ -69,14 +73,18 @@ export function OverviewPanel({
               // move with the period — it is a stock read today, not a flow
               // measured over the window. A reader scanning a row of period
               // figures will otherwise take it for one.
-              hint="Holding a live package today — not period-scoped"
+              hint={
+                entityName
+                  ? `Holding a live ${entityName === NO_ENTITY_LABEL ? "package with no entity" : `${entityName} package`} today — not period-scoped`
+                  : "Holding a live package today — not period-scoped"
+              }
             />
             <Tile
               label="Joined"
               value={String(members.joined)}
-              hint="New members in the period"
+              hint={entityName ? "New members in the period — whole studio" : "New members in the period"}
             />
-            {/* Money the studio is holding against nothing granted (#93). It is
+            {/* Money the studio is holding against nothing granted. It is
                 deliberately outside the money chain above: it is not revenue and
                 must not move Gross or Net, but it is cash in the account and
                 leaving it off the page entirely would be its own kind of lie. */}
@@ -84,7 +92,7 @@ export function OverviewPanel({
               <Tile
                 label="Held on partial payments"
                 value={formatSgd(data.held_on_open_purchases_sgd)}
-                hint="Part payments — not revenue, not in Net, not period-scoped"
+                hint={`Part payments — not revenue, not in Net, not period-scoped${entityName ? ", whole studio" : ""}`}
               />
             )}
           </div>
@@ -159,9 +167,13 @@ function MoneyChain({
   );
 }
 
-/** A zero deduction stays plain — "−$0" reads like a debt that isn't one. */
+/**
+ * A zero deduction stays plain — "−$0" reads like a debt that isn't one. Pay is
+ * below zero when a period's deductions outweigh its pay, which adds to Net.
+ */
 function deduction(amount: number): string {
-  return amount === 0 ? formatSgd(0) : `−${formatSgd(amount)}`;
+  if (amount === 0) return formatSgd(0);
+  return `${amount > 0 ? "−" : "+"}${formatSgd(Math.abs(amount))}`;
 }
 
 /* --------------------------------- Tiles ---------------------------------- */
@@ -194,7 +206,7 @@ function Panel({
   );
 }
 
-/** An empty panel used to read as one grey line stranded at the top of a box. */
+/** An empty panel fills its box, not one grey line stranded at the top of it. */
 function Empty({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex min-h-24 items-center justify-center rounded-lg bg-warm/50 px-4 text-center text-xs text-muted">
@@ -234,7 +246,10 @@ function toArcs(rows: FinanceOverview["sales_by_category"], total: number) {
 function SalesByCategory({ data }: { data: FinanceOverview }) {
   const rows = data.sales_by_category;
   const [hovered, setHovered] = useState<SaleCategory | null>(null);
-  const total = rows.reduce((sum, r) => sum + r.gross_sgd, 0);
+  // The Gross tile's own figure: the categories sum to it by construction
+  // (services/finance/overview.ts), and re-adding them here in floating point
+  // drifts — S$580.00000000001 centred under a tile reading S$580.
+  const total = data.totals.gross_sgd;
 
   const arcs = toArcs(rows, total);
 
@@ -359,7 +374,7 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
   const rows = data.by_instructor;
   const max = Math.max(...rows.map((t) => t.total_sgd), 0);
   return (
-    <Panel title="By instructor" subtitle="Pay owed for the period, and sessions taught.">
+    <Panel title="By instructor" subtitle="Pay owed for the period, and sessions with pay set.">
       {rows.length === 0 ? (
         <Empty>No priced sessions in this period.</Empty>
       ) : (
@@ -380,7 +395,8 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
               <span className="order-last h-1.5 basis-full overflow-hidden rounded-full bg-warm sm:order-none sm:flex-1 sm:basis-auto">
                 <span
                   className="block h-full rounded-full bg-warning"
-                  style={{ width: max > 0 ? `${(t.total_sgd / max) * 100}%` : "0%" }}
+                  // Deductions can leave a total below zero, which has no bar to draw.
+                  style={{ width: max > 0 ? `${(Math.max(t.total_sgd, 0) / max) * 100}%` : "0%" }}
                 />
               </span>
               <span className="shrink-0 text-[11px] text-muted">

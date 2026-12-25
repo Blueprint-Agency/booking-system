@@ -1,11 +1,16 @@
 import { now as clockNow } from '../../lib/clock'
 
-export type PackageKind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+export type PackageKind = 'credit_bundle' | 'unlimited' | 'pt'
 
 export interface PackageValidity {
   kind: PackageKind
   expiresAt: Date | null
   creditsOrSessionsRemaining: number | null
+  /**
+   * Its Purchase was Refunded (be/CONTEXT.md § Void). Read by `isVoided` in
+   * ./ledger.ts; every caller re-deriving `active` for an existing row passes it.
+   */
+  voided?: boolean
 }
 
 /**
@@ -14,7 +19,7 @@ export interface PackageValidity {
  * classes, so they queue behind one another; a PT package pays for private
  * sessions and queues only behind other PT packages.
  */
-export type PackageFamily = 'class' | 'pt'
+type PackageFamily = 'class' | 'pt'
 
 export function familyOf(kind: PackageKind): PackageFamily {
   return kind === 'pt' ? 'pt' : 'class'
@@ -53,12 +58,21 @@ export function addDays(from: Date, days: number): Date {
 }
 
 /**
+ * The longest a package may run once Activated: ten years, in either unit. The
+ * catalogue refuses a longer length, and Activation caps one frozen before it
+ * did, since `validity_days: 2000000000` lands past the last date a `Date` can
+ * hold.
+ */
+export const MAX_VALIDITY_DAYS = 3650
+export const MAX_DURATION_MONTHS = 120
+
+/**
  * The length a package carries, frozen at purchase — a Duration in calendar
  * months for an Unlimited Plan, `validity_days` for every other kind. Both are
  * copied off the catalogue row because the catalogue is admin-editable and
  * Activation reads them later.
  */
-export interface PackageLength {
+interface PackageLength {
   kind: PackageKind
   durationMonths: number | null
   validityDays: number | null
@@ -78,9 +92,16 @@ export interface PackageLength {
  */
 export function activationExpiry(p: PackageLength, activatedAt: Date): Date | null {
   if (p.kind === 'unlimited') {
-    return p.durationMonths == null ? null : addMonths(activatedAt, p.durationMonths)
+    return p.durationMonths == null ? null : addMonths(activatedAt, Math.min(p.durationMonths, MAX_DURATION_MONTHS))
   }
-  return p.validityDays == null ? null : addDays(activatedAt, p.validityDays)
+  return p.validityDays == null ? null : addDays(activatedAt, Math.min(p.validityDays, MAX_VALIDITY_DAYS))
+}
+
+export function effectiveExpiry(
+  p: PackageLength & Pick<PackageValidity, 'expiresAt'>,
+  activatingAt: Date,
+): Date | null {
+  return p.expiresAt ?? activationExpiry(p, activatingAt)
 }
 
 /**
@@ -107,8 +128,12 @@ export function isActivated(p: Pick<PackageValidity, 'expiresAt'>, now: Date): b
  *
  * A Dormant package is active: it is bought, paid for and waiting, and its first
  * booking starts its clock. Nothing is expired that has not started.
+ *
+ * A Voided package is never active: the Refund ended it, so no credit returned
+ * to it and no staff edit to its balance or expiry makes it live again.
  */
 export function computeActive(p: PackageValidity, now: Date = clockNow()): boolean {
+  if (p.voided) return false
   const notExpired = p.expiresAt === null || p.expiresAt > now
   if (!notExpired) return false
   if (p.kind === 'unlimited') return true
@@ -177,9 +202,9 @@ export function crossLocationPriceSgd(months: number, rateSgd: string | number):
   return (cents / 100).toFixed(2)
 }
 
-export type MovementRefusal = 'overdraw' | 'unlimited_has_no_balance' | 'invalid_amount'
+type MovementRefusal = 'overdraw' | 'unlimited_has_no_balance' | 'invalid_amount'
 
-export type MovementResult =
+type MovementResult =
   | { ok: true; remaining: number; active: boolean }
   | { ok: false; refusal: MovementRefusal }
 

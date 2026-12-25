@@ -5,8 +5,10 @@ import { tenantOrigin } from '../../lib/allowed-origins'
 import { checkSlug } from '../../services/tenants/slug'
 import { inviteFirstAdmin, provisionTenant, slugConflictFor } from '../../services/tenants/provision'
 import { renameTenant } from '../../services/tenants/rename'
+import { requireStudioTimeZone } from '../../services/tenants/time-zone'
 import { deleteTenant } from '../../services/tenants/delete'
-import { isIsoDate, setTenantTerm, termEnded } from '../../services/tenants/term'
+import { setTenantTerm } from '../../services/tenants/term'
+import { isIsoDate, termEnded } from '../../services/tenants/term-dates'
 import {
   listTenants,
   loadTenantById,
@@ -15,6 +17,7 @@ import {
   type TenantRowSummary,
 } from '../../services/tenants/tenants'
 import { ERROR_CODES } from '../../shared/error-codes'
+import { explainInvalid } from '../explain-invalid'
 import {
   NO_PAYMENT_ACCOUNT,
   providerAccountStatus,
@@ -71,7 +74,7 @@ function serialize(
     // legitimate step — a studio created to receive an archive starts here — and
     // a terrible resting place, so the list has to be able to say so.
     staff_count: staffCount,
-    // Whether this studio takes its own money, and on which account (#100).
+    // Whether this studio takes its own money, and on which account.
     // Both facts and no third one: the account id names the account, which is
     // what lets a human tell the right account from the wrong one, and the
     // credentials that open it are never readable by anybody — including this
@@ -79,9 +82,9 @@ function serialize(
     payments: {
       configured: payments.configured,
       account_id: payments.accountId,
-      // What the form needs before anything is saved (#276): the kind of key
+      // What the form needs before anything is saved: the kind of key
       // this environment takes. The webhook endpoint is the platform's to set
-      // up since #294, so there is nothing else for the operator to do first.
+      // up, so there is nothing else for the operator to do first.
       setup: { key_prefix: expectedKeyPrefix(env.APP_ENV) },
     },
     urls: {
@@ -92,38 +95,37 @@ function serialize(
 }
 
 
+const ADMIN_EMAIL_MESSAGE = 'Enter the admin’s full email address, like name@example.com.'
+const adminEmail = z.string({ message: ADMIN_EMAIL_MESSAGE }).email(ADMIN_EMAIL_MESSAGE)
+const adminName = z
+  .string({ message: 'An admin name must be text.' })
+  .max(200, 'An admin name can be at most 200 characters.')
+const termMonths = z.union([z.literal(3), z.literal(6), z.literal(12)], {
+  errorMap: () => ({ message: 'A Term runs 3, 6 or 12 months.' }),
+})
+
 const createBody = z.object({
   // Any string: whether it may be an address — a blank one included, which is
   // `slug_too_short` — is `checkSlug`'s to say, so the form gets one of its
   // reasons rather than a validation error it has no words for.
-  slug: z.string(),
-  name: z.string().min(1).max(200),
-  // IANA zone. Validated against the runtime's own database rather than a list
-  // we would have to maintain — a zone this process cannot resolve would make
-  // every scheduled job for the studio fire at the wrong hour.
-  timezone: z
-    .string()
-    .optional()
-    .refine(
-      value => {
-        if (!value) return true
-        try {
-          new Intl.DateTimeFormat('en-US', { timeZone: value })
-          return true
-        } catch {
-          return false
-        }
-      },
-      { message: 'timezone must be an IANA zone like Asia/Singapore' },
-    ),
+  slug: z.string({ message: 'An address must be text.' }),
+  name: z
+    .string({ message: 'A studio name must be text.' })
+    .min(1, 'A studio name is required.')
+    .max(200, 'A studio name can be at most 200 characters.'),
+  // The studio's IANA zone, required and fixed at creation. Any value passes
+  // this shape, so that a missing or unknown zone is `timezone_required` /
+  // `timezone_invalid`, the form's own reasons, rather than a validation error
+  // it has no words for; `requireStudioTimeZone` says which.
+  timezone: z.unknown().optional(),
   // Optional, and an empty string means "none" rather than "invalid": a studio
   // created to receive an archive must be left with no `staff_users` rows at
   // all, because the archive brings its own and the import refuses to merge.
-  admin_email: z.union([z.string().email(), z.literal('')]).optional(),
-  admin_name: z.string().max(200).optional(),
+  admin_email: z.union([adminEmail, z.literal('')], { errorMap: () => ({ message: ADMIN_EMAIL_MESSAGE }) }).optional(),
+  admin_name: adminName.optional(),
   // How long the first Term runs from today. Omitted leaves it open-ended.
-  term_months: z.union([z.literal(3), z.literal(6), z.literal(12)]).optional(),
-  // The studio's Business details (#391, #398): the Business name it trades
+  term_months: termMonths.optional(),
+  // The studio's Business details: the Business name it trades
   // under (the Domain name, `name`, when blank or omitted), and the Receipt
   // prefix (default `R`), registration number, address and footer. Its admin
   // can change them later on the portal's Business details page.
@@ -131,11 +133,12 @@ const createBody = z.object({
 })
 
 /** A calendar date, `YYYY-MM-DD`, that exists. */
-const isoDate = z.string().refine(isIsoDate, { message: 'a date like 2026-01-31' })
+const START_DATE_MESSAGE = 'A start date must be a date like 2026-01-31.'
+const isoDate = z.string({ message: START_DATE_MESSAGE }).refine(isIsoDate, { message: START_DATE_MESSAGE })
 
 const termBody = z.object({
   start_date: isoDate,
-  months: z.union([z.literal(3), z.literal(6), z.literal(12)]),
+  months: termMonths,
 })
 
 /**
@@ -152,13 +155,15 @@ const slugCheckQuery = z.object({
 
 /** Required here, unlike at creation: naming nobody would be a no-op. */
 const firstAdminBody = z.object({
-  admin_email: z.string().email(),
-  admin_name: z.string().max(200).optional(),
+  admin_email: adminEmail,
+  admin_name: adminName.optional(),
 })
+
+const explainTenant = explainInvalid('That studio is not valid.')
 
 /**
  * A studio's own payment-provider credentials, on the way in and never on the
- * way out: its secret key, and nothing else (#294). The webhook signing secret
+ * way out: its secret key, and nothing else. The webhook signing secret
  * is the provider's answer when the platform creates the endpoint, not
  * something anyone types.
  *
@@ -224,12 +229,13 @@ const app = new Hono()
     })
   })
 
-  .post('/tenants', zValidator('json', createBody), async c => {
+  .post('/tenants', zValidator('json', createBody, explainTenant), async c => {
     const body = c.req.valid('json')
+    const timezone = await requireStudioTimeZone(body.timezone)
     const result = await provisionTenant({
       slug: body.slug,
       name: body.name,
-      timezone: body.timezone,
+      timezone,
       adminEmail: body.admin_email,
       adminName: body.admin_name,
       termMonths: body.term_months,
@@ -274,7 +280,7 @@ const app = new Hono()
   })
 
   /**
-   * A studio's Business details (#391, #398), as its admin reads them on the
+   * A studio's Business details, as its admin reads them on the
    * portal's Business details page, for the operator to correct from outside
    * it. The same service as that page, inside the studio's context, so both
    * surfaces refuse the same things in the same words. An archived studio is
@@ -304,7 +310,7 @@ const app = new Hono()
    * Changes the Term only. Extending an ended Term does not reopen the studio —
    * reactivating is the operator's separate act, through the status route.
    */
-  .put('/tenants/:id/term', zValidator('json', termBody), async c => {
+  .put('/tenants/:id/term', zValidator('json', termBody, explainTenant), async c => {
     const id = z.string().uuid().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: ERROR_CODES.not_found }, 404)
     const body = c.req.valid('json')
@@ -399,7 +405,7 @@ const app = new Hono()
    * has staff — inviting into a working studio is that studio's own job, done
    * from inside it — so this is a bootstrap and not a standing way in.
    */
-  .post('/tenants/:id/admin', zValidator('json', firstAdminBody), async c => {
+  .post('/tenants/:id/admin', zValidator('json', firstAdminBody, explainTenant), async c => {
     const id = z.string().uuid().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: ERROR_CODES.not_found }, 404)
     const body = c.req.valid('json')
@@ -425,7 +431,7 @@ const app = new Hono()
   })
 
   /**
-   * Move a studio onto its own payment-provider account (#100).
+   * Move a studio onto its own payment-provider account.
    *
    * The super portal is the only surface that can do this, and after it has
    * been done the super portal can see only that credentials exist and which
@@ -439,7 +445,7 @@ const app = new Hono()
    * comes back from the provider rather than from whoever pasted the key, so
    * "these credentials belong to acct_xxx" is a fact.
    *
-   * The webhook endpoint on the studio's account is created here too (#294),
+   * The webhook endpoint on the studio's account is created here too,
    * at the studio's own URL for exactly the events the handler acts on, and
    * its signing secret is stored alongside the key. Neither is ever returned.
    */

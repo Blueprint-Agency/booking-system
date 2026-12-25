@@ -8,6 +8,7 @@ import { AccountHeader } from "@/components/account/account-header";
 import { ACCOUNT_SECTIONS } from "@/components/account/account-nav-items";
 import { SignOutButton } from "@/components/account/sign-out-button";
 import { OpenPurchases } from "@/components/account/open-purchases";
+import { PaynowPayments } from "@/components/account/paynow-payments";
 import { CancelledBanner } from "@/components/checkout/cancelled-banner";
 import { CARD } from "@/components/ui/styles";
 import { useHoldLoader } from "@/lib/loading-store";
@@ -20,8 +21,8 @@ import { usePartPaymentOptions, useOpenPurchases } from "@/lib/open-purchases";
  * bookings, My activity, My packages, Merch, Profile & security, General settings.
  */
 export default function AccountHome() {
-  // A balance the member left outstanding (#93), and the return from a payment
-  // page they left (#274): the checkout's cancel URLs land here.
+  // A balance the member left outstanding, and the return from a payment
+  // page they left: the checkout's cancel URLs land here.
   const {
     purchases: openPurchases,
     failed: openPurchasesFailed,
@@ -40,6 +41,7 @@ export default function AccountHome() {
       <CancelledBanner className="mb-6" />
 
       <div className="mb-6 empty:hidden [&>*:first-child]:mt-0">
+        <PaynowPayments />
         <OpenPurchases purchases={openPurchases} partPayment={partPayment} failed={openPurchasesFailed} />
       </div>
 

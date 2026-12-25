@@ -1,7 +1,7 @@
 # One database, `tenant_id` on every row, Row-Level Security underneath
 
 **Status**: accepted (2026-08-31) — recorded *after* execution. Implements the model chosen in
-`docs/md/research-multi-tenancy.md` §5.1 and executed across issues #59, #63 and #65. Spans all
+`docs/archive/research-multi-tenancy.md` §5.1 and executed across issues #59, #63 and #65. Spans all
 three applications, which is why it lives in the root `docs/adr/` rather than in `be/docs/adr/`.
 
 A studio on this platform is a **Tenant**, and creating one is a single `INSERT` into `tenants` —
@@ -35,8 +35,8 @@ resource) document as the low-complexity path.
 
 ## The shape as built
 
-- **`tenant_id` on all 53 domain tables** (migrations 0026–0032; 64 today, the latest
-  `client_billing_details`, migration 0116), including pure join tables —
+- **`tenant_id` on all 53 domain tables** (migrations 0026–0032; 67 today, the latest
+  `classpass_location_mappings`, migration 0123), including pure join tables —
   RLS needs a column on every table to key a policy on. `NOT NULL` with **no default**: an insert
   that does not name its Tenant fails loudly rather than filing someone else's row under Tenant
   #1. Every non-unique index leads with it.

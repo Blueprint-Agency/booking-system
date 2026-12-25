@@ -23,7 +23,7 @@ async function pdfText(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * A studio admin resends a Receipt (#390): `POST /portal/admin/receipts/:id/resend`
+ * A studio admin resends a Receipt: `POST /portal/admin/receipts/:id/resend`
  * sends the member the same email their purchase sent, the receipt block and
  * the PDF with it, to the address the member has now, and the audit trail
  * records which admin sent it to whom.
@@ -102,7 +102,7 @@ describe('an admin resends a Receipt', { skip: integrationTestsEnabled ? false :
       .returning({ id: schema.classPackages.id })
     const [trial] = await harness.db
       .insert(schema.classPackages)
-      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' })
+      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
       .returning({ id: schema.classPackages.id })
     const admin = await staffAt(tenant, 'admin', 'admin')
     const [corporate] = await harness.db
@@ -376,13 +376,17 @@ describe('an admin resends a Receipt', { skip: integrationTestsEnabled ? false :
     // The member has since moved address; the Receipt still names the old one.
     const moved = `moved-${mia.email}`
     await expectStatus(await post(one.admin.headers, `/api/v1/portal/admin/clients/${mia.clientId}/email`, { email: moved }), 200)
+    // The change itself tells the old address that it no longer signs in (NTF-66), and carries no Receipt.
+    assert.deepEqual(mailTo(mia.email).map(templateOf), ['package_purchase_confirmed', 'client_email_changed_notice'])
 
+    // The last message before the resend, not a count: `discardedMail` drops its oldest.
+    const last = mailer.discardedMail.at(-1)!
     const sent = await expectStatus(await resend(one, receipt.id), 200)
     assert.deepEqual(sent, { sent_to: moved })
 
-    assert.equal(mailTo(mia.email).length, 1, 'nothing more to the address on the Receipt')
-    const resent = mailTo(moved)
-    assert.equal(resent.length, 1, 'one email to the address the member has now')
+    const resent = mailer.discardedMail.slice(mailer.discardedMail.indexOf(last) + 1)
+    assert.deepEqual(resent.map(m => m.to), [moved], 'one email, to the address the member has now, and none to the address on the Receipt')
+    assert.equal(mailTo(moved).length, 1)
     const [mail] = resent
     assert.equal(templateOf(mail!), 'package_purchase_confirmed', 'the email the purchase sent')
     assert.equal(mail!.subject, confirmation!.subject)
@@ -549,8 +553,8 @@ describe('an admin resends a Receipt', { skip: integrationTestsEnabled ? false :
       const receipt = await onlyReceipt(who)
       const [confirmation] = mailTo(who.email)
       assert.equal(templateOf(confirmation!), slug)
-      // A free sale settled before #390 carries nothing on its Purchase naming
-      // the package it granted: the backfill gave it a Receipt all the same.
+      // A free sale settled before a Purchase named the package it granted carries
+      // nothing there naming it: the backfill gave it a Receipt all the same.
       await harness.db.execute(
         sql`UPDATE purchases SET metadata = metadata - 'granted_client_package_id' WHERE tenant_id = ${one.id} AND id = (SELECT purchase_id FROM receipts WHERE id = ${receipt.id})`,
       )

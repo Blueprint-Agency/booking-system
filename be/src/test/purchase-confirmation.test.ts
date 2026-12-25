@@ -5,6 +5,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { refuseMail } from './refuse-mail'
 import type { OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -16,7 +17,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * A member's purchase confirmation is their receipt (#370): every purchase kind
+ * A member's purchase confirmation is their receipt: every purchase kind
  * sends exactly one, on the template for its kind, carrying the amount the
  * member actually paid (NTF-03); and what it says about validity is true of the
  * package it confirms (NTF-04).
@@ -80,7 +81,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
 
   async function catalogue(
     tenantId: string,
-    values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' | 'trial' },
+    values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' },
   ): Promise<string> {
     const [row] = await harness.db
       .insert(schema.classPackages)
@@ -116,7 +117,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
       instructor: await staffAt(tenant, 'instructor', 'instructor'),
       bundleId: await catalogue(tenant.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, priceSgd: '150.00' }),
       unlimitedId: await catalogue(tenant.id, { kind: 'unlimited', durationMonths: 3, priceSgd: '300.00' }),
-      freeTrialId: await catalogue(tenant.id, { kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' }),
+      freeTrialId: await catalogue(tenant.id, { kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' }),
       ptId: pt!.id,
       corporateId: corporate!.id,
     }
@@ -349,7 +350,8 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
 
       const [held] = await packagesOf(ivy)
       assert.equal(held?.id, granted.client_package_id)
-      assert.equal(held?.kind, 'trial')
+      assert.equal(held?.kind, 'credit_bundle')
+      assert.equal(held?.isTrial, true)
       assert.equal(held?.amountPaidSgd, '0.00')
 
       await oneConfirmation(ivy, at, 'trial_pass_purchase_confirmed', 'S$0.00')
@@ -425,7 +427,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
 
   /* ── corporate ──────────────────────────────────────────────────────── */
 
-  /** The member's one Receipt, as their account lists it: what the email's receipt link opens (#387). */
+  /** The member's one Receipt, as their account lists it: what the email's receipt link opens. */
   async function onlyReceiptOf(who: Member): Promise<{ id: string }> {
     const listed = await expectStatus(await harness.app.request('/api/v1/me/receipts', { headers: who.headers }), 200)
     assert.equal(listed.receipts.length, 1, 'exactly one Receipt')
@@ -507,11 +509,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
   })
 
   test('NTF-03, NTF-07 when the corporate confirmation cannot be sent, the request stands and the failure is logged', async () => {
-    // Take studio two's template away, so the send fails after the commit.
-    const where = and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, 'corporate_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template, 'a studio has the corporate confirmation')
-    await harness.db.delete(schema.emailTemplates).where(where)
+    const restore = await refuseMail(harness, 'corporate_purchase_confirmed')
     try {
       const ada = await member(two)
       harness.logs.clear()
@@ -528,7 +526,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
         `the failure is logged: ${JSON.stringify(harness.logs.lines().map(l => l.msg))}`,
       )
     } finally {
-      await harness.db.insert(schema.emailTemplates).values(template)
+      await restore()
     }
   })
 
@@ -595,7 +593,7 @@ describe('purchase confirmation carries the amount paid', { skip: integrationTes
     const mail = mailTo(max.email)
     assert.equal(mail.length, 2, 'the purchase confirmation, then this one')
     const resent = textOf(mail[1]!)
-    assert.ok(resent.includes('Expires 14 Feb 2027'), `it prints the end date the package carries: ${resent}`)
+    assert.ok(resent.includes('Expires Sun, 14 Feb 2027'), `it prints the end date the package carries: ${resent}`)
     assert.ok(!/activat/i.test(resent), 'and does not promise an Activation that already happened')
     assert.ok(resent.includes('S$150.00'), 'the amount paid is unchanged')
   })

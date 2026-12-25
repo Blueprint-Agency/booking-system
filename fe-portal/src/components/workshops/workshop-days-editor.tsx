@@ -2,8 +2,9 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button, Input, Label } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
-import { atLocalTime, localDay } from "@/lib/local-day";
+import { addDays } from "@/lib/studio-time";
 import type { Capacity, WorkshopDay } from "@/types";
 
 type Mode = "range" | "individual";
@@ -28,22 +29,16 @@ export function newDay(date: string): WorkshopDay {
   };
 }
 
+/** Every calendar day from `start` to `end`, inclusive. Plain days: no zone is involved. */
 function expandRange(start: string, end: string): string[] {
   if (!start || !end || start > end) return [];
   const out: string[] = [];
   let cur = start;
   while (cur <= end) {
     out.push(cur);
-    cur = localDay(addDays(cur, 1));
+    cur = addDays(cur, 1);
   }
   return out;
-}
-
-/** `day` shifted by n calendar days, as a local instant. */
-function addDays(day: string, n: number): Date {
-  const d = atLocalTime(day, "00:00");
-  d.setDate(d.getDate() + n);
-  return d;
 }
 
 export function WorkshopDaysEditor({
@@ -56,6 +51,7 @@ export function WorkshopDaysEditor({
   onChange,
   rooms,
   locationChosen,
+  roomsUnknown = false,
 }: {
   mode: Mode;
   onModeChange: (m: Mode) => void;
@@ -66,7 +62,10 @@ export function WorkshopDaysEditor({
   onChange: (days: WorkshopDay[]) => void;
   rooms: RoomOption[];
   locationChosen: boolean;
+  /** The rooms could not be read, so an empty list is not "no rooms". */
+  roomsUnknown?: boolean;
 }) {
+  const timezone = useStudioZone();
   function regenerateFromRange(start: string, end: string) {
     onRangeChange(start, end);
     const dates = expandRange(start, end);
@@ -79,8 +78,8 @@ export function WorkshopDaysEditor({
   }
 
   function addIndividual() {
-    const last = days[days.length - 1]?.date ?? localDay();
-    onChange([...days, newDay(localDay(addDays(last, 7)))]);
+    const last = days[days.length - 1]?.date ?? todayIso(timezone);
+    onChange([...days, newDay(addDays(last, 7))]);
   }
 
   function updateDay(id: string, patch: Partial<WorkshopDay>) {
@@ -115,10 +114,13 @@ export function WorkshopDaysEditor({
       {mode === "range" && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
-            <Label className="text-xs">Start date</Label>
+            <Label htmlFor="ws-range-start" className="text-xs">
+              Start date
+            </Label>
             <Input
+              id="ws-range-start"
               type="date"
-              min={todayIso()}
+              min={todayIso(timezone)}
               value={rangeStart}
               onChange={(e) => {
                 const start = e.target.value;
@@ -129,10 +131,13 @@ export function WorkshopDaysEditor({
             />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">End date</Label>
+            <Label htmlFor="ws-range-end" className="text-xs">
+              End date
+            </Label>
             <Input
+              id="ws-range-end"
               type="date"
-              min={rangeStart || todayIso()}
+              min={rangeStart || todayIso(timezone)}
               value={rangeEnd}
               onChange={(e) => regenerateFromRange(rangeStart, e.target.value)}
             />
@@ -142,7 +147,13 @@ export function WorkshopDaysEditor({
 
       <div className="space-y-3">
         {sorted.map((d, idx) => (
-          <div key={d.id} className="space-y-3 rounded-lg border border-border bg-paper p-3">
+          // A group per day, so "Room" is read as the room of that day.
+          <div
+            key={d.id}
+            role="group"
+            aria-label={`Day ${idx + 1}`}
+            className="space-y-3 rounded-lg border border-border bg-paper p-3"
+          >
             <div className="flex items-center justify-between">
               <div className="text-xs font-semibold uppercase tracking-wider text-muted">
                 Day {idx + 1}
@@ -162,26 +173,35 @@ export function WorkshopDaysEditor({
                 next: a native date picker squeezed into half a card clipped. */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               <div className="col-span-2 min-w-0 space-y-1 md:col-span-1">
-                <Label className="text-xs">Date</Label>
+                <Label htmlFor={`${d.id}-date`} className="text-xs">
+                  Date
+                </Label>
                 <Input
+                  id={`${d.id}-date`}
                   type="date"
-                  min={todayIso()}
+                  min={todayIso(timezone)}
                   value={d.date}
                   disabled={mode === "range"}
                   onChange={(e) => updateDay(d.id, { date: e.target.value })}
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label className="text-xs">Start time</Label>
+                <Label htmlFor={`${d.id}-start`} className="text-xs">
+                  Start time
+                </Label>
                 <Input
+                  id={`${d.id}-start`}
                   type="time"
                   value={d.startTime}
                   onChange={(e) => updateDay(d.id, { startTime: e.target.value })}
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label className="text-xs">End time</Label>
+                <Label htmlFor={`${d.id}-end`} className="text-xs">
+                  End time
+                </Label>
                 <Input
+                  id={`${d.id}-end`}
                   type="time"
                   min={d.startTime || undefined}
                   value={d.endTime}
@@ -193,10 +213,14 @@ export function WorkshopDaysEditor({
                 )}
               </div>
               <div className="col-span-2 space-y-1 md:col-span-3">
-                <Label className="text-xs">
-                  Room <span className="text-error">*</span>
+                <Label htmlFor={`${d.id}-room`} className="text-xs">
+                  Room{" "}
+                  <span className="text-error" aria-hidden>
+                    *
+                  </span>
                 </Label>
                 <select
+                  id={`${d.id}-room`}
                   value={d.roomId}
                   required
                   disabled={!locationChosen}
@@ -215,7 +239,7 @@ export function WorkshopDaysEditor({
                     </option>
                   ))}
                 </select>
-                {locationChosen && rooms.length === 0 && (
+                {locationChosen && rooms.length === 0 && !roomsUnknown && (
                   <p className="text-xs text-error">
                     No rooms at this location yet — add one under Building Blocks → Rooms.
                   </p>

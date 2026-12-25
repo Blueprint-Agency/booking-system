@@ -3,7 +3,7 @@
 // leave calendar. Presentation only: nothing here decides anything. Every rule
 // (balance, backdating, clashes, half-day boundary) lives in the backend.
 
-import { formatDate } from "./formatters";
+import { formatPlainDay } from "./formatters";
 import { permissionRefusal } from "./access-refusal";
 import { ApiError } from "./api";
 
@@ -82,7 +82,17 @@ export const LEAVE_STATUS_TONE: Record<
   revoked: "error",
 };
 
-/** Half days split the day at 1pm Singapore time — the same boundary the
+export const STATUSES_TAKING_A_DOCUMENT: readonly LeaveStatus[] = ["pending", "approved"];
+
+export function supportingDocumentAction(
+  request: Pick<ApiOwnLeaveRequest, "type" | "status" | "has_supporting_document">,
+): "open" | "attach" | null {
+  if (request.type === "annual") return null;
+  if (request.has_supporting_document) return "open";
+  return STATUSES_TAKING_A_DOCUMENT.includes(request.status) ? "attach" : null;
+}
+
+/** Half days split the day at 1pm on the studio's clock — the same boundary the
  *  backend enforces when it decides what a booking clashes with. */
 export const LEAVE_HALF_DAY_SUFFIX: Record<HalfDay, string> = {
   none: "",
@@ -97,9 +107,23 @@ export const LEAVE_HALF_DAY_SHORT: Record<HalfDay, string> = {
   afternoon: " (PM)",
 };
 
+/**
+ * An instructor's line in a picker: marked when they are away on the date, and,
+ * when the leave read failed (`unchecked`), marked as not checked, since a
+ * picker that says nothing reads as nobody being away.
+ */
+export function instructorOptionLabel(
+  name: string,
+  half: HalfDay | undefined,
+  unchecked: boolean,
+): string {
+  if (half) return `${name} — On leave${LEAVE_HALF_DAY_SHORT[half]}`;
+  return unchecked ? `${name} — leave not checked` : name;
+}
+
 /** A plain `YYYY-MM-DD` — never parsed as an instant, so no timezone shifting. */
-export function formatLeaveDay(day: string): string {
-  return formatDate(`${day}T00:00:00`, "d MMM yyyy");
+function formatLeaveDay(day: string): string {
+  return formatPlainDay(day, "d MMM yyyy");
 }
 
 export function formatLeaveDayRange(from: string, to: string): string {

@@ -7,6 +7,11 @@
 > studio is named anywhere in the repo. Read §1.1 with that correction, and see
 > `multi-tenancy-plan.md` and `spec-tenant-resolution.md` for what replaced it.
 
+> **Superseded on waivers.** Waivers are not being built (#233). Every waiver
+> line below (signing, resets, the annual expiry, the bulk reset, the waiver
+> emails, settings and reports) describes nothing in the code. See
+> `admin-restructure.md` §17.
+
 **Status:** v1 scope, post-redo (2026-05-01)
 **Owner:** Teeko (Christopher Kwek)
 **Companion docs:** [`fe-client-features.md`](./fe-client-features.md) (canonical client-surface spec)
@@ -30,7 +35,7 @@ A **2-app product for a yoga studio** — as originally written, one studio with
 - Full client-side surface set per `fe-client-features.md` §1–§9
 - Schedule + roster + check-in + private-session inbox + member ops on admin side
 - Refund-request inbox, cancellation/membership-pause inbox (admin acts out-of-app)
-- Email-only outbound notifications, with admin-editable templates
+- Email-only outbound notifications, each switchable on or off by the studio's admin unless it is one that must always go out
 - v1 report set: attendance, finance (money in and out, netted), membership, inbox throughput, referral attribution
 - Audit trail across credit adjustments, refunds, session cancellations, waiver resets, impersonation
 - Two-location data model (cross-location packages, per-page location filter)
@@ -68,7 +73,7 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | Role | Who | Default home | Authority shape |
 |---|---|---|---|
 | **Super-admin** | Teeko dev team / founder (platform operators) | `/super/health` | Platform/system ops + impersonation. **Does not touch business data directly** — when they need to act on a member or invoice, they impersonate a studio admin. |
-| **Studio admin** | A studio's staff (founder, manager, front-desk) | `/admin` | Full business authority within their own studio — schedule, packages, member profiles, refund inbox, settings, reports, notification templates. Single tier; no sub-roles in v1. |
+| **Studio admin** | A studio's staff (founder, manager, front-desk) | `/admin` | Full business authority within their own studio — schedule, packages, member profiles, refund inbox, settings, reports, email switches. Single tier; no sub-roles in v1. |
 | **Instructor** | A studio's instructors | `/admin/today` | Row-level scope: own classes, own roster (no member profiles), own private-session inbox, own availability, own profile, own teaching log. **Never sees other instructors or aggregates.** |
 
 ### 2.2 Permission matrix
@@ -82,7 +87,7 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | Create / edit / archive workshops | ✗ | ✓ | ✗ |
 | Edit cancellation policy + windows | ✗ | ✓ | ✗ |
 | Edit pricing (packages, workshops, private rates) | ✗ | ✓ | ✗ own rate only on profile |
-| Approve / decline private-session request | ✗ | ✓ | ✓ own inbox only |
+| Schedule or cancel a private-session request (a request is never declined) | ✗ | ✓ | ✓ own inbox only |
 | Manually grant / adjust client credits (mandatory reason) | ✗ | ✓ | ✗ |
 | Manually grant / adjust private sessions (mandatory reason) | ✗ | ✓ | ✗ |
 | Reset / re-request a waiver | ✗ | ✓ (per user) | ✗ |
@@ -91,13 +96,13 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | View membership-cancellation inbox + mark resolved | ✗ | ✓ | ✗ |
 | View any client profile (membership, invoices, credits, history) | ✗ | ✓ | ✗ |
 | View own roster on a class (name + check-in state only) | ✗ | ✓ | ✓ own classes only |
-| Edit own profile (bio, photo) | n/a | ✓ | ✓ |
+| Edit own profile (bio, photo) — a picture is only ever its owner's; an admin sets their own on My profile and nobody else's | n/a | ✓ | ✓ |
 | Edit own availability + working-hours blocks | n/a | ✓ (any instructor) | ✓ own only |
 | Manage instructor accounts (create / archive / set rate metadata) | ✗ | ✓ | ✗ |
 | Manage studio admin accounts (peer-add) | ✓ | ✓ | ✗ |
 | View finance / attendance / membership reports | ✓ read-only | ✓ | ✗ |
 | View own teaching log | ✓ read-only | ✓ all instructors | ✓ own only |
-| Edit notification templates (factory / override) | ✓ factory only | ✓ override only | ✗ |
+| Switch a studio's emails on or off | ✗ | ✓ | ✗ |
 | Resend a notification (support recovery) | via impersonation | ✓ | ✗ |
 | Toggle feature flags / view system health | ✓ | ✗ | ✗ |
 | Impersonate a studio admin (audit-logged) | ✓ | ✗ | ✗ |
@@ -266,8 +271,9 @@ Not a schema — disambiguates terms used throughout the PRD.
 ### 4.4 Operational
 
 - **Audit row** — per §3.9.
-- **Notification send** — one row per outbound email; recipient, event, template version, channel (email in v1), status, triggered-by.
-- **Notification template** — factory version (super-admin) + optional studio override (studio admin). Per event type.
+- **Notification send** — one row per outbound email; recipient, event, template version, channel (email in v1), status (`skipped` when the studio switched that email off), triggered-by.
+- **Notification template** — the studio's copy of one email, seeded when the studio is created. Not editable.
+- **Email switch** — the studio's on/off for one switchable email (§7.3). On unless an admin turned it off.
 - **Feature flag** — super-admin-owned platform toggle.
 - **Location** — `id`, name, address, hours; non-deletable in v1 (just two seeded rows).
 
@@ -292,7 +298,7 @@ Listed as **surface name → 1-line purpose → role visibility**. UX detail in 
 | **Private-session inbox** | All-instructors view, read-only by default; SLA chips; can take over any request (records "on behalf of"). | Studio admin |
 | **Refund-request inbox** | Open / resolved / declined queue; admin notes; out-of-app pattern (§1.4). | Studio admin |
 | **Membership-cancellation inbox** | Same shape as refund inbox; out-of-app. | Studio admin |
-| **Notification templates** | Per-event email template editor; factory vs override; resend audit + manual resend per booking/user. | Studio admin (override only) |
+| **Emails** | Every email the studio sends, to members and to staff, each switched on or off for the whole studio; the always-on ones shown locked (§7.3). | Studio admin |
 | **Reports** | v1 set per §8. Filter conventions: date range, location, CSV export. | Studio admin |
 | **Marketing copy** | Landing page hero, pricing page, footer, branding (single editable record set). | Studio admin |
 | **Settings** | Cancellation windows, validity window defaults, waiver text + version, locations metadata, working-hours defaults. | Studio admin |
@@ -307,7 +313,7 @@ Listed as **surface name → 1-line purpose → role visibility**. UX detail in 
 | **Roster** | Per-class roster: client name + check-in state. **No** membership / invoice / credit info. | Instructor (own classes) |
 | **Availability** | Editable working-hours blocks + per-day overrides; constrains private-session request slots. | Instructor (own) |
 | **Private-session inbox** | Own pending requests; approve (optional note) / decline (mandatory reason). | Instructor (own) |
-| **Profile** | Editable bio, photo, per-session rate (subject to admin override). | Instructor (own) |
+| **Profile** | Editable bio, photo, per-session rate (subject to admin override). The photo is the instructor's own: no admin sets it. Admins have a **My profile** page for their own photo. | Instructor (own); admin (own photo) |
 | **Teaching log** | History of own classes by state (scheduled / completed / cancelled); informs external pay. | Instructor (own) |
 
 Instructors do not see: any client profile beyond roster row, any other instructor, any aggregate report, any financial surface, any settings page, any notification editor.
@@ -318,7 +324,6 @@ Instructors do not see: any client profile beyond roster row, any other instruct
 |---|---|---|
 | **System health** | Service status, error rates, recent deploys, queue depths (notifications pending, audit ingestion). | Super-admin |
 | **Feature flags** | Platform-level toggles (e.g., enable WhatsApp-channel preview, enable v2 reports). | Super-admin |
-| **Notification factory templates** | Edit the canonical email template library; variable token catalog. | Super-admin |
 | **Studio-admin accounts** | Create, peer-add, force-logout, password reset, MFA enrollment. | Super-admin |
 | **Audit (read-only, including impersonation events)** | Read-only mirror of studio-admin audit log + super-admin own action log. | Super-admin |
 | **Impersonate** | Pick a studio admin account → enter their session with persistent banner. | Super-admin |
@@ -447,7 +452,13 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 | `booking-confirmed` (class) | Class booking → `confirmed` | Client | ✓ |
 | `booking-cancelled` (client-initiated, in window) | Client cancel within window | Client | ✓ |
 | `booking-cancelled` (client-initiated, out of window) | Client cancel outside window | Client | ✓ |
-| `class-cancelled` (admin-initiated) | Admin cancels class instance | All booked clients | ✓ |
+| `class-cancelled` (admin-initiated) | Admin cancels class instance | All booked clients, and every member still on its waitlist | ✓ |
+| `booking-cancelled` (staff-initiated) | Admin or instructor cancels one member's booking (Return or Keep credit) | That client | ✓ |
+| `class-changed` | Staff move a class, a private session or a workshop to another time or Location | Every client booked on it | ✓ |
+| `complimentary-removed` | Staff remove a complimentary package, cancelling bookings | The client | ✓ |
+| `purchase-refunded` | A refund lands, whatever was bought | The client | ✓ |
+| `paynow-not-received` | Staff mark a PayNow payment as not received | The paying client (with staff's reason) | ✓ |
+| `account-email-changed` | Admin changes a client's email | The client's old address | ✓ |
 | `workshop-confirmed` | Workshop purchased | Client | ✓ |
 | `private-request-received` | Client submits request | Client (acknowledgment) | ✓ |
 | `private-request-approved` | Instructor or admin approves | Client | ✓ |
@@ -455,24 +466,26 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 | `private-request-expired` | 12h SLA elapses | Client | ✓ |
 | `package-purchased` | Package purchase confirmed | Client | ✓ |
 | `package-lapsing-soon` | Package validity ≤ 7 days remaining | Client | ✓ |
-| `package-expired` | Package validity reached zero | Client | ✓ |
+| `package-expired` | **Not built.** Package validity reached zero | Client | — |
 | `referral-earned` | Referral attribution confirmed | Referrer | ✓ |
 | `refund-request-received` | Client submits refund request | Studio admin | ✓ |
 | `cancellation-request-received` | Client submits membership cancellation/pause | Studio admin | ✓ |
 | `private-sla-escalation` | Private request 6h to SLA, instructor unresponsive | Studio admin | ✓ |
 
-### 7.3 Template ownership (factory + override)
+### 7.3 Email switches (#467)
 
-- **Super-admin** owns the **factory** library — one entry per event per channel. Defines the variable tokens (`{{client.firstName}}`, `{{class.startTime}}`, `{{cancellation.window}}`, etc.). Variable schema is fixed; factory copy is editable by super-admin only.
-- **Studio admin** can author a **local override** for any event template. Override scope: copy + tone + branding. Cannot change variable schema, cannot change trigger logic.
-- **Reset to factory** action available on every override.
-- **Instructor** never edits templates.
+- A studio's wording is not editable. Every studio's emails are the same words, rendered on each send with its own name, logo and links; there is no template editor, factory library or override.
+- **Studio admin** switches individual emails on or off for the whole studio, on the portal's **Emails** page (`admin-restructure.md` §16). Every switch starts on.
+- **Some emails are locked on**: sign-in and account mail, money (purchase confirmations, receipts, refunds), and anything staff or the system did to a member's booking. They are listed but cannot be switched off.
+- **A booking staff made always confirms.** Switching off the class booking confirmation stops it for the bookings members make themselves; a booking an admin or instructor made for a member is confirmed all the same.
+- A switched-off email is not sent; its send row records `skipped`. Each switch change writes an audit row.
+- **Instructor** cannot see or change the switches. **Members** never configure email. **Super-admin** has no controls over a studio's switches in v1.
 
 ### 7.4 Manual resend + audit
 
 - Studio admin can resend any past notification from a user-detail page or booking-detail page. Reason recorded.
 - Super-admin can resend only via impersonation.
-- Every send (system-triggered or manual resend) writes a **notification send** row: recipient, event, template version, channel, status (queued / sent / delivered / bounced / failed), triggered-by, timestamp.
+- Every send (system-triggered or manual resend) writes a **notification send** row: recipient, event, template version, channel, status (queued / sent / delivered / bounced / failed, or skipped when the studio has switched that email off), triggered-by, timestamp.
 - Searchable in admin by recipient + event type. Retention 12 months in-app.
 
 ---
@@ -544,8 +557,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - **Per-booking QR** — QR scoped to a single booking, format `RT-BOOKING-{bookingId}-{sessionId}`. Not a per-user QR.
 - **Inbox surface** — admin-side queue for an out-of-app flow (refund / cancellation / private-session). State machine + admin notes + audit, never an in-app financial action.
 - **Mutex resolution** — the modal that fires when admin tries to issue a Bundle while user has Unlimited active (or vice versa). Choices: replace, queue.
-- **Factory template** — super-admin-owned canonical email template per event.
-- **Override** — studio admin's local edit of a factory template; copy + tone only, not variable schema.
+- **Email switch** — a studio's on/off for one of its emails; locked emails (sign-in, money, a booking staff or the system changed) cannot be switched off (§7.3).
 - **Impersonation** — super-admin enters a studio admin's session to act on business data; persistent banner; every action audit-logged with `impersonated_by`.
 - **Teaching log** — per-instructor, per-period record of classes scheduled / completed / cancelled. Powers external pay calc.
 

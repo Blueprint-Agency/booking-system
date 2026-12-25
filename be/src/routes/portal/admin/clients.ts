@@ -28,9 +28,12 @@ import {
 import { staffCancelPreviewJson } from '../../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../../services/bookings/cancellation-summary'
 import { issuedRefundView } from './refund-view'
+import { paynowPaymentView } from './paynow-view'
+import { listPendingPaynowPayments } from '../../../services/paynow/payments'
 import { listMemberPayments, type MemberPaymentView } from '../../../services/billing/member-payments'
 import {
   adjustBalance,
+  MAX_PACKAGE_BALANCE,
   setBalance,
   setCrossLocationAddOn,
   setBoundInstructor,
@@ -53,7 +56,8 @@ import {
 import { creditHistory, serializeCreditHistory } from '../../../services/packages/credit-history'
 import { changeClientEmail } from '../../../services/clients/change-email'
 import { editClientProfile } from '../../../services/clients/edit-profile'
-import { BadRequestError } from '../../../shared/errors'
+import { explainInvalid } from '../../explain-invalid'
+import { dateTime } from '../../../shared/date-time'
 import { clientGenderEnum } from '../../../db/enums'
 import {
   listMemberSessions,
@@ -64,6 +68,7 @@ import { exportMember } from '../../../services/clients/member-export'
 import { deleteMemberPermanently } from '../../../services/clients/member-delete'
 import { memberArchiveFilename, packArchive } from '../../../services/tenants/transfer-archive'
 import { sessionView } from '../session-view'
+import { publicObjectUrl } from '../../../lib/r2'
 import {
   listOpenPurchases,
   type OpenPurchaseView,
@@ -84,8 +89,11 @@ const listQuery = z.object({
   // Stringly-typed because Hono query params are strings; only "true" enables.
   include_deleted: z.enum(['true', 'false']).optional(),
   // The Customers page's pills. Absent is "all".
-  filter: z.enum(['active', 'trials', 'blocked']).optional(),
+  filter: z.enum(['active', 'trials', 'blocked', 'no_email', 'bouncing']).optional(),
   sort: z.enum(['joined', 'name']).optional(),
+  // An Entity id: the Trials filter and its funnel read for that Entity. Ignored
+  // under any other filter.
+  entity: z.string().uuid().optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce
     .number()
@@ -95,10 +103,12 @@ const listQuery = z.object({
     .default(CLIENTS_PAGE_SIZE_DEFAULT),
 })
 
+const EMAIL_MESSAGE = 'Enter a full email address, like name@example.com.'
+
 const createSchema = z.object({
-  name: z.string().min(1).max(160),
-  email: z.string().email(),
-  phone: z.string().min(1).max(40),
+  name: z.string({ message: 'A name must be text.' }).min(1, 'A name is required.').max(160, 'A name can be at most 160 characters.'),
+  email: z.string({ message: EMAIL_MESSAGE }).email(EMAIL_MESSAGE),
+  phone: z.string({ message: 'A phone number must be text.' }),
   gender: z
     .enum(clientGenderEnum.enumValues, {
       message: 'Gender is female, male, non-binary or prefer not to say.',
@@ -109,12 +119,13 @@ const createSchema = z.object({
   send_invite: z.boolean().default(true),
 })
 
+// No edit can move a balance further than the most it may hold, either way.
 const adjustSchema = z.object({
-  delta: z.number().int(),
+  delta: z.number().int().min(-MAX_PACKAGE_BALANCE).max(MAX_PACKAGE_BALANCE),
   reason: z.string().min(1).max(2000),
 })
 const balanceSchema = z.object({
-  balance: z.number().int().min(0),
+  balance: z.number().int().min(0).max(MAX_PACKAGE_BALANCE),
   reason: z.string().min(1).max(2000),
 })
 // Attach at an amount, or remove with null. Zero is a legitimate amount — a
@@ -129,7 +140,7 @@ const crossLocationSchema = z.object({
 const refundSchema = z.object({
   reason: z.string().min(1).max(2000),
 })
-// Removing a **Complimentary Package** (#176) takes a reason and nothing else,
+// Removing a **Complimentary Package** takes a reason and nothing else,
 // like a Refund does — but it is not one, and CONTEXT.md keeps the two words
 // apart, so it gets its own name rather than borrowing that one.
 const removeSchema = z.object({
@@ -142,14 +153,14 @@ const homeLocationSchema = z.object({
   reason: z.string().min(1).max(2000),
 })
 // Binding a purchased PT Package to an instructor, moving it, or clearing it
-// back to open (#110). Null is a real value here and not an omission — it is
+// back to open. Null is a real value here and not an omission — it is
 // how an admin reopens a package to the whole roster — so the field is required
 // and nullable rather than optional.
 const boundInstructorSchema = z.object({
   instructor_id: z.string().uuid().nullable(),
   reason: z.string().min(1).max(2000),
 })
-// Giving a **Complimentary Package** (#176). The reason is mandatory — a free
+// Giving a **Complimentary Package**. The reason is mandatory — a free
 // package with no record of why it was free is the thing this route exists to
 // prevent. Home Location, the Add-On and the Bound Instructor are the same
 // three choices a checkout makes; the grant service refuses the combinations
@@ -166,9 +177,9 @@ const issueSchema = z.object({
 // Changing a member's email. Trimming and lower-casing are the service's, so
 // one rule covers this route and every other path onto the column.
 const emailSchema = z.object({
-  email: z.string().email().max(254),
+  email: z.string({ message: EMAIL_MESSAGE }).email(EMAIL_MESSAGE).max(254, 'An email address can be at most 254 characters.'),
 })
-// Editing a member's profile (#281): any of the three, gender nullable to clear
+// Editing a member's profile: any of the three, gender nullable to clear
 // it. The trimmed 1–160 / 1–40 limits are the service's, so they answer with
 // the same sentence however the profile is edited.
 const profileSchema = z
@@ -185,15 +196,13 @@ const profileSchema = z
   .refine(b => b.name !== undefined || b.phone !== undefined || b.gender !== undefined, {
     message: 'Change at least one of name, gender and phone.',
   })
-/** A rejected profile answers with a reason an admin can read, not a raw zod dump. */
-const explainInvalidProfile = (result: { success: boolean; error?: unknown }) => {
-  if (result.success) return
-  const issues = (result.error as z.ZodError | undefined)?.issues
-  throw new BadRequestError('invalid_request', { message: issues?.[0]?.message ?? 'That profile is not valid.' })
-}
+const EXPIRY_MESSAGE = 'A new expiry must be a date, like 2026-01-31, or none.'
 const expirySchema = z.object({
-  expires_at: z.string().datetime({ offset: true }).nullable(),
-  reason: z.string().min(1).max(2000),
+  expires_at: dateTime('A new expiry', EXPIRY_MESSAGE).nullable(),
+  reason: z
+    .string({ message: 'A reason must be text.' })
+    .min(1, 'Give a reason for the change.')
+    .max(2000, 'A reason can be at most 2000 characters.'),
 })
 
 // The directory row carries the trial funnel with it (started / attended /
@@ -205,6 +214,8 @@ function clientListRow(c: ClientListRow) {
     trial_started_at: c.trialStartedAt,
     attended: c.attended,
     converted: c.converted,
+    // Why mail isn't reaching them, and since when. Null under any other filter.
+    email_problem: c.emailProblem && { status: c.emailProblem.status, at: c.emailProblem.at },
   }
 }
 
@@ -215,6 +226,7 @@ function clientRow(c: ClientRow) {
     email: c.email,
     phone: c.phone,
     gender: c.gender,
+    photo_url: publicObjectUrl(c.photoR2Key),
     status: c.status,
     joined_at: c.joinedAt,
     suspended_at: c.suspendedAt,
@@ -230,17 +242,22 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     // works nothing out for itself.
     refundable: refund?.refundable ?? false,
     refund_notice: refund?.notice ?? null,
-    // How many returns the Refund will put on the statement (#93).
+    // The Purchase the bell's refund items link to (`?purchase=`).
+    purchase_id: refund?.purchaseId ?? null,
+    // How many returns the Refund will put on the statement.
     refund_payment_count: refund?.paymentCount ?? 0,
-    // What the Refund dialog states before the admin commits (#275): whether one
+    // What the Refund dialog states before the admin commits: whether one
     // is already on its way, the amount going back, and what else it undoes.
     refund_progress: refund?.progress ?? 'none',
     refund_amount_sgd: refund?.amountSgd ?? '0.00',
     refund_includes_add_on: refund?.addOnIncluded ?? null,
     refund_upcoming_booking_count: refund?.upcomingBookingCount ?? 0,
     refund_promo_code: refund?.promoCode ?? null,
+    // Paid by PayNow: the admin sends the money back, and this only records it.
+    refund_by_hand: refund?.byHand ?? false,
     id: p.id,
     kind: p.kind,
+    is_trial: p.isTrial,
     source_package_id: p.sourcePackageId,
     package_name: p.packageName,
     credits_or_sessions_remaining: p.creditsOrSessionsRemaining,
@@ -258,7 +275,7 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     // The Cross-Location Add-On and what was paid for it (§5, §15) — null means
     // this plan Covers its Home Location only.
     cross_location_paid_sgd: p.crossLocationPaidSgd,
-    // Given by an admin at no charge (#176) — what the portal offers "Remove"
+    // Given by an admin at no charge — what the portal offers "Remove"
     // on, and why the row shows S$0 against a real List Price without that
     // reading as a discount somebody granted at checkout.
     complimentary: p.complimentary,
@@ -275,6 +292,7 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     // False on a comp, a $0 trial and a package imported from another system:
     // no online payment stands behind it, so there is no discount to derive.
     paid_online: p.paidOnline,
+    voided: p.voided,
   }
 }
 
@@ -295,10 +313,12 @@ function memberBookingView(b: MemberBookingRow | MemberCancelledRow) {
     credits_used: b.creditsUsed,
     package_name: b.packageName,
     code: b.code,
+    // `classpass` on a ClassPass booking, which the profile badges.
+    source: b.source,
     booked_at: b.bookedAt,
     cancelled_at: b.cancelledAt,
     // Null when the portal offers no "Cancel booking" on it; otherwise what the
-    // cancel dialog asks the Return / Keep credit choice from (#320).
+    // cancel dialog asks the Return / Keep credit choice from.
     cancel_preview: staffCancelPreviewJson(b.cancelPreview),
   }
 }
@@ -306,7 +326,7 @@ function memberBookingView(b: MemberBookingRow | MemberCancelledRow) {
 /**
  * A cancelled booking — or a private-session request withdrawn or expired
  * while pending (`booking_id` null, `pt_request_id` set) — with who cancelled,
- * when, and where the credit went (#352).
+ * when, and where the credit went.
  */
 function cancelledBookingView(b: MemberCancelledRow) {
   return {
@@ -324,9 +344,9 @@ function paymentView(p: MemberPaymentView) {
     amount_sgd: p.amountSgd,
     status: p.status,
     purchase_status: p.purchaseStatus,
-    // The studio's Receipt for the sale (#389); null while it is part-paid.
+    // The studio's Receipt for the sale; null while it is part-paid.
     receipt_id: p.receiptId,
-    // The provider's receipt for this charge, kept for now (spec #380).
+    // The provider's receipt for this charge, kept for now.
     receipt_url: p.receiptUrl,
     refunded_at: p.refundedAt,
     refund_processing: p.refundProcessing,
@@ -334,11 +354,12 @@ function paymentView(p: MemberPaymentView) {
   }
 }
 // A workshop purchase's row on the client detail page, beside the package rows
-// (§14 / issue #36). The booking IS the purchase, so there is no source-package
+// (§14). The booking IS the purchase, so there is no source-package
 // id or expiry to show — only what the Refund button and its notice need.
 function workshopPurchaseView(w: WorkshopPurchase) {
   return {
     booking_id: w.bookingId,
+    purchase_id: w.purchaseId,
     workshop_name: w.workshopName,
     tier_name: w.tierName,
     amount_paid_sgd: w.amountPaidSgd,
@@ -351,11 +372,12 @@ function workshopPurchaseView(w: WorkshopPurchase) {
     refund_progress: w.progress,
     refund_amount_sgd: w.refundAmountSgd,
     refund_promo_code: w.promoCode,
+    refund_by_hand: w.byHand,
   }
 }
 
 /**
- * An unfinished Purchase on the client detail page (#93).
+ * An unfinished Purchase on the client detail page.
  *
  * Deliberately its **own** list, beside the plans the member holds and never
  * mixed in with them: this is money the studio is holding against nothing
@@ -364,7 +386,7 @@ function workshopPurchaseView(w: WorkshopPurchase) {
  * in against it — which is what `grants_nothing` says in one word to every
  * surface that shows it.
  *
- * It **is** refundable from here since #95, through
+ * It **is** refundable from here, through
  * `POST /portal/admin/purchases/:id/refund` rather than through this file: the
  * Refund is aimed at the Purchase itself, since there is no plan and no booking
  * to aim it at. `refund_payment_count` is what the dialog needs — how many
@@ -423,6 +445,7 @@ const app = new Hono()
       includeDeleted,
       filter: q.filter,
       sort: q.sort,
+      entity: q.entity,
       page: q.page,
       pageSize: q.page_size,
     })
@@ -436,7 +459,7 @@ const app = new Hono()
       funnel: result.funnel,
     })
   })
-  .post('/', zValidator('json', createSchema), async c => {
+  .post('/', zValidator('json', createSchema, explainInvalid('That customer is not valid.')), async c => {
     const body = c.req.valid('json')
     const staffId = c.get('staffUserId')
     const row = await createClient({
@@ -448,7 +471,7 @@ const app = new Hono()
       sendInvite: body.send_invite,
       invitedByStaffId: staffId,
     })
-    c.set('auditTarget' as any, { table: 'clients', id: row.id })
+    c.set('auditTarget', { table: 'clients', id: row.id })
     return c.json(clientRow(row), 201)
   })
   .get('/:id', zValidator('param', idParam), async c => {
@@ -468,6 +491,7 @@ const app = new Hono()
       cancelled,
       attendance,
       payments,
+      paynowPending,
     ] = await Promise.all([
       listClientPackages(tid, id, false),
       listRecentAdjustments(tid, id),
@@ -479,12 +503,12 @@ const app = new Hono()
       listCancelledMemberBookings(tid, id),
       memberAttendanceSummary(tid, id),
       listMemberPayments(tid, id),
+      listPendingPaynowPayments(tid, { clientId: id }),
     ])
     const { current, past: pastPackages } = splitWallet(wallet)
     return c.json({
       ...clientRow(contact.client),
       dob: contact.client.dob,
-      waiver_signed_at: contact.waiverSignedAt,
       referred_by: contact.referredBy,
       // What the member can still use: running, or waiting for a first booking.
       packages: current.map(p => packageView(p, refunds[p.id])),
@@ -502,6 +526,7 @@ const app = new Hono()
         attended: attendance.attended,
         no_shows: attendance.noShows,
         late_cancels: attendance.lateCancels,
+        first_attended_at: attendance.firstAttendedAt,
         last_attended_at: attendance.lastAttendedAt,
       },
       payments: payments.map(paymentView),
@@ -510,9 +535,12 @@ const app = new Hono()
       // Money held against nothing granted. Separate from `packages` on
       // purpose — see `openPurchaseView`.
       open_purchases: openPurchases.map(openPurchaseView),
+      // What the member says they paid by PayNow, waiting on staff. Nothing is
+      // granted for it yet either.
+      paynow_pending: paynowPending.map(paynowPaymentView),
     })
   })
-  // One package's Credit history (#353) — the profile's per-package history.
+  // One package's Credit history — the profile's per-package history.
   .get('/:id/packages/:pid/credit-history', zValidator('param', idPkgParam), async c => {
     const { id, pid } = c.req.valid('param')
     const history = await creditHistory(tenantId(c), id, pid)
@@ -530,7 +558,7 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
   .post('/:id/packages/:pid/balance', zValidator('param', idPkgParam), zValidator('json', balanceSchema), async c => {
@@ -544,10 +572,10 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
-  .post('/:id/packages/:pid/expiry', zValidator('param', idPkgParam), zValidator('json', expirySchema), async c => {
+  .post('/:id/packages/:pid/expiry', zValidator('param', idPkgParam), zValidator('json', expirySchema, explainInvalid('That expiry change is not valid.')), async c => {
     const { id, pid } = c.req.valid('param')
     const body = c.req.valid('json')
     const row = await setPackageExpiry({
@@ -558,7 +586,7 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
   // Bind, move or clear a purchased PT Package's Bound Instructor (§33-§37).
@@ -574,7 +602,7 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
   .post('/:id/packages/:pid/cross-location', zValidator('param', idPkgParam), zValidator('json', crossLocationSchema), async c => {
@@ -588,7 +616,7 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
   // Moving a member's Home Location (§7) — the correction for a Location picked
@@ -605,7 +633,7 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json(editedPackageView(row))
   })
   // A Refund (§14). The handler calls the payment provider and returns — the
@@ -622,7 +650,7 @@ const app = new Hono()
       reason: body.reason,
       actorStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json({
       refunded: true,
       attended_count: result.attendedCount,
@@ -630,7 +658,7 @@ const app = new Hono()
       ...issuedRefundView(result),
     })
   })
-  // A Refund on a workshop purchase (§14, issue #36) — the same operation as
+  // A Refund on a workshop purchase (§14) — the same operation as
   // above, aimed at the booking that IS the purchase. `unwindRefund` is already
   // workshop-aware, so this reuses it unchanged.
   .post(
@@ -647,7 +675,7 @@ const app = new Hono()
         reason: body.reason,
         actorStaffId: c.get('staffUserId'),
       })
-      c.set('auditTarget' as any, { table: 'bookings', id: bid })
+      c.set('auditTarget', { table: 'bookings', id: bid })
       return c.json({
         refunded: true,
         attended_count: result.attendedCount,
@@ -656,7 +684,7 @@ const app = new Hono()
       })
     },
   )
-  // A **Complimentary Package** (#176): the catalogue package an admin gives at
+  // A **Complimentary Package**: the catalogue package an admin gives at
   // no charge, through the same grant a purchase uses. No money, no email — the
   // reason is what the member is owed, and the admin delivers that themselves.
   .post('/:id/packages/issue', zValidator('param', idParam), zValidator('json', issueSchema), async c => {
@@ -672,7 +700,7 @@ const app = new Hono()
       instructorId: body.instructor_id ?? null,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: clientPackageId })
+    c.set('auditTarget', { table: 'client_packages', id: clientPackageId })
     return c.json({ client_package_id: clientPackageId }, 201)
   })
   // Removing a Complimentary Package given by mistake, while it is Untouched.
@@ -687,12 +715,12 @@ const app = new Hono()
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
-    c.set('auditTarget' as any, { table: 'client_packages', id: pid })
+    c.set('auditTarget', { table: 'client_packages', id: pid })
     return c.json({ removed: true, cancelled_bookings: result.cancelledBookings })
   })
-  // The member's email (#176) — the address they sign in with and the one the
+  // The member's email — the address they sign in with and the one the
   // studio writes to, moved together.
-  .post('/:id/email', zValidator('param', idParam), zValidator('json', emailSchema), async c => {
+  .post('/:id/email', zValidator('param', idParam), zValidator('json', emailSchema, explainInvalid(EMAIL_MESSAGE)), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
     const row = await changeClientEmail({
@@ -702,11 +730,11 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json(clientRow(row))
   })
-  // The member's name, gender and phone (#281), in one save.
-  .patch('/:id/profile', zValidator('param', idParam), zValidator('json', profileSchema, explainInvalidProfile), async c => {
+  // The member's name, gender and phone, in one save.
+  .patch('/:id/profile', zValidator('param', idParam), zValidator('json', profileSchema, explainInvalid('That profile is not valid.')), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
     const row = await editClientProfile({
@@ -717,7 +745,7 @@ const app = new Hono()
       phone: body.phone,
       gender: body.gender,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json(clientRow(row))
   })
   // Blocking is DELETE /:id + POST /:id/restore below — there is deliberately no
@@ -731,7 +759,7 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json(clientRow(row))
   })
   .post('/:id/restore', zValidator('param', idParam), async c => {
@@ -742,10 +770,10 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json(clientRow(row))
   })
-  // ---- permanent delete (#144): the member's rows go, the studio's accounts
+  // ---- permanent delete: the member's rows go, the studio's accounts
   // stay without them. Admin only. Not audited by id: the
   // audit row names the route, and the staff act names nobody.
   .delete('/:id/permanently', zValidator('param', idParam), async c => {
@@ -756,10 +784,10 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditPath' as any, c.req.routePath)
+    c.set('auditPath', c.req.routePath)
     return c.json({ deleted: true })
   })
-  // ---- sessions (#119) ----
+  // ---- sessions ----
   .get('/:id/sessions', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const sessions = await listMemberSessions(tenantId(c), id)
@@ -773,10 +801,10 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json({ revoked })
   })
-  // ---- set-password link (#173) ----
+  // ---- set-password link ----
   .post('/:id/send-set-password', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     await sendMemberSetPasswordLink({
@@ -785,10 +813,10 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
       from: c.req.raw.headers,
     })
-    c.set('auditTarget' as any, { table: 'clients', id })
+    c.set('auditTarget', { table: 'clients', id })
     return c.json({ sent: true })
   })
-  // ---- member export (#143): everything the studio holds about the member, as
+  // ---- member export: everything the studio holds about the member, as
   // a zip, for an access request. Admin only; logged as a staff act.
   .get('/:id/export', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')

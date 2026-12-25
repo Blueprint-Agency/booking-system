@@ -1,8 +1,9 @@
 "use client";
 // The class session page's roster, shared by the admin and instructor portals
 // (spec-waitlist.md §10): seat stats, the booked members each tagged with the
-// seat they hold, whether each is checked in (marking it is the check-in
-// desk's alone), Cancel, and Add member. Everything that differs
+// seat they hold, whether each is checked in (checking in is the check-in
+// desk's alone; taking a mark back is offered here too), No-show,
+// Cancel, and Add member. Everything that differs
 // between the two roles is the `role` prop — which routes it calls, whether a
 // member's name links to their profile, and whether a full class may be
 // overbooked.
@@ -10,16 +11,21 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
-import { Badge, Button, Input } from "@/components/ui";
+import { Avatar, Badge, Button, Input, LoadFailure } from "@/components/ui";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
+import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
+import { decidesNoShows, markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   addedMemberLine,
   memberPackagesForClass,
+  memberSearchNotice,
   packagePick,
   searchMembers,
   seatTag,
   seatsSummary,
+  sourceBadge,
   staffBookClass,
   type ClassSeats,
   type MemberMatch,
@@ -36,6 +42,7 @@ import {
 } from "@/lib/class-waitlist";
 import type { ScheduleClassAttendee, ScheduleClassCancelled } from "@/lib/schedule";
 import { formatDate } from "@/lib/formatters";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 export function Stat({
   label,
@@ -125,9 +132,20 @@ const PACKAGE_KIND_LABEL: Record<NonNullable<ScheduleClassAttendee["package_kind
   pt: "PT",
 };
 
+/** The clock, read every half minute, so No-show appears once the class starts. */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+  return now;
+}
+
 export function ClassRoster({
   role,
   classId,
+  startsAt,
   attendees,
   cancelledBookings,
   cancelled,
@@ -137,6 +155,8 @@ export function ClassRoster({
 }: {
   role: StaffRole;
   classId: string;
+  /** From here on a no-show may be marked. */
+  startsAt: string;
   attendees: ScheduleClassAttendee[];
   /** Bookings cancelled off the class: listed apart, with no check-in or cancel. */
   cancelledBookings: ScheduleClassCancelled[];
@@ -145,15 +165,41 @@ export function ClassRoster({
   canAdd: boolean;
   /** Whether a booking's Cancel is offered at all (an Instructor needs Manage rosters). */
   canCancel: boolean;
-  /** A member was added or cancelled: reload the class so the stats and roster agree. */
+  /**
+   * A booking was added, cancelled or marked, or a change to one was refused as
+   * out of date: re-read the class in place, so the stats and roster agree and
+   * an open dialog keeps what it says.
+   */
   onChanged: () => void;
 }) {
   const rows = attendees;
   /** The booking whose cancel is waiting on the Return / Keep credit choice. */
   const [cancelling, setCancelling] = useState<StaffCancelTarget | null>(null);
 
-  // Attendance is read here, not changed: marking someone attended (and
-  // taking it back) is the check-in desk's job alone.
+  // Checking someone in is the check-in desk's job alone. A wrong mark is put
+  // right here too, so a booking checked in by mistake can be cancelled from
+  // the page that refuses to cancel it; who never came is marked here as well.
+  const { api } = useWorkspace();
+  const now = useNow();
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
+
+  async function undo(a: ScheduleClassAttendee) {
+    if (!api || undoing) return;
+    setUndoing(a.booking_id);
+    setUndoError(null);
+    try {
+      await undoMark(api, role, a.booking_id);
+    } catch (err) {
+      setUndoError(`${a.client.name}: ${markRefusal(err)}`);
+    } finally {
+      setUndoing(null);
+      // Refused or not, the row may have moved on: read it again.
+      onChanged();
+    }
+  }
+
   const attendedCount = rows.filter((r) => r.check_in_state === "attended").length;
 
   return (
@@ -164,6 +210,11 @@ export function ClassRoster({
           <span className="text-xs text-muted">{attendedCount} checked in</span>
         )}
       </div>
+      {undoError && (
+        <p role="alert" className="mb-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+          {undoError}
+        </p>
+      )}
       {canAdd && <AddMember role={role} classId={classId} onBooked={onChanged} />}
       {rows.length === 0 ? (
         <p className="text-sm text-muted">
@@ -182,6 +233,7 @@ export function ClassRoster({
                 key={a.booking_id}
                 className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 text-sm"
               >
+                <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     {role === "admin" ? (
@@ -194,24 +246,63 @@ export function ClassRoster({
                     ) : (
                       <span className="min-w-0 truncate text-ink">{a.client.name}</span>
                     )}
+                    {sourceBadge(a.source) && <Badge tone="accent">{sourceBadge(a.source)}</Badge>}
                     {a.promoted_from_waitlist && <Badge tone="cyan">Promoted from waitlist</Badge>}
                     {tag && (
                       <Badge tone={a.seat === "overbook" ? "warning" : "neutral"}>{tag}</Badge>
                     )}
                   </div>
                   <div className="text-xs text-muted">
-                    {a.package_kind ? PACKAGE_KIND_LABEL[a.package_kind] : "—"} ·{" "}
-                    <span className="font-mono">{a.code}</span>
+                    {a.source === "classpass"
+                      ? "Paid by ClassPass"
+                      : a.package_kind
+                        ? PACKAGE_KIND_LABEL[a.package_kind]
+                        : "—"}{" "}
+                    ·{" "}
+                    <span className="whitespace-nowrap font-mono">{a.code}</span>
                   </div>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
-                  {attended && (
-                    <Badge tone="sage">
-                      <Check className="mr-1 h-3 w-3" />
-                      Checked in
-                    </Badge>
-                  )}
+                  {attended &&
+                    (cancelled ? (
+                      <Badge tone="sage">
+                        <Check className="mr-1 h-3 w-3" />
+                        Checked in
+                      </Badge>
+                    ) : (
+                      <UndoButton
+                        name={a.client.name}
+                        bookingId={a.booking_id}
+                        busy={undoing === a.booking_id}
+                        locked={undoing !== null}
+                        onUndo={() => void undo(a)}
+                      />
+                    ))}
                   {noShow && !attended && <Badge tone="error">No-show</Badge>}
+                  {noShow && !cancelled && decidesNoShows(role, "class") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 sm:h-8"
+                      disabled={undoing !== null}
+                      onClick={() => void undo(a)}
+                    >
+                      {undoing === a.booking_id && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Undo no-show
+                    </Button>
+                  )}
+                  {!cancelled && offersNoShow(role, a, startsAt, now, "class") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 sm:h-8"
+                      onClick={() => setNoShowFor({ bookingId: a.booking_id, name: a.client.name })}
+                    >
+                      No-show
+                    </Button>
+                  )}
                   {/* Confirmed and not attended: the backend sends a preview only then. */}
                   {canCancel && !cancelled && a.cancel_preview && (
                     <Button
@@ -243,18 +334,30 @@ export function ClassRoster({
           setCancelling(null);
           onChanged();
         }}
+        onRefused={onChanged}
+      />
+      <NoShowDialog
+        audience={role}
+        target={noShowFor}
+        onClose={() => setNoShowFor(null)}
+        onMarked={() => {
+          setNoShowFor(null);
+          onChanged();
+        }}
+        onRefused={onChanged}
       />
     </section>
   );
 }
 
 /**
- * The bookings cancelled off the class (#352), collapsed under the roster:
+ * The bookings cancelled off the class, collapsed under the roster:
  * who, when it was cancelled and by whom, and where the credit went, a Late
  * cancel marked. Open from the start on a cancelled class, where it is the
  * whole of who was booked. Never checked in, never cancelled again.
  */
 function CancelledSection({ role, rows, open }: { role: StaffRole; rows: ScheduleClassCancelled[]; open: boolean }) {
+  const timezone = useStudioZone();
   return (
     <details open={open} className="group mt-4 border-t border-border pt-3">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
@@ -264,7 +367,7 @@ function CancelledSection({ role, rows, open }: { role: StaffRole; rows: Schedul
       <ul className="divide-y divide-border">
         {rows.map((b) => {
           const when = b.cancelled_at
-            ? formatDate(b.cancelled_at, "d MMM, h:mma").replace(/(AM|PM)/, (m) => m.toLowerCase())
+            ? formatDate(timezone, b.cancelled_at, "d MMM, h:mma").replace(/(AM|PM)/, (m) => m.toLowerCase())
             : null;
           return (
             <li
@@ -296,7 +399,7 @@ function CancelledSection({ role, rows, open }: { role: StaffRole; rows: Schedul
 }
 
 /**
- * Which of the member's packages pays, when more than one can (#333). The
+ * Which of the member's packages pays, when more than one can. The
  * Default payer comes chosen; Ineligible packages are listed greyed with their
  * reason so staff can tell the member why.
  */
@@ -364,10 +467,14 @@ function AddMember({
   onBooked: () => void;
 }) {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [matches, setMatches] = useState<MemberMatch[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  // Bumped by Try again, to search the same term once more.
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   /**
    * The member a refusal is about, what it said, and the package staff picked —
@@ -389,11 +496,15 @@ function AddMember({
     let live = true;
     const t = setTimeout(async () => {
       setSearching(true);
+      setSearchFailed(false);
       try {
         const rows = await searchMembers(api, role, term);
         if (live) setMatches(rows);
-      } catch {
-        if (live) setMatches([]);
+      } catch (e) {
+        if (live) {
+          setMatches([]);
+          setSearchFailed(!answeredElsewhere(e));
+        }
       } finally {
         if (live) setSearching(false);
       }
@@ -402,11 +513,12 @@ function AddMember({
       live = false;
       clearTimeout(t);
     };
-  }, [api, open, q, role]);
+  }, [api, open, q, role, searchAttempt]);
 
   function close() {
     setOpen(false);
     setQ("");
+    setSearchFailed(false);
     setMatches([]);
     setRefusal(null);
     setChoosing(null);
@@ -424,9 +536,9 @@ function AddMember({
     setChoosing(null);
     let pick: PackagePick | null;
     try {
-      pick = packagePick(await memberPackagesForClass(api, role, classId, member.id));
+      pick = packagePick(await memberPackagesForClass(api, role, classId, member.id), timezone);
     } catch (e) {
-      setRefusal({ member, refusal: staffBookingPrompt(e, role), packageId: null });
+      setRefusal({ member, refusal: staffBookingPrompt(e, role, timezone), packageId: null });
       setBusyId(null);
       return;
     }
@@ -444,12 +556,12 @@ function AddMember({
     // chosen; a select left open beside the prompt could say otherwise.
     setChoosing(null);
     try {
-      const res = await staffBookClass(api, role, classId, member.id, overbook, packageId);
+      const res = await staffBookClass(api, timezone, role, classId, member.id, overbook, packageId);
       setAdded(addedMemberLine(member.name, res.seat));
       close();
       onBooked();
     } catch (e) {
-      setRefusal({ member, refusal: staffBookingPrompt(e, role), packageId });
+      setRefusal({ member, refusal: staffBookingPrompt(e, role, timezone), packageId });
     } finally {
       setBusyId(null);
     }
@@ -461,12 +573,12 @@ function AddMember({
     setRefusal(null);
     setAdded(null);
     try {
-      const res = await staffJoinWaitlist(api, role, classId, member.id);
+      const res = await staffJoinWaitlist(api, timezone, role, classId, member.id);
       setAdded(`${member.name} is #${res.position} on the waitlist.`);
       close();
       onBooked();
     } catch (e) {
-      setRefusal({ member, refusal: { kind: "error", message: staffJoinRefusal(e) }, packageId: null });
+      setRefusal({ member, refusal: { kind: "error", message: staffJoinRefusal(e, timezone) }, packageId: null });
     } finally {
       setBusyId(null);
     }
@@ -475,6 +587,7 @@ function AddMember({
   // A term too short to search shows nothing, whatever the last search found.
   const searchable = q.trim().length >= 2;
   const shown = searchable ? matches : [];
+  const notice = memberSearchNotice({ searchable, searching, failed: searchFailed, shown: shown.length });
 
   if (!open) {
     return (
@@ -502,6 +615,9 @@ function AddMember({
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
+            // A new term starts clean: the last term's failure or rows are not this term's.
+            setSearchFailed(false);
+            setMatches([]);
             setChoosing(null);
           }}
           placeholder="Search members by name, email or phone"
@@ -568,11 +684,17 @@ function AddMember({
       )}
 
       <ul className="mt-2 divide-y divide-border">
-        {searching && shown.length === 0 && (
-          <li className="py-2 text-xs text-muted">Searching…</li>
-        )}
-        {!searching && searchable && shown.length === 0 && (
-          <li className="py-2 text-xs text-muted">No members match.</li>
+        {notice === "searching" && <li className="py-2 text-xs text-muted">Searching…</li>}
+        {notice === "none" && <li className="py-2 text-xs text-muted">No members match.</li>}
+        {notice === "failed" && (
+          <li className="py-2">
+            <LoadFailure
+              variant="inline"
+              what="the member search"
+              sentence="Couldn't search members."
+              onRetry={() => setSearchAttempt((n) => n + 1)}
+            />
+          </li>
         )}
         {shown.map((m) => (
           <li key={m.id} className="py-2 text-sm">

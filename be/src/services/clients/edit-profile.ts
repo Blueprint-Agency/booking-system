@@ -1,5 +1,5 @@
 /**
- * A member's profile: name, gender and phone (#281).
+ * A member's profile: name, gender and phone.
  *
  * An admin edits all three in one save, following the email change
  * (`change-email.ts`) beside it: this studio's member only, never a blocked
@@ -9,9 +9,9 @@
  * writes none, so the trail holds only real changes.
  *
  * A member edits their own name, phone and gender through the same rules, so
- * the two paths cannot drift: a name of 1–160 and a phone of 1–40, both
- * trimmed, as at create and registration. A phone is free text, as it is at
- * registration. Gender may be cleared with null.
+ * the two paths cannot drift: a name of 1–160, trimmed, and a phone as
+ * `clientPhone` takes it at create and registration too. Gender may be cleared
+ * with null.
  */
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -19,16 +19,16 @@ import { clients } from '../../db/schema/identity'
 import { auditLog } from '../../db/schema/ledger'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import type { ClientRow } from './manage'
+import { clientPhone } from './phone'
 
-export type ClientGender = NonNullable<ClientRow['gender']>
+type ClientGender = NonNullable<ClientRow['gender']>
 
 const NAME_MAX = 160
-const PHONE_MAX = 40
 
 /** The editable fields. Absent: left as it is. A null gender: cleared. */
-export type ProfileFields = { name?: string; phone?: string; gender?: ClientGender | null }
+type ProfileFields = { name?: string; phone?: string; gender?: ClientGender | null }
 
-export type EditClientProfileInput = ProfileFields & {
+type EditClientProfileInput = ProfileFields & {
   tenantId: string
   clientId: string
   actorStaffId: string
@@ -96,8 +96,8 @@ async function findClient(tenantId: string, clientId: string): Promise<ClientRow
 
 function validated(fields: ProfileFields): ProfileFields {
   const next: ProfileFields = {}
-  if (fields.name !== undefined) next.name = trimmedWithin(fields.name, 'name_required', 'A name', NAME_MAX)
-  if (fields.phone !== undefined) next.phone = trimmedWithin(fields.phone, 'phone_required', 'A phone number', PHONE_MAX)
+  if (fields.name !== undefined) next.name = trimmedName(fields.name)
+  if (fields.phone !== undefined) next.phone = clientPhone(fields.phone)
   if (fields.gender !== undefined) next.gender = fields.gender
   return next
 }
@@ -115,9 +115,11 @@ function changesFrom(target: ClientRow, next: ProfileFields): { from: ProfileFie
 }
 
 /** Trimmed, and refused with a sentence a person can read when blank or too long. */
-function trimmedWithin(value: string, code: 'name_required' | 'phone_required', what: string, max: number): string {
+function trimmedName(value: string): string {
   const trimmed = value.trim()
-  if (!trimmed) throw new BadRequestError(code, { message: `${what} is required.` })
-  if (trimmed.length > max) throw new BadRequestError('invalid_request', { message: `${what} is at most ${max} characters.` })
+  if (!trimmed) throw new BadRequestError('name_required', { message: 'A name is required.' })
+  if (trimmed.length > NAME_MAX) {
+    throw new BadRequestError('invalid_request', { message: `A name is at most ${NAME_MAX} characters.` })
+  }
   return trimmed
 }

@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { tenantSettings } from '../../db/schema/tenancy'
 import { PLATFORM_MAIL_FROM_NAME } from '../../lib/mailer'
 
 /**
@@ -20,12 +21,14 @@ import { PLATFORM_MAIL_FROM_NAME } from '../../lib/mailer'
  * same moment it becomes honourable — when the super portal can verify the
  * domain's records, step 2 of the upgrade path in docs/md/mail-identity.md.
  */
-export type TenantMailIdentity = {
+type TenantMailIdentity = {
   /** The studio's Display name: what its emails are signed with and call it. */
   fromName: string
   /** The studio's formal Business name: what its card charges carry. */
   businessName: string
   replyTo: string | null
+  /** The studio's logo (`tenant_settings.logo_url`), drawn in its emails' header. */
+  logoUrl: string | null
 }
 
 type IdentityRow = {
@@ -70,7 +73,7 @@ export async function tenantMailIdentity(tenantId: string): Promise<TenantMailId
   // `from_email` is in the function's result and is not selected — see the note
   // on `TenantMailIdentity`. The column is not honourable until a domain can be
   // verified, and reading it would make a tenant look configured when it isn't.
-  // Nor is `from_name`: the Business name supersedes it (#400), and is never
+  // Nor is `from_name`: the Business name supersedes it, and is never
   // blank wherever a settings row exists (NOT NULL, trimmed when saved, and a
   // blank one filled by migration 0115's trigger), so it would never be reached.
   const rows = (await db.execute(
@@ -79,15 +82,21 @@ export async function tenantMailIdentity(tenantId: string): Promise<TenantMailId
 
   // The Display name (migration 0120): the everyday name the studio's apps
   // call it by, which its admin sets on Business details. Without one, its
-  // Business name (#400), the formal name it trades under; a studio with no
+  // Business name, the formal name it trades under; a studio with no
   // settings row yet has neither, and is named by its Domain name. No row at
   // all (no Tenant context open) is the platform's name.
   const row = rows[0]
   const businessName = (row?.business_name ?? row?.tenant_name) || PLATFORM_MAIL_FROM_NAME
+  // The logo is branding, which the application role may read straight from
+  // `tenant_settings` (db/roles.ts), unlike the mail columns above.
+  const [branding] = row
+    ? await db.select({ logoUrl: tenantSettings.logoUrl }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)).limit(1)
+    : []
   const value: TenantMailIdentity = {
     fromName: row?.display_name?.trim() || businessName,
     businessName,
     replyTo: row?.reply_to || null,
+    logoUrl: branding?.logoUrl?.trim() || null,
   }
 
   cache.set(tenantId, { at: Date.now(), value })

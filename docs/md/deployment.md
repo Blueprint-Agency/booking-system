@@ -56,14 +56,16 @@ Both frontends ship to Vercel (one Vercel project each, Root Directory pointed a
 > `*.portal.reservetoday.app` covers it, exactly as it covers every other studio — verified live
 > after the removal.
 >
-> **Every domain row on both projects is now a wildcard**, which is the invariant worth naming:
-> **provisioning a studio adds no Vercel domain.** The super portal is covered by the same
+> **Every studio is served by a wildcard row**, which is the invariant worth naming:
+> **provisioning a studio adds no Vercel domain.** The one row that is not a wildcard is the bare
+> `reservetoday.app` on `booking-system`, which a wildcard does not cover and the platform's own
+> product page needs (see "fe-client's bare host is the product page" below). The super portal is covered by the same
 > `*.portal.…` wildcard as the studios — `admin` is simply a label the app recognises
 > (`isSuperPortalHost`), not a hostname Vercel knows about.
 >
 > | Project | Rows |
 > |---|---|
-> | `booking-system` | `*.reservetoday.app` · `*.dev.reservetoday.app` (branch `staging`) |
+> | `booking-system` | `reservetoday.app` · `*.reservetoday.app` · `*.dev.reservetoday.app` (branch `staging`) |
 > | `booking-system-admin` | `*.portal.reservetoday.app` · `*.portal.dev.reservetoday.app` (branch `staging`) |
 > | `booking-cdn` | `cdn.reservetoday.app` |
 >
@@ -432,10 +434,14 @@ Notes:
 - **Browse a studio's subdomain, not the bare host.** `northwind.localhost:3000` and
   `northwind.portal.localhost:3001` (the seeded fixture studios are `northwind` and `acme`),
   never `localhost:3000` / `localhost:3001` — the bare host is
-  the root domain, so it names no Tenant and the API answers `400 tenant_required`. This was
-  survivable while a tenant-less request silently became tenant #1; that fallback is gone
-  (`docs/md/spec-tenant-resolution.md` § Resolve), so the bare host now fails loudly instead of
-  quietly showing one studio's data.
+  the root domain, so it names no Tenant and the API answers `400 tenant_required`
+  (`docs/md/spec-tenant-resolution.md` § Resolve).
+- **fe-client's bare host is the product page.** On the root domain and `www.` on it, `/` renders
+  `fe-client/src/app/platform-site/` and every other page redirects there
+  (`platformSiteRoute`, `fe-client/src/lib/tenant-host.ts`). It calls no API. Locally it is
+  `localhost:3000`, on staging `www.dev.reservetoday.app`. A Vercel wildcard does not cover the
+  bare domain, so `reservetoday.app` must be its own domain on the `booking-system` project;
+  without that row it answers `DEPLOYMENT_NOT_FOUND`, while `www.reservetoday.app` works.
 - The proxy resolves the slug against the backend's public route
   (`GET /api/v1/public/tenants/by-slug/:slug`) — never the database, since the frontends reach `be`
   over HTTP only. An unknown slug is a bare 404 that names nothing; a backend outage is a 503 (with
@@ -521,7 +527,7 @@ Notes:
 
 **GitHub repo settings driving `deploy-be.yml`** (see the comment block at the top of the workflow for the canonical list). The workflow job runs in the GitHub Environment named by the branch (`staging` / `Production`), so repo/environment settings can override organization-level settings with the same name. Shared deploy settings should live under the **Blueprint-Agency organization** and grant access to `booking-system`.
 - `org vars`: `BPVPS2_TAILSCALE_HOST`, `DOCKERHUB_USERNAME`
-- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `PLATFORM_ADMIN_EMAIL` (optional), `LOG_LEVEL` (optional; blank = `info`)
+- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `PLATFORM_ADMIN_EMAIL` (optional), `LOG_LEVEL` (optional; blank = `info`), `CLASSPASS_INBOUND_DOMAIN` (optional; the domain Resend receives studios' forwarded ClassPass email on, #409 — it needs Resend's MX record, the Resend webhook subscribed to `email.received`, and a `RESEND_API_KEY` allowed to read received email; blank = no studio is shown a ClassPass address), `CLASSPASS_TEST_SENDERS` (optional, **staging only**; testers' addresses whose DKIM-signed mail the ClassPass import reads as ClassPass's, so it can be tried by mailing a copied ClassPass email to a studio's address — the backend ignores it in production)
 - `org secrets`: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`
 - `repo/env secrets`: `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_APP_PASSWORD`, `DOCKERHUB_TOKEN`, `SSH_PRIVATE_KEY`, `IMPERSONATION_SECRET` (≥32 chars), `BETTER_AUTH_SECRET` (≥32 chars — required in **both** Environments; the backend fails Zod validation at boot without it), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` (the `whsec_…` signing secret of the Resend webhook pointed at `/api/v1/webhooks/resend`; unset, that route answers "not configured"), `R2_*` (×5 — required in **both** Environments; see the `R2_PUBLIC_URL` note above), `PAYMENT_CREDENTIALS_KEY` (required — see below). There is no platform Stripe key: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` are gone (#293).
 - `NODE_ENV` (always `production`), `APP_ENV`, `ENV_NAME`, `STACK_DIR`, `BOOKING_FQDN` and `IMAGE_TAG` are derived from the branch in the workflow's `env:` block, not from repo settings. `BETTER_AUTH_URL` is derived too, as `https://$BOOKING_FQDN`. The workflow's `IMAGE_TAG` is the floating tag it pushes (`staging` / `latest`); the stack's own `.env` on the host gets the commit sha instead — see [Rolling back the backend](#rolling-back-the-backend).
@@ -531,7 +537,7 @@ Notes:
 
 **Outbound mail leaves on the platform's domain, and it must be one Resend has verified.** Every tenant's transactional mail is sent through Resend as `reservetoday.app`, wearing that tenant's display name and its own `Reply-To` — a tenant's *own* domain on the `From` line would fail that domain's SPF and DKIM, because Resend is not authorised there. One envelope address for members and staff alike, `noreply@reservetoday.app`, and the platform name `ReserveToday` — both constants in `be/src/lib/mailer.ts`, not env, so there is no mail identity to set per Environment. Every send goes through one paced queue that puts sign-in codes first and alerts on quota (`mail_quota_exhausted`, `mail_quota_daily_high`, `mail_quota_monthly_high` in the logs). The decision, the send gate and the upgrade path are in `docs/md/mail-identity.md`. **After deploying #153, delete the `MAIL_FROM_EMAIL`, `MAIL_FROM_PORTAL_EMAIL` and `MAIL_FROM_NAME` variables from both GitHub Environments** — nothing reads them.
 
-**`PAYMENT_CREDENTIALS_KEY` seals a studio's own payment credentials.** Every studio charges on **its own** payment-provider account, and only there (#100, #293; `be/docs/adr/0004-tenant-supplied-payment-credentials.md`, `be/docs/adr/0007-every-studio-sells-on-its-own-account.md`): it supplies its secret key, the platform creates the studio's webhook endpoint on that account with it (#294), the super portal stores the key and the endpoint's signing secret encrypted, and every call on that studio's behalf is made against that account. This variable is the encryption key — base64, exactly 32 bytes, `openssl rand -base64 32`.
+**`PAYMENT_CREDENTIALS_KEY` seals a studio's own payment credentials.** Every studio charges on **its own** payment-provider account, and only there (#100, #293; `be/docs/adr/0013-tenant-supplied-payment-credentials.md`, `be/docs/adr/0007-every-studio-sells-on-its-own-account.md`): it supplies its secret key, the platform creates the studio's webhook endpoint on that account with it (#294), the super portal stores the key and the endpoint's signing secret encrypted, and every call on that studio's behalf is made against that account. This variable is the encryption key — base64, exactly 32 bytes, `openssl rand -base64 32`.
 
 It is **required in both Environments**; the deploy refuses to proceed without it. Unset, the super portal answers `503 secret_storage_unavailable` rather than storing anything in the clear, so no studio can be given credentials — and **a studio with no credentials takes no online payments at all**: its checkouts are refused `payments_not_configured` and the member app shows "This studio isn't taking online payments yet." in place of a paid buy button ($0 purchases still go through). What it must not be is *changed*: rotating it orphans every stored credential, and each studio's have to be entered again — there is deliberately no second key to fall back to.
 
@@ -591,7 +597,7 @@ revoke the old one. Both keys work in between, so nothing breaks. The rows that 
 **Configuration, not secrets** — not rotated, listed so the table covers the whole env schema
 (`be/src/env.ts`) and both frontends' public values:
 
-- be, GH env vars: `PORT`, `PLATFORM_ADMIN_EMAIL`, `FRONTEND_URLS`, `LOG_LEVEL`.
+- be, GH env vars: `PORT`, `PLATFORM_ADMIN_EMAIL`, `FRONTEND_URLS`, `LOG_LEVEL`, `CLASSPASS_INBOUND_DOMAIN`, `CLASSPASS_TEST_SENDERS` (staging only).
 - be, derived in the workflow: `NODE_ENV`, `APP_ENV`, `BETTER_AUTH_URL`, `DATABASE_URL` and `DATABASE_APP_URL` (built from the DB secrets above).
 - be, never deployed: `STRIPE_API_URL` — the one schema entry the deploy deliberately does not write. It points the pull-request journeys at a Stripe stub (`docs/md/e2e-journeys.md`); a deployment reaches Stripe itself, and production refuses it at boot.
 - fe-client and fe-portal, Vercel: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_FARO_COLLECTOR_URL` (optional). `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_FARO_COLLECTOR_URL` also feed the CSP — see below.

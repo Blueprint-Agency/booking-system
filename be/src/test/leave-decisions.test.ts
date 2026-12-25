@@ -12,7 +12,7 @@ const DOMAIN = `${run}.leave-decisions.test`
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * Deciding leave over real HTTP (#204): an admin approves, rejects and revokes;
+ * Deciding leave over real HTTP: an admin approves, rejects and revokes;
  * the instructor withdraws and cancels his own; the Supporting Document is
  * uploaded, signed and never leaks its key; the calendar redacts; and a mail
  * transport that fails never takes a decision down with it.
@@ -45,6 +45,8 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
 
   // ── Fake storage: an in-memory bucket behind the R2 client's `send` ────────
   const bucket = new Map<string, { bytes: Uint8Array; contentType: string }>()
+  let holdUpload: ((key: string) => Promise<void>) | null = null
+  let failingDeletes = 0
   let restoreStorage: () => void = () => {}
 
   // ── Fake mail: records every message; can be made to throw ─────────────────
@@ -222,8 +224,9 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
   async function inState(
     who: Staff,
     state: 'approved' | 'rejected' | 'withdrawn' | 'cancelled' | 'revoked',
+    type: LeaveType = 'annual',
   ): Promise<string> {
-    const { id } = await file(who, 'annual')
+    const { id } = await file(who, type)
     const step = async (res: Res) => assert.equal(res.status, 200, `to ${state}: ${res.text}`)
     if (state === 'rejected') await step(await reject(adminOne, id, `No ${run}`))
     else if (state === 'withdrawn') await step(await withdraw(who, id))
@@ -234,6 +237,39 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     }
     assert.equal((await row(id)).status, state)
     return id
+  }
+
+  async function queuedOnRow(
+    id: string,
+    first: () => Promise<Res>,
+    second: () => Promise<Res>,
+  ): Promise<[Res, Res]> {
+    const responses = await harness.db.transaction(async tx => {
+      const [holder] = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid FROM leave_requests WHERE id = ${id} FOR UPDATE`,
+      )
+      const queuedBehind = async (calls: number) => {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const [waiting] = await tx.execute<{ n: number }>(sql`
+            WITH RECURSIVE queue(pid) AS (
+              SELECT pid FROM pg_locks WHERE NOT granted AND ${holder!.pid}::int = ANY(pg_blocking_pids(pid))
+              UNION
+              SELECT l.pid FROM pg_locks l, queue q WHERE NOT l.granted AND q.pid = ANY(pg_blocking_pids(l.pid))
+            )
+            SELECT count(*)::int AS n FROM queue`)
+          if (waiting!.n >= calls) return
+          assert.ok(Date.now() < deadline, `call ${calls} never queued on the leave request's row`)
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      }
+      const firstResponse = first()
+      await queuedBehind(1)
+      const secondResponse = second()
+      await queuedBehind(2)
+      return [firstResponse, secondResponse] as const
+    })
+    return Promise.all(responses)
   }
 
   before(async () => {
@@ -256,7 +292,17 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
       if (command.constructor.name === 'PutObjectCommand') {
         const { Key, Body, ContentType, Bucket } = command.input
         assert.equal(Bucket, r2Module.r2Bucket())
+        await holdUpload?.(Key)
         bucket.set(Key, { bytes: new Uint8Array(Body), contentType: ContentType })
+        return {}
+      }
+      if (command.constructor.name === 'DeleteObjectCommand') {
+        assert.equal(command.input.Bucket, r2Module.r2Bucket())
+        if (failingDeletes > 0) {
+          failingDeletes--
+          throw Object.assign(new Error('fake storage: delete failed'), { $metadata: { httpStatusCode: 503 } })
+        }
+        bucket.delete(command.input.Key)
         return {}
       }
       throw new Error(`fake storage: unexpected ${command.constructor.name}`)
@@ -396,9 +442,93 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     const mail = mailTo(cal.email, 'leave_revoked')
     assert.equal(mail.length, 1)
     assert.ok(mail[0]!.html.includes(adminOne.name), 'names who revoked it')
-    const todaySg = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Singapore' }).format(new Date())
+    const todaySg = new Intl.DateTimeFormat('en-SG', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' }).format(new Date())
     assert.ok(mail[0]!.html.includes(todaySg), `says when (${todaySg})`)
     assert.match(mail[0]!.html, /\d{1,2}:\d{2}/, 'with the time of day')
+  })
+
+  /** A moment as an email writes it, on `zone`'s clock. */
+  const statedIn = (zone: string) =>
+    new Intl.DateTimeFormat('en-SG', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: zone,
+    })
+
+  test('TEN-78 the revoke email states the revoke time on the studio\'s own clock: a Sydney instructor reads Sydney\'s hour, a Singapore one Singapore\'s', async () => {
+    const sydney = await file(dee, 'annual')
+    assert.equal((await approve(adminTwo, sydney.id)).status, 200)
+    assert.equal((await revoke(adminTwo, sydney.id)).status, 200, 'revoked')
+    const singapore = await file(cal, 'annual')
+    assert.equal((await approve(adminOne, singapore.id)).status, 200)
+    assert.equal((await revoke(adminOne, singapore.id)).status, 200, 'revoked')
+
+    const stated = (zone: string, at: Date) => statedIn(zone).format(at)
+    const sydneyAt = (await row(sydney.id)).updatedAt
+    const singaporeAt = (await row(singapore.id)).updatedAt
+    const html = (email: string) => mailTo(email, 'leave_revoked').at(-1)!.html
+    assert.ok(html(dee.email).includes(stated('Australia/Sydney', sydneyAt)), 'the Sydney instructor reads Sydney time')
+    assert.ok(html(cal.email).includes(stated('Asia/Singapore', singaporeAt)), 'the Singapore instructor reads Singapore time')
+    assert.ok(!html(dee.email).includes(stated('Asia/Singapore', sydneyAt)), 'and not the time it was in Singapore')
+  })
+
+  test('TEN-78 a decision is stamped and worded at the app\'s instant: held at 00:30 in Sydney, the approval is stamped then and the revoke email says so', async () => {
+    const at = new Date('2031-08-11T14:30:00Z')
+    harness.clock.set(at)
+    try {
+      const req = await file(dee, 'annual', { start: '2031-09-15' })
+      assert.equal((await approve(adminTwo, req.id)).status, 200)
+      assert.equal((await row(req.id)).decidedAt?.getTime(), at.getTime(), 'stamped at the app clock')
+      assert.equal((await revoke(adminTwo, req.id)).status, 200)
+      const stated = statedIn('Australia/Sydney').format(at)
+      assert.ok(mailTo(dee.email, 'leave_revoked').at(-1)!.html.includes(stated), `says ${stated}`)
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('TEN-64 "has it started" is a question about the studio\'s day: at 00:30 in Sydney leave starting that day can no longer be cancelled by the instructor or revoked by an admin, where Singapore is still the day before', async () => {
+    // 00:30 on 12 August 2031 in Sydney (UTC+10); 22:30 on the 11th in Singapore.
+    harness.clock.set(new Date('2031-08-11T14:30:00Z'))
+    try {
+      const approvedOn = async (who: Staff, tenantId: string) => {
+        const [made] = await harness.db
+          .insert(schema.leaveRequests)
+          .values({
+            tenantId,
+            staffUserId: who.staffId,
+            type: 'annual',
+            startDate: '2031-08-12',
+            endDate: '2031-08-12',
+            halfDay: 'none',
+            days: '1.0',
+            leaveYear: 2031,
+            status: 'approved',
+            reason: `today test ${run}`,
+          })
+          .returning({ id: schema.leaveRequests.id })
+        return made!.id
+      }
+      const { one, two } = harness.tenants
+
+      const sydneyCancel = await approvedOn(dee, two.id)
+      refused(await cancel(dee, sydneyCancel), 409, 'leave_already_started', 'Sydney: cancel')
+      const sydneyRevoke = await approvedOn(dee, two.id)
+      refused(await revoke(adminTwo, sydneyRevoke), 409, 'leave_already_started', 'Sydney: revoke')
+      assert.equal((await row(sydneyRevoke)).status, 'approved')
+
+      // The control: the same date has not started in Singapore.
+      const singaporeCancel = await approvedOn(cal, one.id)
+      assert.equal((await cancel(cal, singaporeCancel)).status, 200)
+      const singaporeRevoke = await approvedOn(cal, one.id)
+      assert.equal((await revoke(adminOne, singaporeRevoke)).status, 200)
+    } finally {
+      harness.clock.reset()
+    }
   })
 
   test('LEV-84 a second admin revoking leave keeps the original approver, approval time and decision reason on the row', async () => {
@@ -550,6 +680,99 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
 
     assert.equal((await row(pending.id)).status, 'pending')
     assert.equal((await row(approvedReq.id)).status, 'approved')
+  })
+
+  // ── Two transitions at once ────────────────────────────────────────────────
+
+  test('LEV-134 an instructor withdrawing a pending request as an admin approves it: the first to reach it stands, and the second is refused leave_not_pending', async () => {
+    const gil = await staff(harness.tenants.one, 'gil', 'instructor')
+
+    const first = await file(gil, 'annual')
+    const [withdrawn, approveLate] = await queuedOnRow(
+      first.id,
+      () => withdraw(gil, first.id),
+      () => approve(adminOne, first.id),
+    )
+    assert.equal(withdrawn.status, 200, withdrawn.text)
+    refused(approveLate, 409, 'leave_not_pending', 'approve after withdraw')
+    const afterWithdraw = await row(first.id)
+    assert.equal(afterWithdraw.status, 'withdrawn')
+    assert.equal(afterWithdraw.decidedByStaffId, null, 'no decision recorded')
+    assert.equal(mailTo(gil.email, 'leave_approved').length, 0, 'no approval is mailed for withdrawn leave')
+
+    const second = await file(gil, 'annual')
+    const [approved, withdrawLate] = await queuedOnRow(
+      second.id,
+      () => approve(adminOne, second.id),
+      () => withdraw(gil, second.id),
+    )
+    assert.equal(approved.status, 200, approved.text)
+    refused(withdrawLate, 409, 'leave_not_pending', 'withdraw after approve')
+    assert.equal((await row(second.id)).status, 'approved')
+    assert.equal(mailTo(gil.email, 'leave_approved').length, 1, 'the approval that stood is mailed')
+  })
+
+  test('LEV-135 two admins approving and rejecting one pending request at once: the first decision stands, the second is refused leave_not_pending, and only the first is mailed', async () => {
+    const hal = await staff(harness.tenants.one, 'hal', 'instructor')
+    const why = `Short staffed ${run}`
+
+    const first = await file(hal, 'annual')
+    const [approved, rejectLate] = await queuedOnRow(
+      first.id,
+      () => approve(adminOne, first.id),
+      () => reject(secondAdminOne, first.id, why),
+    )
+    assert.equal(approved.status, 200, approved.text)
+    refused(rejectLate, 409, 'leave_not_pending', 'reject after approve')
+    const afterApprove = await row(first.id)
+    assert.equal(afterApprove.status, 'approved')
+    assert.equal(afterApprove.decidedByStaffId, adminOne.staffId)
+    assert.equal(afterApprove.decisionReason, null)
+    assert.equal(mailTo(hal.email, 'leave_approved').length, 1)
+    assert.equal(mailTo(hal.email, 'leave_rejected').length, 0, 'no rejection is mailed for approved leave')
+
+    const second = await file(hal, 'annual')
+    const [rejected, approveLate] = await queuedOnRow(
+      second.id,
+      () => reject(secondAdminOne, second.id, why),
+      () => approve(adminOne, second.id),
+    )
+    assert.equal(rejected.status, 200, rejected.text)
+    refused(approveLate, 409, 'leave_not_pending', 'approve after reject')
+    const afterReject = await row(second.id)
+    assert.equal(afterReject.status, 'rejected')
+    assert.equal(afterReject.decidedByStaffId, secondAdminOne.staffId)
+    assert.equal(afterReject.decisionReason, why)
+    assert.equal(mailTo(hal.email, 'leave_rejected').length, 1)
+    assert.equal(mailTo(hal.email, 'leave_approved').length, 1, 'no approval is mailed for rejected leave')
+  })
+
+  test('LEV-136 an instructor cancelling approved leave as an admin revokes it: the first to reach it stands, the second is refused leave_not_approved, and a revocation is mailed only when it stood', async () => {
+    const ivy = await staff(harness.tenants.one, 'ivy', 'instructor')
+
+    const first = await file(ivy, 'annual')
+    assert.equal((await approve(adminOne, first.id)).status, 200)
+    const [cancelled, revokeLate] = await queuedOnRow(
+      first.id,
+      () => cancel(ivy, first.id),
+      () => revoke(adminOne, first.id),
+    )
+    assert.equal(cancelled.status, 200, cancelled.text)
+    refused(revokeLate, 409, 'leave_not_approved', 'revoke after cancel')
+    assert.equal((await row(first.id)).status, 'cancelled')
+    assert.equal(mailTo(ivy.email, 'leave_revoked').length, 0, 'no revocation is mailed for cancelled leave')
+
+    const second = await file(ivy, 'annual')
+    assert.equal((await approve(adminOne, second.id)).status, 200)
+    const [revoked, cancelLate] = await queuedOnRow(
+      second.id,
+      () => revoke(adminOne, second.id),
+      () => cancel(ivy, second.id),
+    )
+    assert.equal(revoked.status, 200, revoked.text)
+    refused(cancelLate, 409, 'leave_not_approved', 'cancel after revoke')
+    assert.equal((await row(second.id)).status, 'revoked')
+    assert.equal(mailTo(ivy.email, 'leave_revoked').length, 1, 'the revocation that stood is mailed')
   })
 
   // ── Supporting Documents ───────────────────────────────────────────────────
@@ -986,5 +1209,222 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
       assert.ok(err.stack?.includes(failure.message), `${slug}: the error object, stack and all`)
       assert.equal(line.to, ben.email)
     }
+  })
+
+  test('LEV-138 the emails a submission and a decision send go out once the request is committed, so no row lock is held across the send', async () => {
+    const reason = `Committed first ${run}`
+    const statusWhenSent = new Map<string, string | null>()
+    const restore = mailer.useTransport({
+      name: 'null',
+      async send(message) {
+        const [committed] = await harness.db
+          .select({ status: schema.leaveRequests.status })
+          .from(schema.leaveRequests)
+          .where(eq(schema.leaveRequests.reason, reason))
+        statusWhenSent.set(templateOf(message)!, committed?.status ?? null)
+        return recordingTransport.send(message)
+      },
+    })
+    try {
+      const req = await file(ada, 'annual', { reason })
+      assert.equal((await approve(adminOne, req.id)).status, 200)
+    } finally {
+      restore()
+    }
+    assert.equal(statusWhenSent.get('leave_request_submitted'), 'pending', 'the admins are emailed about a request another connection can already read')
+    assert.equal(statusWhenSent.get('leave_approved'), 'approved', 'the applicant is emailed about a decision another connection can already read')
+  })
+
+  test('LEV-139 a decision whose transaction rolls back mails no one', async () => {
+    const { withTenant } = await import('../db')
+    const { decideLeaveRequest } = await import('../services/leave/requests')
+    const tenantId = harness.tenants.one.id
+    const req = await file(ben, 'annual')
+    const mailedBefore = mailTo(ben.email, 'leave_approved').length
+
+    await assert.rejects(
+      withTenant(tenantId, async () => {
+        await decideLeaveRequest(tenantId, { action: 'approve', id: req.id, actorStaffId: adminOne.staffId })
+        throw new Error(`rolled back after the decision ${run}`)
+      }),
+      /rolled back after the decision/,
+    )
+
+    assert.equal((await row(req.id)).status, 'pending', 'the decision rolled back')
+    assert.equal(mailTo(ben.email, 'leave_approved').length, mailedBefore, 'nobody is told of a decision that did not stand')
+  })
+
+  test('LEV-140 a Supporting Document is refused, with a sentence saying why, on a request that was rejected, withdrawn, cancelled or revoked, and still taken on an approved one', async () => {
+    for (const state of ['rejected', 'withdrawn', 'cancelled', 'revoked'] as const) {
+      const id = await inState(cal, state, 'medical')
+      const res = await upload(cal, id, fileBytes(100), 'application/pdf', 'x.pdf')
+      refused(res, 409, 'document_request_closed', state)
+      assert.match(res.body.message, new RegExp(`This request was ${state}\\.`), `${state}: the refusal says why`)
+      assert.equal((await row(id)).supportingDocumentR2Key, null, `${state}: nothing is attached`)
+    }
+
+    const approved = await inState(cal, 'approved', 'medical')
+    const res = await upload(cal, approved, fileBytes(100), 'application/pdf', 'x.pdf')
+    assert.equal(res.status, 200, res.text)
+    assert.ok((await row(approved)).supportingDocumentR2Key, 'an approved request takes its document')
+  })
+
+  test('LEV-141 a Supporting Document still uploading when its request is rejected, withdrawn, cancelled or revoked is refused, the request keeps the document it had with its file untouched, even one of the same type, and no new file is left in the bucket', async () => {
+    const cases = [
+      { closing: 'rejected', had: null, uploading: 'application/pdf' },
+      { closing: 'withdrawn', had: null, uploading: 'application/pdf' },
+      { closing: 'withdrawn', had: 'image/png', uploading: 'application/pdf' },
+      { closing: 'withdrawn', had: 'image/png', uploading: 'image/png' },
+      { closing: 'cancelled', had: null, uploading: 'application/pdf' },
+      { closing: 'revoked', had: null, uploading: 'application/pdf' },
+      { closing: 'revoked', had: 'application/pdf', uploading: 'application/pdf' },
+    ] as const
+    for (const { closing, had, uploading: uploadingType } of cases) {
+      const what = `${closing}${had ? `, with a ${had} already attached` : ''}, uploading a ${uploadingType}`
+      const { id } = await file(cal, 'medical')
+      if (closing === 'cancelled' || closing === 'revoked') assert.equal((await approve(adminOne, id)).status, 200, what)
+      if (had) assert.equal((await upload(cal, id, fileBytes(100, 3), had, 'first')).status, 200, what)
+      const keyBefore = (await row(id)).supportingDocumentR2Key
+      let heldKey: string | undefined
+      let markHeld!: () => void
+      const held = new Promise<void>(resolve => {
+        markHeld = resolve
+      })
+      let release!: () => void
+      const released = new Promise<void>(resolve => {
+        release = resolve
+      })
+      holdUpload = async key => {
+        if (!key.includes(id)) return
+        heldKey = key
+        markHeld()
+        await released
+      }
+      try {
+        const uploading = upload(cal, id, fileBytes(100, 9), uploadingType, 'second')
+        await held
+
+        const close =
+          closing === 'rejected'
+            ? reject(adminOne, id, `Closed mid-upload ${run}`)
+            : closing === 'withdrawn'
+              ? withdraw(cal, id)
+              : closing === 'cancelled'
+                ? cancel(cal, id)
+                : revoke(adminOne, id)
+        const closed = await Promise.race([
+          close,
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 10_000)),
+        ])
+        assert.ok(closed, `${what}: the decision is not held behind the upload`)
+        assert.equal(closed.status, 200, `${what}: ${closed.text}`)
+
+        release()
+        const res = await uploading
+        refused(res, 409, 'document_request_closed', what)
+        assert.match(res.body.message, new RegExp(`This request was ${closing}\\.`), `${what}: the refusal says why`)
+        const after = await row(id)
+        assert.equal(after.status, closing)
+        assert.equal(after.supportingDocumentR2Key, keyBefore, `${what}: the request keeps the document it had`)
+        if (keyBefore) assert.ok(bucket.has(keyBefore), `${what}: the document it had is still in the bucket`)
+        if (keyBefore) assert.deepEqual(bucket.get(keyBefore)?.bytes, fileBytes(100, 3), `${what}: the document it had is the file it was`)
+        assert.ok(heldKey && heldKey !== keyBefore && !bucket.has(heldKey), `${what}: the new file is not left in the bucket`)
+      } finally {
+        holdUpload = null
+        release()
+      }
+    }
+  })
+
+  /** Every object in the bucket that belongs to one request. */
+  const objectsOf = (id: string) => [...bucket.keys()].filter(key => key.includes(id))
+
+  test('LEV-146 a second Supporting Document, of the same file type or another, is stored under a key of its own, and the file it replaced leaves the bucket', async () => {
+    for (const [firstType, secondType] of [
+      ['image/png', 'image/png'],
+      ['image/png', 'application/pdf'],
+    ] as const) {
+      const what = `${firstType} then ${secondType}`
+      const req = await file(ada, 'medical')
+      assert.equal((await upload(ada, req.id, fileBytes(1000, 1), firstType, 'first')).status, 200, what)
+      const firstKey = (await row(req.id)).supportingDocumentR2Key
+
+      const res = await upload(ada, req.id, fileBytes(1500, 2), secondType, 'second')
+
+      assert.equal(res.status, 200, `${what}: ${res.text}`)
+      const key = (await row(req.id)).supportingDocumentR2Key
+      assert.ok(key && firstKey, what)
+      assert.notEqual(key, firstKey, `${what}: the second file has a key of its own`)
+      assert.deepEqual(bucket.get(key)?.bytes, fileBytes(1500, 2), `${what}: the request points at the second file`)
+      assert.deepEqual(objectsOf(req.id), [key], `${what}: the first file leaves the bucket`)
+    }
+  })
+
+  test('LEV-144 a file nothing points at any more, a refused upload or the one a second upload replaced, is still deleted when the bucket fails the first delete', async () => {
+    const waitUntilGone = async (key: string, what: string) => {
+      const deadline = Date.now() + 10_000
+      while (bucket.has(key)) {
+        assert.ok(Date.now() < deadline, `${what}: ${key} is still in the bucket`)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+    }
+
+    const replaced = await file(cal, 'medical')
+    assert.equal((await upload(cal, replaced.id, fileBytes(100, 1), 'image/png', 'first')).status, 200)
+    const firstKey = (await row(replaced.id)).supportingDocumentR2Key!
+    failingDeletes = 1
+    try {
+      const res = await upload(cal, replaced.id, fileBytes(100, 2), 'application/pdf', 'second')
+      assert.equal(res.status, 200, res.text)
+      await waitUntilGone(firstKey, 'the replaced file')
+    } finally {
+      failingDeletes = 0
+    }
+    assert.deepEqual(objectsOf(replaced.id), [(await row(replaced.id)).supportingDocumentR2Key], 'only the second file is left')
+
+    const { id } = await file(cal, 'medical')
+    let heldKey: string | undefined
+    let markHeld!: () => void
+    const held = new Promise<void>(resolve => {
+      markHeld = resolve
+    })
+    let release!: () => void
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
+    holdUpload = async key => {
+      if (!key.includes(id)) return
+      heldKey = key
+      markHeld()
+      await released
+    }
+    failingDeletes = 1
+    try {
+      const uploading = upload(cal, id, fileBytes(100), 'application/pdf', 'x.pdf')
+      await held
+      assert.equal((await reject(adminOne, id, `Closed mid-upload ${run}`)).status, 200)
+      release()
+      refused(await uploading, 409, 'document_request_closed', 'the refused upload')
+      await waitUntilGone(heldKey!, 'the refused upload')
+    } finally {
+      holdUpload = null
+      failingDeletes = 0
+      release()
+    }
+    assert.equal((await row(id)).supportingDocumentR2Key, null, 'the refused upload is not attached')
+  })
+
+  test('TEN-44 the bucket refuses to delete a file outside the studio named, so a key of another studio or from before the studio prefix is never deleted', async () => {
+    const one = harness.tenants.one.id
+    const two = harness.tenants.two.id
+    for (const key of [`t/${two}/supporting-documents/someone/${run}.pdf`, `medical-certificates/someone/${run}.pdf`]) {
+      bucket.set(key, { bytes: fileBytes(10), contentType: 'application/pdf' })
+      await assert.rejects(r2Module.deleteObject(one, key), /not under/, key)
+      assert.ok(bucket.has(key), `${key} is still in the bucket`)
+    }
+    const ours = `t/${one}/supporting-documents/someone/${run}.pdf`
+    bucket.set(ours, { bytes: fileBytes(10), contentType: 'application/pdf' })
+    await r2Module.deleteObject(one, ours)
+    assert.ok(!bucket.has(ours), 'a key under the studio named is deleted')
   })
 })

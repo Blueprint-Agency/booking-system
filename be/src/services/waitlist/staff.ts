@@ -12,6 +12,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { waitlistEntries } from '../../db/schema/bookings'
 import {
+  bookClassPassEntry,
   candidatePackages,
   holdsSeat,
   lockClass,
@@ -28,6 +29,7 @@ import { beforeWindow } from './rules'
 import { lineState, listForClass, waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
 import { sendPromotionEmails } from './promote'
+import { sendClassBookingEmail } from '../notifications/send-booking-email'
 
 export type StaffRole = 'admin' | 'instructor'
 
@@ -48,17 +50,24 @@ export function assertMayWorkClass(actor: StaffActor, cls: { mainInstructorId: s
 /**
  * Whether a waiting member's packages could pay if they were added now:
  * `pending` names the package that would, `cannot_pay` the selection's reason.
+ * `classpass` is a ClassPass waiting entry, which ClassPass paid for: no
+ * package is asked for.
  */
 export type WaitlistPaymentStatus =
   | { status: 'pending'; packageName: string }
   | { status: 'cannot_pay'; reason: SelectionRefusal }
+  | { status: 'classpass' }
 
 export interface WaitlistPanelRow {
   entryId: string
   position: number
   client: { id: string; name: string }
   joinedAt: Date
+  /** `classpass` on a ClassPass waiting entry; `member` on a member's own place in line. */
+  source: 'member' | 'classpass'
   paymentStatus: WaitlistPaymentStatus
+  /** Credits Add to class would spend now: 0 on an Unlimited Plan or a ClassPass entry, null when no package can pay. */
+  creditsToSpend: number | null
 }
 
 /**
@@ -68,7 +77,7 @@ export interface WaitlistPanelRow {
  */
 export async function waitlistPanel(
   tenantId: string,
-  cls: { id: string; locationId: string; startsAt: Date; creditCost: number; rule: PackageRule },
+  cls: { id: string; locationId: string; startsAt: Date; creditCost: number; entityId: string | null; rule: PackageRule },
   now: Date = clockNow(),
 ): Promise<WaitlistPanelRow[]> {
   const line = await listForClass(tenantId, cls.id, now)
@@ -77,25 +86,35 @@ export async function waitlistPanel(
   return db.transaction(async tx => {
     const rows: WaitlistPanelRow[] = []
     for (const e of line) {
+      const row = {
+        entryId: e.id,
+        position: e.position,
+        client: { id: e.clientId, name: e.clientName || 'Member' },
+        joinedAt: e.joinedAt,
+      }
+      if (e.classpassReservationId) {
+        rows.push({ ...row, source: 'classpass', paymentStatus: { status: 'classpass' }, creditsToSpend: 0 })
+        continue
+      }
       const pkgs = await candidatePackages(tx, tenantId, e.clientId)
       const choice = selectPackage({
         packages: pkgs,
         classLocationId: cls.locationId,
         classStartsAt: cls.startsAt,
         creditCost: cls.creditCost,
+        classEntityId: cls.entityId,
         rule: cls.rule,
         now,
       })
       const payer = choice.ok ? pkgs.find(p => p.id === choice.clientPackageId)! : null
       rows.push({
-        entryId: e.id,
-        position: e.position,
-        client: { id: e.clientId, name: e.clientName || 'Member' },
-        joinedAt: e.joinedAt,
+        ...row,
+        source: 'member',
         paymentStatus: payer
           ? { status: 'pending', packageName: packageDisplayName(payer.kind, payer.catalogueName) }
           : // No pick is passed, so a refusal is always one of selection's own reasons.
             { status: 'cannot_pay', reason: (choice as { refusal: SelectionRefusal }).refusal },
+        creditsToSpend: choice.ok ? choice.creditsUsed : null,
       })
     }
     return rows
@@ -120,16 +139,18 @@ export interface StaffPromoteInput {
  * (`seatFor`): a free online seat, else a buffer seat, else an overbook seat
  * for an admin who asked, else `class_full`. The booking is paid for as any
  * booking is; a package that cannot pay is refused with the selection's reason
- * and the member keeps their place.
+ * and the member keeps their place. A ClassPass waiting entry is booked as a
+ * ClassPass booking instead (no package, no credits, New on the ClassPass
+ * page), and its member is never emailed.
  *
  * The member is emailed as an automatic promotion would email them only while
- * the free cancel the email promises is still theirs — before the window. Inside
- * it staff are booking by hand, and the email would promise a free cancel the
- * member no longer has.
+ * the free cancel that email promises is still theirs — before the window.
+ * Inside it they get the confirmation any booking staff make for a member sends
+ * (prd.md §7.3), which promises none.
  */
 export async function staffPromote(tenantId: string, input: StaffPromoteInput): Promise<BookClassResult> {
   const now = clockNow()
-  const { booking, promotion, emailable } = await db.transaction(async tx => {
+  const { booking, promotion, email } = await db.transaction(async tx => {
     const cls = await lockClass(tx, tenantId, input.classId)
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertMayWorkClass(input.actor, cls)
@@ -155,31 +176,54 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
       })
     }
 
-    // Nobody is there to pick, so the Default payer pays.
-    const paid = await payAndBook(tx, tenantId, cls, {
-      clientId: entry.clientId,
-      seat: decision.seat,
-      clientPackageId: null,
-      allowClash: input.allowClash ?? false,
-      now,
-      by: { staffId: input.actor.staffId },
-    })
-    if (!paid.ok) throw await refusalError(tx, tenantId, entry.clientId, paid)
+    let booking: BookClassResult
+    if (entry.classpassReservationId) {
+      // A ClassPass waiting entry becomes a ClassPass booking: ClassPass paid.
+      const booked = await bookClassPassEntry(
+        tx,
+        tenantId,
+        cls,
+        { clientId: entry.clientId, reservationId: entry.classpassReservationId },
+        decision.seat,
+        now,
+      )
+      if (!booked) throw new ConflictError('classpass_reservation_taken')
+      booking = booked
+    } else {
+      // Nobody is there to pick, so the Default payer pays.
+      const paid = await payAndBook(tx, tenantId, cls, {
+        clientId: entry.clientId,
+        seat: decision.seat,
+        clientPackageId: null,
+        allowClash: input.allowClash ?? false,
+        now,
+        by: { staffId: input.actor.staffId },
+      })
+      if (!paid.ok) throw await refusalError(tx, tenantId, entry.clientId, paid)
+      booking = paid.booking
+    }
 
     await tx
       .update(waitlistEntries)
-      .set({ status: 'promoted', bookingId: paid.booking.bookingId, resolvedAt: now, resolvedBy: input.actor.staffId })
+      .set({ status: 'promoted', bookingId: booking.bookingId, resolvedAt: now, resolvedBy: input.actor.staffId })
       .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, entry.id)))
 
+    // A ClassPass member is not ours to email.
+    const email = entry.classpassReservationId
+      ? null
+      : beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now)
+        ? ('promotion' as const)
+        : ('confirmation' as const)
     return {
-      booking: paid.booking,
-      promotion: { entryId: entry.id, bookingId: paid.booking.bookingId, clientId: entry.clientId, classId: cls.id },
-      emailable: beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now),
+      booking,
+      promotion: { entryId: entry.id, bookingId: booking.bookingId, clientId: entry.clientId, classId: cls.id },
+      email,
     }
   })
 
   // Once the request's transaction has committed (`afterCommit`), never inside it.
-  if (emailable) afterCommit(() => sendPromotionEmails(tenantId, [promotion]))
+  if (email === 'promotion') afterCommit(() => sendPromotionEmails(tenantId, [promotion]))
+  if (email === 'confirmation') afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId, 'staff'))
   return booking
 }
 

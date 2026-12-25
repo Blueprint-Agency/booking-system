@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { X } from "lucide-react";
 import { Avatar, Badge, Button } from "@/components/ui";
 import { formatDateTime, formatRelative } from "@/lib/formatters";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import type { CorporateRequest, CorporateRequestStatus } from "@/types";
 
 const STATUS_LABEL: Record<CorporateRequestStatus, string> = {
@@ -37,9 +38,8 @@ export function CorporateRequestDrawer({
   onClose: () => void;
   busy?: boolean;
 }) {
+  const timezone = useStudioZone();
   const { client, package: pkg, session } = request;
-  // As Sheet does: on a phone a swipe on the backdrop or a short panel would
-  // otherwise scroll the list underneath.
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -60,7 +60,7 @@ export function CorporateRequestDrawer({
           <X className="h-4 w-4" />
         </button>
         <div className="mb-4 flex items-center gap-3 pr-10">
-          <Avatar name={client.name} size={40} />
+          <Avatar name={client.name} src={client.photo_url} size={40} />
           <div className="min-w-0">
             <h2 className="break-words text-base font-semibold text-ink">{client.name}</h2>
             <div className="text-xs text-muted">
@@ -76,7 +76,7 @@ export function CorporateRequestDrawer({
           {session && (
             <>
               <Row label="Scheduled for">
-                {formatDateTime(session.startsAt)} – {formatDateTime(session.endsAt)}
+                {formatDateTime(timezone, session.startsAt)} – {formatDateTime(timezone, session.endsAt)}
               </Row>
               <Row label="Location">{session.locationName ?? "—"}</Row>
               <Row label="Instructor">{session.instructorName ?? "—"}</Row>
@@ -116,7 +116,7 @@ export function CorporateRequestDrawer({
           <div className="mt-6 space-y-3">
             <div className="rounded-md bg-paper p-3 text-xs text-muted">
               {request.resolvedAt && (
-                <>Scheduled on {formatDateTime(request.resolvedAt)}.</>
+                <>Scheduled on {formatDateTime(timezone, request.resolvedAt)}.</>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
@@ -133,7 +133,7 @@ export function CorporateRequestDrawer({
           request.resolvedAt && (
             <div className="mt-6 rounded-md bg-paper p-3 text-xs text-muted">
               {STATUS_LABEL[request.status]} on{" "}
-              {formatDateTime(request.resolvedAt)}.
+              {formatDateTime(timezone, request.resolvedAt)}.
             </div>
           )}
       </div>

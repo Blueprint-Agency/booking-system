@@ -1,11 +1,13 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
+import { publicObjectUrl } from '../../lib/r2'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { ptRequests, ptRequestSlots, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
 import { clientPackages } from '../../db/schema/packages'
+import { creditMovements, purchases } from '../../db/schema/ledger'
 import type { CancellationSource, PtRequestOrigin, RefundOutcome } from '../../db/enums'
 import {
   pendingRequestEnd,
@@ -52,7 +54,7 @@ export interface ClientPtRequestView {
   booking: { qrToken: string; code: string; checkInState: string; refundOutcome: RefundOutcome } | null
   /** Cancellation outcome when the request is terminal; null while active/pending. */
   refundOutcome: RefundOutcome | null
-  /** How it ended, on a cancelled or expired request or a seat the member left; null while live (#351). */
+  /** How it ended, on a cancelled or expired request or a seat the member left; null while live. */
   cancellation: CancellationSummary | null
 }
 
@@ -64,7 +66,7 @@ interface SessionRecord extends CancellationRecord {
 
 /**
  * How a cancelled request (or seat) ended, from what its cancel recorded and
- * nothing else (#351), read through the shared `summarizeCancellation`:
+ * nothing else, read through the shared `summarizeCancellation`:
  *
  *   - Unscheduled: the request's own fields (`pendingRequestEnd`).
  *   - Scheduled: the `cancellations` row on the member's own booking (a
@@ -122,6 +124,80 @@ function ptCancellation(
   })
 }
 
+/**
+ * The credit movement a request's own cancel or expiry wrote when it gave its
+ * debit back: a `pt_returned` on the debited package. It names no booking and
+ * no request, so it is matched by time: it is made in the same transaction, so
+ * within a minute of `resolved_at`. For an `exists` on a query of `ptRequests`.
+ */
+const ownReturn = (tenantId: string) =>
+  db
+    .select({ one: sql`1` })
+    .from(creditMovements)
+    .where(
+      and(
+        eq(creditMovements.tenantId, tenantId),
+        eq(creditMovements.clientPackageId, ptRequests.debitedClientPackageId),
+        eq(creditMovements.clientId, ptRequests.clientId),
+        eq(creditMovements.cause, 'pt_returned'),
+        isNull(creditMovements.bookingId),
+        sql`${creditMovements.delta} > 0`,
+        sql`abs(extract(epoch from ${creditMovements.createdAt} - ${ptRequests.resolvedAt})) <= 60`,
+      ),
+    )
+
+/**
+ * A request cancelled after it was scheduled but with no session has no booking
+ * to say whether its debit came back. The movement its cancel wrote does
+ * (`ownReturn`). None means the package was Voided and took nothing back.
+ * Returns the ids of those requests whose credit came back.
+ */
+async function sessionlessReturns(
+  tenantId: string,
+  rows: { id: string; status: string; sessionId: string | null }[],
+): Promise<Set<string>> {
+  const ids = rows.filter(r => r.status === 'cancelled_after_scheduled' && !r.sessionId).map(r => r.id)
+  if (ids.length === 0) return new Set()
+  const returned = await db
+    .select({ id: ptRequests.id })
+    .from(ptRequests)
+    .where(and(eq(ptRequests.tenantId, tenantId), inArray(ptRequests.id, ids), exists(ownReturn(tenantId))))
+  return new Set(returned.map(r => r.id))
+}
+
+/** What a request that ended while pending did with the sessions it held, given `withheldPendingReturns`. */
+export const pendingRefundOutcome = (withheld: ReadonlySet<string>, requestId: string) =>
+  withheld.has(requestId) ? ('n_a' as const) : ('session_returned' as const)
+
+/**
+ * The requests cancelled or expired while pending whose sessions did not come
+ * back: their package was Voided by then, so the ledger moved nothing
+ * (be/CONTEXT.md § Void). Any other pending request returns what it held. A
+ * package Voided after the return took it back first, and the movement its
+ * cancel wrote says so (`ownReturn`).
+ */
+export async function withheldPendingReturns(tenantId: string, requestIds: readonly string[]): Promise<Set<string>> {
+  if (requestIds.length === 0) return new Set()
+  const rows = await db
+    .select({ id: ptRequests.id })
+    .from(ptRequests)
+    .innerJoin(
+      clientPackages,
+      and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, ptRequests.debitedClientPackageId)),
+    )
+    .innerJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .where(
+      and(
+        eq(ptRequests.tenantId, tenantId),
+        inArray(ptRequests.id, [...requestIds]),
+        eq(ptRequests.status, 'cancelled_before_scheduled'),
+        eq(purchases.status, 'refunded'),
+        notExists(ownReturn(tenantId)),
+      ),
+    )
+  return new Set(rows.map(r => r.id))
+}
+
 export async function listClientPtRequests(
   tenantId: string,
   clientId: string,
@@ -150,6 +226,7 @@ export async function listClientPtRequests(
       resolvedByStaffId: ptRequests.resolvedByStaffId,
       cancelSource: ptRequests.cancelSource,
       coClientId: ptRequests.coClientId,
+      debitedClientPackageId: ptRequests.debitedClientPackageId,
       sessionId: ptSessions.id,
       sessionStartsAt: ptSessions.startsAt,
       sessionEndsAt: ptSessions.endsAt,
@@ -165,7 +242,7 @@ export async function listClientPtRequests(
     .leftJoin(rooms, eq(rooms.id, ptSessions.roomId))
     // Caller is the requester, the 2on1 partner (co_client_id), or held a seat
     // since cancelled: a manual session's request follows who is still booked,
-    // so a member who left keeps their seat only through its booking (#351).
+    // so a member who left keeps their seat only through its booking.
     .where(
       and(
         eq(ptRequests.tenantId, tenantId),
@@ -244,8 +321,10 @@ export async function listClientPtRequests(
           inArray(bookings.ptSessionId, sessionIds),
         ),
       )
+      .orderBy(asc(bookings.bookedAt), asc(bookings.id))
     for (const { ptSessionId, ...b } of bks) {
-      // A member seated again after leaving holds two: the live one is theirs.
+      // A member seated again after leaving holds two: the live one is theirs,
+      // else the last they held.
       if (ptSessionId && bookingBySession.get(ptSessionId)?.state !== 'confirmed') {
         bookingBySession.set(ptSessionId, b)
       }
@@ -270,19 +349,29 @@ export async function listClientPtRequests(
     }
   }
 
+  const returnedWithoutSession = await sessionlessReturns(tenantId, reqRows)
+  const withheld = await withheldPendingReturns(tenantId, ids)
+
   return reqRows.map(r => {
     // On the request no longer, yet listed: a seat they held, paid for and
-    // left (#351). Theirs, as a requester's is: nobody hosted them.
+    // left. Theirs, as a requester's is: nobody hosted them.
     const seatLeft = r.requesterClientId !== clientId && r.coClientId !== clientId
     const role: 'requester' | 'partner' = r.requesterClientId === clientId || seatLeft ? 'requester' : 'partner'
     const booking = r.sessionId ? bookingBySession.get(r.sessionId) ?? null : null
-    const status = seatLeft ? 'cancelled_after_scheduled' : r.status
+    // Still named on a request that goes on without them: a manual session keeps
+    // its last member as its client, and a member's request its partner. Their
+    // own seat is what they read, so it is cancelled, not still to come.
+    const seatCancelled = booking?.state === 'cancelled' && (r.status === 'scheduled' || r.status === 'attended')
+    const status = seatLeft || seatCancelled ? 'cancelled_after_scheduled' : r.status
     const refundOutcome: RefundOutcome | null =
       status === 'cancelled_before_scheduled'
         ? // The debit was the requester's: a partner had nothing to get back.
-          role === 'requester' ? 'session_returned' : 'n_a'
+          role === 'requester' ? pendingRefundOutcome(withheld, r.id) : 'n_a'
         : status === 'cancelled_after_scheduled'
-          ? (booking?.refundOutcome ?? (role === 'requester' ? 'forfeited' : 'n_a'))
+          ? !r.sessionId && !booking
+            ? // No session to hold a booking: what the cancel's own credit movement says.
+              role === 'requester' && returnedWithoutSession.has(r.id) ? 'session_returned' : 'n_a'
+            : (booking?.refundOutcome ?? (role === 'requester' ? 'forfeited' : 'n_a'))
           : null
     const cancellation =
       status === 'cancelled_before_scheduled' || status === 'cancelled_after_scheduled'
@@ -355,7 +444,7 @@ export interface AdminPtRequestView {
   /** Null on a manual session's request, which never waits pending. */
   expiresAt: Date | null
   resolvedAt: Date | null
-  client: { id: string; name: string; email: string }
+  client: { id: string; name: string; email: string; photo_url: string | null }
   /** Preferred class type; null when the member asked for "any". */
   classType: { id: string; name: string } | null
   location: { id: string; name: string }
@@ -405,6 +494,7 @@ function adminSelect() {
       clientId: clients.id,
       clientName: clients.name,
       clientEmail: clients.email,
+      clientPhotoKey: clients.photoR2Key,
       classTypeId: ptRequests.classTypeId,
       className: classTypes.name,
       locationId: ptRequests.locationId,
@@ -412,6 +502,7 @@ function adminSelect() {
       coClientId: ptRequests.coClientId,
       coClientNameRaw: ptRequests.coClientName,
       coClientEmailRaw: ptRequests.coClientEmail,
+      debitedClientPackageId: ptRequests.debitedClientPackageId,
       sessionId: ptSessions.id,
       sessionStartsAt: ptSessions.startsAt,
       sessionEndsAt: ptSessions.endsAt,
@@ -489,6 +580,12 @@ async function hydrateAdminRows(
     }
   }
 
+  const returnedWithoutSession = await sessionlessReturns(tenantId, rows)
+  const withheld = await withheldPendingReturns(
+    tenantId,
+    rows.map(r => r.id),
+  )
+
   return rows.map(r => {
     let coClient: AdminPtRequestView['coClient'] = null
     if (r.sessionType === '2on1') {
@@ -510,7 +607,7 @@ async function hydrateAdminRows(
       createdAt: r.createdAt,
       expiresAt: r.expiresAt,
       resolvedAt: r.resolvedAt,
-      client: { id: r.clientId, name: r.clientName, email: r.clientEmail },
+      client: { id: r.clientId, name: r.clientName, email: r.clientEmail, photo_url: publicObjectUrl(r.clientPhotoKey) },
       classType: r.classTypeId ? { id: r.classTypeId, name: r.className ?? 'Class' } : null,
       location: { id: r.locationId, name: r.locationName ?? 'Studio' },
       coClient,
@@ -529,9 +626,14 @@ async function hydrateAdminRows(
         : null,
       refundOutcome:
         r.status === 'cancelled_before_scheduled'
-          ? 'session_returned'
+          ? pendingRefundOutcome(withheld, r.id)
           : r.status === 'cancelled_after_scheduled'
-            ? (r.sessionId ? requesterOutcomeBySession.get(r.sessionId) ?? 'forfeited' : 'forfeited')
+            ? r.sessionId
+              ? requesterOutcomeBySession.get(r.sessionId) ?? 'forfeited'
+              : // No session to hold a booking: what the cancel's own credit movement says.
+                returnedWithoutSession.has(r.id)
+                ? 'session_returned'
+                : 'n_a'
             : null,
     }
   })
@@ -548,13 +650,14 @@ export interface ListPtRequestsForAdminOpts {
    * which sees everything with the binding shown.
    */
   visibleToInstructorId?: string
+  /** Soonest to expire first, then oldest, instead of newest first (the order the bell works them in). */
+  soonestFirst?: boolean
+  /** At most this many rows. */
+  limit?: number
 }
 
-/** Portal triage queue. Optional status + location-scope filters; newest first. */
-export async function listPtRequestsForAdmin(
-  tenantId: string,
-  opts: ListPtRequestsForAdminOpts = {},
-): Promise<AdminPtRequestView[]> {
+/** The filter the queue and its count share, so a badge never disagrees with the list behind it. */
+function queueConds(tenantId: string, opts: ListPtRequestsForAdminOpts) {
   const conds = [eq(ptRequests.tenantId, tenantId)]
   if (opts.status) conds.push(eq(ptRequests.status, opts.status))
   if (opts.locationIds && opts.locationIds.length) {
@@ -570,10 +673,32 @@ export async function listPtRequestsForAdmin(
       )!,
     )
   }
-  const rows = await adminSelect()
-    .where(and(...conds))
-    .orderBy(desc(ptRequests.createdAt))
+  return and(...conds)
+}
+
+/** Portal triage queue. Optional status + location-scope filters; newest first. */
+export async function listPtRequestsForAdmin(
+  tenantId: string,
+  opts: ListPtRequestsForAdminOpts = {},
+): Promise<AdminPtRequestView[]> {
+  const query = adminSelect()
+    .where(queueConds(tenantId, opts))
+    .orderBy(...(opts.soonestFirst ? [asc(ptRequests.expiresAt), asc(ptRequests.createdAt)] : [desc(ptRequests.createdAt)]))
+  const rows = await (opts.limit ? query.limit(opts.limit) : query)
   return hydrateAdminRows(tenantId, rows)
+}
+
+/** How many requests `listPtRequestsForAdmin` would return for the same filter: one indexed count, no rows. */
+export async function countPtRequestsForAdmin(
+  tenantId: string,
+  opts: Pick<ListPtRequestsForAdminOpts, 'status' | 'locationIds' | 'visibleToInstructorId'> = {},
+): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(ptRequests)
+    .leftJoin(clientPackages, eq(clientPackages.id, ptRequests.debitedClientPackageId))
+    .where(queueConds(tenantId, opts))
+  return row?.n ?? 0
 }
 
 export async function getPtRequestForAdmin(

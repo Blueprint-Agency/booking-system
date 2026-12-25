@@ -1,7 +1,22 @@
 import test from "node:test";
 import assert from "node:assert";
-import { UNATTRIBUTED, fetchFinance, saveInstructorPay, type FinanceRow } from "./finance";
+import {
+  NO_ENTITY,
+  UNATTRIBUTED,
+  createManualEntry,
+  downloadFinanceCsv,
+  entityFilterOptions,
+  entityScopeName,
+  fetchFinance,
+  fetchFinanceOverview,
+  financeSearch,
+  parseFinanceSearch,
+  saveInstructorPay,
+  type FinanceRow,
+} from "./finance";
 import { type Api } from "./api";
+
+const SG = "Asia/Singapore";
 
 // Captures the one request the module makes — no session, no React.
 function spyApi(seen: { path?: string; query?: unknown; body?: unknown }): Api {
@@ -53,7 +68,7 @@ const row = (p: Partial<FinanceRow>): FinanceRow => ({
 // search box is trimmed for the same reason — a box holding only spaces is empty.
 test("unset filters are omitted, not sent blank", async () => {
   const seen: { query?: unknown } = {};
-  await fetchFinance(spyApi(seen), {
+  await fetchFinance(spyApi(seen), SG, {
     type: "",
     q: "   ",
     location: "",
@@ -73,15 +88,94 @@ test("unset filters are omitted, not sent blank", async () => {
 // the same "empty means all" trimming that drops a blank Location.
 test("the Unattributed bucket is sent as a value", async () => {
   const seen: { query?: unknown } = {};
-  await fetchFinance(spyApi(seen), { location: UNATTRIBUTED, range: null });
+  await fetchFinance(spyApi(seen), SG, { location: UNATTRIBUTED, range: null });
   assert.strictEqual((seen.query as { location?: string }).location, UNATTRIBUTED);
+});
+
+// The Entity is the one filter that narrows the summary as well as the table, so
+// the same value has to reach all three reads. "none" is a value, like
+// Unattributed; a blank one (the picker's "All entities") is not sent.
+test("FIN-65 the Entity filter is sent to the ledger, the overview and the export alike, and a blank one is omitted", async () => {
+  const ledger: { path?: string; query?: unknown } = {};
+  const summary: { path?: string; query?: unknown } = {};
+  await fetchFinance(spyApi(ledger), SG, { entity: NO_ENTITY, range: null });
+  await fetchFinanceOverview(spyApi(summary), SG, null, NO_ENTITY);
+  assert.strictEqual((ledger.query as { entity?: string }).entity, "none");
+  assert.strictEqual((summary.query as { entity?: string }).entity, "none");
+  assert.strictEqual(summary.path, "/portal/admin/finance/overview");
+
+  const live: { query?: unknown } = {};
+  await fetchFinanceOverview(spyApi(live), SG, null, "e-1");
+  assert.strictEqual((live.query as { entity?: string }).entity, "e-1");
+
+  const blank: { query?: unknown } = {};
+  const blankOverview: { query?: unknown } = {};
+  await fetchFinance(spyApi(blank), SG, { entity: "", range: null });
+  await fetchFinanceOverview(spyApi(blankOverview), SG, null, "");
+  assert.ok(!("entity" in (blank.query as object)));
+  assert.ok(!("entity" in (blankOverview.query as object)));
+});
+
+test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark included, for the filters on screen", async t => {
+  const seen: { url?: string; saved?: Blob; name?: string } = {};
+  const link = { href: "", download: "", click: () => void (seen.name = link.download), remove: () => {} };
+  const page = globalThis as { document?: unknown };
+  const documentBefore = page.document;
+  page.document = { createElement: () => link, body: { appendChild: () => {} } };
+  t.after(() => {
+    page.document = documentBefore;
+  });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    seen.url = url;
+    return new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65]));
+  });
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => {
+    seen.saved = blob;
+    return "blob:finance";
+  });
+
+  await downloadFinanceCsv(async () => "token", SG, {
+    type: "",
+    entity: NO_ENTITY,
+    range: { from: "2026-08-01", to: "2026-08-31" },
+  });
+
+  assert.deepStrictEqual(
+    [...new Uint8Array(await seen.saved!.arrayBuffer())],
+    [0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65],
+  );
+  assert.strictEqual(seen.name, "finance-2026-08-01-to-2026-08-31.csv");
+  const url = new URL(seen.url!);
+  assert.ok(url.pathname.endsWith("/portal/admin/finance/export"), url.pathname);
+  assert.deepStrictEqual(Object.fromEntries(url.searchParams), {
+    from: "2026-07-31T16:00:00.000Z",
+    to: "2026-08-31T15:59:59.999Z",
+    entity: "none",
+  });
+});
+
+test("FIN-65 the Entity filter offers each Entity and No entity, and the figures name the one chosen", () => {
+  const entities = [
+    { id: "e-1", name: "Yoga" },
+    { id: "e-2", name: "Pilates" },
+  ];
+  assert.deepStrictEqual(entityFilterOptions(entities), [
+    { val: "e-1", label: "Yoga" },
+    { val: "e-2", label: "Pilates" },
+    { val: "none", label: "No entity" },
+  ]);
+  assert.strictEqual(entityScopeName("", entities), null);
+  assert.strictEqual(entityScopeName("e-2", entities), "Pilates");
+  assert.strictEqual(entityScopeName(NO_ENTITY, entities), "No entity");
+  // An archived Entity opened from a link is not in the live list, and still is not the whole studio.
+  assert.strictEqual(entityScopeName("e-9", entities), "this entity");
 });
 
 test("needs-pay is only sent when it is on", async () => {
   const on: { query?: unknown } = {};
   const off: { query?: unknown } = {};
-  await fetchFinance(spyApi(on), { needsPay: true, range: null });
-  await fetchFinance(spyApi(off), { needsPay: false, range: null });
+  await fetchFinance(spyApi(on), SG, { needsPay: true, range: null });
+  await fetchFinance(spyApi(off), SG, { needsPay: false, range: null });
   assert.strictEqual((on.query as { needs_pay?: string }).needs_pay, "true");
   assert.strictEqual((off.query as { needs_pay?: string }).needs_pay, undefined);
 });
@@ -119,4 +213,75 @@ test("a row with no pay kind refuses to be saved", () => {
     () => saveInstructorPay(spyApi({}), row({ kind: "purchase", pay_kind: null }), 10),
     /carries no pay to edit/,
   );
+});
+
+// ── The Needs-pay filter and the period live in the URL ──────────────
+const MONTH = { from: "2026-10-01", to: "2026-10-15" };
+
+test("ATN-106 a bell link opens Finance on Needs pay over its date range", () => {
+  assert.deepEqual(parseFinanceSearch("?needs_pay=1&from=2026-09-01&to=2026-10-15", MONTH), {
+    needsPay: true,
+    range: { from: "2026-09-01", to: "2026-10-15" },
+  });
+});
+
+test("a bare Finance URL keeps today's defaults: this month, every row", () => {
+  assert.deepEqual(parseFinanceSearch("", MONTH), { needsPay: false, range: MONTH });
+});
+
+test("a malformed range falls back to the default rather than querying nonsense", () => {
+  assert.deepEqual(parseFinanceSearch("?from=soon&to=2026-10-15&needs_pay=1", MONTH), {
+    needsPay: true,
+    range: MONTH,
+  });
+});
+
+test("an empty from and to is All time", () => {
+  assert.equal(parseFinanceSearch("?from=&to=", MONTH).range, null);
+});
+
+test("the filter and range write back so a reload or a shared link reads the same", () => {
+  assert.equal(
+    financeSearch({ needsPay: true, range: { from: "2026-09-01", to: "2026-10-15" } }),
+    "?needs_pay=1&from=2026-09-01&to=2026-10-15",
+  );
+  assert.equal(financeSearch({ needsPay: false, range: MONTH }), "?from=2026-10-01&to=2026-10-15");
+  assert.equal(financeSearch({ needsPay: false, range: null }), "?from=&to=");
+});
+
+test("what is written is read back unchanged", () => {
+  const state = { needsPay: true, range: { from: "2026-09-01", to: "2026-10-15" } };
+  assert.deepEqual(parseFinanceSearch(financeSearch(state), MONTH), state);
+});
+
+test("TEN-135 the Finance period is sent as the studio's midnights, and a manual entry's day is the studio's midnight of it", async () => {
+  const range = { from: "2026-08-12", to: "2026-08-12" };
+  const sydney: { query?: unknown } = {};
+  await fetchFinance(spyApi(sydney), "Australia/Sydney", { range });
+  assert.deepStrictEqual(
+    { from: (sydney.query as { from?: string }).from, to: (sydney.query as { to?: string }).to },
+    { from: "2026-08-11T14:00:00.000Z", to: "2026-08-12T13:59:59.999Z" },
+  );
+  const singapore: { query?: unknown } = {};
+  await fetchFinance(spyApi(singapore), SG, { range });
+  assert.strictEqual((singapore.query as { from?: string }).from, "2026-08-11T16:00:00.000Z");
+  assert.strictEqual((singapore.query as { to?: string }).to, "2026-08-12T15:59:59.999Z");
+
+  const posted: { body?: unknown } = {};
+  const api = {
+    post: async (_path: string, body?: unknown) => {
+      posted.body = body;
+      return {};
+    },
+  } as unknown as Api;
+  await createManualEntry(api, {
+    instructorId: "i-1",
+    amountSgd: 40,
+    label: "Cover",
+    day: "2026-08-12",
+    timezone: "Australia/Sydney",
+  });
+  assert.strictEqual((posted.body as { entry_date: string }).entry_date, "2026-08-11T14:00:00.000Z");
+  await createManualEntry(api, { instructorId: "i-1", amountSgd: 40, label: "Cover", day: "2026-08-12", timezone: SG });
+  assert.strictEqual((posted.body as { entry_date: string }).entry_date, "2026-08-11T16:00:00.000Z");
 });

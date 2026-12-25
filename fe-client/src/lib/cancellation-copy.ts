@@ -7,11 +7,14 @@
  *
  *   - A class can be cancelled until it starts. Inside its window the cancel
  *     is a **late cancellation**: it goes through and the credit is not
- *     returned (#318).
+ *     returned.
  *   - In time, the credit (or PT session) comes back while the member is under
  *     the cap on cancellations per cycle — or always, when the studio has
  *     switched the cap off. Over it, the cancel still goes through and the
  *     credit is lost.
+ *   - A class the studio moved to another time after the member booked it is
+ *     free to cancel until it starts, window and cap or not, and that cancel
+ *     does not count toward the cap.
  *   - A scheduled PT session cannot be cancelled inside its window at all — the
  *     server refuses.
  *   - An Unlimited booking cost nothing, so nothing comes back — the place is
@@ -50,7 +53,7 @@ const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
 /** "24 hours", "1 hour". */
-export function hoursText(hours: number): string {
+function hoursText(hours: number): string {
   return plural(hours, "hour");
 }
 
@@ -72,6 +75,21 @@ export function canCancelClass(startsAt: string | Date, now: number = Date.now()
   return now < new Date(startsAt).getTime();
 }
 
+/**
+ * Can the member cancel this class booking here? Not one made on ClassPass:
+ * that is cancelled in the ClassPass app, whose cancellation reaches the
+ * studio, and the server refuses it here. Otherwise until it starts.
+ */
+export function memberCanCancel(
+  b: { state: string; starts_at: string | Date; source?: "direct" | "classpass" },
+  now: number = Date.now(),
+): boolean {
+  return b.state !== "cancelled" && b.source !== "classpass" && canCancelClass(b.starts_at, now);
+}
+
+/** Shown on an upcoming ClassPass booking in place of Cancel. */
+export const CLASSPASS_CANCEL_LINE = "Booked on ClassPass. To cancel, cancel it in the ClassPass app.";
+
 /** Is a cancel now inside the class's window — a late cancellation? */
 export function isLate(cancelDeadline: string | Date, now: number = Date.now()): boolean {
   return now > new Date(cancelDeadline).getTime();
@@ -83,7 +101,7 @@ function capped(policy: CancellationPolicy): boolean {
 }
 
 /** "3 cancellations every 30 days", "1 cancellation every day". */
-export function capText(policy: CancellationPolicy): string {
+function capText(policy: CancellationPolicy): string {
   const cycle =
     policy.cancel_cap_cycle_days === 1
       ? "day"
@@ -129,6 +147,38 @@ export function classBookingPolicy(policy: CancellationPolicy): string {
   // With no window there is no "later": every cancel before the start is in time.
   if (windowHours === 0) return inTime;
   return `${inTime} Cancelling later is a late cancellation: allowed until the class starts, but the credit isn't returned.`;
+}
+
+/**
+ * What cancelling the booking about to be made would do, on the confirm sheet.
+ * Every class is judged by the studio's one window, so a class already inside
+ * it says so plainly: the general rule reads as if the credit could still come
+ * back. An Unlimited Plan spends no credit, so none is said to be lost.
+ * `unlimited` is null while no package is picked, which reads the general rule.
+ */
+export function classBookingNotice(
+  policy: CancellationPolicy,
+  cls: { starts_at: string | Date; credit_cost: number },
+  unlimited: boolean | null,
+  now: number = Date.now(),
+): string {
+  const windowHours = policy.class_window_hours;
+  const late = windowHours > 0 && !canStillCancel(cls.starts_at, windowHours, now);
+  if (unlimited) {
+    const when = late
+      ? `This class starts within ${hoursText(windowHours)}, so cancelling this booking would be a late cancellation.`
+      : windowHours === 0
+        ? "You can cancel any time before it starts."
+        : `Cancel ${deadline(windowHours, "it")} to avoid a late cancellation.`;
+    const counts =
+      capped(policy) && policy.cancel_cap_count > 0 ? ` Cancelling still counts toward your ${capText(policy)}.` : "";
+    return `${when} Your Unlimited plan isn't charged a credit for it, so there's none to lose.${counts}`;
+  }
+  if (late && unlimited === false && cls.credit_cost > 0) {
+    const spent = cls.credit_cost === 1 ? "credit" : plural(cls.credit_cost, "credit");
+    return `This class starts within ${hoursText(windowHours)}, so cancelling this booking won't return your ${spent}.`;
+  }
+  return classBookingPolicy(policy);
 }
 
 /**
@@ -190,7 +240,14 @@ export function classCancelNotice(
   policy: CancellationPolicy | null,
   wasUnlimited: boolean,
   preview: CancelPreview | null = null,
+  classMoved = false,
 ): string {
+  if (classMoved) {
+    if (preview ? preview.unlimited : wasUnlimited) {
+      return `${CLASS_MOVED_LINE} Your Unlimited Plan wasn't charged for this class, so there's nothing to return.`;
+    }
+    return preview?.credit_back ? `${CLASS_MOVED_LINE} You'll get your ${plural(preview.credits, "credit")} back.` : CLASS_MOVED_LINE;
+  }
   if (preview?.unlimited || (!preview && wasUnlimited)) {
     const late = preview?.late ? "This is a late cancellation. " : "";
     return `${late}This frees your place. Your Unlimited Plan wasn't charged for this class, so there's nothing to return.${countsToward(policy, true)}`;
@@ -233,7 +290,7 @@ export function classCancelResult(
   return { tone: "ok", text: "Booking cancelled." };
 }
 
-// ── The Cancelled tab (#349, #351) ──────────────────────────────────────────
+// ── The Cancelled tab ──────────────────────────────────────────
 //
 // A cancelled booking's own lines — who and when, where the credit went — are
 // worded once, by the backend's cancellation summary
@@ -257,6 +314,18 @@ export function cancelledStanding(by: CancelledBy): string {
  */
 export function cancelDeadlineLine(late: boolean, when: string): string {
   return late ? "Cancelling now is a late cancellation." : `Cancel by ${when} to avoid a late cancellation.`;
+}
+
+/** Said of a booking whose class the studio moved to another time: no window, no cap. */
+export const CLASS_MOVED_LINE = "The studio changed the time, so you can cancel free until it starts.";
+
+/** The cancellation line of one upcoming class booking, on its card and its overlay. */
+export function bookingCancelLine(
+  b: { cancel_deadline: string | Date; class_moved?: boolean },
+  when: string,
+  now: number = Date.now(),
+): string {
+  return b.class_moved ? CLASS_MOVED_LINE : cancelDeadlineLine(isLate(b.cancel_deadline, now), when);
 }
 
 /** The line shown instead of "Cancel" once a PT session is inside its window. */

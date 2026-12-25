@@ -4,9 +4,12 @@ import { z } from 'zod'
 import * as publish from '../../../services/workshops/publish'
 import * as daysSvc from '../../../services/workshops/days'
 import * as tiersSvc from '../../../services/workshops/tiers'
+import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
 import { tenantId } from '../../../middleware/tenant'
-import { BadRequestError } from '../../../shared/errors'
+import { dateTime } from '../../../shared/date-time'
+import { editedPriceField } from '../../../shared/sale-price'
+import { paySgdSchema } from '../parse'
 import {
   listManagedPromotionsFor,
   replacePromotionsForParent,
@@ -24,17 +27,13 @@ const idTierParam = z.object({ id: z.string().uuid(), tier_id: z.string().uuid()
 
 const lifecycleEnum = z.enum(['active', 'cancelled'])
 
-const priceField = z.union([z.string(), z.number()]).transform(v => {
-  const n = typeof v === 'string' ? Number(v) : v
-  if (!Number.isFinite(n) || n < 0) throw new BadRequestError('invalid_price')
-  return n.toFixed(2)
-})
-
-const isoDate = z.string().datetime({ offset: true })
+const startsAtField = dateTime('A start time')
+const endsAtField = dateTime('An end time')
+const earlyBirdCutoffField = dateTime('An early-bird cutoff')
 
 const workshopInstructorSchema = z.object({
   instructor_id: z.string().uuid(),
-  pay_sgd: z.number().min(0).nullable().optional(),
+  pay_sgd: paySgdSchema.optional(),
 })
 
 const createBasicsSchema = z.object({
@@ -46,7 +45,7 @@ const createBasicsSchema = z.object({
   // Optional: blank (omitted or null) leaves that instructor Unpriced, priced
   // later from Finance's "Needs pay" filter; an explicit 0 is a price
   // (be/docs/adr/0008-instructor-pay-is-optional-when-scheduling.md).
-  main_instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  main_instructor_pay_sgd: paySgdSchema.optional(),
   supporting_instructors: z.array(workshopInstructorSchema).default([]),
   image_r2_keys: z.array(z.string().max(500)).default([]),
 })
@@ -57,7 +56,7 @@ const updateBasicsSchema = z.object({
   description_html: z.string().max(20000).nullish().optional(),
   cover_r2_key: z.string().max(500).nullish().optional(),
   main_instructor_id: z.string().uuid().optional(),
-  main_instructor_pay_sgd: z.number().min(0).nullable().optional(),
+  main_instructor_pay_sgd: paySgdSchema.optional(),
   // New shape (per-instructor pay). `supporting_instructor_ids` (bare id array)
   // is kept for back-compat and means "these are the instructors, leave pay
   // alone" — send only one of the two; `supporting_instructors` wins.
@@ -69,12 +68,12 @@ const updateBasicsSchema = z.object({
 const dayCreateSchema = z.object({
   ord: z.number().int().min(1),
   room_id: z.string().uuid(),
-  starts_at: isoDate,
-  ends_at: isoDate,
-  // Per-day base_price_sgd is retained at the DB level but is no longer
+  starts_at: startsAtField,
+  ends_at: endsAtField,
+  // Per-day base_price_sgd stays at the DB level but is not
   // surfaced in the admin UI — pricing lives on workshop_tiers. Default to 0
   // so the column's NOT NULL constraint stays satisfied.
-  base_price_sgd: priceField.optional(),
+  base_price_sgd: editedPriceField.optional(),
   capacity_online: z.number().int().min(0),
   capacity_waitlist: z.number().int().min(0).optional(),
   capacity_buffer: z.number().int().min(0).optional(),
@@ -84,10 +83,10 @@ const dayUpdateSchema = dayCreateSchema.partial()
 const tierCreateSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullish(),
-  regular_price_sgd: priceField,
-  early_bird_price_sgd: priceField.nullish(),
+  regular_price_sgd: editedPriceField,
+  early_bird_price_sgd: editedPriceField.nullish(),
   early_bird_quota: z.number().int().min(1).nullish(),
-  early_bird_cutoff_at: isoDate.nullish(),
+  early_bird_cutoff_at: earlyBirdCutoffField.nullish(),
   ord: z.number().int().min(1),
   day_ids: z.array(z.string().uuid()).min(1),
 })
@@ -95,12 +94,27 @@ const tierCreateSchema = z.object({
 const tierUpdateSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().max(2000).nullish().optional(),
-  regular_price_sgd: priceField.optional(),
-  early_bird_price_sgd: priceField.nullish().optional(),
+  regular_price_sgd: editedPriceField.optional(),
+  early_bird_price_sgd: editedPriceField.nullish().optional(),
   early_bird_quota: z.number().int().min(1).nullish().optional(),
-  early_bird_cutoff_at: isoDate.nullish().optional(),
+  early_bird_cutoff_at: earlyBirdCutoffField.nullish().optional(),
   ord: z.number().int().min(1).optional(),
   day_ids: z.array(z.string().uuid()).min(1).optional(),
+})
+
+const dayRef = z.string().min(1).max(100)
+
+const scheduleSchema = z.object({
+  days: z.array(
+    dayCreateSchema
+      .omit({ ord: true, base_price_sgd: true })
+      .extend({ id: z.string().uuid().optional(), ref: dayRef }),
+  ),
+  tiers: z.array(
+    tierCreateSchema
+      .omit({ ord: true, day_ids: true })
+      .extend({ id: z.string().uuid().optional(), day_refs: z.array(dayRef).min(1) }),
+  ),
 })
 
 const listQuery = z.object({ lifecycle: lifecycleEnum.optional() })
@@ -110,9 +124,9 @@ const promotionInputSchema = z.object({
   label: z.string().min(1).max(160),
   kind: z.enum(['percent', 'special_price']),
   percent_off: z.number().int().min(1).max(99).nullish(),
-  special_price_sgd: priceField.nullish(),
-  starts_at: isoDate,
-  ends_at: isoDate,
+  special_price_sgd: editedPriceField.nullish(),
+  starts_at: startsAtField,
+  ends_at: endsAtField,
 })
 
 const replacePromotionsSchema = z.object({
@@ -130,6 +144,49 @@ function toPromotionWriteInput(p: z.infer<typeof promotionInputSchema>): Promoti
     endsAt: new Date(p.ends_at),
   }
 }
+
+function toScheduleInput(body: z.infer<typeof scheduleSchema>) {
+  return {
+    days: body.days.map(d => ({
+      id: d.id,
+      ref: d.ref,
+      roomId: d.room_id,
+      startsAt: new Date(d.starts_at),
+      endsAt: new Date(d.ends_at),
+      capacityOnline: d.capacity_online,
+      capacityWaitlist: d.capacity_waitlist,
+      capacityBuffer: d.capacity_buffer,
+    })),
+    tiers: body.tiers.map(t => ({
+      id: t.id,
+      name: t.name,
+      description: t.description ?? null,
+      regularPriceSgd: t.regular_price_sgd,
+      earlyBirdPriceSgd: t.early_bird_price_sgd ?? null,
+      earlyBirdQuota: t.early_bird_quota ?? null,
+      earlyBirdCutoffAt: t.early_bird_cutoff_at ? new Date(t.early_bird_cutoff_at) : null,
+      dayRefs: t.day_refs,
+    })),
+  }
+}
+
+const createSchema = createBasicsSchema.extend({
+  days: scheduleSchema.shape.days.default([]),
+  tiers: scheduleSchema.shape.tiers.default([]),
+  promotions: z.array(promotionInputSchema).default([]),
+})
+
+// The editor's one save: the basics, plus the schedule and promotions
+// when sent. A half schedule never reaches the schedule rules.
+const saveWorkshopSchema = updateBasicsSchema
+  .extend({
+    days: scheduleSchema.shape.days.optional(),
+    tiers: scheduleSchema.shape.tiers.optional(),
+    promotions: z.array(promotionInputSchema).optional(),
+  })
+  .refine(b => (b.days === undefined) === (b.tiers === undefined), {
+    message: 'days and tiers are saved together: send both or neither',
+  })
 
 // ---------------------------------------------------------------------------
 // Serializers
@@ -230,10 +287,12 @@ const app = new Hono()
       promotions: (promosMap[id] ?? []).map(serializePromotion),
     })
   })
-  .post('/', zValidator('json', createBasicsSchema), async c => {
+  .post('/', zValidator('json', createSchema), async c => {
     const body = c.req.valid('json')
     const staffId = c.get('staffUserId')
-    const row = await publish.createWorkshop(tenantId(c), {
+    const row = await scheduleSvc.createWorkshopWithSchedule(tenantId(c), {
+      ...toScheduleInput(body),
+      promotions: body.promotions.map(toPromotionWriteInput),
       name: body.name,
       locationId: body.location_id,
       descriptionHtml: body.description_html ?? null,
@@ -247,10 +306,10 @@ const app = new Hono()
       imageR2Keys: body.image_r2_keys,
       createdByStaffId: staffId,
     })
-    c.set('auditTarget' as any, { table: 'workshops', id: row.id })
+    c.set('auditTarget', { table: 'workshops', id: row.id })
     return c.json(workshopRow(row), 201)
   })
-  .patch('/:id', zValidator('param', idParam), zValidator('json', updateBasicsSchema), async c => {
+  .patch('/:id', zValidator('param', idParam), zValidator('json', saveWorkshopSchema), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
     // snake_case → the roster module's shape, and nothing else. An OMITTED
@@ -261,7 +320,7 @@ const app = new Hono()
         instructorId: s.instructor_id,
         ...(s.pay_sgd !== undefined ? { paySgd: s.pay_sgd } : {}),
       }))
-    const row = await publish.updateWorkshop(tenantId(c), id, {
+    const basics: publish.UpdateWorkshopInput = {
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.location_id !== undefined ? { locationId: body.location_id } : {}),
       ...(body.description_html !== undefined ? { descriptionHtml: body.description_html ?? null } : {}),
@@ -277,16 +336,37 @@ const app = new Hono()
         ? { supportingInstructorIds: body.supporting_instructor_ids }
         : {}),
       ...(body.image_r2_keys !== undefined ? { imageR2Keys: body.image_r2_keys } : {}),
-    })
-    c.set('auditTarget' as any, { table: 'workshops', id })
+    }
+    const staffId = c.get('staffUserId')
+    // A basics-only save stays what it was; one carrying a schedule or promotions is the one save.
+    const row =
+      body.days === undefined && body.promotions === undefined
+        ? await publish.updateWorkshop(tenantId(c), id, { ...basics, actorStaffId: staffId })
+        : await scheduleSvc.updateWorkshopWithSchedule(tenantId(c), id, {
+            basics,
+            ...(body.days !== undefined && body.tiers !== undefined
+              ? { schedule: toScheduleInput({ days: body.days, tiers: body.tiers }) }
+              : {}),
+            ...(body.promotions !== undefined ? { promotions: body.promotions.map(toPromotionWriteInput) } : {}),
+            actorStaffId: staffId,
+          })
+    c.set('auditTarget', { table: 'workshops', id })
     return c.json(workshopRow(row))
   })
   .post('/:id/cancel', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')
     const row = await cancelSvc.cancelWorkshop(tenantId(c), id, staffId, c.get('staffRow').role)
-    c.set('auditTarget' as any, { table: 'workshops', id })
+    c.set('auditTarget', { table: 'workshops', id })
     return c.json(workshopRow(row))
+  })
+
+  .put('/:id/schedule', zValidator('param', idParam), zValidator('json', scheduleSchema), async c => {
+    const { id } = c.req.valid('param')
+    const body = c.req.valid('json')
+    const saved = await scheduleSvc.saveWorkshopSchedule(tenantId(c), id, toScheduleInput(body), c.get('staffUserId'))
+    c.set('auditTarget', { table: 'workshops', id })
+    return c.json({ days: saved.days.map(dayRow), tiers: saved.tiers.map(tierRow) })
   })
 
   // ---- workshop_days ----
@@ -308,7 +388,7 @@ const app = new Hono()
       capacityWaitlist: body.capacity_waitlist,
       capacityBuffer: body.capacity_buffer,
     })
-    c.set('auditTarget' as any, { table: 'workshop_days', id: row.id })
+    c.set('auditTarget', { table: 'workshop_days', id: row.id })
     return c.json(dayRow(row), 201)
   })
   .patch(
@@ -318,7 +398,7 @@ const app = new Hono()
     async c => {
       const { id, day_id } = c.req.valid('param')
       const body = c.req.valid('json')
-      const row = await daysSvc.updateDay(tenantId(c), id, day_id, {
+      const row = await daysSvc.editDay(tenantId(c), id, day_id, {
         ...(body.ord !== undefined ? { ord: body.ord } : {}),
         ...(body.room_id !== undefined ? { roomId: body.room_id } : {}),
         ...(body.starts_at !== undefined ? { startsAt: new Date(body.starts_at) } : {}),
@@ -327,15 +407,15 @@ const app = new Hono()
         ...(body.capacity_online !== undefined ? { capacityOnline: body.capacity_online } : {}),
         ...(body.capacity_waitlist !== undefined ? { capacityWaitlist: body.capacity_waitlist } : {}),
         ...(body.capacity_buffer !== undefined ? { capacityBuffer: body.capacity_buffer } : {}),
-      })
-      c.set('auditTarget' as any, { table: 'workshop_days', id: day_id })
+      }, c.get('staffUserId'))
+      c.set('auditTarget', { table: 'workshop_days', id: day_id })
       return c.json(dayRow(row))
     },
   )
   .delete('/:id/days/:day_id', zValidator('param', idDayParam), async c => {
     const { id, day_id } = c.req.valid('param')
     await daysSvc.deleteDay(tenantId(c), id, day_id)
-    c.set('auditTarget' as any, { table: 'workshop_days', id: day_id })
+    c.set('auditTarget', { table: 'workshop_days', id: day_id })
     return c.json({ deleted: true })
   })
 
@@ -358,7 +438,7 @@ const app = new Hono()
       ord: body.ord,
       dayIds: body.day_ids,
     })
-    c.set('auditTarget' as any, { table: 'workshop_tiers', id: row.id })
+    c.set('auditTarget', { table: 'workshop_tiers', id: row.id })
     return c.json(tierRow(row), 201)
   })
   .patch(
@@ -386,14 +466,14 @@ const app = new Hono()
         ...(body.ord !== undefined ? { ord: body.ord } : {}),
         ...(body.day_ids !== undefined ? { dayIds: body.day_ids } : {}),
       })
-      c.set('auditTarget' as any, { table: 'workshop_tiers', id: tier_id })
+      c.set('auditTarget', { table: 'workshop_tiers', id: tier_id })
       return c.json(tierRow(row))
     },
   )
   .delete('/:id/tiers/:tier_id', zValidator('param', idTierParam), async c => {
     const { id, tier_id } = c.req.valid('param')
     await tiersSvc.deleteTier(tenantId(c), id, tier_id)
-    c.set('auditTarget' as any, { table: 'workshop_tiers', id: tier_id })
+    c.set('auditTarget', { table: 'workshop_tiers', id: tier_id })
     return c.json({ deleted: true })
   })
 
@@ -418,17 +498,9 @@ const app = new Hono()
         body.promotions.map(toPromotionWriteInput),
         staffId,
       )
-      c.set('auditTarget' as any, { table: 'promotions', id })
+      c.set('auditTarget', { table: 'promotions', id })
       return c.json({ promotions: rows.map(serializePromotion) })
     },
   )
-
-  // ---- roster (v0 stubs — no bookings yet) ----
-  .get('/:id/roster', zValidator('param', idParam), async c => {
-    return c.json({ roster: [], note: 'roster: v0 stub — no bookings yet' })
-  })
-  .get('/:id/days/:day_id/roster', zValidator('param', idDayParam), async c => {
-    return c.json({ roster: [], note: 'roster: v0 stub — no bookings yet' })
-  })
 
 export default app

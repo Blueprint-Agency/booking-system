@@ -1,5 +1,5 @@
 /**
- * Unfinished Purchases: reading them, and paying more towards one (#93).
+ * Unfinished Purchases: reading them, and paying more towards one.
  *
  * **An open Purchase does not expire.** A checkout session does — Stripe's
  * expire after a day, and a capped Promo Code's Hold expires sooner — but the
@@ -19,14 +19,16 @@
  *   3. **Nothing is granted here.** This takes money. The webhook decides what
  *      that money has bought, by the one question in `balance.ts`.
  */
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 
 import { db } from '../../db'
 import { clients } from '../../db/schema/identity'
 import { purchases, stripePayments } from '../../db/schema/ledger'
+import { paynowPayments } from '../../db/schema/paynow'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
 import { reportError } from '../../shared/logger'
+import { now as clockNow } from '../../lib/clock'
 import { requireProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { tenantBusinessName } from '../tenants/mail-identity'
 import { requireTenantUrl } from '../tenants/urls'
@@ -38,11 +40,12 @@ import {
   refusePartPaymentWhenDisabled,
   PART_PAYMENT_FLOOR_CENTS,
 } from './part-payment'
-import { attachCheckoutSession, type PurchaseRow } from './purchases'
+import { attachCheckoutSession, paymentsForPurchase, type PurchaseRow } from './purchases'
 import { heldPaymentsFor, type HeldPayments } from './refunds'
 import { checkoutSessionParams, type CheckoutLine } from './checkout-session'
 import { createSessionSurvivingStaleCustomer, providerCustomerFor } from './payment-customers'
-import { daysSilent, isSilent, silenceNotice } from './refund-notice'
+import { daysSilent, silenceNotice, silentCutoff } from './refund-notice'
+import { tenantTimezone } from '../tenants/tenants'
 
 /** An unfinished Purchase, as every screen that shows one needs to see it. */
 export interface OpenPurchaseView {
@@ -59,16 +62,16 @@ export interface OpenPurchaseView {
   partPaidAt: Date | null
   createdAt: Date
   /**
-   * How many payments the studio is holding against it (#95) — and so how many
+   * How many payments the studio is holding against it — and so how many
    * returns a refund of it will put on the statement. Zero for a Purchase
    * opened and never paid towards, which is why it is not a count of rows.
    */
   paymentCount: number
-  /** Whether a Refund of it is already on its way (#275) — see `RefundProgress`. */
+  /** Whether a Refund of it is already on its way — see `RefundProgress`. */
   refundProgress: RefundProgress
 }
 
-const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none' }
+const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none', byHand: false }
 
 /**
  * The Balance, recomputed from the payment rows rather than read off the
@@ -264,29 +267,64 @@ async function lockPurchase(tenantId: string, purchaseId: string): Promise<Purch
  *
  * Exactly one refusal is safe to carry on from: the provider saying this
  * session *cannot* be expired, which means it is already completed or already
- * expired. A completed one cannot be paid twice and the Balance this call is
- * about to read already counts it, so proceeding leaves one live session, which
- * is the invariant. Every other failure — a timeout, a rate limit, a network
- * drop — leaves the predecessor **alive and unknown**, and creating a successor
- * beside it is how one Purchase captures more than its price. Those abort, and
- * the member is told to try again.
+ * expired — and then only once it is known which. An expired one can take no
+ * payment, and a completed one whose payment this Purchase already holds is
+ * counted in the Balance read next, so proceeding leaves one live session,
+ * which is the invariant. A completed one whose payment has not reached the
+ * studio is not counted yet, and a successor for that Balance would charge the
+ * member the same money a second time, so it waits for the payment. Every
+ * other failure — a timeout, a rate limit, a network drop — leaves the
+ * predecessor **alive and unknown**, and creating a successor beside it is how
+ * one Purchase captures more than its price. Those abort, and the member is
+ * told to try again.
  */
-async function expirePredecessor(tenantId: string, purchase: PurchaseRow): Promise<void> {
-  if (!purchase.checkoutSessionId) return
-  try {
-    const stripe = await stripeForTenant(tenantId)
-    await stripe.checkout.sessions.expire(purchase.checkoutSessionId)
-  } catch (err) {
+async function expirePredecessor(
+  tenantId: string,
+  purchase: PurchaseRow,
+  payments: readonly { paymentIntentId: string }[],
+): Promise<void> {
+  const sessionId = purchase.checkoutSessionId
+  if (!sessionId) return
+  const busy = (
+    err: unknown,
+    message = 'Your previous payment page is still open. Close it, wait a moment, and try again.',
+  ): never => {
     reportError(err, 'could not expire the previous checkout session', {
       scope: 'part-payment',
       purchaseId: purchase.id,
-      checkoutSessionId: purchase.checkoutSessionId,
+      checkoutSessionId: sessionId,
     })
+    throw new ConflictError('checkout_session_busy', { message })
+  }
+  const stripe = await stripeForTenant(tenantId)
+  try {
+    await stripe.checkout.sessions.expire(sessionId)
+    return
+  } catch (err) {
+    if (!isAlreadyFinished(err)) return busy(err)
+  }
+  // No longer open — which way it closed is the whole question. Expired: no
+  // payment can arrive on it. Paid on a payment this Purchase already holds:
+  // the Balance read next counts it. Paid on one not yet recorded: the money is
+  // on its way and the Balance read next does not count it, so a page for that
+  // Balance would charge the member the same money twice; refused until the
+  // payment lands, as a Refund is (`endOpenCheckout`).
+  let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId)
+  } catch (err) {
+    // Unknown on this account: a page made before the studio moved, which
+    // nothing can pay on here any more.
     if (isAlreadyFinished(err)) return
-    throw new ConflictError('checkout_session_busy', {
-      message:
-        'Your previous payment page is still open. Close it, wait a moment, and try again.',
-    })
+    return busy(err)
+  }
+  if (session.status !== 'complete' || session.payment_status === 'unpaid') return
+  const intent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id
+  if (intent && !payments.some(p => p.paymentIntentId === intent)) {
+    busy(
+      new Error(`checkout session ${sessionId} was paid on ${intent}, not yet recorded`),
+      'Your last payment towards this purchase is still reaching the studio. Wait a minute, then refresh to see what is left to pay.',
+    )
   }
 }
 
@@ -310,7 +348,7 @@ const isAlreadyFinished = (err: unknown): boolean =>
  * A map rather than a chain of ternaries so that adding a status to the enum
  * without deciding what it says here does not compile — every way a Purchase can
  * be closed is a different sentence, and a member reading the wrong one goes to
- * the front desk. **Abandoned** is the one #95 adds: the studio has given the
+ * the front desk. **Abandoned** is the one where the studio has given the
  * money back, and offering a Resume button beside that would invite a member to
  * start paying again for something already settled.
  */
@@ -342,7 +380,7 @@ export async function resumePurchaseCheckout(args: {
   purchaseId: string
   requestedCents: number | null
   /**
-   * Did the member ask for this card to be kept? (#185)
+   * Did the member ask for this card to be kept?
    *
    * The second instalment is exactly where a saved card earns its keep — the
    * member is here *because* they paid once already — so this path carries the
@@ -361,7 +399,37 @@ export async function resumePurchaseCheckout(args: {
     })
   }
 
+  // A Refund of it has begun (RFD-20). The Purchase stays `open` until the
+  // provider confirms every return, and a payment made in that gap would land
+  // on a sale the studio is closing. Asked for at all, not merely recently: an
+  // ask the provider later failed is the admin's to issue again, not an
+  // invitation to start paying again.
+  //
+  // The ask is what says so, and only an Admin's refund of the Purchase makes
+  // one while it is open (`issueOpenPurchaseRefund`). A card the studio gave
+  // back from the provider's dashboard is not a Refund of the Purchase while
+  // another payment is still held (`unwindPurchase` leaves it open): it counts
+  // for nothing towards the Balance, and the member may still pay what is owed
+  // (PAY-62).
+  const payments = await paymentsForPurchase(args.tenantId, purchase.id)
+  if (payments.some(p => p.refundRequestedAt != null)) {
+    throw new BadRequestError('purchase_not_open', {
+      message: 'This purchase is being refunded. Everything you paid towards it is on its way back to you.',
+    })
+  }
+
   const outstanding = await outstandingFor(args.tenantId, purchase)
+  // Only a Purchase money has been paid into is resumed (PAY-61) — the ones the
+  // account page lists. One opened at checkout and never paid towards still
+  // carries its checkout's price, a Promo Code's cut included, but not the Hold
+  // that let it: that lapsed with its page, and a fresh session here would
+  // charge the discount without claiming a place, or charge it twice beside a
+  // second checkout that took the Hold over. Such a sale is started again.
+  if (outstanding >= toCents(purchase.totalSgd)) {
+    throw new BadRequestError('purchase_not_open', {
+      message: 'Nothing has been paid towards this purchase yet. Start again from the item you want.',
+    })
+  }
   // Asking for part of the remainder needs the studio's switch on; asking to
   // clear it does not, and never will — see the note above.
   if (args.requestedCents != null && !(await partPaymentEnabled(args.tenantId))) {
@@ -369,11 +437,11 @@ export async function resumePurchaseCheckout(args: {
   }
   const charge = chargeableCents(outstanding, args.requestedCents)
   // Before the predecessor is touched: a studio that has stopped taking online
-  // payments (#293) is told so, not handed `checkout_session_busy` because the
+  // payments is told so, not handed `checkout_session_busy` because the
   // expiry it could not make read like a session still in flight.
   await requireProviderAccount(args.tenantId)
 
-  await expirePredecessor(args.tenantId, purchase)
+  await expirePredecessor(args.tenantId, purchase, payments)
 
   const metadata = purchase.metadata as Record<string, string>
   const clientUrl = await requireTenantUrl('client', args.tenantId)
@@ -399,7 +467,7 @@ export async function resumePurchaseCheckout(args: {
   ])
   // A Customer the provider has forgotten is dropped and the session built
   // again without one, rather than leaving this member unable to finish paying
-  // a Balance the studio is already holding money against (#185).
+  // a Balance the studio is already holding money against.
   const session = await createSessionSurvivingStaleCustomer(
     { tenantId: args.tenantId, clientId: args.clientId, customerId },
     customer =>
@@ -422,7 +490,7 @@ export async function resumePurchaseCheckout(args: {
             partPaymentCents: charge,
             // The Customer, so the hosted page lists the cards this member
             // already kept and the second instalment is a click rather than a
-            // card number (#185). `saveCard` is their answer to our own box.
+            // card number. `saveCard` is their answer to our own box.
             customerId: customer,
             saveCard: args.saveCard,
           },
@@ -459,6 +527,38 @@ export async function heldOnOpenPurchases(tenantId: string): Promise<number> {
   return toCents(row?.total ?? '0') / 100
 }
 
+const PAYMENT_PAGE_LIFETIME_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Open workshop Purchases for this tier that a member can still pay into:
+ * unpaid ones whose payment page may still be live, part-paid ones, and ones
+ * the member says they paid by PayNow, which wait on staff however long that is.
+ */
+export async function payableSalesOfWorkshopTier(
+  tenantId: string,
+  workshopTierId: string,
+): Promise<{ unpaid: number; partPaid: number; paynow: number }> {
+  const pageOpenSince = new Date(clockNow().getTime() - PAYMENT_PAGE_LIFETIME_MS).toISOString()
+  const paynow = sql`${paynowPayments.status} is not distinct from 'submitted'`
+  const [row] = await db
+    .select({
+      unpaid: sql<number>`count(*) filter (where not (${paynow}) and ${purchases.partPaidAt} is null and ${purchases.createdAt} > ${pageOpenSince}::timestamptz)`,
+      partPaid: sql<number>`count(*) filter (where ${purchases.partPaidAt} is not null)`,
+      paynow: sql<number>`count(*) filter (where ${paynow})`,
+    })
+    .from(purchases)
+    .leftJoin(paynowPayments, eq(paynowPayments.purchaseId, purchases.id))
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        eq(purchases.kind, 'workshop'),
+        eq(purchases.status, 'open'),
+        sql`lower(${purchases.metadata}->>'workshop_tier_id') = lower(${workshopTierId})`,
+      ),
+    )
+  return { unpaid: Number(row?.unpaid ?? 0), partPaid: Number(row?.partPaid ?? 0), paynow: Number(row?.paynow ?? 0) }
+}
+
 /**
  * A part-paid Purchase that has gone quiet, as the portal's list shows one.
  *
@@ -477,7 +577,7 @@ export interface SilentPurchaseView extends OpenPurchaseView {
 }
 
 /**
- * Part-paid Purchases nobody has touched for a long time (#95).
+ * Part-paid Purchases nobody has touched for a long time.
  *
  * **Nothing is swept.** This is a list and only a list: money moving back to a
  * member without a person choosing it is not an improvement on money sitting
@@ -489,55 +589,76 @@ export interface SilentPurchaseView extends OpenPurchaseView {
  * because a member who put a second card down last week is mid-purchase. See
  * `isSilent` for the threshold and why the number is a judgement.
  */
+// The held set — `succeeded` and `pending` — because that is what a refund will
+// call the provider about, so the count the admin reads is the number of lines
+// the statement will grow by.
+const heldPaymentJoin = and(
+  eq(stripePayments.purchaseId, purchases.id),
+  inArray(stripePayments.status, ['succeeded', 'pending']),
+)
+
+/** Part-paid and still open: the Purchases that can go silent. `extra` narrows further (e.g. not dismissed). */
+const partPaidOpen = (tenantId: string, extra?: SQL) =>
+  and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'open'), sql`${purchases.partPaidAt} is not null`, extra)
+
+/** Silent: the last held payment is no later than `silentCutoff(now)`, the threshold `isSilent` reads. */
+const lastPaymentIsSilent = (now: Date) => sql`max(${stripePayments.createdAt}) <= ${silentCutoff(now).toISOString()}`
+
+/**
+ * How many part-paid Purchases are silent at `now`, in SQL, through the same
+ * predicate `listSilentPartPaidPurchases` lists by (`partPaidOpen`, the held-payment
+ * join and `lastPaymentIsSilent`). `extra` narrows it, as for the list.
+ */
+export async function countSilentPartPaidPurchases(tenantId: string, now: Date, extra?: SQL): Promise<number> {
+  const silent = db
+    .select({ id: purchases.id })
+    .from(purchases)
+    .innerJoin(clients, eq(clients.id, purchases.clientId))
+    .innerJoin(stripePayments, heldPaymentJoin)
+    .where(partPaidOpen(tenantId, extra))
+    .groupBy(purchases.id)
+    .having(lastPaymentIsSilent(now))
+    .as('silent_purchases')
+  const [row] = await db.select({ n: count() }).from(silent)
+  return Number(row?.n ?? 0)
+}
+
 export async function listSilentPartPaidPurchases(
   tenantId: string,
   now: Date = new Date(),
+  extra?: SQL,
 ): Promise<SilentPurchaseView[]> {
   const rows = await db
     .select({
       purchase: purchases,
       clientName: clients.name,
       clientEmail: clients.email,
-      // The held set — `succeeded` and `pending` — because that is what a refund
-      // will call the provider about, so the count the admin reads is the number
-      // of lines the statement will grow by.
       lastPaymentAt: sql<string | null>`max(${stripePayments.createdAt})`,
       paymentCount: sql<number>`count(${stripePayments.id})::int`,
     })
     .from(purchases)
     .innerJoin(clients, eq(clients.id, purchases.clientId))
-    .innerJoin(
-      stripePayments,
-      and(
-        eq(stripePayments.purchaseId, purchases.id),
-        inArray(stripePayments.status, ['succeeded', 'pending']),
-      ),
-    )
-    .where(
-      and(
-        eq(purchases.tenantId, tenantId),
-        eq(purchases.status, 'open'),
-        sql`${purchases.partPaidAt} is not null`,
-      ),
-    )
+    .innerJoin(stripePayments, heldPaymentJoin)
+    .where(partPaidOpen(tenantId, extra))
     .groupBy(purchases.id, purchases.tenantId, clients.name, clients.email)
+    .having(lastPaymentIsSilent(now))
     .orderBy(purchases.createdAt)
 
-  // Whether a Refund of each is already on its way (#275) — the same read the
+  // Whether a Refund of each is already on its way — the same read the
   // member page makes, so both screens withhold the button on the same terms.
   const held = await heldPaymentsFor(tenantId, rows.map(r => r.purchase.id))
 
+  const timezone = await tenantTimezone(tenantId)
   const out: SilentPurchaseView[] = []
   for (const row of rows) {
     if (!row.lastPaymentAt) continue
-    // A Purchase whose member was permanently deleted (#144) keeps the sale and
+    // A Purchase whose member was permanently deleted keeps the sale and
     // loses the person — there is nobody left to chase, and the join that names
     // them returns nothing. Skipping it here says so in the one place the type
     // makes it unavoidable, rather than leaving a row with no name on a list
     // whose whole purpose is telling an admin who to contact.
     if (!row.purchase.clientId) continue
     const lastPaymentAt = new Date(row.lastPaymentAt)
-    if (!isSilent(lastPaymentAt, now)) continue
     const outstanding = outstandingCents(
       toCents(row.purchase.totalSgd),
       toCents(row.purchase.amountPaidSgd),
@@ -546,13 +667,14 @@ export async function listSilentPartPaidPurchases(
       ...view(row.purchase, outstanding, held.get(row.purchase.id) ?? {
         count: Number(row.paymentCount ?? 0),
         progress: 'none',
+        byHand: false,
       }),
       clientId: row.purchase.clientId,
       clientName: row.clientName,
       clientEmail: row.clientEmail,
       lastPaymentAt,
       daysSilent: daysSilent(lastPaymentAt, now),
-      silenceNotice: silenceNotice(lastPaymentAt, now),
+      silenceNotice: silenceNotice(lastPaymentAt, now, timezone),
     })
   }
   return out

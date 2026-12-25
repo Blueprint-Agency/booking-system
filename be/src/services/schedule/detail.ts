@@ -20,7 +20,7 @@ import {
   ptRequests,
   waitlistEntries,
 } from '../../db/schema'
-import type { BookingSeat, ClassDifficulty, ClientPackageKind } from '../../db/enums'
+import type { BookingSeat, BookingSource, ClassDifficulty, ClientPackageKind } from '../../db/enums'
 import { ForbiddenError, NotFoundError } from '../../shared/errors'
 import { ptSeats, sessionCheckInState, type SessionCheckInState } from '../bookings/session-check-in'
 import { attendanceCapacity, countSeats, type SeatCounts } from '../bookings/seats'
@@ -30,6 +30,7 @@ import { staffCancelPreview, type StaffCancelPreview } from '../bookings/staff-c
 import { cancellationRecord, summarizeCancellation, type CancellationSummary } from '../bookings/cancellation-summary'
 import { classCancelWindow } from '../policy/cancel-window'
 import { now as clockNow } from '../../lib/clock'
+import { publicObjectUrl } from '../../lib/r2'
 import { nameRule, readClassRule, type NamedPackageRule } from './package-rules'
 
 export interface NamedRef {
@@ -39,20 +40,22 @@ export interface NamedRef {
 
 export interface ClassAttendee {
   bookingId: string
-  client: NamedRef
+  client: NamedRef & { photo_url: string | null }
   packageKind: ClientPackageKind | null
   creditsUsed: number
   checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
   code: string
   /** Which seat the booking holds; the roster tags `buffer` and `overbook`. */
   seat: BookingSeat
+  /** How the booking reached the studio; the roster badges a ClassPass booking. */
+  source: BookingSource
   /** The booking was made by a waitlist promotion, automatic or by staff. */
   promotedFromWaitlist: boolean
-  /** What the staff cancel dialog asks from; null on a row it is not offered on (#320). */
+  /** What the staff cancel dialog asks from; null on a row it is not offered on. */
   cancelPreview: StaffCancelPreview | null
 }
 
-/** A booking cancelled off the class: listed apart from the roster, never checked in (#352). */
+/** A booking cancelled off the class: listed apart from the roster, never checked in. */
 export interface ClassCancelledBooking {
   bookingId: string
   client: NamedRef
@@ -66,6 +69,8 @@ export interface ClassDetail {
   startsAt: Date
   endsAt: Date
   classType: NamedRef | null
+  /** The Class Type's Entity; null for a type that has none yet. */
+  entityId: string | null
   difficulty: ClassDifficulty
   instructor: NamedRef | null
   mainInstructorId: string
@@ -80,7 +85,7 @@ export interface ClassDetail {
   creditCost: number
   /** Which packages may pay for the class, each named. */
   packageRule: NamedPackageRule
-  /** Every confirmed booking — the same number as `seats.attending`. */
+  /** Every booking holding a seat, no-shows included — the same number as `seats.attending`. */
   bookedCount: number
   /** Online plus buffer seats; the waitlist is not a seat. */
   attendanceCapacity: number
@@ -116,6 +121,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       instructorPaySgd: classes.instructorPaySgd,
       classTypeId: classes.classTypeId,
       classTypeName: classTypes.name,
+      entityId: classTypes.entityId,
       difficulty: classTypes.difficulty,
       instructorId: classes.mainInstructorId,
       instructorName: staffUsers.name,
@@ -148,6 +154,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       bookingId: bookings.id,
       clientId: bookings.clientId,
       clientName: clients.name,
+      clientPhotoKey: clients.photoR2Key,
       packageKind: clientPackages.kind,
       packageName: classPackages.name,
       creditsUsed: bookings.creditsOrSessionsUsed,
@@ -155,6 +162,8 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       checkInState: bookings.checkInState,
       code: bookings.code,
       seat: bookings.seat,
+      source: bookings.source,
+      classMovedAt: bookings.classMovedAt,
       promotedEntryId: waitlistEntries.id,
     })
     .from(bookings)
@@ -179,12 +188,13 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
     const checkInState = r.checkInState as ClassAttendee['checkInState']
     return {
       bookingId: r.bookingId,
-      client: { id: r.clientId, name: r.clientName ?? 'Member' },
+      client: { id: r.clientId, name: r.clientName ?? 'Member', photo_url: publicObjectUrl(r.clientPhotoKey) },
       packageKind: (r.packageKind as ClientPackageKind | null) ?? null,
       creditsUsed: r.creditsUsed ?? 0,
       checkInState,
       code: r.code,
       seat: r.seat,
+      source: r.source,
       promotedFromWaitlist: r.promotedEntryId !== null,
       cancelPreview: staffCancelPreview(
         {
@@ -195,6 +205,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
           packageName: r.packageName,
           packageKind: r.packageKind,
           startsAt: row.startsAt,
+          classMoved: r.classMovedAt !== null,
         },
         windowHours,
         now,
@@ -210,6 +221,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
     locationId: row.locationId,
     startsAt: row.startsAt,
     creditCost: row.creditCost,
+    entityId: row.entityId ?? null,
     rule,
   })
 
@@ -242,6 +254,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
     startsAt: row.startsAt,
     endsAt: row.endsAt,
     classType: row.classTypeName ? { id: row.classTypeId, name: row.classTypeName } : null,
+    entityId: row.entityId ?? null,
     difficulty: row.difficulty as ClassDifficulty,
     instructor: row.instructorName ? { id: row.instructorId, name: row.instructorName } : null,
     mainInstructorId: row.instructorId,
@@ -282,6 +295,7 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       creditsUsed: bookings.creditsOrSessionsUsed,
       refundOutcome: bookings.refundOutcome,
       bookingCancelledAt: bookings.cancelledAt,
+      classMovedAt: bookings.classMovedAt,
       source: cancellations.source,
       wasWithinWindow: cancellations.wasWithinWindow,
       wasWithinCap: cancellations.wasWithinCap,
@@ -339,9 +353,9 @@ export interface PtSessionAttendee {
 
 export interface PtSessionDetail {
   id: string
-  /** Null once the member who requested it is permanently deleted (#144). */
+  /** Null once the member who requested it is permanently deleted. */
   ptRequestId: string | null
-  /** `portal` for a manual session staff created (#334); null with no request. */
+  /** `portal` for a manual session staff created; null with no request. */
   origin: 'member' | 'portal' | null
   lifecycle: 'active' | 'cancelled'
   startsAt: Date
@@ -361,7 +375,7 @@ export interface PtSessionDetail {
   checkInState: SessionCheckInState
 }
 
-/** A private session the caller runs, for the instructor's session page (#338). */
+/** A private session the caller runs, for the instructor's session page. */
 export async function getOwnPtSessionDetail(
   tenantId: string,
   id: string,

@@ -1,11 +1,15 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { PageHeader, Badge, Pagination, usePaged } from "@/components/ui";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useRequestDeepLink } from "@/components/attention/deep-links";
+import { useAttention } from "@/components/attention/attention-provider";
+import { PageHeader, Badge, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import { answeredElsewhere } from "@/lib/failed-read";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { PtRequestDrawer } from "@/components/pt-requests/pt-request-drawer";
 import { ScheduleFromRequestDialog } from "@/components/pt-requests/schedule-from-request-dialog";
 import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
-import { cancelSession, ptCancelConfirm, sessionActionErrorMessage } from "@/lib/pt-manual";
+import { cancelSession, ptCancelWording, sessionActionErrorMessage } from "@/lib/pt-manual";
 import { formatRelative } from "@/lib/formatters";
 import {
   type ApiPtRequest,
@@ -13,13 +17,26 @@ import {
   PT_FILTER_LABEL,
   PT_STATUS_TONE,
   PT_STATUS_SHORT,
+  ptFilterFor,
   ptInFilter,
   ptRequestSummary,
   ptStatusLabel,
 } from "@/lib/pt-requests";
 
+// `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function PtRequestsPage() {
+  return (
+    <Suspense fallback={null}>
+      <PtRequestsView />
+    </Suspense>
+  );
+}
+
+function PtRequestsView() {
   const { api, activeLocation, loading: wsLoading } = useWorkspace();
+  const timezone = useStudioZone();
+  // The bell's count follows what this page resolves, without waiting for the next poll.
+  const { refresh: refreshAttention } = useAttention();
 
   const [requests, setRequests] = useState<ApiPtRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,8 +62,9 @@ export default function PtRequestsPage() {
         { status: "all", location_id: activeLocation.id },
       );
       setRequests(res.pt_requests ?? []);
-    } catch {
-      setError("Couldn't load PT requests.");
+    } catch (err) {
+      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+      if (!answeredElsewhere(err)) setError("Couldn't load PT requests.");
       setRequests([]);
     } finally {
       setLoading(false);
@@ -56,6 +74,13 @@ export default function PtRequestsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A link from the bell (`?request=`) opens that request's drawer, on the tab
+  // for the status it has now.
+  useRequestDeepLink(requests, loading || wsLoading, (r) => {
+    setTab(ptFilterFor(r));
+    setActiveId(r.id);
+  });
 
   const filtered = useMemo(
     () =>
@@ -75,6 +100,7 @@ export default function PtRequestsPage() {
     await cancelSession(api, "admin", req.id, note);
     setActiveId(null);
     await load();
+    refreshAttention();
   }
 
   return (
@@ -90,12 +116,6 @@ export default function PtRequestsPage() {
           : "Select a workspace location to see its PT requests."}
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {error}
-        </div>
-      )}
-
       <div className="flex flex-wrap gap-2">
         {filters.map((f) => {
           const count = requests.filter((r) => ptInFilter(r, f)).length;
@@ -110,13 +130,19 @@ export default function PtRequestsPage() {
                   : "border-border bg-card text-muted"
               }`}
             >
-              {PT_FILTER_LABEL[f]} ({count})
+              {/* No count for a list that failed to load: it would read as 0. */}
+              {PT_FILTER_LABEL[f]}
+              {!error && ` (${count})`}
             </button>
           );
         })}
       </div>
 
-      {loading || wsLoading ? (
+      {error ? (
+        <div className="rounded-lg border border-border bg-card">
+          <LoadFailure what="the PT requests" onRetry={load} />
+        </div>
+      ) : loading || wsLoading ? (
         <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted">
           Loading…
         </div>
@@ -183,14 +209,10 @@ export default function PtRequestsPage() {
         <CancelPtDialog
           open
           onOpenChange={(open) => !open && setCancelFor(null)}
-          title={cancelFor.status === "scheduled" ? "Cancel session" : "Cancel request"}
-          consequence={
-            cancelFor.status === "scheduled"
-              ? ptCancelConfirm(cancelFor)
-              : "Cancel this pending request? The sessions it was holding go back to the requester's package."
-          }
+          title={ptCancelWording(cancelFor).title}
+          consequence={ptCancelWording(cancelFor).consequence}
           onConfirm={(note) => cancelWithNote(cancelFor, note)}
-          errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the request")}
+          errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the request", timezone)}
         />
       )}
       {schedFor && (
@@ -205,6 +227,7 @@ export default function PtRequestsPage() {
             setSchedFor(null);
             setActiveId(null);
             void load();
+            refreshAttention();
           }}
         />
       )}

@@ -116,11 +116,13 @@ single rule from `be/tools/mindbody/report-files.json` — the transform's own l
 test against the matchers and the single/required rules (`REPORT_RULES` in `transform.ts`) — and
 `download/plan.test.ts` checks that the names it works out from each report's number, view and page
 type are exactly that list, so neither side can drift from the other. After a real run every file
-written is checked against its expected name as well — but not yet against its dates: a
-per-year piece can come back holding another year's rows and still count as ok (#306). Until
-that check lands, read the year table `transform` prints before going on. A year with classes
-and `0 attended` means that year's attendance file is wrong: download again, do not transform
-it. The history cutoff the download starts
+written is checked against its expected name as well. A date-split `.xlsx` piece (Attendance
+without Revenue, Schedule at a Glance) is also checked against its own dates: Mindbody sometimes
+answers one year's request with another year's rows (#306), so a piece whose `Date` column
+names a day outside its range is asked for again, and after three such answers fails the
+report. Payroll's `.xls` pieces are not checked that way yet, so still read the year table
+`transform` prints before going on. A year with classes and `0 attended` means that year's
+attendance file is wrong: download again, do not transform it. The history cutoff the download starts
 from (`MB_START`, default 2023-01-01) must be on or before the config's `history.from`. Every
 date range is computed from the run date:
 
@@ -303,6 +305,24 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   as a lost booking does), and — for a studio that brought its past — classes held, visits attended and
   no-shows per calendar year. It lists every difference by member, by class, by workshop or by
   year, and exits non-zero on any. Run it straight after the import, before anybody books.
+- **Entities.** The archive carries the studio's one Entity (`entities` row, position 0), because
+  the studio it is restored into is provisioned with no admin and so has none; every Class Type
+  (the PT focus too) and every class package and PT package, sold or legacy, is in it. It is named
+  by the config's `entityName` (`answers.json` `entityName`, filled in by `fill`) where the studio
+  already calls its line of practice something, and is "All classes" where that is left out. The studio renames it, or adds a second
+  Entity and moves packages, from the portal afterwards (be/CONTEXT.md § Entity).
+- **Other Entities.** A line of practice the studio started that Mindbody never knew (a Pilates
+  side opened on the platform) is the config's `entities` (`answers.json` `entities`, copied by
+  `fill`): each an Entity after the first, in order, with its Class Types (`classTypes`, names) and
+  the packages it sells from launch (`packages`: `name`, `description`, `kind` `credit_bundle`,
+  `unlimited` or `pt`, `trial`, `credits`, `validityDays`, `durationMonths`, `priceSgd`,
+  `sessionType`, `instructorBound`, and an optional launch `promotion` with `label`,
+  `specialPriceSgd` and `endsAt`). They come across live and new: nobody holds them and nothing
+  in the export is theirs; a promotion runs from the download, made by the owner. Keep the
+  answers in step with what the studio set up in the portal, so a re-import brings it back.
+- **Trials.** A catalogue entry of kind `trial` (the config's word for a pricing option sold as a
+  first taste) is written as a Credit Bundle with the trial box ticked (`is_trial`), and so is
+  every holding of it (be/CONTEXT.md § Trial).
 - **The catalogue** (`catalogue` in the config) is one entry per Mindbody pricing option, proposed
   by `starter` from what was sold: the commonest sessions bought, activation-to-expiry spread and
   sale price. A person sets `migrate` on each — `sell` (active, at `priceSgd`), `legacy`
@@ -371,7 +391,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   (0 on an Unlimited Plan, which was never charged). Its code and QR token are keyed by the
   config's `secret`, so a rerun writes the same ones. A roster row under a
   `ptAppointmentNames` name is a PT appointment instead: a scheduled `pt_request` (its focus the
-  `ptClassType` Class Type, made if the config has none by that name), a `pt_session` and a
+  `ptClassType` Class Type, made if the config has none by that name; every Class Type the
+  transform makes is in the archive's one Entity, "All classes", which the archive carries), a `pt_session` and a
   booking per member. Its pay is the trainer's **PT rate from Payroll (Detail)** — the rate header
   (`PT (50%)`, or a flat `PT`) above their most recent appointment line: flat pays the table's Base
   Pay; a percentage pays that share of what one session of each member's running PT package is

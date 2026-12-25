@@ -5,7 +5,7 @@
  */
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
-import { workshops, workshopTiers } from '../../db/schema/schedule'
+import { workshopTiers } from '../../db/schema/schedule'
 import { clashError } from '../bookings/member-time'
 import { NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
@@ -20,8 +20,9 @@ import { listActivePromotionsFor } from '../packages/promotions'
 import { applyPromoCode, type AppliedPromoCode } from '../packages/promo-redemption'
 import type { BillingAddress } from '../billing-details/billing-details'
 import { assertWorkshopBookable, assertWorkshopOnSale, bookWorkshopFree, tierDaysClash, tierEffectivePrice } from './book'
+import { holdWorkshopAgainstTierRemoval } from './tiers'
 
-export type WorkshopCheckout = CheckoutQuote<{ bookingId: string }>
+type WorkshopCheckout = CheckoutQuote<{ bookingId: string }>
 
 /**
  * 409 `time_clash` when any day of the tier overlaps a booking the member
@@ -41,12 +42,15 @@ export async function beginWorkshopCheckout(
     workshopId: string
     workshopTierId: string
     promoCode?: string
-    /** The member's chosen Billing details (#402): a free place is billed to them here. */
+    /** The member's chosen Billing details: a free place is billed to them here. */
     billTo: BillingAddress
   },
 ): Promise<WorkshopCheckout> {
-  const { clientId, workshopId, workshopTierId } = input
+  const { clientId } = input
+  const workshopId = input.workshopId.toLowerCase()
+  const workshopTierId = input.workshopTierId.toLowerCase()
 
+  const ws = await holdWorkshopAgainstTierRemoval(tenantId, workshopId)
   const [tier] = await db
     .select()
     .from(workshopTiers)
@@ -59,12 +63,6 @@ export async function beginWorkshopCheckout(
     )
     .limit(1)
   if (!tier) throw new NotFoundError('workshop_tier_not_found')
-
-  const [ws] = await db
-    .select()
-    .from(workshops)
-    .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, workshopId)))
-    .limit(1)
   if (!ws) throw new NotFoundError('workshop_not_found')
   await assertWorkshopOnSale(tenantId, ws)
 
@@ -108,7 +106,7 @@ export async function beginWorkshopCheckout(
   // disagree with the one frozen onto the Redemption.
   const totalCents = toCents(applied?.effectivePriceSgd ?? eff.baseSgd)
 
-  // The place as the Purchase records it (#382): the tier's regular price, then
+  // The place as the Purchase records it: the tier's regular price, then
   // whatever lowered it — a Promotion, or else the early-bird price, which
   // `tierEffectivePrice` lets win while its cutoff is live — then the code.
   const lowered: LineReduction = eff.appliedPromotionId

@@ -6,6 +6,8 @@ import {
   canStillCancel,
   classBookingPolicy,
   classCancelNotice,
+  CLASSPASS_CANCEL_LINE,
+  memberCanCancel,
   ptCancelPrompt,
   ptCancelResult,
   ptPolicyNote,
@@ -36,7 +38,7 @@ test("a PT session's cancel button follows the studio's window, not a fixed 24 h
 
 test("the window in every sentence is the studio's", () => {
   // Only a PT session closes to cancelling at its window; a class stays open
-  // until it starts (#318, late-cancel-copy.test.ts).
+  // until it starts (see late-cancel-copy.test.ts).
   assert.equal(cancelClosed(48), "Cancellation closed · within 48 hours of start");
   assert.equal(cancelClosed(1), "Cancellation closed · within 1 hour of start");
   assert.match(windowRefusal("session", 12), /within 12 hours/);
@@ -101,7 +103,7 @@ test("no sentence calls a returned credit or session a refund", () => {
   for (const s of all) assert.doesNotMatch(s, /refund/i, s);
 });
 
-// ── The Cancelled tab (#349) ────────────────────────────────────────────────
+// ── The Cancelled tab ────────────────────────────────────────────────
 // A cancelled card's who and outcome lines are the server's
 // (be/src/services/bookings/cancellation-summary.test.ts, ACC-33 and ACC-35);
 // the class overlay's standing line is this app's.
@@ -109,4 +111,14 @@ test("no sentence calls a returned credit or session a refund", () => {
 test("ACC-33 a cancelled class's overlay says who cancelled it", () => {
   assert.equal(cancelledStanding("member"), "You cancelled this booking");
   assert.equal(cancelledStanding("studio"), "The studio cancelled this booking");
+});
+
+test("CPS-99 a ClassPass booking offers the member no cancel here, and says to cancel it on ClassPass", () => {
+  const now = Date.parse("2026-09-18T00:00:00Z");
+  const upcoming = { state: "confirmed" as const, starts_at: "2026-09-18T05:30:00Z" };
+  assert.equal(memberCanCancel({ ...upcoming, source: "direct" }, now), true);
+  assert.equal(memberCanCancel({ ...upcoming, source: "classpass" }, now), false);
+  assert.equal(memberCanCancel({ ...upcoming, state: "cancelled", source: "direct" }, now), false);
+  assert.equal(memberCanCancel({ ...upcoming, starts_at: "2026-09-17T23:00:00Z", source: "direct" }, now), false);
+  assert.match(CLASSPASS_CANCEL_LINE, /ClassPass app/);
 });

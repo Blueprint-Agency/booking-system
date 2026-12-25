@@ -18,7 +18,7 @@ import type { PaymentMethod } from './methods'
  * Code and has no catalogue price frozen on it, so its List Price is what was
  * paid and its discount is always zero, same as `corporate`.
  */
-export const MONEY_IN_KINDS = [
+const MONEY_IN_KINDS = [
   'purchase',
   'addon',
   'workshop_ticket',
@@ -100,6 +100,14 @@ export interface MoneyEvent {
   locationId: string | null
   locationName: string | null
 
+  /**
+   * The Entity this row is filed under, read live from the catalogue (see
+   * `./entity.ts` for the rule per Type). Null means **No entity** — a workshop,
+   * a merch order, a manual entry, or a sale whose package names none.
+   */
+  entityId: string | null
+  entityName: string | null
+
   // ---- money in -----------------------------------------------------------
   /** List Price frozen at purchase. Null on every money-out kind. */
   listPriceSgd: string | null
@@ -110,7 +118,7 @@ export interface MoneyEvent {
   /** True on a purchase that has since been refunded. The row stays; it is tagged. */
   refunded: boolean
   /**
-   * A **Complimentary Package** — given by an admin, never sold (#176). Listed
+   * A **Complimentary Package** — given by an admin, never sold. Listed
    * like a purchase, at 0 against its List Price, and counted in no total:
    * Gross is the sum of List Price, and a comp would inflate it by money nobody
    * was ever asked for. Nor is it a discount, which is money given away on a
@@ -120,7 +128,7 @@ export interface MoneyEvent {
   complimentary: boolean
 
   /**
-   * How it was paid (#282) — every method, so a Part Payment paid two ways
+   * How it was paid — every method, so a Part Payment paid two ways
    * lists both. Absent or empty means none was recorded: always so on money
    * out and on a Complimentary Package, which nobody paid.
    */

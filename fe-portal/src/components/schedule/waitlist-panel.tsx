@@ -11,12 +11,15 @@ import { Loader2 } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDateTime } from "@/lib/formatters";
-import type { StaffRole } from "@/lib/class-seats";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { sourceBadge, type StaffRole } from "@/lib/class-seats";
 import {
+  addToClassCost,
   addToClassRefusal,
   paymentStatusLine,
   promoteWaitlistEntry,
   removeWaitlistEntry,
+  waitlistCanPay,
   type AddToClassRefusal,
   type ClassWaitlist,
   type WaitlistRow,
@@ -105,20 +108,24 @@ function WaitlistEntry({
   onChanged: () => void;
 }) {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [busy, setBusy] = useState<"add" | "remove" | null>(null);
   const [refusal, setRefusal] = useState<AddToClassRefusal | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const canPay = row.payment_status.status === "pending";
+  const canPay = waitlistCanPay(row.payment_status);
+  const cost = addToClassCost(row);
+  const costId = `waitlist-cost-${row.entry_id}`;
+  const badge = sourceBadge(row.source === "classpass" ? "classpass" : "direct");
 
   async function add(overbook = false) {
     if (!api || busy) return;
     setBusy("add");
     setRefusal(null);
     try {
-      await promoteWaitlistEntry(api, role, classId, row.entry_id, overbook);
+      await promoteWaitlistEntry(api, timezone, role, classId, row.entry_id, overbook);
       onChanged();
     } catch (e) {
-      setRefusal(addToClassRefusal(e, role));
+      setRefusal(addToClassRefusal(e, role, timezone));
     } finally {
       setBusy(null);
     }
@@ -133,7 +140,7 @@ function WaitlistEntry({
       onChanged();
     } catch (e) {
       // Only the wording is shared with Add to class; a failed Remove never asks to overbook.
-      setRefusal({ kind: "error", message: addToClassRefusal(e, role).message });
+      setRefusal({ kind: "error", message: addToClassRefusal(e, role, timezone).message });
       setConfirmRemove(false);
     } finally {
       setBusy(null);
@@ -148,14 +155,22 @@ function WaitlistEntry({
             #{row.position}
           </span>
           <div className="min-w-0 break-words">
-            {role === "admin" ? (
-              <Link href={`/admin/customers/${row.client.id}`} className="text-ink hover:text-accent">
-                {row.client.name}
-              </Link>
-            ) : (
-              <span className="text-ink">{row.client.name}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {role === "admin" ? (
+                <Link href={`/admin/customers/${row.client.id}`} className="text-ink hover:text-accent">
+                  {row.client.name}
+                </Link>
+              ) : (
+                <span className="text-ink">{row.client.name}</span>
+              )}
+              {badge && <Badge tone="accent">{badge}</Badge>}
+            </div>
+            <div className="text-xs text-muted">Joined {formatDateTime(timezone, row.joined_at)}</div>
+            {canAct && cost && (
+              <div id={costId} className="text-xs text-ink">
+                {cost}
+              </div>
             )}
-            <div className="text-xs text-muted">Joined {formatDateTime(row.joined_at)}</div>
           </div>
         </div>
         <Badge tone={canPay ? "neutral" : "warning"}>{paymentStatusLine(row.payment_status)}</Badge>
@@ -168,6 +183,7 @@ function WaitlistEntry({
               className="h-10 sm:h-8"
               disabled={busy !== null}
               onClick={() => add()}
+              aria-describedby={cost ? costId : undefined}
             >
               {busy === "add" && <Loader2 className="h-4 w-4 animate-spin" />}
               Add to class

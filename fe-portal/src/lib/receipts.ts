@@ -1,5 +1,5 @@
 /**
- * The studio's Receipts (#389), as `GET /portal/admin/receipts` and
+ * The studio's Receipts, as `GET /portal/admin/receipts` and
  * `GET /portal/admin/receipts/:id` send them, and how the admin pages read
  * them.
  *
@@ -100,49 +100,6 @@ export function receiptAmount(sgd: string): string {
   return `S$${(Math.round(Number(sgd) * 100) / 100).toFixed(2)}`;
 }
 
-const CARD_BRANDS: Record<string, string> = {
-  visa: "Visa",
-  mastercard: "Mastercard",
-  amex: "American Express",
-  unionpay: "UnionPay",
-  jcb: "JCB",
-  discover: "Discover",
-  diners: "Diners Club",
-};
-
-const WALLETS: Record<string, string> = {
-  apple_pay: "Apple Pay",
-  google_pay: "Google Pay",
-  samsung_pay: "Samsung Pay",
-  link: "Link",
-};
-
-const METHODS: Record<string, string> = {
-  paynow: "PayNow",
-  grabpay: "GrabPay",
-  alipay: "Alipay",
-  wechat_pay: "WeChat Pay",
-  link: "Link",
-};
-
-const capitalised = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
-
-/** How a payment was made: `Visa •••• 4242`, `Apple Pay · Visa •••• 4242`, `PayNow`. */
-export function paymentLabel(p: Pick<ReceiptPayment, "method" | "card_brand" | "card_last4" | "wallet">): string {
-  if (p.method === "card" || p.card_brand) {
-    const card = [
-      p.card_brand ? (CARD_BRANDS[p.card_brand] ?? capitalised(p.card_brand)) : "Card",
-      p.card_last4 ? `•••• ${p.card_last4}` : null,
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const wallet = p.wallet ? (WALLETS[p.wallet] ?? p.wallet) : null;
-    return wallet ? `${wallet} · ${card}` : card;
-  }
-  if (p.method) return METHODS[p.method] ?? capitalised(p.method);
-  return "Online payment";
-}
-
 const KIND_LABELS: Record<ReceiptKind, string> = {
   class_package: "Class package",
   pt_package: "Private sessions",
@@ -194,7 +151,7 @@ export function receiptsQuery(s: ReceiptsState): Record<string, string | number>
 }
 
 /**
- * Where Export CSV downloads the list from (#390): the search and filters the
+ * Where Export CSV downloads the list from: the search and filters the
  * list is showing, and no page, so the file is every page of it.
  */
 export function receiptsExportPath(s: ReceiptsState): string {
@@ -203,7 +160,7 @@ export function receiptsExportPath(s: ReceiptsState): string {
   return `/portal/admin/receipts/export.csv${qs ? `?${qs}` : ""}`;
 }
 
-/** Why a resend was refused (#390), from the refusal's body. */
+/** Why a resend was refused, from the refusal's body. */
 export function resendRefusal(body: unknown): string {
   const code = (body as { error?: unknown } | null)?.error;
   if (code === ERROR_CODES.receipt_member_deleted) {

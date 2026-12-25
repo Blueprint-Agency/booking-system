@@ -9,7 +9,7 @@ import path from 'node:path'
 
 /**
  * Stripe, played by this process, for the journeys a pull request runs on the
- * CI runner (#207). Nothing in such a run reaches real Stripe:
+ * CI runner. Nothing in such a run reaches real Stripe:
  *
  *  - The backend's Stripe client is pointed here by `STRIPE_API_URL`
  *    (be/src/lib/stripe-endpoint.ts), and is answered the few calls a checkout
@@ -164,8 +164,8 @@ export async function startStripeStub(): Promise<StripeStub> {
     const route = `${req.method} ${url.pathname}`
     let match: RegExpMatchArray | null
 
-    // The studio command sets the studio's account up as the super portal does
-    // (#294): the key proved, the account id this answers with stored, and the
+    // The studio command sets the studio's account up as the super portal does:
+    // the key proved, the account id this answers with stored, and the
     // studio's webhook endpoint made there. Nothing is ever delivered to it —
     // the confirmation page's sync is what grants in a journey.
     if (route === 'GET /v1/account') {
@@ -227,6 +227,11 @@ export async function startStripeStub(): Promise<StripeStub> {
       const session = sessions.get(match[1]!)!
       if (session.status === 'open') session.status = 'expired'
       return json(res, 200, session)
+    }
+    // A Refund the portal issues. Taken and nothing more: no `charge.refunded`
+    // is ever delivered, so a Purchase reads as "refund processing" afterwards.
+    if (route === 'POST /v1/refunds') {
+      return json(res, 200, { id: id('re'), object: 'refund', payment_intent: form.payment_intent ?? null, status: 'pending' })
     }
     if ((match = route.match(/^GET \/v1\/payment_intents\/([^/]+)$/))) {
       const session = [...sessions.values()].find(s => s.payment_intent === match![1])

@@ -2,7 +2,7 @@
  * Instructor leave — the rules, as pure functions.
  *
  * Kept decidable without a database, an env or a clock (see rules.test.ts) — the
- * one import is `lib/time`, which is the same kind of thing: pure arithmetic.
+ * one import is `lib/studio-time`, which is the same kind of thing: pure arithmetic.
  * `requests.ts` is the only thing that queries; the queries NARROW candidates
  * and these functions decide.
  *
@@ -16,25 +16,26 @@
  *    row simply leaves the counted set. Nothing is ever written back when a
  *    request changes status, and a column holding Taken or Remaining would give
  *    that property up.
- *  - **Dates here are plain dates**, `YYYY-MM-DD`, read as Asia/Singapore
- *    calendar days (UTC+8, no DST). They are not instants. The only place an
- *    instant appears is `leaveWindow`, which turns a run of days into the
- *    [start, end) window the occupancy module compares against.
+ *  - **Dates here are plain dates**, `YYYY-MM-DD`, read as calendar days on the
+ *    studio's clock (its `tenants.timezone`, passed in wherever a zone
+ *    matters). They are not instants. The only place an instant appears is
+ *    `leaveWindow`, which turns a run of days into the [start, end) window the
+ *    occupancy module compares against.
  */
 
-import { daysBetween, sgDayWindow, sgToday, type PlainDate } from '../../lib/time'
+import { dayWindow, daysBetween, instantAt, localDate, type PlainDate } from '../../lib/studio-time'
 import { tenantKey } from '../../lib/object-key'
 
-/** Singapore-time arithmetic lives in `lib/time`; re-exported so the leave rules
- *  still read as one vocabulary. */
-export { daysBetween, sgToday, type PlainDate }
+/** Studio-clock arithmetic lives in `lib/studio-time`; the plain-date type is
+ *  re-exported so the leave rules still read as one vocabulary. */
+export type { PlainDate }
 
 export type LeaveType = 'annual' | 'medical' | 'study'
 export type LeaveStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'cancelled' | 'revoked'
 /** Which half of the day, if it is a half day at all. */
 export type LeaveHalfDay = 'none' | 'morning' | 'afternoon'
 
-/** Morning ends and afternoon begins at 13:00 Singapore time. */
+/** Morning ends and afternoon begins at 13:00 on the studio's clock. */
 export const HALF_DAY_BOUNDARY_HOUR = 13
 
 /**
@@ -62,26 +63,28 @@ export function leaveYearOf(startDate: PlainDate): number {
 }
 
 /**
- * The run of days as a half-open instant window in Singapore time — start of
- * the first day up to start of the day AFTER the last. This is what gets handed
- * to the occupancy module, so it must not bleed into the adjacent day.
+ * The run of days as a half-open instant window on the studio's clock — start
+ * of the first day up to start of the day AFTER the last. This is what gets
+ * handed to the occupancy module, so it must not bleed into the adjacent day.
+ * A day on which daylight saving changes is 23 or 25 hours long.
  *
- * A half day trims that window at 13:00 Singapore time: morning is [day start,
- * 13:00), afternoon is [13:00, day end). Because the window is half-open and
- * the overlap rule ignores touching endpoints, a 12:00–13:00 event is morning
- * only, a 13:00–14:00 event is afternoon only, and anything crossing 13:00
- * overlaps BOTH halves — which is exactly the intended rule.
+ * A half day trims that window at 13:00 on the wall clock: morning is [day
+ * start, 13:00), afternoon is [13:00, day end). Because the window is half-open
+ * and the overlap rule ignores touching endpoints, a 12:00–13:00 event is
+ * morning only, a 13:00–14:00 event is afternoon only, and anything crossing
+ * 13:00 overlaps BOTH halves — which is exactly the intended rule.
  *
  * A half-day marker is only valid on a single date; a range keeps its first
  * day's boundary, which is moot because `checkLeaveSubmission` refuses it.
  */
 export function leaveWindow(
+  timezone: string,
   startDate: PlainDate,
   endDate: PlainDate,
   halfDay: LeaveHalfDay = 'none',
 ): { startsAt: Date; endsAt: Date } {
-  const { startsAt, endsAt } = sgDayWindow(startDate, endDate)
-  const boundary = new Date(startsAt.getTime() + HALF_DAY_BOUNDARY_HOUR * 3_600_000)
+  const { startsAt, endsAt } = dayWindow(timezone, startDate, endDate)
+  const boundary = instantAt(timezone, startDate, `${HALF_DAY_BOUNDARY_HOUR}:00`)
   return {
     startsAt: halfDay === 'afternoon' ? boundary : startsAt,
     endsAt: halfDay === 'morning' ? boundary : endsAt,
@@ -108,8 +111,8 @@ export function clipWindow(
 
 /**
  * Does leave of this shape take the instructor off a class that STARTS at this
- * wall-clock time? `startTime` is `HH:MM` on the leave date read as Singapore
- * time — exactly what the scheduling forms hold in their time input.
+ * wall-clock time? `startTime` is `HH:MM` on the leave date read on the studio's
+ * clock — exactly what the scheduling forms hold in their time input.
  *
  * This is the instructor PICKER's question, not the server's. Two consequences,
  * both deliberate, both in the direction of "let it through and let the save
@@ -160,7 +163,7 @@ export const COMMITTED_STATUSES: readonly LeaveStatus[] = ['approved', 'pending'
 /** Which rows a sum counts: one Leave Type, one Leave Year, one set of statuses.
  *  The Leave Types and the two status sets are what keep Taken, Committed and
  *  each type's Pool from ever being the same number. */
-export interface LeaveDaysScope {
+interface LeaveDaysScope {
   type: LeaveType
   leaveYear: number
   statuses: readonly LeaveStatus[]
@@ -223,7 +226,7 @@ export function poolDays(assigned: number, carried: number): number {
  *  result, camelCase and internal. The snake_case API shapes built from it are
  *  `LeaveBalance` and `LeaveFiguresResponse` in `requests.ts`; keeping them
  *  apart is what lets a response field be renamed without touching a rule. */
-export interface LeavePoolFigures {
+interface LeavePoolFigures {
   type: LeaveType
   pool: number
   /** Approved days only. */
@@ -278,7 +281,7 @@ export function poolForRemaining(desiredRemaining: number, committedDays: number
   return (Math.round(desiredRemaining * 2) + Math.round(committedDays * 2)) / 2
 }
 
-export type RemainingAdjustmentCode = 'remaining_above_pool' | 'remaining_below_zero'
+type RemainingAdjustmentCode = 'remaining_above_pool' | 'remaining_below_zero'
 
 /**
  * What an admin may set a Remaining to: anywhere from 0 up to `ceiling`, both
@@ -326,20 +329,20 @@ export function checkRemainingAdjustment(
  *  back at all — annual and study must both start after today. */
 export const MEDICAL_BACKDATE_DAYS = 7
 
-export type LeaveRefusalCode =
+type LeaveRefusalCode =
   | 'invalid_date_range'
   | 'half_day_requires_single_date'
   | 'leave_must_start_in_future'
   | 'medical_leave_backdated_too_far'
   | 'insufficient_leave_balance'
 
-export interface LeaveSubmission {
+interface LeaveSubmission {
   type: LeaveType
   startDate: PlainDate
   endDate: PlainDate
   /** Single-date requests only; a range must be full days. */
   halfDay?: LeaveHalfDay
-  /** Today in Singapore. */
+  /** Today on the studio's clock. */
   today: PlainDate
   /** This instructor's **Pool** for this Leave Type and Leave Year — per person,
    *  not a studio-wide figure, and the number this request is drawn from. */
@@ -348,7 +351,7 @@ export interface LeaveSubmission {
   committedDays: number
 }
 
-export type LeaveCheck =
+type LeaveCheck =
   | { ok: true; days: number; leaveYear: number }
   | { ok: false; code: LeaveRefusalCode; message: string }
 
@@ -436,7 +439,7 @@ export function formatLeaveDate(d: PlainDate): string {
   return `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`
 }
 
-export interface LeaveInstantWindow {
+interface LeaveInstantWindow {
   startsAt: Date
   endsAt: Date
 }
@@ -481,7 +484,7 @@ export function peakLeaveAway(
 /** "Alice", "Alice and Cara", "Alice, Bob and Cara". */
 const nameList = new Intl.ListFormat('en', { type: 'conjunction' })
 
-export interface LeaveCapInput {
+interface LeaveCapInput {
   type: LeaveType
   /** The instructors the APPLICANT is in a declared **Leave Conflict** with —
    *  nobody else's declarations decide this, and an archived partner is not in
@@ -489,6 +492,8 @@ export interface LeaveCapInput {
   conflictPartnerIds: readonly string[]
   /** The requested window, from `leaveWindow`. */
   window: LeaveInstantWindow
+  /** The studio's zone: the date a refusal or a warning names is read on its clock. */
+  timezone: string
   /** Every OTHER instructor's occupying leave overlapping the window. Which of
    *  them each rule counts is decided here, not by the query. */
   peers: readonly LeaveCapPeer[]
@@ -524,7 +529,7 @@ export function checkLeaveCaps(
   if (input.type === 'medical') return { ok: true }
   const over = leaveCapExceedance(input)
   if (!over) return { ok: true }
-  const on = formatLeaveDate(sgToday(over.at))
+  const on = formatLeaveDate(localDate(input.timezone, over.at))
   if (over.rule === 'study_cap') {
     return {
       ok: false,
@@ -545,7 +550,7 @@ export function checkLeaveCaps(
 /** The moment a rule is exceeded, who else is away then, the cap it is over, and
  *  WHICH rule produced it — the last of those is what decides how much the
  *  refusal, the warning and the calendar flag may say. */
-export interface LeaveCapExceedance {
+interface LeaveCapExceedance {
   at: Date
   away: LeaveCapPeer[]
   cap: number
@@ -610,7 +615,7 @@ export function leaveCapExceedance(input: LeaveCapInput): LeaveCapExceedance | n
 export function leaveCapWarning(input: LeaveCapInput): string {
   const over = leaveCapExceedance(input)
   if (!over) return ''
-  const on = formatLeaveDate(sgToday(over.at))
+  const on = formatLeaveDate(localDate(input.timezone, over.at))
   if (over.rule === 'study_cap') {
     return `⚠️ This puts ${over.away.length + 1} instructors on study leave on ${on}, above the cap of ${over.cap}.`
   }
@@ -628,19 +633,19 @@ export const SUPPORTING_DOCUMENT_MAX_BYTES = 5 * 1024 * 1024
 
 /** The only three things a Supporting Document may be, and the extension each is
  *  kept as. */
-export const SUPPORTING_DOCUMENT_TYPES: Readonly<Record<string, string>> = {
+const SUPPORTING_DOCUMENT_TYPES: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'application/pdf': 'pdf',
 }
 
-export type SupportingDocumentRefusalCode =
+type SupportingDocumentRefusalCode =
   | 'document_not_allowed_on_annual_leave'
   | 'document_type_not_allowed'
   | 'document_empty'
   | 'document_too_large'
 
-export type SupportingDocumentCheck =
+type SupportingDocumentCheck =
   | { ok: true; extension: string }
   | { ok: false; code: SupportingDocumentRefusalCode; message: string }
 
@@ -694,10 +699,24 @@ export function checkSupportingDocument(input: {
   return { ok: true, extension }
 }
 
-/** Where the object lives. Deterministic, so re-uploading replaces rather than
- *  orphans.
+const STATUSES_TAKING_A_DOCUMENT = ['pending', 'approved'] as const satisfies readonly LeaveStatus[]
+
+export function checkRequestTakesDocument(
+  status: LeaveStatus,
+): { ok: true } | { ok: false; code: 'document_request_closed'; message: string } {
+  if ((STATUSES_TAKING_A_DOCUMENT as readonly LeaveStatus[]).includes(status)) return { ok: true }
+  return {
+    ok: false,
+    code: 'document_request_closed',
+    message: `This request was ${status}. A Supporting Document can only be attached to a pending or approved request.`,
+  }
+}
+
+/** Where one upload's object lives. Each upload has a key of its own, so an
+ *  upload a decision overtakes never writes over the file its request already
+ *  holds; the upload service deletes whichever file the row stops pointing at.
  *
- *  Under the owning studio's prefix (#63): a Supporting Document is a health
+ *  Under the owning studio's prefix: a Supporting Document is a health
  *  document on a public-read bucket, so the key is the only thing standing
  *  between it and anyone who holds it — and one studio's HR paperwork should not
  *  even share a namespace with another's.
@@ -708,15 +727,16 @@ export function supportingDocumentKey(
   tenantId: string,
   staffUserId: string,
   requestId: string,
+  uploadId: string,
   extension: string,
 ): string {
-  return tenantKey(tenantId, `supporting-documents/${staffUserId}/${requestId}.${extension}`)
+  return tenantKey(tenantId, `supporting-documents/${staffUserId}/${requestId}/${uploadId}.${extension}`)
 }
 
 // ── The instructor's own transitions ───────────────────────────────────────
 
 /** Why a withdraw, cancel or admin decision is refused — shared by both checks below. */
-export type LeaveTransitionRefusalCode = 'leave_not_pending' | 'leave_not_approved' | 'leave_already_started'
+type LeaveTransitionRefusalCode = 'leave_not_pending' | 'leave_not_approved' | 'leave_already_started'
 
 /**
  * Withdraw abandons a request still awaiting a decision; cancel gives back

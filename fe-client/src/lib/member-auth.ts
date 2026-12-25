@@ -1,6 +1,6 @@
 "use client";
 /**
- * The member's session: a Better Auth session from the `client` pool (#117),
+ * The member's session: a Better Auth session from the `client` pool,
  * held as a bearer token.
  *
  * **A bearer token, per origin.** The API is on another host, so a session
@@ -23,9 +23,10 @@ import { emailOTPClient } from "better-auth/client/plugins";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { onSessionExpired } from "@/lib/session-expiry";
 import { noteMaintenance } from "@/lib/maintenance";
+import { noteStudioRefusal } from "@/lib/studio-refusal";
 import { clearTelemetryUser } from "@/lib/telemetry";
 import { tenantRequestHeaders } from "@/lib/tenant-host";
-import { memberSessionView, type MemberSessionView } from "@/lib/member-session-view";
+import { memberSessionReadError, memberSessionView, type MemberSessionView } from "@/lib/member-session-view";
 import { useHydrated } from "@/lib/use-hydrated";
 
 /** Where this hostname keeps its session token. */
@@ -80,6 +81,7 @@ export const memberAuth = createAuthClient({
     },
     // Better Auth spreads the refusal's body into `error`.
     onError: ({ response, error }) => {
+      noteStudioRefusal(response.status, error, readMemberToken() ?? undefined);
       noteMaintenance(response.status, error);
     },
   },
@@ -112,8 +114,9 @@ export async function signOutMember(): Promise<void> {
 }
 
 /**
- * The backend refused this hostname's token (a 401 on a signed-in call): the
- * session is already gone on its side, so there is nothing to sign out of.
+ * The backend refused this hostname's token (a 401 on a signed-in call, or a
+ * 403 `tenant_mismatch` for another studio's session, `studio-gate.tsx`): the
+ * session is no good here, so there is nothing to sign out of.
  * Forget the token and let the session store re-read — the member reads as
  * signed out, and the pages that need one send them to `/login`.
  */
@@ -136,8 +139,42 @@ export type { MemberSession } from "@/lib/member-session-view";
  * The signed-in session, from Better Auth's own session store. Reads as not
  * loaded until hydration is done, so the hydrating render matches the server's
  * — see `memberSessionView`.
+ *
+ * When the app could not find out whether this browser is signed in (the read
+ * failed and a token is held) this throws, during render, to the route's error
+ * boundary — as a failed read does (`failed-read.ts`). Every page that draws
+ * from who is signed in then shows the error page, never the sign-in page or a
+ * signed-out version of itself. `recheckMemberSession` is what Try again runs.
  */
 export function useMemberSession(): MemberSessionView {
+  const view = useMemberSessionQuiet();
+  if (view.failure !== undefined) throw memberSessionReadError(view.failure);
+  return view;
+}
+
+/**
+ * The same, without throwing: for the one consumer outside the route boundary
+ * (telemetry identification in the root layout), which draws nothing and must
+ * not take the whole app down with a failed read.
+ */
+export function useMemberSessionQuiet(): MemberSessionView {
   const store = memberAuth.useSession();
-  return memberSessionView(useHydrated(), store);
+  const hydrated = useHydrated();
+  return memberSessionView(hydrated, store, hydrated && readMemberToken() !== null);
+}
+
+/**
+ * Ask the backend about the session again, and settle once it has answered.
+ * The store keeps a failed first read until something re-reads it, so Try again
+ * on the error page re-reads before the page re-renders: otherwise the page
+ * would read the old failure and throw again at once. The token is never
+ * cleared here.
+ */
+export async function recheckMemberSession(): Promise<void> {
+  const { error, refetch } = memberAuth.$store.atoms.session.get() as {
+    error?: unknown;
+    refetch?: () => Promise<void>;
+  };
+  if (error == null || !refetch) return;
+  await refetch();
 }

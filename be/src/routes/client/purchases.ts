@@ -17,26 +17,33 @@ import {
   listMerchOrders,
   serializeMerchOrder,
 } from '../../services/catalog/merch-orders'
-import { createCheckoutSession } from '../../services/billing/checkout-session'
+import { startPayment } from '../../services/billing/start-payment'
+import { paynowOffered } from '../../services/paynow/settings'
+import {
+  listMemberPaynowPayments,
+  memberPaynowPayment,
+  submitPaynowPayment,
+  type MemberPaynowPayment,
+  type PaynowPaymentView,
+} from '../../services/paynow/payments'
 import {
   listOpenPurchases,
-  openPurchaseById,
   partPaymentEnabled,
   resumePurchaseCheckout,
   PART_PAYMENT_FLOOR_CENTS,
   type OpenPurchaseView,
 } from '../../services/billing/open-purchases'
 import { describeProduct, previewPromoCode } from '../../services/packages/promo-redemption'
-import { receiptForPurchase } from '../../services/receipts/read'
+import { checkoutOutcome } from '../../services/billing/checkout-outcome'
 import { billToFor } from '../../services/billing-details/billing-details'
 import { requireTenantUrl } from '../../services/tenants/urls'
 import { tenantId } from '../../middleware/tenant'
 
 /**
- * Part Payment (#93): how much of the price to put on this card.
+ * Part Payment: how much of the price to put on this card.
  *
  * Dollars on the wire because that is what the member typed, cents everywhere
- * behind it. Absent — the default and the shape of every sale before this —
+ * behind it. Absent — the default —
  * charges the whole price. The number is **not** trusted: the service checks it
  * against the Balance it reads for itself, refuses anything larger, and ignores
  * it outright where the studio has Part Payment switched off.
@@ -52,7 +59,7 @@ const requestedCents = (sgd: number | undefined): number | null =>
   sgd === undefined ? null : Math.round(sgd * 100)
 
 /**
- * "Save this card for next time" (#185) — the member's consent, carried from
+ * "Save this card for next time" — the member's consent, carried from
  * our own checkout page.
  *
  * The provider's hosted page has no box of its own on the API version this
@@ -64,14 +71,17 @@ const requestedCents = (sgd: number | undefined): number | null =>
 const saveCard = z.boolean().optional()
 
 /**
- * The member's Billing details this Purchase is billed to (#401): one of their
+ * The member's Billing details this Purchase is billed to: one of their
  * own sets, copied onto the Purchase and so onto its Receipt as Bill to.
  *
- * Every member purchase names one, free ones included (#402). Optional to the
+ * Every member purchase names one, free ones included. Optional to the
  * parser only so that a request naming none is refused with its own code,
  * `billing_details_required` (`billToFor`), rather than as a malformed body.
  */
 const billingDetailsId = z.string().uuid().optional()
+
+/** How the member chose to pay: by card on Stripe, or by the studio's own PayNow QR. Absent is a card. */
+const paymentMethod = z.enum(['card', 'paynow']).optional()
 
 /**
  * Where Stripe sends the member back to.
@@ -95,16 +105,17 @@ const planCheckoutSchema = z.object({
   /** Home Location — required for an Unlimited Plan, refused for anything else (§1). */
   location_id: z.string().uuid().optional(),
   /** The instructor picked for an Instructor-Bound PT package — required for
-   *  one, refused for anything else (#109). */
+   *  one, refused for anything else. */
   instructor_id: z.string().uuid().optional(),
   /** Buy the Cross-Location Add-On with the plan — one session, two line items (§5). */
   cross_location_add_on: z.boolean().optional(),
   save_card: saveCard,
   billing_details_id: billingDetailsId,
+  payment_method: paymentMethod,
 })
 
 /**
- * A corporate package (fe-client-features §6.2): paid by card at its price, and
+ * A corporate package (fe-client-features §6.2): paid whole at its price, and
  * nothing else. Strict, so a Promo Code, a part payment or a plan's extras are
  * refused rather than quietly ignored into a charge the member did not expect.
  */
@@ -114,6 +125,7 @@ const corporateCheckoutSchema = z
     package_id: z.string().uuid(),
     save_card: saveCard,
     billing_details_id: billingDetailsId,
+    payment_method: paymentMethod,
   })
   .strict()
 
@@ -122,9 +134,16 @@ const checkoutPackageSchema = z.discriminatedUnion('package_kind', [planCheckout
 /** The plan the Add-On attaches to. It belongs to one plan, never to a member. */
 const crossLocationQuoteSchema = z.object({ client_package_id: z.string().uuid() })
 
-const crossLocationSchema = crossLocationQuoteSchema.extend({ billing_details_id: billingDetailsId })
+const crossLocationSchema = crossLocationQuoteSchema.extend({
+  billing_details_id: billingDetailsId,
+  payment_method: paymentMethod,
+})
 
-const merchCheckoutSchema = z.object({ merch_id: z.string().uuid(), billing_details_id: billingDetailsId })
+const merchCheckoutSchema = z.object({
+  merch_id: z.string().uuid(),
+  billing_details_id: billingDetailsId,
+  payment_method: paymentMethod,
+})
 
 // The product travels with the code (§11) — without it the endpoint cannot
 // answer the scope case. Either a package or a workshop tier, never both.
@@ -149,6 +168,7 @@ const checkoutWorkshopSchema = z.object({
   part_payment_sgd: partPaymentSgd,
   save_card: saveCard,
   billing_details_id: billingDetailsId,
+  payment_method: paymentMethod,
 })
 
 /** Resuming an unfinished Purchase. No amount pays whatever is still owed. */
@@ -167,6 +187,25 @@ const serializeOpenPurchase = (p: OpenPurchaseView) => ({
   must_pay_in_full: p.mustPayInFull,
   part_paid_at: p.partPaidAt,
   created_at: p.createdAt,
+})
+
+/** A PayNow Payment as the member reads it. */
+const serializePaynowPayment = (p: PaynowPaymentView) => ({
+  id: p.id,
+  kind: p.kind,
+  item_name: p.itemName,
+  amount_sgd: p.amountSgd,
+  status: p.status,
+  submitted_at: p.submittedAt,
+  reject_reason: p.rejectReason,
+  created_at: p.createdAt,
+})
+
+/** The same payment on its own page: with the QR to pay and the message to send. */
+const serializePaynowPage = (p: MemberPaynowPayment) => ({
+  ...serializePaynowPayment(p),
+  qr_url: p.qrUrl,
+  whatsapp: p.whatsapp,
 })
 
 const app = new Hono()
@@ -209,7 +248,7 @@ const app = new Hono()
   .post('/checkout/package', zValidator('json', checkoutPackageSchema), async c => {
     const body = c.req.valid('json')
     // Who the sale is billed to, resolved before anything is opened or claimed:
-    // a request naming no set of the member's own goes no further (#402).
+    // a request naming no set of the member's own goes no further.
     const billTo = await billToFor(tenantId(c), c.get('clientId'), body.billing_details_id)
     if (body.package_kind === 'corporate') {
       const corporate = await beginCorporateCheckout(tenantId(c), c.get('clientId'), body.package_id, billTo)
@@ -220,7 +259,7 @@ const app = new Hono()
         )
       }
       const clientUrl = await requireTenantUrl('client', tenantId(c))
-      const url = await createCheckoutSession({
+      const started = await startPayment(body.payment_method, {
         tenantId: tenantId(c),
         email: c.get('clientRow').email,
         lines: corporate.lines,
@@ -231,11 +270,10 @@ const app = new Hono()
         // and the studio's WhatsApp button with it (fe-client-features §6.2).
         successUrl: `${clientUrl}/account/bookings?type=corporate&submitted=corporate&package_id=${body.package_id}&session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: `${clientUrl}/checkout?package=${body.package_id}&kind=corporate&cancelled=1`,
-        cardsOnly: true,
         saveCard: body.save_card,
         billTo,
       })
-      return c.json({ url })
+      return c.json(started)
     }
     const quote = await beginPackageCheckout({
       tenantId: tenantId(c),
@@ -251,12 +289,11 @@ const app = new Hono()
     if (quote.outcome === 'granted') {
       return c.json({ outcome: 'granted', client_package_id: quote.clientPackageId, free: true }, 201)
     }
-    // Where Stripe sends the member back to — this studio's app, not the
-    // platform's one configured origin. A member of the second studio used to
-    // finish paying and land on the first studio's confirmation page, signed
-    // out, looking at somebody else's booking app.
+    // Where Stripe sends the member back to — this studio's app, not a
+    // platform-wide origin, which would land a member of another studio on
+    // somebody else's confirmation page, signed out.
     const clientUrl = await requireTenantUrl('client', tenantId(c))
-    const url = await createCheckoutSession({
+    const started = await startPayment(body.payment_method, {
       tenantId: tenantId(c),
       email: c.get('clientRow').email,
       lines: quote.lines,
@@ -265,7 +302,7 @@ const app = new Hono()
       metadata: quote.metadata,
       // A part payment lands on the balance page, not the "you're all set" one:
       // it has granted nothing, and a confirmation screen saying otherwise is
-      // the single most misleading thing this flow could do (#93).
+      // the single most misleading thing this flow could do.
       successUrl: balanceAware(
         clientUrl,
         body.part_payment_sgd,
@@ -276,7 +313,7 @@ const app = new Hono()
       saveCard: body.save_card,
       billTo,
     })
-    return c.json({ url })
+    return c.json(started)
   })
   // The Add-On bought later against a plan the member already holds (§5). Its
   // own session, told apart by the `kind` metadata, which names the plan the
@@ -300,7 +337,7 @@ const app = new Hono()
     const billTo = await billToFor(tenantId(c), c.get('clientId'), body.billing_details_id)
     const quote = await beginCrossLocationCheckout(tenantId(c), c.get('clientId'), body.client_package_id)
     const clientUrl = await requireTenantUrl('client', tenantId(c))
-    const url = await createCheckoutSession({
+    const started = await startPayment(body.payment_method, {
       tenantId: tenantId(c),
       email: c.get('clientRow').email,
       lines: quote.lines,
@@ -311,12 +348,12 @@ const app = new Hono()
       cancelUrl: `${clientUrl}/account?cancelled=1`,
       billTo,
     })
-    return c.json({ url })
+    return c.json(started)
   })
   // Merch: one item, no Promo Code, no review page. Paid for online and handed
   // over at the studio, which is what the client app's notice says.
   .post('/checkout/merch', zValidator('json', merchCheckoutSchema), async c => {
-    const { merch_id, billing_details_id } = c.req.valid('json')
+    const { merch_id, billing_details_id, payment_method } = c.req.valid('json')
     const billTo = await billToFor(tenantId(c), c.get('clientId'), billing_details_id)
     const quote = await beginMerchCheckout({
       tenantId: tenantId(c),
@@ -328,7 +365,7 @@ const app = new Hono()
       return c.json({ outcome: 'granted', order_id: quote.orderId, free: true }, 201)
     }
     const clientUrl = await requireTenantUrl('client', tenantId(c))
-    const url = await createCheckoutSession({
+    const started = await startPayment(payment_method, {
       tenantId: tenantId(c),
       email: c.get('clientRow').email,
       lines: quote.lines,
@@ -339,7 +376,7 @@ const app = new Hono()
       cancelUrl: `${clientUrl}/merch?cancelled=1`,
       billTo,
     })
-    return c.json({ url })
+    return c.json(started)
   })
   // What this studio offers at checkout, before there is anything to buy.
   // Read on the checkout page so the Part Payment checkbox is absent — not
@@ -350,7 +387,23 @@ const app = new Hono()
         enabled: await partPaymentEnabled(tenantId(c)),
         floor_sgd: (PART_PAYMENT_FLOOR_CENTS / 100).toFixed(2),
       },
+      paynow: { enabled: await paynowOffered(tenantId(c)) },
     })
+  })
+  // PayNow Payments: checkouts paid by the studio's own QR. The member's list,
+  // one payment's page, and "I've paid", which puts it in front of staff and
+  // grants nothing.
+  .get('/paynow', async c => {
+    const rows = await listMemberPaynowPayments(tenantId(c), c.get('clientId'))
+    return c.json({ payments: rows.map(serializePaynowPayment) })
+  })
+  .get('/paynow/:id', zValidator('param', purchaseParam), async c =>
+    c.json(serializePaynowPage(await memberPaynowPayment(tenantId(c), c.get('clientId'), c.req.valid('param').id))),
+  )
+  .post('/paynow/:id/submit', zValidator('param', purchaseParam), async c => {
+    const { id } = c.req.valid('param')
+    await submitPaynowPayment(tenantId(c), c.get('clientId'), id)
+    return c.json(serializePaynowPage(await memberPaynowPayment(tenantId(c), c.get('clientId'), id)))
   })
   // Unfinished purchases — a Balance the member left outstanding. They do not
   // expire, so this is a list the member can come back to whenever they like.
@@ -400,7 +453,7 @@ const app = new Hono()
       return c.json({ outcome: 'granted', booking_id: quote.bookingId, free: true }, 201)
     }
     const clientUrl = await requireTenantUrl('client', tenantId(c))
-    const url = await createCheckoutSession({
+    const started = await startPayment(body.payment_method, {
       tenantId: tenantId(c),
       email: c.get('clientRow').email,
       lines: quote.lines,
@@ -417,7 +470,7 @@ const app = new Hono()
       saveCard: body.save_card,
       billTo,
     })
-    return c.json({ url })
+    return c.json(started)
   })
   // Called by the confirmation page after Stripe redirects back.
   // Idempotent — safe to call multiple times. Handles the case where the webhook
@@ -447,7 +500,7 @@ const app = new Hono()
     }
 
     const { handleStripeEvent } = await import('../../services/billing/webhook-handler')
-    // With the account the session was just read from (#293). It was retrieved
+    // With the account the session was just read from. It was retrieved
     // with this studio's own key, so that is the account the money is on — and
     // a payment recorded here without it would read as the platform's, which
     // the app can never refund. Whichever of this and the webhook lands first
@@ -461,24 +514,17 @@ const app = new Hono()
       account.accountId,
     )
 
-    // What this payment left behind (#93). The confirmation page cannot work it
-    // out: a part payment may have cleared the Balance or may have left some of
-    // it, and the member may hold a *different* unfinished purchase besides — so
-    // "does this member owe anything" is the wrong question and this answers the
-    // right one, about the Purchase this session was for. Null where the session
-    // names no Purchase, or where it is settled: both mean nothing is owed here.
-    const purchaseId = session.metadata?.purchase_id
-    const purchase = purchaseId
-      ? await openPurchaseById(tenantId(c), clientId, purchaseId)
-      : null
-    // The Receipt the sale was given, for the confirmation page to link to
-    // (#384). Null until the Purchase is paid in full, and for the kinds that
-    // are not issued one yet.
-    const receipt = purchaseId ? await receiptForPurchase(tenantId(c), clientId, purchaseId) : null
+    const outcome = await checkoutOutcome(tenantId(c), clientId, {
+      purchaseId: session.metadata?.purchase_id,
+      paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : (session.payment_intent?.id ?? null),
+    })
     return c.json({
-      status: 'granted',
-      purchase: purchase ? serializeOpenPurchase(purchase) : null,
-      receipt: receipt ? { id: receipt.id, number: receipt.number } : null,
+      status: outcome.status,
+      purchase: outcome.status === 'owing' ? serializeOpenPurchase(outcome.purchase) : null,
+      receipt:
+        outcome.status === 'granted' && outcome.receipt
+          ? { id: outcome.receipt.id, number: outcome.receipt.number }
+          : null,
     })
   })
 

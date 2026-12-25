@@ -1,5 +1,5 @@
 "use client";
-// A private session's members on its detail page (#338). Every session lists
+// A private session's members on its detail page. Every session lists
 // who is on it, their check-in and the package paying their seat. A manual one
 // (staff put it on with no member request) is also managed here while it is to
 // come: remove one member (refunded on their own package, the others stay),
@@ -12,6 +12,7 @@ import Link from "next/link";
 import { Loader2, Plus, UserMinus } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { AddSeatForm } from "@/components/schedule/pt-seat";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { computeEventState } from "@/lib/event-state";
 import type { StaffRole } from "@/lib/class-seats";
@@ -20,6 +21,7 @@ import {
   addMemberBody,
   addSessionMember,
   canAddMember,
+  canCancelSession,
   downgradeConfirm,
   isManual,
   removeSessionMember,
@@ -39,6 +41,7 @@ export function PtSessionMembers({
   onChanged: () => void | Promise<void>;
 }) {
   const { api, may } = useWorkspace();
+  const timezone = useStudioZone();
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -60,7 +63,7 @@ export function PtSessionMembers({
       await action();
       await onChanged();
     } catch (e) {
-      setErr(sessionActionErrorMessage(e, fallback));
+      setErr(sessionActionErrorMessage(e, fallback, timezone));
     } finally {
       setBusy(null);
     }
@@ -68,22 +71,26 @@ export function PtSessionMembers({
 
   function remove(cl: SchedulePtAttendee) {
     if (!api) return;
-    if (!confirm(`Remove ${cl.name} from this session? They get their session back on their own package.`)) return;
+    if (!confirm(`Remove ${cl.name} from this session? They get their session back on their own package, unless that package has been refunded.`)) return;
     void run(cl.id, () => removeSessionMember(api, role, data.id, cl.id), "Couldn't remove them");
   }
 
   function downgrade() {
     if (!api || !confirm(downgradeConfirm(data.clients))) return;
-    void run("retype", () => retypeSession(api, data.id, { session_type: "1on1" }), "Couldn't change the type");
+    void run("retype", () => retypeSession(api, timezone, data.id, { session_type: "1on1" }), "Couldn't change the type");
   }
 
   const retypeControl =
     role === "admin" && editable && !upgrading ? (
       data.session_type === "2on1" ? (
-        <Button type="button" variant="ghost" size="sm" onClick={downgrade} disabled={busy !== null}>
-          {busy === "retype" && <Loader2 className="h-4 w-4 animate-spin" />}
-          Change to 1-on-1
-        </Button>
+        // Giving a session back by changing its type is refused from the start,
+        // as a cancel is: offered only while Cancel session is.
+        canCancelSession(data) && (
+          <Button type="button" variant="ghost" size="sm" onClick={downgrade} disabled={busy !== null}>
+            {busy === "retype" && <Loader2 className="h-4 w-4 animate-spin" />}
+            Change to 1-on-1
+          </Button>
+        )
       ) : (
         <Button
           type="button"
@@ -124,13 +131,15 @@ export function PtSessionMembers({
                   <span className="text-ink">{cl.name}</span>
                 )}
                 <div className="break-words text-xs text-muted">
-                  {[cl.code && `Code ${cl.code}`, paidFrom(cl)].filter(Boolean).join(" · ")}
+                  {cl.code && <span className="whitespace-nowrap">Code {cl.code}</span>}
+                  {cl.code && paidFrom(cl) && " · "}
+                  {paidFrom(cl)}
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <PtCheckInBadge state={cl.check_in_state} />
                 {/* The last member off is a cancel, not a removal: use Cancel session. */}
-                {editable && data.clients.length > 1 && cl.check_in_state !== "attended" && (
+                {editable && canCancelSession(data) && data.clients.length > 1 && cl.check_in_state !== "attended" && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -162,11 +171,12 @@ export function PtSessionMembers({
             role={role}
             sessionType="2on1"
             instructorId={data.main_instructor_id}
+            startsAt={data.starts_at}
             exclude={onIt}
             submitLabel="Change to 2-on-1"
             hint="Add the partner who joins. They pay one session from their own package; nobody else's balance moves."
             build={(seat) => retypeBody("2on1", seat)}
-            send={(body) => retypeSession(api, data.id, body)}
+            send={(body) => retypeSession(api, timezone, data.id, body)}
             onDone={async () => {
               setUpgrading(false);
               await onChanged();
@@ -183,10 +193,11 @@ export function PtSessionMembers({
               role={role}
               sessionType={data.session_type}
               instructorId={data.main_instructor_id}
+              startsAt={data.starts_at}
               exclude={onIt}
               submitLabel="Add member"
               build={addMemberBody}
-              send={(body) => addSessionMember(api, role, data.id, body)}
+              send={(body) => addSessionMember(api, timezone, role, data.id, body)}
               onDone={async () => {
                 setAdding(false);
                 await onChanged();

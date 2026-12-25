@@ -12,7 +12,7 @@ import { requireProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { outbound } from '../../lib/outbound'
 import { BadRequestError } from '../../shared/errors'
 import { sgdText } from '../../shared/money'
-import { attachCheckoutSession, openPurchase, type PurchaseKind } from './purchases'
+import { attachCheckoutSession, openPurchase, type PurchaseKind, type PurchaseRow } from './purchases'
 import { partPaymentEnabled } from '../policy/update'
 import { chargeableCents, refusePartPaymentWhenDisabled } from './part-payment'
 import { createSessionSurvivingStaleCustomer, providerCustomerFor } from './payment-customers'
@@ -53,7 +53,7 @@ export type CheckoutQuote<Granted> =
       /** What the provider is asked to charge. */
       lines: CheckoutLine[]
       /**
-       * The same sale as the Purchase records it (#382): List Prices and what
+       * The same sale as the Purchase records it: List Prices and what
        * came off them, adding up to the same total as `lines`.
        */
       purchaseLines: PurchaseLine[]
@@ -65,7 +65,7 @@ export interface CheckoutSessionInput {
   /**
    * The studio the sale belongs to. Stamped on the session, the payment intent
    * and so the charge — still stamped now that every studio charges on its own
-   * account (#293), because the payments recorded on the platform's shared one
+   * account, because the payments recorded on the platform's shared one
    * before that are told apart by nothing else, and a dispute or an export is
    * easier to read when every charge names its studio. The webhook does not read
    * it — it routes on `client_id` through the owner-owned resolver (migration
@@ -85,9 +85,9 @@ export interface CheckoutSessionInput {
   successUrl: string
   cancelUrl: string
   /**
-   * Charge this much of the Purchase instead of the whole of it (#93).
+   * Charge this much of the Purchase instead of the whole of it.
    *
-   * Null — the default, and every sale before this existed — charges the lines
+   * Null — the default — charges the lines
    * as they stand. A number replaces them with **one** line naming the part
    * payment, because a split across four line items is arithmetic the member
    * would have to do on a Stripe page to check we had not made it up. What was
@@ -99,7 +99,7 @@ export interface CheckoutSessionInput {
    */
   partPaymentCents?: number | null
   /**
-   * The member as a Customer on the provider account this charge is on (#185),
+   * The member as a Customer on the provider account this charge is on,
    * or null where they are not one yet.
    *
    * It is what makes a second card unnecessary: a session carrying a Customer
@@ -109,12 +109,12 @@ export interface CheckoutSessionInput {
    *
    * **Per account, never per member alone.** A Customer id is meaningless on an
    * account other than the one it was made on, so which id this is depends on
-   * where the studio sells today (#100) — see `providerCustomerFor`, which is
+   * where the studio sells today — see `providerCustomerFor`, which is
    * the only thing allowed to answer that.
    */
   customerId?: string | null
   /**
-   * Did the member tick "save this card"? (#185)
+   * Did the member tick "save this card"?
    *
    * Consent, carried from our own checkout page rather than assumed. This API
    * version has no checkbox of Stripe's own — `saved_payment_method_options`
@@ -122,13 +122,6 @@ export interface CheckoutSessionInput {
    * the card pays and is forgotten.
    */
   saveCard?: boolean
-  /**
-   * Cards and nothing else, whatever the rest of the session says. A corporate
-   * package is paid by card (fe-client-features §6.2): the payment is what makes
-   * the member's Corporate Request, so it does not wait on a method that
-   * settles minutes later or not at all.
-   */
-  cardsOnly?: boolean
 }
 
 /**
@@ -171,7 +164,7 @@ export type CheckoutSessionParams = Stripe.Checkout.SessionCreateParams & {
  * lines, its expiry — can be asserted without a provider and without a
  * database.
  *
- * No statement descriptor suffix (#293). Every charge is on the studio's own
+ * No statement descriptor suffix. Every charge is on the studio's own
  * account, whose statement already carries the studio's name, and the
  * 22-character limit would be measured against that account's prefix — which
  * this platform does not know. A suffix could only ever cost a refused charge.
@@ -195,22 +188,6 @@ export function checkoutSessionParams(
   // it anyway is how a checkout fails at the provider for a reason the member
   // cannot possibly act on.
   const keepCard = Boolean(input.saveCard) && customer !== null
-  /**
-   * **Cards only on a session that keeps the card**, said out loud rather than
-   * left to the provider.
-   *
-   * `setup_future_usage` makes the provider drop every method it cannot save,
-   * so ticking "save this card" would quietly take PayNow off a full-price
-   * checkout — a member losing the method they came to use, with no sentence
-   * anywhere explaining why. Pinning it here makes that a stated rule with a
-   * matching sentence on our own page, and stops the provider reshaping the
-   * page behind us; on an account with an explicit method configuration it is
-   * also the difference between a narrowed page and a refused session.
-   *
-   * PayNow on a *full* payment is untouched wherever the box is not ticked,
-   * which is the default and every checkout before this existed.
-   */
-  const cardsOnly = part != null || keepCard || Boolean(input.cardsOnly)
   return {
     mode: 'payment',
     // **SGD only.** Adaptive Pricing is on by default for a Stripe account, and
@@ -223,18 +200,16 @@ export function checkoutSessionParams(
     // a session carrying both. The member's address is already on the Customer,
     // which is where it came from.
     ...(customer ? { customer } : { customer_email: input.email }),
-    // **Cards only on a part payment.** PayNow and the other one-shot methods
-    // settle outside the session and can arrive minutes later or not at all; a
-    // Balance being closed by a second instalment cannot wait on that, and a
-    // member who has already paid once should not discover the rest of their
-    // money is in limbo. The checkout page says so in words before they get here.
-    // A session that keeps the card is cards-only too — see `cardsOnly`.
-    ...(cardsOnly ? { payment_method_types: ['card' as const] } : {}),
+    // **Cards only, on every sale.** Left out, the provider would offer whatever
+    // the studio's account has switched on, PayNow among them. PayNow is paid
+    // straight to the studio by its own QR instead (`services/paynow`), so it is
+    // never offered here, whatever the account's dashboard says.
+    payment_method_types: ['card'],
     // Metadata does not flow from a session to its intent on its own, and the
     // intent is what a refund, a dispute and a bank statement point at.
     payment_intent_data: {
       metadata: tenantMetadata,
-      // `on_session`, not `off_session` (#185). This platform never charges a
+      // `on_session`, not `off_session`. This platform never charges a
       // saved card with nobody watching — the member picks it on the provider's
       // own page, every time — so the bank is told to authenticate then rather
       // than up front, which is one less challenge on the card that is paying
@@ -309,6 +284,55 @@ export function buyerFor(metadata: Record<string, string>): string {
   return clientId
 }
 
+/** The priced sale a checkout opens its Purchase from, however it is then paid. */
+export interface CheckoutSale extends Pick<CheckoutSessionInput, 'tenantId' | 'lines' | 'metadata'> {
+  /**
+   * The sale line by line, frozen on the Purchase. The checkout
+   * service built them beside `lines`, from the same prices, and the
+   * Purchase refuses them if they add up to anything else.
+   */
+  purchaseLines: PurchaseLine[]
+  /**
+   * Who the sale is billed to: the member's chosen Billing details,
+   * already resolved as theirs (`billToFor`), copied onto the Purchase. Null
+   * or absent where the checkout chose none.
+   */
+  billTo?: BillingAddress | null
+}
+
+/** Open the Purchase a checkout is about to be paid for. */
+export function openCheckoutPurchase(sale: CheckoutSale): Promise<PurchaseRow> {
+  return openPurchase({
+    tenantId: sale.tenantId,
+    clientId: buyerFor(sale.metadata),
+    kind: purchaseKindFor(sale.metadata),
+    // The whole price, always — never the part being charged now. The Purchase
+    // is what is owed; a part payment is one card's worth of paying it.
+    totalCents: totalCents(sale.lines),
+    // `item_name` is frozen here rather than asked of the catalogue later: the
+    // account page and the portal both have to name an unfinished Purchase, and
+    // a plan renamed or deleted in between would otherwise leave a member
+    // looking at a debt for something with no name.
+    metadata: { ...sale.metadata, item_name: itemName(sale.lines) },
+    lines: sale.purchaseLines,
+    billTo: sale.billTo ?? null,
+  })
+}
+
+export type CheckoutSessionRequest = CheckoutSessionInput &
+  CheckoutSale & {
+    /**
+     * What the member typed into the Part Payment box, in cents, or null
+     * for the ordinary whole-price checkout every sale before this took.
+     *
+     * Validated in `createCheckoutSession`, against the total these lines add up
+     * to, and refused outright when the studio has Part Payment switched off — a
+     * route hands the number over without opinions, and the browser is never the
+     * authority on what may be charged.
+     */
+    requestedPartPaymentCents?: number | null
+  }
+
 /**
  * Open the Purchase, then ask the provider for the session that pays it.
  *
@@ -318,34 +342,9 @@ export function buyerFor(metadata: Record<string, string>): string {
  * webhook has nothing else to find the sale by — it is handed a session and an
  * intent, and every other route to the Purchase would be a guess.
  */
-export async function createCheckoutSession(
-  input: CheckoutSessionInput & {
-    /**
-     * What the member typed into the Part Payment box, in cents (#93), or null
-     * for the ordinary whole-price checkout every sale before this took.
-     *
-     * Validated **here**, against the total these lines add up to, and refused
-     * outright when the studio has Part Payment switched off — a route hands
-     * the number over without opinions, and the browser is never the authority
-     * on what may be charged.
-     */
-    requestedPartPaymentCents?: number | null
-    /**
-     * The sale line by line, frozen on the Purchase (#382). The checkout
-     * service built them beside `lines`, from the same prices, and the
-     * Purchase refuses them if they add up to anything else.
-     */
-    purchaseLines: PurchaseLine[]
-    /**
-     * Who the sale is billed to (#401): the member's chosen Billing details,
-     * already resolved as theirs (`billToFor`), copied onto the Purchase. Null
-     * or absent where the checkout chose none.
-     */
-    billTo?: BillingAddress | null
-  },
-): Promise<string | null> {
+export async function createCheckoutSession(input: CheckoutSessionRequest): Promise<string | null> {
   // First, before a Purchase is opened: a studio with no account of its own
-  // takes no card payments (#293), and a refused checkout must leave nothing
+  // takes no card payments, and a refused checkout must leave nothing
   // behind that reads as a sale in progress.
   await requireProviderAccount(input.tenantId)
   const requested = input.requestedPartPaymentCents ?? null
@@ -354,25 +353,11 @@ export async function createCheckoutSession(
   }
   const charge = requested == null ? null : chargeableCents(totalCents(input.lines), requested)
   const buyer = buyerFor(input.metadata)
-  const purchase = await openPurchase({
-    tenantId: input.tenantId,
-    clientId: buyer,
-    kind: purchaseKindFor(input.metadata),
-    // The whole price, always — never the part being charged now. The Purchase
-    // is what is owed; a part payment is one card's worth of paying it.
-    totalCents: totalCents(input.lines),
-    // `item_name` is frozen here rather than asked of the catalogue later: the
-    // account page and the portal both have to name an unfinished Purchase, and
-    // a plan renamed or deleted in between would otherwise leave a member
-    // looking at a debt for something with no name (#93).
-    metadata: { ...input.metadata, item_name: itemName(input.lines) },
-    lines: input.purchaseLines,
-    billTo: input.billTo ?? null,
-  })
+  const purchase = await openCheckoutPurchase(input)
 
   const [stripe, customerId] = await Promise.all([
     stripeForTenant(input.tenantId),
-    // Made if they are not one yet, and null if the provider would not (#185).
+    // Made if they are not one yet, and null if the provider would not.
     // Null is not a failure here: the session falls back to `customer_email`,
     // which is the shape every sale took before saved cards existed.
     input.customerId === undefined

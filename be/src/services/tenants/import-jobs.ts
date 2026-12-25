@@ -11,10 +11,10 @@ import { ArchiveError, unpackArchive } from './transfer-archive'
 /**
  * Restoring a studio archive as a job the server owns.
  *
- * The import used to be one request that held the archive, wrote the studio and
- * answered with the summary. Everything about it lived in that request: a
- * reload lost the answer, a closed tab lost the answer, and nothing could say
- * how far it had got. Now it is three steps, each of which leaves the job row
+ * The import is not one request that holds the archive, writes the studio and
+ * answers with the summary: a reload would lose the answer, a closed tab would
+ * lose the answer, and nothing could say how far it had got. So it is three
+ * steps, each of which leaves the job row
  * (`tenant_imports`, migration 0073) saying where things stand:
  *
  *   1. **Start** — the operator names the file and its size. The row is
@@ -44,12 +44,12 @@ import { ArchiveError, unpackArchive } from './transfer-archive'
  * fresh transaction on its own pooled connection, so these commit at once.
  */
 
-export type ImportStatus = 'uploading' | 'processing' | 'succeeded' | 'failed'
+type ImportStatus = 'uploading' | 'processing' | 'succeeded' | 'failed'
 /** `uploading`, `unpacking`, then `importTenant`'s phases, then `finishing`. */
-export type ImportJobPhase = 'uploading' | 'unpacking' | WritePhase | 'finishing' | 'done'
+type ImportJobPhase = 'uploading' | 'unpacking' | WritePhase | 'finishing' | 'done'
 
 /** The archive is held in memory while it is imported. Beyond this, refuse. */
-export const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
+const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 
 /** How often a live job touches `updated_at`, and how long without it means dead. */
 const HEARTBEAT_MS = 5_000
@@ -59,9 +59,9 @@ const UPLOAD_IDLE_MS = 60_000
 /** Progress is written at most this often; the last value always lands. */
 const PROGRESS_EVERY_MS = 500
 
-export const UPLOAD_INTERRUPTED =
+const UPLOAD_INTERRUPTED =
   'The upload stopped before the whole file arrived — the page was reloaded or closed, or the connection dropped. Nothing was written. Choose the file again to restart the import.'
-export const SERVER_STOPPED =
+const SERVER_STOPPED =
   'The server stopped while this import was running. The import writes the studio in a single transaction, so nothing from this attempt was kept — restore the archive again.'
 
 /** The jobs this process is holding right now: never expired as stale by it. */
@@ -70,7 +70,7 @@ const live = new Set<string>()
 /**
  * What each job this process started was asked to do, and — for a replace —
  * the confirmation to carry into the write. Held here rather than on the row
- * because the job table has no column for it (#339 adds no migration): a job is
+ * because the job table has no column for it: a job is
  * started, uploaded and run by this one process, and a job whose process died
  * is failed by its heartbeat anyway. A succeeded job's mode is on its summary,
  * so its entry goes then; a failed one's stays until it is dismissed, so its
@@ -82,7 +82,7 @@ export type ImportRequest = { mode: 'restore' } | { mode: 'replace'; confirmSlug
 const requestByJob = new Map<string, ImportRequest>()
 
 /** A job as the super portal sees it. */
-export interface ImportJobView {
+interface ImportJobView {
   id: string
   tenant_id: string
   status: ImportStatus
@@ -105,7 +105,7 @@ export interface ImportJobView {
 }
 
 /** What a finished restore says — the body the synchronous route has always answered with. */
-export interface RestoreSummary {
+interface RestoreSummary {
   mode: ImportMode
   imported: number
   tables: Record<string, number>
@@ -445,7 +445,7 @@ async function runImport(
  * Unpack an archive, write it into the studio and — for a restore — open the
  * studio if it brought staff: what both the job and the synchronous route do.
  */
-export async function restoreArchive(
+async function restoreArchive(
   tenantId: string,
   bytes: Buffer,
   { request, by }: { request: ImportRequest; by: string },

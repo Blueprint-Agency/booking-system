@@ -4,21 +4,25 @@ import { useState, Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ContentLoading } from "@/components/ui/content-loading";
-import { Lock, ShoppingCart, Tag, Check, AlertCircle, MapPin, UserRound } from "lucide-react";
-import { cn, formatCurrency, formatDurationMonths } from "@/lib/utils";
+import { Lock, ShoppingCart, Tag, Check, AlertCircle, MapPin } from "lucide-react";
+import { cn, formatSgd, formatDurationMonths } from "@/lib/utils";
+import { Avatar } from "@/components/ui/avatar";
 import { CheckoutFrame, checkoutCardClass } from "@/components/checkout/checkout-frame";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { checkoutErrorMessage, promoCodeNotNeeded } from "@/lib/checkout-messages";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
+import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
 import { cancelledNotice } from "@/lib/checkout-return";
 import { useInstructors, useLocations } from "@/lib/classes";
 import { CrossLocationBlock } from "@/components/checkout/cross-location-block";
 import { AddOnCheckout } from "@/components/checkout/add-on-checkout";
 import { PayButton, StripeFootnote } from "@/components/checkout/pay-button";
 import { PartPaymentBlock } from "@/components/checkout/part-payment-block";
+import { PartPaymentUnchecked } from "@/components/checkout/part-payment-unchecked";
 import { BillingDetailsPicker } from "@/components/checkout/billing-details-picker";
 import { billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
 import { usePartPaymentOptions } from "@/lib/open-purchases";
@@ -27,6 +31,7 @@ import { tierEffectivePrice, type ApiWorkshopDetail, type ApiWorkshopTier } from
 import type { ApiClassPackage, ApiPtPackage } from "@/lib/packages";
 import type { ApiCorporatePackage } from "@/lib/corporate";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 // Any catalogue entry the checkout can hold; all are snake_case wire shapes.
 type PackageInfo =
@@ -60,6 +65,7 @@ function subtitleForPackage(pkg: PackageInfo): string {
 }
 
 function CheckoutContent() {
+  const tz = useStudioZone();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isSignedIn, isLoaded } = useMemberSession();
@@ -68,7 +74,7 @@ function CheckoutContent() {
   const packageId = searchParams.get("package");
   const kindParam = searchParams.get("kind");
   const packageKind: PackageKind = isPackageKind(kindParam) ? kindParam : "class";
-  // A corporate package is card only at its price: no Promo Code, no part payment (§6.2).
+  // A corporate package is paid whole at its price: no Promo Code, no part payment (§6.2).
   const isCorporate = packageKind === "corporate";
   const workshopId = searchParams.get("workshop");
   const tierId = searchParams.get("tier");
@@ -109,13 +115,16 @@ function CheckoutContent() {
   // it prices at the stored Duration with no remainder — a commented mirror of
   // `priceCrossLocationForNewPlan`, which is what the charge is actually built from.
   const [addOn, setAddOn] = useState(false);
-  // Part Payment (#93) — off unless the member ticks it, and absent entirely
+  // Part Payment — off unless the member ticks it, and absent entirely
   // unless the studio offers it. `partAmount` is a string because it is what
   // the member is typing; the server decides whether it is allowed.
   const partPayment = usePartPaymentOptions();
-  // Whether this studio takes card payments online at all (#293). A total above
-  // zero at a studio that takes none gets a sentence instead of a Pay button.
-  const onlinePayments = useOnlinePayments();
+  // How this studio takes payment: by card, by its own PayNow QR, or not at
+  // all. A total above zero at a studio that takes neither gets a sentence
+  // instead of a Pay button.
+  const paymentWays = usePaymentWays();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
   const [partChecked, setPartChecked] = useState(false);
   const [partAmount, setPartAmount] = useState("");
   const isUnlimited = pkg?._kind === "class" && pkg.kind === "unlimited";
@@ -133,9 +142,9 @@ function CheckoutContent() {
   const { data: instructors, loading: instructorsLoading } = useInstructors();
   const needsInstructor = isBoundPt && !instructorId;
 
-  // Who the purchase is billed to (#401): one of the member's Billing details,
+  // Who the purchase is billed to: one of the member's Billing details,
   // printed on the Receipt as Bill to. The picker selects the default. Every
-  // purchase takes one, a corporate package included (#402).
+  // purchase takes one, a corporate package included.
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null);
   const [billToStatus, setBillToStatus] = useState<BillToStatus>("loading");
   const needsBillTo = !billingDetailsId;
@@ -224,7 +233,7 @@ function CheckoutContent() {
       });
       const data = await res.json();
       if (!res.ok || !data.valid) {
-        // Four of the five reasons are specific; the server writes the sentence
+        // Five of the six reasons are specific; the server writes the sentence
         // and this never derives one. Unknown and archived share theirs.
         setPromoError(data.message ?? "Could not validate code. Try again.");
         setPromoApplied(null);
@@ -246,7 +255,7 @@ function CheckoutContent() {
   // price — which is every checkout that leaves Part Payment unticked. It is
   // passed in rather than read from state because the total it was typed
   // against is only computed further down, past the loading and sign-in gates.
-  async function handleProceed(partSgd: number | null) {
+  async function handleProceed(partSgd: number | null, way: PaymentWay) {
     setRedirecting(true);
     setCheckoutError(null);
     try {
@@ -284,7 +293,7 @@ function CheckoutContent() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, ...paidBy(way) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -299,7 +308,7 @@ function CheckoutContent() {
           // it is the only side that knows the balance — so print it rather
           // than deriving a second, quieter version of the same rule.
           setCheckoutError(
-            checkoutErrorMessage(data, "Could not start checkout. Please try again."),
+            checkoutErrorMessage(data, "Could not start checkout. Please try again.", tz),
           );
         }
         setRedirecting(false);
@@ -318,12 +327,14 @@ function CheckoutContent() {
         }
         return;
       }
-      if (!data.url) {
+      const next = nextPaymentStep(data);
+      if (!next) {
         setCheckoutError("Could not start checkout. Please try again.");
         setRedirecting(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch {
       setCheckoutError("Network error. Please try again.");
       setRedirecting(false);
@@ -414,6 +425,7 @@ function CheckoutContent() {
           : pkg!.effective_price_sgd,
     ) * 100,
   );
+  const noCodeNeeded = promoCodeNotNeeded(baseCents);
   const discountCents = promoApplied
     ? Math.min(Math.round(promoApplied.discountSgd * 100), baseCents)
     : 0;
@@ -439,6 +451,8 @@ function CheckoutContent() {
   // promising them that nothing would be granted until they paid the rest.
   const payingNow = splitting && partIsValid ? typedPart : null;
   const partBlocked = splitting && !partIsValid;
+  const way = payingBy(paymentWays, pickedWay, splitting);
+  const showWays = grandTotal > 0 && Boolean(paymentWays?.paynow);
 
   return (
     <div id="checkout">
@@ -461,7 +475,7 @@ function CheckoutContent() {
                 <p className="text-base font-semibold text-ink break-words">{itemName}</p>
                 <p className="text-xs text-muted mt-1">{subtitle}</p>
               </div>
-              <p className="text-base font-bold text-ink shrink-0 tabular-nums">{formatCurrency(price)}</p>
+              <p className="text-base font-bold text-ink shrink-0 tabular-nums">{formatSgd(price)}</p>
             </div>
 
             {/* Home studio — an Unlimited Plan covers one Location, chosen here. */}
@@ -564,13 +578,15 @@ function CheckoutContent() {
                             onChange={() => setInstructorId(ins.id)}
                             className="mt-0.5 h-4 w-4 border-ink/30 text-accent focus:ring-accent"
                           />
+                          <Avatar
+                            name={ins.name}
+                            photoUrl={ins.photo_url}
+                            className="h-10 w-10 bg-ink/[0.08] text-xs text-ink/60"
+                          />
                           <span className="min-w-0">
                             <span className="block text-sm font-medium text-ink">{ins.name}</span>
                             {ins.bio && (
-                              <span className="mt-0.5 flex items-start gap-1 text-xs text-muted line-clamp-2">
-                                <UserRound className="h-3 w-3 shrink-0 mt-0.5" />
-                                {ins.bio}
-                              </span>
+                              <span className="mt-0.5 block text-xs text-muted line-clamp-2">{ins.bio}</span>
                             )}
                           </span>
                         </label>
@@ -596,18 +612,20 @@ function CheckoutContent() {
               />
             )}
 
-            {/* Bill to (#401) — the member's Billing details, the default selected. */}
+            {/* Bill to — the member's Billing details, the default selected. */}
             <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
 
-            {/* Promo code — never on a corporate package (§6.2). */}
-            {!isCorporate && (
+            {/* Promo code — never on a corporate package (§6.2), and nothing to
+                type one for on an item that is already free. */}
+            {!isCorporate && noCodeNeeded && <p className="mt-4 text-sm text-muted">{noCodeNeeded}</p>}
+            {!isCorporate && !noCodeNeeded && (
             <div className="mt-4">
               {promoApplied ? (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-accent-deep/30 bg-accent/10 px-4 py-3 text-sm">
                   <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 text-ink">
                     <Check className="h-4 w-4 shrink-0 text-accent-deep" />
                     <span className="font-mono font-medium">{promoApplied.code}</span>
-                    <span className="text-muted">— {formatCurrency(promoApplied.discountSgd)} off</span>
+                    <span className="text-muted">— {formatSgd(promoApplied.discountSgd)} off</span>
                   </span>
                   <button
                     type="button"
@@ -661,37 +679,52 @@ function CheckoutContent() {
             <div className="mt-4 space-y-1 tabular-nums">
               <div className="flex justify-between py-1.5 text-sm text-muted">
                 <span>Subtotal</span>
-                <span>{formatCurrency(price)}</span>
+                <span>{formatSgd(price)}</span>
               </div>
               {promoApplied && discount > 0 && (
                 <div className="flex justify-between py-1.5 text-sm text-accent-deep">
                   <span>Promo ({promoApplied.code})</span>
-                  <span>−{formatCurrency(discount)}</span>
+                  <span>−{formatSgd(discount)}</span>
                 </div>
               )}
               {addOnCents > 0 && (
                 <div className="flex justify-between gap-3 py-1.5 text-sm text-muted">
                   <span>Cross-Location Add-On</span>
-                  <span>{formatCurrency(addOnCents / 100)}</span>
+                  <span>{formatSgd(addOnCents / 100)}</span>
                 </div>
               )}
               <div className="flex items-baseline justify-between text-lg font-extrabold text-ink mt-2 pt-3 border-t border-ink/10">
                 <span>Total</span>
-                <span>{formatCurrency(grandTotal)}</span>
+                <span>{formatSgd(grandTotal)}</span>
               </div>
               {payingNow != null && (
                 <div className="flex justify-between py-1.5 text-sm text-muted">
                   <span>Paying now</span>
-                  <span>{formatCurrency(payingNow)}</span>
+                  <span>{formatSgd(payingNow)}</span>
                 </div>
               )}
             </div>
 
-            {/* Part Payment (#93) — under the total, because it is a decision
+            {/* Card or PayNow, where the studio takes both. */}
+            {showWays && (
+              <PaymentWayPicker
+                ways={paymentWays}
+                value={way}
+                onChange={setPickedWay}
+                cardOnly={splitting}
+                className="mt-4"
+              />
+            )}
+
+            {/* Part Payment — under the total, because it is a decision
                 about how to pay a price the member has already read. Nothing
                 renders where the studio has not turned it on, and a free
-                purchase has nothing to split. */}
-            {grandTotal > 0 && !isCorporate && (
+                purchase has nothing to split. By card only, so it goes while
+                PayNow is chosen. */}
+            {grandTotal > 0 && !isCorporate && way === "card" && partPayment.couldntCheck && (
+              <PartPaymentUnchecked onRetry={partPayment.retry} className="mt-4 mb-1" />
+            )}
+            {grandTotal > 0 && !isCorporate && way === "card" && (
               <PartPaymentBlock
                 enabled={partPayment.enabled}
                 checked={partChecked}
@@ -749,7 +782,7 @@ function CheckoutContent() {
             <p className="text-sm text-muted text-center">{NO_ONLINE_PAYMENTS}</p>
           ) : (
             <PayButton
-              onClick={() => handleProceed(payingNow)}
+              onClick={() => handleProceed(payingNow, way)}
               busy={redirecting}
               disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked}
               label={
@@ -767,12 +800,12 @@ function CheckoutContent() {
                         ? "Confirm your free purchase"
                         : // The button names the charge, never the price, so a part
                           // payment cannot be mistaken for settling the whole thing.
-                          `Pay ${formatCurrency(payingNow ?? grandTotal)}`
+                          `Pay ${formatSgd(payingNow ?? grandTotal)}${way === "paynow" ? " by PayNow" : ""}`
               }
             />
           )}
 
-          {totalCents > 0 && onlinePayments !== false && <StripeFootnote />}
+          {totalCents > 0 && onlinePayments !== false && way === "card" && <StripeFootnote />}
         </div>
       </CheckoutFrame>
     </div>

@@ -3,15 +3,16 @@
  *
  * A member pays for a corporate package in fe-client → createCorporateRequest() is
  * called from the Stripe webhook to auto-create ONE pending corporate_requests
- * row (#374). Admin negotiates the details over WhatsApp, then scheduleCorporateRequest()
+ * row. Admin negotiates the details over WhatsApp, then scheduleCorporateRequest()
  * mints a corporate_session (reusing the existing services/corporate/sessions.ts)
  * and flips the request to 'scheduled' — the implicit approval. markAttended /
  * cancel close it out. There is no slot/class-type/partner concept (unlike PT).
  *
  * See docs/md/be-client.md §Corporate and docs/md/be-portal.md §Corporate.
  */
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { publicObjectUrl } from '../../lib/r2'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
 import { corporatePackages } from '../../db/schema/packages'
 import { clients, staffUsers } from '../../db/schema/identity'
@@ -44,12 +45,12 @@ export interface HydratedCorporateRequest {
   resolvedAt: Date | null
   /**
    * When it was cancelled; null unless it was. Only the studio cancels one,
-   * and resolving it to `cancelled` is when (#351).
+   * and resolving it to `cancelled` is when.
    */
   cancelledAt: Date | null
   /** A cancelled request's lines, as the member reads them; null unless cancelled. */
   cancellation: CancellationLines | null
-  client: { id: string; name: string; email: string }
+  client: { id: string; name: string; email: string; photo_url: string | null }
   package: { id: string; name: string }
   /** Populated once the request has been scheduled (else null). */
   session: CorporateRequestSessionDetail | null
@@ -63,12 +64,12 @@ export interface CreateCorporateRequestInput {
   clientId: string
   corporatePackageId: string
   /** The Purchase that paid for it, so a Refund of the Purchase can close it. */
-  purchaseId: string | null
+  purchaseId: string
 }
 
 /**
  * Create the one pending corporate request a paid corporate package entitles
- * the member to (#374; be-client § Corporate branch). Called from the Stripe
+ * the member to (be-client § Corporate branch). Called from the Stripe
  * webhook once the payment is confirmed — or from checkout for a package with
  * nothing to pay. There is no client form, so no venue and no note: everything
  * is settled over WhatsApp and recorded when the studio schedules it.
@@ -77,6 +78,10 @@ export interface CreateCorporateRequestInput {
  * the member has paid, and refusing the request then would keep their money
  * and give them nothing; checkout is where a package that is not on sale is
  * refused.
+ *
+ * One per Purchase (`corporate_requests_purchase_unique`): a second payment
+ * landing on a Purchase that already made its request, or a second write
+ * racing the first, gets the request already made back.
  */
 export async function createCorporateRequest(
   tenantId: string,
@@ -91,8 +96,23 @@ export async function createCorporateRequest(
       purchaseId: input.purchaseId,
       status: 'pending',
     })
+    .onConflictDoNothing({
+      target: [corporateRequests.tenantId, corporateRequests.purchaseId],
+      where: sql`${corporateRequests.purchaseId} IS NOT NULL`,
+    })
     .returning({ id: corporateRequests.id })
-  return { corporateRequestId: row!.id }
+  if (row) return { corporateRequestId: row.id }
+
+  const [made] = await db
+    .select({ id: corporateRequests.id })
+    .from(corporateRequests)
+    .where(
+      and(
+        eq(corporateRequests.tenantId, tenantId),
+        eq(corporateRequests.purchaseId, input.purchaseId),
+      ),
+    )
+  return { corporateRequestId: made!.id }
 }
 
 /**
@@ -150,6 +170,7 @@ function hydratedSelect() {
       clientId: clients.id,
       clientName: clients.name,
       clientEmail: clients.email,
+      clientPhotoKey: clients.photoR2Key,
       packageId: corporatePackages.id,
       packageName: corporatePackages.name,
       sessionId: corporateSessions.id,
@@ -195,7 +216,7 @@ function mapRow(r: HydratedRow): HydratedCorporateRequest {
             by: { actor: 'studio' },
           }).member
         : null,
-    client: { id: r.clientId, name: r.clientName, email: r.clientEmail },
+    client: { id: r.clientId, name: r.clientName, email: r.clientEmail, photo_url: publicObjectUrl(r.clientPhotoKey) },
     package: { id: r.packageId, name: r.packageName },
     session: r.sessionId
       ? {
@@ -309,6 +330,7 @@ export async function scheduleCorporateRequest(
   const result = await createCorporateSession(tenantId, {
     corporatePackageId: req.corporatePackageId,
     clientName: client.name,
+    subjectClientId: req.clientId,
     mainInstructorId: input.mainInstructorId,
     supportingInstructorIds: input.supportingInstructorIds,
     locationId: input.locationId,

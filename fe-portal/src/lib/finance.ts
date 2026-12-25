@@ -13,8 +13,10 @@
 // always has, so `payrollErrorMessage`/`payrollNeedsReload` are imported from
 // ./payroll rather than restated.
 import type { Api } from "@/lib/api";
-import { rangeToParams, type DateRange } from "@/components/date-range-filter";
+import { rangeToParams, type DateRange } from "@/lib/date-range";
 import { atLocalTime } from "@/lib/local-day";
+import { downloadFile } from "@/lib/download";
+import { ALL_ENTITIES } from "@/lib/entities";
 
 export {
   payrollErrorMessage as financeErrorMessage,
@@ -107,6 +109,37 @@ export interface FinanceMethod {
 /** The Location filter value for rows that record no Location at all. */
 export const UNATTRIBUTED = "unattributed";
 
+/**
+ * The Entity filter value for rows filed under no Entity: workshops, merch and
+ * manual entries, and sales whose package names none. A value, not the absence
+ * of a filter, like UNATTRIBUTED.
+ */
+export const NO_ENTITY = "none";
+
+/** What a row says in the Entity column when it is filed under none. */
+export const NO_ENTITY_LABEL = "No entity";
+
+/**
+ * The Entity filter's options: each live Entity, then "No entity" for the rows
+ * filed under none (workshops, merch, manual entries). Shown only for a studio
+ * with two or more Entities (`showEntityFilter`): with one the filter would
+ * narrow nothing.
+ */
+export function entityFilterOptions(entities: readonly { id: string; name: string }[]): { val: string; label: string }[] {
+  return [...entities.map((e) => ({ val: e.id, label: e.name })), { val: NO_ENTITY, label: NO_ENTITY_LABEL }];
+}
+
+/**
+ * Who the figures are about when an Entity is chosen, for the tiles that say so:
+ * null with no filter. An id that is no longer in the list (an archived Entity
+ * opened from a link) still reads as an entity rather than as the whole studio.
+ */
+export function entityScopeName(value: string, entities: readonly { id: string; name: string }[]): string | null {
+  if (value === ALL_ENTITIES) return null;
+  if (value === NO_ENTITY) return NO_ENTITY_LABEL;
+  return entities.find((e) => e.id === value)?.name ?? "this entity";
+}
+
 export interface FinanceRow {
   kind: MoneyEventKind;
   type: FinanceType;
@@ -120,21 +153,28 @@ export interface FinanceRow {
   location_id: string | null;
   location_name: string | null;
   unattributed: boolean;
+  /**
+   * The Entity the row is filed under; null is "No entity". Optional because
+   * the portal and the backend deploy apart, and an older backend sends
+   * neither: absent reads as "No entity".
+   */
+  entity_id?: string | null;
+  entity_name?: string | null;
   list_price_sgd: number | null;
   paid_sgd: number | null;
   discount_sgd: number | null;
   promo_code: string | null;
   refunded: boolean;
   /**
-   * A **Complimentary Package** — given by an admin at no charge (#176). It is
+   * A **Complimentary Package** — given by an admin at no charge. It is
    * listed at S$0 against its list price and counts towards no total, so the
    * table says so rather than letting the two figures read as a discount.
    */
   complimentary: boolean;
   /**
-   * Every way it was paid (#282) — two for a Part Payment paid two ways. Empty
+   * Every way it was paid — two for a Part Payment paid two ways. Empty
    * on money out. Optional because the portal and the backend deploy apart, and
-   * a backend from before #282 sends neither field: absent reads as "none".
+   * an older backend sends neither field: absent reads as "none".
    */
   methods?: FinanceMethod[];
   /**
@@ -192,24 +232,61 @@ export interface FinanceFilters {
   q?: string;
   /** A Location id, or UNATTRIBUTED. Empty means every Location. */
   location?: string;
+  /** An Entity id, or NO_ENTITY. Empty means every Entity. Narrows the overview too. */
+  entity?: string;
   needsPay?: boolean;
   /** One method category, or empty for any. Money out is never paid any way, so it drops out. */
   method?: string;
   range: DateRange;
 }
 
+/* --------------------------- Filter in the URL ---------------------------- */
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * What the address bar carries of the screen: the Needs-pay filter and the
+ * period, as `?needs_pay=1&from=&to=` (plain local days). A staff bell link
+ * opens Finance already on them. A bare URL is today's screen: `fallback`
+ * period, every row. An empty `from` and `to` is All time.
+ */
+export function parseFinanceSearch(
+  search: string,
+  fallback: DateRange,
+): { needsPay: boolean; range: DateRange } {
+  const p = new URLSearchParams(search);
+  const needsPay = p.get("needs_pay") === "1";
+  if (!p.has("from") && !p.has("to")) return { needsPay, range: fallback };
+  const from = p.get("from") ?? "";
+  const to = p.get("to") ?? "";
+  if (from === "" && to === "") return { needsPay, range: null };
+  if (DAY.test(from) && DAY.test(to)) return { needsPay, range: { from, to } };
+  return { needsPay, range: fallback };
+}
+
+/** The query string for `parseFinanceSearch` to read back. */
+export function financeSearch(state: { needsPay: boolean; range: DateRange }): string {
+  const p = new URLSearchParams();
+  if (state.needsPay) p.set("needs_pay", "1");
+  p.set("from", state.range?.from ?? "");
+  p.set("to", state.range?.to ?? "");
+  return `?${p.toString()}`;
+}
+
 /** Empty strings mean "no filter" — that is what a picker's "All" option is. */
-const toParams = (f: FinanceFilters) => ({
+const toParams = (timezone: string, f: FinanceFilters) => ({
   type: f.type || undefined,
   q: f.q?.trim() || undefined,
   location: f.location || undefined,
   needs_pay: f.needsPay ? "true" : undefined,
-  ...rangeToParams(f.range),
+  ...rangeToParams(timezone, f.range),
   ...(f.method ? { method: f.method } : {}),
+  ...(f.entity ? { entity: f.entity } : {}),
 });
 
-export function fetchFinance(api: Api, filters: FinanceFilters): Promise<FinanceResponse> {
-  return api.get<FinanceResponse>("/portal/admin/finance", toParams(filters));
+/** `timezone` is the studio's: the period's days become its midnights. */
+export function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
+  return api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters));
 }
 
 /* -------------------------------- Overview -------------------------------- */
@@ -246,7 +323,7 @@ export interface FinanceOverview {
   /** Sessions with no pay set. Excluded from Net, so Net says so. */
   unpriced_count: number;
   /**
-   * Money taken against purchases that have granted nothing yet (#93) — a
+   * Money taken against purchases that have granted nothing yet — a
    * member part-way through paying with two cards.
    *
    * **Not revenue**, and never inside Gross or Net: a purchase enters the
@@ -262,33 +339,47 @@ export interface FinanceOverview {
 }
 
 /**
- * The overview reads ONLY a period — it deliberately ignores the ledger's
- * type/user/location filters. A "total sales" figure narrowed to one instructor
- * is not an overview, and a reader who scrolled past the filters would have no
- * way to tell that the number above them had moved.
+ * The overview reads a period and an Entity — it deliberately ignores the
+ * ledger's type/user/location filters. A "total sales" figure narrowed to one
+ * instructor is not an overview, and a reader who scrolled past the filters
+ * would have no way to tell that the number above them had moved. The Entity is
+ * the exception: it names the Entity the whole page is about, so the
+ * summary follows it exactly as the table does.
  */
-export function fetchFinanceOverview(api: Api, range: DateRange): Promise<FinanceOverview> {
-  return api.get<FinanceOverview>("/portal/admin/finance/overview", rangeToParams(range));
+export function fetchFinanceOverview(
+  api: Api,
+  timezone: string,
+  range: DateRange,
+  entity?: string,
+): Promise<FinanceOverview> {
+  return api.get<FinanceOverview>("/portal/admin/finance/overview", {
+    ...rangeToParams(timezone, range),
+    ...(entity ? { entity } : {}),
+  });
 }
 
 /**
- * Download the filtered rows as CSV.
+ * Download the filtered rows as CSV: the same filters the ledger was read with.
  *
- * The backend answers with text rather than JSON, which `apiFetch` hands back
- * as a string. Going through the same authenticated client matters: a plain
- * `<a href>` would carry no bearer token.
+ * As the bytes the backend sent, not through `api.get`: reading them as text
+ * drops the byte-order mark the file starts with, and without it Excel on
+ * Windows garbles every "··" and "—" in it.
  */
-export async function downloadFinanceCsv(api: Api, filters: FinanceFilters): Promise<void> {
-  const csv = await api.get<string>("/portal/admin/finance/export", toParams(filters));
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
+export function downloadFinanceCsv(
+  getToken: () => Promise<string | null>,
+  timezone: string,
+  filters: FinanceFilters,
+): Promise<void> {
+  const query = new URLSearchParams(
+    Object.entries(toParams(timezone, filters)).filter((e): e is [string, string] => e[1] !== undefined),
+  ).toString();
   // A null range is the "All time" preset — name the file for it rather than
   // for two undefineds.
   const span = filters.range ? `${filters.range.from}-to-${filters.range.to}` : "all-time";
-  a.download = `finance-${span}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  return downloadFile(getToken, `/portal/admin/finance/export${query ? `?${query}` : ""}`, {
+    fallbackName: `finance-${span}.csv`,
+    failure: "The transactions could not be exported.",
+  });
 }
 
 /* --------------------------------- Writes -------------------------------- */
@@ -312,16 +403,16 @@ export function saveInstructorPay(
   });
 }
 
-/** `day` is a YYYY-MM-DD from a date input; the API wants a local-midnight instant. */
+/** `day` is a YYYY-MM-DD from a date input; the API wants the studio's midnight of it, as an instant. */
 export function createManualEntry(
   api: Api,
-  entry: { instructorId: string; amountSgd: number; label: string; day: string },
+  entry: { instructorId: string; amountSgd: number; label: string; day: string; timezone: string },
 ): Promise<unknown> {
   return api.post("/portal/admin/finance/manual", {
     instructor_id: entry.instructorId,
     amount_sgd: entry.amountSgd,
     label: entry.label,
-    entry_date: atLocalTime(entry.day, "00:00").toISOString(),
+    entry_date: atLocalTime(entry.timezone, entry.day, "00:00").toISOString(),
   });
 }
 

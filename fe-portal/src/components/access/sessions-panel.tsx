@@ -1,10 +1,12 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, LogOut, Monitor, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { formatDate, formatRelative } from "@/lib/formatters";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { describeDevice, isHandheld } from "@/lib/user-agent";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -22,7 +24,7 @@ interface ApiSession {
 
 /**
  * The sessions a member or staff member holds at this studio, on their detail
- * view (#119), with "Sign out everywhere".
+ * view, with "Sign out everywhere".
  *
  * `path` is the person's API resource (`/portal/admin/clients/:id` or
  * `/portal/admin/staff/:id`); the panel reads `${path}/sessions` and posts
@@ -42,6 +44,7 @@ export function SessionsPanel({
   refreshKey?: unknown;
 }) {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [sessions, setSessions] = useState<ApiSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -108,12 +111,7 @@ export function SessionsPanel({
 
       <div className="rounded-xl border border-border bg-card shadow-soft">
         {error ? (
-          <div className="flex items-center justify-between gap-2 px-4 py-3 text-sm text-error sm:px-5">
-            <span className="min-w-0 break-words">{error}</span>
-            <Button size="sm" variant="ghost" onClick={load}>
-              Retry
-            </Button>
-          </div>
+          <LoadFailure what="the sessions" onRetry={load} className="py-4" />
         ) : !sessions ? (
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted sm:px-5">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading sessions…
@@ -134,7 +132,7 @@ export function SessionsPanel({
                     </div>
                     {/* break-words: an IPv6 address is one unbreakable run. */}
                     <div className="break-words text-xs text-muted">
-                      Active {formatRelative(s.last_seen_at)} · signed in {formatDate(s.signed_in_at)}
+                      Active {formatRelative(s.last_seen_at)} · signed in {formatDate(timezone, s.signed_in_at)}
                       {s.ip ? ` · ${s.ip}` : ""}
                     </div>
                   </div>

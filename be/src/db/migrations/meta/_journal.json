@@ -848,6 +848,258 @@
       "when": 1792084379152,
       "tag": "0120_display_name_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1792305841688,
+      "tag": "0121_booking_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1792306886618,
+      "tag": "0122_classpass_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1792307357462,
+      "tag": "0123_classpass_location_mappings",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1792308498757,
+      "tag": "0124_classpass_bookings",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1792309619440,
+      "tag": "0125_classpass_cancellations",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1792311029520,
+      "tag": "0126_classpass_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1792313180721,
+      "tag": "0127_classpass_review_import_off",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1792494244586,
+      "tag": "0128_classpass_gmail_confirmation_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1793037298952,
+      "tag": "0129_profile_pictures",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1793037313796,
+      "tag": "0130_instructor_photos_to_staff",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1793042556801,
+      "tag": "0131_unusual_the_professor",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1793045007246,
+      "tag": "0132_jazzy_hairball",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1793045733117,
+      "tag": "0133_brave_amphibian",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1793047701358,
+      "tag": "0134_glossy_vargas",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1793058137362,
+      "tag": "0135_mixed_rictor",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1793213393019,
+      "tag": "0136_email_switches",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1793213974123,
+      "tag": "0137_corporate_requests_purchase_unique",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1793360613419,
+      "tag": "0138_retire_unsent_email_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1793430874902,
+      "tag": "0139_pt_request_copy_held_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1793432357390,
+      "tag": "0140_pt_requests_scheduled_session_fk",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1793434006111,
+      "tag": "0141_drop_unused_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1795012052863,
+      "tag": "0142_entities",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1795012073681,
+      "tag": "0143_entities_all_classes",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1795013637960,
+      "tag": "0144_class_types_entity",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1795013650000,
+      "tag": "0145_class_types_entity_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1795048850086,
+      "tag": "0146_package_entity",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1795048860000,
+      "tag": "0147_package_entity_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1795049685494,
+      "tag": "0148_trial_once_per_entity",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1795099756165,
+      "tag": "0149_client_packages_client_id_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1795239408339,
+      "tag": "0150_trial_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1795252456097,
+      "tag": "0151_fold_trial_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1795253926880,
+      "tag": "0152_retire_trial_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1797759484722,
+      "tag": "0153_classpass_confirmation",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1797830742920,
+      "tag": "0154_classpass_waitlist",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "7",
+      "when": 1797854250563,
+      "tag": "0155_paynow_direct",
+      "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1798172044457,
+      "tag": "0156_booking_class_moved",
+      "breakpoints": true
     }
   ]
 }

@@ -5,12 +5,11 @@
  * and hands the Promo Code back.** There is no partial refund and no separate
  * admin revoke.
  *
- * Since #92 a Refund is something done to a **Purchase** rather than to a
- * payment intent. The Purchase owns the money and a payment is evidence of part
- * of it, so issuing a Refund walks the Purchase's payments and returns every
- * one: a purchase settled by two cards is unwound by one admin action rather
- * than two. Today every Purchase holds exactly one payment, so an admin sees no
- * difference — the path is simply ready for the ones that will hold two.
+ * A Refund is something done to a **Purchase** rather than to a payment
+ * intent. The Purchase owns the money and a payment is evidence of part of it,
+ * so issuing a Refund walks the Purchase's payments and returns every one: a
+ * purchase settled by two cards is unwound by one admin action rather than
+ * two.
  *
  * The shape of this module is the decision: `issueRefund` only calls the
  * payment provider and returns, and `unwindRefund` — driven by
@@ -20,14 +19,15 @@
  * construction. Which is also why **every step below is a no-op on a second
  * pass** — the provider retries, and both paths land here.
  *
- * Since #95 a Purchase that granted nothing can be returned too, and it is the
+ * A Purchase that granted nothing can be returned too, and it is the
  * one case where the unwind has nothing to unwind: no plan to Void, no bookings
  * to cancel, no place to give up, because the grant runs on settlement and this
  * sale never settled. It closes as **abandoned** rather than refunded — money
  * that was never revenue must not be subtracted from Net as though it had been.
  */
-import { and, eq, gt, inArray, ne, or, sql } from 'drizzle-orm'
-import { db, withTenant } from '../../db'
+import { and, count, eq, gt, inArray, ne, or, sql, type SQL } from 'drizzle-orm'
+import { afterCommit, db, retryingTransaction, withTenant } from '../../db'
+import { isRetryableAbort } from '../../db/retryable-abort'
 import { tenantForPaymentIntent } from '../../db/routing'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
 import { bookings } from '../../db/schema/bookings'
@@ -41,20 +41,28 @@ import {
 import { classes, ptSessions, workshops, workshopTiers, workshopTierDays, workshopDays } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
-import { requireTenantUrl } from '../tenants/urls'
-import { paymentOnPlatformAccount, stripeForProviderAccount } from '../../lib/stripe'
+import { now as clockNow } from '../../lib/clock'
+import type Stripe from 'stripe'
+import { paymentOnPlatformAccount, stripeForProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { outbound } from '../../lib/outbound'
-import { reportError } from '../../shared/logger'
-import { toCents } from '../../shared/money'
+import { logger, reportError } from '../../shared/logger'
+import { toCents, toSgd } from '../../shared/money'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { cancelBooking } from '../bookings/cancel'
+import { lockForCancel } from '../bookings/lock-for-cancel'
+import type { Tx } from '../schedule/roster'
 import { closeCorporateRequestsForRefund } from '../corporate/requests'
 import { refundPromoCodeRedemption } from '../packages/promo-redemption'
 import { sendTemplatedEmail } from '../notifications/send'
+import { sendPurchaseRefundedEmail } from '../notifications/send-notices'
+import { tenantTimezone } from '../tenants/tenants'
 import {
+  amountReturnedCents,
   heldPayments,
+  type PaymentEvidence,
   REFUND_IN_FLIGHT_MS,
   refundInFlight,
+  refundIncompleteSql,
   refundProgress,
   type RefundProgress,
 } from './balance'
@@ -63,6 +71,7 @@ import {
   markPurchaseRefunded,
   paymentsForPurchase,
   purchaseById,
+  restateBalanceOnPartRefund,
   type PurchasePayment,
   type PurchaseRow,
 } from './purchases'
@@ -75,38 +84,27 @@ import {
 } from './refund-notice'
 
 /**
- * The refunded member's own account page, on their own studio's app.
- *
- * A function and not a module constant, which is the substance of the change
- * rather than a style choice: a constant can only be built from a
- * platform-wide origin, and this email is sent to a member of whichever studio
- * took the money. One studio's `/account` is not a page another studio's member
- * can even sign into.
- */
-const accountUrlFor = (tenantId: string) =>
-  requireTenantUrl('client', tenantId).then(base => `${base}/account`)
-
-/**
  * Is there money at the provider to give back?
  *
  * Read off the Purchase's own Balance, which is derived from the payment rows
  * and means *money currently held*: a comp grant, a $0 trial and a Promo Code
  * that took the total to zero never reached the provider and hold nothing, and
- * a Purchase already refunded has been zeroed by `markPurchaseRefunded`. It is
- * the same question the payment intent used to answer by being non-null, asked
- * of the record that now owns the money.
+ * a Purchase already refunded has been zeroed by `markPurchaseRefunded`. The
+ * record that owns the money is asked, not the payment intent.
  */
 const holdsMoney = (amountPaidSgd: string | null): boolean =>
   amountPaidSgd != null && toCents(amountPaidSgd) > 0
 
 export interface RefundState {
+  /** The Purchase that paid for the package, which the bell links to. */
+  purchaseId: string | null
   /** There is money at the provider to give back. */
   refundable: boolean
   attendedCount: number
   /** Null when the purchase is **Untouched** — there is nothing to warn about. */
   notice: string | null
   /**
-   * How many payments the Refund will return (#93).
+   * How many payments the Refund will return.
    *
    * A Purchase settled with two cards is unwound by two provider calls, so two
    * returns appear on the studio's statement and two on the member's. The admin
@@ -119,7 +117,7 @@ export interface RefundState {
   /** What the Refund gives back: the whole Purchase, however many cards it came in on. */
   amountSgd: string
   /**
-   * Whether the Cross-Location Add-On goes back with it (#275). True when it was
+   * Whether the Cross-Location Add-On goes back with it. True when it was
    * bought with the plan, in the same charge; false when it was bought later on
    * a Purchase of its own, which dies with the plan and is not returned; null
    * when the plan has none.
@@ -129,6 +127,8 @@ export interface RefundState {
   upcomingBookingCount: number
   /** The Promo Code the Refund hands back, or null when none was used. */
   promoCode: string | null
+  /** The admin has to send the money back themselves — see `HeldPayments`. */
+  byHand: boolean
 }
 
 /**
@@ -188,20 +188,23 @@ export async function refundStatesFor(
     separatelyBoughtAddOns(tenantId, pkgIds),
   ])
 
+  const timezone = await tenantTimezone(tenantId)
   const out: Record<string, RefundState> = {}
   for (const r of rows) {
     const count = Number(r.count ?? 0)
     const h = r.purchaseId ? held.get(r.purchaseId) : undefined
     out[r.id] = {
+      purchaseId: r.purchaseId,
       refundable: holdsMoney(r.amountPaidSgd),
       attendedCount: count,
-      notice: attendedNotice(count, r.since ? new Date(r.since) : null),
+      notice: attendedNotice(count, r.since ? new Date(r.since) : null, timezone),
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       amountSgd: r.amountPaidSgd ?? '0.00',
       addOnIncluded: r.crossLocationPaidSgd == null ? null : !separateAddOns.has(r.id),
       upcomingBookingCount: upcoming.get(r.id) ?? 0,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
+      byHand: h?.byHand ?? false,
     }
   }
   return out
@@ -212,6 +215,12 @@ export interface HeldPayments {
   /** How many payments a Refund will return — one line each on the statement. */
   count: number
   progress: RefundProgress
+  /**
+   * Some of it was paid by PayNow, straight to the studio. No provider can
+   * return that, so the admin sends it back from the studio's own bank and the
+   * Refund only records it. The dialog says so before they press.
+   */
+  byHand: boolean
 }
 
 /**
@@ -234,7 +243,7 @@ export async function heldPaymentsFor(
   if (ids.length === 0) return new Map()
   // A string, not a Date: a raw `sql` parameter is not run through the column's
   // mapper, and postgres-js will not serialise a bare Date there.
-  const inFlightSince = new Date(Date.now() - REFUND_IN_FLIGHT_MS).toISOString()
+  const inFlightSince = new Date(clockNow().getTime() - REFUND_IN_FLIGHT_MS).toISOString()
   const held = sql`${stripePayments.status} in ('succeeded', 'pending')`
   const rows = await db
     .select({
@@ -242,6 +251,7 @@ export async function heldPaymentsFor(
       held: sql<number>`count(*) filter (where ${held})::int`,
       heldRequested: sql<number>`count(*) filter (where ${held} and ${stripePayments.refundRequestedAt} > ${inFlightSince})::int`,
       refunded: sql<number>`count(*) filter (where ${stripePayments.status} = 'refunded')::int`,
+      byHand: sql<boolean>`coalesce(bool_or(${held} and ${stripePayments.provider} = 'paynow'), false)`,
     })
     .from(stripePayments)
     .where(
@@ -259,9 +269,121 @@ export async function heldPaymentsFor(
         heldRequested: Number(r.heldRequested ?? 0),
         refunded: Number(r.refunded ?? 0),
       }
-      return [r.purchaseId, { count: counts.held, progress: refundProgress(counts) }]
+      return [r.purchaseId, { count: counts.held, progress: refundProgress(counts), byHand: r.byHand }]
     }),
   )
+}
+
+/**
+ * A Purchase whose Refund an admin has to look at, read off the same
+ * payment rows, the same `refundProgress` and the same `REFUND_IN_FLIGHT_MS` as
+ * the Refund screens, but across the studio and at `now` (the app clock).
+ *
+ * `incomplete` is `refundProgress` saying so (as `refundIncompleteSql`, its SQL twin). `stale` is a payment a Refund
+ * asked for more than a day ago that is still held: Stripe never confirmed it,
+ * and `refundInFlight` has stopped believing it. A press of Refund re-issues
+ * those, which stamps them afresh, so the Purchase leaves the list.
+ */
+export interface RefundNeedingAdmin {
+  purchaseId: string
+  clientId: string
+  clientName: string
+  itemName: string
+  /** `incomplete`: how many payments are back or asked for, of how many in all. */
+  returnedCount: number
+  paymentCount: number
+  incomplete: boolean
+  /** The money still held with a day-old ask against it; null when none is. */
+  stale: { amountSgd: string; since: Date } | null
+  /** When the Refund last asked the provider for anything. */
+  lastAskedAt: Date
+}
+
+/**
+ * The Purchases whose Refund an admin has to look at, one grouped row each, with
+ * `incomplete` and `staleCount` computed in SQL: `refundsNeedingAdmin` reads the
+ * rows and `countRefundsNeedingAdmin` counts them, so what needs an admin is
+ * written once. A Purchase is a candidate when some payment is held and a Refund
+ * has asked for one or one is back; it needs an admin when it is `incomplete`
+ * (`refundIncompleteSql`, the twin of `refundProgress`) or has a stale ask.
+ */
+function refundCandidates(tenantId: string, now: Date) {
+  // A string, not a Date: see `heldPaymentsFor`.
+  const cutoff = new Date(now.getTime() - REFUND_IN_FLIGHT_MS).toISOString()
+  const held = sql`${stripePayments.status} in ('succeeded', 'pending')`
+  const asked = sql`${stripePayments.refundRequestedAt} is not null`
+  const heldN = sql<number>`count(*) filter (where ${held})::int`
+  const heldRequestedN = sql<number>`count(*) filter (where ${held} and ${stripePayments.refundRequestedAt} > ${cutoff})::int`
+  const refundedN = sql<number>`count(*) filter (where ${stripePayments.status} = 'refunded')::int`
+  const staleN = sql<number>`count(*) filter (where ${held} and ${stripePayments.refundRequestedAt} <= ${cutoff})::int`
+  const incomplete = refundIncompleteSql({ held: heldN, heldRequested: heldRequestedN, refunded: refundedN })
+  return db
+    .select({
+      purchaseId: stripePayments.purchaseId,
+      clientId: purchases.clientId,
+      clientName: clients.name,
+      itemName: sql<string | null>`${purchases.metadata}->>'item_name'`.as('item_name'),
+      held: heldN.as('held'),
+      heldRequested: heldRequestedN.as('held_requested'),
+      refunded: refundedN.as('refunded'),
+      staleCount: staleN.as('stale_count'),
+      incomplete: sql<boolean>`${incomplete}`.as('incomplete'),
+      staleAmount: sql<string | null>`sum(${stripePayments.amountSgd}) filter (where ${held} and ${stripePayments.refundRequestedAt} <= ${cutoff})`.as('stale_amount'),
+      staleSince: sql<string | null>`min(${stripePayments.refundRequestedAt}) filter (where ${held} and ${stripePayments.refundRequestedAt} <= ${cutoff})`.as('stale_since'),
+      lastAskedAt: sql<string | null>`max(${stripePayments.refundRequestedAt})`.as('last_asked_at'),
+    })
+    .from(stripePayments)
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
+    .innerJoin(clients, eq(clients.id, purchases.clientId))
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        inArray(stripePayments.status, ['succeeded', 'pending', 'refunded']),
+        // A payment with no purchase or a purchase with no member has nobody to name.
+        sql`${stripePayments.purchaseId} is not null and ${purchases.clientId} is not null`,
+      ),
+    )
+    .groupBy(stripePayments.purchaseId, purchases.clientId, clients.name, purchases.metadata)
+    .having(
+      sql`count(*) filter (where ${held}) > 0
+        and (count(*) filter (where ${held} and ${asked}) > 0 or count(*) filter (where ${stripePayments.status} = 'refunded') > 0)
+        and (${incomplete} or ${staleN} > 0)`,
+    )
+}
+
+/** How many Purchases have a Refund stopped part-way (`incomplete`) or a day-old ask Stripe never confirmed (`stale`). */
+export async function countRefundsNeedingAdmin(
+  tenantId: string,
+  now: Date,
+  which: 'incomplete' | 'stale',
+): Promise<number> {
+  const candidates = refundCandidates(tenantId, now).as('refund_candidates')
+  const [row] = await db
+    .select({ n: count() })
+    .from(candidates)
+    .where(which === 'incomplete' ? eq(candidates.incomplete, true) : gt(candidates.staleCount, 0))
+  return Number(row?.n ?? 0)
+}
+
+export async function refundsNeedingAdmin(tenantId: string, now: Date): Promise<RefundNeedingAdmin[]> {
+  const rows = await refundCandidates(tenantId, now)
+  const out: RefundNeedingAdmin[] = []
+  for (const r of rows) {
+    if (!r.purchaseId || !r.clientId) continue
+    const stale = r.staleCount > 0 && r.staleAmount && r.staleSince ? { amountSgd: r.staleAmount, since: new Date(r.staleSince) } : null
+    out.push({
+      purchaseId: r.purchaseId,
+      clientId: r.clientId,
+      clientName: r.clientName,
+      itemName: r.itemName || 'Purchase',
+      returnedCount: r.refunded + r.heldRequested,
+      paymentCount: r.held + r.refunded,
+      incomplete: r.incomplete,
+      stale,
+      lastAskedAt: new Date(r.lastAskedAt ?? r.staleSince ?? now),
+    })
+  }
+  return out
 }
 
 /**
@@ -396,12 +518,12 @@ export async function issueRefund(args: {
 
 /**
  * Every workshop purchase this member holds, with what the portal shows beside
- * its Refund button (§14, issue #36). A workshop's booking **is** the purchase —
+ * its Refund button (§14). A workshop's booking **is** the purchase —
  * there is no `client_packages` row for it — so `refundable`/`notice` are
  * computed straight off the one booking rather than via `refundStatesFor`.
  *
  * Listed: every `confirmed` booking, and every booking cancelled **without its
- * money going back** whose Purchase still holds some (#272) — which is what
+ * money going back** whose Purchase still holds some — which is what
  * cancelling a Workshop leaves behind. The Workshop's cancel refunds nobody, so
  * this card is where the admin returns each member's money; hiding the row the
  * moment the Workshop was cancelled left the provider's dashboard as the only
@@ -411,6 +533,8 @@ export async function issueRefund(args: {
  */
 export interface WorkshopPurchase {
   bookingId: string
+  /** The Purchase that paid for it, which the bell links to; null for a free place. */
+  purchaseId: string | null
   workshopName: string
   tierName: string | null
   amountPaidSgd: string
@@ -428,6 +552,92 @@ export interface WorkshopPurchase {
   refundAmountSgd: string
   /** The Promo Code the Refund hands back, or null when none was used. */
   promoCode: string | null
+  /** The admin has to send the money back themselves — see `HeldPayments`. */
+  byHand: boolean
+}
+
+/** A place in a cancelled Workshop whose money has not come back: the Purchase still holds money. */
+const cancelledAndUnrefunded = () =>
+  and(eq(bookings.state, 'cancelled'), eq(bookings.refundOutcome, 'n_a'), gt(purchases.amountPaidSgd, '0'))
+
+/**
+ * A paid place in a cancelled Workshop that nobody has refunded, one per
+ * booking. A Refund already asked for is not "hasn't been refunded": it is on
+ * its way, or `refund_unconfirmed` once a day old.
+ */
+export interface UnrefundedWorkshopPlace {
+  bookingId: string
+  purchaseId: string
+  clientId: string
+  clientName: string
+  workshopId: string
+  workshopName: string
+  amountSgd: string
+  cancelledAt: Date
+}
+
+/**
+ * The one rule for an unrefunded place: a workshop place cancelled with money
+ * still on it and no Refund already asked for. The list and the count both read
+ * it; `extra` narrows both alike (a dismissal, one booking).
+ */
+const unrefundedPlaceWhere = (tenantId: string, extra?: SQL) =>
+  and(
+    eq(bookings.tenantId, tenantId),
+    eq(bookings.kind, 'workshop'),
+    cancelledAndUnrefunded(),
+    sql`not exists (
+      select 1 from ${stripePayments}
+      where ${stripePayments.purchaseId} = ${purchases.id}
+        and ${stripePayments.status} in ('succeeded', 'pending')
+        and ${stripePayments.refundRequestedAt} is not null
+    )`,
+    extra,
+  )
+
+/** How many unrefunded places there are, in SQL, by the rule the list reads. */
+export async function countUnrefundedWorkshopPlaces(tenantId: string, extra?: SQL): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(bookings)
+    .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
+    .innerJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .innerJoin(clients, eq(clients.id, bookings.clientId))
+    .where(unrefundedPlaceWhere(tenantId, extra))
+  return Number(row?.n ?? 0)
+}
+
+export async function listUnrefundedWorkshopPlaces(
+  tenantId: string,
+  extra?: SQL,
+): Promise<UnrefundedWorkshopPlace[]> {
+  const rows = await db
+    .select({
+      bookingId: bookings.id,
+      purchaseId: purchases.id,
+      clientId: bookings.clientId,
+      clientName: clients.name,
+      workshopId: workshops.id,
+      workshopName: workshops.name,
+      amountSgd: purchases.amountPaidSgd,
+      cancelledAt: bookings.cancelledAt,
+      bookedAt: bookings.bookedAt,
+    })
+    .from(bookings)
+    .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
+    .innerJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .innerJoin(clients, eq(clients.id, bookings.clientId))
+    .where(unrefundedPlaceWhere(tenantId, extra))
+  return rows.map(r => ({
+    bookingId: r.bookingId,
+    purchaseId: r.purchaseId,
+    clientId: r.clientId,
+    clientName: r.clientName,
+    workshopId: r.workshopId,
+    workshopName: r.workshopName,
+    amountSgd: r.amountSgd ?? '0.00',
+    cancelledAt: r.cancelledAt ?? r.bookedAt,
+  }))
 }
 
 export async function listWorkshopPurchases(
@@ -459,11 +669,7 @@ export async function listWorkshopPurchases(
         eq(bookings.kind, 'workshop'),
         or(
           eq(bookings.state, 'confirmed'),
-          and(
-            eq(bookings.state, 'cancelled'),
-            eq(bookings.refundOutcome, 'n_a'),
-            gt(purchases.amountPaidSgd, '0'),
-          ),
+          cancelledAndUnrefunded(),
         ),
       ),
     )
@@ -495,6 +701,7 @@ export async function listWorkshopPurchases(
     promoCodesFor(tenantId, rows.map(r => r.purchaseId)),
   ])
 
+  const timezone = await tenantTimezone(tenantId)
   return rows.map(r => {
     const count = r.checkInState === 'attended' || r.checkInState === 'no_show' ? 1 : 0
     const h = r.purchaseId ? held.get(r.purchaseId) : undefined
@@ -502,8 +709,10 @@ export async function listWorkshopPurchases(
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       refundAmountSgd: r.purchasePaidSgd ?? '0.00',
+      byHand: h?.byHand ?? false,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
       bookingId: r.bookingId,
+      purchaseId: r.purchaseId,
       workshopName: r.workshopName,
       tierName: r.tierName,
       amountPaidSgd: r.amountPaidSgd ?? '0.00',
@@ -511,7 +720,7 @@ export async function listWorkshopPurchases(
       purchasedAt: r.purchasedAt,
       cancelled: r.state === 'cancelled',
       refundable: holdsMoney(r.purchasePaidSgd),
-      refundNotice: attendedNotice(count, r.tierId ? sinceByTier.get(r.tierId) ?? null : null),
+      refundNotice: attendedNotice(count, r.tierId ? sinceByTier.get(r.tierId) ?? null : null, timezone),
     }
   })
 }
@@ -562,12 +771,12 @@ export async function issueWorkshopRefund(args: {
 }
 
 /**
- * The provider call itself, **on the account the money came in on** (#97).
+ * The provider call itself, **on the account the money came in on**.
  *
  * Not the account the studio sells on today — no provider hands a payment
  * intent across accounts — so the account comes off the payment row rather than
  * off the Tenant. `null` there is the platform's own account, which this app no
- * longer holds a key for (#293): such a payment is refused as
+ * longer holds a key for: such a payment is refused as
  * `payment_on_platform_account` and returned from the Stripe dashboard instead.
  *
  * Keyed on the payment intent, which is the money path's only real guard — the
@@ -593,7 +802,7 @@ export async function refundAtProvider(
 }
 
 /**
- * What one press of a Refund button did at the provider (#275).
+ * What one press of a Refund button did at the provider.
  *
  * `complete` is false when the provider refused a payment after taking an
  * earlier one: the Refund is half-issued, and the admin has to be told so
@@ -615,6 +824,8 @@ export interface IssuedRefund {
    */
   requestedCount: number
   complete: boolean
+  /** The studio has to send this money back itself: it was paid by PayNow (see `HeldPayments`). */
+  byHand: boolean
 }
 
 /** A Refund aimed at a plan or a booking, which carries the studio-rule override. */
@@ -648,15 +859,23 @@ async function returnEveryPayment(
   if (toReturn.length === 0) throw new ConflictError('refund_processing')
 
   // Before any of them goes back: a payment recorded against the platform
-  // account (#293) cannot be returned from here, and finding that out on the
+  // account cannot be returned from here, and finding that out on the
   // second payment would leave the first already returned — a Refund half-done
   // on purpose. The admin is told where it can be issued instead.
-  if (toReturn.some(p => p.providerAccountId == null)) throw paymentOnPlatformAccount()
+  if (toReturn.some(p => p.provider === 'stripe' && p.providerAccountId == null)) throw paymentOnPlatformAccount()
 
   const covered = held.length + payments.filter(p => p.status === 'refunded').length
   const alreadyAsked = covered - toReturn.length
   const paymentIntentIds: string[] = []
   for (const payment of toReturn) {
+    // Paid straight to the studio by PayNow: there is no provider to ask, and
+    // no `charge.refunded` will come. The admin sends the money back from the
+    // studio's own bank, as the dialog tells them, and the unwind runs now.
+    if (payment.provider === 'paynow') {
+      await unwindRefundForTenant(payment.paymentIntentId)
+      paymentIntentIds.push(payment.paymentIntentId)
+      continue
+    }
     try {
       await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId)
     } catch (err) {
@@ -679,6 +898,7 @@ async function returnEveryPayment(
     paymentCount: covered,
     requestedCount,
     complete: requestedCount === covered,
+    byHand: toReturn.some(p => p.provider === 'paynow'),
   }
 }
 
@@ -759,7 +979,7 @@ async function refundPurchaseAndAudit(args: {
 }
 
 /**
- * Refund a Purchase that was part-paid and **never granted** (#95).
+ * Refund a Purchase that was part-paid and **never granted**.
  *
  * The money's only way out. A member who part-pays and never comes back leaves
  * the studio holding real cash against an entitlement that does not exist, and
@@ -781,7 +1001,15 @@ export async function issueOpenPurchaseRefund(args: {
   reason: string
   actorStaffId: string
 }): Promise<IssuedRefund & { returnedSgd: string }> {
-  const purchase = await purchaseById(args.tenantId, args.purchaseId)
+  // Held for the rest of the request, as a Resume holds it (`lockPurchase` in
+  // open-purchases.ts): a member minting a new payment page and this ending the
+  // one it finds cannot interleave, so the page ended below is the live one.
+  const [purchase] = await db
+    .select()
+    .from(purchases)
+    .where(and(eq(purchases.tenantId, args.tenantId), eq(purchases.id, args.purchaseId)))
+    .limit(1)
+    .for('update')
   if (!purchase) throw new NotFoundError('purchase_not_found')
   // Only an ungranted Purchase comes through here. A `paid` one delivered
   // something and is refunded through the plan or the booking it bought, so
@@ -799,9 +1027,11 @@ export async function issueOpenPurchaseRefund(args: {
   // making it. There is nothing to give back.
   if (held.length === 0) throw new BadRequestError('purchase_not_refundable')
 
+  await endOpenCheckout(args.tenantId, purchase, payments)
+
   const returnedSgd = purchase.amountPaidSgd
   // A part-paid Purchase is exactly the shape that can straddle a studio's move
-  // onto its own account, so each payment goes back where it came in (#97).
+  // onto its own account, so each payment goes back where it came in.
   const issued = await returnEveryPayment(args.tenantId, args.purchaseId, payments)
   const { paymentIntentIds } = issued
   if (paymentIntentIds.length === 0) return { ...issued, returnedSgd }
@@ -838,6 +1068,125 @@ export async function issueOpenPurchaseRefund(args: {
 }
 
 /**
+ * End the payment page open against a part-paid Purchase, before any of its
+ * money goes back (RFD-20).
+ *
+ * The member comes back to a part-paid Purchase through Resume, which leaves a
+ * payment page open against it with no expiry. Refunding the Purchase without
+ * ending that page would leave the member able to pay into a sale the studio
+ * has just closed — and that money would land on an Abandoned Purchase that no
+ * screen lists and no Refund button reaches. So the page dies first, under the
+ * row lock the caller holds, which is also what stops a Resume making another
+ * one in the meantime.
+ *
+ * What the provider says decides the rest, as it does for Resume's own
+ * predecessor (`expirePredecessor` in open-purchases.ts):
+ * - ended now: no payment can arrive on it;
+ * - no longer open, and either expired or unknown on this account: nothing to
+ *   wait for;
+ * - complete and paid, on a payment this Purchase already holds: the Refund
+ *   below returns it with the rest;
+ * - complete and paid on a payment not yet recorded: the money is on its way
+ *   to the studio and the Refund cannot see it, so it is refused as
+ *   `checkout_session_busy` until the payment lands and can be returned with
+ *   the rest;
+ * - anything else — a timeout, an outage: the page is alive and unknown, and
+ *   refused the same way.
+ */
+async function endOpenCheckout(
+  tenantId: string,
+  purchase: PurchaseRow,
+  payments: readonly PurchasePayment[],
+): Promise<void> {
+  const sessionId = purchase.checkoutSessionId
+  if (!sessionId) return
+  const busy = (err: unknown): never => {
+    reportError(err, 'refund held back: the purchase’s payment page could not be ended', {
+      scope: 'refunds',
+      purchaseId: purchase.id,
+      checkoutSessionId: sessionId,
+    })
+    throw new ConflictError('checkout_session_busy', {
+      message:
+        'The member is paying towards this purchase right now. Wait a minute for their payment to land, then refund it.',
+    })
+  }
+  // Stripe's answer for a session that is no longer open, or that this account
+  // never had. Anything else is about the call, and says nothing about the page.
+  const noLongerOpen = (err: unknown) =>
+    (err as { type?: unknown } | null)?.type === 'StripeInvalidRequestError'
+
+  const stripe = await stripeForTenant(tenantId)
+  let session: Stripe.Checkout.Session
+  try {
+    session = await outbound('stripe', 'checkout.sessions.expire', () =>
+      stripe.checkout.sessions.expire(sessionId),
+    )
+  } catch (err) {
+    if (!noLongerOpen(err)) return busy(err)
+    // No longer open — which way it closed is the whole question.
+    try {
+      session = await outbound('stripe', 'checkout.sessions.retrieve', () =>
+        stripe.checkout.sessions.retrieve(sessionId),
+      )
+    } catch (retrieveErr) {
+      if (noLongerOpen(retrieveErr)) return
+      return busy(retrieveErr)
+    }
+  }
+  if (session?.status !== 'complete' || session.payment_status === 'unpaid') return
+  const intent =
+    typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id
+  if (intent && !payments.some(p => p.paymentIntentId === intent)) {
+    busy(new Error(`checkout session ${sessionId} was paid on ${intent}, not yet recorded`))
+  }
+}
+
+/**
+ * Give back a payment that landed on a Purchase already closed by a Refund
+ * (RFD-21).
+ *
+ * A Refund is the whole Purchase, so money reaching it after its Refund belongs
+ * to that Refund too. Refunding from the portal ends the member's payment page
+ * first (`endOpenCheckout`), but a Refund issued from the provider's dashboard
+ * cannot, and a page paid on in that gap would leave the studio holding money
+ * against a Purchase that is closed — listed nowhere, refundable from nowhere.
+ * So it is returned here, on the account it was paid on, and its own
+ * `charge.refunded` stamps it back like any other.
+ *
+ * The caller has recorded the payment as `succeeded`, so the money is on the
+ * ledger before it is asked back. A payment already back, or with its return
+ * already asked for, is left alone: a redelivery asks the provider nothing. A
+ * provider that refuses throws, so the delivery fails and is retried rather
+ * than the money being left where nobody can see it.
+ */
+export async function returnLatePayment(
+  tenantId: string,
+  purchaseId: string,
+  paymentIntentId: string,
+): Promise<void> {
+  const [payment] = await db
+    .select({
+      status: stripePayments.status,
+      providerAccountId: stripePayments.providerAccountId,
+      refundRequestedAt: stripePayments.refundRequestedAt,
+    })
+    .from(stripePayments)
+    .where(
+      and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId)),
+    )
+    .limit(1)
+  if (!payment || payment.status === 'refunded' || refundInFlight(payment.refundRequestedAt)) return
+
+  logger.warn(
+    { scope: 'refunds', tenantId, purchaseId, paymentIntentId },
+    'payment landed on a Purchase already refunded — returning it',
+  )
+  await refundAtProvider(tenantId, paymentIntentId, payment.providerAccountId)
+  await stampRefundRequested(tenantId, paymentIntentId)
+}
+
+/**
  * The unwind, driven by `charge.refunded`. **Every step is a no-op on a second
  * pass** — each write is conditioned on the state it is moving away from, and
  * the only step that cannot be (the email) is gated on the Purchase's flip,
@@ -859,11 +1208,24 @@ export async function unwindRefund(
   // 0034. Everything after runs inside that tenant's context.
   const tenantId = await tenantForPaymentIntent(paymentIntentId, claimedTenantId)
   // An intent this system never recorded: the same silence as a missing row.
+  // One that is recorded later is checked then, and never granted against
+  // (`settleAndMayGrant` in webhook-handler.ts).
   if (!tenantId) return
   return withTenant(tenantId, () => unwindRefundForTenant(paymentIntentId))
 }
 
-async function unwindRefundForTenant(paymentIntentId: string): Promise<void> {
+/**
+ * The unwind for one payment, inside a Tenant context already open. Exported
+ * for the checkout webhook, which meets a charge refunded at the provider
+ * before its payment was recorded — the `charge.refunded` that should have
+ * unwound it found no row — and runs this once it has written the row.
+ */
+export function unwindRefundForTenant(paymentIntentId: string): Promise<void> {
+  // One unit: a deadlock in any of its cancels starts the whole unwind over.
+  return retryingTransaction('Refund unwind', tx => unwindPayment(tx, paymentIntentId))
+}
+
+async function unwindPayment(tx: Tx, paymentIntentId: string): Promise<void> {
   const [payment] = await db
     .select({
       // The provider's event names an intent and nothing else, and the intent is
@@ -881,12 +1243,19 @@ async function unwindRefundForTenant(paymentIntentId: string): Promise<void> {
   if (!payment) return
   const tenantId = payment.tenantId!
 
-  // This payment is back. Stamped before the Purchase is looked at, and NOT as
+  // The Purchase is held before anything is written, so a payment landing on
+  // it at the same moment — a Resume page paid on while this card went back
+  // from the provider's dashboard — waits for this unwind, or this for it, and
+  // neither decides on a copy the other has since changed (RFD-23). Before the
+  // payment row, as every path that holds both takes them.
+  await purchaseById(tenantId, payment.purchaseId, { lock: true })
+
+  // This payment is back. Stamped before the Purchase's status is read, and NOT as
   // the gate for the unwind: the gate is the Purchase's own status, stamped
   // last. A redelivery that arrives after this write still walks the whole
   // unwind, which is what makes a pass that died halfway simply get redone.
   await stampPaymentRefunded(tenantId, paymentIntentId)
-  await unwindPurchase(tenantId, payment.purchaseId)
+  await unwindPurchase(tx, tenantId, payment.purchaseId)
 }
 
 /**
@@ -905,7 +1274,7 @@ async function unwindRefundForTenant(paymentIntentId: string): Promise<void> {
  * half-finished pass is simply redone, and the one non-repeatable act — the
  * member's email — rides on the one atomic write.
  */
-async function unwindPurchase(tenantId: string, purchaseId: string): Promise<void> {
+async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string): Promise<void> {
   const purchase = await purchaseById(tenantId, purchaseId)
   // Already refunded or already abandoned means a redelivery of an event that
   // completed.
@@ -914,6 +1283,7 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
   const payments = await paymentsForPurchase(tenantId, purchaseId)
   const outstanding = heldPayments(payments)
   if (outstanding.length > 0) {
+    await restateBalanceOnPartRefund(tenantId, purchaseId, payments)
     reportError(
       new Error(`purchase ${purchaseId} is part-refunded: ${outstanding.length} payment(s) still held`),
       'refund not complete — some payments not returned',
@@ -934,7 +1304,7 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
     await refundPromoCodeRedemption(tenantId, payment.paymentIntentId)
   }
 
-  // A Purchase that granted nothing (#95). It is still `open` at this point,
+  // A Purchase that granted nothing. It is still `open` at this point,
   // which is precisely the statement that nothing was delivered: the grant runs
   // on settlement, and settlement is what moves a Purchase off `open`. So the
   // whole of the unwind below — voiding a plan, cancelling future bookings,
@@ -942,7 +1312,7 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
   // **abandoned** rather than refunded. Told apart because they are different
   // events: a refund reverses revenue, and this money was never revenue.
   if (purchase.status === 'open') {
-    await abandonPurchase(tenantId, purchase)
+    await abandonPurchase(tenantId, purchase, payments)
     return
   }
 
@@ -958,7 +1328,7 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
   // package paid for, where returning a credit would be meaningless. Here money
   // genuinely went back for this exact booking, which is what the arm is for.
   //
-  // A booking already cancelled with its Workshop (#272) is caught too: the
+  // A booking already cancelled with its Workshop is caught too: the
   // Workshop's cancel gives nobody their money back and records `n_a`, and a
   // Refund issued afterwards is what does — so this is where its outcome
   // becomes `stripe_refunded`. Its cancel time is the Workshop's, and stays.
@@ -1020,9 +1390,26 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
         { scope: 'refunds', purchaseId, corporateRequestId },
       )
     }
-    await markPurchaseRefunded(tenantId, purchaseId)
+    // The winner of the race sends the one email, as for a package below.
+    if (await markPurchaseRefunded(tenantId, purchaseId)) {
+      afterCommit(() => sendPurchaseRefundedEmail(tenantId, purchaseId))
+    }
     return
   }
+
+  await lockForCancel(tx, tenantId, { bookingIds: (await futureBookingsOn(tenantId, pkg.id)).map(t => t.id) })
+
+  // The Void holds the package row from here until it commits, whether or not
+  // the package is still active: the update below matches only an active one,
+  // so on a used-up package it would hold nothing. A return that waits for this
+  // finds the Purchase refunded, which is marked last and commits with it, and
+  // takes nothing back; one that ran first landed before the Void and is
+  // Voided with the package.
+  await db
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, pkg.id)))
+    .for('update')
 
   // `active` is the same lever the nightly expiry sweep already pulls — no new
   // column, and the payment's status records *why* it went down.
@@ -1039,7 +1426,9 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
 
   // Every FUTURE booking the purchase paid for is cancelled. Attended
   // and no-showed bookings stand as history: un-attending a class would rewrite
-  // instructor payroll and the studio's attendance record.
+  // instructor payroll and the studio's attendance record. Read again now the
+  // Void holds the package, so a booking that paid with it just before is
+  // cancelled too.
   const cancelled = await cancelFutureBookings(tenantId, pkg.id)
 
   // The Purchase's status becomes refunded and its Balance goes to zero. Last,
@@ -1049,30 +1438,34 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
   // The member is told. The provider sends its own money receipt; ours is the
   // one that says the plan has ended and names the classes that were cancelled.
   // Cancelling someone's booked classes silently is not acceptable — and this
-  // must never take the unwind down with it, so it swallows.
-  try {
-    const { slug, variables } = composeRefundEmail({
-      clientName: pkg.clientName,
-      packageName: pkg.classPackageName ?? pkg.ptPackageName ?? 'Your package',
-      // What the member gets back is the whole Purchase, which is what the
-      // Balance held a moment ago — however many cards it arrived on.
-      amountSgd: purchase.amountPaidSgd,
-      cancelled,
-      accountUrl: await accountUrlFor(tenantId),
-    })
-    await sendTemplatedEmail({
-      tenantId,
-      slug,
-      recipient: { email: pkg.clientEmail, userId: pkg.clientId, userKind: 'client' },
-      variables,
-    })
-  } catch (err) {
-    reportError(err, 'refund email failed', { scope: 'refunds', purchaseId })
-  }
+  // must never take the unwind down with it, so it swallows. Once committed,
+  // so an unwind run again (`retryingTransaction`) mails nobody twice.
+  afterCommit(async () => {
+    try {
+      const { slug, variables } = composeRefundEmail({
+        clientName: pkg.clientName,
+        packageName: pkg.classPackageName ?? pkg.ptPackageName ?? 'Your package',
+        // What the member gets back is the whole Purchase, however many cards
+        // it arrived on: its total. Not the cached `amount_paid_sgd`, which the
+        // return of an earlier card has already restated to the last card alone.
+        amountSgd: purchase.totalSgd,
+        cancelled,
+        timezone: await tenantTimezone(tenantId),
+      })
+      await sendTemplatedEmail({
+        tenantId,
+        slug,
+        recipient: { email: pkg.clientEmail, userId: pkg.clientId, userKind: 'client' },
+        variables,
+      })
+    } catch (err) {
+      reportError(err, 'refund email failed', { scope: 'refunds', purchaseId })
+    }
+  })
 }
 
 /**
- * Close an ungranted Purchase and tell the member their money is back (#95).
+ * Close an ungranted Purchase and tell the member their money is back.
  *
  * Two steps and no third: the status flip, and the email that rides on winning
  * it. There is deliberately nothing to unwind — no plan to Void, no bookings to
@@ -1083,15 +1476,21 @@ async function unwindPurchase(tenantId: string, purchaseId: string): Promise<voi
  * The flip is last and atomic for the same reason the refund flip is: it is what
  * decides which of two concurrent deliveries sends the one email.
  */
-async function abandonPurchase(tenantId: string, purchase: PurchaseRow): Promise<void> {
-  // Read before the flip zeroes it — this is what the member is being told came
-  // back, and what the portal reconciles against the statement.
-  const returnedSgd = purchase.amountPaidSgd
+async function abandonPurchase(
+  tenantId: string,
+  purchase: PurchaseRow,
+  payments: PaymentEvidence[],
+): Promise<void> {
+  // What the member is being told came back: everything they paid towards it,
+  // read off the payments, every one of which is back by now. Not the cached
+  // `amount_paid_sgd`, which the return of an earlier card has already
+  // restated to the last card alone.
+  const returnedSgd = toSgd(amountReturnedCents(payments))
 
   if (!(await markPurchaseAbandoned(tenantId, purchase.id))) return
 
   // The money has gone back and the Purchase is closed; the only thing left is
-  // telling the member, and a member permanently deleted (#144) is not there to
+  // telling the member, and a member permanently deleted is not there to
   // be told. The sale survives them with their identity removed, so there is no
   // address to write to and nothing further to do.
   if (!purchase.clientId) return
@@ -1106,24 +1505,27 @@ async function abandonPurchase(tenantId: string, purchase: PurchaseRow): Promise
   // The provider sends its own money receipt; ours is the one that says the
   // purchase is closed and that nothing was ever issued on it — which is the
   // question a member who part-paid will otherwise ring the studio to ask. It
-  // must never take the unwind down with it, so it swallows.
-  try {
-    const metadata = purchase.metadata as Record<string, string>
-    const { slug, variables } = composeAbandonedRefundEmail({
-      clientName: client.name,
-      itemName: metadata.item_name || 'your purchase',
-      amountSgd: returnedSgd,
-      accountUrl: await accountUrlFor(tenantId),
-    })
-    await sendTemplatedEmail({
-      tenantId,
-      slug,
-      recipient: { email: client.email, userId: purchase.clientId, userKind: 'client' },
-      variables,
-    })
-  } catch (err) {
-    reportError(err, 'abandoned refund email failed', { scope: 'refunds', purchaseId: purchase.id })
-  }
+  // must never take the unwind down with it, so it swallows. Once committed,
+  // as the refund email is.
+  const clientId = purchase.clientId
+  afterCommit(async () => {
+    try {
+      const metadata = purchase.metadata as Record<string, string>
+      const { slug, variables } = composeAbandonedRefundEmail({
+        clientName: client.name,
+        itemName: metadata.item_name || 'your purchase',
+        amountSgd: returnedSgd,
+      })
+      await sendTemplatedEmail({
+        tenantId,
+        slug,
+        recipient: { email: client.email, userId: clientId, userKind: 'client' },
+        variables,
+      })
+    } catch (err) {
+      reportError(err, 'abandoned refund email failed', { scope: 'refunds', purchaseId: purchase.id })
+    }
+  })
 }
 
 /**
@@ -1146,13 +1548,13 @@ async function stampPaymentRefunded(tenantId: string, paymentIntentId: string): 
 
 /**
  * Record that the provider has taken a Refund for this payment and it is on
- * its way (#275). Only ever reached for a payment with no ask in flight, so it
+ * its way. Only ever reached for a payment with no ask in flight, so it
  * overwrites a stale one — the ask being timed is the one just made.
  */
 async function stampRefundRequested(tenantId: string, paymentIntentId: string): Promise<void> {
   await db
     .update(stripePayments)
-    .set({ refundRequestedAt: new Date() })
+    .set({ refundRequestedAt: clockNow() })
     .where(
       and(
         eq(stripePayments.tenantId, tenantId),
@@ -1166,15 +1568,34 @@ async function stampRefundRequested(tenantId: string, paymentIntentId: string): 
  * Cancel every future booking the voided purchase paid for, through the existing
  * cancel service with a `system` source — so waitlist promotion comes free and
  * there is one cancellation path rather than two.
- *
- * Only `confirmed` and `pending` bookings whose session is still ahead are
- * touched, which is both the history rule and the idempotency: a second pass
- * finds none.
  */
 async function cancelFutureBookings(
   tenantId: string,
   clientPackageId: string,
 ): Promise<CancelledSession[]> {
+  const cancelled: CancelledSession[] = []
+  for (const t of await futureBookingsOn(tenantId, clientPackageId)) {
+    try {
+      // A Voided package takes nothing back whichever way `credit` points: `n_a`.
+      await cancelBooking(tenantId, { bookingId: t.id, source: 'system', credit: 'return', packageVoided: true })
+      cancelled.push({ name: t.name, startsAt: t.startsAt })
+    } catch (err) {
+      if (isRetryableAbort(err)) throw err
+      // One booking that will not cancel — checked in between the read and the
+      // write, most likely — must not strand the rest, nor hold back the email
+      // telling the member their plan has ended. It is reported, loudly: a
+      // confirmed booking left on a Voided package is a seat someone was
+      // refunded for, and a human has to settle it.
+      reportError(err, 'refund could not cancel booking', { scope: 'refunds', bookingId: t.id })
+    }
+  }
+  return cancelled
+}
+
+async function futureBookingsOn(
+  tenantId: string,
+  clientPackageId: string,
+): Promise<Array<{ id: string; name: string; startsAt: Date }>> {
   const now = new Date()
   const [classRows, ptRows] = await Promise.all([
     db
@@ -1206,25 +1627,8 @@ async function cancelFutureBookings(
       ),
   ])
 
-  const targets: Array<{ id: string; name: string; startsAt: Date }> = [
+  return [
     ...classRows.map(r => ({ id: r.id, name: String(r.name), startsAt: r.startsAt })),
     ...ptRows.map(r => ({ id: r.id, name: 'Private session', startsAt: r.startsAt })),
   ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
-
-  const cancelled: CancelledSession[] = []
-  for (const t of targets) {
-    try {
-      // A Voided package takes nothing back whichever way `credit` points: `n_a`.
-      await cancelBooking(tenantId, { bookingId: t.id, source: 'system', credit: 'return', packageVoided: true })
-      cancelled.push({ name: t.name, startsAt: t.startsAt })
-    } catch (err) {
-      // One booking that will not cancel — checked in between the read and the
-      // write, most likely — must not strand the rest, nor hold back the email
-      // telling the member their plan has ended. It is reported, loudly: a
-      // confirmed booking left on a Voided package is a seat someone was
-      // refunded for, and a human has to settle it.
-      reportError(err, 'refund could not cancel booking', { scope: 'refunds', bookingId: t.id })
-    }
-  }
-  return cancelled
 }

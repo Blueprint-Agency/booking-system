@@ -1,15 +1,17 @@
 /**
- * The studio's Receipts as a CSV for its bookkeeper (#390): one row per
+ * The studio's Receipts as a CSV for its bookkeeper: one row per
  * Receipt the admin's filters keep, in the list's own order. A projection of
  * the rows `exportStudioReceipts` reads, as Finance's export is of its screen
  * (`services/finance/csv.ts`). Pure.
  */
-import { sgFormat } from '../../lib/time'
+import { zoneFormat } from '../../lib/studio-time'
+import { csvCell } from '../../shared/csv'
 import { billToAddressLines } from '../billing-details/address'
 import type { StudioReceiptSummary } from './read'
 
 // The studio's own calendar day, sortable as text in a spreadsheet.
-const sgDate = sgFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
+const studioDate = (timezone: string) =>
+  zoneFormat(timezone, 'en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
 
 /** Each kind as the admin's Receipts page names it (fe-portal `receiptKindLabel`). */
 const KIND_LABELS: Record<StudioReceiptSummary['kind'], string> = {
@@ -21,7 +23,7 @@ const KIND_LABELS: Record<StudioReceiptSummary['kind'], string> = {
   corporate_package: 'Corporate package',
 }
 
-export const RECEIPTS_CSV_HEADER = [
+const RECEIPTS_CSV_HEADER = [
   'number',
   'date',
   'member',
@@ -38,27 +40,17 @@ export const RECEIPTS_CSV_HEADER = [
 const oneLine = (bill: StudioReceiptSummary['billTo']): string | null => (bill ? billToAddressLines(bill).join(', ') : null)
 
 /**
- * One cell. A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`,
- * or a tab or carriage return first) is kept as text by a leading apostrophe:
- * a member names themselves, and their name must not become a formula on the
- * bookkeeper's machine. Quoted when it holds a comma, quote or line break.
- */
-function cell(value: string | null): string {
-  if (value == null) return ''
-  const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
-/**
  * The file. A permanently deleted member's Receipt keeps its row, with the
  * member, email and Bill to empty as the Receipt now has them. A Receipt whose
- * Purchase chose no Billing details (#401) has the Bill to columns empty.
+ * Purchase chose no Billing details has the Bill to columns empty. Each date
+ * is the day the Receipt was issued on the studio's clock, `timezone`.
  */
-export function receiptsCsv(rows: readonly StudioReceiptSummary[]): string {
+export function receiptsCsv(rows: readonly StudioReceiptSummary[], timezone: string): string {
+  const date = studioDate(timezone)
   const lines = rows.map(r =>
     [
       r.number,
-      sgDate.format(r.issuedAt),
+      date.format(r.issuedAt),
       r.buyerName,
       r.buyerEmail,
       KIND_LABELS[r.kind],
@@ -68,7 +60,7 @@ export function receiptsCsv(rows: readonly StudioReceiptSummary[]): string {
       r.billTo?.name ?? null,
       oneLine(r.billTo),
     ]
-      .map(cell)
+      .map(csvCell)
       .join(','),
   )
   return [RECEIPTS_CSV_HEADER.join(','), ...lines].join('\r\n')

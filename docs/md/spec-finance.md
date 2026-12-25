@@ -91,8 +91,9 @@ The query half — call it `getFinance(filter)` — unions the money-in sources 
 | Money Event | Read from |
 |---|---|
 | Package purchase (class pack, PT pack, Unlimited Plan, trial) | `client_packages` — `list_price_sgd`, `amount_paid_sgd`, `purchased_at`, `applied_promo_code_id`, `location_id` |
-| Cross-Location Add-On | `client_packages.cross_location_paid_sgd`, as its own row |
-| Workshop ticket | the booking that paid for it, joined to `stripe_payments` |
+| Cross-Location Add-On bought on its own | each settled Purchase of kind `cross_location_add_on`, one row each, at that Purchase's total; where the plan has had only one, at the amount on the plan, which staff can correct. Two bought for one plan are two rows, and a duplicate payment that bought nothing is one too: the studio holds its money until its Refund |
+| Cross-Location Add-On bought with its plan, or attached by staff | `client_packages.cross_location_paid_sgd`, as its own row. Not read while the column records an Add-On bought on its own, which would count it twice: that is so until every such Purchase is refunded and staff attach one afterwards |
+| Workshop ticket | the booking that paid for it, joined to `stripe_payments`; for a permanently deleted member, whose booking is gone, the Purchase the studio keeps (`docs/md/member-data-retention.md`) |
 | Corporate package | `stripe_payments` where kind is `corporate_package`, at status `succeeded` **or** `refunded` — the refund webhook flips the status, and filtering to succeeded would drop the sale out of Gross while its Refund row stayed. List Price equals amount paid |
 | Merch Order | `merch_orders` — the order row, not the payment row, so a free item still counts. List Price equals amount paid |
 | Refund | `stripe_payments.refunded_at` with the amount negated |
@@ -109,13 +110,19 @@ Corporate sessions remain absent from the cost side: neither corporate table car
 
 ### Dates
 
-Accrual. A purchase sits on its payment date, a Refund on its refund date, Instructor Pay on the session's date, a Manual Entry on its own date. A workshop spanning several days uses the first day's start, as payroll already does.
+Accrual. A purchase sits on its payment date, a Refund on its refund date, Instructor Pay on the session's date, a Manual Entry on its own date. A workshop spanning several days uses the first day's start, as payroll already does. A Cross-Location Add-On bought with its plan, or attached by staff, sits on the plan's date; each one bought later, on a Purchase of its own, sits on the date that Purchase settled and is tagged refunded only when that Purchase is. Staff removing it from the plan does not take its row away.
+
+Only money given back from a sale that settled is a Refund: a payment returned while its Purchase was still open (an abandoned Purchase, or one card of a Part Payment given back before the rest was paid) never reached Gross, so it is no Refund row. A permanently deleted member's sales and Refunds stay, naming no one.
 
 No cash-basis view and no payout-run record. See the ADR.
 
+### Entity
+
+Every Money Event is filed under an Entity (`be/CONTEXT.md` § Entity) or under none, read **live** from the current catalogue (`services/finance/entity.ts`), so a package moved to another Entity re-files every sale it made. A package sale and its Add-On take the source package's Entity; a Refund takes the Entity of what its Purchase bought (the plan whose own Purchase it is, a corporate request's package, or, for a standalone Cross-Location Add-On, the plan its payment names); a corporate sale takes the corporate package's; Class pay the class's Class Type's; PT session pay its request's Class Type's, else the package that paid (the one the request debited, or a manual session's first attendee's). Workshop tickets, merch, manual entries and workshop pay are filed under none, as is a sale with no source package. There is no corporate-session pay in Finance, so a corporate package's Entity files its sale and the sale's Refund only. "No entity" is a filter value (`none`), like Unattributed. The `entity` filter applies to the list, the overview and the CSV, and is the one filter the overview honours beyond the period: under it Active Members counts members holding a live package of that Entity (a member holding two counts under each and once for the studio) and Class Popularity counts only that Entity's Class Types.
+
 ### Location
 
-Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which is a first-class filter value and not a null hole. Filtering to a Location excludes Unattributed rows; filtering to Unattributed shows only them.
+Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which is a first-class filter value and not a null hole. A Refund sits under the Location of the sale it reverses (`services/finance/location.ts`), so a Location's Net has its returns taken off; a Refund of an Unattributed sale is Unattributed. Filtering to a Location excludes Unattributed rows; filtering to Unattributed shows only them.
 
 ### Editing
 
@@ -135,7 +142,7 @@ Every pay column is nullable, `class_series_supporting_instructors.pay_sgd` incl
 
 ### API
 
-One admin route surface replacing `/portal/admin/payroll`, taking date range, Type, user search and Location as optional filters, and returning rows, tiles, per-instructor pay totals and the Unpriced count. A sibling `/finance/overview` takes a date range and **nothing else**, and returns the period's headline block; its money half regroups the same rows rather than re-querying them, so a category breakdown cannot disagree with the Gross tile above it. Pay edit, Manual Entry create and Manual Entry delete move across unchanged in shape. Both admin and super-admin get full read and write.
+One admin route surface replacing `/portal/admin/payroll`, taking date range, Type, user search and Location as optional filters, and returning rows, tiles, per-instructor pay totals and the Unpriced count. A sibling `/finance/overview` takes a date range and, since Entities, an Entity, and **nothing else**, and returns the period's headline block; its money half regroups the same rows rather than re-querying them, so a category breakdown cannot disagree with the Gross tile above it. Pay edit, Manual Entry create and Manual Entry delete move across unchanged in shape. Both admin and super-admin get full read and write.
 
 CSV is the same endpoint's rows serialized, not a second query — the file and the screen come from one read.
 

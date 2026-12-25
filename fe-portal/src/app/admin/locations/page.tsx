@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Plus, Archive, RotateCcw, MapPin, Phone, ExternalLink, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, PageHeader, Badge, EmptyState, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import { Button, PageHeader, Badge, EmptyState, LoadFailure, Tabs, TabsList, TabsTrigger } from "@/components/ui";
 import { LocationFormDialog } from "@/components/locations/location-form-dialog";
 import { runsStudio } from "@/lib/staff-role";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -13,7 +13,9 @@ export default function LocationsPage() {
   const {
     role,
     api,
-    locations,
+    manageableLocations: locations,
+    locationsStatus,
+    retryLocations,
     addLocation,
     updateLocation,
     archiveLocation,
@@ -28,21 +30,15 @@ export default function LocationsPage() {
   const archived = locations.filter((l) => l.archivedAt);
 
   async function handleSave(loc: Location) {
-    try {
-      if (locations.some((l) => l.id === loc.id)) {
-        await updateLocation(loc);
-        toast.success("Location updated.");
-      } else {
-        await addLocation(loc);
-        toast.success("Location created.");
-      }
-      setEditing(null);
-      setCreating(false);
-    } catch (err) {
-      const msg =
-        err instanceof ApiError ? `Save failed (HTTP ${err.status}).` : "Save failed.";
-      toast.error(msg);
+    if (editing) {
+      await updateLocation(loc);
+      toast.success("Location updated.");
+    } else {
+      await addLocation(loc);
+      toast.success("Location created.");
     }
+    setEditing(null);
+    setCreating(false);
   }
 
   async function toggleArchive(loc: Location) {
@@ -110,7 +106,19 @@ export default function LocationsPage() {
         }
       />
 
-      {active.length + archived.length > 0 && (
+      {locationsStatus === "failed" && (
+        <LoadFailure
+          what="the studio's locations, archived ones included"
+          detail="Nothing can be edited until they load."
+          onRetry={() => retryLocations()}
+          className="rounded-lg border border-border"
+        />
+      )}
+      {locationsStatus === "loading" && (
+        <p className="text-sm text-muted">Loading locations…</p>
+      )}
+
+      {locationsStatus === "loaded" && active.length + archived.length > 0 && (
         <Tabs value={view} onValueChange={(v) => setView(v as "active" | "archived")} className="mb-6">
           <TabsList>
             <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
@@ -119,7 +127,7 @@ export default function LocationsPage() {
         </Tabs>
       )}
 
-      {active.length === 0 && archived.length === 0 ? (
+      {locationsStatus !== "loaded" ? null : active.length === 0 && archived.length === 0 ? (
         <EmptyState
           title="No locations yet"
           description="Add your first studio location to start scheduling classes."

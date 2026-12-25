@@ -29,8 +29,18 @@ export const waitlistEnabled = (tenantId: string): boolean => isEnabled(tenantId
 
 type Reader = typeof db | Tx
 
+/**
+ * A place in a class's live line. `classpassReservationId` is set on a
+ * ClassPass waiting entry: a ClassPass booking that found the class full,
+ * booked as a ClassPass booking when it gets a seat.
+ */
+export interface WaitingEntry extends LineEntry {
+  classId: string
+  classpassReservationId: string | null
+}
+
 /** The `waiting` rows of these classes that are still live, in no order. */
-async function liveWaiting(reader: Reader, tenantId: string, classIds: string[], now: Date) {
+async function liveWaiting(reader: Reader, tenantId: string, classIds: string[], now: Date): Promise<WaitingEntry[]> {
   if (classIds.length === 0) return []
   return reader
     .select({
@@ -38,6 +48,7 @@ async function liveWaiting(reader: Reader, tenantId: string, classIds: string[],
       classId: waitlistEntries.classId,
       clientId: waitlistEntries.clientId,
       joinedAt: waitlistEntries.joinedAt,
+      classpassReservationId: waitlistEntries.classpassReservationId,
     })
     .from(waitlistEntries)
     .innerJoin(classes, and(eq(classes.tenantId, waitlistEntries.tenantId), eq(classes.id, waitlistEntries.classId)))
@@ -59,7 +70,7 @@ export async function waitingCounts(tenantId: string, classIds: string[], now: D
 }
 
 /** A class's live line, in queue order. Pass the transaction holding the class lock. */
-export async function waitingLine(reader: Reader, tenantId: string, classId: string, now: Date): Promise<LineEntry[]> {
+export async function waitingLine(reader: Reader, tenantId: string, classId: string, now: Date): Promise<WaitingEntry[]> {
   return inLine(await liveWaiting(reader, tenantId, [classId], now))
 }
 
@@ -197,6 +208,8 @@ export interface ClassWaitlistEntry {
   clientName: string
   joinedAt: Date
   position: number
+  /** Set on a ClassPass waiting entry. */
+  classpassReservationId: string | null
 }
 
 /** Several classes' live lines with who is in them, in queue order — the check-in desk's. A class with no line is absent. */
@@ -227,6 +240,7 @@ export async function listForClasses(
         clientName: nameOf.get(e.clientId) ?? '',
         joinedAt: e.joinedAt,
         position: i + 1,
+        classpassReservationId: e.classpassReservationId,
       })),
     )
   }
@@ -260,26 +274,16 @@ export async function listForClass(
     clientName: nameOf.get(e.clientId) ?? '',
     joinedAt: e.joinedAt,
     position: i + 1,
+    classpassReservationId: e.classpassReservationId,
   }))
-}
-
-/** One entry's live position, or null when it is no longer in a line. */
-export async function positionOf(tenantId: string, entryId: string, now: Date = clockNow()): Promise<number | null> {
-  const [entry] = await db
-    .select({ classId: waitlistEntries.classId, status: waitlistEntries.status })
-    .from(waitlistEntries)
-    .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, entryId)))
-    .limit(1)
-  if (!entry || entry.status !== 'waiting') return null
-  return positions(await waitingLine(db, tenantId, entry.classId, now)).get(entryId) ?? null
 }
 
 /* ── Status writes other services make ─────────────────────────────── */
 
 /**
  * The member now holds a seat on the class by some other road than the line —
- * they booked it themselves, or staff booked them — so their place in its line
- * is spent. Without this they would sit in the line holding a seat, counting
+ * they booked it themselves, staff booked them, or a ClassPass booking was
+ * recorded for them — so their place in its line is spent. Without this they would sit in the line holding a seat, counting
  * against its length and in the way of the next promotion.
  */
 export async function settleWaitingOnBooking(
@@ -304,7 +308,6 @@ export async function settleWaitingOnBooking(
     )
 }
 
-/** A whole-class cancel empties its line (§6): every `waiting` entry is `removed`. Returns who was waiting. */
 export async function removeLineForCancelledClass(
   tx: Tx,
   tenantId: string,
@@ -312,18 +315,21 @@ export async function removeLineForCancelledClass(
   staffId: string,
   now: Date,
 ): Promise<string[]> {
-  const removed = await tx
+  const line = await waitingLine(tx, tenantId, classId, now)
+  if (line.length === 0) return []
+  await tx
     .update(waitlistEntries)
     .set({ status: 'removed', resolvedAt: now, resolvedBy: staffId })
     .where(
       and(
         eq(waitlistEntries.tenantId, tenantId),
-        eq(waitlistEntries.classId, classId),
-        eq(waitlistEntries.status, 'waiting'),
+        inArray(
+          waitlistEntries.id,
+          line.map(e => e.id),
+        ),
       ),
     )
-    .returning({ clientId: waitlistEntries.clientId })
-  return removed.map(r => r.clientId)
+  return line.map(e => e.clientId)
 }
 
 /**

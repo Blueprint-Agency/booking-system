@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  PLATFORM_SITE_PATH,
   ROOT_DOMAIN,
   TENANT_HEADER_PREFIX,
   TENANT_ID_HEADER,
   TENANT_SLUG_HEADER,
+  platformSiteRoute,
   renamedTenantUrl,
   tenantSlugFromHost,
 } from "@/lib/tenant-host";
@@ -62,16 +64,27 @@ async function tenantContext(
  */
 function movedResponse(req: NextRequest, slug: string) {
   const { pathname, search } = req.nextUrl;
-  const host = req.headers.get("host") ?? req.nextUrl.host;
-  // Behind a TLS-terminating proxy the request Next sees is plain http; the
-  // scheme the visitor used is the forwarded one.
-  const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const protocol = forwarded ? `${forwarded}:` : req.nextUrl.protocol;
-  return NextResponse.redirect(renamedTenantUrl({ protocol, host, pathname, search }, slug), 308);
+  return NextResponse.redirect(
+    renamedTenantUrl({ ...visitorOrigin(req), pathname, search }, slug),
+    308,
+  );
 }
 
 /**
- * Tenant context only. The proxy does not gate on a session: the member's
+ * The scheme and host the visitor used. Behind a TLS-terminating proxy the
+ * request Next sees is plain http; the visitor's scheme is the forwarded one.
+ */
+function visitorOrigin(req: NextRequest): { protocol: string; host: string } {
+  const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  return {
+    protocol: forwarded ? `${forwarded}:` : req.nextUrl.protocol,
+    host: req.headers.get("host") ?? req.nextUrl.host,
+  };
+}
+
+/**
+ * Tenant context, and the product page on the platform's own address, which has
+ * no Tenant. The proxy does not gate on a session: the member's
  * session is a bearer token in the page's own storage (`lib/member-auth.ts`),
  * which never reaches the edge. The account shell and checkout send a
  * signed-out visitor to `/login`, and the login and register pages send a
@@ -80,6 +93,15 @@ function movedResponse(req: NextRequest, slug: string) {
 export default async function proxy(req: NextRequest) {
   const { headers, blocked } = await tenantContext(req);
   if (blocked) return blocked;
+
+  const route = platformSiteRoute(req.headers.get("host"), req.nextUrl.pathname);
+  if (route === "site") {
+    return NextResponse.rewrite(new URL(PLATFORM_SITE_PATH, req.url), { request: { headers } });
+  }
+  if (route === "home") {
+    const { protocol, host } = visitorOrigin(req);
+    return NextResponse.redirect(`${protocol}//${host}/`);
+  }
   return NextResponse.next({ request: { headers } });
 }
 

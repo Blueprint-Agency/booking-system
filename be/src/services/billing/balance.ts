@@ -2,7 +2,7 @@
  * What a Purchase still owes, decided without a database.
  *
  * A Purchase owns the money; a payment is evidence of part of it. The rule the
- * whole of #89 rests on — **nothing is granted until the Balance reaches
+ * whole ledger rests on — **nothing is granted until the Balance reaches
  * zero** — is one comparison, and it lives here so the webhook, the account
  * page and any later part-payment checkout cannot each carry their own
  * arithmetic and disagree about whether a member has finished paying.
@@ -11,6 +11,8 @@
  * and summing those as floats is how a purchase ends up one cent short of
  * settled and silently ungranted.
  */
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { now as clockNow } from '../../lib/clock'
 import { toCents } from '../../shared/money'
 
 /** A payment row as this module needs to see it — the ledger's own columns. */
@@ -32,7 +34,12 @@ export interface PaymentEvidence {
  * arrives after the flip: it is already in the `succeeded` set, and a set is
  * what this is.
  *
- * A `refunded` or `failed` row counts for nothing.
+ * A `refunded` or `failed` row counts for nothing — **the crediting intent
+ * included**. Only its `pending` row is lifted: a session whose charge was
+ * refunded still reports itself paid, so the provider's redelivery and the
+ * confirmation page's replay both name a refunded payment as the one being
+ * processed, and counting it would settle the Purchase again on money already
+ * back with the member, and grant again what the Refund took away.
  */
 export function amountPaidCents(
   payments: PaymentEvidence[],
@@ -42,12 +49,31 @@ export function amountPaidCents(
   for (const payment of payments) {
     const credited =
       payment.status === 'succeeded' ||
-      (Boolean(creditingIntentId) && payment.paymentIntentId === creditingIntentId)
+      (payment.status === 'pending' &&
+        Boolean(creditingIntentId) &&
+        payment.paymentIntentId === creditingIntentId)
     if (!credited) continue
     counted.set(payment.paymentIntentId, toCents(payment.amountSgd))
   }
   let total = 0
   for (const cents of counted.values()) total += cents
+  return total
+}
+
+/**
+ * What has come back to the member on a Purchase: every payment now
+ * `refunded`, once per intent. Read off the payment rows rather than the
+ * Purchase's cached `amount_paid_sgd`, which a Refund returning one card of
+ * two has already restated to the card still held — so once the last card is
+ * back, the cached figure names that card alone.
+ */
+export function amountReturnedCents(payments: PaymentEvidence[]): number {
+  const returned = new Map<string, number>()
+  for (const payment of payments) {
+    if (payment.status === 'refunded') returned.set(payment.paymentIntentId, toCents(payment.amountSgd))
+  }
+  let total = 0
+  for (const cents of returned.values()) total += cents
   return total
 }
 
@@ -60,8 +86,8 @@ export function amountPaidCents(
  * the money; the flip to `succeeded` waits for the grant on purpose, so a row
  * stuck `pending` is a delivery that died between the two — real money, sitting
  * at the provider. Leaving it out would let the unwind void a plan the studio
- * has been paid for, and would refuse a Refund an admin could have issued
- * before this record existed. Only `refunded` (already back) and `failed`
+ * has been paid for, and would refuse a Refund an admin could have issued.
+ * Only `refunded` (already back) and `failed`
  * (never taken) are out.
  *
  * That makes this a deliberately *wider* set than the one `amountPaidCents`
@@ -80,7 +106,7 @@ export function heldPayments<T extends { status: PaymentEvidence['status'] }>(
 }
 
 /**
- * How far a Refund has got, read off the Purchase's payments (#275).
+ * How far a Refund has got, read off the Purchase's payments.
  *
  * `processing` — the provider has been asked for every payment still held, and
  * the `charge.refunded` that finishes it has not arrived. There is nothing left
@@ -108,6 +134,16 @@ export function refundProgress(c: RefundProgressCounts): RefundProgress {
 }
 
 /**
+ * `refundProgress(...) === 'incomplete'` as a SQL expression over the three
+ * counts, for a query that counts Purchases whose Refund stopped part-way
+ * without loading them. It is the same rule written for a query, kept right
+ * beside it, and a test (ATN-200) runs both over every small combination of
+ * counts so they cannot drift.
+ */
+export const refundIncompleteSql = (c: { held: SQL; heldRequested: SQL; refunded: SQL }): SQL =>
+  sql`(${c.held} > 0 and ${c.heldRequested} < ${c.held} and (${c.heldRequested} > 0 or ${c.refunded} > 0))`
+
+/**
  * How long a Refund the provider accepted counts as on its way.
  *
  * `charge.refunded` normally lands within seconds. A stamp older than this means
@@ -119,8 +155,24 @@ export function refundProgress(c: RefundProgressCounts): RefundProgress {
  */
 export const REFUND_IN_FLIGHT_MS = 24 * 60 * 60 * 1000
 
-export function refundInFlight(requestedAt: Date | null, now: Date = new Date()): boolean {
+export function refundInFlight(requestedAt: Date | null, now: Date = clockNow()): boolean {
   return requestedAt != null && now.getTime() - requestedAt.getTime() < REFUND_IN_FLIGHT_MS
+}
+
+/**
+ * Whether a payment is one staff are giving back: asked for, and either back
+ * already or still held with the ask in flight (`refundInFlight`, as SQL). One
+ * such payment on the Purchase that bought a package stops the package paying
+ * for anything new (be/CONTEXT.md § Refund).
+ *
+ * An ask that came back counts for good, so a Refund that stopped part-way goes
+ * on blocking until staff finish it. A payment returned from the provider's own
+ * dashboard carries no ask and never counts.
+ */
+export const refundUnderwaySql = (p: { status: SQLWrapper; requestedAt: SQLWrapper }, now: Date = clockNow()): SQL<boolean> => {
+  // A string, not a Date: a raw `sql` parameter has no column mapper.
+  const inFlightSince = new Date(now.getTime() - REFUND_IN_FLIGHT_MS).toISOString()
+  return sql<boolean>`(${p.requestedAt} is not null and (${p.status} = 'refunded' or (${p.status} in ('succeeded', 'pending') and ${p.requestedAt} > ${inFlightSince})))`
 }
 
 /** What is left to pay. Never negative — an overpayment owes nothing, not less than nothing. */

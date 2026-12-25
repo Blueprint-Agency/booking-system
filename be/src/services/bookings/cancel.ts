@@ -5,7 +5,7 @@
  * Class + PT only (credit/session bookings). Workshops refund via Stripe and are handled
  * elsewhere.
  *
- *   - Staff source (#320): an admin, on any booking, or an instructor, on a class
+ *   - Staff source: an admin, on any booking, or an instructor, on a class
  *     they may work (`not_your_session` otherwise). Staff choose the credit every
  *     time — `return` puts it back, `keep` moves nothing (`forfeited`). The window
  *     and the cap never decide it, and a staff cancel never counts toward the cap;
@@ -13,8 +13,10 @@
  *   - Client source, class: allowed until the class starts (`class_started` after).
  *     Inside the window it is a Late cancel — the credit is kept. In time, the credit
  *     comes back while the member is under the cap, or always with the cap off
- *     (evaluateCancellation).
+ *     (evaluateCancellation). A class the studio moved to another time under the
+ *     booking is cancelled free until it starts, window and cap or not.
  *   - Client source, PT: refused inside the PT window (`cancellation_window_passed`).
+ *   - Staff source, PT: refused once the session has started (`session_already_started`).
  *   - Unlimited bookings debited 0 credits → nothing to return; seat is released and the
  *     outcome is recorded as `n_a` (not `credit_returned`). See `settleCancel`.
  *
@@ -23,11 +25,10 @@
  * with the cancels it causes (a Package rule change) uses `cancelBookingInTx`.
  */
 import { and, eq } from 'drizzle-orm'
-import { afterCommit, db } from '../../db'
+import { afterCommit, retryingTransaction } from '../../db'
 import { bookings, cancellations } from '../../db/schema/bookings'
-import { classes, ptSessions } from '../../db/schema/schedule'
-import { inboxItems } from '../../db/schema/inbox'
-import { actorOfSource, recordMovement, refundCredits } from '../packages/ledger'
+import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
+import { actorOfSource, keepCredit, refundCredits } from '../packages/ledger'
 import { reverseActivationOnCancel } from '../packages/activation'
 import {
   settleCancel,
@@ -36,14 +37,17 @@ import {
   type StaffCancelSource,
   type StaffCredit,
 } from './refund-outcome'
-import { evaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
-import { promoteFromWaitlist, sendPromotionEmails, type Promotion } from '../waitlist/promote'
+import { lockMemberAndEvaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
+import { lockPromotionHead, promoteFromWaitlist, sendPromotionEmails, type Promotion } from '../waitlist/promote'
 import { assertMayWorkClass } from '../waitlist/staff'
 import type { Tx } from '../schedule/roster'
-import { settleSessionAfterBookingCancel } from '../pt-sessions/manual'
+import { settleSessionAfterBookingCancel, type LockedSessionRequest } from '../pt-sessions/manual'
+import { refuseOnceStarted } from '../pt-sessions/started'
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
-import { sendMemberCancelReturnedEmail } from '../notifications/send-booking-email'
+import { sendMemberCancelForfeitedEmail, sendMemberCancelReturnedEmail, type ForfeitNotice } from '../notifications/send-booking-email'
+import { sendStudioCancelledBookingEmail } from '../notifications/send-notices'
+import { recordPtSessionCancelled } from '../attention/session-updates'
 
 export type { CancelSource, StaffCancelSource, StaffCredit }
 
@@ -83,7 +87,7 @@ export type CancelInput =
     })
   | (CancelBase & {
       /**
-       * The studio's machinery, not a person (#350): a Refund's Void, a
+       * The studio's machinery, not a person: a Refund's Void, a
        * Complimentary Package's Remove, a Package rule change. Settles as a
        * staff cancel does and records no staff member on the cancellation.
        */
@@ -98,6 +102,15 @@ export type CancelInput =
       actorStaffId: string
       credit: StaffCredit
     })
+  | (CancelBase & {
+      /**
+       * The member cancelled on ClassPass, and ClassPass's email said so.
+       * A ClassPass booking spent nothing, so there is nothing to
+       * return or keep: `n_a`. Not the member's own cancel here, so never a
+       * Late cancel and never toward the Cancellation Cap.
+       */
+      source: 'classpass'
+    })
 
 export interface CancelResult {
   refundOutcome: RefundOutcome
@@ -108,12 +121,21 @@ export async function cancelBooking(
   tenantId: string,
   input: CancelInput,
 ): Promise<CancelResult> {
-  const { result, promotions } = await db.transaction(tx => cancelBookingInTx(tx, tenantId, input))
+  // A promotion locks the head of the line's time and packages, and an Admin
+  // act already holding the canceller's package can reach the same head
+  // further on: Postgres aborts one of the two, and it runs again.
+  const { result, promotions, forfeit } = await retryingTransaction('booking cancel', tx => cancelBookingInTx(tx, tenantId, input))
   // Once the request's transaction has committed (`afterCommit`), never inside it.
   if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
   // NTF-09: a member who cancelled in time is told what came back. Never throws.
   if (input.source === 'client' && result.refundFired) {
     afterCommit(() => sendMemberCancelReturnedEmail(tenantId, input.bookingId))
+  }
+  // A member whose cancel kept what the booking spent is told why, instead.
+  if (forfeit) afterCommit(() => sendMemberCancelForfeitedEmail(tenantId, forfeit))
+  // A staff member cancelled it: the member is told the studio did, and what came back.
+  if (input.source === 'admin' || input.source === 'instructor') {
+    afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId: input.bookingId, refundOutcome: result.refundOutcome }))
   }
   return result
 }
@@ -127,11 +149,13 @@ export async function cancelBookingInTx(
   tx: Tx,
   tenantId: string,
   input: CancelInput,
-): Promise<{ result: CancelResult; promotions: Promotion[] }> {
+): Promise<{ result: CancelResult; promotions: Promotion[]; forfeit: ForfeitNotice | null }> {
   const { bookingId, source, packageVoided, studioReason } = input
   const clientId = input.source === 'client' ? input.clientId : undefined
-  const actorStaffId = input.source === 'client' ? undefined : input.actorStaffId
-  const credit = input.source === 'client' ? undefined : input.credit
+  const actorStaffId = 'actorStaffId' in input ? input.actorStaffId : undefined
+  const credit = 'credit' in input ? input.credit : undefined
+
+  const parent = await lockParentOf(tx, tenantId, bookingId)
 
   // 1. Lock the booking row.
   const [bk] = await tx
@@ -146,6 +170,8 @@ export async function cancelBookingInTx(
       checkInState: bookings.checkInState,
       seat: bookings.seat,
       used: bookings.creditsOrSessionsUsed,
+      bookedVia: bookings.source,
+      classMovedAt: bookings.classMovedAt,
     })
     .from(bookings)
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
@@ -155,6 +181,13 @@ export async function cancelBookingInTx(
   if (!bk) throw new NotFoundError('booking_not_found')
   if (source === 'client' && clientId && bk.clientId !== clientId) {
     throw new ForbiddenError('not_your_booking')
+  }
+  // A ClassPass booking is the member's to cancel on ClassPass, whose
+  // cancellation email cancels it here; staff can still cancel it.
+  if (source === 'client' && bk.bookedVia === 'classpass') {
+    throw new ConflictError('classpass_booking_cancel_on_classpass', {
+      message: 'This booking was made on ClassPass. Cancel it in the ClassPass app.',
+    })
   }
   // An instructor cancels on the classes they lead; a private session's
   // booking is cancelled as a PT request, not here.
@@ -170,47 +203,29 @@ export async function cancelBookingInTx(
 
   const cancelKind: 'class' | 'pt' = bk.kind === 'class' ? 'class' : 'pt'
 
-  // 2. Load + lock the session to read its start time (race-safe vs admin bulk cancel).
-  let sessionStartsAt: Date
-  if (bk.kind === 'class') {
-    const [cls] = await tx
-      .select({
-        startsAt: classes.startsAt,
-        mainInstructorId: classes.mainInstructorId,
-      })
-      .from(classes)
-      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, bk.classId!)))
-      .for('update')
-      .limit(1)
-    if (!cls) throw new NotFoundError('class_not_found')
-    if (source === 'instructor') assertMayWorkClass({ role: 'instructor', staffId: actorStaffId! }, cls)
-    sessionStartsAt = cls.startsAt
-  } else {
-    const [pt] = await tx
-      .select({ startsAt: ptSessions.startsAt })
-      .from(ptSessions)
-      .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, bk.ptSessionId!)))
-      .for('update')
-      .limit(1)
-    if (!pt) throw new NotFoundError('pt_session_not_found')
-    sessionStartsAt = pt.startsAt
+  if (parent?.kind !== bk.kind) throw new NotFoundError(bk.kind === 'class' ? 'class_not_found' : 'pt_session_not_found')
+  if (source === 'instructor' && parent.kind === 'class') {
+    assertMayWorkClass({ role: 'instructor', staffId: actorStaffId! }, parent)
   }
+  const sessionStartsAt = parent.startsAt
 
   // 3. Evaluate the refund decision.
   const now = clockNow()
+  if (cancelKind === 'pt' && source === 'admin') refuseOnceStarted(sessionStartsAt, now)
   const evaluation =
     source !== 'client'
       ? undefined
-      : await evaluateCancellation({
+      : await lockMemberAndEvaluateCancellation({
           tenantId,
           clientId: bk.clientId,
           kind: cancelKind,
           sessionStartsAt,
           now,
+          classMoved: bk.classMovedAt !== null,
         })
 
   // A member's PT session is a HARD deadline: inside its window — or after it
-  // has started — the cancel is rejected outright. A class is not (#318): inside
+  // has started — the cancel is rejected outright. A class is not: inside
   // its window it goes through as a Late cancel, and only a class that has
   // started is refused, by the evaluation above. Staff bypass both.
   if (source === 'client' && cancelKind === 'pt' && !evaluation!.wasWithinWindow) {
@@ -220,15 +235,17 @@ export async function cancelBookingInTx(
   }
 
   const used = bk.used ?? 0
-
   // Unlimited bookings used 0 credits → nothing to return; record n_a, not
   // credit_returned. A Voided package takes the same arm for the same reason:
-  // there is no longer anything to return the credit to.
+  // there is no longer anything to return the credit to. A Refund's own unwind
+  // says so up front (`packageVoided`); a booking the Void left standing (its
+  // class already running) and cancelled later is found out by the ledger when
+  // it holds the package (step 4), never by a read made before.
   // A class cancel never touches `expires_at`: Activation is one-way (§3), from
   // any actor, and staff return a plan to Dormant by hand through the portal
   // expiry dialog. A PT booking on the session that Activated its package is
   // the one exception (step 4b).
-  const { refundOutcome, refundFired } = settleCancel({
+  let { refundOutcome, refundFired } = settleCancel({
     kind: cancelKind,
     source,
     evaluation,
@@ -242,12 +259,15 @@ export async function cancelBookingInTx(
   const wasWithinWindow =
     evaluation?.wasWithinWindow ?? (await staffCancelInTime(tenantId, cancelKind, sessionStartsAt, now))
 
+  const freesOnlineSeat = bk.kind === 'class' && bk.seat === 'online'
+  if (freesOnlineSeat) await lockPromotionHead(tx, tenantId, bk.classId!, bk.clientPackageId, now)
+
   // 4. Return the credit/session to the originating package. The ledger also
-  // re-derives `active`, so a bundle emptied to zero becomes spendable again
-  // (it used to come back with credits but flagged unusable) — and writes the
+  // re-derives `active`, so a bundle emptied to zero becomes spendable again,
+  // and writes the
   // credit-movement audit row (traceability per backend-architecture §4).
   if (refundFired) {
-    await refundCredits(tx, {
+    const { landed } = await refundCredits(tx, {
       tenantId,
       clientId: bk.clientId,
       clientPackageId: bk.clientPackageId!,
@@ -258,23 +278,31 @@ export async function cancelBookingInTx(
       actor: actorOfSource(source),
       actedByStaffId: actorStaffId ?? null,
     })
+    // The package was Voided while this cancel waited for it: nothing came back.
+    if (!landed) {
+      refundFired = false
+      refundOutcome = 'n_a'
+    }
   } else if (refundOutcome === 'forfeited' && used > 0 && bk.clientPackageId) {
     // A Late cancel, an over-cap one or a staff Keep credit: the balance stays
-    // as it is, and the history says where the credit went.
-    await recordMovement(tx, {
+    // as it is, and the history says where the credit went. A Voided package
+    // has none to keep, so the cancel settles `n_a`.
+    const kept = await keepCredit(tx, {
       tenantId,
       clientId: bk.clientId,
       clientPackageId: bk.clientPackageId,
-      cause: 'kept',
       bookingId: bk.id,
       actor: actorOfSource(source),
       actedByStaffId: actorStaffId ?? null,
     })
+    if (!kept) refundOutcome = 'n_a'
   }
 
   // 4b. The private session that Activated the package, its paying seat
   // cancelled in time, returns the package to Dormant (be/docs/adr/0011). Not
-  // a Voided package: it has ended, and nothing may make it live again.
+  // a Voided package: it has ended, and nothing may make it live again. A
+  // Refund's own unwind says so up front; the reversal reads the rest under
+  // the package lock.
   if (bk.kind === 'pt' && bk.clientPackageId && !packageVoided) {
     await reverseActivationOnCancel(tx, {
       tenantId,
@@ -287,7 +315,8 @@ export async function cancelBookingInTx(
   }
 
   // 5. Record the cancellation. Only `source='client'` rows count toward the
-  // member's cap, whatever the refund outcome; a staff row never does.
+  // member's cap, whatever the refund outcome, and not those of a moved class; a
+  // staff row never does.
   const cancelledByStaffId = source === 'admin' || source === 'instructor' ? (actorStaffId ?? null) : null
   await tx.insert(cancellations).values({
     tenantId,
@@ -310,40 +339,85 @@ export async function cancelBookingInTx(
 
   // 6b. A private session's request and session follow the booking, as a
   // cancel of the request leaves them — never scheduled with nobody paying,
-  // nor completed as attended once its time passes (#350).
-  if (bk.kind === 'pt') {
+  // nor completed as attended once its time passes.
+  if (parent?.kind === 'pt') {
     await settleSessionAfterBookingCancel(tx, tenantId, {
+      req: parent.req,
       ptSessionId: bk.ptSessionId!,
       clientId: bk.clientId,
       source,
       cancelledByStaffId,
       now,
     })
+    // The session's instructors: told when a member left or an admin ended the session.
+    await recordPtSessionCancelled(tenantId, {
+      ptSessionId: bk.ptSessionId!,
+      source,
+      actorStaffId: cancelledByStaffId,
+      memberClientId: bk.clientId,
+    })
   }
 
-  // 7. A staff single-cancel raises an inbox item (client self-cancel also notifies admins).
-  await tx.insert(inboxItems).values({
-    tenantId,
-    type: source === 'client' ? 'client_cancellation' : 'admin_cancel_class_pt',
-    payload: {
-      bookingId: bk.id,
-      clientId: bk.clientId,
-      kind: cancelKind,
-      refundOutcome,
-      refundFired,
-      ...(source === 'client' ? {} : { source }),
-      ...(actorStaffId ? { actorStaffId } : {}),
-      ...(studioReason ? { reason: studioReason } : {}),
-      at: now.toISOString(),
-    },
-  })
+  const promotions = freesOnlineSeat ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now) : []
 
-  // 8. A freed online seat goes to the head of the waitlist, in this
-  // transaction and under the class lock taken in step 2 (spec-waitlist.md
-  // §5). A buffer or overbook seat is staff's, not the line's, and promotes
-  // nobody.
-  const promotions =
-    bk.kind === 'class' && bk.seat === 'online' ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now) : []
+  // A member's cancel that spent something and kept it: told why, by the
+  // caller, once this has committed. A cancel that spent nothing has nothing to
+  // keep, and a staff cancel's credit is the staff member's choice.
+  const forfeit: ForfeitNotice | null =
+    source === 'client' && refundOutcome === 'forfeited' && used > 0 && evaluation
+      ? { bookingId: bk.id, reason: evaluation.reason, windowHours: evaluation.windowHours }
+      : null
 
-  return { result: { refundOutcome, refundFired }, promotions }
+  return { result: { refundOutcome, refundFired }, promotions, forfeit }
+}
+
+type LockedParent =
+  | { kind: 'class'; startsAt: Date; mainInstructorId: string }
+  | { kind: 'pt'; startsAt: Date; req: LockedSessionRequest | undefined }
+
+async function lockParentOf(tx: Tx, tenantId: string, bookingId: string): Promise<LockedParent | undefined> {
+  const [target] = await tx
+    .select({
+      kind: bookings.kind,
+      classId: bookings.classId,
+      ptSessionId: bookings.ptSessionId,
+      ptRequestId: ptSessions.ptRequestId,
+    })
+    .from(bookings)
+    .leftJoin(ptSessions, and(eq(ptSessions.tenantId, bookings.tenantId), eq(ptSessions.id, bookings.ptSessionId)))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .limit(1)
+  if (target?.kind === 'class' && target.classId) {
+    const [cls] = await tx
+      .select({ startsAt: classes.startsAt, mainInstructorId: classes.mainInstructorId })
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, target.classId)))
+      .for('update')
+      .limit(1)
+    return cls && { kind: 'class', ...cls }
+  }
+  if (target?.kind === 'pt' && target.ptSessionId) {
+    const [req] = target.ptRequestId
+      ? await tx
+          .select({
+            id: ptRequests.id,
+            origin: ptRequests.origin,
+            status: ptRequests.status,
+            clientId: ptRequests.clientId,
+            coClientId: ptRequests.coClientId,
+          })
+          .from(ptRequests)
+          .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, target.ptRequestId)))
+          .for('update')
+          .limit(1)
+      : []
+    const [session] = await tx
+      .select({ startsAt: ptSessions.startsAt })
+      .from(ptSessions)
+      .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, target.ptSessionId)))
+      .for('update')
+      .limit(1)
+    return session && { kind: 'pt', startsAt: session.startsAt, req }
+  }
+  return undefined
 }

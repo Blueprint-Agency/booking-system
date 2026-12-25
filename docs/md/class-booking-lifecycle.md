@@ -15,11 +15,11 @@ workshops are referenced where they share policy but are not the subject here.
 | Attendee roster (G4) | ✅ done | `services/schedule/detail.ts` (`attendees`), exposed in `admin/schedule.ts` |
 | Booking-time expiry validation (G1) | ✅ done | `services/bookings/book.ts` |
 | Credit-movement ledger on refund (G8) | ✅ done | writes `manual_adjustments` rows in cancel paths |
-| Inbox notifications (§13) | ✅ done | `services/inbox.ts` + inline `inbox_items` writes in cancel flows |
+| Inbox notifications (§13) | ✖ not being built (#237) | class and booking cancels write no inbox rows; the admin Inbox routes and `services/inbox.ts` are gone, and so is the `inbox_items` table (#508) |
 | Waitlist seat-free hook / promotion (G7) | ✅ done | `services/waitlist/promote.ts`, called from `services/bookings/cancel.ts` (`spec-waitlist.md` §5) |
-| Admin bookings list/detail (G9 partial) | ⛔ still 501 | `admin/bookings.ts` `GET /`, `GET /:id` |
+| Admin bookings list/detail (G9 partial) | ✖ not being built | the Admin has no bookings list: a member's bookings are on Customer detail and a class's roster on its session page; `admin/bookings.ts` holds the cancel and no-show routes only |
 
-No DB migration was required — `cancellations`, `manual_adjustments`, `inbox_items`,
+No DB migration was required — `cancellations`, `manual_adjustments`,
 `classes.cancelled_*`, and the `refund_outcome`/`checkin_state` enum values already existed.
 
 Locked decisions (see §5): **D1** refund returns to the original package (safe given G1 —
@@ -40,13 +40,13 @@ and the build order to complete the lifecycle.
 
 | Stage | Status | Location |
 |---|---|---|
-| Admin creates class | ✅ done | `routes/portal/admin/schedule.ts` → `services/schedule/classes.ts:createClass` |
+| Admin creates class | ✅ done | `routes/portal/class-create.ts` → `services/schedule/classes.ts:createClass` |
 | Client books class | ✅ done | `routes/client/bookings.ts` → `services/bookings/book.ts` |
 | Admin views class detail | 🟡 count only, no roster | `services/schedule/detail.ts:getClassDetail` |
 | Client cancels booking | ❌ 501 stub | `routes/client/bookings.ts:24`, `services/bookings/cancel.ts` |
 | Cancellation policy eval | ❌ mock (always forfeit) | `services/policy/evaluate-cancellation.ts` |
 | Admin cancels class (bulk refund) | ❌ 501 stub | `routes/portal/admin/schedule.ts` `/classes/:id/cancel` |
-| Admin bookings list / force-cancel / no-show | ❌ all 501 | `routes/portal/admin/bookings.ts` |
+| Admin bookings list / force-cancel / no-show | ✖ no list is planned; cancel and no-show are built | `routes/portal/admin/bookings.ts` |
 | Refund outcome decision | ✅ pure fn done | `services/bookings/refund-outcome.ts:decideOutcome` |
 
 ### What already works
@@ -194,8 +194,8 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
    - Return `creditsOrSessionsUsed` to its package (skip if 0 / unlimited → `n_a`).
    - `state='cancelled'`, `refundOutcome` per `decideOutcome('class','admin')` (always full).
    - Insert `cancellations` (`source='admin'`, `refundFired = creditsUsed>0`).
-4. Emit inbox notification + email per `admin-restructure.md §13`
-   (actor, session, time, count refunded).
+4. After commit, email each member whose booking was cancelled, and each member still on the
+   class's waitlist. No Inbox item is written: there is no admin Inbox (`admin-restructure.md §13`).
 5. (G8) `auditLog`.
 
 Admin cancel bypasses window/cap entirely (always full refund).

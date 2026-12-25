@@ -24,6 +24,7 @@
  */
 import { and, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import type { TableName } from '../../db/table-names'
 import { now as clockNow } from '../../lib/clock'
 import {
   classes,
@@ -37,6 +38,7 @@ import {
   manualPayrollEntries,
 } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
+import { heldPackageEntityIdSql } from '../catalog/entities'
 import { staffUsers } from '../../db/schema/identity'
 import { ensureInstructors, readRoster, readRosters, setInstructorPay, type RosterEventKind } from '../schedule/roster'
 import { summarizePayroll, type PayrollSummary } from './totals'
@@ -53,7 +55,7 @@ export type PayrollKind = 'class' | 'pt' | 'workshop' | 'manual'
  * table even when the write lands on the supporting-instructor join row — the
  * session is the record being repriced.)
  */
-export const payrollAuditTable: Record<PayrollKind, string> = {
+export const payrollAuditTable: Record<PayrollKind, TableName> = {
   class: 'classes',
   pt: 'pt_sessions',
   workshop: 'workshop_instructors',
@@ -91,6 +93,13 @@ export interface PayrollRow {
    */
   locationId: string | null
   locationName: string | null
+  /**
+   * The Entity the pay is filed under in Finance (be/CONTEXT.md § Entity): a
+   * class's Class Type's, a PT session's request's Class Type's else the paying
+   * package's. Null — "No entity" — for a workshop and a manual entry, and where
+   * nothing names one.
+   */
+  entityId: string | null
 }
 
 /**
@@ -100,27 +109,49 @@ export interface PayrollRow {
  * money-in sources and totals the lot itself. Every other caller goes through
  * `getPayroll` so ordering and totalling can't drift.
  */
-export async function listPayroll(
-  tenantId: string,
-  filter: PayrollFilter,
-): Promise<PayrollRow[]> {
-  const now = clockNow()
+// ---------------------------------------------------------------------------
+// The five completed-session sources, one builder each, read by `listPayroll`.
+// Every arm is scoped on the table it reads FROM — the sessions, the join rows
+// and the manual entries each carry the Tenant, so one predicate per source is
+// enough and the joins inherit it.
+// ---------------------------------------------------------------------------
 
-  // Every arm below is scoped on the table it reads FROM — the sessions, the
-  // join rows and the manual entries each carry the Tenant, so one predicate
-  // per source is enough and the joins inherit it.
-  // -- main class pay --------------------------------------------------------
-  const classConds = [
-    eq(classes.tenantId, tenantId),
-    eq(classes.lifecycle, 'active'),
-    lt(classes.endsAt, now),
-  ]
-  if (filter.instructorId) classConds.push(eq(classes.mainInstructorId, filter.instructorId))
-  if (filter.classTypeId) classConds.push(eq(classes.classTypeId, filter.classTypeId))
-  if (filter.from) classConds.push(gte(classes.startsAt, filter.from))
-  if (filter.to) classConds.push(lte(classes.startsAt, filter.to))
+// A PT line is labelled with the member's preferred class type, or generically
+// when they asked for "any".
+const ptLabel = sql<string>`coalesce(${classTypes.name}, 'Private session')`
 
-  const classRows = await db
+/**
+ * The Entity a PT session's pay is filed under: its request's Class Type's, else
+ * the package that paid for it. That package is the one the request debited at
+ * submit, or — a manual session's request debits nothing, each seat's booking
+ * names its own — the earliest booking's. Read live from the catalogue, like
+ * every Entity in Finance.
+ */
+const ptEntityId = (tenantId: string) =>
+  sql<string | null>`coalesce(
+    ${classTypes.entityId},
+    (select ${heldPackageEntityIdSql('cp')}
+       from client_packages cp
+      where cp.id = ${ptRequests.debitedClientPackageId}
+        and cp.tenant_id = ${tenantId}),
+    (select ${heldPackageEntityIdSql('cp')}
+       from bookings b
+       join client_packages cp on cp.id = b.client_package_id and cp.tenant_id = ${tenantId}
+      where b.pt_session_id = ${ptSessions.id}
+        and b.tenant_id = ${tenantId}
+        and ${heldPackageEntityIdSql('cp')} is not null
+      order by b.booked_at, b.id
+      limit 1)
+  )`.as('entity_id')
+
+/** Main class pay. */
+function mainClassLines(tenantId: string, filter: PayrollFilter, now: Date) {
+  const conds = [eq(classes.tenantId, tenantId), eq(classes.lifecycle, 'active'), lt(classes.endsAt, now)]
+  if (filter.instructorId) conds.push(eq(classes.mainInstructorId, filter.instructorId))
+  if (filter.classTypeId) conds.push(eq(classes.classTypeId, filter.classTypeId))
+  if (filter.from) conds.push(gte(classes.startsAt, filter.from))
+  if (filter.to) conds.push(lte(classes.startsAt, filter.to))
+  return db
     .select({
       id: classes.id,
       instructorId: classes.mainInstructorId,
@@ -132,26 +163,27 @@ export async function listPayroll(
       instructorPaySgd: classes.instructorPaySgd,
       locationId: classes.locationId,
       locationName: locations.name,
+      entityId: classTypes.entityId,
     })
     .from(classes)
     .innerJoin(staffUsers, eq(staffUsers.id, classes.mainInstructorId))
     .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
     .innerJoin(locations, eq(locations.id, classes.locationId))
-    .where(and(...classConds))
+    .where(and(...conds))
+}
 
-  // -- supporting class pay ---------------------------------------------------
-  const classSupportingConds = [
+/** Supporting class pay. */
+function supportingClassLines(tenantId: string, filter: PayrollFilter, now: Date) {
+  const conds = [
     eq(classSupportingInstructors.tenantId, tenantId),
     eq(classes.lifecycle, 'active'),
     lt(classes.endsAt, now),
   ]
-  if (filter.instructorId)
-    classSupportingConds.push(eq(classSupportingInstructors.instructorId, filter.instructorId))
-  if (filter.classTypeId) classSupportingConds.push(eq(classes.classTypeId, filter.classTypeId))
-  if (filter.from) classSupportingConds.push(gte(classes.startsAt, filter.from))
-  if (filter.to) classSupportingConds.push(lte(classes.startsAt, filter.to))
-
-  const classSupportingRows = await db
+  if (filter.instructorId) conds.push(eq(classSupportingInstructors.instructorId, filter.instructorId))
+  if (filter.classTypeId) conds.push(eq(classes.classTypeId, filter.classTypeId))
+  if (filter.from) conds.push(gte(classes.startsAt, filter.from))
+  if (filter.to) conds.push(lte(classes.startsAt, filter.to))
+  return db
     .select({
       id: classes.id,
       instructorId: classSupportingInstructors.instructorId,
@@ -163,29 +195,24 @@ export async function listPayroll(
       instructorPaySgd: classSupportingInstructors.paySgd,
       locationId: classes.locationId,
       locationName: locations.name,
+      entityId: classTypes.entityId,
     })
     .from(classSupportingInstructors)
     .innerJoin(classes, eq(classes.id, classSupportingInstructors.classId))
     .innerJoin(staffUsers, eq(staffUsers.id, classSupportingInstructors.instructorId))
     .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
     .innerJoin(locations, eq(locations.id, classes.locationId))
-    .where(and(...classSupportingConds))
+    .where(and(...conds))
+}
 
-  // -- main PT pay --------------------------------------------------------
-  // A PT line is labelled with the member's preferred class type, or generically
-  // when they asked for "any".
-  const ptLabel = sql<string>`coalesce(${classTypes.name}, 'Private session')`
-  const ptConds = [
-    eq(ptSessions.tenantId, tenantId),
-    eq(ptSessions.lifecycle, 'active'),
-    lt(ptSessions.endsAt, now),
-  ]
-  if (filter.instructorId) ptConds.push(eq(ptSessions.instructorId, filter.instructorId))
-  if (filter.classTypeId) ptConds.push(eq(ptRequests.classTypeId, filter.classTypeId))
-  if (filter.from) ptConds.push(gte(ptSessions.startsAt, filter.from))
-  if (filter.to) ptConds.push(lte(ptSessions.startsAt, filter.to))
-
-  const ptRows = await db
+/** Main PT pay. */
+function mainPtLines(tenantId: string, filter: PayrollFilter, now: Date) {
+  const conds = [eq(ptSessions.tenantId, tenantId), eq(ptSessions.lifecycle, 'active'), lt(ptSessions.endsAt, now)]
+  if (filter.instructorId) conds.push(eq(ptSessions.instructorId, filter.instructorId))
+  if (filter.classTypeId) conds.push(eq(ptRequests.classTypeId, filter.classTypeId))
+  if (filter.from) conds.push(gte(ptSessions.startsAt, filter.from))
+  if (filter.to) conds.push(lte(ptSessions.startsAt, filter.to))
+  return db
     .select({
       id: ptSessions.id,
       instructorId: ptSessions.instructorId,
@@ -198,28 +225,31 @@ export async function listPayroll(
       instructorPaySgd: ptSessions.instructorPaySgd,
       locationId: ptSessions.locationId,
       locationName: locations.name,
+      entityId: ptEntityId(tenantId),
     })
     .from(ptSessions)
     .innerJoin(staffUsers, eq(staffUsers.id, ptSessions.instructorId))
-    .innerJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
+    // Left: a session outlives its request when the member who made it is
+    // permanently deleted (`clients/member-tables.ts`), and is still owed.
+    .leftJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
     // Left: a request for "any" class type has none, and is still paid.
     .leftJoin(classTypes, eq(classTypes.id, ptRequests.classTypeId))
     .innerJoin(locations, eq(locations.id, ptSessions.locationId))
-    .where(and(...ptConds))
+    .where(and(...conds))
+}
 
-  // -- supporting PT pay ----------------------------------------------------
-  const ptSupportingConds = [
+/** Supporting PT pay. */
+function supportingPtLines(tenantId: string, filter: PayrollFilter, now: Date) {
+  const conds = [
     eq(ptSessionSupportingInstructors.tenantId, tenantId),
     eq(ptSessions.lifecycle, 'active'),
     lt(ptSessions.endsAt, now),
   ]
-  if (filter.instructorId)
-    ptSupportingConds.push(eq(ptSessionSupportingInstructors.instructorId, filter.instructorId))
-  if (filter.classTypeId) ptSupportingConds.push(eq(ptRequests.classTypeId, filter.classTypeId))
-  if (filter.from) ptSupportingConds.push(gte(ptSessions.startsAt, filter.from))
-  if (filter.to) ptSupportingConds.push(lte(ptSessions.startsAt, filter.to))
-
-  const ptSupportingRows = await db
+  if (filter.instructorId) conds.push(eq(ptSessionSupportingInstructors.instructorId, filter.instructorId))
+  if (filter.classTypeId) conds.push(eq(ptRequests.classTypeId, filter.classTypeId))
+  if (filter.from) conds.push(gte(ptSessions.startsAt, filter.from))
+  if (filter.to) conds.push(lte(ptSessions.startsAt, filter.to))
+  return db
     .select({
       id: ptSessions.id,
       instructorId: ptSessionSupportingInstructors.instructorId,
@@ -232,76 +262,88 @@ export async function listPayroll(
       instructorPaySgd: ptSessionSupportingInstructors.paySgd,
       locationId: ptSessions.locationId,
       locationName: locations.name,
+      entityId: ptEntityId(tenantId),
     })
     .from(ptSessionSupportingInstructors)
     .innerJoin(ptSessions, eq(ptSessions.id, ptSessionSupportingInstructors.ptSessionId))
     .innerJoin(staffUsers, eq(staffUsers.id, ptSessionSupportingInstructors.instructorId))
-    .innerJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
+    // Left: a session outlives its request when the member who made it is
+    // permanently deleted (`clients/member-tables.ts`), and is still owed.
+    .leftJoin(ptRequests, eq(ptRequests.id, ptSessions.ptRequestId))
     // Left: a request for "any" class type has none, and is still paid.
     .leftJoin(classTypes, eq(classTypes.id, ptRequests.classTypeId))
     .innerJoin(locations, eq(locations.id, ptSessions.locationId))
-    .where(and(...ptSupportingConds))
+    .where(and(...conds))
+}
+
+/**
+ * Workshop pay. Workshops have no single starts_at/ends_at — min/max over
+ * workshop_days stands in for "when it happened". class_type_id doesn't apply to
+ * workshops, so a class_type_id filter simply excludes them (callers skip this).
+ */
+function workshopLines(tenantId: string, filter: PayrollFilter, now: Date) {
+  const conds = [eq(workshopInstructors.tenantId, tenantId), eq(workshops.lifecycle, 'active')]
+  if (filter.instructorId) conds.push(eq(workshopInstructors.instructorId, filter.instructorId))
+
+  // Bare JS Dates can't be serialized inside a raw sql`` fragment (unlike the
+  // typed lt()/gte() helpers the other arms use), so pass ISO strings — Postgres
+  // coerces them to the timestamp of the aggregate they're compared against.
+  const havingParts = [sql`max(${workshopDays.endsAt}) < ${now.toISOString()}`]
+  if (filter.from) havingParts.push(sql`min(${workshopDays.startsAt}) >= ${filter.from.toISOString()}`)
+  if (filter.to) havingParts.push(sql`min(${workshopDays.startsAt}) <= ${filter.to.toISOString()}`)
+
+  return db
+    .select({
+      id: workshopInstructors.workshopId,
+      instructorId: workshopInstructors.instructorId,
+      instructorName: staffUsers.name,
+      label: workshops.name,
+      instructorPaySgd: workshopInstructors.paySgd,
+      // mapWith, or the driver hands the aggregate back as a string and every
+      // caller that treats it as the Date it is typed as throws.
+      startsAt: sql<Date>`min(${workshopDays.startsAt})`.mapWith(workshopDays.startsAt).as('starts_at'),
+      endsAt: sql<Date>`max(${workshopDays.endsAt})`.mapWith(workshopDays.endsAt).as('ends_at'),
+      locationId: workshops.locationId,
+      locationName: locations.name,
+    })
+    .from(workshopInstructors)
+    .innerJoin(workshops, eq(workshops.id, workshopInstructors.workshopId))
+    .innerJoin(staffUsers, eq(staffUsers.id, workshopInstructors.instructorId))
+    .innerJoin(workshopDays, eq(workshopDays.workshopId, workshops.id))
+    .innerJoin(locations, eq(locations.id, workshops.locationId))
+    .where(and(...conds))
+    .groupBy(
+      workshopInstructors.workshopId,
+      workshopInstructors.instructorId,
+      staffUsers.name,
+      workshops.name,
+      workshopInstructors.paySgd,
+      workshops.locationId,
+      locations.name,
+    )
+    .having(sql.join(havingParts, sql` AND `))
+}
+
+export async function listPayroll(
+  tenantId: string,
+  filter: PayrollFilter,
+): Promise<PayrollRow[]> {
+  const now = clockNow()
+
+  // -- main class pay --------------------------------------------------------
+  const classRows = await mainClassLines(tenantId, filter, now)
+
+  // -- supporting class pay ---------------------------------------------------
+  const classSupportingRows = await supportingClassLines(tenantId, filter, now)
+
+  // -- main PT pay --------------------------------------------------------
+  const ptRows = await mainPtLines(tenantId, filter, now)
+
+  // -- supporting PT pay ----------------------------------------------------
+  const ptSupportingRows = await supportingPtLines(tenantId, filter, now)
 
   // -- workshop pay (NEW payroll source) --------------------------------------
-  // Workshops have no single starts_at/ends_at — min/max over workshop_days
-  // stands in for "when it happened". class_type_id doesn't apply to workshops,
-  // so a class_type_id filter simply excludes them (nothing to skip further).
-  let workshopRows: {
-    id: string
-    instructorId: string
-    instructorName: string
-    label: string
-    instructorPaySgd: string | null
-    startsAt: Date
-    endsAt: Date
-    locationId: string | null
-    locationName: string | null
-  }[] = []
-  if (!filter.classTypeId) {
-    const workshopConds = [
-      eq(workshopInstructors.tenantId, tenantId),
-      eq(workshops.lifecycle, 'active'),
-    ]
-    if (filter.instructorId) workshopConds.push(eq(workshopInstructors.instructorId, filter.instructorId))
-
-    // Bare JS Dates can't be serialized inside a raw sql`` fragment (unlike the
-    // typed lt()/gte() helpers the other arms use), so pass ISO strings — Postgres
-    // coerces them to the timestamp of the aggregate they're compared against.
-    const havingParts = [sql`max(${workshopDays.endsAt}) < ${now.toISOString()}`]
-    if (filter.from) havingParts.push(sql`min(${workshopDays.startsAt}) >= ${filter.from.toISOString()}`)
-    if (filter.to) havingParts.push(sql`min(${workshopDays.startsAt}) <= ${filter.to.toISOString()}`)
-
-    workshopRows = await db
-      .select({
-        id: workshopInstructors.workshopId,
-        instructorId: workshopInstructors.instructorId,
-        instructorName: staffUsers.name,
-        label: workshops.name,
-        instructorPaySgd: workshopInstructors.paySgd,
-        // mapWith, or the driver hands the aggregate back as a string and every
-        // caller that treats it as the Date it is typed as throws.
-        startsAt: sql<Date>`min(${workshopDays.startsAt})`.mapWith(workshopDays.startsAt),
-        endsAt: sql<Date>`max(${workshopDays.endsAt})`.mapWith(workshopDays.endsAt),
-        locationId: workshops.locationId,
-        locationName: locations.name,
-      })
-      .from(workshopInstructors)
-      .innerJoin(workshops, eq(workshops.id, workshopInstructors.workshopId))
-      .innerJoin(staffUsers, eq(staffUsers.id, workshopInstructors.instructorId))
-      .innerJoin(workshopDays, eq(workshopDays.workshopId, workshops.id))
-      .innerJoin(locations, eq(locations.id, workshops.locationId))
-      .where(and(...workshopConds))
-      .groupBy(
-        workshopInstructors.workshopId,
-        workshopInstructors.instructorId,
-        staffUsers.name,
-        workshops.name,
-        workshopInstructors.paySgd,
-        workshops.locationId,
-        locations.name,
-      )
-      .having(sql.join(havingParts, sql` AND `))
-  }
+  const workshopRows = filter.classTypeId ? [] : await workshopLines(tenantId, filter, now)
 
   // -- manual payroll entries (NEW payroll source) ----------------------------
   // Ad-hoc bonus/adjustment/one-off lines, not tied to a class/PT/workshop —
@@ -344,7 +386,8 @@ export async function listPayroll(
     ...classSupportingRows.map(r => ({ ...r, kind: 'class' as const, sessionType: null })),
     ...ptRows.map(r => ({ ...r, kind: 'pt' as const })),
     ...ptSupportingRows.map(r => ({ ...r, kind: 'pt' as const })),
-    ...workshopRows.map(r => ({ ...r, kind: 'workshop' as const, classTypeId: null, sessionType: null })),
+    // A workshop and a manual entry are in no Entity.
+    ...workshopRows.map(r => ({ ...r, kind: 'workshop' as const, classTypeId: null, sessionType: null, entityId: null })),
     ...manualRows.map(r => ({
       ...r,
       kind: 'manual' as const,
@@ -352,6 +395,7 @@ export async function listPayroll(
       sessionType: null,
       locationId: null,
       locationName: null,
+      entityId: null,
     })),
   ]
   return rows
@@ -408,8 +452,10 @@ export async function updatePayrollAmount(
   // This is the one place the amount rule lives: the finance route deliberately
   // has no `.min(0)`, so a negative reaches here and is refused as the typed
   // `invalid_amount`. It is also the trust boundary for every other caller — a
-  // NaN reaching toFixed() writes garbage money.
-  if (amount != null && (!Number.isFinite(amount) || amount < 0 || amount > MAX_PAY_SGD)) {
+  // NaN reaching toFixed() writes garbage money. Only a Manual Entry may be
+  // negative: a deduction, taking back what an instructor was overpaid.
+  const least = kind === 'manual' ? -MAX_PAY_SGD : 0
+  if (amount != null && (!Number.isFinite(amount) || amount < least || amount > MAX_PAY_SGD)) {
     return payrollSaveFailed('invalid_amount')
   }
 
@@ -449,13 +495,14 @@ export async function updatePayrollAmount(
 
 export interface CreateManualPayrollInput {
   instructorId: string
+  /** Negative for a deduction: money taken back off the instructor's pay. */
   amountSgd: number
   label: string
   /** Defaults to now. */
   entryDate?: Date
 }
 
-/** Ad-hoc pay line for an instructor — bonus/adjustment/one-off not tied to a session. */
+/** Ad-hoc pay line for an instructor — bonus/deduction/one-off not tied to a session. */
 export async function createManualPayroll(
   tenantId: string,
   input: CreateManualPayrollInput,
@@ -463,7 +510,7 @@ export async function createManualPayroll(
 ) {
   // The same gate a class's roster passes: an instructor of THIS studio. Without
   // it the foreign key alone decides, which admits another studio's staff (a row
-  // no studio's Finance then shows, #255) and answers an unknown id with a 500.
+  // no studio's Finance then shows) and answers an unknown id with a 500.
   await ensureInstructors(tenantId, [input.instructorId])
   const rows = await db
     .insert(manualPayrollEntries)

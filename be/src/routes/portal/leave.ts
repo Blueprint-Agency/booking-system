@@ -6,7 +6,9 @@ import * as svc from '../../services/leave/requests'
 import { SUPPORTING_DOCUMENT_MAX_BYTES } from '../../services/leave/rules'
 import { ERROR_CODES } from '../../shared/error-codes'
 import { tenantId } from '../../middleware/tenant'
-import { uploadedFile } from './uploaded-file'
+import { MULTIPART_ENVELOPE_BYTES, uploadedFile } from '../uploaded-file'
+import { explainInvalid } from '../explain-invalid'
+import { plainDate } from '../../shared/plain-date'
 
 /**
  * /api/v1/portal/leave — the caller's OWN leave, whichever role they hold.
@@ -22,21 +24,23 @@ import { uploadedFile } from './uploaded-file'
  * (routes/portal/admin/leave.ts) and are not mounted here.
  */
 
-/** Headroom over the file limit for the multipart framing around the file. */
-const MULTIPART_ENVELOPE_BYTES = 16 * 1024
-
-const plainDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD')
-
 const submitSchema = z.object({
   // The one place a new Leave Type fails at runtime instead of at compile time
   // — every other per-type structure is a Record keyed by the union.
-  type: z.enum(['annual', 'medical', 'study']),
-  start_date: plainDate,
-  end_date: plainDate,
+  type: z.enum(['annual', 'medical', 'study'], { message: 'A leave type is annual, medical or study.' }),
+  start_date: plainDate('A start date'),
+  end_date: plainDate('An end date'),
   // Only valid on a single date — the service refuses it on a range.
-  half_day: z.enum(['none', 'morning', 'afternoon']).default('none'),
-  reason: z.string().trim().min(1).max(500),
+  half_day: z
+    .enum(['none', 'morning', 'afternoon'], { message: 'A half day is none, morning or afternoon.' })
+    .default('none'),
+  reason: z
+    .string({ message: 'A reason must be text.' })
+    .trim()
+    .min(1, 'Give a reason for the leave.')
+    .max(500, 'A reason can be at most 500 characters.'),
 })
+const explainSubmit = explainInvalid('That leave request is not valid.')
 
 function serialize(r: svc.LeaveRequestRow) {
   return {
@@ -73,7 +77,7 @@ const app = new Hono()
       requests: res.requests.map(serialize),
     })
   })
-  .post('/', zValidator('json', submitSchema), async c => {
+  .post('/', zValidator('json', submitSchema, explainSubmit), async c => {
     const body = c.req.valid('json')
     const row = await svc.submitLeaveRequest(tenantId(c), {
       staffUserId: c.get('staffUserId'), // forced — never from the body
@@ -83,7 +87,7 @@ const app = new Hono()
       halfDay: body.half_day,
       reason: body.reason,
     })
-    c.set('auditTarget' as any, { table: 'leave_requests', id: row.id })
+    c.set('auditTarget', { table: 'leave_requests', id: row.id })
     return c.json(serialize(row), 201)
   })
   /**
@@ -124,7 +128,7 @@ const app = new Hono()
         contentType: file.type,
         bytes: new Uint8Array(await file.arrayBuffer()),
       })
-      c.set('auditTarget' as any, { table: 'leave_requests', id })
+      c.set('auditTarget', { table: 'leave_requests', id })
       return c.json(serialize(row))
     },
   )
@@ -146,7 +150,7 @@ const app = new Hono()
       c.get('staffUserId'),
       id,
     )
-    c.set('auditTarget' as any, { table: 'leave_requests', id })
+    c.set('auditTarget', { table: 'leave_requests', id })
     return c.json(serialize(row))
   })
   .post('/:id/cancel', zValidator('param', z.object({ id: z.string().uuid() })), async c => {
@@ -157,7 +161,7 @@ const app = new Hono()
       c.get('staffUserId'),
       id,
     )
-    c.set('auditTarget' as any, { table: 'leave_requests', id })
+    c.set('auditTarget', { table: 'leave_requests', id })
     return c.json(serialize(row))
   })
 

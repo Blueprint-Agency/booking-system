@@ -2,9 +2,10 @@
  * Write every email the platform sends to a folder, as `.html` and `.txt`, with
  * an `index.html` linking them — for a human to eyeball the design.
  *
- *   npx tsx src/services/mail/render-samples.ts [outDir]
+ *   npx tsx src/services/mail/render-samples.ts [outDir] [studioName] [logoUrl]
  *
- * `outDir` defaults to `email-samples` in the OS temp directory; nothing is
+ * The default studio name carries markup, as an escaping check; pass a name to
+ * see one as a studio would. `outDir` defaults to `email-samples` in the OS temp directory; nothing is
  * written inside the repo. Needs no env, database or mail key.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -16,7 +17,7 @@ import { sampleEmails } from './samples'
 const outDir = resolve(process.argv[2] ?? join(tmpdir(), 'email-samples'))
 mkdirSync(outDir, { recursive: true })
 
-const samples = sampleEmails()
+const samples = sampleEmails(process.argv[3], process.argv[4])
 for (const s of samples) {
   writeFileSync(join(outDir, `${s.slug}.html`), s.html)
   writeFileSync(join(outDir, `${s.slug}.txt`), `Subject: ${s.subject}\n\n${s.text}\n`)

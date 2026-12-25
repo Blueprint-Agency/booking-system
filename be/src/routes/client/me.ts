@@ -17,6 +17,9 @@ import {
 } from '../../services/billing/payment-customers'
 import { tenantId } from '../../middleware/tenant'
 import { creditHistory, serializeCreditHistory } from '../../services/packages/credit-history'
+import { publicObjectUrl } from '../../lib/r2'
+import { ForbiddenError } from '../../shared/errors'
+import { profilePictureRoutes } from '../profile-picture'
 
 /**
  * A payment method id as the provider writes it (`pm_…`). Not a uuid, so it is
@@ -43,6 +46,7 @@ function serializeProfile(row: typeof clients.$inferSelect) {
     email: row.email,
     phone: row.phone,
     gender: row.gender,
+    photo_url: publicObjectUrl(row.photoR2Key),
     joined_at: row.joinedAt,
     // General settings. A null field is one the member has not chosen: the
     // app's default stands.
@@ -54,6 +58,9 @@ function serializeClientPackage(r: Awaited<ReturnType<typeof listClientPackages>
   return {
     id: r.id,
     kind: r.kind,
+    // Sold as a trial, whatever its kind (be/CONTEXT.md § Trial). A Credit
+    // Bundle trial still says kind `trial` too, until the contract migration.
+    is_trial: r.isTrial,
     source_package_id: r.sourcePackageId,
     package_name: r.packageName,
     credits_or_sessions_remaining: r.creditsOrSessionsRemaining,
@@ -73,15 +80,20 @@ function serializeClientPackage(r: Awaited<ReturnType<typeof listClientPackages>
     // re-derives coverage.
     cross_location_paid_sgd: r.crossLocationPaidSgd,
     session_type: r.sessionType,
-    // Who this PT package's sessions are with (#109). Null means open to any
+    // The Entity the package was sold under: the private-session request narrows
+    // its Class Types to it. Null on a package with none.
+    entity_id: r.entityId,
+    // Who this PT package's sessions are with. Null means open to any
     // instructor — the member surface reads the null and never re-derives it.
     bound_instructor: r.boundInstructor,
+    // The studio is refunding it: still live, but it can't pay for anything new.
+    refund_in_progress: r.refundInProgress,
   }
 }
 
 // Editable profile fields. The row is the source of truth for a member's name at
 // this studio; the email is the account's sign-in address and is read-only here.
-// Gender is the member's to give or take back (#281): null clears it. The
+// Gender is the member's to give or take back: null clears it. The
 // trimmed length limits are the service's, shared with the admin's edit.
 const patchSchema = z
   .object({
@@ -113,12 +125,21 @@ const app = new Hono()
     const updated = await editOwnProfile(tenantId(c), c.get('clientId'), body)
     return c.json(serializeProfile(updated))
   })
+  // An admin acting as the member is refused: a picture is its owner's choice.
+  .route(
+    '/',
+    profilePictureRoutes(c => {
+      if (c.get('impersonatedBy')) {
+        throw new ForbiddenError('forbidden', { message: 'Only the member can change their own picture.' })
+      }
+      return { tenantId: tenantId(c), kind: 'member', id: c.get('clientId') }
+    }),
+  )
   .patch('/display-prefs', zValidator('json', displayPrefsSchema), async c => {
     const { theme, font_size } = c.req.valid('json')
     const updated = await setDisplayPrefs(tenantId(c), c.get('clientId'), { theme, fontSize: font_size })
     return c.json(serializeProfile(updated))
   })
-  .get('/dashboard', c => c.json({ todo: 'next-up + balances' }, 501))
   .get('/packages', async c => {
     const clientId = c.get('clientId')
     const onlyActive = c.req.query('only_active') === '1'
@@ -149,12 +170,12 @@ const app = new Hono()
       },
     })
   })
-  // One package's Credit history (#353): the member's own package, or 404.
+  // One package's Credit history: the member's own package, or 404.
   .get('/packages/:id/credit-history', zValidator('param', z.object({ id: z.string().uuid() })), async c => {
     const history = await creditHistory(tenantId(c), c.get('clientId'), c.req.valid('param').id)
     return c.json(serializeCreditHistory(history, 'member'))
   })
-  // ---- saved cards (#185) ----
+  // ---- saved cards ----
   // The member's own cards, and only ever the brand, the last four digits and
   // the expiry — read live from the provider, because a local copy of a card is
   // a copy that goes stale in the exact way that makes a member pick one that
@@ -167,8 +188,13 @@ const app = new Hono()
   // Remove one. The id in the path is a string the browser chose, so the
   // service checks it against *this* member's Customer at the provider before
   // detaching anything — without that, this route would let any signed-in
-  // member detach any card at any studio.
+  // member detach any card at any studio. An admin acting as the member is
+  // refused before the provider is asked: keeping or dropping a card is its
+  // owner's choice, as a picture is.
   .delete('/cards/:id', zValidator('param', cardParam), async c => {
+    if (c.get('impersonatedBy')) {
+      throw new ForbiddenError('forbidden', { message: 'Only the member can remove their saved cards.' })
+    }
     await removeSavedCard({
       tenantId: tenantId(c),
       clientId: c.get('clientId'),

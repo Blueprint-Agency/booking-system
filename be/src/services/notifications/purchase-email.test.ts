@@ -1,12 +1,22 @@
 import assert from 'node:assert'
+import { test } from 'node:test'
 import {
   amountPaid,
   composePurchaseEmail,
   contentsLine,
   purchaseSlug,
-  validityLine,
+  validityLine as validityLineIn,
   type PurchaseEmailInput,
 } from './purchase-email'
+
+/** The studio the dates below are written for; Sydney's own case names its zone. */
+const SINGAPORE = 'Asia/Singapore'
+const validityLine = (
+  kind: Parameters<typeof validityLineIn>[0],
+  expiresAt: Date | null,
+  durationMonths: number | null,
+  validityDays: number | null,
+) => validityLineIn(kind, expiresAt, durationMonths, validityDays, SINGAPORE)
 
 const EXPIRY = new Date('2027-02-14T12:00:00Z')
 const ACCOUNT_URL = 'https://northwind.reservetoday.app/account'
@@ -14,6 +24,7 @@ const ACCOUNT_URL = 'https://northwind.reservetoday.app/account'
 function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
   return {
     kind: 'credit_bundle',
+    isTrial: false,
     clientName: 'Sarah',
     packageName: '10 Class Credit Bundle',
     creditsOrSessions: 10,
@@ -23,9 +34,18 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
     amountPaidSgd: '150.00',
     receiptUrl: null,
     accountUrl: ACCOUNT_URL,
+    timezone: SINGAPORE,
     ...over,
   }
 }
+
+test('TEN-73 the expiry a purchase email prints is the day on the studio\'s clock: 23:00 on 14 February in Singapore is already the 15th in Sydney', () => {
+  const evening = new Date('2027-02-14T15:00:00Z')
+  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, 'Australia/Sydney'), 'Expires Mon, 15 Feb 2027')
+  assert.strictEqual(validityLineIn('credit_bundle', evening, null, 90, SINGAPORE), 'Expires Sun, 14 Feb 2027')
+  const { variables } = composePurchaseEmail(input({ expiresAt: evening, timezone: 'Australia/Sydney' }))
+  assert.strictEqual(variables.validity_line, 'Expires Mon, 15 Feb 2027')
+})
 
 // --- the contents line for each of the four package shapes -------------------
 // It replaces `credits_or_sessions`, which was null for an Unlimited Plan and
@@ -58,7 +78,7 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
   )
 }
 
-// --- a bound PT package names the instructor in that same line (#109) --------
+// --- a bound PT package names the instructor in that same line --------
 // The renderer has no conditionals, so a variable of its own would leave a
 // dangling label on every open package. Folding it in is what keeps ONE
 // template correct for a bound purchase and an open one.
@@ -131,14 +151,14 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
 {
   for (const kind of ['unlimited', 'credit_bundle', 'trial', 'pt'] as const) {
     const line = validityLine(kind, EXPIRY, 6, 90)
-    assert.strictEqual(line, 'Expires 14 Feb 2027', `${kind} prints its expiry date`)
+    assert.strictEqual(line, 'Expires Sun, 14 Feb 2027', `${kind} prints its expiry date`)
     assert.ok(!/activat/i.test(line), `${kind} is not waiting to activate`)
   }
 }
 
 // --- the receipt URL is the member's Receipt, else the account page ----------
-// Paid or free, a purchase links the member's Receipt in the booking app
-// (#387). An escaped empty value inside an href renders a visible link that
+// Paid or free, a purchase links the member's Receipt in the booking app.
+// An escaped empty value inside an href renders a visible link that
 // goes nowhere, so a grant with no Receipt points at the page that lists what
 // they own.
 {
@@ -155,7 +175,7 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
   )
 }
 
-// --- the amount paid, as a receipt prints it (#370) ---------------------------
+// --- the amount paid, as a receipt prints it ---------------------------
 // The confirmation is the member's receipt. The figure is in the form the
 // studio's other member-facing money is ("S$150.00", as a refund notice and a
 // part payment print it), always shows cents, and a free purchase shows the
@@ -172,23 +192,32 @@ function input(over: Partial<PurchaseEmailInput> = {}): PurchaseEmailInput {
   )
 }
 
-// --- the slug is chosen from the granted package's kind ----------------------
+// --- the slug is chosen from the granted package's trial flag ----------------
 // A *priced* trial goes through the payment provider and the webhook, so a
-// branch on the code path would send it the paid-package email.
+// branch on the code path would send it the paid-package email. A group trial
+// gets the welcome; a PT trial, scheduled with the studio, the package email.
 {
-  assert.strictEqual(purchaseSlug('trial'), 'trial_pass_purchase_confirmed')
-  for (const kind of ['credit_bundle', 'unlimited', 'pt'] as const) {
+  assert.strictEqual(purchaseSlug(true, 'credit_bundle'), 'trial_pass_purchase_confirmed')
+  assert.strictEqual(purchaseSlug(false, 'credit_bundle'), 'package_purchase_confirmed')
+  for (const kind of ['trial', 'credit_bundle', 'unlimited'] as const) {
     assert.strictEqual(
-      purchaseSlug(kind),
-      'package_purchase_confirmed',
-      `${kind} gets the package email`,
+      composePurchaseEmail(input({ kind, isTrial: true, creditsOrSessions: 3 })).slug,
+      'trial_pass_purchase_confirmed',
+      `a ${kind} trial gets the welcome`,
     )
   }
   assert.strictEqual(
-    composePurchaseEmail(input({ kind: 'trial', creditsOrSessions: 3 })).slug,
-    'trial_pass_purchase_confirmed',
-    'the composed email carries the kind-chosen slug',
+    composePurchaseEmail(input({ kind: 'pt', isTrial: true, creditsOrSessions: 1 })).slug,
+    'package_purchase_confirmed',
+    'a PT trial gets the package email, which names its sessions',
   )
+  for (const kind of ['credit_bundle', 'unlimited', 'pt'] as const) {
+    assert.strictEqual(
+      composePurchaseEmail(input({ kind, isTrial: false })).slug,
+      'package_purchase_confirmed',
+      `a ${kind} that is no trial gets the package email`,
+    )
+  }
 }
 
 // --- every declared variable is filled ---------------------------------------

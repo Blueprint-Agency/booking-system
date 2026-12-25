@@ -90,8 +90,8 @@ export function isTenantLabel(label: string): boolean {
  *
  * Null is not an error, but it is a dead end for anything that needs data: the
  * backend refuses a tenant-scoped request carrying no `X-Tenant-Slug` with
- * `tenant_required` (400). It used to answer as Tenant #1, which meant a page on
- * the bare root domain silently rendered one studio's data. Whether a
+ * `tenant_required` (400). It never answers as a default Tenant, which would
+ * silently render one studio's data on the bare root domain. Whether a
  * well-formed slug corresponds to a Tenant that *exists* is not decidable here —
  * that is the resolver's job, over HTTP.
  *
@@ -129,6 +129,42 @@ export function renamedTenantUrl(
 ): string {
   const host = url.host.trim().toLowerCase();
   return `${url.protocol}//${toSlug}${host.slice(host.indexOf("."))}${url.pathname}${url.search}`;
+}
+
+/** The route that renders the platform's own product page. */
+export const PLATFORM_SITE_PATH = "/platform-site";
+
+/**
+ * Is `host` the platform's own address: the bare root domain, or `www` on it?
+ *
+ * Narrower than "names no Tenant". `portal`, `api` and a Vercel preview URL name
+ * none either, and are not where the product page lives.
+ */
+export function isPlatformHost(
+  host: string | null | undefined,
+  rootDomain: string = ROOT_DOMAIN,
+): boolean {
+  if (!host || !rootDomain) return false;
+  const normalizedHost = normalizeHost(host);
+  const root = normalizeHost(rootDomain);
+  return root !== "" && (normalizedHost === root || normalizedHost === `www.${root}`);
+}
+
+/**
+ * What the platform's own address does with a path: `/` is the product page
+ * (`"site"`), and any other page goes to `/` (`"home"`), because without a
+ * studio it has nothing to show. A file such as `/robots.txt` is left alone.
+ * Null on every other host.
+ */
+export function platformSiteRoute(
+  host: string | null | undefined,
+  pathname: string,
+  rootDomain: string = ROOT_DOMAIN,
+): "site" | "home" | null {
+  if (!isPlatformHost(host, rootDomain)) return null;
+  if (pathname === "/") return "site";
+  if (/\.[^/]+$/.test(pathname)) return null;
+  return "home";
 }
 
 /**

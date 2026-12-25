@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -18,8 +19,6 @@ import {
   Gift,
   ChevronDown,
   ChevronRight,
-  FileCheck,
-  FileWarning,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -38,20 +37,29 @@ import { PackageExpiryDialog } from "@/components/clients/package-expiry-dialog"
 import { CrossLocationDialog } from "@/components/clients/cross-location-dialog";
 import { HomeLocationDialog } from "@/components/clients/home-location-dialog";
 import { BoundInstructorDialog } from "@/components/clients/bound-instructor-dialog";
-import { PackageSetBalanceDialog } from "@/components/clients/package-set-balance-dialog";
+import {
+  MAX_PACKAGE_BALANCE,
+  PackageSetBalanceDialog,
+} from "@/components/clients/package-set-balance-dialog";
 import { RefundDialog } from "@/components/clients/refund-dialog";
+import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
+import type { PaynowPayment } from "@/lib/paynow";
 import { REFUND_REFUSALS } from "@/lib/refund-refusals";
+import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
+import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { GivePackageDialog, type GivePackagePayload } from "@/components/clients/give-package-dialog";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
 import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog";
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
+import { sourceBadge, type BookingSource } from "@/lib/class-seats";
 import { creditKept, type StaffCancellation } from "@/lib/cancellations";
 import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
 import { SendSetPasswordButton } from "@/components/access/send-set-password-button";
 import { SessionsPanel } from "@/components/access/sessions-panel";
 import { runsStudio } from "@/lib/staff-role";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
@@ -73,7 +81,11 @@ type PackageKind = "credit_bundle" | "unlimited" | "trial" | "pt";
 
 interface ApiPackage {
   id: string;
+  /** The Purchase that paid for it: what the bell's `?purchase=` names. */
+  purchase_id: string | null;
   kind: PackageKind;
+  /** Sold as a trial, whatever its kind. Optional: a server from before PT trials does not send it. */
+  is_trial?: boolean;
   source_package_id: string | null;
   package_name: string;
   credits_or_sessions_remaining: number | null;
@@ -100,7 +112,7 @@ interface ApiPackage {
   /** There is money at the payment provider to give back (§14). */
   refundable: boolean;
   /**
-   * Given by an admin at no charge (#176). What "Remove" is offered on, and why
+   * Given by an admin at no charge. What "Remove" is offered on, and why
    * S$0 against a real list price is not a discount somebody granted.
    */
   complimentary: boolean;
@@ -110,9 +122,9 @@ interface ApiPackage {
    * is still allowed.
    */
   refund_notice: string | null;
-  /** How many refunds the Refund will put on the statement (#93). */
+  /** How many refunds the Refund will put on the statement. */
   refund_payment_count: number;
-  /** Whether a Refund is already on its way — the action is withheld while one is (#275). */
+  /** Whether a Refund is already on its way — the action is withheld while one is. */
   refund_progress: RefundProgress;
   /** What the Refund gives back — the whole Purchase, Add-On included when bought with it. */
   refund_amount_sgd: string;
@@ -122,6 +134,8 @@ interface ApiPackage {
   refund_upcoming_booking_count: number;
   /** The Promo Code the Refund frees, or null. */
   refund_promo_code: string | null;
+  /** Paid by PayNow: the admin sends the money back themselves. */
+  refund_by_hand?: boolean;
   /** Backend-derived; decides which list the package is in and its badge. */
   standing: PackageStanding;
   /**
@@ -129,6 +143,7 @@ interface ApiPackage {
    * package imported from another system — none has a discount to derive.
    */
   paid_online: boolean;
+  voided: boolean;
 }
 
 type PackageStanding = "running" | "dormant" | "expired" | "used_up" | "ended";
@@ -160,17 +175,19 @@ interface ApiBooking {
   credits_used: number | null;
   package_name: string | null;
   code: string;
+  /** `classpass` on a ClassPass booking, which ClassPass paid for. */
+  source: BookingSource;
   booked_at: string;
   cancelled_at: string | null;
   /**
-   * What the cancel dialog asks Return / Keep credit from (#320). Null when the
+   * What the cancel dialog asks Return / Keep credit from. Null when the
    * booking cannot be cancelled from here.
    */
   cancel_preview: StaffCancelPreview | null;
 }
 
 /**
- * A cancelled booking with who cancelled and where the credit went (#352). A
+ * A cancelled booking with who cancelled and where the credit went. A
  * private-session request withdrawn or expired while pending never had a
  * booking: `booking_id` and `code` are null and `pt_request_id` names it.
  */
@@ -186,6 +203,7 @@ interface ApiAttendance {
   attended: number;
   no_shows: number;
   late_cancels: number;
+  first_attended_at: string | null;
   last_attended_at: string | null;
 }
 
@@ -196,24 +214,26 @@ interface ApiPayment {
   amount_sgd: string;
   status: "pending" | "succeeded" | "refunded" | "failed";
   purchase_status: "open" | "paid" | "refunded" | "abandoned";
-  /** The studio's Receipt for the sale (#389); null while it is part-paid. */
+  /** The studio's Receipt for the sale; null while it is part-paid. */
   receipt_id: string | null;
   /** The provider's own receipt for this charge: shown only where there is no Receipt. */
   receipt_url: string | null;
   refunded_at: string | null;
-  /** A Refund has been issued and Stripe has not yet confirmed it (#275). */
+  /** A Refund has been issued and Stripe has not yet confirmed it. */
   refund_processing: boolean;
   created_at: string;
 }
 
 interface ApiWorkshopPurchase {
   booking_id: string;
+  /** The Purchase that paid for it: what the bell's `?purchase=` names. */
+  purchase_id: string | null;
   workshop_name: string;
   tier_name: string | null;
   amount_paid_sgd: string;
   list_price_sgd: string;
   purchased_at: string;
-  /** Its Workshop was cancelled and the money has not come back yet (#272). */
+  /** Its Workshop was cancelled and the money has not come back yet. */
   cancelled: boolean;
   refundable: boolean;
   refund_notice: string | null;
@@ -221,10 +241,12 @@ interface ApiWorkshopPurchase {
   refund_progress: RefundProgress;
   refund_amount_sgd: string;
   refund_promo_code: string | null;
+  /** Paid by PayNow: the admin sends the money back themselves. */
+  refund_by_hand?: boolean;
 }
 
 /**
- * A purchase the member started paying for and has not finished (#93).
+ * A purchase the member started paying for and has not finished.
  *
  * Money the studio is holding against **nothing granted**: no plan, no place,
  * no credits. It is listed apart from the packages for exactly that reason —
@@ -241,12 +263,12 @@ interface ApiOpenPurchase {
   part_paid_at: string | null;
   created_at: string;
   grants_nothing: boolean;
-  /** How many returns one press of Refund will put on the statement (#95). */
+  /** How many returns one press of Refund will put on the statement. */
   refund_payment_count: number;
   refund_progress: RefundProgress;
 }
 
-/** What one press of a Refund button answers (#275). */
+/** What one press of a Refund button answers. */
 interface ApiRefundReply extends RefundReply {
   /** An unfinished purchase's reply names what went back — "2 payments returned, totalling S$120.00". */
   returned_line?: string;
@@ -263,6 +285,7 @@ interface ApiProfile {
   name: string;
   email: string;
   phone: string;
+  photo_url: string | null;
   status: "active" | "suspended";
   joined_at: string;
   suspended_at: string | null;
@@ -271,7 +294,6 @@ interface ApiProfile {
   gender: "female" | "male" | "non_binary" | "prefer_not_to_say" | null;
   /** yyyy-mm-dd, or null when never given. */
   dob: string | null;
-  waiver_signed_at: string | null;
   referred_by: { id: string; name: string } | null;
   /** Current: running, or waiting for a first booking. */
   packages: ApiPackage[];
@@ -286,6 +308,8 @@ interface ApiProfile {
   payments: ApiPayment[];
   workshop_purchases: ApiWorkshopPurchase[];
   open_purchases: ApiOpenPurchase[];
+  /** Optional: a backend not yet redeployed does not send it. */
+  paynow_pending?: PaynowPayment[];
 }
 
 /**
@@ -311,11 +335,16 @@ const REFUSALS: Record<string, string> = {
   client_blocked: "This member is blocked. Unblock them first.",
   name_required: "A name is required.",
   phone_required: "A phone number is required.",
+  balance_too_large: `A package can hold at most ${MAX_PACKAGE_BALANCE.toLocaleString("en-SG")} credits or sessions.`,
+  package_voided: "This package has been refunded, so it can no longer be changed.",
   booking_attended:
     "They have already been checked in to this class. Untick them on the roster first if that was a mistake.",
   not_cancellable: "This booking is no longer booked — it may already have been cancelled.",
   ...REFUND_REFUSALS,
 };
+
+/** The purchase the bell linked to (`?purchase=`): ringed so the eye lands on it. */
+const WANTED_RING = "ring-2 ring-accent ring-offset-2 ring-offset-background";
 
 /** List Price minus what was paid, as "S$12.34", or null when there's no discount. */
 function discountOff(listPriceSgd: string, amountPaidSgd: string): string | null {
@@ -339,53 +368,6 @@ function toClientPackage(clientId: string, p: ApiPackage): ClientPackage {
   };
 }
 
-type PackageAction =
-  | "balance"
-  | "expiry"
-  | "cross_location"
-  | "home_location"
-  | "bound_instructor"
-  | "adjust"
-  | "refund"
-  | "remove";
-
-/** What an admin can do to one package, in menu order. */
-function packageActions(p: ApiPackage): { action: PackageAction; label: string }[] {
-  const out: { action: PackageAction; label: string }[] = [];
-  if (p.kind === "credit_bundle" || p.kind === "trial") {
-    out.push({ action: "balance", label: "Set credit balance" });
-  }
-  // Every kind expires, PT included — a PT package carries its own validity in
-  // days like a Credit Bundle does. A blank date returns any kind to Dormant
-  // (§8): every package starts there and Activates on its first booking.
-  out.push({ action: "expiry", label: "Edit expiry" });
-  // Only an Unlimited Plan has a Home Location to extend or move.
-  if (p.kind === "unlimited") {
-    out.push({
-      action: "cross_location",
-      label:
-        p.cross_location_paid_sgd !== null
-          ? "Edit Cross-Location Add-On"
-          : "Add Cross-Location Add-On",
-    });
-    out.push({ action: "home_location", label: "Change home studio" });
-  }
-  // Only a PT Package has a Bound Instructor — one sold open is bound from here.
-  if (p.kind === "pt") out.push({ action: "bound_instructor", label: "Change bound instructor" });
-  if (p.kind !== "unlimited") out.push({ action: "adjust", label: "Manual adjustment" });
-  // Always offered on a purchase that reached Stripe — attendance is a notice
-  // inside the dialog, never a reason to hide the button (§14). Withheld only
-  // while a Refund is already on its way and there is nothing left to ask
-  // Stripe for (#275); a part-issued one is offered again to return the rest.
-  if (p.refundable && p.refund_progress !== "processing") {
-    out.push({ action: "refund", label: "Refund purchase…" });
-  }
-  // A comp has no money behind it, so it is removed rather than refunded. The
-  // backend is what knows whether a class it paid for has been held.
-  if (p.complimentary) out.push({ action: "remove", label: "Remove free package…" });
-  return out;
-}
-
 export default function ClientProfilePage({
   params,
 }: {
@@ -393,6 +375,7 @@ export default function ClientProfilePage({
 }) {
   const { id } = use(params);
   const { api, role } = useWorkspace();
+  const timezone = useStudioZone();
   const router = useRouter();
   const canEdit = runsStudio(role);
 
@@ -420,7 +403,26 @@ export default function ClientProfilePage({
   const [exporting, setExporting] = useState(false);
   const [showPastPackages, setShowPastPackages] = useState(false);
 
-  // Everything the studio holds about this member, for an access request (#143).
+  // The purchase the bell linked to (`?purchase=`): scrolled to and highlighted
+  // once the profile is in. Read off the address after mount rather than with
+  // `useSearchParams`, which would need a Suspense boundary round the page. If
+  // the purchase is gone (refunded and settled), the page opens as normal.
+  const [wanted, setWanted] = useState<string | null>(null);
+  useEffect(() => {
+    setWanted(purchaseParam(window.location.search));
+  }, []);
+  const wantedInPast = !!profile && !!wanted && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
+  useEffect(() => {
+    if (wantedInPast) setShowPastPackages(true);
+  }, [wantedInPast]);
+  useEffect(() => {
+    if (!profile || !wanted) return;
+    document.getElementById(`purchase-${wanted}`)?.scrollIntoView({ block: "center" });
+    // Once per link: later refreshes of the profile must not drag the page back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, profile !== null, showPastPackages]);
+
+  // Everything the studio holds about this member, for an access request.
   // Logged as a staff act on the member.
   const downloadData = async () => {
     setExporting(true);
@@ -495,7 +497,7 @@ export default function ClientProfilePage({
   }
 
   /**
-   * Issue a Refund and say what happened (#275). A Refund that Stripe took for
+   * Issue a Refund and say what happened. A Refund that Stripe took for
    * some payments and refused for the next is not an error — money moved — so
    * it is a warning naming how much went back. A refusal is reloaded after, so
    * a purchase refunded in another tab stops offering the button.
@@ -545,12 +547,12 @@ export default function ClientProfilePage({
           <Loader2 className="h-4 w-4 animate-spin" /> Loading customer…
         </div>
       ) : error || !profile ? (
-        <div className="rounded-xl border border-error/30 bg-error/5 p-8 text-center">
-          <p className="text-sm text-error">{error ?? "Could not load customer."}</p>
-          <Button size="sm" variant="ghost" onClick={load} className="mt-2">
-            Retry
-          </Button>
-        </div>
+        <LoadFailure
+          what="the customer"
+          detail={error ?? undefined}
+          onRetry={load}
+          className="rounded-xl border border-border bg-card"
+        />
       ) : (
         <div className="space-y-6">
           {!canEdit && (
@@ -610,7 +612,7 @@ export default function ClientProfilePage({
               side column, away from the name. */}
           <header className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
             <div className="flex flex-wrap items-start gap-4 p-5 sm:p-6">
-              <Avatar name={profile.name} size={56} className="text-sm" />
+              <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-xl font-semibold break-words text-ink sm:text-2xl">
@@ -636,21 +638,9 @@ export default function ClientProfilePage({
                   <span className="inline-flex items-center gap-1.5">
                     <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone || "—"}
                   </span>
-                  {/* Beside the contact details, because an unsigned waiver is
-                      the one thing that stops a member being checked in. */}
-                  {profile.waiver_signed_at ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <FileCheck className="h-3.5 w-3.5 shrink-0" /> Waiver signed{" "}
-                      {formatDate(profile.waiver_signed_at, "d MMM yyyy")}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-warning">
-                      <FileWarning className="h-3.5 w-3.5 shrink-0" /> Waiver not signed
-                    </span>
-                  )}
                 </div>
               </div>
-              {/* The address the member signs in with (#176) — beside the one
+              {/* The address the member signs in with — beside the one
                   the header shows, because that is the thing being changed. */}
               {canEdit && !blocked && (
                 // A full-width pair under the name on a phone; beside it from sm up.
@@ -669,7 +659,14 @@ export default function ClientProfilePage({
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
             <div className="min-w-0 space-y-6">
-              {/* Unfinished purchases — money held against nothing granted (#93).
+              {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
+              {canEdit && (profile.paynow_pending ?? []).length > 0 && (
+                <Section title="PayNow payments to confirm" count={profile.paynow_pending!.length}>
+                  <PendingPaynowPayments payments={profile.paynow_pending!} onChanged={load} />
+                </Section>
+              )}
+
+              {/* Unfinished purchases — money held against nothing granted.
                   First, because it is the thing a member's arrival at the front
                   desk turns into a question. */}
               {profile.open_purchases.length > 0 && (
@@ -678,6 +675,7 @@ export default function ClientProfilePage({
                     purchases={profile.open_purchases}
                     canEdit={canEdit}
                     onRefund={setOpenPurchaseRefundFor}
+                    wanted={wanted}
                   />
                 </Section>
               )}
@@ -686,7 +684,7 @@ export default function ClientProfilePage({
                 title="Packages & memberships"
                 count={profile.packages.length}
                 aside={
-                  // A **Complimentary Package** (#176) — beside the wallet it
+                  // A **Complimentary Package** — beside the wallet it
                   // lands in, not among the account actions.
                   canEdit && !blocked ? (
                     <Button size="sm" variant="secondary" onClick={() => setGiveOpen(true)}>
@@ -698,7 +696,7 @@ export default function ClientProfilePage({
                 {profile.packages.length === 0 ? (
                   <EmptyLine>No current packages.</EmptyLine>
                 ) : (
-                  <PackageGrid list={profile.packages} canEdit={canEdit} onAction={onPackageAction} />
+                  <PackageGrid list={profile.packages} canEdit={canEdit} onAction={onPackageAction} wanted={wanted} />
                 )}
                 {/* Folded away until asked for. A past package keeps its
                     actions: an expired pack can still be extended or refunded. */}
@@ -724,6 +722,7 @@ export default function ClientProfilePage({
                           list={profile.past_packages}
                           canEdit={canEdit}
                           onAction={onPackageAction}
+                          wanted={wanted}
                         />
                       </div>
                     )}
@@ -746,6 +745,7 @@ export default function ClientProfilePage({
                     purchases={profile.workshop_purchases}
                     canEdit={canEdit}
                     onRefund={setWorkshopRefundFor}
+                    wanted={wanted}
                   />
                 </Section>
               )}
@@ -929,6 +929,7 @@ export default function ClientProfilePage({
           }}
           notice={refundFor.refund_notice}
           paymentCount={refundFor.refund_payment_count}
+          byHand={refundFor.refund_by_hand}
           onConfirm={(reason) =>
             runRefund("package", () =>
               api!.post<ApiRefundReply>(
@@ -951,6 +952,7 @@ export default function ClientProfilePage({
           }}
           notice={workshopRefundFor.refund_notice}
           paymentCount={workshopRefundFor.refund_payment_count}
+          byHand={workshopRefundFor.refund_by_hand}
           onConfirm={(reason) =>
             runRefund("workshop", () =>
               api!.post<ApiRefundReply>(
@@ -971,7 +973,7 @@ export default function ClientProfilePage({
               ? {
                   bookingId: cancelBookingFor.booking_id,
                   name: profile.name,
-                  detail: bookingWhat(cancelBookingFor),
+                  detail: bookingWhat(timezone, cancelBookingFor),
                   preview: cancelBookingFor.cancel_preview,
                 }
               : null
@@ -982,6 +984,7 @@ export default function ClientProfilePage({
             setCancelBookingFor(null);
             void load();
           }}
+          onRefused={() => void load()}
         />
       )}
 
@@ -1041,7 +1044,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {/* An unfinished purchase (#95). Aimed at the Purchase itself, because
+      {/* An unfinished purchase. Aimed at the Purchase itself, because
           there is no plan and no booking to aim it at. The reply names how many
           payments went back and what they totalled, so an admin can reconcile
           it against the statement without opening the provider's dashboard. */}
@@ -1159,28 +1162,26 @@ const GRID_PAGER = "mt-3 rounded-xl border border-border bg-card";
 
 /** Attendance over every booking ever — the backend counts, not the lists below. */
 function AttendanceStrip({ attendance }: { attendance: ApiAttendance }) {
+  const timezone = useStudioZone();
+  const visit = (at: string | null) => (at ? formatDate(timezone, at, "d MMM yyyy") : "No visits yet");
   const cells = [
     { label: "Attended", value: String(attendance.attended), warn: false },
     { label: "No-shows", value: String(attendance.no_shows), warn: attendance.no_shows > 0 },
     { label: "Late cancels", value: String(attendance.late_cancels), warn: attendance.late_cancels > 0 },
-    {
-      label: "Last visit",
-      value: attendance.last_attended_at
-        ? formatDate(attendance.last_attended_at, "d MMM yyyy")
-        : "No visits yet",
-      warn: false,
-    },
+    { label: "First visit", value: visit(attendance.first_attended_at), warn: false },
+    { label: "Last visit", value: visit(attendance.last_attended_at), warn: false },
   ];
+  // The three counts over the two dates; all five in one row from lg up.
   return (
-    <dl className="grid grid-cols-2 border-t border-border bg-paper/50 sm:grid-cols-4">
+    <dl className="grid grid-cols-6 border-t border-border bg-paper/50 lg:grid-cols-5">
       {cells.map((c, i) => (
         <div
           key={c.label}
           className={cn(
-            "px-5 py-3 sm:px-6",
-            i % 2 === 1 && "border-l border-border",
-            i >= 2 && "border-t border-border sm:border-t-0",
-            i === 2 && "sm:border-l",
+            "py-3 pl-5 pr-2 sm:pl-6 lg:col-span-1",
+            i < 3 ? "col-span-2" : "col-span-3 border-t border-border lg:border-t-0",
+            i !== 0 && i !== 3 && "border-l border-border",
+            i === 3 && "lg:border-l",
           )}
         >
           <dt className="text-xs text-muted">{c.label}</dt>
@@ -1201,15 +1202,16 @@ function AttendanceStrip({ attendance }: { attendance: ApiAttendance }) {
 
 /** The quieter facts about the member, out of the header so it stays short. */
 function DetailsCard({ profile }: { profile: ApiProfile }) {
+  const timezone = useStudioZone();
   const rows: { label: string; value: ReactNode }[] = [
-    { label: "Joined", value: formatDate(profile.joined_at, "d MMM yyyy") },
+    { label: "Joined", value: formatDate(timezone, profile.joined_at, "d MMM yyyy") },
   ];
   // Prefer not to say is shown, not hidden: "not said" is an answer, and
   // hiding it would read as "never asked".
   if (profile.gender) {
     rows.push({ label: "Gender", value: GENDER_LABEL[profile.gender] });
   }
-  if (profile.dob) rows.push({ label: "Born", value: formatDate(profile.dob, "d MMM yyyy") });
+  if (profile.dob) rows.push({ label: "Born", value: formatDate(timezone, profile.dob, "d MMM yyyy") });
   if (profile.referred_by) {
     rows.push({
       label: "Referred by",
@@ -1285,17 +1287,19 @@ function PackageGrid({
   list,
   canEdit,
   onAction,
+  wanted,
 }: {
   list: ApiPackage[];
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
+  wanted: string | null;
 }) {
-  const { visible, pagination } = usePaged(list);
+  const { visible, pagination } = usePaged(withWantedFirst(list, wanted, (p) => p.purchase_id));
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
         {visible.map((p) => (
-          <PackageCard key={p.id} p={p} canEdit={canEdit} onAction={onAction} />
+          <PackageCard key={p.id} p={p} canEdit={canEdit} onAction={onAction} wanted={wanted} />
         ))}
       </div>
       <Pagination {...pagination} noun="packages" className={GRID_PAGER} />
@@ -1314,11 +1318,14 @@ function PackageCard({
   p,
   canEdit,
   onAction,
+  wanted,
 }: {
   p: ApiPackage;
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
+  wanted: string | null;
 }) {
+  const timezone = useStudioZone();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const actions = canEdit ? packageActions(p) : [];
@@ -1349,16 +1356,18 @@ function PackageCard({
   const unit = p.kind === "pt" ? "sessions" : "credits";
 
   const validity = p.expires_at
-    ? `${p.standing === "expired" ? "Expired" : "Valid until"} ${formatDate(p.expires_at, "d MMM yyyy")}`
+    ? `${p.standing === "expired" ? "Expired" : "Valid until"} ${formatDate(timezone, p.expires_at, "d MMM yyyy")}`
     : p.dormant
       ? "Starts at first booking"
       : "No expiry";
 
   return (
     <div
+      id={p.purchase_id ? `purchase-${p.purchase_id}` : undefined}
       className={cn(
         "relative flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft",
         !current && "bg-card/70",
+        isWantedPurchase(p.purchase_id, wanted) && WANTED_RING,
       )}
     >
       <div className="flex items-start gap-2">
@@ -1366,6 +1375,10 @@ function PackageCard({
           <div className="font-medium break-words text-ink">{p.package_name}</div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             <Badge tone={kind.tone}>{kind.label}</Badge>
+            {/* An Unlimited or PT trial: its kind badge says what it is, this
+                that it was sold as a trial. A Credit Bundle trial's kind badge
+                already says Trial. */}
+            {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
             {/* Said on the card, because "paid S$0" below reads as a full
                 discount otherwise, and this one was a gift. */}
             {p.complimentary && <Badge tone="neutral">Free</Badge>}
@@ -1463,12 +1476,12 @@ function PackageCard({
             what the old system recorded, with no discount derived. */}
         {!p.paid_online && !p.complimentary ? (
           <div>
-            Bought {formatDate(p.purchased_at, "d MMM yyyy")} · paid S${p.amount_paid_sgd} · no
+            Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · paid S${p.amount_paid_sgd} · no
             online payment on record
           </div>
         ) : (
           <div>
-            Bought {formatDate(p.purchased_at, "d MMM yyyy")} · List S${p.list_price_sgd} · paid S$
+            Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · List S${p.list_price_sgd} · paid S$
             {p.amount_paid_sgd}
             {discountOff(p.list_price_sgd, p.amount_paid_sgd) && (
               <span className="text-ink">
@@ -1501,19 +1514,26 @@ function OpenPurchaseList({
   purchases,
   canEdit,
   onRefund,
+  wanted,
 }: {
   purchases: ApiOpenPurchase[];
   canEdit: boolean;
   onRefund: (p: ApiOpenPurchase) => void;
+  wanted: string | null;
 }) {
-  const { visible, pagination } = usePaged(purchases);
+  const timezone = useStudioZone();
+  const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted));
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
         {visible.map((p) => (
           <div
             key={p.id}
-            className="rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5"
+            id={`purchase-${p.id}`}
+            className={cn(
+              "rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5",
+              isWantedPurchase(p.id, wanted) && WANTED_RING,
+            )}
           >
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
@@ -1523,7 +1543,7 @@ function OpenPurchaseList({
                 )}
                 <p className="mt-1 text-xs text-muted">
                   S${p.paid_sgd} paid of S${p.total_sgd}
-                  {p.part_paid_at ? ` · since ${formatDate(p.part_paid_at)}` : ""}
+                  {p.part_paid_at ? ` · since ${formatDate(timezone, p.part_paid_at)}` : ""}
                 </p>
               </div>
               <div className="shrink-0 text-right">
@@ -1538,7 +1558,7 @@ function OpenPurchaseList({
                 in against it.
               </span>
             </p>
-            {/* The money's only way out (#95). Nothing was delivered, so there
+            {/* The money's only way out. Nothing was delivered, so there
                 is no plan to void and no booking to cancel — the refund closes
                 the purchase and that is all it does. */}
             {canEdit && p.refund_progress !== "processing" && (
@@ -1565,17 +1585,26 @@ function WorkshopPurchaseList({
   purchases,
   canEdit,
   onRefund,
+  wanted,
 }: {
   purchases: ApiWorkshopPurchase[];
   canEdit: boolean;
   onRefund: (w: ApiWorkshopPurchase) => void;
+  wanted: string | null;
 }) {
-  const { visible, pagination } = usePaged(purchases);
+  const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
         {visible.map((w) => (
-          <div key={w.booking_id} className="rounded-xl border border-border bg-card p-4 shadow-soft">
+          <div
+            key={w.booking_id}
+            id={w.purchase_id ? `purchase-${w.purchase_id}` : undefined}
+            className={cn(
+              "rounded-xl border border-border bg-card p-4 shadow-soft",
+              isWantedPurchase(w.purchase_id, wanted) && WANTED_RING,
+            )}
+          >
             <div className="font-medium break-words text-ink">{w.workshop_name}</div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <Badge tone="cyan">Workshop</Badge>
@@ -1621,7 +1650,7 @@ function WorkshopPurchaseList({
 }
 
 /**
- * Permanent deletion (#144), beside blocking. Nothing about the member is left
+ * Permanent deletion, beside blocking. Nothing about the member is left
  * to restore, so the dialog offers the download first and asks for the email
  * typed out, as blocking does.
  */
@@ -1821,6 +1850,8 @@ function AdjustmentDialog({
             id="delta"
             required
             type="number"
+            min={-MAX_PACKAGE_BALANCE}
+            max={MAX_PACKAGE_BALANCE}
             value={delta}
             onChange={(e) => setDelta(e.target.value)}
             placeholder="+1, -2, …"
@@ -1831,6 +1862,7 @@ function AdjustmentDialog({
           <textarea
             id="reason"
             required
+            maxLength={2000}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Free text — required for the audit log."
@@ -1880,6 +1912,7 @@ function BookingRow({
   /** Offered only on an upcoming booking the backend says can be cancelled. */
   onCancel?: (b: ApiBooking) => void;
 }) {
+  const timezone = useStudioZone();
   const outcome = bookingOutcome(b, upcoming);
   const detail = [b.instructor, b.location, b.package_name ? `on ${b.package_name}` : null]
     .filter(Boolean)
@@ -1892,15 +1925,18 @@ function BookingRow({
         <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
           {b.starts_at ? (
             <>
-              <div className="font-medium text-ink">{formatDate(b.starts_at, "d MMM yyyy")}</div>
-              <div>{formatDate(b.starts_at, "EEE h:mma").replace(/(AM|PM)/, (m) => m.toLowerCase())}</div>
+              <div className="font-medium text-ink">{formatDate(timezone, b.starts_at, "d MMM yyyy")}</div>
+              <div>{atTime(timezone, b.starts_at, "EEE h:mma")}</div>
             </>
           ) : (
             "—"
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-ink">{bookingTitle(b)}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="truncate text-sm font-medium text-ink">{bookingTitle(b)}</div>
+            <SourceBadge source={b.source} />
+          </div>
           {detail && (
             <div className="truncate text-xs text-muted" title={detail}>
               {detail}
@@ -1925,23 +1961,30 @@ function BookingRow({
   );
 }
 
-const atTime = (iso: string, pattern: string) =>
-  formatDate(iso, pattern).replace(/(AM|PM)/, (m) => m.toLowerCase());
+/** The ClassPass badge on a ClassPass booking; nothing on a direct one. */
+function SourceBadge({ source }: { source: BookingSource }) {
+  const label = sourceBadge(source);
+  return label ? <Badge tone="accent">{label}</Badge> : null;
+}
+
+const atTime = (timezone: string, iso: string, pattern: string) =>
+  formatDate(timezone, iso, pattern).replace(/(AM|PM)/, (m) => m.toLowerCase());
 
 /**
- * A cancellation as the front desk is asked about it (#352): what and when it
+ * A cancellation as the front desk is asked about it: what and when it
  * was, where the credit went, when it was cancelled and by whom — the member,
  * the named staff member, or Automatic. Nothing here can be checked in or
  * cancelled again.
  */
 function CancelledRow({ b }: { b: ApiCancelledBooking }) {
+  const timezone = useStudioZone();
   const request = b.booking_id === null;
   const title = request ? `${bookingTitle(b)} request` : bookingTitle(b);
   const detail = [b.instructor, b.location, b.package_name ? `on ${b.package_name}` : null]
     .filter(Boolean)
     .join(" · ");
   const cancelled = [
-    b.cancelled_at ? `Cancelled ${atTime(b.cancelled_at, "d MMM, h:mma")}` : "Cancelled",
+    b.cancelled_at ? `Cancelled ${atTime(timezone, b.cancelled_at, "d MMM, h:mma")}` : "Cancelled",
     `by ${b.who_line}`,
   ].join(" ");
   return (
@@ -1950,8 +1993,8 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
         <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
           {b.starts_at ? (
             <>
-              <div className="font-medium text-ink">{formatDate(b.starts_at, "d MMM yyyy")}</div>
-              <div>{atTime(b.starts_at, "EEE h:mma")}</div>
+              <div className="font-medium text-ink">{formatDate(timezone, b.starts_at, "d MMM yyyy")}</div>
+              <div>{atTime(timezone, b.starts_at, "EEE h:mma")}</div>
             </>
           ) : (
             // A request withdrawn or expired before it was ever scheduled.
@@ -1959,7 +2002,10 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-ink">{title}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="truncate text-sm font-medium text-ink">{title}</div>
+            <SourceBadge source={b.source} />
+          </div>
           <div className="truncate text-xs text-muted" title={cancelled}>
             {cancelled}
           </div>
@@ -1978,10 +2024,8 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
 }
 
 /** "Vinyasa Flow on Tue 6 Oct, 7:00am" — the cancel dialog's line under its title. */
-function bookingWhat(b: ApiBooking): string {
-  const when = b.starts_at
-    ? ` on ${formatDate(b.starts_at, "EEE d MMM, h:mma").replace(/(AM|PM)/, (m) => m.toLowerCase())}`
-    : "";
+function bookingWhat(timezone: string, b: ApiBooking): string {
+  const when = b.starts_at ? ` on ${atTime(timezone, b.starts_at, "EEE d MMM, h:mma")}` : "";
   return `${bookingTitle(b)}${when}`;
 }
 
@@ -1990,7 +2034,7 @@ function bookingWhat(b: ApiBooking): string {
  * matching the member's own: Upcoming in full; History, what was held (the
  * most recent the backend sends — the attendance strip in the header counts
  * every one); Cancelled, every kind from the moment it is cancelled, newest
- * first, with who cancelled and where the credit went (#352).
+ * first, with who cancelled and where the credit went.
  */
 function BookingsSection({
   upcoming,
@@ -2076,6 +2120,7 @@ const PAYMENT_STATUS: Record<ApiPayment["status"], { label: string; tone: "sage"
  * paid on their own card above, so this list being empty is not "never paid".
  */
 function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
+  const timezone = useStudioZone();
   const { visible, pagination } = usePaged(payments);
   return (
     <Section title="Online payments" count={payments.length}>
@@ -2087,7 +2132,7 @@ function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           <ul className="divide-y divide-border">
             {visible.map((p) => {
-              // Still "succeeded" until Stripe's confirmation lands (#275), and
+              // Still "succeeded" until Stripe's confirmation lands, and
               // "Paid" beside a Refund just issued reads as though it failed.
               const s = p.refund_processing
                 ? { label: REFUND_PROCESSING_LABEL, tone: "warning" as const }
@@ -2096,7 +2141,7 @@ function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
                 <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
                   <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-auto">
                     <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
-                      {formatDate(p.created_at, "d MMM yyyy")}
+                      {formatDate(timezone, p.created_at, "d MMM yyyy")}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-ink" title={p.item_name}>
@@ -2104,7 +2149,7 @@ function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
                       </div>
                       {p.refunded_at && (
                         <div className="text-xs text-muted">
-                          Refunded {formatDate(p.refunded_at, "d MMM yyyy")}
+                          Refunded {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
                         </div>
                       )}
                     </div>

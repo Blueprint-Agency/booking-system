@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The member's Receipts — `GET /me/receipts` (#384). Newest first, a page at a
+ * The member's Receipts — `GET /me/receipts`. Newest first, a page at a
  * time, with a date range to pull out a year's worth. Each opens the Receipt
  * itself at `/account/receipts/[id]`.
  */
@@ -13,7 +13,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ContentLoading } from "@/components/ui/content-loading";
 import { CARD } from "@/components/ui/styles";
 import { useApi } from "@/lib/api";
-import { formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import {
   dateRangeProblem,
   receiptAmount,
@@ -22,11 +23,15 @@ import {
   type ReceiptsPage,
 } from "@/lib/receipts";
 
+/** A browser lets a year run to six digits; the API takes only four. */
+const LATEST_DATE = "9999-12-31";
+
 const dateInput =
   "min-h-[44px] w-full rounded-xl border border-ink/10 bg-card px-3 text-sm text-ink focus:border-accent focus:outline-none";
 
 export default function AccountReceiptsPage() {
   const api = useApi();
+  const tz = useStudioZone();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
@@ -63,6 +68,7 @@ export default function AccountReceiptsPage() {
           <input
             type="date"
             className={`${dateInput} mt-1`}
+            max={LATEST_DATE}
             value={from}
             onChange={(e) => {
               setFrom(e.target.value);
@@ -75,6 +81,7 @@ export default function AccountReceiptsPage() {
           <input
             type="date"
             className={`${dateInput} mt-1`}
+            max={LATEST_DATE}
             value={to}
             onChange={(e) => {
               setTo(e.target.value);
@@ -140,7 +147,7 @@ export default function AccountReceiptsPage() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold text-ink">{r.item}</p>
                     <p className="text-xs text-muted">
-                      <span className="tabular-nums">{r.number}</span> · {formatDate(r.issued_at)} ·{" "}
+                      <span className="tabular-nums">{r.number}</span> · {formatDate(tz, r.issued_at)} ·{" "}
                       <span className={r.status === "refunded" ? "font-semibold text-error" : undefined}>
                         {receiptStatusLabel(r.status)}
                       </span>

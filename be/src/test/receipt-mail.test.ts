@@ -25,12 +25,12 @@ async function pdfText(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * The purchase confirmations carry the member's Receipt (#387): the four
+ * The purchase confirmations carry the member's Receipt: the four
  * confirmation emails a member already gets show the Receipt itemised under
  * the studio's own copy, attach it as a PDF named after its number, and link
  * the Receipt in the member's account, for a paid purchase and a free one.
  * Merch and a standalone Cross-Location Add-On, which had no confirmation,
- * send `purchase_receipt` carrying the same (#388).
+ * send `purchase_receipt` carrying the same.
  *
  * Asked over HTTP: a checkout, the provider's delivery to the studio's own
  * webhook (the Stripe fake stands in for the provider), then the email read
@@ -105,7 +105,7 @@ describe('the purchase confirmations carry the Receipt', { skip: integrationTest
       .returning({ id: schema.classPackages.id })
     const [trial] = await harness.db
       .insert(schema.classPackages)
-      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' })
+      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
       .returning({ id: schema.classPackages.id })
     const admin = await staffAt(tenant, 'admin', 'admin')
     const [corporate] = await harness.db
@@ -446,21 +446,6 @@ describe('the purchase confirmations carry the Receipt', { skip: integrationTest
     await take(ana, PACKAGE, { package_kind: 'corporate', package_id: two.freeCorporateId })
     const taken = await carriesReceipt(ana, two, 'corporate_purchase_confirmed')
     assert.equal(taken.receipt.total_sgd, '0.00')
-  })
-
-  test('INV-60 a studio\'s own copy may name the receipt number', async () => {
-    const where = and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, 'package_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template)
-    await harness.db.update(schema.emailTemplates).set({ subject: 'Your receipt {{receipt_number}}' }).where(where)
-    try {
-      const kai = await member(two)
-      await pay(kai, PACKAGE, { package_kind: 'class', package_id: two.bundleId })
-      const { mail, receipt } = await carriesReceipt(kai, two, 'package_purchase_confirmed')
-      assert.equal(mail.subject, `Your receipt ${receipt.number}`)
-    } finally {
-      await harness.db.update(schema.emailTemplates).set({ subject: template.subject }).where(where)
-    }
   })
 
   test('INV-70 paid Merch sends the member purchase_receipt carrying its Receipt, once, however many times the provider says it was paid', async () => {

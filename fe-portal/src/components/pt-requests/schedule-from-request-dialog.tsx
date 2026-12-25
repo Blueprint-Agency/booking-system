@@ -1,16 +1,22 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
-import { todayIso } from "@/lib/formatters";
+import { Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";
+import { answeredElsewhere } from "@/lib/failed-read";
+import { LATEST_DATE, todayIso } from "@/lib/formatters";
+import { atLocalTime } from "@/lib/local-day";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
+import { refusalMessage } from "@/lib/refusal-message";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   fetchActiveInstructors,
   fetchActiveRooms,
+  fetchInstructorRooms,
   type CatalogInstructor,
   type CatalogRoom,
 } from "@/lib/catalog";
+import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
 import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
@@ -35,7 +41,15 @@ const SCHEDULE_ERROR: Record<string, string> = {
   not_pending: "This request is no longer pending.",
   partner_account_required:
     "The partner needs a member account before this can be scheduled.",
+  pt_request_bound_to_other_instructor:
+    "This member's package is bound to another instructor. Ask an admin to schedule it.",
 };
+
+/** What scheduling needs of a request: the Admin's queue row and the Instructor's both carry it. */
+export type SchedulableRequest = Pick<
+  ApiPtRequest,
+  "id" | "session_type" | "slots" | "location" | "co_client" | "bound_instructor"
+>;
 
 const PARTNER_LINK_ERROR: Record<string, string> = {
   partner_client_not_found: "No active customer account was found for that email.",
@@ -55,26 +69,35 @@ function apiErrorCode(e: unknown): string {
     : "";
 }
 
+/**
+ * Schedule a pending PT request. An Admin picks who runs it and may price it;
+ * an Instructor runs it themselves and leaves pay to an admin, and has no
+ * partner-linking route, so those fields are not drawn for them.
+ */
 export function ScheduleFromRequestDialog({
+  role = "admin",
   request,
   slot,
   onScheduled,
   onRequestUpdated,
   onClose,
 }: {
-  request: ApiPtRequest;
+  role?: StaffRole;
+  request: SchedulableRequest;
   /** Slot picked off the timetable grid; overrides the request's own proposal. */
   slot?: Slot;
   onScheduled: () => void;
   onRequestUpdated?: (request: ApiPtRequest) => void;
   onClose: () => void;
 }) {
-  const { api, accessibleLocations } = useWorkspace();
+  const { api, accessibleLocations, currentStaff } = useWorkspace();
+  const timezone = useStudioZone();
+  const isAdmin = role === "admin";
   const [linkedRequest, setLinkedRequest] = useState<ApiPtRequest | null>(null);
   const currentRequest = linkedRequest ?? request;
 
   const first = request.slots[0];
-  const [date, setDate] = useState(slot?.date ?? first?.proposed_date ?? todayIso());
+  const [date, setDate] = useState(slot?.date ?? first?.proposed_date ?? todayIso(timezone));
   const [startTime, setStartTime] = useState(
     slot?.start ?? (first ? ptSlotStart(first) : "09:00"),
   );
@@ -85,6 +108,10 @@ export function ScheduleFromRequestDialog({
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
   const [rooms, setRooms] = useState<CatalogRoom[]>([]);
   const [refLoading, setRefLoading] = useState(true);
+  // The instructors or rooms could not be read. The form then cannot tell who is
+  // active, so it says so rather than calling the bound coach inactive.
+  const [refFailed, setRefFailed] = useState(false);
+  const [refAttempt, setRefAttempt] = useState(0);
 
   const [instructorId, setInstructorId] = useState("");
   const [locationId, setLocationId] = useState(request.location.id);
@@ -95,7 +122,7 @@ export function ScheduleFromRequestDialog({
   const [partnerEmail, setPartnerEmail] = useState(request.co_client?.email ?? "");
   const [partnerLinking, setPartnerLinking] = useState(false);
   const [partnerLinkError, setPartnerLinkError] = useState<string | null>(null);
-  const onLeave = useInstructorsOnLeave(date);
+  const onLeave = useInstructorsOnLeave(isAdmin ? date : "");
   const [note, setNote] = useState("");
   const offProposal = ptOffProposal(currentRequest.slots, date, startTime, endTime);
 
@@ -113,8 +140,17 @@ export function ScheduleFromRequestDialog({
     if (!api) return;
     let cancelled = false;
     setRefLoading(true);
+    setRefFailed(false);
     void (async () => {
       try {
+        if (!isAdmin) {
+          // An Instructor runs the session themselves; the route ignores anyone else.
+          const rm = await fetchInstructorRooms(api);
+          if (cancelled) return;
+          setRooms(rm);
+          setInstructorId(currentStaff?.id ?? "");
+          return;
+        }
         const [ins, rm] = await Promise.all([
           fetchActiveInstructors(api),
           fetchActiveRooms(api),
@@ -132,7 +168,7 @@ export function ScheduleFromRequestDialog({
         //
         // A bound coach who has been archived is NOT pre-selected and NOT
         // quietly replaced by the first name on the roster: the admin is told
-        // the binding is stale and picks deliberately (#107 story 39).
+        // the binding is stale and picks deliberately.
         const bound = request.bound_instructor?.id;
         setInstructorId(
           bound
@@ -141,6 +177,8 @@ export function ScheduleFromRequestDialog({
               : ""
             : ins[0]?.id || "",
         );
+      } catch (e) {
+        if (!cancelled && !answeredElsewhere(e)) setRefFailed(true);
       } finally {
         if (!cancelled) setRefLoading(false);
       }
@@ -148,16 +186,18 @@ export function ScheduleFromRequestDialog({
     return () => {
       cancelled = true;
     };
-  }, [api, request.id, request.bound_instructor?.id]);
+  }, [api, isAdmin, currentStaff?.id, request.id, request.bound_instructor?.id, refAttempt]);
 
   const activeLocations = useMemo(
     () => accessibleLocations.filter((l) => !l.archivedAt),
     [accessibleLocations],
   );
-  // A package can outlive the coach it was sold with (#107 story 39): the
+  // A package can outlive the coach it was sold with: the
   // binding stays and shows as stale until an admin rebinds it.
   const boundInstructorArchived = Boolean(
-    !refLoading &&
+    isAdmin &&
+      !refLoading &&
+      !refFailed &&
       currentRequest.bound_instructor &&
       !instructors.some((i) => i.id === currentRequest.bound_instructor!.id),
   );
@@ -175,11 +215,12 @@ export function ScheduleFromRequestDialog({
     e.preventDefault();
     if (!api || partnerBlocked || saving) return;
     if (!instructorId || !locationId || !roomId) {
-      setErr("Pick an instructor, location, and room.");
+      setErr(isAdmin ? "Pick an instructor, location, and room." : "Pick a location and room.");
       return;
     }
-    const startsAt = new Date(`${date}T${startTime}:00`);
-    const endsAt = new Date(`${date}T${endTime}:00`);
+    // Wall times at the studio, whatever zone this browser is in.
+    const startsAt = atLocalTime(timezone, date, startTime);
+    const endsAt = atLocalTime(timezone, date, endTime);
     if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
       setErr("Pick a valid date and time.");
       return;
@@ -192,26 +233,34 @@ export function ScheduleFromRequestDialog({
     setErr(null);
     try {
       // A member booked elsewhere at this time is asked about first.
-      await withClashConfirm("session", (extra) =>
-        api.post(`/portal/admin/pt-sessions/${currentRequest.id}/schedule`, {
-          instructor_id: instructorId,
-          location_id: locationId,
-          room_id: roomId,
-          starts_at: startsAt.toISOString(),
-          ends_at: endsAt.toISOString(),
-          instructor_pay_sgd: payOrNull(instructorPay),
-          // Only with a time the member did not propose: a note typed and then
-          // left behind by picking one of their slots is not sent.
-          note: offProposal ? ptNoteOrNull(note) : null,
-          ...extra,
-        }),
+      const placeAndTime = {
+        location_id: locationId,
+        room_id: roomId,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+        // Only with a time the member did not propose: a note typed and then
+        // left behind by picking one of their slots is not sent.
+        note: offProposal ? ptNoteOrNull(note) : null,
+      };
+      await withClashConfirm("session", timezone, (extra) =>
+        isAdmin
+          ? api.post(`/portal/admin/pt-sessions/${currentRequest.id}/schedule`, {
+              ...placeAndTime,
+              instructor_id: instructorId,
+              instructor_pay_sgd: payOrNull(instructorPay),
+              ...extra,
+            })
+          : api.post(`/portal/instructor/pt-requests/${currentRequest.id}/schedule`, {
+              ...placeAndTime,
+              ...extra,
+            }),
       );
       onScheduled();
     } catch (e) {
       const code = apiErrorCode(e);
       setErr(
         SCHEDULE_ERROR[code] ??
-          scheduleErrorMessage(e, "Couldn't schedule the session"),
+          scheduleErrorMessage(e, "Couldn't schedule the session", timezone),
       );
     } finally {
       setSaving(false);
@@ -238,7 +287,7 @@ export function ScheduleFromRequestDialog({
       }
     } catch (e) {
       const code = apiErrorCode(e);
-      setPartnerLinkError(PARTNER_LINK_ERROR[code] ?? "Couldn't link the partner.");
+      setPartnerLinkError(PARTNER_LINK_ERROR[code] ?? refusalMessage(e, "Couldn't link the partner."));
     } finally {
       setPartnerLinking(false);
     }
@@ -252,7 +301,9 @@ export function ScheduleFromRequestDialog({
             <p>
               Partner ({currentRequest.co_client?.name ?? currentRequest.co_client?.email ?? "—"}) is
               not linked to a member account yet.
+              {!isAdmin && " Ask an admin to link their account before this can be scheduled."}
             </p>
+            {isAdmin && (
             <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 type="email"
@@ -265,6 +316,7 @@ export function ScheduleFromRequestDialog({
                 {partnerLinking ? "Linking…" : "Link partner"}
               </Button>
             </div>
+            )}
             {partnerLinkError && <p className="text-error">{partnerLinkError}</p>}
           </div>
         )}
@@ -294,7 +346,8 @@ export function ScheduleFromRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso()}
+              min={todayIso(timezone)}
+              max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
@@ -321,6 +374,8 @@ export function ScheduleFromRequestDialog({
               onChange={(e) => setEndTime(e.target.value)}
             />
           </div>
+          {isAdmin && (
+          <>
           <div className="space-y-1.5">
             <Label>Instructor</Label>
             <select
@@ -344,7 +399,9 @@ export function ScheduleFromRequestDialog({
                 className={`text-xs ${boundInstructorArchived ? "text-warning" : "text-muted"}`}
               >
                 This package is bound to {currentRequest.bound_instructor.name}.
-                {boundInstructorArchived
+                {refFailed
+                  ? " Couldn't check whether they're still an active instructor."
+                  : boundInstructorArchived
                   ? " They're no longer an active instructor — pick who runs this session, or rebind the package on the member's profile."
                   : instructorId !== currentRequest.bound_instructor.id
                     ? " You're overriding that for this session only."
@@ -368,6 +425,8 @@ export function ScheduleFromRequestDialog({
               {PAY_OPTIONAL_HINT}
             </p>
           </div>
+          </>
+          )}
           <div className="space-y-1.5">
             <Label>Location</Label>
             <select
@@ -400,6 +459,13 @@ export function ScheduleFromRequestDialog({
             </select>
           </div>
         </div>
+        {refFailed && (
+          <LoadFailure
+            what={isAdmin ? "the instructors and rooms" : "the rooms"}
+            className="py-3"
+            onRetry={() => setRefAttempt((n) => n + 1)}
+          />
+        )}
         {offProposal && (
           <ScheduleNoteField id="pt-schedule-note" value={note} onChange={setNote} disabled={saving} />
         )}
@@ -412,7 +478,7 @@ export function ScheduleFromRequestDialog({
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={partnerBlocked || saving || refLoading}>
+          <Button type="submit" disabled={partnerBlocked || saving || refLoading || refFailed}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             {saving ? "Scheduling…" : "Schedule session"}
           </Button>

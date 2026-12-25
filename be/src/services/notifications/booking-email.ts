@@ -1,15 +1,16 @@
 /**
- * The sentences the booking and cancellation emails are made of (#359:
- * NTF-08..11).
+ * The sentences the booking and cancellation emails are made of
+ * (NTF-08..11).
  *
- * The renderer is `{{var}}` substitution with no conditionals, so a fragment
- * that is right for one package kind is wrong for another: "0 credits remain"
- * on an Unlimited Plan, or a refund line on a cancellation that returned
- * nothing. Each line here is a whole sentence, chosen in code, the way
+ * A sentence that is right for one package kind is wrong for another: "0
+ * credits remain" on an Unlimited Plan, or a refund line on a cancellation that
+ * returned nothing. Each line here is a whole sentence, chosen in code, the way
  * `./purchase-email.ts` composes the purchase confirmations.
  *
  * Pure on purpose: nothing here reads the database or the clock.
  */
+import type { RefundOutcome } from '../../db/enums'
+import { emailWhen } from './email-dates'
 import type { PurchasedKind } from './purchase-email'
 
 /** Both forms are spelled out — a few nouns do not need an English pluraliser. */
@@ -47,6 +48,15 @@ export function classRefundLine(creditsReturned: number): string {
 }
 
 /**
+ * In place of either line above on a ClassPass booking the studio cancelled:
+ * ClassPass took what it cost, so no package here is part of it, and what
+ * becomes of it is ClassPass's to say.
+ */
+export const CLASSPASS_CANCEL_LINE = 'You booked this class through ClassPass, so ask ClassPass about any credits you spent on it.'
+
+export const WAITLIST_CANCEL_LINE = 'You were on the waitlist for this class, so nothing was taken from your package.'
+
+/**
  * The refund line on a private-session cancellation (NTF-10, NTF-11): the
  * sessions returned, or empty when none were — the line is left out rather
  * than saying something false.
@@ -59,7 +69,7 @@ export function sessionsRefundLine(sessionsReturned: number): string {
 
 /**
  * What a cancelled workshop place cost, and what happens to the money (NTF-10).
- * Nothing is refunded automatically (#272), so a paid place is told the studio
+ * Nothing is refunded automatically, so a paid place is told the studio
  * is arranging it; a place that was free gets the amount alone — no refund is
  * coming, and the email must not say one is.
  *
@@ -72,10 +82,34 @@ export function workshopRefundLine(amountPaid: string, paidCents: number): strin
 }
 
 /**
- * The private session a cancellation is about, as the subject and the first
- * sentence name it: a scheduled one by its instructor and time, a request that
- * was never scheduled as just that.
+ * The times a member proposed on a private session request, in the order of
+ * the calendar: "Thu, 8 Oct, 9:00 am or Thu, 8 Oct, 2:30 pm".
+ *
+ * A slot is a date and a time of day the member typed, a wall-clock reading in
+ * the studio's own day, so it is written back as typed rather than moved
+ * through a time zone. `startTime` is `HH:mm` or `HH:mm:ss`.
  */
-export function privateSessionLine(session: { instructorName: string; startsAt: string } | null): string {
-  return session ? `Your private session with ${session.instructorName} on ${session.startsAt}` : 'Your private session request'
+export function proposedTimesLine(slots: ReadonlyArray<{ proposedDate: string; startTime: string }>): string {
+  const format = emailWhen('UTC')
+  return [...slots]
+    .sort((a, b) => `${a.proposedDate}T${a.startTime}`.localeCompare(`${b.proposedDate}T${b.startTime}`))
+    .map(s => format.format(new Date(`${s.proposedDate}T${s.startTime.slice(0, 5)}:00Z`)))
+    .join(' or ')
+}
+
+/**
+ * What a staff cancel of one booking did with what it used: staff chose to
+ * return it or keep it, or the booking had spent nothing.
+ */
+export function studioCancelLine(kind: 'class' | 'pt', outcome: RefundOutcome, used: number): string {
+  const [one, many] = kind === 'class' ? ['credit', 'credits'] : ['session', 'sessions']
+  if (used > 0 && (outcome === 'credit_returned' || outcome === 'session_returned')) {
+    return `${plural(used, `${one} has`, `${many} have`)} been returned to your package.`
+  }
+  if (used > 0 && outcome === 'forfeited') {
+    return `The ${plural(used, one, many)} it used ${used === 1 ? 'was' : 'were'} not returned.`
+  }
+  // A Voided package takes nothing back whatever staff chose, so a booking that
+  // did spend something is not told that it spent nothing.
+  return used > 0 ? '' : `The booking did not use any ${many}, so nothing was taken from your package.`
 }

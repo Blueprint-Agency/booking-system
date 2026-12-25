@@ -45,12 +45,19 @@ export const CHECKS: Record<string, Record<string, Rule>> = {
   },
   class_packages: {
     class_packages_kind_fields: r =>
-      (r.kind === 'credit_bundle' || r.kind === 'trial')
+      r.kind === 'credit_bundle'
         ? set(r.credits) && set(r.validity_days) && isNull(r.duration_months)
         : r.kind === 'unlimited' && isNull(r.credits) && isNull(r.validity_days) && set(r.duration_months),
   },
   pt_packages: {
     pt_packages_validity_days_positive: r => num(r.validity_days, n => n > 0),
+  },
+  promotions: {
+    promotions_ends_after_starts: r => after(r.ends_at, r.starts_at),
+    promotions_kind_fields: r =>
+      r.kind === 'percent'
+        ? num(r.percent_off, n => n >= 1 && n <= 99) && set(r.percent_off) && isNull(r.special_price_sgd)
+        : r.kind === 'special_price' && set(r.special_price_sgd) && isNull(r.percent_off),
   },
   classes: {
     classes_ends_after_starts: r => after(r.ends_at, r.starts_at),
@@ -59,7 +66,7 @@ export const CHECKS: Record<string, Record<string, Rule>> = {
     classes_capacity_buffer_non_negative: r => num(r.capacity_buffer, n => n >= 0),
     classes_capacity_sum_positive: capacity,
     classes_credit_non_negative: r => num(r.credit_cost, n => n >= 0),
-    // A per-class Cancellation Window override (#313); null follows the studio's.
+    // A per-class Cancellation Window override; null follows the studio's.
     classes_cancel_window_non_negative: r => isNull(r.cancel_window_hours) || num(r.cancel_window_hours, n => n >= 0),
   },
   pt_sessions: {
@@ -89,6 +96,11 @@ export const CHECKS: Record<string, Record<string, Rule>> = {
       r.kind === 'workshop'
         ? set(r.list_price_sgd) && set(r.amount_paid_sgd)
         : isNull(r.list_price_sgd) && isNull(r.amount_paid_sgd),
+    // A ClassPass booking carries its reservation ID, and only it does; it is
+    // a class booking no package pays for. A row leaving `source` out is `direct`.
+    bookings_classpass_shape: r =>
+      (r.source === 'classpass') === set(r.classpass_reservation_id) &&
+      (r.source !== 'classpass' || (r.kind === 'class' && isNull(r.client_package_id))),
   },
   rooms: {
     rooms_capacity_positive: r => num(r.capacity, n => n > 0),

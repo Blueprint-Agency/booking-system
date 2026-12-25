@@ -110,8 +110,12 @@ export function Pagination({
  * props for `<Pagination>`. Goes back to page one whenever the list's length
  * or `resetKey` changes — a filter that leaves two pages must not strand the
  * reader on page seven.
+ *
+ * `keepPage` is for a list worked through row by row, where each one dealt with
+ * leaves it: only `resetKey` goes back to page one, so the next row down stays
+ * in view (or the last page, once this one has emptied).
  */
-export function usePaged<T>(items: readonly T[], resetKey?: unknown) {
+export function usePaged<T>(items: readonly T[], resetKey?: unknown, { keepPage = false } = {}) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const total = items.length;
@@ -121,7 +125,7 @@ export function usePaged<T>(items: readonly T[], resetKey?: unknown) {
   const [seen, setSeen] = useState({ total, resetKey });
   if (seen.total !== total || !Object.is(seen.resetKey, resetKey)) {
     setSeen({ total, resetKey });
-    setPage(1);
+    if (!keepPage || !Object.is(seen.resetKey, resetKey)) setPage(1);
   }
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));

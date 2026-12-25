@@ -1,16 +1,19 @@
-import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
 import type { clientGenderEnum } from '../../db/enums'
 import { clients } from '../../db/schema/identity'
 import { clientPackages } from '../../db/schema/packages'
+import { heldPackageEntityIdSql } from '../catalog/entities'
 import { bookings } from '../../db/schema/bookings'
 import { manualAdjustments } from '../../db/schema/ledger'
-import { waiverSignatures } from '../../db/schema/content'
 import { endClientSessionsAt, ensureAuthUser } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
 import { requireTenantUrl } from '../tenants/urls'
+import { now as clockNow } from '../../lib/clock'
+import { listBouncing, type BouncingPerson } from '../notifications/bouncing'
 import { sendTemplatedEmail } from '../notifications/send'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { clientPhone } from './phone'
 
 export type ClientRow = typeof clients.$inferSelect
 export type ManualAdjustmentRow = typeof manualAdjustments.$inferSelect
@@ -42,58 +45,23 @@ export type ClientListRow = ClientRow & {
    * before trying a new class is already converted.
    */
   converted: boolean
+  /** Why mail isn't reaching them. Only read under the `bouncing` filter; null under any other. */
+  emailProblem: Pick<BouncingPerson, 'status' | 'at'> | null
 }
+
+export type ClientDirectoryFilter = 'active' | 'trials' | 'blocked' | 'no_email' | 'bouncing'
 
 /**
- * Admin client directory. Self-registered members (via the client app webhook)
- * and admin-invited members both land here. Soft-deleted clients (deletedAt
- * set) are filtered out unless includeDeleted is true.
+ * A member who cannot be written to: not blocked, and on a placeholder address
+ * (the reserved `.invalid` TLD, `isPlaceholderEmail` in services/auth/account-access.ts).
+ * The Customers `no_email` filter.
  */
-export async function listClients(
-  tenantId: string,
-  opts: ListClientsOptions,
-): Promise<ClientListRow[]> {
-  const conds: SQL[] = [eq(clients.tenantId, tenantId)]
-  if (!opts.includeDeleted) conds.push(isNull(clients.deletedAt))
-  if (opts.status) conds.push(eq(clients.status, opts.status))
-  if (opts.q?.trim()) {
-    const term = `%${opts.q.trim()}%`
-    conds.push(or(ilike(clients.name, term), ilike(clients.email, term))!)
-  }
-  // Correlated rather than joined: each is per-client over all time, and joining
-  // them would multiply a client's row by its own matches.
-  // Three subqueries per row over the whole studio. The Customers page no longer
-  // reads this — it pages through `listClientsPage` below; this unpaged read is
-  // kept for the callers that want every member.
-  const rows = await db
-    .select({
-      ...getTableColumns(clients),
-      trialStartedAt: sql<Date | null>`(
-        select min(cp.purchased_at) from ${clientPackages} cp
-        where cp.client_id = "clients"."id" and cp.kind = 'trial'
-      )`,
-      attended: sql<number>`(
-        select count(*) from ${bookings} b
-        join ${clientPackages} cp on cp.id = b.client_package_id
-        where b.client_id = "clients"."id"
-          and b.check_in_state = 'attended'
-          and cp.kind = 'trial'
-      )`,
-      converted: sql<boolean>`exists (
-        select 1 from ${clientPackages} cp
-        where cp.client_id = "clients"."id"
-          and cp.kind <> 'trial'
-          and cp.amount_paid_sgd > 0
-          and not cp.complimentary
-      )`,
-    })
-    .from(clients)
-    .where(and(...conds))
-    .orderBy(desc(clients.joinedAt))
-  return rows.map(r => ({ ...r, attended: Number(r.attended) }))
-}
-
-export type ClientDirectoryFilter = 'active' | 'trials' | 'blocked'
+const memberWithoutEmail = (tenantId: string): SQL =>
+  and(
+    eq(clients.tenantId, tenantId),
+    isNull(clients.deletedAt),
+    sql`btrim(${clients.email}) ~* '\\.invalid$'`,
+  )!
 export type ClientDirectorySort = 'joined' | 'name'
 
 export interface ListClientsPageOptions extends ListClientsOptions {
@@ -104,6 +72,14 @@ export interface ListClientsPageOptions extends ListClientsOptions {
    */
   filter?: ClientDirectoryFilter
   sort?: ClientDirectorySort
+  /**
+   * An Entity id: reads the Trials filter and the Trial Funnel for that
+   * Entity's trials (see the fragments below). Meaningful only with the
+   * `trials` filter; under any other it is ignored, so a page that leaves
+   * Trials cannot leave a stale Entity narrowing a different list. An id that
+   * is not this studio's matches no trial, so nobody.
+   */
+  entity?: string
   /** 1-based. */
   page: number
   pageSize: number
@@ -111,8 +87,7 @@ export interface ListClientsPageOptions extends ListClientsOptions {
 
 /**
  * The Trial Funnel over every member the filter matches — not just the page on
- * screen, which is what the old client-side count silently became the moment
- * the list paged.
+ * screen.
  */
 export interface TrialFunnel {
   trials: number
@@ -135,25 +110,45 @@ export interface ClientDirectoryPage {
 // Each names the Tenant as well as the member, so Postgres can reach for the
 // `(tenant_id, client_id, …)` indexes — a funnel over a studio with years of
 // imported bookings must not scan `bookings` once per trial.
-const hasTrial = (clientId: SQL) => sql`exists (
+//
+// Each also takes the Entity the Trials filter is read for, or none. With one,
+// the Entity narrows which trials are counted (a trial's Entity is its
+// catalogue package's, read live, so a package moved to another Entity re-files
+// its trials at once; a legacy trial with no catalogue package has none and is
+// left out) and what Converted means (a package of that Entity). With none,
+// every trial counts and nothing is narrowed.
+
+/** `cp` is a trial: any, or, under an Entity, one whose catalogue package is in it. */
+const isTrial = (entity?: string) =>
+  entity ? sql`cp.is_trial and ${isOfEntity(entity)}` : sql`cp.is_trial`
+
+/**
+ * `cp` is a package of the Entity: a class package or a private package whose
+ * catalogue row is in it (`heldPackageEntityIdSql`). A package held with no
+ * catalogue row has no Entity. (A Corporate package is never held by a member.)
+ */
+const isOfEntity = (entity: string) => sql`${heldPackageEntityIdSql('cp')} = ${entity}::uuid`
+
+const hasTrial = (clientId: SQL, entity?: string) => sql`exists (
   select 1 from ${clientPackages} cp
-  where cp.client_id = ${clientId} and cp.kind = 'trial'
+  where cp.client_id = ${clientId} and ${isTrial(entity)}
 )`
-const trialAttendedCount = (tenantId: string, clientId: SQL) => sql`(
+const trialAttendedCount = (tenantId: string, clientId: SQL, entity?: string) => sql`(
   select count(*) from ${clientPackages} cp
   join ${bookings} b
     on b.tenant_id = ${tenantId}::uuid and b.client_id = cp.client_id and b.client_package_id = cp.id
   where cp.client_id = ${clientId}
-    and cp.kind = 'trial'
+    and ${isTrial(entity)}
     and b.check_in_state = 'attended'
 )`
-const hasConverted = (tenantId: string, clientId: SQL) => sql`exists (
+const hasConverted = (tenantId: string, clientId: SQL, entity?: string) => sql`exists (
   select 1 from ${clientPackages} cp
   where cp.tenant_id = ${tenantId}::uuid
     and cp.client_id = ${clientId}
-    and cp.kind <> 'trial'
+    and not cp.is_trial
     and cp.amount_paid_sgd > 0
     and not cp.complimentary
+    ${entity ? sql`and ${isOfEntity(entity)}` : sql``}
 )`
 
 /**
@@ -168,10 +163,19 @@ export async function listClientsPage(
   tenantId: string,
   opts: ListClientsPageOptions,
 ): Promise<ClientDirectoryPage> {
+  const entity = opts.filter === 'trials' ? opts.entity : undefined
   const conds: SQL[] = [eq(clients.tenantId, tenantId)]
   if (opts.filter === 'blocked') conds.push(isNotNull(clients.deletedAt))
   else if (opts.filter === 'active' || !opts.includeDeleted) conds.push(isNull(clients.deletedAt))
-  if (opts.filter === 'trials') conds.push(hasTrial(sql`${clients.id}`))
+  if (opts.filter === 'trials') conds.push(hasTrial(sql`${clients.id}`, entity))
+  if (opts.filter === 'no_email') conds.push(memberWithoutEmail(tenantId))
+  // The bell's own list of members whose mail is bouncing, so its count and this page agree.
+  const bouncing = new Map(
+    opts.filter === 'bouncing'
+      ? (await listBouncing(tenantId, clockNow())).filter(p => p.kind === 'client').map(p => [p.id, p])
+      : [],
+  )
+  if (opts.filter === 'bouncing') conds.push(inArray(clients.id, [...bouncing.keys()]))
   if (opts.status) conds.push(eq(clients.status, opts.status))
   const term = opts.q?.trim()
   if (term) {
@@ -202,12 +206,15 @@ export async function listClientsPage(
     const rows = await db
       .select({
         id: clients.id,
+        // The id goes in as a nested `sql`, as it does for the facts below: a
+        // bare column in a single-table select is written unqualified, and
+        // `"id"` inside this subquery would read the package's own id.
         trialStartedAt: sql<Date | null>`(
           select min(cp.purchased_at) from ${clientPackages} cp
-          where cp.client_id = ${clients.id} and cp.kind = 'trial'
+          where cp.client_id = ${sql`${clients.id}`} and ${isTrial(entity)}
         )`.mapWith(v => (v === null ? null : new Date(v as string))),
-        attended: trialAttendedCount(tenantId, sql`${clients.id}`).mapWith(Number),
-        converted: hasConverted(tenantId, sql`${clients.id}`).mapWith(Boolean),
+        attended: trialAttendedCount(tenantId, sql`${clients.id}`, entity).mapWith(Number),
+        converted: hasConverted(tenantId, sql`${clients.id}`, entity).mapWith(Boolean),
       })
       .from(clients)
       .where(and(eq(clients.tenantId, tenantId), inArray(clients.id, ids)))
@@ -219,8 +226,8 @@ export async function listClientsPage(
     const [f] = await db
       .select({
         trials: sql<number>`count(*)::int`,
-        attended: sql<number>`count(*) filter (where ${trialAttendedCount(tenantId, sql`${clients.id}`)} > 0)::int`,
-        converted: sql<number>`count(*) filter (where ${hasConverted(tenantId, sql`${clients.id}`)})::int`,
+        attended: sql<number>`count(*) filter (where ${trialAttendedCount(tenantId, sql`${clients.id}`, entity)} > 0)::int`,
+        converted: sql<number>`count(*) filter (where ${hasConverted(tenantId, sql`${clients.id}`, entity)})::int`,
       })
       .from(clients)
       .where(where)
@@ -233,6 +240,7 @@ export async function listClientsPage(
       trialStartedAt: facts.get(m.id)?.trialStartedAt ?? null,
       attended: facts.get(m.id)?.attended ?? 0,
       converted: facts.get(m.id)?.converted ?? false,
+      emailProblem: bouncing.get(m.id) ?? null,
     })),
     total: countRow[0]?.n ?? 0,
     funnel,
@@ -241,13 +249,12 @@ export async function listClientsPage(
 
 /**
  * The contact facts the customer detail page shows beside the directory row:
- * the optional profile fields and whether the waiver is signed. Read with the
- * row itself, so a member of another studio is a 404 here exactly as it is in
+ * the optional profile fields and who referred them. Read with the row itself,
+ * so a member of another studio is a 404 here exactly as it is in
  * `getClientById`.
  */
 export interface ClientContact {
   client: ClientRow
-  waiverSignedAt: Date | null
   referredBy: { id: string; name: string } | null
 }
 
@@ -275,23 +282,15 @@ export async function searchClients(tenantId: string, q: string, limit = 10): Pr
 
 export async function getClientContact(tenantId: string, id: string): Promise<ClientContact> {
   const client = await getClientById(tenantId, id)
-  const [waiver, referrer] = await Promise.all([
-    db
-      .select({ signedAt: waiverSignatures.signedAt })
-      .from(waiverSignatures)
-      .where(and(eq(waiverSignatures.tenantId, tenantId), eq(waiverSignatures.clientId, id)))
-      .limit(1),
-    client.referredByClientId
-      ? db
-          .select({ id: clients.id, name: clients.name })
-          .from(clients)
-          .where(and(eq(clients.tenantId, tenantId), eq(clients.id, client.referredByClientId)))
-          .limit(1)
-      : Promise.resolve([]),
-  ])
+  const referrer = client.referredByClientId
+    ? await db
+        .select({ id: clients.id, name: clients.name })
+        .from(clients)
+        .where(and(eq(clients.tenantId, tenantId), eq(clients.id, client.referredByClientId)))
+        .limit(1)
+    : []
   return {
     client,
-    waiverSignedAt: waiver[0]?.signedAt ?? null,
     referredBy: referrer[0] ?? null,
   }
 }
@@ -333,6 +332,12 @@ export interface CreateClientInput {
   name: string
   email: string
   phone: string
+  /**
+   * Allow an empty `phone`: for a member who arrives from somewhere that gives
+   * none (a ClassPass booking), rather than inventing one. Staff adding a
+   * member must still give one.
+   */
+  phoneUnknown?: boolean
   /** As the member's own sign-up asks it; left unset when the admin gave none. */
   gender?: ClientGender
   /**
@@ -341,15 +346,16 @@ export interface CreateClientInput {
    * and their first sign-in mails them the set-password link (ADR 0005).
    */
   sendInvite?: boolean
-  invitedByStaffId: string
+  /** Unset when no staff member is behind it (the ClassPass import). */
+  invitedByStaffId?: string
 }
 
 /**
  * Where the new member signs in — their own studio's app.
  *
- * It used to be the platform's single `CLIENT_ORIGIN`, which named one studio,
- * so a member added by the second studio's admin was invited to sign in at the
- * first studio's app: a hostname their bookings are not on.
+ * Never a platform-wide origin: that would name one studio, and a member added
+ * by another studio's admin would be invited to sign in on a hostname their
+ * bookings are not on.
  */
 function buildClientLoginUrl(tenantId: string): Promise<string> {
   return requireTenantUrl('client', tenantId).then(base => `${base}/login`)
@@ -359,19 +365,18 @@ function buildClientLoginUrl(tenantId: string): Promise<string> {
  * Admin-creates a member: the `client` pool's auth user and the clients row in
  * one transaction, then — unless the admin asked not to — a branded "your
  * account is ready" invite. The account has no password either way: the
- * member's first sign-in mails them a link to set one (#173).
+ * member's first sign-in mails them a link to set one.
  *
- * The auth user is this studio's login for the address (#231): a member of
+ * The auth user is this studio's login for the address: a member of
  * another studio has a login there, which this one never touches.
  */
 export async function createClient(input: CreateClientInput): Promise<ClientRow> {
   const name = input.name.trim()
   const email = input.email.trim().toLowerCase()
-  const phone = input.phone.trim()
   const sendInvite = input.sendInvite ?? true
   if (!name) throw new BadRequestError('name_required')
   if (!email) throw new BadRequestError('email_required')
-  if (!phone) throw new BadRequestError('phone_required')
+  const phone = input.phoneUnknown && !input.phone.trim() ? '' : clientPhone(input.phone)
 
   // Resolved before anything is written: an invite email nobody can act on is
   // not worth an account and a member row to go with it.
@@ -386,7 +391,7 @@ export async function createClient(input: CreateClientInput): Promise<ClientRow>
     .limit(1)
   if (existing) {
     throw new ConflictError('email_in_use', {
-      message: 'A client with this email already exists.',
+      message: 'A customer with this email already exists.',
     })
   }
 
@@ -428,7 +433,7 @@ export interface SoftDeleteClientInput {
   tenantId: string
   targetClientId: string
   actorStaffId: string
-  /** The acting staff member's request, for the `auth_events` row (#119). */
+  /** The acting staff member's request, for the `auth_events` row. */
   from?: Headers
 }
 
@@ -439,7 +444,7 @@ export interface SoftDeleteClientInput {
  * bookings, packages, credit ledger entries, and the auth user are preserved so
  * the action is fully reversible via restoreClient.
  *
- * At this studio only: the login is this studio's (#231), and the same person's
+ * At this studio only: the login is this studio's, and the same person's
  * login at another studio is that studio's to block or not.
  *
  * Idempotent: already-deleted target returns the existing row unchanged.
@@ -480,7 +485,7 @@ export interface RestoreClientInput {
   tenantId: string
   targetClientId: string
   actorStaffId: string
-  /** The acting staff member's request, for the `auth_events` row (#119). */
+  /** The acting staff member's request, for the `auth_events` row. */
   from?: Headers
 }
 

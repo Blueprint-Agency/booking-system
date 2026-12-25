@@ -1,17 +1,15 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Loader2, Wallet } from "lucide-react";
-import { EmptyState, PageHeader } from "@/components/ui";
-import {
-  DateRangeFilter,
-  presetRange,
-  type DateRange,
-} from "@/components/date-range-filter";
+import { EmptyState, LoadFailure, PageHeader } from "@/components/ui";
+import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
+import { DateRangeFilter } from "@/components/date-range-filter";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { presetRange, type DateRange } from "@/lib/date-range";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDate, formatDuration, formatSgd } from "@/lib/formatters";
 import {
   fetchInstructorPayroll,
-  payrollErrorMessage,
   type ApiInstructorPayrollResponse,
   type ApiPayrollRow,
 } from "@/lib/payroll";
@@ -19,10 +17,11 @@ import { cn } from "@/lib/utils";
 
 export default function InstructorPayrollPage() {
   const { api } = useWorkspace();
-  const [range, setRange] = useState<DateRange>(() => presetRange("month"));
+  const timezone = useStudioZone();
+  const [range, setRange] = useState<DateRange>(() => presetRange(timezone, "month"));
   const [data, setData] = useState<ApiInstructorPayrollResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
 
   const load = useCallback(async () => {
     if (!api) return;
@@ -32,13 +31,14 @@ export default function InstructorPayrollPage() {
     // sitting above a loading table is a total for a period you can't see.
     setData(null);
     try {
-      setData(await fetchInstructorPayroll(api, range));
+      setData(await fetchInstructorPayroll(api, timezone, range));
     } catch (err) {
-      setError(payrollErrorMessage(err, "Couldn't load payroll"));
+      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+      if (!answeredElsewhere(err)) setError(loadError(err));
     } finally {
       setLoading(false);
     }
-  }, [api, range]);
+  }, [api, timezone, range]);
 
   useEffect(() => {
     void load();
@@ -60,8 +60,7 @@ export default function InstructorPayrollPage() {
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <div className="flex items-center gap-2 text-sm text-muted">
               <Wallet className="h-4 w-4" />
-              {data.session_count}{" "}
-              {data.session_count === 1 ? "completed session" : "completed sessions"}
+              <LogCount rows={data.rows} />
             </div>
             <div className="text-lg font-semibold tabular-nums text-ink">
               {formatSgd(data.total_sgd)}
@@ -79,13 +78,16 @@ export default function InstructorPayrollPage() {
         </div>
       )}
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
+      {/* A log that failed to load is never drawn as "No completed sessions". */}
+      {error ? (
+        <div className="rounded-xl border border-border bg-card shadow-soft">
+          <LoadFailure
+            what="your teaching log"
+            detail={error.detail}
+            onRetry={load}
+          />
         </div>
-      )}
-
-      {loading ? (
+      ) : loading ? (
         <div className="flex items-center justify-center py-16 text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
@@ -95,7 +97,7 @@ export default function InstructorPayrollPage() {
           description="Classes and private sessions you've taught appear here once they've finished."
         />
       ) : (
-        <div className="rounded-xl border border-border bg-card shadow-soft">
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {/* Below md each session is a stacked row — four columns don't fit a
               phone, and a sideways-scrolling table hides the pay off-screen. */}
           <ul className="divide-y divide-border md:hidden">
@@ -105,11 +107,18 @@ export default function InstructorPayrollPage() {
                   <div className="min-w-0">
                     <div className="break-words text-ink">{row.label}</div>
                     {row.kind === "pt" && <PrivateChip row={row} className="mt-1 inline-block" />}
+                    {row.kind === "manual" && <ManualChip className="mt-1 inline-block" />}
                   </div>
                   <PayCell pay={row.instructor_pay_sgd} className="shrink-0" />
                 </div>
                 <div className="mt-1 text-xs text-muted">
-                  {formatDate(row.starts_at)} · <RowDuration row={row} />
+                  {formatDate(timezone, row.starts_at)}
+                  {row.kind !== "manual" && (
+                    <>
+                      {" · "}
+                      <RowDuration row={row} />
+                    </>
+                  )}
                 </div>
               </li>
             ))}
@@ -129,8 +138,9 @@ export default function InstructorPayrollPage() {
                   <td className="px-3 py-2.5">
                     <span className="text-ink">{row.label}</span>
                     {row.kind === "pt" && <PrivateChip row={row} className="ml-2" />}
+                    {row.kind === "manual" && <ManualChip className="ml-2" />}
                   </td>
-                  <td className="px-3 py-2.5 text-muted">{formatDate(row.starts_at)}</td>
+                  <td className="px-3 py-2.5 text-muted">{formatDate(timezone, row.starts_at)}</td>
                   <td className="px-3 py-2.5 text-muted">
                     <RowDuration row={row} />
                   </td>
@@ -160,13 +170,47 @@ function PrivateChip({ row, className }: { row: ApiPayrollRow; className?: strin
   );
 }
 
-/** A workshop's "duration" is its whole span of dates, not a length of time. */
-function RowDuration({ row }: { row: ApiPayrollRow }) {
+/**
+ * The header's count. A Manual Entry is pay for no session — a bonus, a
+ * correction — so it is counted apart rather than as one more session taught.
+ */
+function LogCount({ rows }: { rows: ApiPayrollRow[] }) {
+  const sessions = rows.filter((r) => r.kind !== "manual").length;
+  const entries = rows.length - sessions;
   return (
     <>
-      {row.kind === "workshop"
-        ? `${formatDate(row.starts_at)} – ${formatDate(row.ends_at)}`
-        : formatDuration(row.starts_at, row.ends_at)}
+      {sessions} {sessions === 1 ? "completed session" : "completed sessions"}
+      {entries > 0 && ` · ${entries} ${entries === 1 ? "manual entry" : "manual entries"}`}
+    </>
+  );
+}
+
+function ManualChip({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full border border-border bg-warm px-1.5 py-0.5 text-[10px] text-muted",
+        className,
+      )}
+    >
+      Manual entry
+    </span>
+  );
+}
+
+/**
+ * A workshop's "duration" is its whole span of dates, not a length of time; a
+ * Manual Entry has none, being a dated amount rather than a session.
+ */
+function RowDuration({ row }: { row: ApiPayrollRow }) {
+  const timezone = useStudioZone();
+  return (
+    <>
+      {row.kind === "manual"
+        ? "—"
+        : row.kind === "workshop"
+          ? `${formatDate(timezone, row.starts_at)} – ${formatDate(timezone, row.ends_at)}`
+          : formatDuration(row.starts_at, row.ends_at)}
     </>
   );
 }

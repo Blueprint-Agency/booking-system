@@ -11,7 +11,7 @@ import { locations } from '../../db/schema/catalog'
 import type { RefundOutcome } from '../../db/enums'
 import { summarizeCancellation } from '../bookings/cancellation-summary'
 
-export interface MyWorkshopBooking {
+interface MyWorkshopBooking {
   id: string
   workshop_id: string
   workshop_name: string
@@ -124,7 +124,7 @@ export async function listMyWorkshopBookings(
 
   return rows.map(r => {
     const range = r.tierId ? dayRangeByTier.get(r.tierId) ?? null : null
-    // Only the studio cancels a place: with its Workshop, or by refunding it (#351).
+    // Only the studio cancels a place: with its Workshop, or by refunding it.
     const cancellation =
       r.state === 'cancelled'
         ? summarizeCancellation({

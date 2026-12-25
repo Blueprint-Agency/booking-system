@@ -13,6 +13,8 @@ function ev(p: Partial<MoneyEvent> & { kind: MoneyEvent['kind']; type: MoneyEven
     party: null,
     locationId: null,
     locationName: null,
+    entityId: null,
+    entityName: null,
     listPriceSgd: null,
     paidSgd: null,
     promoCode: null,
@@ -63,7 +65,7 @@ const of = (rows: ReturnType<typeof salesByCategory>, c: string) =>
 }
 
 // -- a Complimentary Package is in no category's sales, and the page still adds
-//    up (#176) --------------------------------------------------------------
+//    up --------------------------------------------------------------
 // The tile and the breakdown are the same rows grouped twice, so a comp the
 // headline Gross leaves out and a category Gross counts would be two answers to
 // one question on one screen.

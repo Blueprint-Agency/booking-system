@@ -1,7 +1,13 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import { PageHeader, Badge, Pagination, usePaged } from "@/components/ui";
+import { useRequestDeepLink } from "@/components/attention/deep-links";
+import { useAttention } from "@/components/attention/attention-provider";
+import { requestParam } from "@/lib/attention";
+import { PageHeader, Badge, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import { answeredElsewhere } from "@/lib/failed-read";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { scheduleErrorMessage } from "@/lib/schedule";
 import { CorporateRequestDrawer } from "@/components/corporate-requests/corporate-request-drawer";
@@ -43,7 +49,7 @@ interface ApiCorporateRequest {
   message: string | null;
   created_at: string;
   resolved_at: string | null;
-  client: { id: string; name: string; email: string };
+  client: { id: string; name: string; email: string; photo_url: string | null };
   package: { id: string; name: string };
   session: null | {
     id: string;
@@ -76,12 +82,28 @@ function fromApi(r: ApiCorporateRequest): CorporateRequest {
   };
 }
 
+// `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function CorporateRequestsPage() {
+  return (
+    <Suspense fallback={null}>
+      <CorporateRequestsView />
+    </Suspense>
+  );
+}
+
+function CorporateRequestsView() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
+  // The bell's count follows what this page resolves, without waiting for the next poll.
+  const { refresh: refreshAttention } = useAttention();
+  const search = useSearchParams();
+  const wanted = requestParam(`?${search.toString()}`);
   const [tab, setTab] = useState<Filter>("pending");
   const [requests, setRequests] = useState<CorporateRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A cancel or mark-attended the backend refused, with its reason.
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [schedFor, setSchedFor] = useState<CorporateRequest | null>(null);
@@ -98,15 +120,40 @@ export default function CorporateRequestsPage() {
       );
       setRequests(res.corporate_requests.map(fromApi));
     } catch (err) {
-      setError(scheduleErrorMessage(err, "Failed"));
+      // The previous tab's rows are not this tab's: none are kept. A `401` or
+      // maintenance is answered by the sign-in and the maintenance screen.
+      setRequests([]);
+      if (!answeredElsewhere(err)) setError(scheduleErrorMessage(err, "Failed", timezone));
     } finally {
       setLoading(false);
     }
-  }, [api, tab]);
+  }, [api, tab, timezone]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A link from the bell (`?request=`) opens that request's drawer. The list
+  // shows one status at a time, so first move to the tab for the status the
+  // request has now; the drawer opens once that tab's list holds it.
+  useEffect(() => {
+    if (!api || !wanted) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await api.get<{ corporate_request: ApiCorporateRequest }>(
+          `/portal/admin/corporate-requests/${wanted}`,
+        );
+        if (!cancelled) setTab(res.corporate_request.status);
+      } catch {
+        // Not found: the page opens as normal.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [api, wanted]);
+  useRequestDeepLink(requests, loading, (r) => setActiveId(r.id));
 
   const active = requests.find((r) => r.id === activeId) ?? null;
   const { visible, pagination } = usePaged(requests, tab);
@@ -117,14 +164,17 @@ export default function CorporateRequestsPage() {
   ) {
     if (!api) return;
     setActionBusy(true);
+    setActionError(null);
     try {
       await api.post(
         `/portal/admin/corporate-requests/${id}/${action}`,
       );
       setActiveId(null);
       await load();
+      refreshAttention();
     } catch (err) {
-      setError(scheduleErrorMessage(err, "Failed"));
+      // A refused action keeps its reason; `error` is for a list that failed to load.
+      setActionError(scheduleErrorMessage(err, "Failed", timezone));
     } finally {
       setActionBusy(false);
     }
@@ -159,13 +209,17 @@ export default function CorporateRequestsPage() {
         ))}
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
+      {actionError && (
+        <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
+          {actionError}
         </div>
       )}
 
-      {loading ? (
+      {error ? (
+        <div className="rounded-xl border border-border bg-card">
+          <LoadFailure what="the corporate requests" onRetry={load} />
+        </div>
+      ) : loading ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
         </div>
@@ -197,7 +251,7 @@ export default function CorporateRequestsPage() {
                       <div className="break-words text-xs text-muted">
                         {r.package.name}
                         {r.session
-                          ? ` · ${formatDateTime(r.session.startsAt)}`
+                          ? ` · ${formatDateTime(timezone, r.session.startsAt)}`
                           : ""}
                       </div>
                     </div>
@@ -234,6 +288,7 @@ export default function CorporateRequestsPage() {
             setSchedFor(null);
             setActiveId(null);
             void load();
+            refreshAttention();
           }}
         />
       )}

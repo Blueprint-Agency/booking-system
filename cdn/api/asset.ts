@@ -3,11 +3,10 @@ export const config = { runtime: 'edge' }
 /**
  * Asset edge proxy for `cdn.reservetoday.app`.
  *
- * The R2 bucket used to be reachable as a Cloudflare custom domain, which is no
- * longer possible: R2 binds a custom domain through the Cloudflare proxy, and
- * that needs the zone on Cloudflare nameservers. `reservetoday.app` moved to
- * Vercel on 2026-08-31 to get wildcard domains, so the bucket is fronted here
- * instead. See `docs/adr/0001-reservetoday-app-on-vercel-nameservers.md`.
+ * The R2 bucket cannot be reached as a Cloudflare custom domain: R2 binds a
+ * custom domain through the Cloudflare proxy, and that needs the zone on
+ * Cloudflare nameservers. `reservetoday.app` is on Vercel nameservers, for
+ * wildcard domains, so the bucket is fronted here instead. See `docs/adr/0001-reservetoday-app-on-vercel-nameservers.md`.
  *
  * `R2_ORIGIN` is the bucket's `https://pub-<hash>.r2.dev` URL and is never
  * exposed to callers — it is the private origin behind this cache. It is set
@@ -19,6 +18,11 @@ const ORIGIN = process.env.R2_ORIGIN
 // Assets are content-addressed by key: an object is replaced by writing a new
 // key, never by mutating one, so a long immutable TTL is safe.
 const CACHE_CONTROL = 'public, max-age=31536000, immutable'
+
+// A Profile picture also gets a new key every upload, but a removed or erased
+// one has to stop showing: a day, not a year.
+const AVATAR = /^t\/[^/]+\/avatars\//
+const AVATAR_CACHE_CONTROL = 'public, max-age=86400'
 
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -65,7 +69,7 @@ export default async function handler(req: Request): Promise<Response> {
     'last-modified',
     'accept-ranges',
   ])
-  headers.set('cache-control', CACHE_CONTROL)
+  headers.set('cache-control', AVATAR.test(key) ? AVATAR_CACHE_CONTROL : CACHE_CONTROL)
 
   return new Response(req.method === 'HEAD' ? null : upstream.body, {
     status: upstream.status,

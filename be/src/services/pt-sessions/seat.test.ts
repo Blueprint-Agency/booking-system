@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { mayPayForSeat, orderSeatCandidates, type SeatPackage } from './seat'
 
-// The rule a manual PT session (#334) asks of every package offered for a
+// The rule a manual PT session asks of every package offered for a
 // seat: may this one pay for it? A refusal is a package that cannot pay at all;
 // a warning is one staff may still charge, but only after saying so.
 
@@ -17,11 +17,14 @@ const pkg = (over: Partial<SeatPackage> = {}): SeatPackage => ({
   creditsOrSessionsRemaining: 5,
   expiresAt: null,
   active: true,
+  refundInProgress: false,
   boundInstructorId: null,
+  durationMonths: null,
+  validityDays: 90,
   ...over,
 })
-const oneOnOne = { sessionType: '1on1' as const, instructorId: COACH_X }
-const twoOnOne = { sessionType: '2on1' as const, instructorId: COACH_X }
+const oneOnOne = { sessionType: '1on1' as const, instructorId: COACH_X, startsAt: null }
+const twoOnOne = { sessionType: '2on1' as const, instructorId: COACH_X, startsAt: null }
 const asAdmin = { actorIsAdmin: true, now: NOW }
 const asInstructor = { actorIsAdmin: false, now: NOW }
 
@@ -41,7 +44,7 @@ assert.deepStrictEqual(
 
 // --- refusals: nothing staff can say makes these pay ---
 
-for (const kind of ['credit_bundle', 'unlimited', 'trial'] as const) {
+for (const kind of ['credit_bundle', 'unlimited'] as const) {
   assert.deepStrictEqual(
     mayPayForSeat({ pkg: pkg({ kind, sessionType: null }), session: oneOnOne, ...asAdmin }),
     { ok: false, refusal: 'not_a_pt_package' },
@@ -65,6 +68,11 @@ assert.deepStrictEqual(
   mayPayForSeat({ pkg: pkg({ active: false }), session: oneOnOne, ...asAdmin }),
   { ok: false, refusal: 'package_not_consumable' },
   'a Voided package with sessions left still cannot pay',
+)
+assert.deepStrictEqual(
+  mayPayForSeat({ pkg: pkg({ refundInProgress: true, sessionType: '2on1' }), session: oneOnOne, ...asAdmin }),
+  { ok: false, refusal: 'package_refund_in_progress' },
+  'a package being refunded is refused, never a warning staff can wave through',
 )
 assert.deepStrictEqual(
   mayPayForSeat({ pkg: pkg({ boundInstructorId: COACH_Y }), session: oneOnOne, ...asInstructor }),

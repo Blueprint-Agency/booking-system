@@ -21,12 +21,14 @@ const plan = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   id: `plan-${++seq}`,
   kind: 'unlimited',
   sourceClassPackageId: CATALOGUE_PLAN,
+  entityId: null,
   expiresAt: new Date('2026-12-01T00:00:00Z'),
   locationId: HOME,
   durationMonths: 6,
   validityDays: null,
   creditsOrSessionsRemaining: null,
   crossLocationPaidSgd: null,
+  refundInProgress: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -39,12 +41,14 @@ const bundle = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   id: `bundle-${++seq}`,
   kind: 'credit_bundle',
   sourceClassPackageId: CATALOGUE_BUNDLE,
+  entityId: null,
   expiresAt: new Date('2026-12-01T00:00:00Z'),
   locationId: null,
   durationMonths: null,
   validityDays: 90,
   creditsOrSessionsRemaining: 10,
   crossLocationPaidSgd: null,
+  refundInProgress: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -58,6 +62,7 @@ const select = (packages: CandidatePackage[], over: Partial<SelectionInput> = {}
     classLocationId: HOME,
     classStartsAt: CLASS_AT,
     creditCost: 1,
+    classEntityId: null,
     rule: ACCEPTS_ALL,
     now: NOW,
     ...over,
@@ -69,6 +74,7 @@ const classify = (packages: CandidatePackage[], over: Partial<SelectionInput> = 
     classLocationId: HOME,
     classStartsAt: CLASS_AT,
     creditCost: 1,
+    classEntityId: null,
     rule: ACCEPTS_ALL,
     now: NOW,
     ...over,
@@ -81,7 +87,7 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
 }
 
 // --- several packages run per Family: the Default payer ----------------------
-// Nothing waits behind a running package any more. Each package answers for
+// Nothing waits behind a running package. Each package answers for
 // itself; the Default payer is the first Eligible one in default order.
 
 // A running plan at the other studio, credits waiting: the plan cannot pay, so
@@ -123,7 +129,7 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
 }
 
 // A running plan that lapses before the class: the Dormant renewal pays, beside
-// it — two Activated plans at once is allowed now.
+// it — two Activated plans at once is allowed.
 {
   const renewal = dormant()
   const r = ok(select([plan({ expiresAt: new Date('2026-06-05T00:00:00Z') }), renewal]))
@@ -272,7 +278,7 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
 }
 
 // An EXPIRED plan is not a live plan — it refuses nothing and the member's
-// credits pay as they always did.
+// credits pay as normal.
 {
   const b = bundle()
   const r = ok(select([plan({ locationId: OTHER, expiresAt: new Date('2026-01-01T00:00:00Z') }), b]))
@@ -361,9 +367,9 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
   assert.strictEqual(r.creditsUsed, 2)
 }
 
-// A trial pass pays like a bundle, and starts like one.
+// A trial pass is a Credit Bundle ticked as a trial: it pays like a bundle, and starts like one.
 {
-  const t = dormantBundle({ kind: 'trial', creditsOrSessionsRemaining: 1, validityDays: 14 })
+  const t = dormantBundle({ kind: 'credit_bundle',creditsOrSessionsRemaining: 1, validityDays: 14 })
   const r = ok(select([t]))
   assert.strictEqual(r.clientPackageId, t.id)
   assert.strictEqual(r.activateUntil?.toISOString(), '2026-06-15T00:00:00.000Z')
@@ -458,6 +464,23 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
   assert.deepStrictEqual(refused, { ok: false, refusal: 'location_not_covered' })
   assert.deepStrictEqual(select([bundle(), bundle()], { rule: only }), { ok: false, refusal: 'not_accepted' })
   assert.deepStrictEqual(select([], { rule: only }), { ok: false, refusal: 'insufficient_credits' })
+}
+
+// --- a package being refunded ---------------------------------------------------
+
+// It is passed over for one that can pay; picked, or alone, it says why. The
+// refund is the reason given even where an Add-On would otherwise be suggested,
+// and a class that does not accept it still says that first.
+{
+  const going = bundle({ refundInProgress: true, expiresAt: new Date('2026-07-01T00:00:00Z') })
+  const other = plan()
+  assert.strictEqual(ok(select([going, other])).clientPackageId, other.id)
+  const refused = { ok: false, refusal: 'package_refund_in_progress' }
+  assert.deepStrictEqual(select([going, other], { clientPackageId: going.id }), refused)
+  assert.deepStrictEqual(select([going]), refused)
+  assert.deepStrictEqual(select([plan({ refundInProgress: true, locationId: OTHER })]), refused)
+  const only = { mode: 'only', packageIds: [CATALOGUE_PLAN] } as const
+  assert.deepStrictEqual(select([going], { rule: only }), { ok: false, refusal: 'not_accepted' })
 }
 
 console.log('packages/selection.test ok')

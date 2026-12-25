@@ -6,8 +6,6 @@ import { Portal } from "@/components/ui/portal";
 import type { ApiBooking } from "@/components/account/class-bookings";
 import { apiErrorCode as errCode, useApi } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { formatDate } from "@/lib/utils";
-import { formatClassTime } from "@/lib/classes";
 import { useClientPackages } from "@/lib/use-client-packages";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
@@ -15,9 +13,12 @@ import type { CancellationPolicy } from "@/lib/cancellation-policy";
 import {
   classCancelNotice,
   classCancelResult,
+  CLASSPASS_CANCEL_LINE,
   isLate,
   type CancelPreview,
 } from "@/lib/cancellation-copy";
+import { formatClassTime, formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 /** What the member is told once the dialog closes, and what the list should do. */
 export interface CancelOutcome {
@@ -35,7 +36,7 @@ export interface CancelOutcome {
  *
  * On opening it reads the booking's `cancel_preview`: the server's own answer
  * to what this cancel would do — late or not, credit back or not, the cap
- * included — so the member is told before they confirm (#318).
+ * included — so the member is told before they confirm.
  */
 export function CancelBookingDialog({
   booking,
@@ -48,20 +49,25 @@ export function CancelBookingDialog({
   onDone: (outcome: CancelOutcome) => void;
   onClose: () => void;
 }) {
+  const tz = useStudioZone();
   const api = useApi();
   const { refetch: refetchPackages } = useClientPackages();
   const [cancelling, setCancelling] = useState(false);
   // Undefined while it loads; null once read with nothing to preview, or if the read failed.
   const [preview, setPreview] = useState<CancelPreview | null | undefined>(undefined);
+  // The list may have been read before the studio moved the class: the same read corrects it.
+  const [classMoved, setClassMoved] = useState(booking.class_moved ?? false);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
 
   useEffect(() => {
     let gone = false;
     api
-      .get<{ cancel_preview: CancelPreview | null }>(`/me/bookings/${booking.booking_id}`)
+      .get<{ cancel_preview: CancelPreview | null; class_moved?: boolean }>(`/me/bookings/${booking.booking_id}`)
       .then((b) => {
-        if (!gone) setPreview(b.cancel_preview);
+        if (gone) return;
+        setClassMoved(b.class_moved ?? false);
+        setPreview(b.cancel_preview);
       })
       .catch(() => {
         // The dialog states the whole rule instead; the cancel itself is the server's call.
@@ -93,6 +99,8 @@ export function CancelBookingDialog({
         outcome = { ...refused, text: "This class has already started, so it can no longer be cancelled." };
       } else if (code === ERROR_CODES.not_cancellable) {
         outcome = { ...refused, text: "This booking can no longer be cancelled." };
+      } else if (code === ERROR_CODES.classpass_booking_cancel_on_classpass) {
+        outcome = { ...refused, stale: false, text: CLASSPASS_CANCEL_LINE };
       } else {
         outcome = { ...refused, stale: false, text: "Couldn't cancel this booking. Please try again." };
       }
@@ -119,7 +127,7 @@ export function CancelBookingDialog({
         >
           <h3 id="cancel-booking-title" className="text-lg font-bold text-ink">Cancel this booking?</h3>
           <p className="mt-1 text-sm text-muted">
-            {booking.name} · {formatDate(booking.starts_at)} · {formatClassTime(booking.starts_at)}
+            {booking.name} · {formatDate(tz, booking.starts_at)} · {formatClassTime(tz, booking.starts_at)}
           </p>
           <div
             className={
@@ -136,7 +144,7 @@ export function CancelBookingDialog({
                 Checking your credit…
               </span>
             ) : (
-              classCancelNotice(policy, booking.was_unlimited, preview)
+              classCancelNotice(policy, booking.was_unlimited, preview, classMoved)
             )}
           </div>
           <div className="mt-6 flex flex-col-reverse sm:flex-row gap-2 sm:gap-3">

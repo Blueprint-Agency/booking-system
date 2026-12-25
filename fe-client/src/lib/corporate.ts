@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMemberSession } from "./member-auth";
 import { ApiError, publicApi, useApi } from "./api";
+import { whatsappHref } from "./whatsapp";
 
 // ── Wire types (snake_case as returned by BE) ────────────────────────────────
 
@@ -19,6 +20,8 @@ export interface ApiCorporatePackage {
   description: string | null;
   price_sgd: string;
   status: ApiCorporatePackageStatus;
+  /** The Entity it is shown under. Optional: a backend not yet redeployed does not send it. */
+  entity?: { id: string; name: string; slug: string } | null;
 }
 
 export interface ApiCorporateSession {
@@ -35,7 +38,7 @@ export interface ApiCorporateRequest {
   created_at: string;
   /** When the studio cancelled it; null unless `status` is `cancelled`. */
   cancelled_at?: string | null;
-  /** A cancelled request's lines, as the server's cancellation summary words them (#351). */
+  /** A cancelled request's lines, as the server's cancellation summary words them. */
   who_line?: string | null;
   outcome_line?: string | null;
   session: ApiCorporateSession | null;
@@ -49,8 +52,12 @@ export interface ApiCorporateRequest {
  *
  *   - signed in:  GET /me/corporate-packages
  *   - signed out: GET /public/corporate-packages
+ *
+ * `entity` is the Entity slug whose packages are shown (see `usePackagesCatalog`):
+ * a string narrows the read, `null` reads them all, `undefined` holds it. It is
+ * a dependency of the load, or the tab would keep the previous Entity's list.
  */
-export function useCorporatePackages(): {
+export function useCorporatePackages(entity: string | null | undefined): {
   data: ApiCorporatePackage[] | null;
   loading: boolean;
   error: ApiError | Error | null;
@@ -61,73 +68,40 @@ export function useCorporatePackages(): {
   const [data, setData] = useState<ApiCorporatePackage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | Error | null>(null);
+  // The newest load; an older one landing late is dropped, so a slow read for
+  // the Entity just left cannot overwrite the one now on screen.
+  const latest = useRef(0);
 
   async function load() {
-    if (!isLoaded) return;
+    if (!isLoaded || entity === undefined) return;
+    const mine = ++latest.current;
+    const query = entity ? `?entity=${encodeURIComponent(entity)}` : "";
     setLoading(true);
     setError(null);
     try {
       const res = isSignedIn
         ? await api.get<{ corporate_packages: ApiCorporatePackage[] }>(
-            "/me/corporate-packages",
+            `/me/corporate-packages${query}`,
           )
         : await publicApi.get<{ corporate_packages: ApiCorporatePackage[] }>(
-            "/public/corporate-packages",
+            `/public/corporate-packages${query}`,
           );
+      if (mine !== latest.current) return;
       setData(res.corporate_packages);
     } catch (err) {
+      if (mine !== latest.current) return;
       setError(err as Error);
     } finally {
-      setLoading(false);
+      if (mine === latest.current) setLoading(false);
     }
   }
 
   useEffect(() => {
+    // The previous Entity's list is not this one's: never drawn while it loads.
+    setData(null);
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn]);
-
-  return { data, loading, error, refresh: load };
-}
-
-/** Loads the signed-in member's corporate requests (authed only). */
-export function useCorporateRequests(): {
-  data: ApiCorporateRequest[] | null;
-  loading: boolean;
-  error: ApiError | Error | null;
-  refresh: () => Promise<void>;
-} {
-  const { isSignedIn, isLoaded } = useMemberSession();
-  const api = useApi();
-  const [data, setData] = useState<ApiCorporateRequest[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<ApiError | Error | null>(null);
-
-  async function load() {
-    if (!isLoaded) return;
-    if (!isSignedIn) {
-      setData([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get<{ corporate_requests: ApiCorporateRequest[] }>(
-        "/me/corporate-requests",
-      );
-      setData(res.corporate_requests);
-    } catch (err) {
-      setError(err as Error);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn]);
+  }, [isLoaded, isSignedIn, entity]);
 
   return { data, loading, error, refresh: load };
 }
@@ -137,22 +111,14 @@ export function useCorporateRequests(): {
 /**
  * The studio's own WhatsApp number, from `tenant_settings.copy["contact.whatsapp"]`.
  *
- * This used to be a constant — tenant #1's real number, compiled into the
- * bundle every studio serves, so a member of any other studio who tapped
- * "arrange over WhatsApp" messaged tenant #1. There is no sensible fallback for
- * a phone number, which is why these return `null` rather than a platform one:
+ * It is not a constant compiled into the bundle every studio serves: a member
+ * of one studio who tapped "arrange over WhatsApp" would message another. There
+ * is no sensible fallback for a phone number, which is why these return `null` rather than a platform one:
  * a studio that has set none simply does not offer the link.
  *
  * Digits only, country code first and no `+` — WhatsApp's own deep-link format.
  */
 export const WHATSAPP_COPY_KEY = "contact.whatsapp";
-
-function whatsappHref(phone: string | null | undefined, message: string): string | null {
-  const digits = (phone ?? "").replace(/\D/g, "");
-  if (!digits) return null;
-  const text = encodeURIComponent(message);
-  return `https://api.whatsapp.com/send/?phone=${digits}&text=${text}&type=phone_number&app_absent=0`;
-}
 
 /** The deep link used to arrange a purchased corporate package. */
 export function corporateWhatsappHref(

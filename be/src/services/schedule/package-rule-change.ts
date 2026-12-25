@@ -16,7 +16,7 @@
  *
  * A booking already checked in is left alone: its member is in the room.
  */
-import { and, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, ne } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings } from '../../db/schema/bookings'
 import { classPackages, clientPackages } from '../../db/schema/packages'
@@ -28,13 +28,15 @@ import { cancelBookingInTx } from '../bookings/cancel'
 import { packageDisplayName } from '../bookings/book'
 import type { Promotion } from '../waitlist/promote'
 import { sendTemplatedEmail } from '../notifications/send'
-import { loadTenantById } from '../tenants/tenants'
+import { tenantTimezone } from '../tenants/tenants'
+import { classRefundLine } from '../notifications/booking-email'
+import { emailWhen } from '../notifications/email-dates'
 import { reportError } from '../../shared/logger'
 import { writeClassRule } from './package-rules'
 import type { Tx } from './roster'
 
 /** One booking a rule change cancelled, as its member is told. */
-export interface RuleCancellation {
+interface RuleCancellation {
   bookingId: string
   clientId: string
   classId: string
@@ -66,6 +68,9 @@ async function bookingsRefusedBy(reader: Tx | typeof db, tenantId: string, class
         ne(bookings.checkInState, 'attended'),
       ),
     )
+    // A fixed order, so the bookings are cancelled in the same sequence whichever
+    // plan Postgres picks for the join.
+    .orderBy(asc(bookings.id))
   return rows.filter(r => !acceptsPackage(rule, r.sourceClassPackageId))
 }
 
@@ -120,17 +125,7 @@ export async function applyRuleChange(
  */
 export async function sendRuleCancelledEmails(tenantId: string, cancellations: readonly RuleCancellation[]): Promise<void> {
   if (cancellations.length === 0) return
-  const tenant = await loadTenantById(tenantId)
-  const date = new Intl.DateTimeFormat('en-GB', {
-    timeZone: tenant?.timezone ?? 'UTC',
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  })
+  const date = emailWhen(await tenantTimezone(tenantId))
   for (const c of cancellations) {
     try {
       const [row] = await db
@@ -155,7 +150,7 @@ export async function sendRuleCancelledEmails(tenantId: string, cancellations: r
           class_name: row.className,
           date: date.format(row.startsAt),
           package_name: c.packageName,
-          credits_returned: String(c.creditsReturned),
+          refund_line: classRefundLine(c.creditsReturned),
         },
       })
     } catch (err) {

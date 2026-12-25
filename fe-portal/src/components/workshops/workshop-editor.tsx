@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
-import { format } from "date-fns";
 import { toast } from "sonner";
-import { Button, Input, Label, PageHeader, Badge } from "@/components/ui";
+import { Button, Input, Label, LoadFailure, PageHeader, Badge, StatusBadge } from "@/components/ui";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
 import { PromotionsEditor } from "@/components/packages/promotions-editor";
@@ -18,8 +18,11 @@ import {
   type CatalogLocation,
   type CatalogRoom,
 } from "@/lib/catalog";
-import { atLocalTime, localDay } from "@/lib/local-day";
-import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { dayFromApi, dayToApi, inferMode } from "@/lib/workshop-form";
+import type { Slot } from "@/lib/schedule";
+import { workshopSaveError } from "@/lib/workshop-save-error";
+import { defaultWorkshopLocationId } from "@/lib/workshop-location";
 import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import {
@@ -75,47 +78,40 @@ interface ApiWorkshopDetail {
   promotions?: ApiPromotion[];
 }
 
-function inferMode(days: WorkshopDay[]): Mode {
-  if (days.length <= 1) return "range";
-  const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = new Date(sorted[i - 1].date + "T00:00:00");
-    const cur = new Date(sorted[i].date + "T00:00:00");
-    const diffDays = Math.round((cur.getTime() - prev.getTime()) / 86_400_000);
-    if (diffDays !== 1) return "individual";
-  }
-  return "range";
-}
-
-function dayToApi(d: WorkshopDay, ord: number) {
+function scheduleBody(
+  timezone: string,
+  stored: { days: WorkshopDay[]; tiers: WorkshopTier[] },
+  days: WorkshopDay[],
+  tiers: WorkshopTier[],
+) {
+  const storedDayIds = new Set(stored.days.map((d) => d.id));
+  const storedTierIds = new Set(stored.tiers.map((t) => t.id));
   return {
-    ord,
-    room_id: d.roomId,
-    starts_at: atLocalTime(d.date, d.startTime).toISOString(),
-    ends_at: atLocalTime(d.date, d.endTime).toISOString(),
-    capacity_online: d.capacity.onlineBooking,
-    capacity_waitlist: d.capacity.waitlist,
-    capacity_buffer: d.capacity.buffer,
+    days: [...days]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({
+        id: storedDayIds.has(d.id) ? d.id : undefined,
+        ref: d.id,
+        room_id: d.roomId,
+        ...dayToApi(timezone, d),
+        capacity_online: d.capacity.onlineBooking,
+        capacity_waitlist: d.capacity.waitlist,
+        capacity_buffer: d.capacity.buffer,
+      })),
+    tiers: tiers.map((t) => ({
+      id: storedTierIds.has(t.id) ? t.id : undefined,
+      name: t.name,
+      description: t.description || null,
+      regular_price_sgd: String(t.priceSgd),
+      early_bird_price_sgd: t.earlyBirdPriceSgd != null ? String(t.earlyBirdPriceSgd) : null,
+      early_bird_quota: null,
+      early_bird_cutoff_at: t.earlyBirdCutoffAt,
+      day_refs: t.dayIds,
+    })),
   };
 }
 
-function tierToApi(t: WorkshopTier, ord: number, idMap: Map<string, string>) {
-  return {
-    name: t.name,
-    description: t.description || null,
-    regular_price_sgd: String(t.priceSgd),
-    early_bird_price_sgd:
-      t.earlyBirdPriceSgd != null ? String(t.earlyBirdPriceSgd) : null,
-    early_bird_quota: null,
-    early_bird_cutoff_at: t.earlyBirdCutoffAt,
-    ord,
-    day_ids: t.dayIds
-      .map((local) => idMap.get(local) ?? null)
-      .filter((x): x is string => x !== null),
-  };
-}
-
-function fromApiWorkshop(d: ApiWorkshopDetail): Workshop {
+function fromApiWorkshop(d: ApiWorkshopDetail, timezone: string): Workshop {
   const mainInstructorId = d.main_instructor_id ?? d.instructor_ids[0] ?? "";
   const supportingInstructorIds =
     d.supporting_instructor_ids ??
@@ -140,15 +136,11 @@ function fromApiWorkshop(d: ApiWorkshopDetail): Workshop {
       .slice()
       .sort((a, b) => a.ord - b.ord)
       .map((day) => {
-        const start = new Date(day.starts_at);
-        const end = new Date(day.ends_at);
-        // dayToApi writes wall-clock time as a local-zone Date, so read it back
-        // in the browser's local zone too.
+        // `dayToApi` writes wall-clock time as the studio's, so it is read
+        // back on the studio's clock too, whatever zone this browser is in.
         return {
           id: day.id,
-          date: localDay(start),
-          startTime: format(start, "HH:mm"),
-          endTime: format(end, "HH:mm"),
+          ...dayFromApi(timezone, day.starts_at, day.ends_at),
           roomId: day.room_id ?? "",
           capacity: {
             waitlist: day.capacity_waitlist,
@@ -178,8 +170,9 @@ function fromApiWorkshop(d: ApiWorkshopDetail): Workshop {
   };
 }
 
-async function createWorkshopWithChildren(
+async function createWorkshop(
   api: Api,
+  timezone: string,
   args: {
     name: string;
     locationId: string;
@@ -190,10 +183,10 @@ async function createWorkshopWithChildren(
     supportingInstructors: { instructor_id: string; pay_sgd: number | null }[];
     days: WorkshopDay[];
     tiers: WorkshopTier[];
+    promotions: Promotion[];
   },
 ) {
-  // 1. POST basics, pay included — blank pay goes as null (Unpriced).
-  const basics = await api.post<{ id: string }>("/portal/admin/workshops", {
+  const created = await api.post<{ id: string }>("/portal/admin/workshops", {
     name: args.name,
     location_id: args.locationId,
     description_html: args.descriptionHtml || null,
@@ -201,104 +194,29 @@ async function createWorkshopWithChildren(
     main_instructor_pay_sgd: args.mainInstructorPaySgd,
     supporting_instructors: args.supportingInstructors,
     image_r2_keys: [],
+    ...scheduleBody(timezone, { days: [], tiers: [] }, args.days, args.tiers),
+    promotions: args.promotions.map(promotionToApiPayload),
   });
-
-  // 2. POST each day — track local -> server id mapping so tiers can reference them
-  const dayIdMap = new Map<string, string>();
-  let ord = 1;
-  for (const day of args.days) {
-    const created = await api.post<{ id: string }>(
-      `/portal/admin/workshops/${basics.id}/days`,
-      dayToApi(day, ord++),
-    );
-    dayIdMap.set(day.id, created.id);
-  }
-
-  // 3. POST each tier referencing server-side day ids
-  let tierOrd = 1;
-  for (const tier of args.tiers) {
-    await api.post(
-      `/portal/admin/workshops/${basics.id}/tiers`,
-      tierToApi(tier, tierOrd++, dayIdMap),
-    );
-  }
-  return basics.id;
-}
-
-/**
- * Reconcile an existing workshop's days/tiers against their originally-loaded
- * state: rows still carrying their original (server) id are PATCHed in place,
- * rows without a matching original id are new and get POSTed, and original
- * rows no longer present get DELETEd. Deletes run first so freed room/time
- * slots and day ids are available to the update/create passes that follow.
- * Order: delete tiers -> delete days -> update/create days -> update/create
- * tiers (tier day_ids are remapped/filtered through the day id map so stale
- * references to a removed day are dropped, same as the create flow).
- */
-async function saveDaysAndTiers(
-  api: Api,
-  workshopId: string,
-  originalDays: WorkshopDay[],
-  currentDaysUnsorted: WorkshopDay[],
-  originalTiers: WorkshopTier[],
-  currentTiers: WorkshopTier[],
-) {
-  const originalDayIds = new Set(originalDays.map((d) => d.id));
-  const currentDays = [...currentDaysUnsorted].sort((a, b) => a.date.localeCompare(b.date));
-  const currentDayIds = new Set(currentDays.map((d) => d.id));
-  const originalTierIds = new Set(originalTiers.map((t) => t.id));
-  const currentTierIds = new Set(currentTiers.map((t) => t.id));
-
-  for (const t of originalTiers) {
-    if (!currentTierIds.has(t.id)) {
-      await api.del(`/portal/admin/workshops/${workshopId}/tiers/${t.id}`);
-    }
-  }
-  for (const d of originalDays) {
-    if (!currentDayIds.has(d.id)) {
-      await api.del(`/portal/admin/workshops/${workshopId}/days/${d.id}`);
-    }
-  }
-
-  const dayIdMap = new Map<string, string>();
-  let dayOrd = 1;
-  for (const d of currentDays) {
-    if (originalDayIds.has(d.id)) {
-      await api.patch(`/portal/admin/workshops/${workshopId}/days/${d.id}`, dayToApi(d, dayOrd++));
-      dayIdMap.set(d.id, d.id);
-    } else {
-      const created = await api.post<{ id: string }>(
-        `/portal/admin/workshops/${workshopId}/days`,
-        dayToApi(d, dayOrd++),
-      );
-      dayIdMap.set(d.id, created.id);
-    }
-  }
-
-  let tierOrd = 1;
-  for (const t of currentTiers) {
-    const payload = tierToApi(t, tierOrd++, dayIdMap);
-    if (originalTierIds.has(t.id)) {
-      await api.patch(`/portal/admin/workshops/${workshopId}/tiers/${t.id}`, payload);
-    } else {
-      await api.post(`/portal/admin/workshops/${workshopId}/tiers`, payload);
-    }
-  }
+  return created.id;
 }
 
 export function WorkshopEditor({
   initial,
   slot,
+  back,
   onSave,
   onCancel,
 }: {
   initial: Workshop | null;
   /** Slot picked off the timetable grid — seeds the workshop's first day. */
   slot?: Slot;
+  /** The link above the title: where the page was opened from. */
+  back: { href: string; label: string };
   onSave: (id: string) => void;
   onCancel: () => void;
 }) {
-  const { api } = useWorkspace();
+  const { api, activeLocationId } = useWorkspace();
+  const timezone = useStudioZone();
   const [catalog, setCatalog] = useState<Catalog>({
     locations: [],
     instructors: [],
@@ -345,8 +263,17 @@ export function WorkshopEditor({
 
   const isEdit = !!initial;
 
+  // The locations, instructors or rooms could not be read: the form says so
+  // instead of drawing empty selects, "Unknown" coaches and "No rooms".
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  // True once the catalog has been read, false again while a retry is in flight:
+  // a workshop is not saved against locations, coaches and rooms it hasn't seen.
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+
   const loadCatalog = useCallback(async () => {
     if (!api) return;
+    setCatalogFailed(false);
+    setCatalogLoaded(false);
     try {
       const [loc, ins, rm] = await Promise.all([
         fetchActiveLocations(api),
@@ -354,11 +281,12 @@ export function WorkshopEditor({
         fetchActiveRooms(api),
       ]);
       setCatalog({ locations: loc, instructors: ins, rooms: rm });
-      if (!locationId && loc[0]) setLocationId(loc[0].id);
-    } catch {
-      // surfaced via the form's general error display when save fails
+      setCatalogLoaded(true);
+      if (!locationId) setLocationId(defaultWorkshopLocationId(loc, activeLocationId));
+    } catch (err) {
+      if (!answeredElsewhere(err)) setCatalogFailed(true);
     }
-  }, [api, locationId]);
+  }, [api, locationId, activeLocationId]);
 
   useEffect(() => {
     void loadCatalog();
@@ -428,6 +356,7 @@ export function WorkshopEditor({
     setSaving(true);
     try {
       if (isEdit && initial) {
+        // One request: the API saves every part together or none of them.
         await api.patch(`/portal/admin/workshops/${initial.id}`, {
           name: name.trim(),
           location_id: locationId,
@@ -438,22 +367,13 @@ export function WorkshopEditor({
             instructor_id: iid,
             pay_sgd: payOrNull(supportingPay[iid] ?? ""),
           })),
-        });
-        await saveDaysAndTiers(
-          api,
-          initial.id,
-          initial.days,
-          days,
-          initial.tiers,
-          prunedTiers,
-        );
-        await api.put(`/portal/admin/workshops/${initial.id}/promotions`, {
+          ...scheduleBody(timezone, initial, days, prunedTiers),
           promotions: promotions.map(promotionToApiPayload),
         });
         toast.success("Workshop saved.");
         onSave(initial.id);
       } else {
-        const id = await createWorkshopWithChildren(api, {
+        const id = await createWorkshop(api, timezone, {
           name: name.trim(),
           locationId,
           descriptionHtml,
@@ -463,19 +383,15 @@ export function WorkshopEditor({
             instructor_id: iid,
             pay_sgd: payOrNull(supportingPay[iid] ?? ""),
           })),
-          days: [...days].sort((a, b) => a.date.localeCompare(b.date)),
+          days,
           tiers: prunedTiers,
+          promotions,
         });
-        if (promotions.length) {
-          await api.put(`/portal/admin/workshops/${id}/promotions`, {
-            promotions: promotions.map(promotionToApiPayload),
-          });
-        }
         toast.success("Workshop created.");
         onSave(id);
       }
     } catch (err) {
-      const msg = scheduleErrorMessage(err);
+      const msg = workshopSaveError(err, timezone);
       setError(msg);
       toast.error(msg);
     } finally {
@@ -499,10 +415,10 @@ export function WorkshopEditor({
     <div className="mx-auto max-w-3xl space-y-8 pb-12">
       <div>
         <Link
-          href="/admin/packages/workshops"
+          href={back.href}
           className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Workshops
+          <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
         </Link>
         <PageHeader
           title={initial ? "Edit workshop" : "New workshop"}
@@ -512,16 +428,26 @@ export function WorkshopEditor({
               : "Configure basics first, then days, then pricing tiers."
           }
           actions={
-            initial && initial.lifecycle === "active" ? (
+            !initial ? undefined : initial.lifecycle === "active" ? (
               <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
                 <Ban className="h-3.5 w-3.5" /> Cancel workshop
               </Button>
-            ) : undefined
+            ) : (
+              // Opened straight from the timetable, the editor is where a cancelled workshop says so.
+              <StatusBadge status="cancelled" />
+            )
           }
         />
       </div>
 
       <Section title="Basics" step="1">
+        {catalogFailed && (
+          <LoadFailure
+            what="the locations, instructors and rooms"
+            className="rounded-md border border-error/30 bg-error/5 py-3"
+            onRetry={loadCatalog}
+          />
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="ws-name">Name</Label>
           <Input
@@ -589,7 +515,7 @@ export function WorkshopEditor({
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label>Supporting instructors</Label>
+          <Label htmlFor="ws-add-supporting">Supporting instructors</Label>
           <div className="space-y-2">
             {supportingInstructorIds.map((sid) => {
               const ins = catalog.instructors.find((i) => i.id === sid);
@@ -599,7 +525,7 @@ export function WorkshopEditor({
                   className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-paper px-3 py-2"
                 >
                   <span className="min-w-0 flex-1 break-words text-sm text-ink">
-                    {ins?.name ?? "Unknown"}
+                    {ins?.name ?? (catalogLoaded ? "Unknown" : catalogFailed ? "Couldn't load this instructor" : "Loading…")}
                   </span>
                   <Input
                     type="number"
@@ -625,6 +551,7 @@ export function WorkshopEditor({
             })}
             {availableForSupporting.length > 0 && (
               <select
+                id="ws-add-supporting"
                 value=""
                 onChange={(e) => {
                   const v = e.target.value;
@@ -680,6 +607,7 @@ export function WorkshopEditor({
             .filter((r) => r.location_id === locationId)
             .map((r) => ({ id: r.id, name: r.name }))}
           locationChosen={!!locationId}
+          roomsUnknown={!catalogLoaded}
         />
       </Section>
 
@@ -714,7 +642,7 @@ export function WorkshopEditor({
         <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button onClick={handleSave} disabled={saving}>
+        <Button onClick={handleSave} disabled={saving || !catalogLoaded}>
           {saving ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" /> Saving…

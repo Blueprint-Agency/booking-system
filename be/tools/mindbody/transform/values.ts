@@ -20,7 +20,7 @@ export type LocalDateTime = {
  * Expiration" M/D), and a guess is right for every date whose day is 12 or less
  * and silently wrong for the others. Each reader states the order per column.
  */
-export type DateOrder = 'DM' | 'MD'
+type DateOrder = 'DM' | 'MD'
 
 const DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?$/i
 
@@ -124,6 +124,17 @@ export function isoClock(t: ClockTime): string {
 export function isoWeekday(d: CalendarDate): 1 | 2 | 3 | 4 | 5 | 6 | 7 {
   const js = new Date(Date.UTC(d.year, d.month - 1, d.day)).getUTCDay()
   return (js === 0 ? 7 : js) as 1 | 2 | 3 | 4 | 5 | 6 | 7
+}
+
+/**
+ * A package row's kind and trial flag from a catalogue entry's kind. `trial` is
+ * the config's word for a pricing option sold as a first taste; it is stored as
+ * a Credit Bundle with the trial box ticked (be/CONTEXT.md § Trial).
+ */
+export function storedKind(
+  kind: 'credit_bundle' | 'unlimited' | 'trial' | 'pt',
+): { kind: 'credit_bundle' | 'unlimited' | 'pt'; is_trial: boolean } {
+  return { kind: kind === 'trial' ? 'credit_bundle' : kind, is_trial: kind === 'trial' }
 }
 
 /** An amount as a `numeric(…, 2)` column holds it. */

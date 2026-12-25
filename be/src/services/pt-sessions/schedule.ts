@@ -17,17 +17,22 @@
  * See docs/md/be-portal.md §3c for the full contract.
  */
 import { and, eq, ne } from 'drizzle-orm'
-import { db } from '../../db'
+import { afterCommit, db } from '../../db'
+import { sendPtSessionApprovedEmail } from '../notifications/send-pt-request-email'
+import { sendPtSessionEditedEmails } from '../notifications/send-notices'
+import { recordSessionAssigned } from '../attention/session-assigned'
 import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
 import { clientPackages } from '../../db/schema/packages'
-import { debitCredits, refundCredits, type Tx } from '../packages/ledger'
-import { activateOnSchedule } from '../packages/activation'
+import { debitCredits, isBeingRefunded, isVoided, lockPackages, refundCredits, type Tx } from '../packages/ledger'
+import { activateOnSchedule, assertPackageCoversSession } from '../packages/activation'
+import { now as clockNow } from '../../lib/clock'
+import { tenantTimezone } from '../tenants/tenants'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
-import { assertRoomAvailable, assertRoomInLocation } from '../schedule/room-conflicts'
-import { assertInstructorsAvailable, plannedInstructorIds } from '../schedule/occupancy'
+import { assertRoomInLocation } from '../schedule/room-conflicts'
+import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedule/occupancy'
 import {
   ensureInstructors,
   replaceRoster,
@@ -36,8 +41,10 @@ import {
 } from '../schedule/roster'
 import { planPtTypeChange, ptSessionCost } from './cost'
 import { retypeManualSessionInTx } from './manual'
+import { refuseTypeChangeOnceStarted } from './started'
 import { maySchedulePtRequest } from './binding'
 import { assertPartnerEligible } from './request'
+import { ptSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 
 export interface SchedulePtRequestInput {
@@ -143,21 +150,13 @@ export async function schedulePtRequest(
   // Room must belong to the location (throws AppError on mismatch — surfaces 4xx).
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
 
-  // Room and instructor clashes both throw ConflictError('schedule_conflict') —
-  // one identity, one 409, whichever subject was taken.
-  await assertRoomAvailable(tenantId, input.roomId, input.startsAt, input.endsAt)
-  await assertInstructorsAvailable(tenantId, [input.instructorId], {
-    startsAt: input.startsAt,
-    endsAt: input.endsAt,
-  })
-
   const cost = ptSessionCost(req.sessionType)
   const capacityOnline = cost // 1on1 → 1 seat, 2on1 → 2 seats
 
   const ptSessionId = await db.transaction(async tx => {
-    // The checks above read without a lock, so two schedules of one request can
-    // both get here. Whichever locks the request first makes the session; the
-    // other finds it no longer pending — a 409, not a unique-index 500.
+    // The request was read above without a lock, so two schedules of one
+    // request can both get here. Whichever locks the request first makes the
+    // session; the other finds it no longer pending — a 409, not a unique-index 500.
     const [locked] = await tx
       .select({ status: ptRequests.status })
       .from(ptRequests)
@@ -165,6 +164,11 @@ export async function schedulePtRequest(
       .for('update')
       .limit(1)
     if (locked?.status !== 'pending') return null
+
+    await assertAvailable(tx, tenantId, eventSubjects(input.roomId, [input.instructorId]), {
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+    })
 
     // One body, one session at a time: neither member may already be booked
     // for an overlapping time, unless staff were warned and went ahead.
@@ -232,7 +236,24 @@ export async function schedulePtRequest(
     }
 
     if (req.debitedClientPackageId) {
-      await activateOnSchedule(tx, tenantId, req.debitedClientPackageId, sessionId)
+      // Held first, then judged: a Refund's Void holds the package while it ends
+      // it, so a schedule that waited for it finds the package Voided and the
+      // whole schedule rolls back. A refunded package is never Activated, nor
+      // put on the calendar for a member who has their money back.
+      await lockPackages(tx, tenantId, { packageIds: [req.debitedClientPackageId] })
+      if (await isVoided(tx, tenantId, req.debitedClientPackageId)) {
+        throw new ConflictError('package_voided', {
+          message: "This member's package has been refunded, so this request can't be scheduled. Cancel the request instead.",
+        })
+      }
+      // Nor while the money is still on its way back: the session would be
+      // cancelled the moment it lands.
+      if (await isBeingRefunded(tx, tenantId, req.debitedClientPackageId)) {
+        throw new ConflictError('package_refund_in_progress', {
+          message: "This member's package is being refunded, so this request can't be scheduled.",
+        })
+      }
+      await activateOnSchedule(tx, tenantId, req.debitedClientPackageId, { id: sessionId, startsAt: input.startsAt })
     }
 
     await tx
@@ -248,12 +269,20 @@ export async function schedulePtRequest(
       })
       .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, req.id)))
 
+    await recordSessionAssigned(
+      tenantId,
+      input.actorStaffId,
+      { kind: 'pt_session', id: sessionId },
+      { main: [input.instructorId] },
+      { tx },
+    )
     return sessionId
   })
   if (!ptSessionId) return { ok: false, error: 'not_pending' }
 
-  // NOTE(email): pt_session_approved is sent out-of-band, consistent with the
-  // class booking path which is inbox/in-app only in v1.
+  // Scheduling is the request's approval: once it has committed, every member
+  // the session booked is told it is confirmed.
+  afterCommit(() => sendPtSessionApprovedEmail(tenantId, ptSessionId))
 
   return { ok: true, ptSessionId }
 }
@@ -287,7 +316,7 @@ export interface UpdatePtSessionInput {
    */
   partnerClientId?: string
   /**
-   * A manual session only (#335): the partner's package that pays their seat
+   * A manual session only: the partner's package that pays their seat
    * on an upgrade. Absent, the PT Default payer does.
    */
   partnerClientPackageId?: string
@@ -324,10 +353,17 @@ async function reconcileSessionType(
     ptRequestId: string
     from: '1on1' | '2on1'
     to: '1on1' | '2on1'
+    /** The session's start: from it, a 2on1 can no longer be changed to 1on1. */
+    startsAt: Date
     partnerClientId?: string
     actorStaffId: string
   },
 ): Promise<void> {
+  // Returning a session by changing the type is refused as a cancel is, from
+  // the start: a member's request session has no end check to hide behind, so
+  // this holds days later, after the completion job has marked it attended.
+  if (args.to === '1on1') refuseTypeChangeOnceStarted(args.startsAt, clockNow())
+
   const [req] = await tx
     .select({
       id: ptRequests.id,
@@ -387,6 +423,8 @@ async function reconcileSessionType(
       actedByStaffId: args.actorStaffId,
     })
   } else if (plan.delta > 0) {
+    // A Voided package takes nothing back; the ledger finds that out under the
+    // package lock and moves nothing.
     await refundCredits(tx, {
       tenantId,
       clientId: req.clientId,
@@ -467,91 +505,106 @@ async function reconcileSessionType(
     )
 }
 
+async function assertSeatsCoverStart(tx: Tx, tenantId: string, ptSessionId: string, startsAt: Date): Promise<void> {
+  const paying = await tx
+    .select({
+      kind: clientPackages.kind,
+      expiresAt: clientPackages.expiresAt,
+      durationMonths: clientPackages.durationMonths,
+      validityDays: clientPackages.validityDays,
+    })
+    .from(bookings)
+    .innerJoin(
+      clientPackages,
+      and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)),
+    )
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, ptSessionId), eq(bookings.state, 'confirmed')))
+    .orderBy(clientPackages.id)
+    .for('update', { of: clientPackages })
+  const now = clockNow()
+  if (paying.length === 0) return
+  const timezone = await tenantTimezone(tenantId)
+  for (const pkg of paying) assertPackageCoversSession(pkg, startsAt, now, timezone)
+}
+
 export async function updatePtSession(
   tenantId: string,
   id: string,
   patch: UpdatePtSessionInput,
 ): Promise<PtSessionRow> {
-  const [existing] = await db
-    .select()
-    .from(ptSessions)
-    .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, id)))
-    .limit(1)
-  if (!existing) throw new NotFoundError('pt_session_not_found')
-  if (existing.lifecycle !== 'active') throw new ConflictError('session_cancelled')
-
-  const newRoomId = patch.roomId ?? existing.roomId
-  const newLocationId = patch.locationId ?? existing.locationId
-  const newStartsAt = patch.startsAt ?? existing.startsAt
-  const newEndsAt = patch.endsAt ?? existing.endsAt
-
-  if (newEndsAt <= newStartsAt) throw new BadRequestError('bad_time_range')
-
-  if (
-    patch.roomId !== undefined ||
-    patch.locationId !== undefined ||
-    patch.startsAt !== undefined ||
-    patch.endsAt !== undefined
-  ) {
-    if (newRoomId) {
-      await assertRoomInLocation(tenantId, newRoomId, newLocationId)
-      await assertRoomAvailable(tenantId, newRoomId, newStartsAt, newEndsAt, {
-        kind: 'pt_session',
-        id,
-      })
+  const { row: saved, before } = await db.transaction(async tx => {
+    // Locks in the order every PT path takes them (cancelPtRequest, a manual
+    // seat), so two edits cannot deadlock: the request, the session, then the
+    // room and instructors, then the members, the joining partner among them,
+    // before the partner's seat takes its own. The edit is decided on the
+    // session as read under its lock, so a second edit sees what the first saved.
+    const sessionWhere = and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, id))
+    const [peek] = await tx.select({ ptRequestId: ptSessions.ptRequestId }).from(ptSessions).where(sessionWhere).limit(1)
+    if (!peek) throw new NotFoundError('pt_session_not_found')
+    if (peek.ptRequestId) {
+      await tx
+        .select({ id: ptRequests.id })
+        .from(ptRequests)
+        .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, peek.ptRequestId)))
+        .for('update')
     }
-  }
+    const [existing] = await tx.select().from(ptSessions).where(sessionWhere).for('update').limit(1)
+    if (!existing) throw new NotFoundError('pt_session_not_found')
+    if (existing.lifecycle !== 'active') throw new ConflictError('session_cancelled')
+    // Who held a seat before the edit, for the emails it may owe them.
+    const seatsBefore = await tx
+      .select({ bookingId: bookings.id, clientId: bookings.clientId })
+      .from(bookings)
+      .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, id), eq(bookings.state, 'confirmed')))
 
-  // Who is on the session, and what they're paid, belongs to the roster module —
-  // including instructor_id and instructor_pay_sgd, which live on this row.
-  const touchesMain = patch.instructorId !== undefined || patch.instructorPaySgd !== undefined
-  const touchesRoster = touchesMain || patch.supportingInstructors !== undefined
+    const newRoomId = patch.roomId ?? existing.roomId
+    const newLocationId = patch.locationId ?? existing.locationId
+    const newStartsAt = patch.startsAt ?? existing.startsAt
+    const newEndsAt = patch.endsAt ?? existing.endsAt
 
-  const rosterPatch: RosterPatch = {
-    ...(touchesMain
-      ? {
-          main: {
-            ...(patch.instructorId !== undefined ? { instructorId: patch.instructorId } : {}),
-            ...(patch.instructorPaySgd !== undefined ? { paySgd: patch.instructorPaySgd } : {}),
-          },
-        }
-      : {}),
-    ...(patch.supportingInstructors !== undefined
-      ? { supporting: patch.supportingInstructors }
-      : {}),
-  }
+    if (newEndsAt <= newStartsAt) throw new BadRequestError('bad_time_range')
 
-  // A new roster, or the same roster at a new time, can put someone in two
-  // places at once. Ask about whoever the session will END UP with.
-  if (touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined) {
-    await assertInstructorsAvailable(
+    const movesRoom =
+      patch.roomId !== undefined ||
+      patch.locationId !== undefined ||
+      patch.startsAt !== undefined ||
+      patch.endsAt !== undefined
+    if (movesRoom && newRoomId) await assertRoomInLocation(tenantId, newRoomId, newLocationId)
+
+    // Who is on the session, and what they're paid, belongs to the roster module —
+    // including instructor_id and instructor_pay_sgd, which live on this row.
+    const touchesMain = patch.instructorId !== undefined || patch.instructorPaySgd !== undefined
+    const touchesRoster = touchesMain || patch.supportingInstructors !== undefined
+
+    const rosterPatch: RosterPatch = {
+      ...(touchesMain
+        ? {
+            main: {
+              ...(patch.instructorId !== undefined ? { instructorId: patch.instructorId } : {}),
+              ...(patch.instructorPaySgd !== undefined ? { paySgd: patch.instructorPaySgd } : {}),
+            },
+          }
+        : {}),
+      ...(patch.supportingInstructors !== undefined
+        ? { supporting: patch.supportingInstructors }
+        : {}),
+    }
+
+    // A new roster, or the same roster at a new time, can put someone in two
+    // places at once. Ask about whoever the session will END UP with.
+    const movesRoster = touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined
+    const movesOrGrows = patch.startsAt !== undefined || patch.endsAt !== undefined || patch.sessionType === '2on1'
+    await assertAvailable(
+      tx,
       tenantId,
-      await plannedInstructorIds(tenantId, { kind: 'pt_session', id }, rosterPatch),
+      eventSubjects(
+        movesRoom ? newRoomId : null,
+        movesRoster ? await plannedInstructorIds(tenantId, { kind: 'pt_session', id }, rosterPatch) : [],
+      ),
       { startsAt: newStartsAt, endsAt: newEndsAt },
       { kind: 'pt_session', id },
     )
-  }
-
-  return db.transaction(async tx => {
-    // A move, or a partner joining, reads everyone's time below. Their locks
-    // are all taken here, in one order, before any is taken one by one — the
-    // partner's seat takes its own — so two such edits cannot deadlock. The
-    // request and the session first, as every PT path takes them (cancelPtRequest,
-    // a manual seat), then the members: never a member before its session.
-    const movesOrGrows = patch.startsAt !== undefined || patch.endsAt !== undefined || patch.sessionType === '2on1'
     if (movesOrGrows) {
-      if (existing.ptRequestId) {
-        await tx
-          .select({ id: ptRequests.id })
-          .from(ptRequests)
-          .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, existing.ptRequestId)))
-          .for('update')
-      }
-      await tx
-        .select({ id: ptSessions.id })
-        .from(ptSessions)
-        .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, id)))
-        .for('update')
       const seatedNow = await tx
         .select({ clientId: bookings.clientId })
         .from(bookings)
@@ -563,11 +616,9 @@ export async function updatePtSession(
     }
 
     // Credits, attendees, bookings and the type flip all commit or roll back
-    // together. Re-read under FOR UPDATE so two concurrent retypes can't both
-    // see the old type and debit twice.
+    // together, decided on the session read under its lock above, so two
+    // concurrent retypes can't both see the old type and debit twice.
     if (patch.sessionType !== undefined) {
-      // The request before the session, the order cancelPtRequest locks them
-      // in, so a type change racing a cancel waits rather than deadlocks.
       const [req] = existing.ptRequestId
         ? await tx
             .select({
@@ -579,31 +630,13 @@ export async function updatePtSession(
             })
             .from(ptRequests)
             .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, existing.ptRequestId)))
-            .for('update')
             .limit(1)
         : []
-      const [locked] = await tx
-        .select({
-          sessionType: ptSessions.sessionType,
-          ptRequestId: ptSessions.ptRequestId,
-          instructorId: ptSessions.instructorId,
-          startsAt: ptSessions.startsAt,
-          endsAt: ptSessions.endsAt,
-          lifecycle: ptSessions.lifecycle,
-        })
-        .from(ptSessions)
-        .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, id)))
-        .for('update')
-        .limit(1)
-      if (!locked) throw new NotFoundError('pt_session_not_found')
-      // Asked again under the lock: a cancel that committed since the read
-      // above must not be followed by a seat, or a debit, on a dead session.
-      if (locked.lifecycle !== 'active') throw new ConflictError('session_cancelled')
       // Setting the type to what it already is is a no-op, not a second debit.
-      if (locked.sessionType !== patch.sessionType) {
-        // A session whose requester was permanently deleted (#144) has no request
+      if (existing.sessionType !== patch.sessionType) {
+        // A session whose requester was permanently deleted has no request
         // left to reconcile credits against.
-        if (!locked.ptRequestId || !req) throw new ConflictError('pt_requester_deleted')
+        if (!existing.ptRequestId || !req) throw new ConflictError('pt_requester_deleted')
         if (req.origin === 'portal') {
           // A manual session is paid seat by seat, so the partner joins or
           // leaves on their own package (./manual.ts). Its seat rule judges
@@ -611,12 +644,13 @@ export async function updatePtSession(
           await retypeManualSessionInTx(tx, tenantId, {
             session: {
               id,
-              instructorId: patch.instructorId ?? locked.instructorId,
-              startsAt: patch.startsAt ?? locked.startsAt,
-              endsAt: patch.endsAt ?? locked.endsAt,
+              instructorId: patch.instructorId ?? existing.instructorId,
+              startsAt: patch.startsAt ?? existing.startsAt,
+              endsAt: patch.endsAt ?? existing.endsAt,
             },
             req,
             to: patch.sessionType,
+            startedAt: existing.startsAt,
             ...(patch.partnerClientId !== undefined ? { partnerClientId: patch.partnerClientId } : {}),
             partnerClientPackageId: patch.partnerClientPackageId ?? null,
             actorStaffId: patch.actorStaffId,
@@ -626,9 +660,10 @@ export async function updatePtSession(
         } else {
           await reconcileSessionType(tx, tenantId, {
             sessionId: id,
-            ptRequestId: locked.ptRequestId,
-            from: locked.sessionType,
+            ptRequestId: existing.ptRequestId,
+            from: existing.sessionType,
             to: patch.sessionType,
+            startsAt: existing.startsAt,
             ...(patch.partnerClientId !== undefined ? { partnerClientId: patch.partnerClientId } : {}),
             actorStaffId: patch.actorStaffId,
           })
@@ -656,6 +691,10 @@ export async function updatePtSession(
       }
     }
 
+    if (patch.startsAt !== undefined && patch.startsAt.getTime() !== existing.startsAt.getTime()) {
+      await assertSeatsCoverStart(tx, tenantId, id, patch.startsAt)
+    }
+
     const set: Partial<typeof ptSessions.$inferInsert> = {}
     if (patch.locationId !== undefined) set.locationId = patch.locationId
     if (patch.roomId !== undefined) set.roomId = patch.roomId
@@ -668,6 +707,9 @@ export async function updatePtSession(
       // capacity_online field for PT, unlike classes.
       set.capacityOnline = ptSessionCost(patch.sessionType)
     }
+
+    // Who ran it before the edit, for the Updates it may owe them.
+    const instructorsBefore = await readInstructors(tenantId, 'pt', id)
 
     let row = existing
     if (Object.keys(set).length) {
@@ -695,7 +737,7 @@ export async function updatePtSession(
     }
 
     if (touchesRoster) {
-      await replaceRoster(tx, tenantId, { kind: 'pt_session', id }, rosterPatch)
+      await replaceRoster(tx, tenantId, { kind: 'pt_session', id }, rosterPatch, { actorStaffId: patch.actorStaffId })
       // instructor_id / instructor_pay_sgd may have moved under us.
       const [fresh] = await tx
         .select()
@@ -704,6 +746,24 @@ export async function updatePtSession(
         .limit(1)
       if (fresh) row = fresh
     }
-    return row
+
+    const snapshotOf = (s: typeof ptSessions.$inferSelect) => ({
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      locationId: s.locationId,
+      roomId: s.roomId,
+    })
+    await recordSessionChanged(tenantId, {
+      actorStaffId: patch.actorStaffId,
+      kind: 'pt',
+      sessionId: id,
+      ...(await ptSubject(tenantId, id)),
+      before: { ...snapshotOf(existing), ...instructorsBefore },
+      after: { ...snapshotOf(row), ...(await readInstructors(tenantId, 'pt', id)) },
+    })
+    return { row, before: { startsAt: existing.startsAt, locationId: existing.locationId, seats: seatsBefore } }
   })
+  // Its members are told of a move, a partner that they joined or left. Never throws.
+  afterCommit(() => sendPtSessionEditedEmails(tenantId, id, before))
+  return saved
 }

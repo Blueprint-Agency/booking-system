@@ -15,7 +15,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /**
- * A staff member cancels one member's class booking from the portal (#320):
+ * A staff member cancels one member's class booking from the portal:
  * an admin on any class, an instructor on a class they lead. Every staff cancel
  * chooses — Return credit or Keep credit — and neither the window nor the cap
  * chooses for them; a staff cancel never counts toward the member's cap.
@@ -232,7 +232,6 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
     const ours = `%@${DOMAIN}`
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
@@ -437,8 +436,14 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
       )
       for (const roster of [admin, instructor]) {
         const byId = new Map(roster.attendees.map((a: any) => [a.booking_id, a.cancel_preview]))
-        assert.deepEqual(byId.get(halBooking), { credits: 2, package_name: PACKAGE_NAME, unlimited: false, late: inside })
-        assert.deepEqual(byId.get(ivyBooking), { credits: 0, package_name: null, unlimited: true, late: inside })
+        assert.deepEqual(byId.get(halBooking), {
+          credits: 2,
+          package_name: PACKAGE_NAME,
+          unlimited: false,
+          late: inside,
+          free_as_moved: false,
+        })
+        assert.deepEqual(byId.get(ivyBooking), { credits: 0, package_name: null, unlimited: true, late: inside, free_as_moved: false })
       }
     }
     await rosterFor(false)
@@ -450,7 +455,30 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
       200,
     )
     const upcoming = profile.upcoming_bookings.find((b: any) => b.booking_id === halBooking)
-    assert.deepEqual(upcoming.cancel_preview, { credits: 2, package_name: PACKAGE_NAME, unlimited: false, late: true })
+    assert.deepEqual(upcoming.cancel_preview, {
+      credits: 2,
+      package_name: PACKAGE_NAME,
+      unlimited: false,
+      late: true,
+      free_as_moved: false,
+    })
+
+    // Once the studio has moved the class, the profile and the roster both say so.
+    await harness.db.update(schema.bookings).set({ classMovedAt: new Date() }).where(eq(schema.bookings.id, halBooking))
+    const movedProfile = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/clients/${hal.clientId}`, { headers: one.admin.headers }),
+      200,
+    )
+    const movedRoster = await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, { headers: one.admin.headers }),
+      200,
+    )
+    for (const row of [
+      movedProfile.upcoming_bookings.find((b: any) => b.booking_id === halBooking),
+      movedRoster.attendees.find((a: any) => a.booking_id === halBooking),
+    ]) {
+      assert.equal(row.cancel_preview.free_as_moved, true)
+    }
 
     // Attended: no cancel offered, so no preview.
     await harness.db.update(schema.bookings).set({ checkInState: 'attended' }).where(eq(schema.bookings.id, halBooking))
@@ -461,7 +489,7 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
     assert.equal(roster.attendees.find((a: any) => a.booking_id === halBooking).cancel_preview, null)
   })
 
-  /* ── who cancelled (#350) ───────────────────────────────────────────── */
+  /* ── who cancelled ───────────────────────────────────────────── */
 
   test('CXL-60 a staff cancel records which staff member cancelled; a member’s own cancel records none', async () => {
     const t0 = aWeekOut()
@@ -544,7 +572,7 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
     assert.deepEqual([record?.source, record?.cancelledByStaffId], ['system', null])
   })
 
-  /* ── the profile's Cancelled tab and the roster's Cancelled section (#352) ── */
+  /* ── the profile's Cancelled tab and the roster's Cancelled section ── */
 
   const profileOf = async (who: Member) =>
     expectStatus(

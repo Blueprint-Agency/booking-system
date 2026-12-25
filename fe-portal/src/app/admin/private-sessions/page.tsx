@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Pencil, Archive, Save, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -16,9 +17,13 @@ import {
   usePaged,
 } from "@/components/ui";
 import { PtPackageDialog } from "@/components/packages/pt-package-dialog";
+import { EntityBadge, EntityFilter } from "@/components/packages/entity-filter";
+import { filterByEntity, packageEntityFromApi } from "@/lib/entities";
+import { useEntities } from "@/lib/use-entities";
 import { formatSgd } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
+import { refusalMessage } from "@/lib/refusal-message";
 import { ptBookingWindowProblem } from "@/lib/pt-requests";
 import type { PtPackage, PtSessionType } from "@/types";
 import {
@@ -34,20 +39,27 @@ interface ApiPtPackage {
   num_sessions: number;
   validity_days: number;
   instructor_bound: boolean;
+  // Optional: a server built before PT trials does not send it.
+  is_trial?: boolean;
   price_sgd: string;
   status: "active" | "archived";
   archived_at: string | null;
   promotions?: ApiPromotion[];
+  // Optional: an API that predates Entities does not send them.
+  entity_id?: string | null;
+  entity?: { id: string; name: string; slug: string } | null;
 }
 
 function fromApi(r: ApiPtPackage): PtPackage {
   return {
     id: r.id,
+    ...packageEntityFromApi(r),
     name: r.name,
     sessionType: r.session_type,
     numSessions: r.num_sessions,
     validityDays: r.validity_days,
     instructorBound: r.instructor_bound,
+    isTrial: r.is_trial ?? false,
     priceSgd: Number(r.price_sgd),
     status: r.status,
     promotions: (r.promotions ?? []).map(promotionFromApi),
@@ -69,6 +81,9 @@ export default function PrivateSessionsPage() {
     { kind: "create" } | { kind: "edit"; pkg: PtPackage } | null
   >(null);
   const [view, setView] = useState<"active" | "archived">("active");
+  // The studio's Entities: for the filter, which is hidden at one. "" is every Entity.
+  const { entities, reload: reloadEntities } = useEntities();
+  const [entityFilter, setEntityFilter] = useState("");
 
   // `loading` starts true and is never set again: a reload after a save refreshes
   // the list in place, so the pager keeps the page the admin was on.
@@ -99,8 +114,9 @@ export default function PrivateSessionsPage() {
   }, [load]);
 
   const configDirty = draftAdvance !== advance || draftMinAdvance !== minAdvance;
-  const active = packages.filter((p) => p.status === "active");
-  const archived = packages.filter((p) => p.status === "archived");
+  const shown = filterByEntity(packages, entityFilter);
+  const active = shown.filter((p) => p.status === "active");
+  const archived = shown.filter((p) => p.status === "archived");
 
   async function handleSavePackage(pkg: PtPackage) {
     if (!api) return;
@@ -110,6 +126,7 @@ export default function PrivateSessionsPage() {
       if (isEdit) {
         await api.patch(`/portal/admin/pt-packages/${pkg.id}`, {
           name: pkg.name,
+          entity_id: pkg.entityId,
           num_sessions: pkg.numSessions,
           validity_days: pkg.validityDays,
           instructor_bound: pkg.instructorBound,
@@ -119,19 +136,22 @@ export default function PrivateSessionsPage() {
       } else {
         await api.post("/portal/admin/pt-packages", {
           name: pkg.name,
+          entity_id: pkg.entityId,
           session_type: pkg.sessionType,
           num_sessions: pkg.numSessions,
           validity_days: pkg.validityDays,
           instructor_bound: pkg.instructorBound,
+          is_trial: pkg.isTrial,
           price_sgd: String(pkg.priceSgd),
           promotions: promosPayload,
         });
       }
       setDialog(null);
+      reloadEntities();
       await load();
       toast.success("PT package saved.");
     } catch (err) {
-      toast.error(err instanceof ApiError ? `Save failed (HTTP ${err.status}).` : "Save failed.");
+      toast.error(refusalMessage(err, err instanceof ApiError ? `Save failed (HTTP ${err.status}).` : "Save failed."));
     }
   }
 
@@ -220,12 +240,11 @@ export default function PrivateSessionsPage() {
   }
   if (error) {
     return (
-      <div className="mx-auto max-w-3xl rounded-xl border border-error/30 bg-error/5 p-6 text-center">
-        <p className="text-sm text-error">Failed to load: {error}</p>
-        <Button size="sm" variant="ghost" onClick={load} className="mt-2">
-          Retry
-        </Button>
-      </div>
+      <LoadFailure
+        what="the private session packages"
+        onRetry={load}
+        className="mx-auto max-w-3xl rounded-xl border border-border bg-card"
+      />
     );
   }
 
@@ -299,7 +318,8 @@ export default function PrivateSessionsPage() {
           <EmptyState title="No PT packages yet" description="Add your first private session package." />
         ) : (
           <div>
-            {active.length + archived.length > 0 && (
+            <EntityFilter entities={entities} value={entityFilter} onChange={setEntityFilter} />
+            {packages.length > 0 && (
               <Tabs value={view} onValueChange={(v) => setView(v as "active" | "archived")} className="mb-6">
                 <TabsList>
                   <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
@@ -383,6 +403,8 @@ function PackageGroup({
               <div className="min-w-0">
                 <h4 className="truncate text-base font-semibold text-ink">{pkg.name}</h4>
                 <div className="mt-1 flex flex-wrap gap-1.5">
+                  {pkg.isTrial && <Badge tone="accent">Trial</Badge>}
+                  <EntityBadge name={pkg.entityName} />
                   <Badge tone={pkg.sessionType === "1on1" ? "accent" : "cyan"}>
                     {pkg.sessionType === "1on1" ? "1-on-1" : "2-on-1"}
                   </Badge>

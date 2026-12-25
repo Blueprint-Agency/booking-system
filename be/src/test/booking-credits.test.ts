@@ -3,6 +3,7 @@ import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { billed } from './billing-details-fixture'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.credits.test`
@@ -16,7 +17,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * Class booking and the credit ledger, over real HTTP (#213): what booking a
+ * Class booking and the credit ledger, over real HTTP: what booking a
  * class does to a member's balance — a Credit Bundle or trial pays the class's
  * credit cost, an Activated Unlimited Plan pays nothing — every refusal, and
  * what a cancellation or an admin's hand on the balance puts back.
@@ -55,7 +56,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     instructor: Staff
   }
   type Member = { clientId: string; headers: Record<string, string> }
-  type PackageKind = 'credit_bundle' | 'trial' | 'unlimited' | 'pt'
+  type PackageKind = 'credit_bundle' | 'unlimited' | 'pt'
 
   let one!: Studio
   let two!: Studio
@@ -187,6 +188,8 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
 
   type PackageOptions = {
     credits?: number
+    /** A Credit Bundle ticked as a trial (no catalogue source, as a held trial was before). */
+    trial?: boolean
     /** Null (the default) is Dormant: bought, clock not started. */
     expiresAt?: Date | null
     /** An Unlimited Plan's Home Location. */
@@ -205,7 +208,8 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
         tenantId: at.id,
         clientId: who.clientId,
         kind,
-        sourceClassPackageId: kind === 'credit_bundle' ? at.classPackageId : null,
+        isTrial: options.trial ?? false,
+        sourceClassPackageId: kind === 'credit_bundle' && !options.trial ? at.classPackageId : null,
         sourcePtPackageId: kind === 'pt' ? at.pt1on1PackageId : null,
         locationId: unlimited ? (options.locationId ?? at.locationId) : null,
         durationMonths: unlimited ? 1 : null,
@@ -318,7 +322,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
   /** Each scheduled PT session gets an hour of its own, far from every class. */
   let ptSlots = 0
   async function scheduledPtSession(requestId: string): Promise<string> {
-    await expectStatus(await schedulePt(one.admin.headers, requestId, new Date(Date.now() + 200 * DAY + ptSlots++ * 2 * HOUR)), 201)
+    await expectStatus(await schedulePt(one.admin.headers, requestId, new Date(Date.now() + 60 * DAY + ptSlots++ * 2 * HOUR)), 201)
     const [session] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.ptRequestId, requestId))
     assert.ok(session)
     return session.id
@@ -410,14 +414,13 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const workshops = sql`SELECT id FROM workshops WHERE name = ${WORKSHOP_NAME}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'cancelledByStaffId' IN (SELECT id::text FROM (${staff}) s)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_supporting_instructors WHERE pt_session_id IN (SELECT id FROM pt_sessions WHERE pt_request_id IN (SELECT id FROM pt_requests WHERE client_id IN (${clients})))`)
+    await harness.db.execute(sql`UPDATE pt_requests SET scheduled_pt_session_id = NULL WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE pt_request_id IN (SELECT id FROM pt_requests WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM pt_request_slots WHERE pt_request_id IN (SELECT id FROM pt_requests WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
@@ -475,7 +478,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
 
   test('BKG-02 a trial pays like a Credit Bundle', async () => {
     const bo = await member(one, 'bo')
-    const trial = await give(one, bo, 'trial', { credits: 1 })
+    const trial = await give(one, bo, 'credit_bundle', { credits: 1, trial: true })
     const bookingId = await bookOk(bo, await addClass(one))
 
     const row = await bookingRow(bookingId)
@@ -820,6 +823,55 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await assertLedger(bundle)
   })
 
+  test('CXL-34 an Admin cancelling a class whose credit cost was edited after the booking returns what the booking spent, not the new cost', async () => {
+    const ned = await member(one, 'ned-cost')
+    const bundle = await give(one, ned, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one, { creditCost: 1 })
+    const bookingId = await bookOk(ned, classId)
+    await harness.db.update(schema.classes).set({ creditCost: 3 }).where(eq(schema.classes.id, classId))
+
+    await expectStatus(await adminCancelClass(one.admin.headers, classId), 200)
+
+    assert.equal(await balanceOf(bundle), 5)
+    assert.deepEqual((await adjustmentsOf(bundle)).map(a => a.delta), [1])
+    assert.equal((await bookingRow(bookingId)).refundOutcome, 'credit_returned')
+    await assertLedger(bundle)
+  })
+
+  test('CXL-71 a class that has ended cannot be cancelled, by an Admin or its instructor, and nothing is returned', async () => {
+    const oli = await member(one, 'oli-ended')
+    const bundle = await give(one, oli, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one)
+    const bookingId = await bookOk(oli, classId)
+    await moveClassTo(classId, new Date(Date.now() - 2 * HOUR))
+
+    await expectStatus(await adminCancelClass(one.admin.headers, classId), 409, 'class_completed')
+    await expectStatus(await instructorCancelClass(one.instructor.headers, classId, 'Unwell'), 409, 'class_completed')
+
+    assert.equal((await bookingRow(bookingId)).state, 'confirmed')
+    assert.equal(await balanceOf(bundle), 4)
+    assert.equal((await cancellationsOf(bookingId)).length, 0)
+    await assertLedger(bundle)
+  })
+
+  test('BKG-53 staff adding a walk-in to a class that has started or ended are refused as the member would be, and nothing is debited', async () => {
+    const wes = await member(one, 'wes-walkin')
+    const bundle = await give(one, wes, 'credit_bundle', { credits: 5 })
+    for (const startsIn of [-10 * 60 * 1000, -2 * HOUR]) {
+      const classId = await addClass(one, { startsIn, capacityBuffer: 2 })
+      for (const [audience, as] of [['admin', one.admin], ['instructor', one.instructor]] as const) {
+        const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/bookings`, {
+          method: 'POST',
+          headers: { ...as.headers, ...json },
+          body: JSON.stringify({ client_id: wes.clientId }),
+        })
+        await expectStatus(res, 400, 'class_already_started')
+      }
+      assert.equal((await bookingsOf(wes, classId)).length, 0)
+    }
+    assert.equal(await balanceOf(bundle), 5)
+  })
+
   test('CRD-05, CRD-10 a PT request debits the package with a ledger row; cancelling it returns the session and the package is usable again', async () => {
     const bea = await member(one, 'bea')
     const pack = await givePt(one, bea, '1on1', 1)
@@ -1036,8 +1088,8 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
 
   test('CRD-14 setting a balance of 3 to 5 records a delta of +2', async () => {
     const jan = await member(one, 'jan')
-    for (const kind of ['credit_bundle', 'trial'] as const) {
-      const p = await give(one, jan, kind, { credits: 3 })
+    for (const trial of [false, true]) {
+      const p = await give(one, jan, 'credit_bundle', { credits: 3, trial })
       const res = await expectStatus(await setBalance(one.admin.headers, jan, p, { balance: 5, reason: 'Corrected' }), 200)
       assert.equal(res.credits_or_sessions_remaining, 5)
       assert.equal(await balanceOf(p), 5)
@@ -1046,6 +1098,32 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
       assert.equal(row?.actedByStaffId, one.admin.id)
       await assertLedger(p)
     }
+  })
+
+  test('CRD-30 an adjustment or a set balance made while the member books with the same bundle loses neither: the balance is every movement’s sum', async () => {
+    const joy = await member(one, 'joy')
+    const bundle = await give(one, joy, 'credit_bundle', { credits: 10 })
+    const held = sql`SELECT id FROM client_packages WHERE id = ${bundle}`
+
+    // The booking queues for the bundle first, the Admin's edit behind it.
+    const [classOne, classTwo] = [await addClass(one), await addClass(one)]
+    const [booked, adjusted] = await inFlightTogether(harness.db, held, [
+      () => book(joy, classOne),
+      () => adjust(one.admin.headers, joy, bundle, { delta: 2, reason: 'Goodwill' }),
+    ])
+    await expectStatus(booked!, 201)
+    assert.equal((await expectStatus(adjusted!, 200)).credits_or_sessions_remaining, 11)
+    assert.equal(await balanceOf(bundle), 11, 'one spent, two added')
+    await assertLedger(bundle)
+
+    const [bookedAgain, set] = await inFlightTogether(harness.db, held, [
+      () => book(joy, classTwo),
+      () => setBalance(one.admin.headers, joy, bundle, { balance: 5, reason: 'Corrected' }),
+    ])
+    await expectStatus(bookedAgain!, 201)
+    assert.equal((await expectStatus(set!, 200)).credits_or_sessions_remaining, 5)
+    assert.equal(await balanceOf(bundle), 5)
+    await assertLedger(bundle)
   })
 
   test('CRD-15 an adjustment below zero, or a negative balance, is refused and the balance is unchanged', async () => {
@@ -1076,6 +1154,35 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await expectStatus(await setBalance(one.admin.headers, lea, bundle, { balance: 4, reason: '   ' }), 400, 'reason_required')
     assert.equal(await balanceOf(bundle), 2)
     assert.equal((await adjustmentsOf(bundle)).length, 0)
+  })
+
+  test('CRD-29 an adjustment or a set balance past 10,000 credits is refused, not a server error, and the balance is unchanged', async () => {
+    const max = await member(one, 'topper')
+    const bundle = await give(one, max, 'credit_bundle', { credits: 5 })
+
+    // Past the column's range, and one that only overflows once added to the balance.
+    for (const res of [
+      await adjust(one.admin.headers, max, bundle, { delta: 2_147_483_647, reason: 'huge' }),
+      await adjust(one.admin.headers, max, bundle, { delta: 999_999_999_999, reason: 'huger' }),
+      await adjust(one.admin.headers, max, bundle, { delta: 2_147_483_643, reason: 'edge' }),
+      await setBalance(one.admin.headers, max, bundle, { balance: 99_999_999_999, reason: 'huge' }),
+      await adjust(one.admin.headers, max, bundle, { delta: -10_001, reason: 'huge' }),
+      await setBalance(one.admin.headers, max, bundle, { balance: 10_001, reason: 'just past' }),
+    ]) {
+      assert.equal(res.status, 400, await res.text())
+    }
+    // Inside the bound per call, past it once added: the service names it.
+    await expectStatus(await adjust(one.admin.headers, max, bundle, { delta: 9_996, reason: 'one too many' }), 400, 'balance_too_large')
+    assert.equal(await balanceOf(bundle), 5)
+    assert.equal((await adjustmentsOf(bundle)).length, 0)
+
+    // The bound itself is a balance.
+    const res = await expectStatus(await adjust(one.admin.headers, max, bundle, { delta: 9_995, reason: 'to the top' }), 200)
+    assert.equal(res.credits_or_sessions_remaining, 10_000)
+    await expectStatus(await setBalance(one.admin.headers, max, bundle, { balance: 0, reason: 'back down' }), 200)
+    await expectStatus(await setBalance(one.admin.headers, max, bundle, { balance: 10_000, reason: 'set to the top' }), 200)
+    assert.equal(await balanceOf(bundle), 10_000)
+    await assertLedger(bundle)
   })
 
   test('CRD-17 a manual adjustment does not count toward the member’s cancellation cap', async () => {
@@ -1118,7 +1225,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
 
     const stripe = (await import('./stripe-fake')).installStripeFake()
     try {
-      // Paid on the studio's own account — the only way a studio sells (#293).
+      // Paid on the studio's own account — the only way a studio sells.
       stripe.ownAccount(one)
       stripe.reply('customers.create', { id: `cus_${run}` })
       stripe.reply('checkout.sessions.create', { id: `cs_${run}`, url: `https://checkout.test/${run}` })

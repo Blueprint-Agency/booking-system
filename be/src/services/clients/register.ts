@@ -7,10 +7,11 @@ import { ensureAuthUser, setMemberPassword } from '../auth/auth-users'
 import { checkMemberCode, signInMemberWithPassword, spendMemberCode } from '../auth/better-auth'
 import { memberAuthError } from '../auth/member-passwords'
 import { BadRequestError, ConflictError, ForbiddenError } from '../../shared/errors'
+import { clientPhone } from './phone'
 
 type ClientGender = (typeof clientGenderEnum.enumValues)[number]
 
-export interface RegisterMemberInput {
+interface RegisterMemberInput {
   tenantId: string
   email: string
   otp: string
@@ -26,28 +27,30 @@ export interface RegisterMemberInput {
 
 /**
  * A member joins a studio: the code mailed to their address proves it, and the
- * account is made with the password they chose (#117, #173).
+ * account is made with the password they chose.
  *
  * The `client` pool's auth user, its password and the studio's `clients` row
  * are written together with the session, so there is no moment at which a
  * member is signed in with nothing to be signed in to, and no account exists
  * before its email is proven. One person joining a second studio gets a second,
  * independent login there, with the password they choose there, beside a
- * second, independent row (#231); their login at the first studio is untouched.
+ * second, independent row; their login at the first studio is untouched.
  *
  * In order:
  *
- *   1. Already a member here — 409 `already_member`, before the code is looked
+ *   1. A phone that is not a phone number — 400 with a `message`
+ *      (`clientPhone`), before the code is looked at, so it costs no attempt.
+ *   2. Already a member here — 409 `already_member`, before the code is looked
  *      at. Signing in is the way back, and it does not need this code spent.
- *   2. The code is checked. A wrong one counts against the address and writes
+ *   3. The code is checked. A wrong one counts against the address and writes
  *      nothing else.
- *   3. User, password, row and session, in one savepoint, then the code spent.
+ *   4. User, password, row and session, in one savepoint, then the code spent.
  *      If the sign-in is refused (the limiter said no) everything goes with it.
  */
 export async function registerMember(input: RegisterMemberInput): Promise<{ token: string }> {
   const email = input.email.trim().toLowerCase()
   const name = `${input.firstName.trim()} ${input.lastName.trim()}`.trim()
-  const phone = input.phone.trim()
+  const phone = clientPhone(input.phone)
 
   const [existing] = await db
     .select({ id: clients.id })

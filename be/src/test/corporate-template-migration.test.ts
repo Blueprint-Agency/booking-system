@@ -10,7 +10,7 @@ const MIGRATION = path.resolve(process.cwd(), 'src/db/migrations/0109_corporate_
 const SLUG = 'corporate_purchase_confirmed'
 
 /**
- * Migration 0109 (#359): a paid corporate package is confirmed by email, on a
+ * Migration 0109: a paid corporate package is confirmed by email, on a
  * template studios created before it do not have. The migration adds the
  * default wording to every studio without the row, and never touches a row a
  * studio already has.
@@ -53,6 +53,7 @@ describe('migration 0109: the corporate confirmation reaches studios created bef
     for (const slug of [`corp-mail-a-${run}`, `corp-mail-b-${run}`]) {
       // With a first Admin, which is when a studio is given the default copy.
       const { tenant } = await provision.provisionTenant({ slug, name: `Corporate Mail ${slug}`, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug })
     }
   })

@@ -11,9 +11,10 @@ const NAME = `Nag ${run}`
 const HOUR = 60 * 60 * 1000
 
 /**
- * The check-in nag (#359: NTF-18, admin-restructure §11 and §16b): a session
+ * The check-in nag (NTF-18, admin-restructure §11 and §16b): a session
  * whose check-in is still `pending` 24 hours after it ended emails its
- * Instructor, with every active Admin of that studio copied — once.
+ * Instructor — once. The Admins are not copied (their bell lists it); they are
+ * emailed only when the Instructor is archived and cannot act on it.
  *
  * Fired as a cron tick fires it (`scheduledJobs.sendCheckInNags`: the fan-out
  * over every Tenant included) at an instant held on the app's clock. The
@@ -24,7 +25,10 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
   let harness!: TestApp
   let schema!: typeof import('../db/schema')
   let jobs!: typeof import('../jobs')
+  let tenantDb!: typeof import('../db')
   let ensureAuthUser!: typeof import('../services/auth/auth-users').ensureAuthUser
+  let cancelBooking!: typeof import('../services/bookings/cancel').cancelBooking
+  let localDate!: typeof import('../services/tenants/term-dates').localDate
 
   type Staff = { id: string; email: string; name: string }
   type Studio = { id: string; slug: string; locationId: string; roomId: string; classTypeId: string; instructor: Staff; admin: Staff }
@@ -45,6 +49,11 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
   let restoreMail: () => void = () => {}
   const templateOf = (m: OutboundMessage) => m.tags.find(t => t.name === 'template')?.value
   const drainNags = () => sent.splice(0).filter(m => templateOf(m) === 'checkin_nag')
+  /** `at`'s calendar day on `studio`'s own clock, not UTC's. */
+  const studioDay = async (studio: Studio, at: Date) => {
+    const [tenant] = await harness.db.select({ timezone: schema.tenants.timezone }).from(schema.tenants).where(eq(schema.tenants.id, studio.id))
+    return localDate(tenant!.timezone, at)
+  }
 
   let people = 0
   async function staffAt(tenantId: string, role: 'admin' | 'instructor', status: 'active' | 'archived' = 'active'): Promise<Staff> {
@@ -172,11 +181,63 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     return rows.map(r => r.email)
   }
 
+  async function untilBlockedBy(pid: number): Promise<void> {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const [blocked] = await harness.db.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND ${pid}::int = ANY(pg_blocking_pids(pid))`,
+      )
+      if (blocked!.n > 0) return
+      assert.ok(Date.now() < deadline, 'the tick never queued behind the held table')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+
+  async function writeBeforeTheClaim(table: 'classes' | 'pt_sessions', write: () => Promise<unknown>): Promise<void> {
+    let release!: () => void
+    const released = new Promise<void>(resolve => (release = resolve))
+    let holding!: (pid: number) => void
+    const held = new Promise<number>(resolve => (holding = resolve))
+    const holder = tenantDb.withTenant(one.id, async () => {
+      await tenantDb.db.execute(sql`LOCK TABLE ${sql.identifier(table)} IN SHARE MODE`)
+      const [row] = await tenantDb.db.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
+      holding(row!.pid)
+      await released
+    })
+    const pid = await Promise.race([held, holder.then(() => 0)])
+    let ticking: Promise<void> = Promise.resolve()
+    try {
+      ticking = jobs.scheduledJobs.sendCheckInNags()
+      await untilBlockedBy(pid)
+      await tenantDb.withTenant(one.id, write)
+    } finally {
+      release()
+      await holder
+      await ticking
+    }
+  }
+
+  const tickAttended = (bookingId: string) =>
+    tenantDb.db.update(schema.bookings).set({ checkInState: 'attended', refundOutcome: 'n_a' }).where(eq(schema.bookings.id, bookingId))
+
+  async function unmarkedOn(session: { classId: string } | { ptSessionId: string }): Promise<string> {
+    const on = 'classId' in session ? eq(schema.bookings.classId, session.classId) : eq(schema.bookings.ptSessionId, session.ptSessionId)
+    const rows = await harness.db
+      .select({ id: schema.bookings.id })
+      .from(schema.bookings)
+      .where(and(on, eq(schema.bookings.checkInState, 'pending')))
+    assert.equal(rows.length, 1, 'one member is still unmarked')
+    return rows[0]!.id
+  }
+
   before(async () => {
     harness = await startTestApp()
     schema = await import('../db/schema')
     jobs = await import('../jobs')
+    tenantDb = await import('../db')
     ;({ ensureAuthUser } = await import('../services/auth/auth-users'))
+    ;({ cancelBooking } = await import('../services/bookings/cancel'))
+    ;({ localDate } = await import('../services/tenants/term-dates'))
     restoreMail = (await import('../lib/mailer')).useTransport(recording)
     one = await studio(harness.tenants.one)
     two = await studio(harness.tenants.two)
@@ -191,6 +252,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
       const ours = `%@${DOMAIN}`
       const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
       const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
+      await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
       await harness.db.execute(sql`DELETE FROM pt_sessions WHERE instructor_id IN (${staff})`)
       await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staff})`)
@@ -207,28 +269,23 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test('NTF-18 a class still pending 24 hours after it ended emails its Instructor with every active Admin copied, once, and no other studio\'s staff', async () => {
+  test('NTF-18 a class still pending 24 hours after it ended emails its Instructor alone, once, and no Admin or other studio\'s staff', async () => {
     harness.clock.set(NOW)
-    const archived = await staffAt(one.id, 'admin', 'archived')
-    await classEnded(one, 25 * HOUR, ['pending', 'pending', 'attended'])
+    const nagged = await classEnded(one, 25 * HOUR, ['pending', 'pending', 'attended'])
     sent.splice(0)
 
     await jobs.scheduledJobs.sendCheckInNags()
 
     const nags = drainNags()
-    const expected = [one.instructor.email, ...(await activeAdmins(one)).filter(e => e !== one.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected, 'the Instructor and each active Admin of the studio, one email each')
-    for (const m of nags) {
-      assert.match(m.subject, new RegExp(`${NAME} Hatha ${one.slug}`))
-      assert.match(m.text ?? '', /2 member\(s\) on it are still unmarked/)
-      assert.ok((m.text ?? '').includes(one.instructor.name), 'the Instructor is named')
-    }
-    const toInstructor = nags.find(m => m.to === one.instructor.email)!
-    assert.match(toInstructor.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in"`))
-    const toAdmin = nags.find(m => m.to === one.admin.email)!
-    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in"`))
-    assert.ok(!nags.some(m => m.to === two.admin.email || m.to === two.instructor.email), 'no other studio\'s staff')
-    assert.ok(!nags.some(m => m.to === archived.email), 'no archived Admin')
+    // The class started 26 h before NOW; its day is the studio's own, not UTC's.
+    const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
+    const deskQuery = `\\?date=${day}&(amp;)?session=class:${nagged}`
+    assert.deepEqual(nags.map(m => m.to), [one.instructor.email], 'the Instructor alone, one email')
+    const [toInstructor] = nags
+    assert.match(toInstructor!.subject, new RegExp(`${NAME} Hatha ${one.slug}`))
+    assert.match(toInstructor!.text ?? '', /Not marked: 2 members$/m)
+    assert.ok((toInstructor!.text ?? '').includes(one.instructor.name), 'the Instructor is named')
+    assert.match(toInstructor!.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in${deskQuery}"`))
 
     // The next tick, and one an hour on: the session has had its nag.
     await jobs.scheduledJobs.sendCheckInNags()
@@ -236,6 +293,23 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'exactly once')
     harness.clock.set(NOW)
+  })
+
+  test('NTF-18 a class whose Instructor has been archived nags every active Admin instead, at the admin check-in desk, and no archived Admin', async () => {
+    harness.clock.set(NOW)
+    const gone = await staffAt(one.id, 'instructor', 'archived')
+    const archivedAdmin = await staffAt(one.id, 'admin', 'archived')
+    const nagged = await classEnded({ ...one, instructor: gone }, 25 * HOUR, ['pending'])
+    sent.splice(0)
+
+    await jobs.scheduledJobs.sendCheckInNags()
+
+    const nags = drainNags()
+    assert.deepEqual(nags.map(m => m.to).sort(), (await activeAdmins(one)).sort(), 'each active Admin, one email each')
+    assert.ok(!nags.some(m => m.to === gone.email || m.to === archivedAdmin.email), 'nobody archived')
+    const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
+    const toAdmin = nags.find(m => m.to === one.admin.email)!
+    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in\\?date=${day}&(amp;)?session=class:${nagged}"`))
   })
 
   test('NTF-18 a session is not nagged before 24 hours have passed, nor when its check-in is complete or it was cancelled', async () => {
@@ -253,9 +327,8 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     harness.clock.set(new Date(NOW.getTime() + 2 * HOUR))
     await jobs.scheduledJobs.sendCheckInNags()
     const nags = drainNags()
-    const expected = [two.instructor.email, ...(await activeAdmins(two)).filter(e => e !== two.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected)
-    assert.ok(nags.every(m => /1 member\(s\) on it are still unmarked/.test(m.text ?? '')))
+    assert.deepEqual(nags.map(m => m.to), [two.instructor.email])
+    assert.ok(nags.every(m => /Not marked: 1 member$/m.test(m.text ?? '')))
     const [row] = await harness.db.select({ sentAt: schema.classes.checkinNagSentAt }).from(schema.classes).where(eq(schema.classes.id, early))
     assert.ok(row!.sentAt, 'the class records that it has had its nag')
     harness.clock.set(NOW)
@@ -270,8 +343,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     await jobs.scheduledJobs.sendCheckInNags()
 
     const nags = drainNags()
-    const expected = [one.instructor.email, ...(await activeAdmins(one)).filter(e => e !== one.instructor.email)].sort()
-    assert.deepEqual(nags.map(m => m.to).sort(), expected)
+    assert.deepEqual(nags.map(m => m.to), [one.instructor.email])
     assert.ok(nags.every(m => /Private session/.test(m.subject)))
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'exactly once')
@@ -301,7 +373,7 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
 
     const nags = drainNags()
     assert.ok(nags.length > 0, 'a session the desk reads as pending is nagged')
-    assert.ok(nags.every(m => /1 member\(s\) on it are still unmarked/.test(m.text ?? '')), 'the member with no booking row is the one unmarked')
+    assert.ok(nags.every(m => /Not marked: 1 member$/m.test(m.text ?? '')), 'the member with no booking row is the one unmarked')
   })
 
   test('NTF-18 one session\'s failed nag costs no other session its claim, and the next tick re-sends nothing', async () => {
@@ -353,5 +425,65 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
 
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'nothing is sent again')
+  })
+
+  test('NTF-28 a class whose last unmarked member is checked in while the nag job runs, before it claims the class, is not nagged', async () => {
+    harness.clock.set(NOW)
+    const cls = await classEnded(one, 25 * HOUR, ['pending', 'attended'])
+    const unmarked = await unmarkedOn({ classId: cls })
+    sent.splice(0)
+
+    await writeBeforeTheClaim('classes', () => tickAttended(unmarked))
+
+    assert.deepEqual(drainNags(), [], 'nobody is nagged about a class whose check-in is complete')
+    const [row] = await harness.db.select({ sentAt: schema.classes.checkinNagSentAt }).from(schema.classes).where(eq(schema.classes.id, cls))
+    assert.equal(row!.sentAt, null, 'the class is not claimed')
+  })
+
+  test('NTF-29 a class whose last unmarked member\'s booking is cancelled while the nag job runs, before it claims the class, is not nagged', async () => {
+    harness.clock.set(NOW)
+    const cls = await classEnded(one, 25 * HOUR, ['pending', 'no_show'])
+    const unmarked = await unmarkedOn({ classId: cls })
+    sent.splice(0)
+
+    await writeBeforeTheClaim('classes', () =>
+      cancelBooking(one.id, { bookingId: unmarked, source: 'admin', actorStaffId: one.admin.id, credit: 'return' }),
+    )
+
+    const [booking] = await harness.db.select({ state: schema.bookings.state }).from(schema.bookings).where(eq(schema.bookings.id, unmarked))
+    assert.equal(booking!.state, 'cancelled', 'the cancel went through')
+    assert.deepEqual(drainNags(), [], 'nobody is nagged about a class whose roster is decided')
+    const [row] = await harness.db.select({ sentAt: schema.classes.checkinNagSentAt }).from(schema.classes).where(eq(schema.classes.id, cls))
+    assert.equal(row!.sentAt, null, 'the class is not claimed')
+  })
+
+  test('NTF-37 the nag about an ended private session links the Instructor to that session on the check-in desk, on its studio-local day', async () => {
+    harness.clock.set(NOW)
+    const session = await ptSessionEnded(one, 25 * HOUR)
+    sent.splice(0)
+
+    await jobs.scheduledJobs.sendCheckInNags()
+
+    const nags = drainNags()
+    const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
+    const deskQuery = `\\?date=${day}&(amp;)?session=pt:${session}`
+    const toInstructor = nags.find(m => m.to === one.instructor.email)!
+    assert.match(toInstructor.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/instructor/check-in${deskQuery}"`))
+  })
+
+  test('NTF-30 a private session whose member is checked in while the nag job runs, before it claims the session, is not nagged', async () => {
+    harness.clock.set(NOW)
+    const session = await ptSessionEnded(one, 25 * HOUR)
+    const unmarked = await unmarkedOn({ ptSessionId: session })
+    sent.splice(0)
+
+    await writeBeforeTheClaim('pt_sessions', () => tickAttended(unmarked))
+
+    assert.deepEqual(drainNags(), [], 'nobody is nagged about a session whose check-in is complete')
+    const [row] = await harness.db
+      .select({ sentAt: schema.ptSessions.checkinNagSentAt })
+      .from(schema.ptSessions)
+      .where(eq(schema.ptSessions.id, session))
+    assert.equal(row!.sentAt, null, 'the session is not claimed')
   })
 })

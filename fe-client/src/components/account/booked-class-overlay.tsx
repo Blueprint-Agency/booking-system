@@ -15,21 +15,24 @@ import {
   OVERLAY_PANEL_CENTRED,
 } from "@/components/ui/styles";
 import {
+  bookingCancelLine,
   canCancelClass,
-  cancelDeadlineLine,
   cancelledStanding,
-  isLate,
+  CLASSPASS_CANCEL_LINE,
+  memberCanCancel,
 } from "@/lib/cancellation-copy";
 import { classLength } from "@/lib/class-detail";
-import { fetchPublicClass, formatClassTime, type ApiClassDetail } from "@/lib/classes";
+import { fetchPublicClass, type ApiClassDetail } from "@/lib/classes";
 import { credits } from "@/lib/package-picker";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { formatClassTime, formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 /** Where the member stands in this class, in the words the schedule's overlay uses. */
 function standing(b: ApiBooking, ongoing: boolean): { text: string; tone: "ok" | "muted" } | null {
-  // A whole-class cancel, a staff cancel, a Void and a Package rule change are the studio's (#349).
+  // A whole-class cancel, a staff cancel, a Void and a Package rule change are the studio's.
   if (b.state === "cancelled") return { text: cancelledStanding(b.cancelled_by ?? "studio"), tone: "muted" };
   if (b.check_in_state === "attended") return { text: "You checked in to this class", tone: "ok" };
   if (b.check_in_state === "no_show") return { text: "Marked as a no-show", tone: "muted" };
@@ -58,6 +61,7 @@ export function BookedClassOverlay({
   onCancel: (b: ApiBooking) => void;
   onClose: () => void;
 }) {
+  const tz = useStudioZone();
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
   const [detail, setDetail] = useState<ApiClassDetail | null>(null);
@@ -87,11 +91,13 @@ export function BookedClassOverlay({
 
   const cancelled = b.state === "cancelled";
   const open = !cancelled && canCancelClass(b.starts_at);
+  // One booked on ClassPass is cancelled on ClassPass, not here.
+  const cancellable = memberCanCancel(b);
   const live = !cancelled && (open || ongoing);
   const state = standing(b, ongoing);
   const location = detail?.location ?? null;
   const supporting = detail?.supporting_instructors ?? [];
-  const deadline = `${formatDate(b.cancel_deadline)} · ${formatClassTime(b.cancel_deadline)}`;
+  const deadline = `${formatDate(tz, b.cancel_deadline)} · ${formatClassTime(tz, b.cancel_deadline)}`;
 
   return (
     <Portal>
@@ -112,7 +118,7 @@ export function BookedClassOverlay({
                 {b.name}
               </h2>
               <p className="mt-1 text-sm font-medium text-ink/80 tabular-nums">
-                {formatDate(b.starts_at)} · {formatClassTime(b.starts_at)} – {formatClassTime(b.ends_at)}
+                {formatDate(tz, b.starts_at)} · {formatClassTime(tz, b.starts_at)} – {formatClassTime(tz, b.ends_at)}
                 <span className="text-muted"> · {classLength(b.starts_at, b.ends_at)}</span>
               </p>
             </div>
@@ -197,7 +203,7 @@ export function BookedClassOverlay({
               </Fact>
               {open && (
                 <Fact icon={<Hourglass />} label="Cancellation">
-                  {cancelDeadlineLine(isLate(b.cancel_deadline), deadline)}
+                  {cancellable ? bookingCancelLine(b, deadline) : CLASSPASS_CANCEL_LINE}
                 </Fact>
               )}
               {cancelled && b.outcome_line && (
@@ -205,7 +211,7 @@ export function BookedClassOverlay({
                   {b.outcome_line}
                   {b.cancelled_at && (
                     <span className="block text-muted tabular-nums">
-                      {formatDate(b.cancelled_at)} · {formatClassTime(b.cancelled_at)}
+                      {formatDate(tz, b.cancelled_at)} · {formatClassTime(tz, b.cancelled_at)}
                     </span>
                   )}
                 </Fact>
@@ -222,7 +228,7 @@ export function BookedClassOverlay({
             <button type="button" onClick={onClose} className={BTN_SECONDARY}>
               Close
             </button>
-            {open && (
+            {cancellable && (
               <button type="button" onClick={() => onCancel(b)} className={cn(BTN_CANCEL, "justify-center")}>
                 <X className="h-4 w-4" aria-hidden />
                 Cancel booking

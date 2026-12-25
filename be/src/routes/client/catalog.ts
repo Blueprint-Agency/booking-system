@@ -10,9 +10,12 @@ import {
   serializePromotion,
 } from '../../services/packages/promotions'
 import { getClientEntitlements, serializeUnlimitedPlan } from '../../services/packages/entitlements'
+import { trialStandingsByEntity } from '../../services/packages/trial-standing'
 import { memberPackagesForClass, serializeMemberPackageForClass } from '../../services/bookings/book'
 import { NotFoundError } from '../../shared/errors'
 import { tenantId } from '../../middleware/tenant'
+import { entityQuery, explainEntityQuery } from '../entity-fields'
+import { entityFieldsFor, type EntityFields } from '../../services/catalog/entities'
 import * as workshopsSvc from '../../services/workshops/catalog'
 import { listMyWorkshopBookings } from '../../services/workshops/my-bookings'
 import { listCorporatePackages } from '../../services/packages/corporate-packages'
@@ -20,6 +23,12 @@ import {
   listCorporateRequestsForClient,
   type HydratedCorporateRequest,
 } from '../../services/corporate/requests'
+
+const idParam = z.object({ id: z.string().uuid() })
+
+const unknownWorkshop = (result: { success: boolean }): void => {
+  if (!result.success) throw new NotFoundError('workshop_not_found')
+}
 
 function serializeCorporateRequest(r: HydratedCorporateRequest) {
   return {
@@ -45,12 +54,15 @@ function serializeClassPackage(
   r: classSvc.ClassPackageRow,
   promos: ReturnType<typeof serializePromotion>[],
   effective: { effectivePriceSgd: string; appliedPromotionId: string | null },
+  entity: EntityFields,
 ) {
   return {
     id: r.id,
+    ...entity,
     name: r.name,
     description: r.description,
     kind: r.kind,
+    is_trial: r.isTrial,
     credits: r.credits,
     validity_days: r.validityDays,
     duration_months: r.durationMonths,
@@ -65,17 +77,20 @@ function serializePtPackage(
   r: ptSvc.PtPackageRow,
   promos: ReturnType<typeof serializePromotion>[],
   effective: { effectivePriceSgd: string; appliedPromotionId: string | null },
+  entity: EntityFields,
 ) {
   return {
     id: r.id,
+    ...entity,
     name: r.name,
     description: r.description,
     session_type: r.sessionType,
     num_sessions: r.numSessions,
     validity_days: r.validityDays,
-    // Instructor-Bound (#109) — checkout asks for an instructor on a true, and
+    // Instructor-Bound — checkout asks for an instructor on a true, and
     // for nothing at all on a false.
     instructor_bound: r.instructorBound,
+    is_trial: r.isTrial,
     price_sgd: r.priceSgd,
     effective_price_sgd: effective.effectivePriceSgd,
     applied_promotion_id: effective.appliedPromotionId,
@@ -125,8 +140,9 @@ const app = new Hono()
     const cards = await workshopsSvc.listActiveWorkshopCards(tenantId(c))
     return c.json({ workshops: cards })
   })
-  .get('/workshops/:id', async c => {
-    const id = c.req.param('id')
+  // A mistyped or truncated link names no workshop, as an unknown id does.
+  .get('/workshops/:id', zValidator('param', idParam, unknownWorkshop), async c => {
+    const { id } = c.req.valid('param')
     const detail = await workshopsSvc.getWorkshopDetailPayload(tenantId(c), id)
     return c.json(detail)
   })
@@ -135,23 +151,46 @@ const app = new Hono()
     const rows = await listMyWorkshopBookings(tenantId(c), clientId)
     return c.json({ workshop_bookings: rows })
   })
-  .get('/class-packages', async c => {
+  // `?entity=<slug>` narrows the three package reads to one Entity; a slug
+  // naming no live Entity of the studio lists no packages (the entitlements
+  // below are the member's own, not the Entity's, so they are still returned).
+  .get('/class-packages', zValidator('query', entityQuery, explainEntityQuery), async c => {
     const clientId = c.get('clientId')
-    const rows = await classSvc.listClassPackages(tenantId(c), { status: 'active' })
+    const rows = await classSvc.listClassPackages(tenantId(c), { status: 'active', entitySlug: c.req.valid('query').entity })
     const promos = await listActivePromotionsFor(
       tenantId(c),
       'class_package',
       rows.map(r => r.id),
     )
     const ent = await getClientEntitlements(tenantId(c), clientId)
+    const trials = await trialStandingsByEntity(tenantId(c), clientId)
+    const entities = await entityFieldsFor(tenantId(c), rows)
     return c.json({
-      class_packages: rows.map(r => {
+      class_packages: rows.map((r, i) => {
         const ps = promos[r.id] ?? []
-        return serializeClassPackage(r, ps.map(serializePromotion), bestPrice(r.priceSgd, ps))
+        return serializeClassPackage(r, ps.map(serializePromotion), bestPrice(r.priceSgd, ps), entities[i]!)
       }),
       entitlements: {
+        // Across every Entity: any trial held, no package held. The trial rules
+        // are per Entity, so a page for one Entity reads `trial_by_entity`.
         trial_used: ent.trialUsed,
         trial_eligible: ent.trialEligible,
+        // By Entity id, for each live Entity: the group-class trial facts, as a
+        // member app from before PT trials reads them.
+        trial_by_entity: Object.fromEntries(
+          Object.entries(trials).map(([id, t]) => [id, { trial_used: t.group.used, trial_eligible: t.group.eligible }]),
+        ),
+        // By Entity id and then Trial Type (`group`, `1on1`, `2on1`): whether the
+        // member has held a trial of that type there, and whether they are new
+        // to the type (a trial of it is for them). be/CONTEXT.md § Trial.
+        trial_by_entity_type: Object.fromEntries(
+          Object.entries(trials).map(([id, byType]) => [
+            id,
+            Object.fromEntries(
+              Object.entries(byType).map(([type, t]) => [type, { trial_used: t.used, trial_eligible: t.eligible }]),
+            ),
+          ]),
+        ),
         has_active_unlimited: ent.hasActiveUnlimited,
         unlimited_location: ent.unlimitedLocation,
         // The schedule's blocked-class nudge offers the Add-On on the plan that
@@ -167,26 +206,29 @@ const app = new Hono()
       },
     })
   })
-  .get('/pt-packages', async c => {
-    const rows = await ptSvc.listPtPackages(tenantId(c), { status: 'active' })
+  .get('/pt-packages', zValidator('query', entityQuery, explainEntityQuery), async c => {
+    const rows = await ptSvc.listPtPackages(tenantId(c), { status: 'active', entitySlug: c.req.valid('query').entity })
     const promos = await listActivePromotionsFor(
       tenantId(c),
       'pt_package',
       rows.map(r => r.id),
     )
+    const entities = await entityFieldsFor(tenantId(c), rows)
     return c.json({
-      pt_packages: rows.map(r => {
+      pt_packages: rows.map((r, i) => {
         const ps = promos[r.id] ?? []
-        return serializePtPackage(r, ps.map(serializePromotion), bestPrice(r.priceSgd, ps))
+        return serializePtPackage(r, ps.map(serializePromotion), bestPrice(r.priceSgd, ps), entities[i]!)
       }),
     })
   })
   // Corporate catalogue — surfaced to signed-in members (no promotions).
-  .get('/corporate-packages', async c => {
-    const rows = await listCorporatePackages(tenantId(c), { status: 'active' })
+  .get('/corporate-packages', zValidator('query', entityQuery, explainEntityQuery), async c => {
+    const rows = await listCorporatePackages(tenantId(c), { status: 'active', entitySlug: c.req.valid('query').entity })
+    const entities = await entityFieldsFor(tenantId(c), rows)
     return c.json({
-      corporate_packages: rows.map(r => ({
+      corporate_packages: rows.map((r, i) => ({
         id: r.id,
+        ...entities[i]!,
         name: r.name,
         description: r.description,
         price_sgd: r.priceSgd,
@@ -201,6 +243,6 @@ const app = new Hono()
     return c.json({ corporate_requests: rows.map(serializeCorporateRequest) })
   })
   // No route makes one: a Corporate Request is made by paying for the package
-  // (`POST /checkout/package` with `package_kind: 'corporate'`), never for free (#374).
+  // (`POST /checkout/package` with `package_kind: 'corporate'`), never for free.
 
 export default app

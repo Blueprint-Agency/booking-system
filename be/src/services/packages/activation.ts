@@ -13,10 +13,12 @@
 import { and, eq, isNotNull, lte } from 'drizzle-orm'
 import { clientPackages } from '../../db/schema/packages'
 import { manualAdjustments } from '../../db/schema/ledger'
-import { recordExpired, type Tx } from './ledger'
-import { activationExpiry, isDormant } from './validity'
+import { isVoided, recordExpired, type Tx } from './ledger'
+import { effectiveExpiry, isDormant } from './validity'
 import { ConflictError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
+import { zoneFormat } from '../../lib/studio-time'
+import { tenantTimezone } from '../tenants/tenants'
 
 /**
  * Flip `active` off on the member's own packages whose expiry has passed —
@@ -64,6 +66,31 @@ export async function activatePackage(
     .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
 }
 
+const expiryDay = (timezone: string) =>
+  zoneFormat(timezone, 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+const expiryTime = (timezone: string) =>
+  zoneFormat(timezone, 'en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })
+
+/**
+ * A Dormant package is judged by the expiry it would get by Activating at
+ * `now`, the moment scheduling would start its clock (be/docs/adr/0011). The
+ * refusal names the expiry on the studio's clock.
+ */
+export function assertPackageCoversSession(
+  pkg: Parameters<typeof effectiveExpiry>[0],
+  startsAt: Date,
+  now: Date,
+  timezone: string,
+): Date {
+  const until = effectiveExpiry(pkg, now)
+  if (!until) throw new ConflictError('package_not_consumable')
+  if (startsAt <= until) return until
+  throw new ConflictError('package_expires_before_session', {
+    expires_at: until.toISOString(),
+    message: `The package paying for this session ends at ${expiryTime(timezone).format(until)} on ${expiryDay(timezone).format(until)}. Choose a time no later than that.`,
+  })
+}
+
 /**
  * A PT package Activates when its first session is put on the calendar, not
  * when the member asks for one (be/docs/adr/0011): a package the request left
@@ -77,7 +104,7 @@ export async function activateOnSchedule(
   tx: Tx,
   tenantId: string,
   clientPackageId: string,
-  ptSessionId: string,
+  session: { id: string; startsAt: Date },
 ): Promise<void> {
   const [pkg] = await tx
     .select({
@@ -90,10 +117,9 @@ export async function activateOnSchedule(
     .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
     .for('update')
     .limit(1)
-  if (!pkg || !isDormant(pkg)) return
-  const until = activationExpiry(pkg, clockNow())
-  if (!until) throw new ConflictError('package_not_consumable')
-  await activatePackage(tx, tenantId, clientPackageId, until, ptSessionId)
+  if (!pkg) return
+  const until = assertPackageCoversSession(pkg, session.startsAt, clockNow(), await tenantTimezone(tenantId))
+  if (isDormant(pkg)) await activatePackage(tx, tenantId, clientPackageId, until, session.id)
 }
 
 /**
@@ -131,6 +157,10 @@ export async function reverseActivationOnCancel(
     .for('update')
     .limit(1)
   if (!pkg) return
+  // A Voided package has ended and stays exactly as the Void left it: no expiry
+  // cleared, no row written. Read now the row is held, so a Void that was
+  // waiting on it is seen; callers do not gate this on a read of their own.
+  if (await isVoided(tx, input.tenantId, input.clientPackageId)) return
 
   await tx
     .update(clientPackages)

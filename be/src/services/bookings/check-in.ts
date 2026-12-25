@@ -17,12 +17,16 @@
  */
 import { and, asc, eq, gte, inArray, lt, lte, ne, or } from 'drizzle-orm'
 import { db } from '../../db'
+import { now as clockNow } from '../../lib/clock'
+import { publicObjectUrl } from '../../lib/r2'
+import type { BookingSource } from '../../db/enums'
 import { bookings, checkIns, waitlistEntries } from '../../db/schema/bookings'
 import { classes, ptSessions } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
+import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
 import { listForClasses } from '../waitlist/line'
@@ -159,9 +163,7 @@ async function timezoneOf(tenantId: string): Promise<string> {
 
 /** "09:30", in the studio's own time. */
 const clockIn = (instant: Date, timezone: string) =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false }).format(
-    instant,
-  )
+  zoneFormat(timezone, 'en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(instant)
 
 /**
  * The refusals every way in shares, in the order a person at the desk needs
@@ -189,7 +191,7 @@ async function refuseOutsideWindow(
   closesWithTheDay: boolean,
 ): Promise<void> {
   const [minutes, timezone] = await Promise.all([windowMinutes(tx, tenantId), timezoneOf(tenantId)])
-  const now = new Date()
+  const now = clockNow()
   const state = checkInWindow({ now, startsAt: ses.startsAt, minutesBefore: minutes, timezone, closesWithTheDay })
   if (state === 'not_open') {
     const opensAt = checkInOpensAt(ses.startsAt, minutes)
@@ -253,13 +255,20 @@ export async function markAttendance(
       return { checkInState: 'attended' }
     }
 
-    // Undo: remove the check-in and reset to pending.
+    // Undo: remove the check-in and reset to pending. A no-show taken back is
+    // undone whole: the booking is held and undecided again, as one never
+    // marked is, so no count reads it as a no-show and nothing as forfeited.
+    // The credit it spent stays spent either way.
     await tx
       .delete(checkIns)
       .where(and(eq(checkIns.tenantId, tenantId), eq(checkIns.bookingId, bk.id)))
     await tx
       .update(bookings)
-      .set({ checkInState: 'pending' })
+      .set(
+        bk.state === 'no_show'
+          ? { checkInState: 'pending', state: 'confirmed', refundOutcome: 'n_a' }
+          : { checkInState: 'pending' },
+      )
       .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
     return { checkInState: 'pending' }
   })
@@ -280,7 +289,7 @@ export interface ScanCheckInResult {
   outcome: 'checked_in' | 'already_checked_in'
   bookingId: string
   method: CheckInMethod
-  member: { id: string; name: string }
+  member: { id: string; name: string; photo_url: string | null }
   session: {
     kind: 'class' | 'pt'
     id: string
@@ -292,7 +301,7 @@ export interface ScanCheckInResult {
 }
 
 /** Codes are read aloud and typed; case and stray spaces are not meaningful. */
-export const normaliseBookingCode = (code: string) => code.trim().toUpperCase()
+const normaliseBookingCode = (code: string) => code.trim().toUpperCase()
 
 /**
  * A booking's QR or typed code, checked in. The code alone names the member
@@ -318,11 +327,11 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
     refuseIneligible(bk, ses, source, staffId)
 
     const [client] = await tx
-      .select({ id: clients.id, name: clients.name })
+      .select({ id: clients.id, name: clients.name, photoKey: clients.photoR2Key })
       .from(clients)
       .where(and(eq(clients.tenantId, tenantId), eq(clients.id, bk.clientId)))
       .limit(1)
-    const member = { id: bk.clientId, name: client?.name ?? 'Member' }
+    const member = { id: bk.clientId, name: client?.name ?? 'Member', photo_url: publicObjectUrl(client?.photoKey) }
     const session = { kind: ses.kind, id: ses.id, name: ses.name, startsAt: ses.startsAt, location: ses.location }
 
     if (bk.checkInState === 'attended') {
@@ -355,6 +364,7 @@ export interface CheckInRosterEntry {
   bookingId: string
   clientId: string
   name: string
+  photoUrl: string | null
   code: string
   state: 'confirmed' | 'no_show'
   checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
@@ -364,6 +374,8 @@ export interface CheckInRosterEntry {
   seat: 'online' | 'buffer' | 'overbook' | null
   /** The booking came from the class's waitlist. */
   promotedFromWaitlist: boolean
+  /** `classpass` for a ClassPass booking, which ClassPass paid for. */
+  bookingSource: BookingSource
 }
 
 /** A member still waiting for a seat on a class, in queue order (spec-waitlist.md §10). */
@@ -410,16 +422,19 @@ export interface CheckInDay {
  */
 export async function listCheckInDay(
   tenantId: string,
-  input: { staffId: string; source: CheckInSource; locationId?: string; now?: Date },
+  input: { staffId: string; source: CheckInSource; locationId?: string; now?: Date; date?: string },
 ): Promise<CheckInDay> {
-  const now = input.now ?? new Date()
+  const now = input.now ?? clockNow()
   const timezone = await timezoneOf(tenantId)
-  const date = localDateOf(now, timezone)
+  const today = localDateOf(now, timezone)
+  // A chosen day (`YYYY-MM-DD`, the studio's own) lists just that day; none is today.
+  const date = input.date ?? today
   const dayStart = zonedInstant(date, '00:00', timezone)
   const dayEnd = zonedInstant(addDays(date, 1), '00:00', timezone)
   const minutes = await windowMinutes(db, tenantId)
-  // Tomorrow's first sessions, once their Check-in Window is open.
-  const windowOpenUntil = new Date(now.getTime() + minutes * 60_000)
+  // Tomorrow's first sessions, once their Check-in Window is open: only on
+  // today's desk. Another day's list is that day alone.
+  const windowOpenUntil = date === today ? new Date(now.getTime() + minutes * 60_000) : dayStart
   const mine = input.source === 'instructor'
 
   const classRows = await db
@@ -490,12 +505,14 @@ export async function listCheckInDay(
             ptSessionId: bookings.ptSessionId,
             clientId: bookings.clientId,
             name: clients.name,
+            photoKey: clients.photoR2Key,
             code: bookings.code,
             state: bookings.state,
             checkInState: bookings.checkInState,
             method: checkIns.method,
             checkedInAt: checkIns.checkedInAt,
             seat: bookings.seat,
+            bookingSource: bookings.source,
             promotedEntryId: waitlistEntries.id,
           })
           .from(bookings)
@@ -524,6 +541,7 @@ export async function listCheckInDay(
         bookingId: r.bookingId,
         clientId: r.clientId,
         name: r.name,
+        photoUrl: publicObjectUrl(r.photoKey),
         code: r.code,
         state: r.state as 'confirmed' | 'no_show',
         checkInState: r.checkInState,
@@ -531,6 +549,7 @@ export async function listCheckInDay(
         checkedInAt: r.checkedInAt,
         seat: r.classId ? r.seat : null,
         promotedFromWaitlist: r.promotedEntryId !== null,
+        bookingSource: r.bookingSource,
       }))
 
   // A line on a class that has started is expired (spec-waitlist.md §6), so a

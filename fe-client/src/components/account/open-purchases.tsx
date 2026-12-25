@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Unfinished purchases on the member's account page (#93).
+ * Unfinished purchases on the member's account page.
  *
  * The list is the promise the checkout page made: a balance left outstanding
  * stays open until it is paid in full or the studio refunds it, and the member
@@ -24,7 +24,9 @@ import {
   type PartPaymentOptions,
 } from "@/lib/open-purchases";
 import { checkoutErrorMessage, type CheckoutErrorBody } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { PartPaymentUnchecked } from "@/components/checkout/part-payment-unchecked";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 export function OpenPurchases({
   purchases,
@@ -73,8 +75,11 @@ function OpenPurchaseCard({
   purchase: OpenPurchase;
   partPayment: PartPaymentOptions;
 }) {
+  const tz = useStudioZone();
   const api = useApi();
-  const onlinePayments = useOnlinePayments();
+  // The rest of a partial payment is by card only, whatever else the studio takes.
+  const ways = usePaymentWays();
+  const onlinePayments = ways && ways.card;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Splitting the *remainder* again is only offered where the studio offers
@@ -98,7 +103,7 @@ function OpenPurchaseCard({
     } catch (err) {
       reportError(err, { scope: "resume-purchase" });
       const body = (err as { body?: CheckoutErrorBody })?.body;
-      setError(checkoutErrorMessage(body, "Could not start the payment. Please try again."));
+      setError(checkoutErrorMessage(body, "Could not start the payment. Please try again.", tz));
       setBusy(false);
     }
   }
@@ -151,11 +156,18 @@ function OpenPurchaseCard({
       {error && <p className="mt-3 text-xs text-error">{error}</p>}
 
       {blockedByPayments(onlinePayments, purchase.outstanding_sgd) ? (
-        // The studio has stopped taking online payments (#293): the balance
+        // The studio has stopped taking online payments: the balance
         // cannot be paid here, and a Pay button would only be refused.
         <p className="mt-4 text-sm text-muted">{NO_ONLINE_PAYMENTS}</p>
       ) : (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 space-y-3">
+          {partPayment.couldntCheck && !purchase.must_pay_in_full && (
+            // Where "Pay part of it" would be: Part Payment is never offered on
+            // a failed read, and never silently hidden. The whole Balance can
+            // still be paid.
+            <PartPaymentUnchecked onRetry={partPayment.retry} />
+          )}
+          <div className="flex flex-wrap gap-2">
           <button
             type="button"
             disabled={busy || blocked}
@@ -179,6 +191,7 @@ function OpenPurchaseCard({
               {splitting ? "Pay it all instead" : "Pay part of it"}
             </button>
           )}
+          </div>
         </div>
       )}
     </div>

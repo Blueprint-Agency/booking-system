@@ -2,13 +2,13 @@ import { and, eq } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { workshops } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
-import { inboxItems } from '../../db/schema/inbox'
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { sendWorkshopCancelledEmails } from '../notifications/send-booking-email'
+import { readInstructors, recordSessionCancelledByAdmin, workshopFacts } from '../attention/session-updates'
 
 /**
  * Cancel a workshop and all confirmed workshop bookings. **Nobody is refunded
- * automatically** (#272): each booking is marked cancelled with
+ * automatically**: each booking is marked cancelled with
  * refund_outcome='n_a' rather than falsely claiming stripe_refunded, and the
  * admin decides, one member at a time, from that member's page — where a paid
  * booking cancelled here stays listed with its Refund action
@@ -52,6 +52,20 @@ export async function cancelWorkshop(
       .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, workshopId)))
       .returning()
 
+    // Everyone teaching it is told.
+    // A workshop with no day was never on anyone's schedule: nothing to name.
+    const facts = await workshopFacts(tenantId, workshopId)
+    if (facts) {
+      await recordSessionCancelledByAdmin(tenantId, {
+        actorStaffId: staffId,
+        kind: 'workshop',
+        sessionId: workshopId,
+        subject: facts.subject,
+        startsAt: facts.startsAt,
+        instructorIds: (await readInstructors(tenantId, 'workshop', workshopId)).instructorIds,
+      })
+    }
+
     const affected = await tx
       .select({ id: bookings.id })
       .from(bookings)
@@ -83,18 +97,6 @@ export async function cancelWorkshop(
           ),
         )
     }
-
-    await tx.insert(inboxItems).values({
-      tenantId,
-      type: 'admin_cancel_workshop',
-      payload: {
-        workshopId,
-        cancelledByStaffId: staffId,
-        affectedBookings: affected.length,
-        refundOutcome: 'n_a',
-        at: now.toISOString(),
-      },
-    })
 
     return { row: row!, affected }
   })

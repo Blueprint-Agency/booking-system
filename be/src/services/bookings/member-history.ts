@@ -10,7 +10,7 @@
  *                or never ticked) — most recent first, capped.
  *   - cancelled: cancelled, whatever its start time, from the moment it is
  *                cancelled, newest cancellation first, capped; each with the
- *                shared cancellation summary (`cancellation-summary.ts`, #352).
+ *                shared cancellation summary (`cancellation-summary.ts`).
  *                A private-session request withdrawn or expired while pending
  *                had no booking, and is listed here too.
  *
@@ -23,7 +23,7 @@ import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
 import { classCancelWindow } from '../policy/cancel-window'
 import { staffCancelPreview, type StaffCancelPreview } from './staff-cancel-preview'
-import type { CancellationSource } from '../../db/enums'
+import type { BookingSource, CancellationSource } from '../../db/enums'
 import {
   cancellationRecord,
   pendingRequestEnd,
@@ -32,6 +32,7 @@ import {
   type CancellationSummary,
 } from './cancellation-summary'
 import { ptSessionCost } from '../pt-sessions/cost'
+import { pendingRefundOutcome, withheldPendingReturns } from '../pt-sessions/list'
 
 export type MemberBookingKind = 'class' | 'workshop' | 'pt'
 
@@ -58,9 +59,11 @@ export interface MemberBookingRow {
   packageName: string | null
   /** That package's kind — `unlimited` spends no credit. Null when no package paid. */
   packageKind: string | null
-  /** What the staff cancel dialog asks from; null where no cancel is offered (#320). */
+  /** What the staff cancel dialog asks from; null where no cancel is offered. */
   cancelPreview: StaffCancelPreview | null
   code: string
+  /** How the booking reached the studio; the profile badges a ClassPass booking. */
+  source: BookingSource
   bookedAt: Date
   cancelledAt: Date | null
 }
@@ -82,6 +85,7 @@ type Raw = {
   package_name: string | null
   package_kind: string | null
   code: string
+  source: BookingSource
   booked_at: string | Date
   cancelled_at: string | Date | null
   record_source: CancellationSource | null
@@ -89,6 +93,7 @@ type Raw = {
   record_within_cap: boolean | null
   record_cancelled_at: string | Date | null
   record_staff_name: string | null
+  class_moved_at: string | Date | null
   workshop_cancelled: boolean | null
   workshop_cancelled_by: string | null
 }
@@ -103,7 +108,7 @@ export interface MemberCancelledRow extends Omit<MemberBookingRow, 'bookingId' |
 
 const toDate = (v: string | Date | null): Date | null => (v === null ? null : new Date(v))
 
-export const PAST_BOOKINGS_LIMIT = 50
+const PAST_BOOKINGS_LIMIT = 50
 
 /**
  * One read per scope. The when-is-it column is a coalesce across the three
@@ -150,6 +155,7 @@ export async function listCancelledMemberBookings(
           wasWithinCap: raw.record_within_cap,
           cancelledAt: raw.record_cancelled_at,
           staffName: raw.record_staff_name,
+          classMovedAt: raw.class_moved_at,
         }),
         by: workshopCanceller(raw),
       }),
@@ -177,8 +183,9 @@ function workshopCanceller(r: Raw): CancellationFacts['by'] {
 /**
  * Private-session requests withdrawn or expired while pending: a pending
  * request holds its sessions but has no booking, so it reads as a cancellation
- * of its own. Pending always returns the sessions it held. Who, and whether
- * it expired: `pendingRequestEnd`.
+ * of its own. Pending returns the sessions it held, unless their package was
+ * Voided first (`withheldPendingReturns`). Who, and whether it expired:
+ * `pendingRequestEnd`.
  */
 async function withdrawnPtRequests(tenantId: string, clientId: string, limit: number): Promise<MemberCancelledRow[]> {
   const rows = await db.execute<{
@@ -219,10 +226,14 @@ async function withdrawnPtRequests(tenantId: string, clientId: string, limit: nu
     order by r.resolved_at desc nulls last
     limit ${limit}
   `)
+  const withheld = await withheldPendingReturns(
+    tenantId,
+    Array.from(rows).map(r => r.id),
+  )
   return Array.from(rows).map(r => {
     const resolvedAt = toDate(r.resolved_at)
     const credits = r.debited ? ptSessionCost(r.session_type) : 0
-    const refundOutcome = r.debited ? 'session_returned' : 'n_a'
+    const refundOutcome = r.debited ? pendingRefundOutcome(withheld, r.id) : 'n_a'
     return {
       bookingId: null,
       ptRequestId: r.id,
@@ -242,6 +253,8 @@ async function withdrawnPtRequests(tenantId: string, clientId: string, limit: nu
       packageKind: r.package_kind,
       cancelPreview: null,
       code: null,
+      // A private-session request: only ever made through ReserveToday.
+      source: 'direct',
       bookedAt: new Date(r.created_at),
       cancelledAt: resolvedAt,
       cancellation: summarizeCancellation({
@@ -304,6 +317,7 @@ async function readBookings(
       coalesce(cpk.name, ppk.name) as package_name,
       cp.kind as package_kind,
       b.code,
+      b.source,
       b.booked_at,
       b.cancelled_at,
       x.source as record_source,
@@ -311,6 +325,7 @@ async function readBookings(
       x.was_within_cap as record_within_cap,
       x.cancelled_at as record_cancelled_at,
       xs.name as record_staff_name,
+      b.class_moved_at,
       w.lifecycle = 'cancelled' as workshop_cancelled,
       ws.name as workshop_cancelled_by
     from bookings b
@@ -363,6 +378,7 @@ async function readBookings(
       packageName: r.package_name,
       packageKind: r.package_kind,
       code: r.code,
+      source: r.source,
       bookedAt: new Date(r.booked_at),
       cancelledAt: toDate(r.cancelled_at),
     }
@@ -370,7 +386,7 @@ async function readBookings(
       raw: r,
       row: {
         ...row,
-        cancelPreview: staffCancelPreview(row, windowHours, now),
+        cancelPreview: staffCancelPreview({ ...row, classMoved: r.class_moved_at !== null }, windowHours, now),
       },
     }
   })
@@ -381,10 +397,11 @@ async function readBookings(
  * cancelled late, over every booking they have ever had here. Counted in the
  * database so the numbers do not depend on how much history the page lists.
  */
-export interface AttendanceSummary {
+interface AttendanceSummary {
   attended: number
   noShows: number
   lateCancels: number
+  firstAttendedAt: Date | null
   lastAttendedAt: Date | null
 }
 
@@ -392,10 +409,14 @@ export async function memberAttendanceSummary(
   tenantId: string,
   clientId: string,
 ): Promise<AttendanceSummary> {
+  // When they came. A workshop place has no one start time, so its check-in
+  // says; the booking date is the last resort, since it can be weeks earlier.
+  const visitedAt = sql`coalesce(c.starts_at, ps.starts_at, ci.checked_in_at, b.booked_at)`
   const rows = await db.execute<{
     attended: number
     no_shows: number
     late_cancels: number
+    first_attended_at: string | Date | null
     last_attended_at: string | Date | null
   }>(sql`
     select
@@ -403,10 +424,12 @@ export async function memberAttendanceSummary(
       count(*) filter (where b.check_in_state = 'no_show' or b.state = 'no_show')::int as no_shows,
       -- A Late cancel is a class's (be/CONTEXT.md): a private session's forfeit is not one.
       count(*) filter (where b.kind = 'class' and b.state = 'cancelled' and b.refund_outcome = 'forfeited')::int as late_cancels,
-      max(coalesce(c.starts_at, ps.starts_at, b.booked_at)) filter (where b.check_in_state = 'attended') as last_attended_at
+      min(${visitedAt}) filter (where b.check_in_state = 'attended') as first_attended_at,
+      max(${visitedAt}) filter (where b.check_in_state = 'attended') as last_attended_at
     from bookings b
     left join classes c on c.id = b.class_id
     left join pt_sessions ps on ps.id = b.pt_session_id
+    left join check_ins ci on ci.booking_id = b.id and ci.tenant_id = b.tenant_id
     where b.tenant_id = ${tenantId}::uuid and b.client_id = ${clientId}::uuid
   `)
   const r = rows[0]
@@ -414,6 +437,7 @@ export async function memberAttendanceSummary(
     attended: r?.attended ?? 0,
     noShows: r?.no_shows ?? 0,
     lateCancels: r?.late_cancels ?? 0,
+    firstAttendedAt: toDate(r?.first_attended_at ?? null),
     lastAttendedAt: toDate(r?.last_attended_at ?? null),
   }
 }

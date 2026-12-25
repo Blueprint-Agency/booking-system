@@ -4,16 +4,13 @@ import { z } from 'zod'
 import * as svc from '../../../services/corporate/sessions'
 import { tenantId } from '../../../middleware/tenant'
 import { ERROR_CODES } from '../../../shared/error-codes'
-
-const isoDate = z
-  .string()
-  .refine(v => !Number.isNaN(Date.parse(v)), { message: 'invalid iso datetime' })
+import { dateTime } from '../../../shared/date-time'
 
 const idParam = z.object({ id: z.string().uuid() })
 
 const listQuery = z.object({
-  from: isoDate.optional(),
-  to: isoDate.optional(),
+  from: dateTime('A from time').optional(),
+  to: dateTime('A to time').optional(),
   location_id: z.string().uuid().optional(),
 })
 
@@ -26,8 +23,8 @@ const updateSchema = z.object({
   supporting_instructor_ids: z.array(z.string().uuid()).default([]),
   location_id: z.string().uuid(),
   room_id: z.string().uuid(),
-  starts_at: isoDate,
-  ends_at: isoDate,
+  starts_at: dateTime('A start time'),
+  ends_at: dateTime('An end time'),
 }).partial()
 
 function serialize(r: svc.CorporateSessionRow) {
@@ -100,12 +97,12 @@ const app = new Hono()
     if (body.starts_at !== undefined) patch.startsAt = new Date(body.starts_at)
     if (body.ends_at !== undefined) patch.endsAt = new Date(body.ends_at)
 
-    const result = await svc.rescheduleCorporateSession(tenantId(c), id, patch)
+    const result = await svc.rescheduleCorporateSession(tenantId(c), id, patch, c.get('staffUserId'))
     if (!result.ok) {
       if (result.error === ERROR_CODES.not_found) return c.json({ error: ERROR_CODES.not_found }, 404)
       return c.json({ error: result.error }, statusFor(result.error))
     }
-    c.set('auditTarget' as any, { table: 'corporate_sessions', id })
+    c.set('auditTarget', { table: 'corporate_sessions', id })
     return c.json({ corporate_session: serialize(result.session) })
   })
   .post('/:id/cancel', zValidator('param', idParam), async c => {
@@ -113,7 +110,7 @@ const app = new Hono()
     const actor = c.get('staffUserId') as string
     const row = await svc.cancelCorporateSession(tenantId(c), id, actor)
     if (!row) return c.json({ error: ERROR_CODES.not_found_or_already_cancelled }, 404)
-    c.set('auditTarget' as any, { table: 'corporate_sessions', id })
+    c.set('auditTarget', { table: 'corporate_sessions', id })
     return c.json({ corporate_session: serialize(row) })
   })
 

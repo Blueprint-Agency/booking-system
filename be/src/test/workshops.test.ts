@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
-import type { StripeFake } from './stripe-fake'
+import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
 
 const run = Date.now().toString(36)
@@ -13,7 +14,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * Workshops over real HTTP (#203): the admin editor's routes, the member
+ * Workshops over real HTTP: the admin editor's routes, the member
  * catalogue, and buying a place — paid through checkout, free by Register.
  *
  * Written from the WSP rows of the Scenario Inventory (`docs/md/test-scenarios.md`).
@@ -177,21 +178,69 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       .where(and(eq(schema.bookings.clientId, who.clientId), eq(schema.bookings.workshopId, w.id)))
 
   let sessions = 0
+  const newSession = () => {
+    sessions++
+    return { id: `cs_${run}_${sessions}`, url: `https://checkout.stripe.test/${run}/${sessions}` }
+  }
+
+  const GOOD_SIGNATURE = 't=1,v1=workshops'
+  type SessionParams = { metadata: Record<string, string>; line_items: { price_data: { unit_amount: number } }[] }
+  const lastSession = () => stripe.callsTo('checkout.sessions.create').at(-1)!.args[0] as SessionParams
+
+  const paidSession = (params: SessionParams, intent: string) => ({
+    id: `cs_${intent}`,
+    payment_intent: intent,
+    payment_status: 'paid',
+    amount_total: params.line_items.reduce((n, l) => n + l.price_data.unit_amount, 0),
+    metadata: params.metadata,
+  })
+
+  const deliverPaid = (session: object) =>
+    harness.app.request(stripeWebhookPath(one.slug), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'stripe-signature': GOOD_SIGNATURE },
+      body: JSON.stringify({ id: `evt_${randomUUID()}`, type: 'checkout.session.completed', data: { object: session } }),
+    })
+
+  const workshopSalesOf = (who: Member) =>
+    harness.db
+      .select()
+      .from(schema.purchases)
+      .where(and(eq(schema.purchases.clientId, who.clientId), eq(schema.purchases.kind, 'workshop')))
+
+  async function untilQueued(answered: () => boolean, what: string): Promise<void> {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const [row] = await harness.db.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)
+      if (row!.n > 0) return
+      assert.equal(answered(), false, `${what} answered before it queued`)
+      assert.ok(Date.now() < deadline, `${what} never queued`)
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+
   before(async () => {
     harness = await startTestApp()
     schema = await import('../db/schema')
     bookSvc = inTenantContext(await import('../services/workshops/book'))
     stripe = (await import('./stripe-fake')).installStripeFake()
     stripe.reply('customers.create', () => ({ id: `cus_${run}_${sessions}` }))
-    stripe.reply('checkout.sessions.create', () => {
-      sessions++
-      return { id: `cs_${run}_${sessions}`, url: `https://checkout.stripe.test/${run}/${sessions}` }
+    stripe.reply('checkout.sessions.create', newSession)
+    stripe.reply('webhooks.constructEvent', (body: unknown, signature: unknown) => {
+      if (signature !== GOOD_SIGNATURE) throw new Error('No signatures found matching the expected signature for payload')
+      return JSON.parse(String(body))
     })
+    stripe.reply('paymentIntents.retrieve', (id: unknown) => ({
+      id,
+      latest_charge: { id: `ch_${String(id)}`, receipt_url: null },
+    }))
 
     one = await studio(harness.tenants.one)
     two = await studio(harness.tenants.two)
     // Each studio sells on an account of its own — the only way a studio sells
-    // at all (#293).
+    // at all.
     stripe.ownAccount(one)
     stripe.ownAccount(two)
     adminAtOne = await staff(one, 'Ada Admin', 'admin')
@@ -209,6 +258,8 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     const workshops = sql`SELECT id FROM workshops WHERE created_by_staff_id IN (${staffIds})`
     const locations = sql`SELECT id FROM locations WHERE name LIKE ${`% ${run}`}`
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
+    // Before the bookings: a payment that booked a place points at it.
+    await harness.db.execute(sql`DELETE FROM stripe_payments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE workshop_id IN (${workshops}) OR client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM receipts WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM purchases WHERE client_id IN (${clients})`)
@@ -335,6 +386,59 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(days.length, 0)
   })
 
+  test('WSP-23 a workshop day with no online, waitlist or buffer place is refused with a sentence, and nothing is written', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Placeless day',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '80.00', days: [0] }],
+    })
+    const none = { capacity_online: 0, capacity_waitlist: 0, capacity_buffer: 0 }
+    const detailPath = `/api/v1/portal/admin/workshops/${w.id}`
+    const stored = async () => {
+      const res = await call(detailPath, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return res.body.days as { id: string; starts_at: string; ends_at: string; capacity_online: number }[]
+    }
+    const before = await stored()
+    const startsAt = nextStart()
+
+    const refusals = [
+      await call(`${detailPath}/days`, adminAtOne.headers, {
+        method: 'POST',
+        body: {
+          ord: 2,
+          room_id: one.roomId,
+          starts_at: startsAt.toISOString(),
+          ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+          ...none,
+        },
+      }),
+      await call(`${detailPath}/days/${w.dayIds[0]}`, adminAtOne.headers, { method: 'PATCH', body: none }),
+      await call(`${detailPath}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: [
+            { id: before[0]!.id, ref: 'kept', room_id: one.roomId, starts_at: before[0]!.starts_at, ends_at: before[0]!.ends_at, capacity_online: 10 },
+            {
+              ref: 'empty',
+              room_id: one.roomId,
+              starts_at: startsAt.toISOString(),
+              ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+              ...none,
+            },
+          ],
+          tiers: [{ id: w.tierIds[0], name: 'Full', regular_price_sgd: '80.00', day_refs: ['kept', 'empty'] }],
+        },
+      }),
+    ]
+    for (const res of refusals) {
+      assert.equal(res.status, 400, res.text)
+      assert.equal(res.body.error, 'capacity_required', res.text)
+      assert.match(String(res.body.message), /at least one/i, `says why: ${res.text}`)
+    }
+    assert.deepEqual(await stored(), before, 'a refused day changes nothing')
+  })
+
   test('WSP-05 each day of a three-day workshop is its own timetable tile, marked day N of 3', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Three-day immersion',
@@ -381,6 +485,844 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.ok(!(theirs.body.workshops as { id: string }[]).some(x => x.id === w.id))
     const peek = await call(`/api/v1/me/workshops/${w.id}`, bo.headers)
     assert.equal(peek.status, 404, peek.text)
+  })
+
+  test('WSP-32 a member opening a workshop by an id that is not one, or by one no workshop has, is answered 404 workshop_not_found', async () => {
+    const ana = await member(one, 'Ana Typo')
+    for (const id of ['not-a-uuid', '123', `${randomUUID()}x`, randomUUID()]) {
+      const reply = await call(`/api/v1/me/workshops/${id}`, ana.headers)
+      assert.deepEqual([reply.status, reply.body?.error], [404, 'workshop_not_found'], `${id}: ${reply.text}`)
+    }
+  })
+
+  test('WSP-03 a workshop with no tier is not offered to members, and its last tier cannot be removed', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Unpriced retreat',
+      days: [{ capacity: 10 }],
+      tiers: [],
+    })
+    const ana = await member(one, 'Ana Unpriced')
+    const listed = async () =>
+      ((await call('/api/v1/me/workshops', ana.headers)).body.workshops as { id: string }[]).some(x => x.id === w.id)
+    assert.equal(await listed(), false, 'a workshop no one can buy is not in the catalogue')
+    const peek = await call(`/api/v1/me/workshops/${w.id}`, ana.headers)
+    assert.equal(peek.status, 404, peek.text)
+
+    const tierAt = (name: string) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/tiers`, adminAtOne.headers, {
+        method: 'POST',
+        body: { name, regular_price_sgd: '80.00', ord: 1, day_ids: [w.dayIds[0]] },
+      })
+    const first = await tierAt('Full')
+    assert.equal(first.status, 201, first.text)
+    assert.equal(await listed(), true, 'priced, it is on sale')
+
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    const last = await call(`${tiersPath}/${first.body.id}`, adminAtOne.headers, { method: 'DELETE' })
+    assert.equal(last.status, 409, last.text)
+    assert.equal(last.body.error, 'workshop_tier_required')
+    assert.equal((await call(tiersPath, adminAtOne.headers)).body.tiers.length, 1, 'the tier is still there')
+
+    // With another tier in its place, the first one may go.
+    const second = await tierAt('Replacement')
+    assert.equal(second.status, 201, second.text)
+    const gone = await call(`${tiersPath}/${first.body.id}`, adminAtOne.headers, { method: 'DELETE' })
+    assert.equal(gone.status, 200, gone.text)
+    assert.deepEqual(
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id),
+      [second.body.id],
+    )
+  })
+
+  test('WSP-20 a workshop save the API refuses changes none of its days or tiers, so saving it again adds nothing', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Booked swap',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Free', price: '0.00', days: [0] }],
+    })
+    const ana = await member(one, 'Ana Booked Swap')
+    assert.equal((await checkout(ana, w)).status, 201)
+
+    const detailPath = `/api/v1/portal/admin/workshops/${w.id}`
+    const stored = async () => {
+      const res = await call(detailPath, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return {
+        days: (res.body.days as { id: string }[]).map(d => d.id).sort(),
+        tiers: (res.body.tiers as { id: string; name: string }[]).map(t => `${t.id} ${t.name}`).sort(),
+      }
+    }
+    const before = await stored()
+    const [day] = (await call(detailPath, adminAtOne.headers)).body.days as {
+      id: string
+      starts_at: string
+      ends_at: string
+    }[]
+    const added = nextStart()
+    const schedule = (tiers: object[]) =>
+      call(`${detailPath}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: [
+            { id: day!.id, ref: day!.id, room_id: one.roomId, starts_at: day!.starts_at, ends_at: day!.ends_at, capacity_online: 10 },
+            {
+              ref: 'added',
+              room_id: one.roomId,
+              starts_at: added.toISOString(),
+              ends_at: new Date(added.getTime() + 2 * HOUR).toISOString(),
+              capacity_online: 10,
+            },
+          ],
+          tiers,
+        },
+      })
+    const replacement = { name: 'Replacement', regular_price_sgd: '95.00', day_refs: [day!.id, 'added'] }
+
+    for (const attempt of ['first', 'second']) {
+      const refused = await schedule([replacement])
+      assert.equal(refused.status, 409, refused.text)
+      assert.equal(refused.body.error, 'workshop_tier_has_bookings')
+      assert.deepEqual(await stored(), before, `the ${attempt} refused save wrote nothing`)
+    }
+
+    const none = await schedule([])
+    assert.equal(none.status, 409, none.text)
+    assert.equal(none.body.error, 'workshop_tier_required')
+    assert.deepEqual(await stored(), before, 'a save with no tier wrote nothing')
+
+    const kept = await schedule([{ id: w.tierIds[0], name: 'Free', regular_price_sgd: '0.00', day_refs: [day!.id] }, replacement])
+    assert.equal(kept.status, 200, kept.text)
+    const after = await stored()
+    assert.equal(after.days.length, 2, 'the added day is saved once')
+    assert.deepEqual(
+      ((await call(detailPath, adminAtOne.headers)).body.tiers as { name: string }[]).map(t => t.name),
+      ['Free', 'Replacement'],
+    )
+  })
+
+  test('WSP-24 a workshop save refused for a booked tier or for leaving no tier says why in a sentence, and writes nothing', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Refusal sentences',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Free', price: '0.00', days: [0] }],
+    })
+    const bea = await member(one, 'Bea Refusal Sentences')
+    assert.equal((await checkout(bea, w)).status, 201)
+
+    const detailPath = `/api/v1/portal/admin/workshops/${w.id}`
+    const detail = await call(detailPath, adminAtOne.headers)
+    const [day] = detail.body.days as { id: string; starts_at: string; ends_at: string }[]
+    const tierIds = () =>
+      call(detailPath, adminAtOne.headers).then(res => (res.body.tiers as { id: string }[]).map(t => t.id).sort())
+    const before = await tierIds()
+    const schedule = (tiers: object[]) =>
+      call(`${detailPath}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: [{ id: day!.id, ref: day!.id, room_id: one.roomId, starts_at: day!.starts_at, ends_at: day!.ends_at, capacity_online: 10 }],
+          tiers,
+        },
+      })
+
+    const booked = await schedule([{ name: 'Replacement', regular_price_sgd: '95.00', day_refs: [day!.id] }])
+    assert.equal(booked.status, 409, booked.text)
+    assert.equal(booked.body.error, 'workshop_tier_has_bookings')
+    assert.match(String(booked.body.message), /1 confirmed booking\b/, booked.text)
+
+    const none = await schedule([])
+    assert.equal(none.status, 409, none.text)
+    assert.equal(none.body.error, 'workshop_tier_required')
+    assert.match(String(none.body.message), /at least one tier/i, none.text)
+
+    assert.deepEqual(await tierIds(), before, 'neither refused save changed a tier')
+  })
+
+  test('WSP-25 a tier with a sale still open on it, unpaid on a live payment page or part-paid, cannot be removed, and one left unpaid past its payment page can', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Open sale tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Other', price: '90.00', days: [0] },
+      ],
+    })
+    const cara = await member(one, 'Cara Open Sale')
+    const started = await checkout(cara, w)
+    assert.equal(started.status, 200, started.text)
+    const [sale] = await harness.db
+      .select({ id: schema.purchases.id })
+      .from(schema.purchases)
+      .where(and(eq(schema.purchases.clientId, cara.clientId), eq(schema.purchases.kind, 'workshop')))
+    assert.ok(sale, 'the checkout opened a Purchase')
+
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    const remove = () => call(`${tiersPath}/${w.tierIds[0]}`, adminAtOne.headers, { method: 'DELETE' })
+    const tierIds = async () =>
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id).sort()
+    const both = [...w.tierIds].sort()
+
+    const unpaid = await remove()
+    assert.equal(unpaid.status, 409, unpaid.text)
+    assert.equal(unpaid.body.error, 'workshop_tier_has_open_purchases')
+    assert.match(String(unpaid.body.message), /1 unfinished purchase\b/, unpaid.text)
+    assert.deepEqual(await tierIds(), both, 'the tier on an unpaid sale is still there')
+
+    await harness.db.execute(
+      sql`UPDATE purchases SET created_at = now() - interval '3 days', part_paid_at = now() - interval '3 days', amount_paid_sgd = '50.00' WHERE id = ${sale!.id}`,
+    )
+    const partPaid = await remove()
+    assert.equal(partPaid.status, 409, partPaid.text)
+    assert.equal(partPaid.body.error, 'workshop_tier_has_open_purchases')
+    assert.deepEqual(await tierIds(), both, 'the tier on a part-paid sale is still there')
+
+    await harness.db.execute(
+      sql`UPDATE purchases SET part_paid_at = null, amount_paid_sgd = '0.00' WHERE id = ${sale!.id}`,
+    )
+    const lapsed = await remove()
+    assert.equal(lapsed.status, 200, lapsed.text)
+    assert.deepEqual(await tierIds(), [w.tierIds[1]], 'a sale nobody can pay into any more holds no tier')
+  })
+
+  test('WSP-26 a sale started with its tier id in capitals holds the tier, and so does a sale whose tier is removed by its id in capitals', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Capital tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Half', price: '90.00', days: [0] },
+        { name: 'Other', price: '60.00', days: [0] },
+      ],
+    })
+    const dee = await member(one, 'Dee Capital Tier')
+    const started = await call('/api/v1/me/checkout/workshop', dee.headers, {
+      method: 'POST',
+      body: await billed(harness.app, dee.headers, { workshop_id: w.id, workshop_tier_id: w.tierIds[0]!.toUpperCase() }),
+    })
+    assert.equal(started.status, 200, started.text)
+    const eve = await member(one, 'Eve Lower Tier')
+    assert.equal((await checkout(eve, w, 1)).status, 200)
+
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    const capitalSale = await call(`${tiersPath}/${w.tierIds[0]}`, adminAtOne.headers, { method: 'DELETE' })
+    assert.equal(capitalSale.status, 409, capitalSale.text)
+    assert.equal(capitalSale.body.error, 'workshop_tier_has_open_purchases')
+    const capitalRemoval = await call(`${tiersPath}/${w.tierIds[1]!.toUpperCase()}`, adminAtOne.headers, { method: 'DELETE' })
+    assert.equal(capitalRemoval.status, 409, capitalRemoval.text)
+    assert.equal(capitalRemoval.body.error, 'workshop_tier_has_open_purchases')
+    assert.deepEqual(
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id).sort(),
+      [...w.tierIds].sort(),
+      'both held tiers are still there',
+    )
+  })
+
+  test("WSP-27 a payment made on a tier's payment page that lands after the tier was removed is recorded, given back once and its Purchase closed Abandoned, and the confirmation page says nothing was granted", async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Late payment tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Other', price: '90.00', days: [0] },
+      ],
+    })
+    const eli = await member(one, 'Eli Late Payment')
+    assert.equal((await checkout(eli, w)).status, 200)
+    const params = lastSession()
+    const [sale] = await workshopSalesOf(eli)
+    await harness.db.execute(sql`UPDATE purchases SET created_at = now() - interval '25 hours' WHERE id = ${sale!.id}`)
+    const removed = await call(`/api/v1/portal/admin/workshops/${w.id}/tiers/${w.tierIds[0]}`, adminAtOne.headers, {
+      method: 'DELETE',
+    })
+    assert.equal(removed.status, 200, removed.text)
+
+    const intent = `pi_${randomUUID()}`
+    const asked = stripe.callsTo('refunds.create').length
+    const delivered = await deliverPaid(paidSession(params, intent))
+    assert.equal(delivered.status, 200, await delivered.text())
+
+    assert.equal((await bookingsOf(eli, w)).length, 0, 'a place was booked on a removed tier')
+    const [closed] = await workshopSalesOf(eli)
+    assert.equal(closed!.status, 'abandoned')
+    const [payment] = await harness.db
+      .select()
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.paymentIntentId, intent))
+    assert.ok(payment, 'the payment is recorded nowhere')
+    assert.equal(payment.purchaseId, sale!.id)
+    assert.ok(payment.refundRequestedAt, 'its return is on its way')
+    assert.deepEqual(
+      stripe.callsTo('refunds.create').slice(asked).map(c => (c.args[0] as { payment_intent: string }).payment_intent),
+      [intent],
+      'the payment, and only it, is given back',
+    )
+
+    stripe.reply('checkout.sessions.retrieve', () => paidSession(params, intent))
+    const confirmation = await call('/api/v1/me/checkout/sync-session', eli.headers, {
+      method: 'POST',
+      body: { session_id: `cs_${intent}` },
+    })
+    assert.equal(confirmation.status, 200, confirmation.text)
+    assert.equal(confirmation.body.status, 'abandoned')
+    assert.equal(stripe.callsTo('refunds.create').length, asked + 1, 'the replay asked for it twice')
+  })
+
+  test('WSP-28 a tier removal and a checkout for that tier at the same moment take turns: a removal mid-checkout waits and is refused for the new sale, and a checkout mid-removal waits and finds no tier', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Racing tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Other', price: '90.00', days: [0] },
+      ],
+    })
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    const tierIds = async () =>
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id).sort()
+
+    const fay = await member(one, 'Fay Mid Checkout')
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    stripe.reply('checkout.sessions.create', async () => {
+      reach()
+      await released
+      return newSession()
+    })
+    try {
+      const paying = checkout(fay, w)
+      await reached
+      let answered = false
+      const removing = call(`${tiersPath}/${w.tierIds[0]}`, adminAtOne.headers, { method: 'DELETE' }).finally(
+        () => (answered = true),
+      )
+      await untilQueued(() => answered, 'the removal')
+      release()
+      assert.equal((await paying).status, 200)
+      const removal = await removing
+      assert.equal(removal.status, 409, removal.text)
+      assert.equal(removal.body.error, 'workshop_tier_has_open_purchases')
+      assert.deepEqual(await tierIds(), [...w.tierIds].sort(), 'the tier on the sale made mid-removal is still there')
+    } finally {
+      release()
+      stripe.reply('checkout.sessions.create', newSession)
+    }
+
+    const gus = await member(one, 'Gus Mid Removal')
+    const { withTenant } = await import('../db')
+    const tiersSvc = await import('../services/workshops/tiers')
+    let letGo!: () => void
+    const held = new Promise<void>(resolve => (letGo = resolve))
+    let removed!: () => void
+    const tierGone = new Promise<void>(resolve => (removed = resolve))
+    const removal = withTenant(one.id, async () => {
+      await tiersSvc.deleteTier(one.id, w.id, w.tierIds[1]!)
+      removed()
+      await held
+    })
+    try {
+      await Promise.race([tierGone, removal])
+      let answered = false
+      const buying = checkout(gus, w, 1).finally(() => (answered = true))
+      await untilQueued(() => answered, 'the checkout')
+      letGo()
+      await removal
+      const bought = await buying
+      assert.equal(bought.status, 404, bought.text)
+      assert.equal(bought.body.error, 'workshop_tier_not_found')
+      assert.equal((await workshopSalesOf(gus)).length, 0, 'a sale was opened on a removed tier')
+    } finally {
+      letGo()
+      await removal.catch(() => undefined)
+    }
+  })
+
+  test('WSP-29 a tier whose only bookings were cancelled cannot be removed, and the refusal says why in a sentence', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Cancelled history tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Free', price: '0.00', days: [0] },
+        { name: 'Other', price: '90.00', days: [0] },
+      ],
+    })
+    const hal = await member(one, 'Hal Cancelled')
+    assert.equal((await checkout(hal, w)).status, 201)
+    await harness.db.execute(sql`UPDATE bookings SET state = 'cancelled', cancelled_at = now() WHERE client_id = ${hal.clientId}`)
+
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    const refused = await call(`${tiersPath}/${w.tierIds[0]}`, adminAtOne.headers, { method: 'DELETE' })
+    assert.equal(refused.status, 409, refused.text)
+    assert.equal(refused.body.error, 'workshop_tier_has_booking_history')
+    assert.match(String(refused.body.message), /1 cancelled or no-show booking\b/, refused.text)
+    assert.deepEqual(
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id).sort(),
+      [...w.tierIds].sort(),
+    )
+  })
+
+  test('WSP-30 a workshop save that removes a tier with an unpaid sale is refused, saying the hold clears within a day, and writes nothing until the payment page has closed', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Save held tier',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Other', price: '90.00', days: [0] },
+      ],
+    })
+    const ivy = await member(one, 'Ivy Save Held')
+    assert.equal((await checkout(ivy, w)).status, 200)
+    const [sale] = await workshopSalesOf(ivy)
+
+    const detailPath = `/api/v1/portal/admin/workshops/${w.id}`
+    const detail = async () => {
+      const res = await call(detailPath, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return res.body as { days: { id: string; starts_at: string; ends_at: string; capacity_online: number }[]; tiers: { id: string }[] }
+    }
+    const [day] = (await detail()).days
+    const save = () =>
+      call(`${detailPath}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: [{ id: day!.id, ref: day!.id, room_id: one.roomId, starts_at: day!.starts_at, ends_at: day!.ends_at, capacity_online: 12 }],
+          tiers: [{ id: w.tierIds[1], name: 'Other', regular_price_sgd: '90.00', day_refs: [day!.id] }],
+        },
+      })
+
+    const opened = sale!.createdAt.getTime()
+    try {
+      harness.clock.set(new Date(opened + DAY - 60_000))
+      const refused = await save()
+      assert.equal(refused.status, 409, refused.text)
+      assert.equal(refused.body.error, 'workshop_tier_has_open_purchases')
+      assert.match(String(refused.body.message), /1 unfinished purchase\b/, refused.text)
+      assert.match(String(refused.body.message), /within a day/, refused.text)
+      const unchanged = await detail()
+      assert.equal(unchanged.days[0]!.capacity_online, 10, 'the refused save edited the day')
+      assert.deepEqual(unchanged.tiers.map(t => t.id).sort(), [...w.tierIds].sort())
+
+      harness.clock.set(new Date(opened + DAY + 60_000))
+      const saved = await save()
+      assert.equal(saved.status, 200, saved.text)
+      const after = await detail()
+      assert.equal(after.days[0]!.capacity_online, 12)
+      assert.deepEqual(after.tiers.map(t => t.id), [w.tierIds[1]])
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('WSP-31 a new workshop is made with its days, tiers and promotions in one request, so a refused create leaves no workshop behind and trying again makes one', async () => {
+    const name = `One request retreat ${run}`
+    const startsAt = nextStart()
+    const endsAt = new Date(startsAt.getTime() + 2 * HOUR)
+    const create = (tierDayRef: string) =>
+      call('/api/v1/portal/admin/workshops', adminAtOne.headers, {
+        method: 'POST',
+        body: {
+          name,
+          location_id: one.locationId,
+          main_instructor_id: teacherAtOne.staffId,
+          main_instructor_pay_sgd: 100,
+          days: [{ ref: 'first', room_id: one.roomId, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), capacity_online: 10 }],
+          tiers: [{ name: 'Full', regular_price_sgd: '120.00', day_refs: [tierDayRef] }],
+          promotions: [
+            {
+              label: 'Launch',
+              kind: 'percent',
+              percent_off: 10,
+              starts_at: new Date(Date.now() - DAY).toISOString(),
+              ends_at: new Date(Date.now() + DAY).toISOString(),
+            },
+          ],
+        },
+      })
+    const named = () =>
+      harness.db.select({ id: schema.workshops.id }).from(schema.workshops).where(eq(schema.workshops.name, name))
+
+    const refused = await create('missing')
+    assert.equal(refused.status, 400, refused.text)
+    assert.equal(refused.body.error, 'invalid_workshop_day_ids')
+    assert.deepEqual(await named(), [], 'the refused create left a workshop behind')
+
+    const created = await create('first')
+    assert.equal(created.status, 201, created.text)
+    assert.deepEqual(await named(), [{ id: created.body.id }], 'trying again made more than one workshop')
+    const detail = await call(`/api/v1/portal/admin/workshops/${created.body.id}`, adminAtOne.headers)
+    assert.equal(detail.body.days.length, 1)
+    assert.deepEqual((detail.body.tiers as { name: string; day_ids: string[] }[]).map(t => [t.name, t.day_ids]), [
+      ['Full', [detail.body.days[0].id]],
+    ])
+    assert.deepEqual((detail.body.promotions as { label: string }[]).map(p => p.label), ['Launch'])
+  })
+
+  describe('the List Price a paid workshop place records', () => {
+    const FULL = '150.00'
+    const RAISED = '200.00'
+
+    /** A workshop with one tier at S$150, and a member who has opened its payment page. */
+    async function onPaymentPage(name: string, who: string) {
+      const w = await workshop(one, adminAtOne, teacherAtOne, {
+        name,
+        days: [{ capacity: 10 }],
+        tiers: [{ name: 'Full', price: FULL, days: [0] }],
+      })
+      const payer = await member(one, who)
+      assert.equal((await checkout(payer, w)).status, 200)
+      const [sale] = await workshopSalesOf(payer)
+      return { w, payer, sale: sale!, params: lastSession() }
+    }
+
+    const raiseTier = async (w: Workshop, price: string) => {
+      const edited = await call(`/api/v1/portal/admin/workshops/${w.id}/tiers/${w.tierIds[0]}`, adminAtOne.headers, {
+        method: 'PATCH',
+        body: { regular_price_sgd: price },
+      })
+      assert.equal(edited.status, 200, edited.text)
+    }
+
+    const setStoredMetadata = (purchaseId: string, key: string, value: string | null) =>
+      value === null
+        ? harness.db.execute(sql`UPDATE purchases SET metadata = metadata - ${key}::text WHERE id = ${purchaseId}::uuid`)
+        : harness.db.execute(
+            sql`UPDATE purchases SET metadata = jsonb_set(metadata, ARRAY[${key}::text], to_jsonb(${value}::text)) WHERE id = ${purchaseId}::uuid`,
+          )
+
+    test('WSP-33 a place paid in one go is recorded at the List Price checkout showed, whatever an Admin did to the tier after', async () => {
+      const { w, payer, params } = await onPaymentPage('Frozen price workshop', 'Fay Frozen Price')
+      await raiseTier(w, RAISED)
+
+      const delivered = await deliverPaid(paidSession(params, `pi_${randomUUID()}`))
+      assert.equal(delivered.status, 200, await delivered.text())
+
+      const [place, ...more] = await bookingsOf(payer, w)
+      assert.equal(more.length, 0)
+      assert.equal(place!.listPriceSgd, FULL, 'the List Price the member was shown')
+      assert.equal(place!.amountPaidSgd, FULL, 'the amount charged')
+    })
+
+    test('WSP-33 a place part-paid across two cards is recorded at the List Price checkout showed, even when the tier is repriced before the Balance is cleared', async () => {
+      const { w, payer, sale, params } = await onPaymentPage('Frozen part payment workshop', 'Gus Part Payment')
+      const first = await deliverPaid({ ...paidSession(params, `pi_${randomUUID()}`), amount_total: 5000 })
+      assert.equal(first.status, 200, await first.text())
+      assert.equal((await bookingsOf(payer, w)).length, 0, 'no place is held while a Balance is owed')
+
+      await raiseTier(w, RAISED)
+
+      const resumed = await call(`/api/v1/me/purchases/${sale.id}/resume`, payer.headers, { method: 'POST', body: {} })
+      assert.equal(resumed.status, 200, resumed.text)
+      const settled = await deliverPaid(paidSession(lastSession(), `pi_${randomUUID()}`))
+      assert.equal(settled.status, 200, await settled.text())
+
+      const [place, ...more] = await bookingsOf(payer, w)
+      assert.equal(more.length, 0)
+      assert.equal(place!.listPriceSgd, FULL, 'the List Price at the first card')
+      assert.equal(place!.amountPaidSgd, FULL)
+    })
+
+    test('WSP-34 a sale whose stored copy carries no List Price is booked at the tier price as it stands', async () => {
+      const { w, payer, sale, params } = await onPaymentPage('Old workshop sale', 'Hana Old Sale')
+      await setStoredMetadata(sale.id, 'list_price_sgd', null)
+      await raiseTier(w, RAISED)
+
+      const delivered = await deliverPaid(paidSession(params, `pi_${randomUUID()}`))
+      assert.equal(delivered.status, 200, await delivered.text())
+
+      const [place, ...more] = await bookingsOf(payer, w)
+      assert.equal(more.length, 0)
+      assert.equal(place!.listPriceSgd, RAISED)
+      assert.equal(place!.amountPaidSgd, FULL)
+    })
+
+    test('WSP-34 a delivery that loses the race for a sale with no recorded List Price returns the place the other booked and does not log it as booked at the tier price', async () => {
+      const { w, payer, sale, params } = await onPaymentPage('Old workshop race', 'Hana Old Race')
+      await setStoredMetadata(sale.id, 'list_price_sgd', null)
+      const intent = `pi_${randomUUID()}`
+      const lateDelivery = () =>
+        bookSvc.bookWorkshopPaid(one.id, {
+          clientId: payer.clientId,
+          workshopId: w.id,
+          workshopTierId: w.tierIds[0]!,
+          paymentIntentId: intent,
+          purchaseId: sale.id,
+          amountSgd: FULL,
+          frozenListPriceSgd: null,
+        })
+      const fallbackLines = () =>
+        harness.logs.lines().filter(l => l.purchaseId === sale.id && String(l.msg).includes('before its List Price was recorded'))
+
+      harness.logs.clear()
+      assert.equal((await deliverPaid(paidSession(params, intent))).status, 200)
+      assert.equal(fallbackLines().length, 1, 'the delivery that books the place says it did')
+
+      harness.logs.clear()
+      const loser = await lateDelivery()
+      assert.equal(loser.created, false, 'the place was already booked')
+      assert.equal(fallbackLines().length, 0, 'the loser booked nothing, so it has nothing to say')
+      assert.equal((await bookingsOf(payer, w)).length, 1)
+    })
+
+    for (const bad of ['abc', '-5.00', '150.001', '1e2']) {
+      test(`WSP-34 a sale whose stored List Price is ${JSON.stringify(bad)} fails its delivery and books and records nothing`, async () => {
+        const { w, payer, sale, params } = await onPaymentPage(`Corrupt workshop sale ${bad}`, `Ivy Corrupt ${bad.replace(/\W/g, '')}`)
+        await setStoredMetadata(sale.id, 'list_price_sgd', bad)
+        const intent = `pi_${randomUUID()}`
+
+        const delivered = await deliverPaid(paidSession(params, intent))
+
+        assert.equal(delivered.status, 500, await delivered.text())
+        assert.equal((await bookingsOf(payer, w)).length, 0, 'a place was booked on corrupt terms')
+        const payments = await harness.db
+          .select()
+          .from(schema.stripePayments)
+          .where(eq(schema.stripePayments.paymentIntentId, intent))
+        assert.equal(payments.length, 0, 'a payment row was left behind')
+        const [still] = await workshopSalesOf(payer)
+        assert.equal(still!.status, sale.status, 'the Purchase changed')
+      })
+    }
+  })
+
+  test('SCH-37 a workshop roster naming one supporting instructor twice, once in capitals, keeps them once at the pay given, and the main instructor in capitals as supporting is refused', async () => {
+    const sam = await staff(one, `Sam Support ${run}`, 'instructor')
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Two spellings roster',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '100.00', days: [0] }],
+    })
+    const detailPath = `/api/v1/portal/admin/workshops/${w.id}`
+    const twice = await call(detailPath, adminAtOne.headers, {
+      method: 'PATCH',
+      body: {
+        supporting_instructors: [
+          { instructor_id: sam.staffId, pay_sgd: 45 },
+          { instructor_id: sam.staffId.toUpperCase() },
+        ],
+      },
+    })
+    assert.equal(twice.status, 200, twice.text)
+    const roster = (await call(detailPath, adminAtOne.headers)).body.supporting_instructors as {
+      instructor_id: string
+      pay_sgd: number | string | null
+    }[]
+    assert.deepEqual(
+      roster.map(s => [s.instructor_id.toLowerCase(), Number(s.pay_sgd)]),
+      [[sam.staffId.toLowerCase(), 45]],
+    )
+
+    const mainAsSupporting = await call(detailPath, adminAtOne.headers, {
+      method: 'PATCH',
+      body: { supporting_instructors: [{ instructor_id: teacherAtOne.staffId.toUpperCase(), pay_sgd: 10 }] },
+    })
+    assert.equal(mainAsSupporting.status, 400, mainAsSupporting.text)
+    assert.equal(mainAsSupporting.body.error, 'supporting_instructor_duplicates_main')
+  })
+
+  /* ── the editor's one save ──────────────────────────────────── */
+
+  describe('an Admin edits a workshop in one request', () => {
+    type Detail = {
+      name: string
+      days: { id: string; room_id: string; starts_at: string; ends_at: string; capacity_online: number }[]
+      tiers: { id: string; name: string; regular_price_sgd: string; day_ids: string[] }[]
+      promotions: { label: string }[]
+      supporting_instructors: { instructor_id: string }[]
+    }
+    const detailOf = async (w: Workshop) => {
+      const res = await call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return res.body as Detail
+    }
+
+    /** The body the editor sends: every day and tier as stored, with `change` applied on top. */
+    const editBody = (before: Detail, change: Record<string, unknown> = {}) => ({
+      name: before.name,
+      days: before.days.map(d => ({
+        id: d.id,
+        ref: d.id,
+        room_id: d.room_id,
+        starts_at: d.starts_at,
+        ends_at: d.ends_at,
+        capacity_online: d.capacity_online,
+      })),
+      tiers: before.tiers.map(t => ({ id: t.id, name: t.name, regular_price_sgd: t.regular_price_sgd, day_refs: t.day_ids })),
+      ...change,
+    })
+    const save = (w: Workshop, body: unknown) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers, { method: 'PATCH', body })
+    const launch = () => ({
+      label: 'Launch',
+      kind: 'percent',
+      percent_off: 10,
+      starts_at: new Date(Date.now() - DAY).toISOString(),
+      ends_at: new Date(Date.now() + DAY).toISOString(),
+    })
+    /** Half an hour: a moved day stays clear of the next workshop's slot, which `nextStart` puts three hours on. */
+    const SHIFT = HOUR / 2
+    const movedBy = (day: Detail['days'][number], by: number) => ({
+      id: day.id,
+      ref: day.id,
+      room_id: day.room_id,
+      starts_at: new Date(Date.parse(day.starts_at) + by).toISOString(),
+      ends_at: new Date(Date.parse(day.ends_at) + by).toISOString(),
+      capacity_online: day.capacity_online,
+    })
+
+    test('WSP-35 one save renames a workshop, changes its instructors, day, tiers and promotions together, and a save the API refuses leaves every part as it was', async () => {
+      const sam = await staff(one, `Sam Edit ${run}`, 'instructor')
+      const w = await workshop(one, adminAtOne, teacherAtOne, {
+        name: 'One save retreat',
+        days: [{ capacity: 10 }],
+        tiers: [
+          { name: 'Full', price: '150.00', days: [0] },
+          { name: 'Other', price: '90.00', days: [0] },
+        ],
+      })
+      const cara = await member(one, 'Cara One Save')
+      assert.equal((await checkout(cara, w)).status, 200)
+      const before = await detailOf(w)
+      const [day] = before.days
+      const renamed = `Renamed one save ${run}`
+
+      // The held tier (the first) is dropped in the same save as everything else.
+      const refused = await save(
+        w,
+        editBody(before, {
+          name: renamed,
+          supporting_instructors: [{ instructor_id: sam.staffId, pay_sgd: 40 }],
+          days: [movedBy(day!, SHIFT)],
+          tiers: [{ id: w.tierIds[1], name: 'Other', regular_price_sgd: '90.00', day_refs: [day!.id] }],
+          promotions: [launch()],
+        }),
+      )
+      assert.equal(refused.status, 409, refused.text)
+      assert.equal(refused.body.error, 'workshop_tier_has_open_purchases')
+      assert.match(String(refused.body.message), /1 unfinished purchase\b/, refused.text)
+      assert.deepEqual(await detailOf(w), before, 'the refused save changed the workshop')
+
+      const kept = await save(
+        w,
+        editBody(before, {
+          name: renamed,
+          supporting_instructors: [{ instructor_id: sam.staffId, pay_sgd: 40 }],
+          days: [movedBy(day!, SHIFT)],
+          promotions: [launch()],
+        }),
+      )
+      assert.equal(kept.status, 200, kept.text)
+      const after = await detailOf(w)
+      assert.equal(after.name, renamed)
+      assert.deepEqual(after.supporting_instructors.map(s => s.instructor_id), [sam.staffId])
+      assert.deepEqual(after.days.map(d => [d.id, d.starts_at]), [[day!.id, new Date(Date.parse(day!.starts_at) + SHIFT).toISOString()]])
+      assert.deepEqual(after.tiers.map(t => t.id), w.tierIds, 'the tiers were duplicated or dropped')
+      assert.deepEqual(after.promotions.map(p => p.label), ['Launch'])
+    })
+
+    test('WSP-36 a save whose promotions cannot be written leaves the name, instructors, days and tiers as they were', async () => {
+      const w = await workshop(one, adminAtOne, teacherAtOne, {
+        name: 'Promotion fault retreat',
+        days: [{ capacity: 10 }],
+        tiers: [{ name: 'Full', price: '150.00', days: [0] }],
+      })
+      const before = await detailOf(w)
+      const [day] = before.days
+      const fault = `wsp36_${run}`
+      await harness.db.execute(
+        sql.raw(`CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+          BEGIN
+            IF NEW.parent_id = '${w.id}' THEN RAISE EXCEPTION 'promotions are not writable here'; END IF;
+            RETURN NEW;
+          END $$`),
+      )
+      await harness.db.execute(
+        sql.raw(`CREATE TRIGGER ${fault} BEFORE INSERT ON promotions FOR EACH ROW EXECUTE FUNCTION ${fault}()`),
+      )
+      try {
+        const failed = await save(
+          w,
+          editBody(before, {
+            name: `Never saved ${run}`,
+            days: [movedBy(day!, SHIFT)],
+            tiers: [
+              { id: w.tierIds[0], name: 'Full', regular_price_sgd: '175.00', day_refs: [day!.id] },
+              { name: 'Added', regular_price_sgd: '60.00', day_refs: [day!.id] },
+            ],
+            promotions: [launch()],
+          }),
+        )
+        assert.ok(failed.status >= 500, `the save should fail: ${failed.status} ${failed.text}`)
+      } finally {
+        await harness.db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${fault} ON promotions`))
+        await harness.db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${fault}()`))
+      }
+      assert.deepEqual(await detailOf(w), before, 'the failed save changed the workshop')
+    })
+
+    test('WSP-37 a save naming days without tiers, or tiers without days, is refused as an invalid body and writes nothing', async () => {
+      const w = await workshop(one, adminAtOne, teacherAtOne, {
+        name: 'Half schedule retreat',
+        days: [{ capacity: 10 }],
+        tiers: [{ name: 'Full', price: '150.00', days: [0] }],
+      })
+      const before = await detailOf(w)
+      const full = editBody(before, { name: `Half schedule renamed ${run}` })
+
+      const daysOnly = await save(w, { name: full.name, days: full.days })
+      assert.equal(daysOnly.status, 400, daysOnly.text)
+      assert.match(daysOnly.text, /send both or neither/, daysOnly.text)
+      const tiersOnly = await save(w, { name: full.name, tiers: full.tiers })
+      assert.equal(tiersOnly.status, 400, tiersOnly.text)
+      assert.match(tiersOnly.text, /send both or neither/, tiersOnly.text)
+      assert.deepEqual(await detailOf(w), before, 'a refused body wrote something')
+    })
+  })
+
+  test('WSP-21 removing one of two tiers while the other is being removed leaves the workshop one tier', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Two tier race',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Morning', price: '50.00', days: [0] },
+        { name: 'Evening', price: '60.00', days: [0] },
+      ],
+    })
+    const { withTenant } = await import('../db')
+    const tiersSvc = await import('../services/workshops/tiers')
+    let letGo!: () => void
+    const released = new Promise<void>(resolve => (letGo = resolve))
+    let removed!: () => void
+    const firstRemoved = new Promise<void>(resolve => (removed = resolve))
+    const first = withTenant(one.id, async () => {
+      await tiersSvc.deleteTier(one.id, w.id, w.tierIds[0]!)
+      removed()
+      await released
+    })
+    await Promise.race([firstRemoved, first])
+
+    const tiersPath = `/api/v1/portal/admin/workshops/${w.id}/tiers`
+    let answered = false
+    const second = call(`${tiersPath}/${w.tierIds[1]}`, adminAtOne.headers, { method: 'DELETE' }).finally(
+      () => (answered = true),
+    )
+    while (!answered) {
+      const [row] = (await harness.db.execute(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`)) as unknown as { n: number }[]
+      if (Number(row?.n ?? 0) >= 1) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    letGo()
+    await first
+
+    const res = await second
+    assert.equal(res.status, 409, res.text)
+    assert.equal(res.body.error, 'workshop_tier_required')
+    assert.deepEqual(
+      ((await call(tiersPath, adminAtOne.headers)).body.tiers as { id: string }[]).map(t => t.id),
+      [w.tierIds[1]],
+      'the tier removed second is still there',
+    )
   })
 
   test("a member of another studio cannot buy a place in this studio's workshop", async () => {
@@ -528,7 +1470,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       .where(eq(schema.emailLog.recipientEmail, emailFor(`Ana Settled-${one.slug}`)))
     assert.deepEqual(mailed.map(m => m.templateSlug), ['workshop_purchase_confirmed'])
 
-    // Finance shows the free ticket as it always has: S$0.00 paid, nothing
+    // Finance shows the free ticket: S$0.00 paid, nothing
     // refunded, no way it was paid, and nothing added to the totals.
     const finance = await call(
       `/api/v1/portal/admin/finance?${new URLSearchParams({
@@ -613,6 +1555,46 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       line_items: { price_data: { unit_amount: number } }[]
     }
     assert.equal(params.line_items[0]!.price_data.unit_amount, 15000)
+  })
+
+  test('WSP-09, WSP-10 the card shows what checkout charges: an early-bird price whose cutoff has passed is not shown, and one above the regular price is neither shown nor charged', async () => {
+    const ana = await member(one, 'Ana Early Bird')
+    const cardPrice = async (w: Workshop) => {
+      const list = await call('/api/v1/me/workshops', ana.headers)
+      assert.equal(list.status, 200, list.text)
+      return (list.body.workshops as { id: string; min_price_sgd: string | null }[]).find(x => x.id === w.id)!.min_price_sgd
+    }
+    const charged = async (w: Workshop) => {
+      const before = stripe.callsTo('checkout.sessions.create').length
+      const res = await checkout(ana, w)
+      assert.equal(res.status, 200, res.text)
+      const params = stripe.callsTo('checkout.sessions.create')[before]!.args[0] as {
+        line_items: { price_data: { unit_amount: number } }[]
+      }
+      return params.line_items[0]!.price_data.unit_amount
+    }
+
+    // The early bird has ended: the regular price is the only price.
+    const ended = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Early bird ended',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '120.00', days: [0], earlyBird: { price: '90.00', cutoff: new Date(Date.now() + 10 * DAY) } }],
+    })
+    await harness.db
+      .update(schema.workshopTiers)
+      .set({ earlyBirdCutoffAt: new Date(Date.now() - DAY) })
+      .where(eq(schema.workshopTiers.id, ended.tierIds[0]!))
+    assert.equal(await charged(ended), 12000)
+    assert.equal(await cardPrice(ended), '120.00')
+
+    // An "early bird" typed above the regular price lowers nothing, so it is not the price.
+    const above = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Early bird above regular',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '120.00', days: [0], earlyBird: { price: '150.00', cutoff: new Date(Date.now() + 10 * DAY) } }],
+    })
+    assert.equal(await charged(above), 12000)
+    assert.equal(await cardPrice(above), '120.00')
   })
 
   test('WSP-11 a tier is full when the smallest day it covers is full', async () => {
@@ -790,56 +1772,145 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     return { row, workshopName: `Mailed open day ${at.slug} ${run}` }
   }
 
-  test('NTF-19 a studio that has not customised a template is sent the seeded default subject and body', async () => {
-    const { buildEmailTemplates } = await import('../db/seed/email-copy')
-    const { tenantOrigin } = await import('../lib/allowed-origins')
-    const { provisioningFor } = await import('../db/seed/provisioning')
-    const { renderTemplate } = await import('../services/notifications/render')
-    const [tenant] = await harness.db.select().from(schema.tenants).where(eq(schema.tenants.id, two.id))
-    const seed = buildEmailTemplates({
-      clientUrl: tenantOrigin('client', two.slug)!,
-      portalUrl: tenantOrigin('portal', two.slug)!,
-      studio: { name: tenant!.name, footer: provisioningFor({ id: two.id })?.emailFooter },
-    }).find(t => t.slug === CONFIRMATION)!
-    const stored = await templateAt(two.id)
-    assert.equal(stored.subject, seed.subject, 'the studio still holds the seeded subject')
-    assert.equal(stored.bodyHtml, seed.bodyHtml, 'the studio still holds the seeded body')
-
-    const { row, workshopName } = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo Seeded')
-    assert.equal(row.subjectRendered, renderTemplate(seed.subject, { workshop_name: workshopName }))
-    // The body is framed by the shared layout, so the seeded copy's own wording
-    // is looked for inside it: its longest run of literal text.
-    const literal = seed.bodyHtml
-      .split(/\{\{\w+\}\}|<[^>]*>/)
-      .map(s => s.trim())
-      .sort((a, b) => b.length - a.length)[0]!
-    assert.ok(literal.length > 10, `the seeded body has no literal text to look for: ${seed.bodyHtml}`)
-    assert.ok(row.bodyRendered.includes(literal), `the seeded body's "${literal}" is not in the email sent`)
-  })
-
-  test("a studio's own wording of a template reaches only its own members", async () => {
+  test('NTF-19 a studio still holding a stored template row, whatever it says, is sent today\'s wording, and so is a studio holding none', async () => {
     const original = await templateAt(one.id)
-    // Saved straight to the studio's row: the portal's editor route is not
-    // built yet (NTF-20, #234).
-    const marker = `own-wording-${run}`
+    const marker = `stored-wording-${run}`
     await harness.db
       .update(schema.emailTemplates)
-      .set({ subject: 'Booked: {{workshop_name}}', bodyHtml: `<p>${marker} {{workshop_name}}</p>` })
+      .set({ subject: marker, bodyHtml: `<p>${marker}</p>` })
       .where(eq(schema.emailTemplates.id, original.id))
+    const [dropped] = await harness.db
+      .delete(schema.emailTemplates)
+      .where(and(eq(schema.emailTemplates.tenantId, two.id), eq(schema.emailTemplates.slug, CONFIRMATION)))
+      .returning()
     try {
-      const own = await registerAndReadConfirmation(one, adminAtOne, teacherAtOne, 'Ana Reworded')
-      assert.equal(own.row.subjectRendered, `Booked: ${own.workshopName}`)
-      assert.ok(own.row.bodyRendered.includes(marker), "the studio's own body was sent")
-
-      const other = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo Unreworded')
-      assert.equal(other.row.subjectRendered, `Your place at ${other.workshopName} is confirmed`)
-      assert.ok(!other.row.bodyRendered.includes(marker), "one studio's wording reached another studio's member")
+      const stored = await registerAndReadConfirmation(one, adminAtOne, teacherAtOne, 'Ana Stored')
+      const none = await registerAndReadConfirmation(two, adminAtTwo, teacherAtTwo, 'Bo None')
+      for (const [at, sent] of [[one, stored], [two, none]] as const) {
+        assert.equal(sent.row.subjectRendered, `Your place at ${sent.workshopName} is confirmed`)
+        assert.ok(sent.row.bodyRendered.includes('Your workshop place is confirmed'))
+        assert.ok(sent.row.bodyRendered.includes(`href="http://${at.slug}.localhost:3000/account/workshops"`), "the studio's own app")
+        assert.ok(!sent.row.bodyRendered.includes(marker), 'nothing stored is mailed')
+      }
     } finally {
       await harness.db
         .update(schema.emailTemplates)
         .set({ subject: original.subject, bodyHtml: original.bodyHtml })
         .where(eq(schema.emailTemplates.id, original.id))
+      await harness.db.insert(schema.emailTemplates).values(dropped!)
     }
+  })
+
+  /* ── a workshop that moved ─────────────────────────────────────────── */
+
+  const movedMail = (who: string, at: Studio) =>
+    harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientEmail, emailFor(`${who}-${at.slug}`)), eq(schema.emailLog.templateSlug, 'workshop_changed')))
+
+  const when = async (at: Studio, d: Date) => {
+    const { emailWhen } = await import('../services/notifications/email-dates')
+    const [tenant] = await harness.db.select().from(schema.tenants).where(eq(schema.tenants.id, at.id))
+    return emailWhen(tenant!.timezone).format(d)
+  }
+
+  const twoDays = (name: string) =>
+    workshop(one, adminAtOne, teacherAtOne, {
+      name,
+      days: [{ capacity: 10 }, { capacity: 10 }],
+      tiers: [
+        { name: 'Both', price: '0.00', days: [0, 1] },
+        { name: 'Second', price: '0.00', days: [1] },
+      ],
+    })
+
+  test('NTF-72 moving a workshop day emails each ticket holder it covers once, with the old and new time; a ticket for another day, and an edit that moves nothing, mail nobody', async () => {
+    const w = await twoDays('Moved day')
+    const ana = await member(one, 'Ana Moved')
+    const bo = await member(one, 'Bo Other Day')
+    assert.equal((await checkout(ana, w, 0)).status, 201)
+    assert.equal((await checkout(bo, w, 1)).status, 201)
+    const [day] = await harness.db.select().from(schema.workshopDays).where(eq(schema.workshopDays.id, w.dayIds[0]!))
+    const path = `/api/v1/portal/admin/workshops/${w.id}/days/${w.dayIds[0]}`
+
+    const resized = await call(path, adminAtOne.headers, { method: 'PATCH', body: { capacity_online: 12 } })
+    assert.equal(resized.status, 200, resized.text)
+    assert.deepEqual(await movedMail('Ana Moved', one), [])
+
+    const startsAt = nextStart()
+    const moved = await call(path, adminAtOne.headers, {
+      method: 'PATCH',
+      body: { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + 2 * HOUR).toISOString() },
+    })
+    assert.equal(moved.status, 200, moved.text)
+
+    const told = await movedMail('Ana Moved', one)
+    assert.deepEqual(told.map(t => [t.tenantId, t.status]), [[one.id, 'sent']])
+    assert.equal(told[0]!.subjectRendered, `Moved day ${run} has moved`)
+    assert.ok(told[0]!.bodyRendered.includes(await when(one, startsAt)), 'the new time')
+    assert.ok(told[0]!.bodyRendered.includes(await when(one, day!.startsAt)), 'the old time')
+    assert.deepEqual(await movedMail('Bo Other Day', one), [], "the day Bo's ticket covers did not move")
+  })
+
+  test('NTF-72 one save that moves both days emails a ticket holder once, and a save that is refused emails nobody', async () => {
+    const w = await twoDays('Moved twice')
+    const cy = await member(one, 'Cy Both')
+    assert.equal((await checkout(cy, w, 0)).status, 201)
+    const days = await harness.db
+      .select()
+      .from(schema.workshopDays)
+      .where(eq(schema.workshopDays.workshopId, w.id))
+      .orderBy(schema.workshopDays.ord)
+    const save = (starts: Date[], ends = (d: Date) => new Date(d.getTime() + 2 * HOUR)) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: {
+          days: days.map((d, i) => ({
+            id: d.id,
+            ref: `d${i}`,
+            room_id: d.roomId,
+            starts_at: starts[i]!.toISOString(),
+            ends_at: ends(starts[i]!).toISOString(),
+            capacity_online: d.capacityOnline,
+            capacity_waitlist: d.capacityWaitlist,
+            capacity_buffer: d.capacityBuffer,
+          })),
+          tiers: [
+            { id: w.tierIds[0], name: 'Both', regular_price_sgd: '0.00', day_refs: ['d0', 'd1'] },
+            { id: w.tierIds[1], name: 'Second', regular_price_sgd: '0.00', day_refs: ['d1'] },
+          ],
+        },
+      })
+
+    const refused = await save([nextStart(), nextStart()], d => d)
+    assert.equal(refused.status, 400, refused.text)
+    assert.deepEqual(await movedMail('Cy Both', one), [])
+
+    const starts = [nextStart(), nextStart()]
+    const saved = await save(starts)
+    assert.equal(saved.status, 200, saved.text)
+    const told = await movedMail('Cy Both', one)
+    assert.equal(told.length, 1, 'one email for one save')
+    for (const d of [...starts, ...days.map(x => x.startsAt)]) {
+      assert.ok(told[0]!.bodyRendered.includes(await when(one, d)), `names ${await when(one, d)}`)
+    }
+  })
+
+  test('NTF-72 moving a workshop to another Location emails its ticket holders the new place and the old', async () => {
+    const w = await twoDays('Moved place')
+    const di = await member(one, 'Di Place')
+    assert.equal((await checkout(di, w, 1)).status, 201)
+    const res = await call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers, {
+      method: 'PATCH',
+      body: { location_id: one.otherLocationId },
+    })
+    assert.equal(res.status, 200, res.text)
+    const places = await harness.db.select().from(schema.locations).where(eq(schema.locations.tenantId, one.id))
+    const nameOf = (id: string) => places.find(p => p.id === id)!.name
+    const told = await movedMail('Di Place', one)
+    assert.equal(told.length, 1)
+    assert.ok(told[0]!.bodyRendered.includes(nameOf(one.otherLocationId)) && told[0]!.bodyRendered.includes(nameOf(one.locationId)))
   })
 
   test('WSP-14 a workshop whose days are all over cannot be bought', async () => {

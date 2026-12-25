@@ -1,13 +1,16 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { holdsClassPackage } from "./can-book";
 import { useMemberSession } from "./member-auth";
+import { useClientPackages } from "./use-client-packages";
 import { useCachedResource } from "./resource-cache";
 import { ApiError, publicApi, useApi, type Api } from "./api";
 import type { ApiClassWaitlist } from "./waitlist";
 import type { ApiClash } from "./clash";
 import type { PickerPayload, UnlimitedPlanCoverage } from "./package-picker";
 import type { ApiPackageRule } from "./package-rule";
+import type { PublicEntity } from "./entities";
 
 export interface ApiClassLocation {
   id: string;
@@ -17,11 +20,20 @@ export interface ApiClassLocation {
   gmaps_url: string | null;
 }
 
+/** An instructor as a class names them: `photo_url` is their Profile picture, or null for initials. */
+export interface ApiInstructorRef {
+  id: string;
+  name: string;
+  photo_url: string | null;
+}
+
 export interface ApiClassCard {
   id: string;
   class_type: { id: string; name: string };
+  /** The Entity the class is under, through its Class Type. Optional: a backend from before Entities omits it. */
+  entity?: PublicEntity | null;
   /** Main instructor — kept for back-compat alongside `main_instructor_id`. */
-  instructor: { id: string; name: string };
+  instructor: ApiInstructorRef;
   main_instructor_id: string;
   supporting_instructor_ids: string[];
   /** Back-compat — [main, ...supporting]. */
@@ -57,7 +69,7 @@ export interface ApiClassCard {
 export interface ApiClassDetail extends Omit<ApiClassCard, "class_type" | "location"> {
   class_type: { id: string; name: string; difficulty: string; description: string | null };
   location: ApiClassLocation | null;
-  supporting_instructors: { id: string; name: string }[];
+  supporting_instructors: ApiInstructorRef[];
   package_rule: ApiPackageRule;
 }
 
@@ -73,6 +85,8 @@ export interface ClassFilters {
   location_id?: string;
   instructor_id?: string;
   class_type_id?: string;
+  /** An Entity's slug. Part of the cache key with the rest, so one Entity's list is never drawn under another. */
+  entity?: string;
   from?: string;
   to?: string;
 }
@@ -126,11 +140,14 @@ export function useClasses(
  * Locations, class types and instructors barely change within a member's
  * visit: read once, shared by every mount, and drawn at once on the next
  * page that wants them (`resource-cache.ts`), re-read quietly behind it.
- * A failed read lands as an empty list, and the next mount retries.
  */
-function useCachedList<T>(key: string, fetcher: () => Promise<T[]>): { data: T[] | null; loading: boolean } {
-  const { data, loading, error } = useCachedResource(key, fetcher);
-  return { data: error && !data ? [] : data, loading };
+function useCachedList<T>(
+  key: string,
+  fetcher: () => Promise<T[]>,
+  options?: { optional?: boolean },
+): { data: T[] | null; loading: boolean } {
+  const { data, loading } = useCachedResource(key, fetcher, options);
+  return { data, loading };
 }
 
 const getLocations = async () => {
@@ -148,7 +165,7 @@ export interface ApiInstructorLite {
   id: string;
   name: string;
   bio: string | null;
-  avatar_url: string | null;
+  photo_url: string | null;
 }
 
 const getInstructors = async () => {
@@ -161,9 +178,6 @@ const getInstructors = async () => {
  * PT package. Deliberately the same listing the backend's binding rule checks a
  * pick against, so the picker can never offer somebody the purchase would then
  * be refused for.
- *
- * A failed fetch lands as an empty list, exactly as `useLocations` does; the
- * caller says so rather than leaving a disabled button above an empty picker.
  */
 export function useInstructors(): {
   data: ApiInstructorLite[] | null;
@@ -172,16 +186,18 @@ export function useInstructors(): {
   return useCachedList("public:instructors", getInstructors);
 }
 
-export function useLocations(): {
+export function useLocations(options?: { optional?: boolean }): {
   data: ApiLocationFull[] | null;
   loading: boolean;
 } {
-  return useCachedList("public:locations", getLocations);
+  return useCachedList("public:locations", getLocations, options);
 }
 
 export interface ApiClassType {
   id: string;
   name: string;
+  /** The Entity it belongs to; null or absent on one with none (or an older backend). */
+  entity_id?: string | null;
 }
 
 /** Active class types for the PT request form's dropdown. Public (no auth). */
@@ -243,32 +259,24 @@ export function useCanBookClass(): {
 } {
   const { isLoaded, session } = useMemberSession();
   const api = useApi();
-  const { data, loading, error } = useCachedResource(
+  const { packages, isUnlimited, classCredits } = useClientPackages();
+  const { data: ent, loading, refresh } = useCachedResource(
     isLoaded && session ? `me:${session.userId}:class-entitlements` : null,
     () => api.get<{ entitlements: ClassEntitlements }>("/me/class-packages").then((res) => res.entitlements),
   );
 
+  // The member's packages were read again (a cancel, a purchase): what they
+  // hold may have changed, so this answer is read again too.
+  const readFor = useRef(packages);
+  useEffect(() => {
+    if (readFor.current === packages) return;
+    readFor.current = packages;
+    void refresh();
+  }, [packages, refresh]);
+
   if (!isLoaded) return { canBook: false, loaded: false, entitlements: null };
   if (!session) return { canBook: false, loaded: true, entitlements: null };
-  const ent = error ? null : data;
-  const canBook = !!ent && (ent.has_active_unlimited || ent.has_active_bundle_credits);
+  const canBook = holdsClassPackage(ent, { isUnlimited, classCredits });
   return { canBook, loaded: !loading, entitlements: ent };
-}
-
-export function toLocalDateStr(iso: string): string {
-  const d = new Date(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-export function formatClassTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-SG", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-    timeZone: "Asia/Singapore",
-  });
 }
 

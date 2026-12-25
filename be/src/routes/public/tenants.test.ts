@@ -8,14 +8,12 @@ const ARCHIVED_SLUG = 'ghoststudio'
 describe('public slug resolution', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   let harness!: TestApp
   let tenants: typeof import('../../db/schema/tenancy')['tenants']
-  let createTenant: typeof import('../../services/tenants/tenants')['createTenant']
 
   before(async () => {
     harness = await startTestApp()
     // Imported after the harness has pointed DATABASE_URL at the scratch
     // database — a static import would bind the dev pool instead.
     ;({ tenants } = await import('../../db/schema/tenancy'))
-    ;({ createTenant } = await import('../../services/tenants/tenants'))
 
     await harness.db
       .insert(tenants)
@@ -93,27 +91,12 @@ describe('public slug resolution', { skip: integrationTestsEnabled ? false : SKI
     for (const body of bodies) assert.equal(body, unknownBody)
   })
 
-  test('tenant creation refuses a reserved slug', async () => {
-    await assert.rejects(
-      () => createTenant({ slug: 'admin', name: 'Impostor' }),
-      (err: { code?: string; status?: number }) => {
-        assert.equal(err.code, 'slug_reserved')
-        assert.equal(err.status, 400)
-        return true
-      },
-    )
-    const rows = await harness.db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, 'admin'))
-    assert.equal(rows.length, 0)
-  })
-
   test('a row written without a tenant is refused, not quietly claimed', async () => {
     const { classTypes } = await import('../../db/schema/catalog')
 
-    // Until #63 this was the opposite test: `tenant_id` defaulted to tenant #1
-    // and a seed pass claimed anything that slipped through as an explicit null.
-    // The contract migration dropped both the default and the claiming pass, so
-    // an insert that does not name its tenant now fails at the database instead
-    // of filing somebody else's row under the first tenant.
+    // `tenant_id` has no default and no pass claims a stray null, so an insert
+    // that does not name its tenant fails at the database instead of filing
+    // somebody else's row under the first tenant.
     await assert.rejects(
       () =>
         harness.db
@@ -132,10 +115,9 @@ describe('public slug resolution', { skip: integrationTestsEnabled ? false : SKI
   })
 
   test('a public route reached without a tenant is refused', async () => {
-    // The pre-tenancy compatibility path, retired. A public route is public
+    // A public route is public
     // about *a studio* — there is no platform-wide list of locations to return —
-    // so a request that names none is asking a question with no answer. It used
-    // to be handed tenant #1's.
+    // so a request that names none is asking a question with no answer.
     const res = await harness.app.request('/api/v1/public/locations')
     assert.equal(res.status, 400)
     assert.deepEqual(await res.json(), { error: 'tenant_required' })

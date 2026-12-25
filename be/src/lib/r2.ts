@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   ListObjectsV2Command,
@@ -7,7 +8,9 @@ import {
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { currentEnv } from '../env'
-import { outbound, VENDOR_DEADLINE_MS } from './outbound'
+import { reportError } from '../shared/logger'
+import { OFF_REQUEST_RETRY, outbound, VENDOR_DEADLINE_MS, type RetryPolicy } from './outbound'
+import { tenantKey } from './object-key'
 
 /**
  * Every network call on this client goes through `outbound`. A signed URL is
@@ -45,7 +48,7 @@ export const r2 = new S3Client({
  * It is served by `R2_PUBLIC_URL`, so ANYTHING written here is readable by
  * anyone who holds the object key — including a Supporting Document. The key is
  * the only thing standing between a health document and the public, which is why
- * `supportingDocumentKey` uses two UUIDs and why no read path serialises it. The
+ * `supportingDocumentKey` uses three UUIDs and why no read path serialises it. The
  * signed URL below still expires, but it guards nothing an unsigned URL would
  * not also reach.
  *
@@ -81,6 +84,45 @@ export async function putObject(key: string, body: Uint8Array, contentType: stri
       { abortSignal },
     ),
   )
+}
+
+/**
+ * Delete one object of `tenantId`'s. A key outside that studio's folder is
+ * refused rather than trusted, as `deleteObjectsUnder` refuses a prefix that
+ * is not a folder; a key from before the prefix is refused too.
+ */
+export async function deleteObject(tenantId: string, key: string, options: { retry?: RetryPolicy } = {}): Promise<void> {
+  const folder = tenantKey(tenantId, '')
+  // Invariant: callers delete a key their own studio's row stored.
+  if (!tenantId || !key.startsWith(folder) || key === folder) {
+    throw new Error(`refusing to delete "${key}": it is not under "${folder}"`)
+  }
+  await outbound(
+    'storage',
+    'deleteObject',
+    abortSignal => r2.send(new DeleteObjectCommand({ Bucket: r2Bucket(), Key: key }), { abortSignal }),
+    options,
+  )
+}
+
+/**
+ * Delete an object no row points at any more: a refused or failed upload, or
+ * the object a later one replaced. The first attempt is awaited, bounded by the
+ * storage deadline (8 s), so a hung bucket delays the caller by up to that long.
+ * Only the retries of a failed attempt run in the background, off the request,
+ * and a delete that still fails after them is reported with `context`, which
+ * names what it belonged to.
+ */
+export async function deleteUnreferencedObject(
+  tenantId: string,
+  key: string,
+  failure: { message: string; context: Record<string, unknown> },
+): Promise<void> {
+  await deleteObject(tenantId, key).catch(() => {
+    void deleteObject(tenantId, key, { retry: OFF_REQUEST_RETRY }).catch(err =>
+      reportError(err, failure.message, failure.context),
+    )
+  })
 }
 
 /**

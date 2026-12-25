@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt, ne, type AnyColumn } from 'drizzle-orm'
+import { and, eq, gt, inArray, lt, ne, sql, type AnyColumn } from 'drizzle-orm'
 import { db } from '../../db'
 import {
   classes,
@@ -11,7 +11,8 @@ import { rooms } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { leaveRequests } from '../../db/schema/leave'
 import { leaveWindow, OCCUPYING_STATUSES, type LeaveHalfDay, type PlainDate } from '../leave/rules'
-import { sgFormat } from '../../lib/time'
+import { zoneFormat } from '../../lib/studio-time'
+import { tenantTimezone } from '../tenants/tenants'
 import { ConflictError } from '../../shared/errors'
 import { mergeRoster } from './roster-merge'
 import {
@@ -84,7 +85,7 @@ export interface EventRef {
  * NOT an EventKind: no scheduling path creates, edits or excludes a leave
  * request, so it can occupy without being an `EventRef`.
  */
-export type ConflictKind = EventKind | 'leave'
+type ConflictKind = EventKind | 'leave'
 
 /** A conflict: what has the subject, and when. Serialised shape (snake_case) is
  *  part of the `schedule_conflict` error payload — do not rename. */
@@ -113,7 +114,7 @@ export function occupies(
 
 /** A leave request as the schedule sees it: an instructor's run of plain days,
  *  possibly only one half of a single day. */
-export interface LeaveRun {
+interface LeaveRun {
   id: string
   startDate: PlainDate
   endDate: PlainDate
@@ -121,16 +122,20 @@ export interface LeaveRun {
 }
 
 /**
- * Leave, as occupancy. Each run becomes the Singapore-time window it really is
- * — `leaveWindow` is the one place that arithmetic lives, half days included —
- * and then goes through the same overlap rule as every event, so a full day
- * cannot bleed into the adjacent one and a half day leaves the other half of
- * the day bookable. Pure: see occupancy.test.ts.
+ * Leave, as occupancy. Each run becomes the window on the studio's clock it
+ * really is — `leaveWindow` is the one place that arithmetic lives, half days
+ * included — and then goes through the same overlap rule as every event, so a
+ * full day cannot bleed into the adjacent one and a half day leaves the other
+ * half of the day bookable. Pure: see occupancy.test.ts.
  */
-export function leaveConflicts(runs: readonly LeaveRun[], window: TimeWindow): OccupancyConflict[] {
+export function leaveConflicts(
+  runs: readonly LeaveRun[],
+  window: TimeWindow,
+  timezone: string,
+): OccupancyConflict[] {
   const found: OccupancyConflict[] = []
   for (const run of runs) {
-    const w = leaveWindow(run.startDate, run.endDate, run.halfDay)
+    const w = leaveWindow(timezone, run.startDate, run.endDate, run.halfDay)
     if (!overlaps(w, window)) continue
     found.push({
       kind: 'leave',
@@ -149,22 +154,27 @@ const KIND_LABEL: Record<EventKind, string> = {
   corporate_session: 'corporate session',
 }
 
-// Studio time — the only clock an admin reads a schedule in.
-const sgDate = sgFormat('en-GB', { day: 'numeric', month: 'short' })
-const sgTime = sgFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+// The studio's clock — the only one an admin reads a schedule in.
+const studioDate = (timezone: string) => zoneFormat(timezone, 'en-GB', { day: 'numeric', month: 'short' })
+const studioTime = (timezone: string) =>
+  zoneFormat(timezone, 'en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 /**
  * The days a leave conflict covers, as studio dates: "on 12 Aug", or "from 12
  * Aug to 14 Aug". Exported because the leave submission path builds its own
  * sentence around the same dates (services/leave/requests.ts).
  */
-export function leaveDaysPhrase(conflict: Pick<OccupancyConflict, 'starts_at' | 'ends_at'>): string {
+export function leaveDaysPhrase(
+  conflict: Pick<OccupancyConflict, 'starts_at' | 'ends_at'>,
+  timezone: string,
+): string {
+  const date = studioDate(timezone)
   const from = new Date(conflict.starts_at)
   // The window is half-open, so the last day it covers ends an instant before.
   const last = new Date(Date.parse(conflict.ends_at) - 1)
-  return sgDate.format(from) === sgDate.format(last)
-    ? `on ${sgDate.format(from)}`
-    : `from ${sgDate.format(from)} to ${sgDate.format(last)}`
+  return date.format(from) === date.format(last)
+    ? `on ${date.format(from)}`
+    : `from ${date.format(from)} to ${date.format(last)}`
 }
 
 /**
@@ -175,18 +185,18 @@ export function leaveDaysPhrase(conflict: Pick<OccupancyConflict, 'starts_at' | 
  * Leave gets its own phrasing: somebody who is away is on leave, not booked, and
  * a whole day has no clock time worth showing.
  */
-export function conflictMessage(who: string, conflicts: OccupancyConflict[]): string {
+export function conflictMessage(who: string, conflicts: OccupancyConflict[], timezone: string): string {
   const first = conflicts[0]
   if (!first) return `${who} is not available at that time.`
   const from = new Date(first.starts_at)
   const to = new Date(first.ends_at)
   const more = conflicts.length > 1 ? ` (and ${conflicts.length - 1} more)` : ''
   if (first.kind === 'leave') {
-    return `${who} is on leave ${leaveDaysPhrase(first)}${more}.`
+    return `${who} is on leave ${leaveDaysPhrase(first, timezone)}${more}.`
   }
   return (
-    `${who} is already booked — a ${KIND_LABEL[first.kind]} on ${sgDate.format(from)}, ` +
-    `${sgTime.format(from)}–${sgTime.format(to)}${more}.`
+    `${who} is already booked — a ${KIND_LABEL[first.kind]} on ${studioDate(timezone).format(from)}, ` +
+    `${studioTime(timezone).format(from)}–${studioTime(timezone).format(to)}${more}.`
   )
 }
 
@@ -203,11 +213,12 @@ type Candidate = OccupancyConflict & { rosterId: string }
  */
 export async function findOccupancyConflicts(
   tenantId: string,
-  subject: OccupancySubject,
+  asked: OccupancySubject,
   window: TimeWindow,
   exclude?: EventRef,
   tx?: Tx,
 ): Promise<OccupancyConflict[]> {
+  const subject = canonical(asked)
   const excludeId = (kind: EventKind) => (exclude?.kind === kind ? exclude.id : undefined)
   // SQL-side narrowing only: right time-ish, not itself. The rule is `occupies`.
   const narrow = (kind: EventKind, startsAt: AnyColumn, endsAt: AnyColumn, id: AnyColumn) => {
@@ -336,6 +347,7 @@ export async function findOccupancyConflicts(
   // become impossible to approve in the gap before the decision.
   // ponytail: reads one instructor's pending+approved rows and lets the pure
   // rule decide — tens of rows. Narrow by date in SQL if that ever grows.
+  // A leave day is a day on the studio's clock, so the rule is handed its zone.
   const occupied: OccupancyConflict[] = leaveConflicts(
     await exec(tx)
       .select({
@@ -353,6 +365,7 @@ export async function findOccupancyConflicts(
         ),
       ),
     window,
+    await tenantTimezone(tenantId),
   )
 
   // An instructor's events aren't a column — ask the roster who is on each
@@ -411,49 +424,79 @@ export interface SubjectClash {
  */
 export async function findClash(
   tenantId: string,
-  subject: OccupancySubject,
+  asked: OccupancySubject,
   window: TimeWindow,
   exclude?: EventRef,
   tx?: Tx,
 ): Promise<SubjectClash | null> {
+  const subject = canonical(asked)
   const conflicts = await findOccupancyConflicts(tenantId, subject, window, exclude, tx)
   if (conflicts.length === 0) return null
   return {
     subject: subject.kind,
     subject_id: subject.id,
-    message: conflictMessage(await subjectLabel(tenantId, subject, tx), conflicts),
+    message: conflictMessage(
+      await subjectLabel(tenantId, subject, tx),
+      conflicts,
+      await tenantTimezone(tenantId),
+    ),
     conflicts,
   }
 }
 
+export function eventSubjects(roomId: string | null | undefined, instructorIds: readonly string[]): OccupancySubject[] {
+  return [
+    ...(roomId ? [{ kind: 'room' as const, id: roomId }] : []),
+    ...[...new Set(instructorIds)].map(id => ({ kind: 'instructor' as const, id })),
+  ]
+}
+
+function canonical(subject: OccupancySubject): OccupancySubject {
+  return { kind: subject.kind, id: subject.id.toLowerCase() }
+}
+
 /**
- * Refuse the write if the subject is busy. One error identity — `schedule_conflict`
- * — for rooms and instructors alike, carrying which subject was taken, a
- * ready-made sentence, and the conflicting events.
+ * Hold these rooms and instructors for the rest of the transaction: a second
+ * write for one of them waits here until the first commits, then sees it.
+ *
+ * Take it before any other lock but the event's own row (the class, the PT
+ * request and session, the series, the workshop), with every subject the
+ * transaction will claim, all at once. The locks are taken in the order of
+ * their lock ids, so two writes cannot deadlock on each other, nor with what
+ * is locked after this: the instructor rows a leave submission locks, member
+ * time, packages. A later call for subjects already held returns at once.
+ */
+export async function lockOccupancy(tx: Tx, tenantId: string, subjects: readonly OccupancySubject[]): Promise<void> {
+  if (subjects.length === 0) return
+  const keys = subjects.map(s => {
+    const { kind, id } = canonical(s)
+    return sql`(${`occupancy:${tenantId.toLowerCase()}:${kind}:${id}`})`
+  })
+  const locks = await tx.execute<{ lock: number }>(
+    sql`select distinct hashtext(v.key) as lock from (values ${sql.join(keys, sql`, `)}) as v(key) order by lock`,
+  )
+  for (const { lock } of locks) await tx.execute(sql`select pg_advisory_xact_lock(${lock}::bigint)`)
+}
+
+/**
+ * Refuse the write if any subject is busy, holding them all first
+ * (`lockOccupancy`). One error identity — `schedule_conflict` — for rooms and
+ * instructors alike, carrying which subject was taken, a ready-made sentence,
+ * and the conflicting events.
  *
  * Pass `exclude` when rescheduling so a row doesn't clash with itself.
  */
 export async function assertAvailable(
+  tx: Tx,
   tenantId: string,
-  subject: OccupancySubject,
+  subjects: readonly OccupancySubject[],
   window: TimeWindow,
   exclude?: EventRef,
 ): Promise<void> {
-  const clash = await findClash(tenantId, subject, window, exclude)
-  if (clash) throw new ConflictError('schedule_conflict', { ...clash })
-}
-
-/** Everyone being put on the event has to be free, not just whoever leads it. */
-export async function assertInstructorsAvailable(
-  tenantId: string,
-  instructorIds: string[],
-  window: TimeWindow,
-  exclude?: EventRef,
-): Promise<void> {
-  // ponytail: one scan per instructor — a roster is one to three people. Batch
-  // by instructor id if a roster ever gets long.
-  for (const id of new Set(instructorIds)) {
-    await assertAvailable(tenantId, { kind: 'instructor', id }, window, exclude)
+  await lockOccupancy(tx, tenantId, subjects)
+  for (const subject of subjects) {
+    const clash = await findClash(tenantId, subject, window, exclude, tx)
+    if (clash) throw new ConflictError('schedule_conflict', { ...clash })
   }
 }
 

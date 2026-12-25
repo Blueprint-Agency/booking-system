@@ -4,12 +4,21 @@ import { ApiError } from "./api";
 import { capacityLine } from "./capacity";
 import {
   addedMemberLine,
+  bookingsToCancel,
+  memberSearchNotice,
   packagePick,
   seatTag,
   seatsSummary,
+  sourceBadge,
   staffBookingRefusal,
+  staffRefusalCopy,
   type StaffMemberPackage,
 } from "./class-seats";
+
+// The dates these tests read are instants that fall on Singapore calendar days,
+// and the page words them on the studio's clock, which is passed in: the
+// runner's own zone is irrelevant.
+const SINGAPORE = "Asia/Singapore";
 
 const CLASS = {
   capacity_online: 10,
@@ -33,6 +42,17 @@ test("an overbooked class says how many", () => {
   assert.strictEqual(seatsSummary({ ...CLASS, overbook_used: 2, attending: 10 }).overbooked, "2 overbooked");
 });
 
+test("SEAT-07 cancelling a class counts everyone booked but the no-shows, whose bookings it leaves", () => {
+  const roster = [{ check_in_state: "pending" }, { check_in_state: "attended" }, { check_in_state: "no_show" }];
+  assert.strictEqual(bookingsToCancel(roster), 2);
+  assert.strictEqual(bookingsToCancel([]), 0);
+});
+
+test("CPS-05 a ClassPass booking carries a ClassPass badge; a direct booking carries none", () => {
+  assert.strictEqual(sourceBadge("classpass"), "ClassPass");
+  assert.strictEqual(sourceBadge("direct"), null);
+});
+
 test("roster rows tag buffer and overbook seats; an online seat carries no tag", () => {
   assert.strictEqual(seatTag("online"), null);
   assert.strictEqual(seatTag("buffer"), "Buffer");
@@ -46,34 +66,34 @@ test("SEAT-01 Add member's confirmation names the seat the booking took", () => 
 });
 
 test("a full class asks an admin whether to overbook", () => {
-  const refusal = staffBookingRefusal(new ApiError(409, { error: "class_full", waitlist_open: false }), "admin");
+  const refusal = staffBookingRefusal(new ApiError(409, { error: "class_full", waitlist_open: false }), "admin", SINGAPORE);
   assert.deepStrictEqual(refusal, { kind: "full", message: "No seats left. Overbook?", canOverbook: true });
 });
 
 test("a full class tells an instructor there are no seats, with nothing to override", () => {
-  const refusal = staffBookingRefusal(new ApiError(409, { error: "class_full" }), "instructor");
+  const refusal = staffBookingRefusal(new ApiError(409, { error: "class_full" }), "instructor", SINGAPORE);
   assert.deepStrictEqual(refusal, { kind: "full", message: "No seats left.", canOverbook: false });
 });
 
 test("a member whose packages can't pay is explained in staff terms", () => {
-  assert.deepStrictEqual(staffBookingRefusal(new ApiError(409, { error: "insufficient_credits" }), "admin"), {
+  assert.deepStrictEqual(staffBookingRefusal(new ApiError(409, { error: "insufficient_credits" }), "admin", SINGAPORE), {
     kind: "error",
     message: "This member has no package that can pay for this class.",
   });
 });
 
 test("an unknown refusal falls back to the status", () => {
-  assert.deepStrictEqual(staffBookingRefusal(new ApiError(500, null), "admin"), {
+  assert.deepStrictEqual(staffBookingRefusal(new ApiError(500, null), "admin", SINGAPORE), {
     kind: "error",
     message: "Couldn't add the member (HTTP 500).",
   });
-  assert.deepStrictEqual(staffBookingRefusal(new Error("offline"), "admin"), {
+  assert.deepStrictEqual(staffBookingRefusal(new Error("offline"), "admin", SINGAPORE), {
     kind: "error",
     message: "Network error",
   });
 });
 
-/* ── staff pick the member's package (#333) ── */
+/* ── staff pick the member's package ── */
 
 const pkg = (over: Partial<StaffMemberPackage>): StaffMemberPackage => ({
   id: "p",
@@ -92,9 +112,9 @@ const pkg = (over: Partial<StaffMemberPackage>): StaffMemberPackage => ({
 test("BKG-36 one or no Eligible package books straight away, with no select", () => {
   const one = pkg({ id: "a" });
   const short = pkg({ id: "b", eligible: false, reason: "insufficient_credits" });
-  assert.strictEqual(packagePick({ default_client_package_id: "a", packages: [one, short] }), null);
-  assert.strictEqual(packagePick({ default_client_package_id: null, packages: [short] }), null);
-  assert.strictEqual(packagePick({ default_client_package_id: null, packages: [] }), null);
+  assert.strictEqual(packagePick({ default_client_package_id: "a", packages: [one, short] }, SINGAPORE), null);
+  assert.strictEqual(packagePick({ default_client_package_id: null, packages: [short] }, SINGAPORE), null);
+  assert.strictEqual(packagePick({ default_client_package_id: null, packages: [] }, SINGAPORE), null);
 });
 
 test("BKG-36 more than one Eligible package offers a select, the Default payer chosen and Ineligible ones greyed with their reason", () => {
@@ -108,7 +128,7 @@ test("BKG-36 more than one Eligible package offers a select, the Default payer c
       pkg({ id: "rule", eligible: false, reason: "not_accepted" }),
       pkg({ id: "late", eligible: false, reason: "plan_expires_before_class" }),
     ],
-  });
+  }, SINGAPORE);
   assert.ok(pick);
   assert.strictEqual(pick.defaultId, "run");
   assert.deepStrictEqual(
@@ -126,6 +146,33 @@ test("BKG-36 more than one Eligible package offers a select, the Default payer c
   assert.strictEqual(pick.options[2]!.label, "Monthly Unlimited · Unlimited");
 });
 
+test("RFD-52 a member's package being refunded is greyed with that reason in the select, and a refused booking says so", () => {
+  const pick = packagePick({
+    default_client_package_id: "a",
+    packages: [pkg({ id: "going", eligible: false, reason: "package_refund_in_progress" }), pkg({ id: "a" }), pkg({ id: "b" })],
+  }, SINGAPORE);
+  assert.deepStrictEqual(pick!.options.map((o) => [o.id, o.disabled, o.note])[0], ["going", true, "Being refunded"]);
+  assert.strictEqual(
+    staffRefusalCopy("package_refund_in_progress"),
+    "This member's package is being refunded, so it can't be used.",
+  );
+});
+
 test("SCH-04 the capacity fields read attendance capacity and the waitlist apart", () => {
   assert.strictEqual(capacityLine({ waitlist: 5, onlineBooking: 10, buffer: 2 }), "Attendance capacity: 12 · Waitlist: 5");
+});
+
+test("ADM-04 a member search that failed says it could not search, and never that no members match", () => {
+  const base = { searchable: true, searching: false, failed: false, shown: 0 };
+  assert.equal(memberSearchNotice({ ...base, failed: true }), "failed");
+  assert.equal(memberSearchNotice({ ...base, failed: true, shown: 3 }), "failed");
+  assert.equal(memberSearchNotice(base), "none");
+});
+
+test("ADM-04 a member search says searching while it runs, and nothing before a term or when members are listed", () => {
+  const base = { searchable: true, searching: false, failed: false, shown: 0 };
+  assert.equal(memberSearchNotice({ ...base, searching: true }), "searching");
+  assert.equal(memberSearchNotice({ ...base, searching: true, shown: 2 }), null);
+  assert.equal(memberSearchNotice({ ...base, searchable: false }), null);
+  assert.equal(memberSearchNotice({ ...base, shown: 2 }), null);
 });

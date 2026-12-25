@@ -8,16 +8,22 @@ import {
   EmptyState,
   Input,
   Label,
+  LoadFailure,
   PageHeader,
   Select,
   Textarea,
 } from "@/components/ui";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { LeaveCalendar } from "@/components/leave-calendar";
 import { BalanceCard } from "@/components/leave/balance-card";
 import { DocumentButton, TransitionButton } from "@/components/leave/request-buttons";
+import { useSearchParams } from "next/navigation";
 import { useWorkspace } from "@/lib/workspace-context";
+import { requestParam } from "@/lib/attention";
+import { cn } from "@/lib/utils";
 import { openSignedUrl } from "@/lib/api";
-import { todayIso } from "@/lib/formatters";
+import { LATEST_DATE, todayIso } from "@/lib/formatters";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import {
   formatLeaveDayRange,
   leaveErrorMessage,
@@ -26,6 +32,7 @@ import {
   LEAVE_STATUS_TONE,
   LEAVE_TYPE_LABEL,
   OWN_LEAVE_PATH,
+  supportingDocumentAction,
   type ApiLeaveBalance,
   type ApiOwnLeaveRequest,
   type HalfDay,
@@ -59,6 +66,7 @@ interface ApiLeaveResponse {
 
 export function MyLeave() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [data, setData] = useState<ApiLeaveResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +100,8 @@ export function MyLeave() {
     try {
       setData(await api.get<ApiLeaveResponse>(OWN_LEAVE_PATH));
     } catch (err) {
-      setError(leaveErrorMessage(err, "Couldn't load your leave"));
+      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+      if (!answeredElsewhere(err)) setError(leaveErrorMessage(err, "Couldn't load your leave"));
     } finally {
       setLoading(false);
     }
@@ -101,6 +110,20 @@ export function MyLeave() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A link from the bell (`?request=<id>`) lands on that request: it is
+  // scrolled to and highlighted. An id that isn't in the list leaves the page
+  // as it is.
+  const wanted = requestParam(`?${useSearchParams().toString()}`);
+  const focusId = wanted && data?.requests.some((r) => r.id === wanted) ? wanted : null;
+  useEffect(() => {
+    if (!focusId || view !== "requests") return;
+    // The phone list and the desktop table both render; scroll to the one on screen.
+    const shown = Array.from(document.querySelectorAll<HTMLElement>(`[data-request-id="${focusId}"]`)).find(
+      (el) => el.offsetParent !== null,
+    );
+    shown?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusId, view, data]);
 
   /** The upload is its own call, so a document that is refused (wrong type,
    *  too big) never costs the request that was already filed. */
@@ -196,7 +219,7 @@ export function MyLeave() {
 
   // "Not started" mirrors the backend rule: a cancel is only offered for leave
   // that begins after today. The server refuses it either way.
-  const notStarted = (r: ApiOwnLeaveRequest) => r.start_date > todayIso();
+  const notStarted = (r: ApiOwnLeaveRequest) => r.start_date > todayIso(timezone);
   const canTransition = (r: ApiOwnLeaveRequest) =>
     r.status === "pending" || (r.status === "approved" && notStarted(r));
 
@@ -207,7 +230,8 @@ export function MyLeave() {
         description="Annual, medical and study leave, and what you have left this year. An admin approves or rejects each request."
       />
 
-      {error && (
+      {/* A failed re-read keeps the balances and requests already shown, and says so. */}
+      {error && data && (
         <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
           {error}
         </div>
@@ -239,7 +263,13 @@ export function MyLeave() {
         <div className="flex items-center justify-center py-16 text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
-      ) : !data ? null : (
+      ) : !data ? (
+        error ? (
+          <div className="rounded-xl border border-border bg-card shadow-soft">
+            <LoadFailure what="your leave" onRetry={load} />
+          </div>
+        ) : null
+      ) : (
         <>
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             {data.balances.map((b) => (
@@ -279,6 +309,7 @@ export function MyLeave() {
                   id="leave-start"
                   type="date"
                   required
+                  max={LATEST_DATE}
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
@@ -289,6 +320,7 @@ export function MyLeave() {
                   id="leave-end"
                   type="date"
                   min={startDate || undefined}
+                  max={LATEST_DATE}
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   placeholder="Same day"
@@ -373,7 +405,11 @@ export function MyLeave() {
                   phone, and a sideways-scrolling table hid the action off-screen. */}
               <ul className="divide-y divide-border md:hidden">
                 {data.requests.map((r) => (
-                  <li key={r.id} className="space-y-1.5 px-4 py-3 text-sm">
+                  <li
+                    key={r.id}
+                    data-request-id={r.id}
+                    className={cn("space-y-1.5 px-4 py-3 text-sm", focusId === r.id && "bg-accent/10")}
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <span className="min-w-0 break-words text-ink">
                         {formatLeaveDayRange(r.start_date, r.end_date)}
@@ -390,9 +426,9 @@ export function MyLeave() {
                     {r.decision_reason && (
                       <p className="break-words text-xs text-muted">Admin: {r.decision_reason}</p>
                     )}
-                    {(r.type !== "annual" || canTransition(r)) && (
+                    {(supportingDocumentAction(r) || canTransition(r)) && (
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        {r.type !== "annual" ? (
+                        {supportingDocumentAction(r) ? (
                           <DocumentButton
                             request={r}
                             className="-ml-1 min-h-10 px-1"
@@ -432,7 +468,11 @@ export function MyLeave() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {data.requests.map((r) => (
-                    <tr key={r.id} className="align-top hover:bg-warm/40">
+                    <tr
+                      key={r.id}
+                      data-request-id={r.id}
+                      className={cn("align-top hover:bg-warm/40", focusId === r.id && "bg-accent/10")}
+                    >
                       <td className="px-3 py-2.5">
                         <span className="text-ink">
                           {formatLeaveDayRange(r.start_date, r.end_date)}
@@ -447,17 +487,15 @@ export function MyLeave() {
                       </td>
                       <td className="px-3 py-2.5 text-muted">
                         {LEAVE_TYPE_LABEL[r.type]}
-                        {r.type !== "annual" && (
-                          <DocumentButton
-                            request={r}
-                            className="mt-0.5"
-                            onOpen={() => void openDocument(r.id)}
-                            onAttach={() => {
-                              setAttachTo(r.id);
-                              attachInput.current?.click();
-                            }}
-                          />
-                        )}
+                        <DocumentButton
+                          request={r}
+                          className="mt-0.5"
+                          onOpen={() => void openDocument(r.id)}
+                          onAttach={() => {
+                            setAttachTo(r.id);
+                            attachInput.current?.click();
+                          }}
+                        />
                       </td>
                       <td className="px-3 py-2.5 tabular-nums text-muted">{r.days}</td>
                       <td className="px-3 py-2.5">

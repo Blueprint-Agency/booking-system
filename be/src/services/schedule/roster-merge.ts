@@ -9,10 +9,10 @@
  * when the caller explicitly supplies `null` (= unpriced).
  *
  * Why it exists: the Payroll screen is where a supporting instructor's pay is
- * priced, and the Schedule screen used to rewrite the whole assignment table
- * with `paySgd: null` on every roster edit — silently wiping it. The merge is
- * the fix, and it lives here so the four scheduling modules can't each get it
- * slightly wrong.
+ * priced, and a Schedule screen that rewrote the whole assignment table with
+ * `paySgd: null` on every roster edit would silently wipe it. The merge
+ * prevents that, and it lives here so the four scheduling modules can't each
+ * get it slightly wrong.
  *
  * Kept free of imports so it stays checkable without a DB or a loaded env
  * (see roster-merge.test.ts). Refusals are returned rather than thrown for the
@@ -64,29 +64,11 @@ export interface RosterPatch {
   supportingInstructorIds?: string[]
 }
 
-export type RosterRefusal = 'supporting_instructor_duplicates_main'
+type RosterRefusal = 'supporting_instructor_duplicates_main'
 
-/**
- * Who on this merged roster has newly arrived with no pay on them.
- *
- * Nothing refuses on this any more: joining a roster without pay is allowed and
- * leaves the arrival Unpriced, cleared later through Finance's "Needs pay"
- * filter (be/docs/adr/0008-instructor-pay-is-optional-when-scheduling.md, which
- * reverses the required-pay rule of 0002). No production caller reads it now;
- * it stays as the pure statement of what "an unpriced arrival" is.
- *
- * It names ONLY instructors newly joining. Someone already on the event keeps
- * whatever is recorded for them, Unpriced included — never an invented figure.
- */
-export function unpricedArrivals(
-  existing: RosterEntry[],
-  roster: RosterEntry[],
-): RosterEntry[] {
-  const already = new Set(existing.map(e => e.instructorId))
-  return roster.filter(r => r.paySgd == null && !already.has(r.instructorId))
-}
+const uuidKey = (id: string): string => id.toLowerCase()
 
-export type RosterMergeResult =
+type RosterMergeResult =
   | { ok: true; roster: RosterEntry[] }
   | { ok: false; refusal: RosterRefusal }
 
@@ -101,12 +83,20 @@ export type RosterMergeResult =
  * them, and a departing main's pay does not stick to their replacement.
  */
 export function mergeRoster(existing: RosterEntry[], patch: RosterPatch): RosterMergeResult {
-  const recorded = new Map(existing.map(e => [e.instructorId, e.paySgd]))
+  const recorded = new Map(existing.map(e => [uuidKey(e.instructorId), e.paySgd]))
   /** Supplied value wins; otherwise the instructor keeps what is recorded for them. */
-  const payFor = (instructorId: string, supplied: number | null | undefined): number | null =>
-    supplied !== undefined ? supplied : (recorded.get(instructorId) ?? null)
+  const payFor = (key: string, supplied: number | null | undefined): number | null =>
+    supplied !== undefined ? supplied : (recorded.get(key) ?? null)
 
-  const mainId = patch.main?.instructorId ?? existing.find(e => e.role === 'main')?.instructorId
+  const spelling = new Map(existing.map(e => [uuidKey(e.instructorId), e.instructorId]))
+  const register = (instructorId: string): string => {
+    const key = uuidKey(instructorId)
+    if (!spelling.has(key)) spelling.set(key, instructorId)
+    return key
+  }
+
+  const named = patch.main?.instructorId ?? existing.find(e => e.role === 'main')?.instructorId
+  const mainId = named === undefined ? undefined : register(named)
 
   // Untouched supporting roster → re-state today's members with pay omitted, so
   // they fall through to carry-over like anyone else.
@@ -119,10 +109,8 @@ export function mergeRoster(existing: RosterEntry[], patch: RosterPatch): Roster
   // the same instructor doesn't erase a value given earlier in the same list.
   const bySupporting = new Map<string, number | null | undefined>()
   for (const s of supplied) {
-    bySupporting.set(
-      s.instructorId,
-      s.paySgd !== undefined ? s.paySgd : bySupporting.get(s.instructorId),
-    )
+    const key = register(s.instructorId)
+    bySupporting.set(key, s.paySgd !== undefined ? s.paySgd : bySupporting.get(key))
   }
 
   if (mainId !== undefined && bySupporting.has(mainId)) {
@@ -131,10 +119,10 @@ export function mergeRoster(existing: RosterEntry[], patch: RosterPatch): Roster
 
   const roster: RosterEntry[] = []
   if (mainId !== undefined) {
-    roster.push({ instructorId: mainId, role: 'main', paySgd: payFor(mainId, patch.main?.paySgd) })
+    roster.push({ instructorId: spelling.get(mainId)!, role: 'main', paySgd: payFor(mainId, patch.main?.paySgd) })
   }
-  for (const [instructorId, paySgd] of [...bySupporting].sort(([a], [b]) => a.localeCompare(b))) {
-    roster.push({ instructorId, role: 'supporting', paySgd: payFor(instructorId, paySgd) })
+  for (const [key, paySgd] of [...bySupporting].sort(([a], [b]) => a.localeCompare(b))) {
+    roster.push({ instructorId: spelling.get(key)!, role: 'supporting', paySgd: payFor(key, paySgd) })
   }
 
   return { ok: true, roster }

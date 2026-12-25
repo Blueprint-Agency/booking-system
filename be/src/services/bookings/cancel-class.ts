@@ -1,6 +1,6 @@
 /**
  * Cancels an entire class instance — bulk full refund to every confirmed booker.
- * See admin-restructure.md §10 (class detail) + §13 (inbox).
+ * See admin-restructure.md §10 (class detail).
  *
  * Two actors reach this, and they get the SAME outcome for members — only the
  * recorded provenance differs (`source`):
@@ -15,41 +15,52 @@
  * transaction; the class row is locked FOR UPDATE so it can't race in-flight bookings/cancels.
  */
 import { and, eq } from 'drizzle-orm'
-import { afterCommit, db } from '../../db'
+import { afterCommit, db, retryingTransaction } from '../../db'
 import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { bookings, cancellations } from '../../db/schema/bookings'
-import { inboxItems } from '../../db/schema/inbox'
-import { refundCredits } from '../packages/ledger'
+import { lockPackages, refundCredits } from '../packages/ledger'
 import { computeEventState } from '../policy/event-state'
 import { staffCancelInTime } from '../policy/evaluate-cancellation'
 import { now as clockNow } from '../../lib/clock'
 import { removeLineForCancelledClass } from '../waitlist/line'
 import { emailEveryAdmin } from '../notifications/send'
-import { sendClassCancelledByStudioEmails, type StudioCancelNotice } from '../notifications/send-booking-email'
-import { sgFormat } from '../../lib/time'
+import { sendClassCancelledByStudioEmails, sendClassCancelledToWaitlistEmails, type StudioCancelNotice } from '../notifications/send-booking-email'
+import { emailWhen } from '../notifications/email-dates'
+import { tenantTimezone } from '../tenants/tenants'
+import { activeAdminIds, recordUpdate, staffNameFor, studioWhen } from '../attention/updates'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
+import type { Tx } from '../schedule/roster'
+import { classSubject, readInstructors, recordSessionCancelledByAdmin } from '../attention/session-updates'
 
-export type CancelClassSource = 'admin' | 'instructor'
+type CancelClassSource = 'admin' | 'instructor'
 
-export interface CancelClassInput {
+interface CancelClassInput {
   classId: string
   actorStaffId: string
   /** Who is acting. Defaults to `admin` (the original caller). */
   source?: CancelClassSource
-  /** Required when `source` is `instructor`; stored on the inbox item. */
+  /** Required when `source` is `instructor`; it goes to every admin in their email. */
   reason?: string
 }
 
-export interface CancelClassResult {
+interface CancelClassResult {
   totalBookings: number
   refundedCount: number
 }
 
-const sgDateTime = sgFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
-
 export async function cancelClass(
+  tenantId: string,
+  input: CancelClassInput,
+): Promise<CancelClassResult> {
+  // A promotion that passes the head of a line by locks the next member's
+  // packages only once it reaches them, after the class's own.
+  return retryingTransaction('whole-class cancel', tx => cancelClassInTx(tx, tenantId, input))
+}
+
+export async function cancelClassInTx(
+  tx: Tx,
   tenantId: string,
   input: CancelClassInput,
 ): Promise<CancelClassResult> {
@@ -60,172 +71,181 @@ export async function cancelClass(
   // in the service (not the route) so no future caller can skip it.
   if (source === 'instructor' && !reason) throw new BadRequestError('reason_required')
 
-  const outcome = await db.transaction(async tx => {
-    const [cls] = await tx
-      .select({
-        id: classes.id,
-        lifecycle: classes.lifecycle,
-        mainInstructorId: classes.mainInstructorId,
-        startsAt: classes.startsAt,
-        endsAt: classes.endsAt,
-        classTypeId: classes.classTypeId,
-      })
-      .from(classes)
-      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
-      .for('update')
-      .limit(1)
-    if (!cls) throw new NotFoundError('class_not_found')
-    if (source === 'instructor' && cls.mainInstructorId !== actorStaffId) {
-      throw new ForbiddenError('not_main_instructor')
-    }
-    if (cls.lifecycle !== 'active') throw new ConflictError('class_not_active')
-
-    const now = clockNow()
-
-    // A class that has already finished can't be "cancelled" — that would refund
-    // every attendee for a class they sat through. Mid-session cancellation (state
-    // `ongoing`) stays allowed: the aircon really does break 10 minutes in.
-    const state = computeEventState({
-      startsAt: cls.startsAt,
-      endsAt: cls.endsAt,
-      lifecycle: cls.lifecycle,
-      now,
+  const [cls] = await tx
+    .select({
+      id: classes.id,
+      lifecycle: classes.lifecycle,
+      mainInstructorId: classes.mainInstructorId,
+      startsAt: classes.startsAt,
+      endsAt: classes.endsAt,
+      classTypeId: classes.classTypeId,
     })
-    if (state === 'completed') throw new ConflictError('class_completed')
+    .from(classes)
+    .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
+    .for('update')
+    .limit(1)
+  if (!cls) throw new NotFoundError('class_not_found')
+  if (source === 'instructor' && cls.mainInstructorId !== actorStaffId) {
+    throw new ForbiddenError('not_main_instructor')
+  }
+  if (cls.lifecycle !== 'active') throw new ConflictError('class_not_active')
 
-    // Flip the class.
-    await tx
-      .update(classes)
-      .set({ lifecycle: 'cancelled', cancelledAt: now, cancelledByStaffId: actorStaffId })
-      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
+  const now = clockNow()
 
-    // All confirmed bookings → cancel + refund.
-    const confirmed = await tx
-      .select({
-        id: bookings.id,
-        clientId: bookings.clientId,
-        clientPackageId: bookings.clientPackageId,
-        used: bookings.creditsOrSessionsUsed,
-      })
-      .from(bookings)
-      .where(
-        and(
-          eq(bookings.tenantId, tenantId),
-          eq(bookings.classId, classId),
-          eq(bookings.state, 'confirmed'),
-        ),
-      )
-      .for('update')
+  // A class that has already finished can't be "cancelled" — that would refund
+  // every attendee for a class they sat through. Mid-session cancellation (state
+  // `ongoing`) stays allowed: the aircon really does break 10 minutes in.
+  const state = computeEventState({
+    startsAt: cls.startsAt,
+    endsAt: cls.endsAt,
+    lifecycle: cls.lifecycle,
+    now,
+  })
+  if (state === 'completed') throw new ConflictError('class_completed')
 
-    // Whether the cancel came before the class window, as a staff cancel of
-    // one booking records it (#350): never acted on, every credit comes back.
-    const wasWithinWindow = await staffCancelInTime(tenantId, 'class', cls.startsAt, now)
+  // Flip the class.
+  await tx
+    .update(classes)
+    .set({ lifecycle: 'cancelled', cancelledAt: now, cancelledByStaffId: actorStaffId })
+    .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
 
-    let refundedCount = 0
-    const notices: StudioCancelNotice[] = []
-    for (const bk of confirmed) {
-      const used = bk.used ?? 0
-      const refundFired = used > 0 && !!bk.clientPackageId
-      notices.push({ bookingId: bk.id, returned: refundFired ? used : 0 })
+  // Everyone teaching it is told an admin cancelled it. An instructor
+  // cancelling their own class tells the admins by email, not the instructors.
+  if (source === 'admin') {
+    await recordSessionCancelledByAdmin(tenantId, {
+      actorStaffId,
+      kind: 'class',
+      sessionId: classId,
+      subject: await classSubject(tenantId, cls.classTypeId),
+      startsAt: cls.startsAt,
+      instructorIds: (await readInstructors(tenantId, 'class', classId)).instructorIds,
+    })
+  }
 
-      if (refundFired) {
-        // Ledger re-derives `active` — an emptied bundle refunded here is
-        // spendable again (it previously came back unusable).
-        await refundCredits(tx, {
-          tenantId,
-          clientId: bk.clientId,
-          clientPackageId: bk.clientPackageId!,
-          amount: used,
-          reason:
-            source === 'instructor'
-              ? 'instructor_class_cancellation_refund'
-              : 'admin_class_cancellation_refund',
-          cause: 'returned',
-          bookingId: bk.id,
-          actor: 'staff',
-          actedByStaffId: actorStaffId,
-        })
-        refundedCount++
-      }
+  // All confirmed bookings → cancel + refund.
+  const confirmed = await tx
+    .select({
+      id: bookings.id,
+      clientId: bookings.clientId,
+      clientPackageId: bookings.clientPackageId,
+      used: bookings.creditsOrSessionsUsed,
+    })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.classId, classId),
+        eq(bookings.state, 'confirmed'),
+      ),
+    )
+    .for('update')
+  await lockPackages(tx, tenantId, { packageIds: confirmed.flatMap(b => (b.clientPackageId ? [b.clientPackageId] : [])) })
 
-      await tx.insert(cancellations).values({
+  // Whether the cancel came before the class window, as a staff cancel of
+  // one booking records it: never acted on, every credit comes back.
+  const wasWithinWindow = await staffCancelInTime(tenantId, 'class', cls.startsAt, now)
+
+  let refundedCount = 0
+  const notices: StudioCancelNotice[] = []
+  for (const bk of confirmed) {
+    const used = bk.used ?? 0
+    // Ledger re-derives `active` — an emptied bundle refunded here is
+    // spendable again. Nothing goes back to
+    // a Voided package, the member has their money: the ledger says so under
+    // the package lock, and the booking settles `n_a`.
+    let refundFired = false
+    if (used > 0 && bk.clientPackageId) {
+      const { landed } = await refundCredits(tx, {
         tenantId,
-        bookingId: bk.id,
         clientId: bk.clientId,
-        kind: 'class',
-        source,
-        cancelledByStaffId: actorStaffId,
-        wasWithinWindow,
-        wasWithinCap: true,
-        refundFired,
+        clientPackageId: bk.clientPackageId,
+        amount: used,
+        reason:
+          source === 'instructor'
+            ? 'instructor_class_cancellation_refund'
+            : 'admin_class_cancellation_refund',
+        cause: 'returned',
+        bookingId: bk.id,
+        actor: 'staff',
+        actedByStaffId: actorStaffId,
+      })
+      refundFired = landed
+    }
+    if (refundFired) refundedCount++
+    notices.push({ bookingId: bk.id, returned: refundFired ? used : 0 })
+
+    await tx.insert(cancellations).values({
+      tenantId,
+      bookingId: bk.id,
+      clientId: bk.clientId,
+      kind: 'class',
+      source,
+      cancelledByStaffId: actorStaffId,
+      wasWithinWindow,
+      wasWithinCap: true,
+      refundFired,
+      cancelledAt: now,
+    })
+
+    await tx
+      .update(bookings)
+      .set({
+        state: 'cancelled',
+        refundOutcome: refundFired ? 'credit_returned' : 'n_a',
+        checkInState: 'n_a',
         cancelledAt: now,
       })
+      .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
+  }
 
-      await tx
-        .update(bookings)
-        .set({
-          state: 'cancelled',
-          refundOutcome: refundFired ? 'credit_returned' : 'n_a',
-          checkInState: 'n_a',
-          cancelledAt: now,
-        })
-        .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
-    }
-
-    // Nobody is left queued for a class that will not run (spec-waitlist.md §6).
-    await removeLineForCancelledClass(tx, tenantId, classId, actorStaffId, now)
-
-    // Inbox notification per §13. The instructor's reason is free text and
-    // lives here — the only place a cancellation carries one.
-    await tx.insert(inboxItems).values({
-      tenantId,
-      type: source === 'instructor' ? 'instructor_cancel_class' : 'admin_cancel_class_pt',
-      payload: {
-        kind: 'class',
-        classId,
-        cancelledByStaffId: actorStaffId,
-        totalBookings: confirmed.length,
-        refundedCount,
-        at: now.toISOString(),
-        ...(source === 'instructor' ? { reason } : {}),
-      },
-    })
-
-    return {
-      totalBookings: confirmed.length,
-      refundedCount,
-      startsAt: cls.startsAt,
-      classTypeId: cls.classTypeId,
-      notices,
-    }
-  })
+  // Nobody is left queued for a class that will not run (spec-waitlist.md §6).
+  // A member also booked on it and still waiting (booking settles the entry, so
+  // only an entry that predates that is both) is told once, by the booking's
+  // email.
+  const booked = new Set(confirmed.map(bk => bk.clientId))
+  const waiting = (await removeLineForCancelledClass(tx, tenantId, classId, actorStaffId, now)).filter(id => !booked.has(id))
 
   // Both once the request's transaction has committed (`afterCommit`), the
   // Admins first.
   if (source === 'instructor') {
+    // The bell's Update, in this transaction so it exists exactly when the
+    // cancel does. The admin who cancelled their own class through the
+    // instructor route is the actor and is left out.
+    const [type] = await tx
+      .select({ name: classTypes.name })
+      .from(classTypes)
+      .where(and(eq(classTypes.tenantId, tenantId), eq(classTypes.id, cls.classTypeId)))
+      .limit(1)
+    await recordUpdate(tenantId, 'class_cancelled_by_instructor', await activeAdminIds(tenantId, actorStaffId), {
+      classId,
+      className: type?.name ?? 'Class',
+      instructorName: await staffNameFor(tenantId, actorStaffId, 'An instructor'),
+      when: await studioWhen(tenantId, cls.startsAt),
+      reason,
+      refundedCount,
+    })
     afterCommit(() =>
       emailAdmins({
         tenantId,
-        classTypeId: outcome.classTypeId,
-        startsAt: outcome.startsAt,
+        classTypeId: cls.classTypeId,
+        startsAt: cls.startsAt,
         instructorStaffId: actorStaffId,
         reason,
-        refundedCount: outcome.refundedCount,
+        refundedCount,
       }),
     )
   }
 
-  // NTF-10: every member who was booked is told, whoever cancelled — the
-  // outcome for them is the same. Never throws.
-  afterCommit(() => sendClassCancelledByStudioEmails(tenantId, outcome.notices))
+  afterCommit(() => sendClassCancelledByStudioEmails(tenantId, notices))
+  if (waiting.length > 0) afterCommit(() => sendClassCancelledToWaitlistEmails(tenantId, classId, waiting))
 
-  return { totalBookings: outcome.totalBookings, refundedCount: outcome.refundedCount }
+  return { totalBookings: confirmed.length, refundedCount }
 }
 
 /**
  * Best-effort — runs after the transaction commits and never throws (the swallow
  * lives in `emailEveryAdmin`). A class that is already cancelled must not 500
- * because SMTP (or a missing template row on an unseeded database) misbehaved.
+ * because the mail misbehaved.
  */
 async function emailAdmins(args: {
   tenantId: string
@@ -253,7 +273,7 @@ async function emailAdmins(args: {
         .limit(1)
       return {
         class_name: type?.name ?? 'Class',
-        date: sgDateTime.format(args.startsAt),
+        date: emailWhen(await tenantTimezone(args.tenantId)).format(args.startsAt),
         instructor_name: instructor?.name ?? 'An instructor',
         reason: args.reason,
         refunded_count: String(args.refundedCount),

@@ -9,7 +9,7 @@ const run = Date.now().toString(36)
 const DOMAIN = `${run}.receipt-backfill.test`
 
 /**
- * Receipts for the sales made before Receipts existed (#394): the one-off CLI
+ * Receipts for the sales made before Receipts existed: the one-off CLI
  * `npm run receipts:backfill`, called here through its exported entry
  * function exactly as `main` calls it, against the test database.
  *
@@ -114,7 +114,7 @@ describe('the Receipt backfill', { skip: integrationTestsEnabled ? false : SKIP_
   async function freeTrial(at: Studio): Promise<string> {
     const [row] = await harness.db
       .insert(schema.classPackages)
-      .values({ tenantId: at.id, name: `Free trial ${trials++}`, kind: 'trial', status: 'active', credits: 1, validityDays: 14, priceSgd: '0.00' })
+      .values({ tenantId: at.id, name: `Free trial ${trials++}`, kind: 'credit_bundle', isTrial: true, status: 'active', credits: 1, validityDays: 14, priceSgd: '0.00' })
       .returning({ id: schema.classPackages.id })
     return row!.id
   }

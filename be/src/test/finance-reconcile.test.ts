@@ -1,0 +1,647 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
+import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
+
+/**
+ * Finance reconciled against what actually happened to the money: every sale
+ * in the period it was made, once, whatever happened to the member or to the
+ * payments afterwards. Over real HTTP, as the admin reads it.
+ */
+
+const run = Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)
+const DOMAIN = `${run}.finance-reconcile.test`
+const PROMO_CODE = `REC${run}`.toUpperCase()
+const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
+
+/**
+ * A random stretch of the 1970s: finance.test.ts sits in the 1990s,
+ * finance-entity.test.ts in the 1980s and payroll.test.ts in the 2000s, so no
+ * other file's rows fall inside a window read here.
+ */
+const BASE = Date.UTC(1972, 0, 1) + Math.floor(Math.random() * 1500) * DAY
+const at = (days: number, hours = 10) => new Date(BASE + days * DAY + hours * HOUR)
+const span = (from: number, to: number) => ({ from: at(from, 0).toISOString(), to: at(to, 0).toISOString() })
+
+/** Each scenario reads windows of its own, so none moves another's figures. */
+const PLAN_MONTH = span(0, 30)
+const ADDON_MONTH = span(30, 60)
+const DELETED_MONTH = span(100, 130)
+const PART_PAID_MONTH = span(200, 230)
+const TAGGED_ADDON_MONTH = span(330, 360)
+const TICKET_MONTH = span(400, 430)
+const OLDER_DELETION_MONTH = span(500, 530)
+const FIRST_ADDON_MONTH = span(600, 630)
+const SECOND_ADDON_MONTH = span(660, 690)
+const DUPLICATE_ADDON_MONTH = span(700, 730)
+const ATTACHED_ADDON_MONTH = span(800, 830)
+const REFUND_LOCATION_MONTH = span(900, 930)
+
+type Line = {
+  kind: string
+  type: string
+  id: string
+  occurred_at: string
+  variant: string | null
+  user_name: string | null
+  location_id: string | null
+  list_price_sgd: number | null
+  paid_sgd: number | null
+  discount_sgd: number | null
+  promo_code: string | null
+  refunded: boolean
+  method_label: string | null
+}
+type Totals = { gross_sgd: number; discounts_sgd: number; refunds_sgd: number; instructor_pay_sgd: number; net_sgd: number }
+type Ledger = { rows: Line[]; totals: Totals }
+
+describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+  let harness!: TestApp
+  let schema!: typeof import('../db/schema')
+  let tenantId!: string
+  let locationId!: string
+  let admin!: Record<string, string>
+
+  const emailFor = (handle: string) => `${handle}@${DOMAIN}`
+  /** A payment intent this file made, findable by `after` once its member is gone. */
+  const intent = () => `pi_rec_${run}_${randomUUID().slice(0, 8)}`
+
+  async function member(handle: string): Promise<string> {
+    const [row] = await harness.db
+      .insert(schema.clients)
+      .values({
+        tenantId,
+        authUserId: `reconcile-${randomUUID()}`,
+        email: emailFor(handle),
+        name: `${handle} ${run}`,
+        phone: '+6580000000',
+      })
+      .returning({ id: schema.clients.id })
+    return row!.id
+  }
+
+  /**
+   * Every Purchase and workshop this file makes, for `after`: once a member is
+   * permanently deleted their accounts rows are kept with nothing on them that
+   * says whose they were, so they cannot be found by the member or by a tag.
+   */
+  const made = { purchases: [] as string[], workshops: [] as string[] }
+
+  async function purchase(
+    clientId: string,
+    kind: 'class_package' | 'cross_location_add_on' | 'corporate_package' | 'workshop',
+    total: string,
+    opts: { status: 'paid' | 'refunded'; createdAt: Date; settledAt?: Date },
+  ): Promise<string> {
+    const [row] = await harness.db
+      .insert(schema.purchases)
+      .values({
+        tenantId,
+        clientId,
+        kind,
+        totalSgd: total,
+        amountPaidSgd: opts.status === 'refunded' ? '0.00' : total,
+        status: opts.status,
+        settledAt: opts.settledAt ?? opts.createdAt,
+        createdAt: opts.createdAt,
+        // What checkout leaves on one: ids, the member's among them.
+        metadata: { client_id: clientId },
+      })
+      .returning({ id: schema.purchases.id })
+    made.purchases.push(row!.id)
+    return row!.id
+  }
+
+  async function payment(
+    clientId: string,
+    purchaseId: string,
+    kind: 'class_package' | 'corporate_package' | 'workshop',
+    amount: string,
+    paidAt: Date,
+    opts: { refundedAt?: Date; clientPackageId?: string } = {},
+  ): Promise<string> {
+    const [row] = await harness.db
+      .insert(schema.stripePayments)
+      .values({
+        tenantId,
+        paymentIntentId: intent(),
+        purchaseId,
+        amountSgd: amount,
+        kind,
+        clientId,
+        clientPackageId: opts.clientPackageId ?? null,
+        status: opts.refundedAt ? 'refunded' : 'succeeded',
+        refundedAt: opts.refundedAt ?? null,
+        createdAt: paidAt,
+      })
+      .returning({ id: schema.stripePayments.id })
+    return row!.id
+  }
+
+  async function plan(
+    clientId: string,
+    purchasedAt: Date,
+    price: string,
+    opts: { unlimited?: boolean; addOn?: string; purchaseId: string; active?: boolean },
+  ): Promise<string> {
+    const [row] = await harness.db
+      .insert(schema.clientPackages)
+      .values({
+        tenantId,
+        clientId,
+        kind: opts.unlimited ? 'unlimited' : 'credit_bundle',
+        locationId: opts.unlimited ? locationId : null,
+        durationMonths: opts.unlimited ? 3 : null,
+        validityDays: opts.unlimited ? null : 30,
+        crossLocationPaidSgd: opts.addOn ?? null,
+        creditsOrSessionsRemaining: opts.unlimited ? null : 10,
+        purchaseId: opts.purchaseId,
+        active: opts.active ?? true,
+        purchasedAt,
+        listPriceSgd: price,
+        amountPaidSgd: price,
+      })
+      .returning({ id: schema.clientPackages.id })
+    return row!.id
+  }
+
+  async function ledger(query: Record<string, string>): Promise<Ledger> {
+    const res = await harness.app.request(`/api/v1/portal/admin/finance?${new URLSearchParams(query)}`, { headers: admin })
+    const text = await res.text()
+    assert.equal(res.status, 200, text)
+    return JSON.parse(text) as Ledger
+  }
+
+  const rowsOf = (l: Ledger, id: string, kind?: string) => l.rows.filter(r => r.id === id && (!kind || r.kind === kind))
+  const only = (l: Ledger, id: string, kind: string) => {
+    const found = rowsOf(l, id, kind)
+    assert.equal(found.length, 1, `one ${kind} row ${id}: ${JSON.stringify(l.rows)}`)
+    return found[0]!
+  }
+
+  before(async () => {
+    harness = await startTestApp()
+    schema = await import('../db/schema')
+    tenantId = harness.tenants.one.id
+    const [location] = await harness.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(eq(schema.locations.tenantId, tenantId))
+      .limit(1)
+    assert.ok(location, 'expected a seeded location')
+    locationId = location.id
+
+    const email = emailFor('admin')
+    admin = await harness.signInAs('staff', email, harness.tenants.one)
+    const [authUser] = await harness.db
+      .select({ id: schema.staffAuthUsers.id })
+      .from(schema.staffAuthUsers)
+      .where(eq(schema.staffAuthUsers.email, email))
+    await harness.db
+      .insert(schema.staffUsers)
+      .values({ tenantId, email, name: `Admin ${run}`, role: 'admin', status: 'active', authUserId: authUser!.id })
+  })
+
+  after(async () => {
+    if (!harness) return
+    const ours = `%@${DOMAIN}`
+    const staffIds = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
+    const intents = `pi_rec_${run}_%`
+    // Never empty, so `IN` always has something to list.
+    const nil = '00000000-0000-0000-0000-000000000000'
+    const purchaseIds = [nil, ...made.purchases]
+    const workshopIds = [nil, ...made.workshops]
+    await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
+    await harness.db.execute(sql`DELETE FROM stripe_payments WHERE payment_intent_id LIKE ${intents}`)
+    await harness.db.execute(
+      sql`DELETE FROM manual_adjustments WHERE client_package_id IN (SELECT id FROM client_packages WHERE purchase_id IN ${purchaseIds})`,
+    )
+    await harness.db.execute(sql`DELETE FROM client_packages WHERE purchase_id IN ${purchaseIds}`)
+    await harness.db.execute(sql`DELETE FROM merch_orders WHERE stripe_payment_intent_id LIKE ${intents}`)
+    await harness.db.execute(sql`DELETE FROM bookings WHERE workshop_id IN ${workshopIds}`)
+    // Those of the workshops too: deletion opens one for a ticket that had none.
+    await harness.db.execute(
+      sql`DELETE FROM purchases WHERE id IN ${purchaseIds} OR metadata->'workshop_ticket'->>'workshop_id' IN ${workshopIds}`,
+    )
+    await harness.db.execute(sql`DELETE FROM workshop_tiers WHERE workshop_id IN ${workshopIds}`)
+    await harness.db.execute(sql`DELETE FROM workshops WHERE id IN ${workshopIds}`)
+    await harness.db.execute(sql`DELETE FROM promo_codes WHERE code = ${PROMO_CODE}`)
+    await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
+    await harness.db.execute(sql`DELETE FROM staff_users WHERE email LIKE ${ours}`)
+    await harness.db.execute(sql`DELETE FROM staff_auth_users WHERE email LIKE ${ours}`)
+    await harness.close()
+  })
+
+  test('FIN-73 a Cross-Location Add-On bought on its own, a month after its plan, sits in the month it was bought, not the plan’s', async () => {
+    const mia = await member('mia')
+    const planPurchase = await purchase(mia, 'class_package', '300.00', { status: 'paid', createdAt: at(5) })
+    await payment(mia, planPurchase, 'class_package', '300.00', at(5))
+    // The plan's own sale, and an Add-On bought later on a Purchase of its own,
+    // whose payment names the plan (services/billing/webhook-handler.ts).
+    const planId = await plan(mia, at(5), '300.00', { unlimited: true, addOn: '45.00', purchaseId: planPurchase })
+    const addOnPurchase = await purchase(mia, 'cross_location_add_on', '45.00', { status: 'paid', createdAt: at(40) })
+    await payment(mia, addOnPurchase, 'class_package', '45.00', at(40), { clientPackageId: planId })
+
+    const planMonth = await ledger(PLAN_MONTH)
+    assert.equal(only(planMonth, planId, 'purchase').paid_sgd, 300)
+    assert.equal(rowsOf(planMonth, planId, 'addon').length, 0, 'the Add-On was not bought in the plan’s month')
+    assert.equal(planMonth.totals.gross_sgd, 300)
+
+    const addOnMonth = await ledger(ADDON_MONTH)
+    const addOn = only(addOnMonth, planId, 'addon')
+    assert.equal(addOn.occurred_at, at(40).toISOString(), 'on the date its own sale settled')
+    assert.equal(addOn.paid_sgd, 45)
+    assert.equal(addOn.refunded, false)
+    assert.equal(rowsOf(addOnMonth, planId, 'purchase').length, 0)
+    assert.equal(addOnMonth.totals.gross_sgd, 45)
+    assert.equal(addOnMonth.totals.net_sgd, 45)
+  })
+
+  test('FIN-73 an Add-On bought on its own and refunded is tagged refunded; the plan’s own Refund, which does not return it, does not tag it', async () => {
+    const noor = await member('noor')
+    // A plan refunded in full; its Add-On, bought later on its own Purchase, is not returned with it.
+    const refundedPlanPurchase = await purchase(noor, 'class_package', '200.00', { status: 'refunded', createdAt: at(306) })
+    await payment(noor, refundedPlanPurchase, 'class_package', '200.00', at(306), { refundedAt: at(350) })
+    const refundedPlan = await plan(noor, at(306), '200.00', {
+      unlimited: true,
+      addOn: '30.00',
+      purchaseId: refundedPlanPurchase,
+      active: false,
+    })
+    const keptAddOn = await purchase(noor, 'cross_location_add_on', '30.00', { status: 'paid', createdAt: at(341) })
+    await payment(noor, keptAddOn, 'class_package', '30.00', at(341), { clientPackageId: refundedPlan })
+
+    // A plan kept; its Add-On, bought on its own, refunded on its own.
+    const keptPlanPurchase = await purchase(noor, 'class_package', '250.00', { status: 'paid', createdAt: at(307) })
+    await payment(noor, keptPlanPurchase, 'class_package', '250.00', at(307))
+    const keptPlan = await plan(noor, at(307), '250.00', { unlimited: true, addOn: '20.00', purchaseId: keptPlanPurchase })
+    const refundedAddOn = await purchase(noor, 'cross_location_add_on', '20.00', { status: 'refunded', createdAt: at(342) })
+    const addOnRefund = await payment(noor, refundedAddOn, 'class_package', '20.00', at(342), {
+      clientPackageId: keptPlan,
+      refundedAt: at(345),
+    })
+
+    const l = await ledger(TAGGED_ADDON_MONTH)
+    assert.equal(only(l, refundedPlan, 'addon').refunded, false, 'the plan’s Refund returned none of it')
+    assert.equal(only(l, keptPlan, 'addon').refunded, true, 'its own Purchase was refunded')
+    assert.equal(only(l, addOnRefund, 'refund').paid_sgd, -20)
+    // Gross 30 + 20; Refunds 200 (the plan, on day 350) + 20 (the Add-On, on day 345).
+    assert.deepEqual(l.totals, { gross_sgd: 50, discounts_sgd: 0, refunds_sgd: 220, instructor_pay_sgd: 0, net_sgd: -170 })
+  })
+
+  const addOnRows = (l: Ledger) =>
+    l.rows
+      .filter(r => r.type === 'addon')
+      .map(r => [r.occurred_at, r.paid_sgd, r.refunded])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+
+  /** The period's tiles, off the list and off the overview, which must say the same. */
+  async function totalsOf(query: Record<string, string>): Promise<Totals> {
+    const { totals } = await ledger(query)
+    const res = await harness.app.request(`/api/v1/portal/admin/finance/overview?${new URLSearchParams(query)}`, { headers: admin })
+    const text = await res.text()
+    assert.equal(res.status, 200, text)
+    assert.deepEqual((JSON.parse(text) as { totals: Totals }).totals, totals)
+    return totals
+  }
+
+  /** What staff do on the member's profile: null removes the Add-On. */
+  async function setAddOn(clientId: string, planId: string, paid: number | null) {
+    const res = await harness.app.request(`/api/v1/portal/admin/clients/${clientId}/packages/${planId}/cross-location`, {
+      method: 'POST',
+      headers: { ...admin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paid_sgd: paid, reason: 'Counter' }),
+    })
+    assert.equal(res.status, 200, await res.text())
+  }
+
+  test('FIN-80 an Add-On bought, refunded, removed by staff and bought again at another price is two sales, each on its own date at its own price', async () => {
+    const ana = await member('ana')
+    const planPurchase = await purchase(ana, 'class_package', '300.00', { status: 'paid', createdAt: at(590) })
+    await payment(ana, planPurchase, 'class_package', '300.00', at(590))
+    // As staff's removal and the second sale left it: the column holds the second price.
+    const planId = await plan(ana, at(590), '300.00', { unlimited: true, addOn: '120.00', purchaseId: planPurchase })
+    const first = await purchase(ana, 'cross_location_add_on', '100.00', { status: 'refunded', createdAt: at(605) })
+    await payment(ana, first, 'class_package', '100.00', at(605), { clientPackageId: planId, refundedAt: at(610) })
+    const second = await purchase(ana, 'cross_location_add_on', '120.00', { status: 'paid', createdAt: at(665) })
+    await payment(ana, second, 'class_package', '120.00', at(665), { clientPackageId: planId })
+
+    assert.deepEqual(addOnRows(await ledger(FIRST_ADDON_MONTH)), [[at(605).toISOString(), 100, true]])
+    const firstMonth = { gross_sgd: 100, discounts_sgd: 0, refunds_sgd: 100, instructor_pay_sgd: 0, net_sgd: 0 }
+    assert.deepEqual(await totalsOf(FIRST_ADDON_MONTH), firstMonth)
+
+    assert.deepEqual(addOnRows(await ledger(SECOND_ADDON_MONTH)), [[at(665).toISOString(), 120, false]])
+    const secondMonth = { gross_sgd: 120, discounts_sgd: 0, refunds_sgd: 0, instructor_pay_sgd: 0, net_sgd: 120 }
+    assert.deepEqual(await totalsOf(SECOND_ADDON_MONTH), secondMonth)
+
+    // Both sales are filed where the plan is.
+    const both = span(600, 690)
+    const atLocation = await ledger({ ...both, location: locationId })
+    assert.deepEqual(addOnRows(atLocation).map(r => r[1]), [100, 120])
+    // And the first one's Refund beside them (FIN-83).
+    assert.deepEqual(atLocation.rows.map(r => r.kind).sort(), ['addon', 'addon', 'refund'])
+    assert.equal(new Set(atLocation.rows.map(r => `${r.kind}:${r.id}`)).size, 3, 'rows a table can tell apart')
+    assert.deepEqual(addOnRows(await ledger({ ...both, entity: 'none' })).map(r => r[1]), [100, 120])
+    assert.deepEqual(addOnRows(await ledger({ ...both, location: 'unattributed' })), [])
+
+    const res = await harness.app.request(`/api/v1/portal/admin/finance/export?${new URLSearchParams(both)}`, { headers: admin })
+    const lines = (await res.text()).split('\r\n').filter(line => line.includes(',addon,'))
+    assert.equal(lines.length, 2, 'and two lines of the CSV')
+
+    // Staff taking the Add-On away changes what the plan covers, not what was sold.
+    await setAddOn(ana, planId, null)
+    assert.deepEqual(await totalsOf(FIRST_ADDON_MONTH), firstMonth)
+    assert.deepEqual(await totalsOf(SECOND_ADDON_MONTH), secondMonth)
+  })
+
+  test('FIN-81 two payments for one Add-On are two sales until the duplicate is refunded, and Net then keeps the one the studio holds', async () => {
+    const dee = await member('dee')
+    const planPurchase = await purchase(dee, 'class_package', '300.00', { status: 'paid', createdAt: at(690) })
+    const planId = await plan(dee, at(690), '300.00', { unlimited: true, addOn: '50.00', purchaseId: planPurchase })
+    const kept = await purchase(dee, 'cross_location_add_on', '50.00', { status: 'paid', createdAt: at(705) })
+    await payment(dee, kept, 'class_package', '50.00', at(705), { clientPackageId: planId })
+    const duplicate = await purchase(dee, 'cross_location_add_on', '50.00', { status: 'paid', createdAt: at(706) })
+    const paidTwice = await payment(dee, duplicate, 'class_package', '50.00', at(706), { clientPackageId: planId })
+
+    assert.equal((await totalsOf(DUPLICATE_ADDON_MONTH)).net_sgd, 100, 'the studio holds both')
+
+    await harness.db.update(schema.purchases).set({ status: 'refunded', amountPaidSgd: '0.00' }).where(eq(schema.purchases.id, duplicate))
+    await harness.db
+      .update(schema.stripePayments)
+      .set({ status: 'refunded', refundedAt: at(708) })
+      .where(eq(schema.stripePayments.id, paidTwice))
+    assert.deepEqual(addOnRows(await ledger(DUPLICATE_ADDON_MONTH)), [
+      [at(705).toISOString(), 50, false],
+      [at(706).toISOString(), 50, true],
+    ])
+    assert.deepEqual(await totalsOf(DUPLICATE_ADDON_MONTH), {
+      gross_sgd: 100,
+      discounts_sgd: 0,
+      refunds_sgd: 50,
+      instructor_pay_sgd: 0,
+      net_sgd: 50,
+    })
+  })
+
+  test('FIN-82 an Add-On staff attach after the member’s own was refunded is listed on the plan’s date, and one staff only correct is not counted twice', async () => {
+    const lee = await member('lee')
+    const planPurchase = await purchase(lee, 'class_package', '300.00', { status: 'paid', createdAt: at(801) })
+    const planId = await plan(lee, at(801), '300.00', { unlimited: true, addOn: '40.00', purchaseId: planPurchase })
+    const own = await purchase(lee, 'cross_location_add_on', '40.00', { status: 'paid', createdAt: at(810) })
+    const ownPayment = await payment(lee, own, 'class_package', '40.00', at(810), { clientPackageId: planId })
+
+    await setAddOn(lee, planId, 45)
+    assert.deepEqual(addOnRows(await ledger(ATTACHED_ADDON_MONTH)), [[at(810).toISOString(), 45, false]], 'the sale, once, as staff corrected it')
+
+    await harness.db.update(schema.purchases).set({ status: 'refunded', amountPaidSgd: '0.00' }).where(eq(schema.purchases.id, own))
+    await harness.db
+      .update(schema.stripePayments)
+      .set({ status: 'refunded', refundedAt: at(812) })
+      .where(eq(schema.stripePayments.id, ownPayment))
+    await setAddOn(lee, planId, null)
+    assert.deepEqual(addOnRows(await ledger(ATTACHED_ADDON_MONTH)), [[at(810).toISOString(), 40, true]])
+
+    // The same price again, taken at the counter this time.
+    await setAddOn(lee, planId, 40)
+    const l = await ledger(ATTACHED_ADDON_MONTH)
+    assert.deepEqual(addOnRows(l), [
+      [at(801).toISOString(), 40, false],
+      [at(810).toISOString(), 40, true],
+    ])
+    assert.equal(new Set(l.rows.map(r => `${r.kind}:${r.id}`)).size, l.rows.length, 'every row can be told apart')
+    assert.deepEqual(l.totals, { gross_sgd: 380, discounts_sgd: 0, refunds_sgd: 40, instructor_pay_sgd: 0, net_sgd: 340 })
+  })
+
+  test('FIN-74 a permanently deleted member’s sales, Refund, Merch Order and corporate sale stay in Finance, in the same figures, naming nobody', async () => {
+    const sol = await member('sol')
+    const salePurchase = await purchase(sol, 'class_package', '120.00', { status: 'paid', createdAt: at(102) })
+    await payment(sol, salePurchase, 'class_package', '120.00', at(102))
+    const sale = await plan(sol, at(102), '120.00', { purchaseId: salePurchase })
+    const refundedPurchase = await purchase(sol, 'class_package', '80.00', { status: 'refunded', createdAt: at(103) })
+    const refund = await payment(sol, refundedPurchase, 'class_package', '80.00', at(103), { refundedAt: at(110) })
+    const refundedSale = await plan(sol, at(103), '80.00', { purchaseId: refundedPurchase, active: false })
+    const [merch] = await harness.db
+      .insert(schema.merchOrders)
+      .values({ tenantId, clientId: sol, title: `Mat ${run}`, amountSgd: '25.00', stripePaymentIntentId: intent(), createdAt: at(104) })
+      .returning({ id: schema.merchOrders.id })
+    const corporatePurchase = await purchase(sol, 'corporate_package', '500.00', { status: 'paid', createdAt: at(105) })
+    const corporate = await payment(sol, corporatePurchase, 'corporate_package', '500.00', at(105))
+
+    const rowKeys = (l: Ledger) => l.rows.map(r => `${r.kind}:${r.id}`).sort()
+    const expected = [
+      `purchase:${sale}`,
+      `purchase:${refundedSale}`,
+      `refund:${refund}`,
+      `merch:${merch!.id}`,
+      `corporate:${corporate}`,
+    ].sort()
+    // Gross 120 + 80 + 25 + 500; the 80 refunded on day 110.
+    const totals = { gross_sgd: 725, discounts_sgd: 0, refunds_sgd: 80, instructor_pay_sgd: 0, net_sgd: 645 }
+
+    const beforeDeletion = await ledger(DELETED_MONTH)
+    assert.deepEqual(rowKeys(beforeDeletion), expected)
+    assert.deepEqual(beforeDeletion.totals, totals)
+
+    const res = await harness.app.request(`/api/v1/portal/admin/clients/${sol}/permanently`, { method: 'DELETE', headers: admin })
+    assert.equal(res.status, 200, await res.text())
+
+    const afterDeletion = await ledger(DELETED_MONTH)
+    assert.deepEqual(rowKeys(afterDeletion), expected, 'every row is still listed')
+    assert.deepEqual(afterDeletion.totals, totals, 'a closed month does not restate itself')
+    assert.ok(afterDeletion.rows.every(r => r.user_name === null), 'and none of them names the member')
+  })
+
+  test('FIN-76 a permanently deleted member’s workshop tickets stay in Finance, in the same figures and under the workshop’s Location, while their bookings go', async () => {
+    const ivy = await member('ivy')
+    const [staffRow] = await harness.db
+      .select({ id: schema.staffUsers.id })
+      .from(schema.staffUsers)
+      .where(eq(schema.staffUsers.email, emailFor('admin')))
+    const [workshop] = await harness.db
+      .insert(schema.workshops)
+      .values({ tenantId, name: `Reconcile workshop ${run}`, locationId, createdByStaffId: staffRow!.id })
+      .returning({ id: schema.workshops.id })
+    made.workshops.push(workshop!.id)
+    const [tier] = await harness.db
+      .insert(schema.workshopTiers)
+      .values({ tenantId, workshopId: workshop!.id, name: 'Full', regularPriceSgd: '90.00', ord: 1 })
+      .returning({ id: schema.workshopTiers.id })
+    const [code] = await harness.db
+      .insert(schema.promoCodes)
+      .values({
+        tenantId,
+        code: PROMO_CODE,
+        label: `Reconcile code ${run}`,
+        kind: 'amount',
+        amountOffSgd: '9.00',
+        appliesToAll: true,
+        createdByStaffId: staffRow!.id,
+      })
+      .returning({ id: schema.promoCodes.id })
+
+    const ticket = async (list: string, paid: string, bookedAt: Date, opts: { purchaseId?: string; promoCodeId?: string } = {}) => {
+      await harness.db.insert(schema.bookings).values({
+        tenantId,
+        clientId: ivy,
+        kind: 'workshop',
+        workshopId: workshop!.id,
+        workshopTierId: tier!.id,
+        listPriceSgd: list,
+        amountPaidSgd: paid,
+        appliedPromoCodeId: opts.promoCodeId ?? null,
+        purchaseId: opts.purchaseId ?? null,
+        bookedAt,
+        qrToken: `rec-${randomUUID()}`,
+        code: `RC-${randomUUID().slice(0, 6).toUpperCase()}`,
+      })
+    }
+    // Sold here with a Promo Code; sold here and refunded; and one brought over
+    // from the studio's old system, whose booking has no Purchase behind it.
+    const sold = await purchase(ivy, 'workshop', '81.00', { status: 'paid', createdAt: at(402) })
+    await payment(ivy, sold, 'workshop', '81.00', at(402))
+    await ticket('90.00', '81.00', at(402), { purchaseId: sold, promoCodeId: code!.id })
+    const returned = await purchase(ivy, 'workshop', '50.00', { status: 'refunded', createdAt: at(403) })
+    await payment(ivy, returned, 'workshop', '50.00', at(403), { refundedAt: at(409) })
+    await ticket('50.00', '50.00', at(403), { purchaseId: returned })
+    await ticket('70.00', '65.00', at(404))
+
+    // The rows as a bookkeeper reads them: everything but whose they were, and
+    // the row's own key, which was the deleted booking's.
+    const read = (l: Ledger) =>
+      l.rows.map(({ id: _id, user_name: _name, ...figures }) => figures).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))
+    const totals = { gross_sgd: 210, discounts_sgd: 14, refunds_sgd: 50, instructor_pay_sgd: 0, net_sgd: 146 }
+    const atLocation = { ...TICKET_MONTH, location: locationId }
+
+    const before = await ledger(TICKET_MONTH)
+    const beforeAtLocation = await ledger(atLocation)
+    assert.equal(before.rows.length, 4, 'three tickets and a Refund')
+    assert.deepEqual(before.totals, totals)
+    assert.equal(beforeAtLocation.rows.length, 4, 'the tickets, and the Refund of one, sit under the workshop’s Location')
+
+    const res = await harness.app.request(`/api/v1/portal/admin/clients/${ivy}/permanently`, { method: 'DELETE', headers: admin })
+    assert.equal(res.status, 200, await res.text())
+
+    const afterDeletion = await ledger(TICKET_MONTH)
+    assert.deepEqual(read(afterDeletion), read(before), 'every ticket is still listed as it was')
+    assert.deepEqual(afterDeletion.totals, totals, 'a closed month does not restate itself')
+    assert.deepEqual(read(await ledger(atLocation)), read(beforeAtLocation), 'and still under the workshop’s Location')
+    assert.ok(afterDeletion.rows.every(r => r.user_name === null), 'none of them names the member')
+
+    // The retention rule still holds: the bookings are gone, so no roster, seat
+    // count or attendance has a nameless place in it, and nothing kept is theirs.
+    const bookingsLeft = await harness.db
+      .select({ id: schema.bookings.id })
+      .from(schema.bookings)
+      .where(eq(schema.bookings.workshopId, workshop!.id))
+    assert.deepEqual(bookingsLeft, [])
+    const kept = await harness.db.execute(
+      sql`SELECT * FROM purchases WHERE id IN ${[sold, returned]} OR metadata->'workshop_ticket'->>'workshop_id' = ${workshop!.id}`,
+    )
+    assert.equal(kept.length, 3)
+    for (const row of kept) {
+      const text = JSON.stringify(row)
+      for (const personal of [ivy, `ivy ${run}`, emailFor('ivy'), '+6580000000']) {
+        assert.ok(!text.includes(personal), `a kept Purchase still holds ${personal}: ${text}`)
+      }
+    }
+  })
+
+  test('FIN-77 a workshop sale of a member deleted before their tickets were kept is listed off its Purchase', async () => {
+    // As such a deletion left it: no booking, no member, and nothing in the
+    // metadata. The lines still say what it was priced at and sold for.
+    const [row] = await harness.db
+      .insert(schema.purchases)
+      .values({
+        tenantId,
+        clientId: null,
+        kind: 'workshop',
+        totalSgd: '81.00',
+        amountPaidSgd: '81.00',
+        status: 'paid',
+        settledAt: at(505),
+        createdAt: at(504),
+        metadata: {},
+        lines: [
+          { description: 'Breathwork day', quantity: 1, listPriceSgd: '90.00', discountSgd: '9.00', discounts: [], amountSgd: '81.00' },
+        ],
+      })
+      .returning({ id: schema.purchases.id })
+    made.purchases.push(row!.id)
+
+    const l = await ledger(OLDER_DELETION_MONTH)
+    const ticket = only(l, row!.id, 'workshop_ticket')
+    assert.equal(ticket.occurred_at, at(505).toISOString())
+    assert.equal(ticket.variant, 'Breathwork day')
+    assert.deepEqual([ticket.list_price_sgd, ticket.paid_sgd, ticket.discount_sgd], [90, 81, 9])
+    assert.equal(ticket.user_name, null)
+    assert.deepEqual(l.totals, { gross_sgd: 90, discounts_sgd: 9, refunds_sgd: 0, instructor_pay_sgd: 0, net_sgd: 81 })
+  })
+
+  test('FIN-83 a Refund sits under its sale’s Location, so a Location’s Net has the return taken off; one of a sale with no Location stays Unattributed', async () => {
+    const lee = await member('lee-refunds')
+    // A plan with a Home Location, refunded in full.
+    const planPurchase = await purchase(lee, 'class_package', '200.00', { status: 'refunded', createdAt: at(902) })
+    const planRefund = await payment(lee, planPurchase, 'class_package', '200.00', at(902), { refundedAt: at(910) })
+    await plan(lee, at(902), '200.00', { unlimited: true, purchaseId: planPurchase, active: false })
+    // A plan kept, whose Add-On was bought on its own and refunded on its own.
+    const keptPurchase = await purchase(lee, 'class_package', '300.00', { status: 'paid', createdAt: at(903) })
+    await payment(lee, keptPurchase, 'class_package', '300.00', at(903))
+    const kept = await plan(lee, at(903), '300.00', { unlimited: true, addOn: '40.00', purchaseId: keptPurchase })
+    const addOnPurchase = await purchase(lee, 'cross_location_add_on', '40.00', { status: 'refunded', createdAt: at(904) })
+    const addOnRefund = await payment(lee, addOnPurchase, 'class_package', '40.00', at(904), {
+      clientPackageId: kept,
+      refundedAt: at(911),
+    })
+    // A credit pack names no Location, so neither does its Refund.
+    const packPurchase = await purchase(lee, 'class_package', '90.00', { status: 'refunded', createdAt: at(905) })
+    const packRefund = await payment(lee, packPurchase, 'class_package', '90.00', at(905), { refundedAt: at(912) })
+    await plan(lee, at(905), '90.00', { purchaseId: packPurchase, active: false })
+    // Sold before the studio came to the platform: refunded with no payment here.
+    const migrated = await purchase(lee, 'class_package', '70.00', { status: 'refunded', createdAt: at(906) })
+    await harness.db.update(schema.purchases).set({ refundedAt: at(913) }).where(eq(schema.purchases.id, migrated))
+    await plan(lee, at(906), '70.00', { unlimited: true, purchaseId: migrated, active: false })
+
+    const here = await ledger({ ...REFUND_LOCATION_MONTH, location: locationId })
+    for (const [id, amount] of [[planRefund, -200], [addOnRefund, -40], [migrated, -70]] as const) {
+      const row = only(here, id, 'refund')
+      assert.equal(row.location_id, locationId)
+      assert.equal(row.paid_sgd, amount)
+    }
+    assert.equal(rowsOf(here, packRefund).length, 0)
+    // Sold 200 + 300 + 40 + 70, returned 200 + 40 + 70: only the plan kept is left.
+    assert.deepEqual(here.totals, { gross_sgd: 610, discounts_sgd: 0, refunds_sgd: 310, instructor_pay_sgd: 0, net_sgd: 300 })
+
+    const nowhere = await ledger({ ...REFUND_LOCATION_MONTH, location: 'unattributed' })
+    assert.equal(only(nowhere, packRefund, 'refund').location_id, null)
+    assert.deepEqual(nowhere.totals, { gross_sgd: 90, discounts_sgd: 0, refunds_sgd: 90, instructor_pay_sgd: 0, net_sgd: 0 })
+  })
+
+  test('FIN-78 the CSV export starts with a UTF-8 byte-order mark, so Excel reads its names and dashes as written', async () => {
+    const res = await harness.app.request(`/api/v1/portal/admin/finance/export?${new URLSearchParams(PLAN_MONTH)}`, { headers: admin })
+    assert.equal(res.status, 200)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf])
+    assert.equal(new TextDecoder().decode(bytes.slice(3, 12)), 'date,time', 'then the header, once')
+  })
+
+  test('FIN-75 a part payment returned while its Purchase was still open is no Refund once the Purchase is paid in full', async () => {
+    const kai = await member('kai')
+    // Part-paid by one card on day 202, that card given back from the provider's
+    // dashboard on day 204 while the Purchase was still open (it then counts for
+    // nothing towards the Balance, PAY-62), and the whole price paid by another
+    // card on day 206, which settled it and granted the plan.
+    const partPaid = await purchase(kai, 'class_package', '200.00', { status: 'paid', createdAt: at(201), settledAt: at(206) })
+    const returned = await payment(kai, partPaid, 'class_package', '80.00', at(202), { refundedAt: at(204) })
+    await payment(kai, partPaid, 'class_package', '200.00', at(206))
+    const sale = await plan(kai, at(206), '200.00', { purchaseId: partPaid })
+
+    const l = await ledger(PART_PAID_MONTH)
+    assert.equal(rowsOf(l, returned).length, 0, 'the money went back before the sale existed: it was never revenue')
+    const row = only(l, sale, 'purchase')
+    assert.equal(row.paid_sgd, 200)
+    assert.equal(row.refunded, false, 'the sale itself was never refunded')
+    assert.deepEqual(l.totals, { gross_sgd: 200, discounts_sgd: 0, refunds_sgd: 0, instructor_pay_sgd: 0, net_sgd: 200 })
+  })
+})

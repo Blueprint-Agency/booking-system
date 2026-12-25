@@ -18,6 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { Avatar } from "@/components/ui/avatar";
 import { Portal } from "@/components/ui/portal";
 import {
   BTN_BOOK,
@@ -29,17 +30,10 @@ import {
   OVERLAY_HEADER,
   OVERLAY_PANEL,
 } from "@/components/ui/styles";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { apiErrorCode, useApi } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
-import {
-  fetchMemberClass,
-  fetchPublicClass,
-  formatClassTime,
-  type ApiClassCard,
-  type ApiClassDetail,
-  type ApiMemberClassDetail,
-} from "@/lib/classes";
+import { fetchMemberClass, fetchPublicClass, type ApiClassCard, type ApiClassDetail, type ApiInstructorRef, type ApiMemberClassDetail } from "@/lib/classes";
 import { classLength, seatsLine } from "@/lib/class-detail";
 import { classCancelWindowLine } from "@/lib/cancellation-copy";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
@@ -49,6 +43,9 @@ import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import type { ClassAction, WaitlistPlace } from "@/lib/waitlist";
 import { clashNote, type ApiClash } from "@/lib/clash";
+import { formatClassTime, formatDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { packagesHref, type PublicEntity } from "@/lib/entities";
 
 type Load =
   | { state: "loading" }
@@ -103,6 +100,7 @@ export function ClassDetailOverlay({
   onNoneAccepted: () => void;
   onClose: () => void;
 }) {
+  const tz = useStudioZone();
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
   const api = useApi();
@@ -172,7 +170,7 @@ export function ClassDetailOverlay({
                 {cls.class_type.name}
               </h2>
               <p className="mt-1 text-sm font-medium text-ink/80 tabular-nums">
-                {formatDate(cls.starts_at)} · {formatClassTime(cls.starts_at)} – {formatClassTime(cls.ends_at)}
+                {formatDate(tz, cls.starts_at)} · {formatClassTime(tz, cls.starts_at)} – {formatClassTime(tz, cls.ends_at)}
                 <span className="text-muted"> · {classLength(cls.starts_at, cls.ends_at)}</span>
               </p>
             </div>
@@ -215,10 +213,13 @@ export function ClassDetailOverlay({
 
             <dl className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
               <Fact icon={<UserRound />} label="Instructor">
-                {cls.instructor.name}
-                {supporting.length > 0 && (
-                  <span className="block text-muted">with {supporting.map((s) => s.name).join(", ")}</span>
-                )}
+                <span className="mt-1 flex flex-col gap-1.5">
+                  <InstructorLine instructor={cls.instructor} />
+                  {supporting.length > 0 && <span className="text-xs text-muted">with</span>}
+                  {supporting.map((s) => (
+                    <InstructorLine key={s.id} instructor={s} />
+                  ))}
+                </span>
               </Fact>
               {location && (
                 <Fact icon={<MapPin />} label="Location">
@@ -274,7 +275,7 @@ export function ClassDetailOverlay({
             <button type="button" onClick={onClose} className={BTN_SECONDARY}>
               Close
             </button>
-            <PrimaryAction action={action} joining={joining} onBook={onBook} onJoinWaitlist={onJoinWaitlist} />
+            <PrimaryAction action={action} entity={cls.entity} joining={joining} onBook={onBook} onJoinWaitlist={onJoinWaitlist} />
           </div>
         </div>
       </div>
@@ -283,6 +284,19 @@ export function ClassDetailOverlay({
 }
 
 /** One labelled fact about the class, with its icon. Booked-class detail on My bookings wears the same. */
+function InstructorLine({ instructor }: { instructor: ApiInstructorRef }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Avatar
+        name={instructor.name}
+        photoUrl={instructor.photo_url}
+        className="h-8 w-8 bg-ink/[0.08] text-[11px] text-ink/60"
+      />
+      <span className="min-w-0 break-words">{instructor.name}</span>
+    </span>
+  );
+}
+
 export function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 gap-3">
@@ -307,11 +321,12 @@ function StateBanner({
   myEntry: WaitlistPlace | null;
   clash: ApiClash | null;
 }) {
+  const tz = useStudioZone();
   if (action === "clash" && clash) {
     return (
       <p className="mb-4 flex items-start gap-2 rounded-xl bg-ink/[0.04] px-4 py-3 text-sm text-ink">
         <CalendarX className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden />
-        <span>{clashNote(clash)}</span>
+        <span>{clashNote(clash, tz)}</span>
       </p>
     );
   }
@@ -339,6 +354,7 @@ function StateBanner({
  * Signed out: what signing in would show.
  */
 function MyPackages({ detail, isSignedIn }: { detail: ApiClassDetail | ApiMemberClassDetail; isSignedIn: boolean }) {
+  const tz = useStudioZone();
   if (!isSignedIn || !isMemberDetail(detail)) {
     return (
       <p className="mt-3 rounded-xl bg-ink/[0.04] px-4 py-3 text-sm text-ink">
@@ -352,8 +368,8 @@ function MyPackages({ detail, isSignedIn }: { detail: ApiClassDetail | ApiMember
   if (detail.my_packages.length === 0) {
     return (
       <p className="mt-3 rounded-xl bg-ink/[0.04] px-4 py-3 text-sm text-ink">
-        You don&apos;t hold a class package yet.{" "}
-        <Link href="/packages" className="font-semibold underline underline-offset-2">
+        {detail.entity ? `You don't hold a ${detail.entity.name} package yet.` : "You don't hold a class package yet."}{" "}
+        <Link href={packagesHref(detail.entity)} className="font-semibold underline underline-offset-2">
           See packages
         </Link>
       </p>
@@ -380,7 +396,7 @@ function MyPackages({ detail, isSignedIn }: { detail: ApiClassDetail | ApiMember
               <span className={cn("block text-sm font-medium break-words", p.eligible ? "text-ink" : "text-ink/70")}>
                 {p.name}
               </span>
-              <span className="block text-xs text-muted">{packageMeta(p)}</span>
+              <span className="block text-xs text-muted">{packageMeta(p, tz)}</span>
               {reason && <span className="mt-0.5 block text-xs text-ink/70">{reason}</span>}
             </span>
           </li>
@@ -393,11 +409,14 @@ function MyPackages({ detail, isSignedIn }: { detail: ApiClassDetail | ApiMember
 /** The row's own action, at the foot of the overlay. */
 function PrimaryAction({
   action,
+  entity,
   joining,
   onBook,
   onJoinWaitlist,
 }: {
   action: ClassAction;
+  /** The class's Entity: where "See packages" goes. */
+  entity: PublicEntity | null | undefined;
   joining: boolean;
   onBook: () => void;
   onJoinWaitlist: () => void;
@@ -427,7 +446,7 @@ function PrimaryAction({
       );
     case "not_accepted":
       return (
-        <Link href="/packages" className={BTN_PRIMARY}>
+        <Link href={packagesHref(entity)} className={BTN_PRIMARY}>
           See packages
         </Link>
       );

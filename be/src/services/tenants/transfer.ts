@@ -14,10 +14,12 @@ import { upgradeArchiveRows } from './transfer-upgrade'
 import { ARCHIVE_VERSION, type ArchivedPasswords, type TenantArchive, type TenantManifest } from './transfer-shape'
 import { forgetCachedMailIdentity } from './mail-identity'
 import { loadTenantById } from './tenants'
+import { currentZoneName } from './time-zone'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { DEFAULT_RECEIPT_PREFIX } from '../receipts/snapshot'
+import { newAddressToken } from '../classpass/settings'
 
-/** The `tenant_settings` columns that hold the studio's Business details (#391, #398). */
+/** The `tenant_settings` columns that hold the studio's Business details. */
 const RECEIPT_DETAIL_COLUMNS = [
   'business_name',
   'receipt_prefix',
@@ -25,12 +27,6 @@ const RECEIPT_DETAIL_COLUMNS = [
   'receipt_address',
   'receipt_footer',
 ] as const
-
-// Re-exported so a caller that already reaches for the service keeps working.
-// The declarations live in `transfer-shape.ts`, which carries no database
-// import — see the note there.
-export { ARCHIVE_VERSION, ArchiveError } from './transfer-shape'
-export type { TenantArchive, TenantManifest } from './transfer-shape'
 
 /**
  * Everything a studio is, out of the database and back into it.
@@ -107,7 +103,7 @@ export async function tenantTableOrder() {
  * when the platform administrator asks for them by name (`by`, for the
  * studio's audit log). Off unless asked — see `readPasswords`.
  */
-export type ExportOptions = { includePasswords?: false } | { includePasswords: true; by: string }
+type ExportOptions = { includePasswords?: false } | { includePasswords: true; by: string }
 
 /** Read one studio out of the database, whole. */
 export async function exportTenant(tenantId: string, options: ExportOptions = {}): Promise<TenantArchive> {
@@ -165,7 +161,7 @@ export async function exportTenant(tenantId: string, options: ExportOptions = {}
       ;[settings] = await db.execute<Record<string, unknown>>(
         sql`SELECT * FROM current_tenant_settings()`,
       )
-      // The receipt details (#391) are columns the app may read directly, so
+      // The receipt details are columns the app may read directly, so
       // they come out beside the reader's row rather than through it.
       if (settings) {
         const [receipt] = await db.execute<Record<string, unknown>>(sql`
@@ -259,14 +255,14 @@ async function readPasswords(): Promise<ArchivedPasswords> {
  * only ever goes up. `phase` is what it is doing now, for a label.
  */
 export type ImportPhase = 'checking' | 'clearing' | 'accounts' | 'writing' | 'linking' | 'settings' | 'committing'
-export type ImportProgress = { phase: ImportPhase; processed: number; total: number }
+type ImportProgress = { phase: ImportPhase; processed: number; total: number }
 /**
  * Called synchronously from inside the import's transaction, often — once per
  * batch and once per row in the per-row phases. A listener must be cheap and
  * must not reach the database through `db`, which is the import's own
  * transaction here: anything it writes there is invisible until the commit.
  */
-export type ImportProgressListener = (progress: ImportProgress) => void
+type ImportProgressListener = (progress: ImportProgress) => void
 
 /**
  * How an archive meets the studio it is written to.
@@ -276,11 +272,11 @@ export type ImportProgressListener = (progress: ImportProgress) => void
  *  - `replace` — the studio's rows are deleted and the archive's written in
  *    their place, in one transaction. What the archive cannot supply is kept:
  *    its people's logins, its settings, its payment credentials and the Tenant
- *    row itself (#339). The operator repeats the studio's Slug to confirm it.
+ *    row itself. The operator repeats the studio's Slug to confirm it.
  */
 export type ImportMode = 'restore' | 'replace'
 
-export type ImportOptions =
+type ImportOptions =
   | {
       mode?: 'restore'
       /** The platform administrator's email, for the audit entry an archive carrying passwords writes. */
@@ -298,11 +294,12 @@ export type ImportOptions =
  * What a replace leaves alone although it has a `tenant_id` and travels in an
  * archive: the studio's own payment account. A build of the studio's rows is
  * no reason to change whose account its money lands in, and a platform export
- * of another studio would otherwise hand this one that studio's keys.
+ * of another studio would otherwise hand this one that studio's keys. Nor is it
+ * a reason to change the ClassPass address the studio's Gmail forwards to.
  */
-const KEPT_ON_REPLACE = new Set(['tenant_payment_credentials'])
+const KEPT_ON_REPLACE = new Set(['tenant_payment_credentials', 'classpass_settings'])
 
-export type ImportSummary = {
+type ImportSummary = {
   mode: ImportMode
   /** Rows written, per table. */
   written: Record<string, number>
@@ -393,7 +390,7 @@ const ACCOUNT_TABLES = { clients: 'client', staff_users: 'staff' } as const
  * renumbering is only to references held outside this database, and only a
  * studio being restored in place has any.
  *
- * **A replace (#339) is the other way in, and is not a merge.** Instead of
+ * **A replace is the other way in, and is not a merge.** Instead of
  * refusing a studio that has rows, it deletes them — children first, in the
  * same transaction as the writes, so a failure part-way leaves the studio as it
  * was — and then writes the archive exactly as a restore would, ids kept by the
@@ -441,8 +438,26 @@ export async function importTenant(
       `this archive was built for ${archive.manifest.tenant.slug}, not ${target.slug} — rebuild it with the target's slug`,
     )
   }
+  // A studio's zone is fixed when it is created and no route changes it, while
+  // the archive's classes, leave days and Term dates were all written on the
+  // clock of the zone it names. Restored into a studio on another clock, they
+  // would read hours off for good, so the import is refused rather than the
+  // studio moved. An archive that names no zone (one built before the manifest
+  // carried it) has nothing to compare.
+  const archiveZone = archive.manifest.tenant.timezone
+  if (
+    typeof archiveZone === 'string' &&
+    archiveZone &&
+    currentZoneName(archiveZone) !== currentZoneName(target.timezone)
+  ) {
+    throw new ConflictError('archive_timezone_mismatch', {
+      message: `this archive was taken on ${archiveZone} time, but ${target.slug} is on ${target.timezone}; a studio's time zone cannot be changed, so create the studio to restore into on ${archiveZone}`,
+      archive_timezone: archiveZone,
+      studio_timezone: target.timezone,
+    })
+  }
   // An export names each person's login on their row, and has since the user
-  // import (#120). A row that names none is from an archive older than that, and
+  // import. A row that names none is from an archive older than that, and
   // is refused by name before anything is written, as it always was — even
   // though the id it would have named is replaced below.
   for (const table of builtOutside ? [] : Object.keys(ACCOUNT_TABLES)) {
@@ -467,6 +482,19 @@ export async function importTenant(
   // view of the archive rather than in the caller's object — brought up to the
   // current schema first, for an archive taken before a column moved.
   const rows = upgradeArchiveRows(archive.rows, { tenantName: archive.manifest.tenant.name })
+  // A ClassPass address is the inbound webhook's routing key, unique across the
+  // platform. A restored studio gets a fresh one, so it never shares an
+  // address with the studio it came from; Gmail's code and confirmation link
+  // belonged to the old address, so they go too.
+  if (rows.classpass_settings) {
+    rows.classpass_settings = rows.classpass_settings.map(row => ({
+      ...row,
+      address_token: newAddressToken(),
+      gmail_confirmation_code: null,
+      gmail_confirmation_link: null,
+      gmail_confirmation_at: null,
+    }))
+  }
   // A replace keeps the studio's own branding, copy and mail identity.
   const settings = replace ? undefined : rows.tenant_settings?.[0]
   const columnKinds = await columnKindsByTable()
@@ -528,10 +556,10 @@ export async function importTenant(
     // is one from the platform it came from — or none, when it was built
     // outside one. Either way it is not copied: each person gets a login made
     // from their email, with no password, and signs in through the email-first
-    // step, which mails them a Set-password link (#229) — unless the export was
+    // step, which mails them a Set-password link — unless the export was
     // asked to carry passwords, whose hashes are given to these logins below.
     // The login is the
-    // target studio's own (#231), through the helper every other way in uses;
+    // target studio's own, through the helper every other way in uses;
     // the same person at another studio has a login there, untouched.
     //
     // Inside this transaction, before any row: a failed import leaves neither
@@ -678,7 +706,7 @@ export async function importTenant(
           ${kept('waiver_text')}
         )
       `)
-      // The Business details (#391, #398), written directly: the app role may.
+      // The Business details, written directly: the app role may.
       // An archive exported before they existed does not carry the columns at
       // all, and leaves the details the super portal gave the studio standing.
       // A Business name the archive leaves null is the trigger's to fill
@@ -755,7 +783,7 @@ export async function importTenant(
   // them now, or an imported studio's waitlist would stay off until a restart.
   await withTenant(targetTenantId, loadFeatureFlags)
   // So is the mail identity, and the archive may have written the Business
-  // name that signs the studio's email (#400): forget it now it has committed.
+  // name that signs the studio's email: forget it now it has committed.
   if (settings) forgetCachedMailIdentity(targetTenantId)
 
   return {
@@ -773,10 +801,10 @@ export async function importTenant(
 /**
  * Say what a duplicate key here actually means.
  *
- * This should now be unreachable for the case it was written for. Copying a
- * studio beside itself used to break on the first platform-wide unique key it
- * met; migration 0040 scoped those to the Tenant and `transfer-identity.ts`
- * gives the copy fresh row ids, so the two studios collide over nothing.
+ * This should be unreachable for the case it was written for. Copying a studio
+ * beside itself can't collide: unique keys are scoped to the Tenant (migration
+ * 0040) and `transfer-identity.ts` gives the copy fresh row ids, so the two
+ * studios share nothing to collide over.
  *
  * It is kept because a raw `duplicate key value violates unique constraint …`
  * is a dead end for the operator, and a unique key added later without either of
@@ -868,7 +896,7 @@ async function removeLoginsNotIn(
         OR right(lower(v.identifier), length(r.email) + 1) IN (':' || r.email, '-' || r.email)
       )
   `)
-  // A member session a removed admin opened as that member (#118) names the
+  // A member session a removed admin opened as that member names the
   // admin's login in another pool, with no key to cascade on.
   if (pool === 'staff') {
     await db.execute(sql`

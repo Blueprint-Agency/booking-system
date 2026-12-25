@@ -10,8 +10,8 @@
  * row and the cost line say. Pure, so each can be tested against the payload
  * that produces it.
  */
-import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy } from "./booking-copy.ts";
-import { formatExpiryDate } from "./utils.ts";
+import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy, refundInProgressCopy } from "./booking-copy.ts";
+import { formatExpiryDate } from "./studio-time.ts";
 
 /**
  * Why a package cannot pay for this class — `SelectionRefusal` in the backend.
@@ -19,6 +19,7 @@ import { formatExpiryDate } from "./utils.ts";
  */
 export type PackageRefusal =
   | "not_accepted"
+  | "package_refund_in_progress"
   | "location_not_covered"
   | "plan_expires_before_class"
   | "insufficient_credits";
@@ -67,6 +68,8 @@ export function reasonText(pkg: MyClassPackage): string | null {
   switch (pkg.reason) {
     case "not_accepted":
       return "Not accepted for this class";
+    case "package_refund_in_progress":
+      return "Being refunded";
     case "location_not_covered":
       return pkg.location ? `Covers ${pkg.location.name} only` : "Doesn't cover this studio";
     case "plan_expires_before_class":
@@ -80,13 +83,13 @@ export function reasonText(pkg: MyClassPackage): string | null {
  * A Dormant pick starts its clock with this booking, so the sheet says the end
  * date it would get. Null for a running package, which already has one.
  */
-export function activationLine(pkg: MyClassPackage): string | null {
+export function activationLine(pkg: MyClassPackage, timezone: string): string | null {
   if (pkg.running || !pkg.activation_end_if_picked) return null;
-  return `Starts today, runs until ${formatExpiryDate(pkg.activation_end_if_picked)}`;
+  return `Starts today, runs until ${formatExpiryDate(timezone, pkg.activation_end_if_picked)}`;
 }
 
 /** What a row states about itself: its balance, and where its clock stands. */
-export function packageMeta(pkg: MyClassPackage): string {
+export function packageMeta(pkg: MyClassPackage, timezone: string): string {
   const balance =
     pkg.kind === "unlimited"
       ? pkg.location
@@ -95,7 +98,7 @@ export function packageMeta(pkg: MyClassPackage): string {
       : `${credits(pkg.remaining ?? 0)} left`;
   const clock = pkg.running
     ? pkg.expires_at
-      ? `until ${formatExpiryDate(pkg.expires_at)}`
+      ? `until ${formatExpiryDate(timezone, pkg.expires_at)}`
       : null
     : "not started yet";
   return clock ? `${balance} · ${clock}` : balance;
@@ -113,13 +116,23 @@ export function costLine(pkg: MyClassPackage | null, creditCost: number): string
  * rows the class does not accept, since what is wrong with an accepted one is
  * what the member can fix (`refusalOf` in be/src/services/packages/selection.ts).
  * `not_accepted` only when no row is accepted. Null while at least one row can pay.
+ *
+ * `entityName` is the class's Entity. A package of another Entity is not listed
+ * at all, so a member holding only those sees no rows, and is told which kind
+ * of package they need ("a Pilates package") rather than that they have none.
  */
-export function nothingEligibleCopy(packages: MyClassPackage[]): string | null {
+export function nothingEligibleCopy(packages: MyClassPackage[], entityName?: string | null): string | null {
   if (packages.some((p) => p.eligible)) return null;
-  if (packages.length === 0) return "You don't have a class package that can pay for this class.";
+  if (packages.length === 0) {
+    return entityName
+      ? `You need a ${entityName} package to book this class.`
+      : "You don't have a class package that can pay for this class.";
+  }
   const first = packages.find((p) => p.reason !== "not_accepted");
   if (!first) return notAcceptedCopy();
   switch (first.reason) {
+    case "package_refund_in_progress":
+      return refundInProgressCopy();
     case "location_not_covered":
       return notCoveredCopy(first.location?.name ?? null);
     case "plan_expires_before_class":

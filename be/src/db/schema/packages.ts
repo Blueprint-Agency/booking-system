@@ -16,7 +16,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { tenantIdColumn } from './tenancy'
 import { clients, staffUsers } from './identity'
-import { locations } from './catalog'
+import { entities, locations } from './catalog'
 // A cycle on purpose: `ledger` already points here, and now a plan points back
 // at the sale that bought it. Every reference across the pair is a lazy
 // callback, so whichever module the loader reaches first finishes without
@@ -43,9 +43,22 @@ export const classPackages = pgTable(
   {
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    // The Entity this package is sold under (be/CONTEXT.md § Entity). Nullable
+    // only for this deploy (migrations/README.md rule 0): the services and the
+    // admin routes always fill it, and the backfill put every existing package
+    // in its studio's first Entity. A package a member holds has no column of
+    // its own: it reads this one through `source_*_package_id`, so moving the
+    // package moves what every member holds with it.
+    entityId: uuid('entity_id').references(() => entities.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     description: text('description'),
     kind: classPackageKindEnum('kind').notNull(),
+    // **Trial** (be/CONTEXT.md § Trial): a package of its kind, for members new
+    // to that type in its Entity, once each. Set when the package is made and
+    // never edited. A Credit Bundle trial is a `credit_bundle` with this ticked
+    // (kind `trial` was retired by migrations 0151 and 0152). Read trial-ness
+    // from this column, and the shape from `kind`.
+    isTrial: boolean('is_trial').notNull().default(false),
     credits: integer('credits'),
     validityDays: integer('validity_days'),
     // Duration is whole calendar months (spec §4). A 6-month plan activated on
@@ -57,14 +70,14 @@ export const classPackages = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   table => ({
+    entityIdFkIdx: index('class_packages_entity_id_fk_idx').on(table.entityId),
     statusKindIdx: index('class_packages_status_kind_idx').on(table.tenantId, table.status, table.kind),
     deletedIdx: index('class_packages_deleted_idx').on(table.tenantId, table.deletedAt),
     // Kind-specific column requirements per §4d:
     //  - credit_bundle → credits NOT NULL, validity_days NOT NULL, duration_months NULL
     //  - unlimited     → credits NULL, validity_days NULL, duration_months NOT NULL
-    //  - trial         → credits NOT NULL, validity_days NOT NULL, duration_months NULL
-    // Trial validity is REQUIRED (spec §3): "never expires" leaves the domain —
-    // a null expiry now means Dormant, which only an Unlimited Plan can be.
+    // A Credit Bundle trial is a credit_bundle, so its validity is REQUIRED too
+    // (spec §3): a null expiry means Dormant, which only an Unlimited Plan can be.
     kindFields: check(
       'class_packages_kind_fields',
       sql`
@@ -77,11 +90,6 @@ export const classPackages = pgTable(
           AND ${table.credits} IS NULL
           AND ${table.validityDays} IS NULL
           AND ${table.durationMonths} IS NOT NULL)
-        OR
-        (${table.kind} = 'trial'
-          AND ${table.credits} IS NOT NULL
-          AND ${table.validityDays} IS NOT NULL
-          AND ${table.durationMonths} IS NULL)
       `,
     ),
   }),
@@ -94,9 +102,14 @@ export const ptPackages = pgTable(
   {
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    // The Entity this package is sold under; see `class_packages.entity_id`.
+    entityId: uuid('entity_id').references(() => entities.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     description: text('description'),
     sessionType: ptSessionTypeEnum('session_type').notNull(),
+    // **Trial**: see `class_packages.is_trial`. A PT trial is a 1on1 or 2on1
+    // package like any other, sold once to a member new to that type.
+    isTrial: boolean('is_trial').notNull().default(false),
     numSessions: integer('num_sessions').notNull(),
     // **Instructor-Bound**: a member buying this package must choose one active
     // instructor at checkout, and the purchase lands tied to them. The flag
@@ -118,6 +131,7 @@ export const ptPackages = pgTable(
   },
   table => ({
     tenantIdFkIdx: index('pt_packages_tenant_id_fk_idx').on(table.tenantId),
+    entityIdFkIdx: index('pt_packages_entity_id_fk_idx').on(table.entityId),
     validityPositive: check(
       'pt_packages_validity_days_positive',
       sql`${table.validityDays} > 0`,
@@ -196,7 +210,7 @@ export const promotions = pgTable(
 export const promoCodes = pgTable(
   'promo_codes',
   {
-    // `NOT NULL` ahead of the contract step (#63), which turns the column on
+    // `NOT NULL` ahead of the contract step, which turns the column on
     // every other table. Here it is load-bearing *now*: uniqueness of a code's
     // text is `(tenant_id, code)`, and Postgres treats NULLs as distinct — so a
     // nullable column would mean two rows could both be `SUMMER` and neither
@@ -289,7 +303,7 @@ export const promoCodeRedemptions = pgTable(
     promoCodeId: uuid('promo_code_id')
       .notNull()
       .references(() => promoCodes.id, { onDelete: 'restrict' }),
-    // Null once the member is permanently deleted (#144); the money taken off stays.
+    // Null once the member is permanently deleted; the money taken off stays.
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'restrict' }),
     status: promoCodeRedemptionStatusEnum('status').notNull(),
     /** When the Hold lapses. Set to the payment session's own expiry. */
@@ -323,10 +337,13 @@ export const clientPackages = pgTable(
   {
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
-    // Null once the member is permanently deleted (#144): what was sold, and for
+    // Null once the member is permanently deleted: what was sold, and for
     // how much, stays in the studio's accounts without saying to whom.
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'restrict' }),
     kind: clientPackageKindEnum('kind').notNull(),
+    // Frozen from the catalogue package at purchase: this was sold as a trial.
+    // The trial rules, the Trial Funnel, finance and the confirmation email read it.
+    isTrial: boolean('is_trial').notNull().default(false),
     sourceClassPackageId: uuid('source_class_package_id').references(() => classPackages.id, {
       onDelete: 'restrict',
     }),
@@ -406,7 +423,7 @@ export const clientPackages = pgTable(
     // are sales. Finance reads it to keep a comp's List Price out of Gross.
     complimentary: boolean('complimentary').notNull().default(false),
     /**
-     * The sale that bought this plan (#92). A Purchase owns the money and a
+     * The sale that bought this plan. A Purchase owns the money and a
      * payment is evidence of part of it, so a plan settled by two cards has one
      * pointer here rather than one per card — which is exactly what the payment
      * intent it replaces could not express.
@@ -420,6 +437,9 @@ export const clientPackages = pgTable(
     }),
   },
   table => ({
+    // Migration 0148 dropped the one-trial index, which was the only index
+    // leading with `client_id`; this one keeps a delete of a client off a scan.
+    clientIdFkIdx: index('client_packages_client_id_fk_idx').on(table.clientId),
     appliedPromoCodeIdFkIdx: index('client_packages_applied_promo_code_id_fk_idx').on(table.appliedPromoCodeId),
     appliedPromotionIdFkIdx: index('client_packages_applied_promotion_id_fk_idx').on(table.appliedPromotionId),
     boundInstructorIdFkIdx: index('client_packages_bound_instructor_id_fk_idx').on(table.boundInstructorId),
@@ -429,24 +449,21 @@ export const clientPackages = pgTable(
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),
     clientExpiryIdx: index('client_packages_client_expiry_idx').on(table.tenantId, table.clientId, table.expiresAt),
-    // One plan per Purchase — the index that decides a redelivery race, in the
-    // place the payment intent's used to. Partial, because a comp grant has no
+    // One plan per Purchase — the index that decides a redelivery race.
+    // Partial, because a comp grant has no
     // Purchase and any number of them may exist.
     purchaseUnique: uniqueIndex('client_packages_purchase_unique')
       .on(table.tenantId, table.purchaseId)
       .where(sql`${table.purchaseId} IS NOT NULL`),
-    // One-trial-per-client-ever invariant (fe-client-features.md §6.1) — partial unique.
-    // A previously-purchased trial (active OR expired) blocks any further trial purchase;
-    // the purchase service catches the unique-violation and returns `409 trial_already_used`.
-    trialUniquePerClient: uniqueIndex('client_packages_trial_unique_per_client')
-      .on(table.clientId)
-      .where(sql`${table.kind} = 'trial'`),
+    // No "one trial per client" index: a trial is once per Entity, and a held
+    // package carries no Entity of its own (it is its catalogue source's), so no
+    // index can say it. `assertNoTrialInEntity` (services/packages/trial-standing.ts)
+    // decides, under the member's row lock; migration 0148 dropped the index.
     // No "one Activated package per Family" index: any number of packages may
     // run at once in either Family, and the member picks the payer
     // (be/docs/adr/0010; migration 0093 dropped the two partial unique indexes).
     // A comp took no money and never reached the payment provider — so no
-    // Purchase bought it. (Read off the payment intent until #92 took that
-    // column off; migration 0065 re-states the check against `purchase_id`.)
+    // Purchase bought it. The check is against `purchase_id` (migration 0065).
     complimentaryFree: check(
       'client_packages_complimentary_free',
       sql`NOT ${table.complimentary} OR (${table.amountPaidSgd} = 0 AND ${table.purchaseId} IS NULL)`,
@@ -491,6 +508,10 @@ export const corporatePackages = pgTable(
   {
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    // The Entity this package is sold under; see `class_packages.entity_id`.
+    // No member holds a corporate package as a `client_packages` row, so a move
+    // strands nobody.
+    entityId: uuid('entity_id').references(() => entities.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     description: text('description'),
     priceSgd: numeric('price_sgd', { precision: 10, scale: 2 }).notNull(),
@@ -503,6 +524,7 @@ export const corporatePackages = pgTable(
       .references(() => staffUsers.id, { onDelete: 'restrict' }),
   },
   table => ({
+    entityIdFkIdx: index('corporate_packages_entity_id_fk_idx').on(table.entityId),
     createdByStaffIdFkIdx: index('corporate_packages_created_by_staff_id_fk_idx').on(table.createdByStaffId),
     statusIdx: index('corporate_packages_status_idx').on(table.tenantId, table.status),
     deletedIdx: index('corporate_packages_deleted_idx').on(table.tenantId, table.deletedAt),

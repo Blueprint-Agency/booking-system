@@ -1,14 +1,12 @@
 import { and, eq, inArray, notLike, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { tenants, tenantSettings } from '../../db/schema/tenancy'
-import type { TenantRow, TenantSettingsRow } from '../../db/schema/tenancy'
+import type { TenantRow } from '../../db/schema/tenancy'
 import type { TenantStatus } from '../../db/enums'
-import { isUniqueViolation } from '../../db/unique-violation'
 import { now as clockNow } from '../../lib/clock'
 import { ConflictError } from '../../shared/errors'
-import { claimSlug } from './former-slugs'
-import { assertUsableSlug, E2E_SLUG_PREFIX, normaliseSlug } from './slug'
-import { DEFAULT_TIMEZONE, termEnded, todayFor } from './term-dates'
+import { E2E_SLUG_PREFIX, normaliseSlug } from './slug'
+import { termEnded } from './term-dates'
 
 /**
  * What a studio publishes about itself: the branding both frontends render
@@ -99,6 +97,18 @@ export async function loadTenantById(id: string): Promise<TenantRow | null> {
 }
 
 /**
+ * The studio's clock: its IANA zone, from the cached tenant row. Every date and
+ * time a rule decides on, or writes into an email, is read in this zone
+ * (`lib/studio-time`). Throws for a studio that does not exist: there is no
+ * default zone and no UTC fallback, so a missing studio shows as the bug it is.
+ */
+export async function tenantTimezone(tenantId: string): Promise<string> {
+  const tenant = await loadTenantById(tenantId)
+  if (!tenant) throw new Error(`no studio ${tenantId} to read a time zone from`)
+  return tenant.timezone
+}
+
+/**
  * Slug → tenant identity + settings. Sits on every request path (the frontend
  * proxy calls it for each incoming hostname), so it is one indexed lookup and
  * a left join, nothing more. Returns null for unknown, archived and malformed
@@ -132,12 +142,11 @@ export type JobTenant = { id: string; timezone: string }
 /**
  * Every tenant a background job should run for, oldest first.
  *
- * Cron jobs used to be one cross-tenant sweep each — `UPDATE … WHERE expires_at
- * < now()` over the whole table. With Row-Level Security live that sweep sees
- * nothing at all, because a job has no request and therefore no Tenant context.
- * Rather than granting jobs a bypass (which is a hole shaped exactly like the
- * one this ticket closes), each job runs once per tenant inside that tenant's
- * context and the policy does the filtering the job never had to express.
+ * Under Row-Level Security a job has no request and therefore no Tenant
+ * context, so a cross-tenant sweep like `UPDATE … WHERE expires_at < now()`
+ * over the whole table sees nothing at all. Jobs get no bypass; each job runs
+ * once per tenant inside that tenant's context, and the policy does the
+ * filtering the job never has to express.
  *
  * The timezone comes along because a daily job's "01:00" is the tenant's 01:00,
  * decided per tick — see jobs/local-time.ts. The list is read fresh on every
@@ -180,7 +189,7 @@ export type TenantRowSummary = {
   createdAt: Date
 }
 
-export type TenantSummary = TenantRowSummary & {
+type TenantSummary = TenantRowSummary & {
   /** Staff who could sign in — active or invited, never archived. Zero means a
    *  studio nobody can get into. */
   staffCount: number
@@ -317,56 +326,4 @@ export async function setTenantStatus(
 
   forgetCachedTenants()
   return row ?? null
-}
-
-export type CreateTenantInput = {
-  slug: string
-  name: string
-  timezone?: string
-  settings?: Partial<Omit<TenantSettingsRow, 'tenantId' | 'createdAt' | 'updatedAt'>>
-}
-
-/**
- * The whole of "creating a tenant": one row in `tenants`, one in
- * `tenant_settings`. No infrastructure, no deployment — the subdomains resolve
- * the moment the row exists, which is exactly why the slug gate lives here and
- * not at the route.
- */
-export async function createTenant(input: CreateTenantInput): Promise<ResolvedTenant> {
-  const slug = assertUsableSlug(input.slug)
-
-  try {
-    return await db.transaction(async tx => {
-      await claimSlug(tx, slug)
-
-      const [tenant] = await tx
-        .insert(tenants)
-        .values({
-          slug,
-          name: input.name,
-          ...(input.timezone ? { timezone: input.timezone } : {}),
-          // The Term starts today on the studio's own clock, not the database's.
-          termStartDate: todayFor(input.timezone ?? DEFAULT_TIMEZONE),
-        })
-        .returning()
-      // Invariant: an insert that succeeds returns its row; a refused one throws.
-      if (!tenant) throw new Error('tenant insert returned no row')
-
-      const [settings] = await tx
-        .insert(tenantSettings)
-        // Trading under its Domain name until it is told otherwise (#398).
-        .values({ businessName: input.name, ...input.settings, tenantId: tenant.id })
-        // Display columns only, for the same reason the resolver reads only
-        // those: the application role has SELECT on nothing else here.
-        .returning(DISPLAY_SETTINGS)
-
-      forgetCachedTenants()
-      return { tenant, settings: settings ?? null }
-    })
-  } catch (err) {
-    if (isUniqueViolation(err, 'tenants_slug_unique')) {
-      throw new ConflictError('slug_taken', { slug })
-    }
-    throw err
-  }
 }

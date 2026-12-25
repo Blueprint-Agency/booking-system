@@ -1,4 +1,4 @@
-// A class's **Package rule** (#323): which catalogue class packages may pay for
+// A class's **Package rule**: which catalogue class packages may pay for
 // it — every one (`all`, the default), only those named (`only`), or all but
 // those named (`except`). Exact catalogue packages — Unlimited Plans, Credit
 // Bundles and Trials, archived ones included, since members may still hold one.
@@ -184,13 +184,15 @@ interface ApiRulePackage {
   id: string;
   name: string;
   kind: RulePackageKind | "pt";
+  /** Ticked as a trial; absent from a server that still sent `kind: "trial"`. */
+  is_trial?: boolean;
   status: "active" | "archived";
 }
 
-/** A catalogue row as the picker lists it. */
+/** A catalogue row as the picker lists it: any trial, Credit Bundle or Unlimited, under Trials. */
 export function rulePackageFromApi(r: ApiRulePackage): RulePackage | null {
   if (r.kind !== "unlimited" && r.kind !== "credit_bundle" && r.kind !== "trial") return null;
-  return { id: r.id, name: r.name, kind: r.kind, archived: r.status === "archived" };
+  return { id: r.id, name: r.name, kind: r.is_trial ? "trial" : r.kind, archived: r.status === "archived" };
 }
 
 /**

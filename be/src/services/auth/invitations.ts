@@ -4,7 +4,7 @@
  * invited through this flow. Instructors share the same email-invite path as
  * admins. See `be-portal.md` §3a.
  *
- * **Invitation-only, in fact (#115).** Nobody signs up. An invitation writes
+ * **Invitation-only, in fact.** Nobody signs up. An invitation writes
  * everything a staff member is, in one transaction:
  *
  *   1. the `staff` pool auth user (Better Auth), with no password
@@ -35,7 +35,8 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { sendTemplatedEmail } from '../notifications/send'
 import { now as clockNow } from '../../lib/clock'
 import { splitName, joinName } from '../../lib/name'
-import { sgFormat } from '../../lib/time'
+import { emailWhen } from '../notifications/email-dates'
+import { tenantTimezone } from '../tenants/tenants'
 import { withLeaveFigures } from '../leave/requests'
 import {
   ensureAuthUser,
@@ -105,7 +106,6 @@ export interface PendingStaffInput {
   invitedByStaffId: string | null
   bio?: string | null
   phone?: string | null
-  photoR2Key?: string | null
   /** Written onto the instructors row an Instructor invitation makes; omitted takes the default. */
   permissions?: InstructorPermission[]
 }
@@ -116,7 +116,7 @@ export interface PendingStaffInput {
  * role needs one, and the invitation. Through `tx`, so a caller's transaction
  * takes all of it or none.
  *
- * The auth user is this studio's login for the address (#231), found when it
+ * The auth user is this studio's login for the address, found when it
  * already exists and made otherwise. Staff at another studio have a login there
  * that this one never touches.
  */
@@ -150,16 +150,14 @@ export async function writePendingStaff(
   // Invariant: an insert that succeeds returns its row; a refused one throws.
   if (!staff) throw new Error('staff_users_insert_failed')
 
-  // Instructor role requires a profile row so the catalog INNER JOIN in
-  // listInstructors/loadById matches. Profile fields are populated later
-  // when the instructor edits their bio/photo. The permissions the invitation
+  // Instructor role requires a profile row, which holds their Instructor
+  // Permissions. The permissions the invitation
   // stated go on it now, so a teach-only instructor is teach-only from their
   // first sign-in; unstated, the column's default gives all three.
   if (input.role === 'instructor') {
     await tx.insert(instructors).values({
       tenantId: input.tenantId,
       staffUserId: staff.id,
-      photoR2Key: input.photoR2Key ?? null,
       ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
     })
   }
@@ -184,12 +182,8 @@ export async function writePendingStaff(
   return { staff, invitation }
 }
 
-// Human-readable SGT-friendly format for the email body.
-const expiresAtFormat = sgFormat('en-SG', { dateStyle: 'long', timeStyle: 'short' })
-
 /**
- * Mail an invitation's set-password link, in the studio's own invitation copy
- * for the role.
+ * Mail an invitation's set-password link, worded for the role.
  *
  * Best-effort, and called OUTSIDE the transaction that wrote the invitation, so
  * a transient mail failure doesn't roll the invitation back. Failures land in
@@ -209,18 +203,13 @@ export async function mailInvitation(input: {
     slug: invitation.role === 'instructor' ? 'instructor_invite' : 'admin_invite',
     recipient: { email: invitation.email, userId: invitation.staffUserId, userKind: 'staff' },
     variables: {
-      // Canonical variables from services/notifications/variables.ts
       name: input.name,
-      invite_url: link,
-      expires_at: expiresAtFormat.format(invitation.expiresAt),
-      // Friendly extras — unknown {{}} are left as-is per spec, but the
-      // seeded template uses these for richer copy.
-      invitee_email: invitation.email,
       inviter_name: input.inviterName,
-      sign_up_url: link,
+      invite_url: link,
+      expires_at: emailWhen(await tenantTimezone(input.tenantId)).format(invitation.expiresAt),
     },
     // The link is the way into a staff account, so the log keeps it redacted.
-    secretVariables: ['invite_url', 'sign_up_url'],
+    secretVariables: ['invite_url'],
   })
 }
 
@@ -250,7 +239,7 @@ export interface InvitationLookup {
    * Whether the invitee already has a password **at this studio** — they set
    * one through "Forgot password" before opening the invitation, say — so the
    * page asks them to sign in with it rather than choose one. A password at
-   * another studio is that studio's (#231). Always false unless the invitation
+   * another studio is that studio's. Always false unless the invitation
    * is `valid`.
    */
   passwordSet: boolean
@@ -320,7 +309,7 @@ const ACCEPT_REFUSALS = {
  * A person who already has a password at this studio keeps it: `password` is
  * ignored, and they sign in with the one they have. A token can set a first
  * password; it can never replace one. A password at another studio is that
- * studio's login, not this one's (#231), and asks nothing of it.
+ * studio's login, not this one's, and asks nothing of it.
  *
  * In one transaction, with the invitation claimed first by a conditional update,
  * so two tabs submitting the same link cannot both get through.
@@ -364,7 +353,7 @@ export async function acceptInvitation(input: {
       .returning({ id: staffInvitations.id })
     if (!claimed) throw new ConflictError('invitation_used')
 
-    // An invitation written before invitations made the auth user (#115) is
+    // An invitation written before invitations made the auth user is
     // linked here instead.
     const authUserId =
       staff.authUserId ?? (await ensureAuthUser(tx, 'staff', { tenantId, email: staff.email, name: staff.name }))

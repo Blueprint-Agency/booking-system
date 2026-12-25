@@ -1,11 +1,14 @@
-import { and, eq } from 'drizzle-orm'
-import { afterCommit, db } from '../../db'
-import { classes } from '../../db/schema'
+import { and, eq, ne } from 'drizzle-orm'
+import { afterCommit, db, retryingTransaction } from '../../db'
+import { bookings, classes } from '../../db/schema'
+import { recordSessionAssigned } from '../attention/session-assigned'
 import { countSeats } from '../bookings/seats'
-import { assertRoomAvailable, assertRoomInLocation } from './room-conflicts'
-import { assertInstructorsAvailable, plannedInstructorIds } from './occupancy'
+import { assertClassTypeInStudio } from '../catalog/class-types'
+import { assertRoomInLocation } from './room-conflicts'
+import { assertAvailable, eventSubjects, plannedInstructorIds } from './occupancy'
 import { computeEventState } from '../policy/event-state'
-import { ConflictError, NotFoundError } from '../../shared/errors'
+import { now as clockNow } from '../../lib/clock'
+import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import {
   ensureInstructors,
   readRoster,
@@ -13,10 +16,22 @@ import {
   type RosterAssignment,
   type RosterPatch,
 } from './roster'
+import { mergeRoster, type RosterEntry } from './roster-merge'
 
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
 import { sendPromotionEmails } from '../waitlist/promote'
+import { sendClassChangedEmails } from '../notifications/send-notices'
+import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
+
+/** What an instructor would notice changing about a class row. */
+const snapshotOf = (c: Pick<typeof classes.$inferSelect, 'startsAt' | 'endsAt' | 'locationId' | 'roomId'>) => ({
+  startsAt: c.startsAt,
+  endsAt: c.endsAt,
+  locationId: c.locationId,
+  roomId: c.roomId,
+})
 
 export type { RosterAssignment } from './roster'
 
@@ -49,25 +64,41 @@ export interface CreateClassInput {
 
 export type ClassRow = typeof classes.$inferSelect
 
+/** A class ends after it starts — on create, and on every edit of either end. */
+function assertEndsAfterStart(startsAt: Date, endsAt: Date): void {
+  if (endsAt <= startsAt) throw new BadRequestError('ends_at_must_be_after_starts_at')
+}
+
+type Places = Pick<CreateClassInput, 'capacityOnline' | 'capacityWaitlist' | 'capacityBuffer'>
+
+export function assertHasCapacity(p: Places): void {
+  if (p.capacityOnline + p.capacityWaitlist + p.capacityBuffer > 0) return
+  throw new BadRequestError('capacity_required', {
+    message: 'Give the class at least one online, buffer or waitlist place.',
+  })
+}
+
 export async function createClass(tenantId: string, input: CreateClassInput): Promise<ClassRow> {
+  assertEndsAfterStart(input.startsAt, input.endsAt)
+  assertHasCapacity(input)
   // The room gate doubles as the location gate: a room only passes if it is this
   // tenant's and sits in the location named, so neither can be borrowed.
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
-  await assertRoomAvailable(tenantId, input.roomId, input.startsAt, input.endsAt)
-  // Nobody on the roster may already be teaching then — supporting included.
-  await assertInstructorsAvailable(
-    tenantId,
-    [
-      input.mainInstructorId,
-      ...(input.supportingInstructors?.map(s => s.instructorId) ??
-        input.supportingInstructorIds ??
-        []),
-    ],
-    { startsAt: input.startsAt, endsAt: input.endsAt },
-  )
-  const rule = input.packageRule ? await validateRule(db, tenantId, input.packageRule) : ACCEPTS_ALL
+  await assertClassTypeInStudio(tenantId, input.classTypeId)
 
-  return db.transaction(async tx => {
+  const created = await db.transaction(async tx => {
+    await assertAvailable(
+      tx,
+      tenantId,
+      eventSubjects(input.roomId, [
+        input.mainInstructorId,
+        ...(input.supportingInstructors?.map(s => s.instructorId) ??
+          input.supportingInstructorIds ??
+          []),
+      ]),
+      { startsAt: input.startsAt, endsAt: input.endsAt },
+    )
+    const rule = input.packageRule ? await validateRule(tx, tenantId, input.packageRule) : ACCEPTS_ALL
     // The class row's own main_instructor_id FK points at instructors.staff_user_id,
     // so the profile row has to exist before there is a class to hang a roster on.
     await ensureInstructors(tenantId, [input.mainInstructorId], tx)
@@ -114,10 +145,22 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
             ? { supportingInstructorIds: input.supportingInstructorIds }
             : {}),
         },
+        { actorStaffId: input.createdByStaffId },
       )
     }
+    // The main instructor is on the row itself, not added through the roster.
+    await recordSessionAssigned(
+      tenantId,
+      input.createdByStaffId,
+      { kind: 'class', id: row.id },
+      { main: [input.mainInstructorId] },
+      { tx },
+    )
     return row
   })
+  // A ClassPass booking kept for review because no class was there may place now.
+  rerunReviewAfterClassesCreated(tenantId, [created.id], input.createdByStaffId)
+  return created
 }
 
 export interface UpdateClassInput {
@@ -157,6 +200,33 @@ export async function previewClassRuleChange(tenantId: string, id: string, rule:
   return previewRuleChange(tenantId, id, await validateRule(db, tenantId, rule))
 }
 
+const INSTRUCTOR_FIELDS: readonly string[] = [
+  'mainInstructorId',
+  'supportingInstructors',
+  'supportingInstructorIds',
+  'instructorPaySgd',
+] satisfies (keyof UpdateClassInput)[]
+
+/** Whether an edit names instructors, and nothing but instructors and their pay. */
+function namesOnlyInstructors(patch: UpdateClassInput): boolean {
+  const named = Object.entries(patch).flatMap(([field, value]) => (value === undefined ? [] : [field]))
+  return named.length > 0 && named.every(field => INSTRUCTOR_FIELDS.includes(field))
+}
+
+/**
+ * Whether an edit changes the pay of someone who keeps the place they have. After
+ * the start pay is set in Finance; the class's edit may only price a person it
+ * puts in a place.
+ */
+function repricesWhoStays(before: RosterEntry[], patch: RosterPatch): boolean {
+  const merged = mergeRoster(before, patch)
+  // A roster the merge refuses is refused by `replaceRoster`, with its reason.
+  if (!merged.ok) return false
+  return merged.roster.some(now =>
+    before.some(was => was.role === now.role && was.instructorId === now.instructorId && was.paySgd !== now.paySgd),
+  )
+}
+
 export async function updateClass(
   tenantId: string,
   id: string,
@@ -164,90 +234,122 @@ export async function updateClass(
   /** Who made the edit — named on the refunds a rule change makes. */
   actorStaffId?: string,
 ): Promise<ClassRow> {
-  const [existing] = await db
-    .select()
-    .from(classes)
-    .where(and(eq(classes.tenantId, tenantId), eq(classes.id, id)))
-    .limit(1)
-  if (!existing) throw new NotFoundError('class_not_found')
+  // A rule change cancels bookings and promotes from their lines, so it can
+  // deadlock with a member's cancel as a promotion can (`cancelBooking`).
+  const { row, ruleChange, movedFrom } = await retryingTransaction('Package rule change', async tx => {
+    // The lock booking takes (bookings/book.ts `lockClass`), before anything is
+    // read: a booking made meanwhile is counted below, and one made after
+    // waits and is judged by the edit.
+    const [existing] = await tx
+      .select()
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, id)))
+      .for('update')
+      .limit(1)
+    if (!existing) throw new NotFoundError('class_not_found')
 
-  // Once a class has started it is a record of what happened, not a plan — moving,
-  // repricing or resizing it rewrites history under the people who already sat in it.
-  // Same predicate every read path uses (policy/event-state.ts).
-  const state = computeEventState({
-    startsAt: existing.startsAt,
-    endsAt: existing.endsAt,
-    lifecycle: existing.lifecycle,
-    now: new Date(),
-  })
-  if (state !== 'scheduled') throw new ConflictError(`class_${state}`)
+    // A foreign key ignores row-level security, so another studio's class type
+    // would pass it: the id has to be this studio's before anything is written.
+    if (patch.classTypeId !== undefined) await assertClassTypeInStudio(tenantId, patch.classTypeId)
 
-  // Online capacity can't drop below the members already holding an online seat.
-  // Buffer and overbook seats are staff's and don't count against it.
-  if (patch.capacityOnline !== undefined) {
-    const { onlineUsed } = await countSeats(db, tenantId, id)
-    if (patch.capacityOnline < onlineUsed) {
-      throw new ConflictError('capacity_below_bookings', { confirmed: onlineUsed })
+    // Once a class has started it is a record of what happened, not a plan — moving,
+    // repricing or resizing it rewrites history under the people who already sat in it.
+    // The one part still put right is who taught it (`namesOnlyInstructors`), so the
+    // person who really did is paid. Admin only: this is reached by their route alone.
+    // Same predicate every read path uses (policy/event-state.ts).
+    const now = clockNow()
+    const state = computeEventState({
+      startsAt: existing.startsAt,
+      endsAt: existing.endsAt,
+      lifecycle: existing.lifecycle,
+      now,
+    })
+    const started = state === 'ongoing' || state === 'completed'
+    if (state !== 'scheduled' && !(started && namesOnlyInstructors(patch))) throw new ConflictError(`class_${state}`)
+
+    const newStartsAt = patch.startsAt ?? existing.startsAt
+    const newEndsAt = patch.endsAt ?? existing.endsAt
+    assertEndsAfterStart(newStartsAt, newEndsAt)
+    // Nor may an edit make an upcoming class one that has already started: that is
+    // the guard above's state reached by a typo, and from it there is no way back —
+    // its time can't be edited, nor the class cancelled to refund its bookings, and
+    // its Instructor Pay is owed.
+    if (!started) {
+      if (newStartsAt <= now) throw new BadRequestError('starts_at_in_past')
+      assertHasCapacity({
+        capacityOnline: patch.capacityOnline ?? existing.capacityOnline,
+        capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
+        capacityBuffer: patch.capacityBuffer ?? existing.capacityBuffer,
+      })
     }
-  }
 
-  const newRoomId = patch.roomId ?? existing.roomId
-  const newLocationId = patch.locationId ?? existing.locationId
-  const newStartsAt = patch.startsAt ?? existing.startsAt
-  const newEndsAt = patch.endsAt ?? existing.endsAt
-
-  if (
-    patch.roomId !== undefined ||
-    patch.locationId !== undefined ||
-    patch.startsAt !== undefined ||
-    patch.endsAt !== undefined
-  ) {
-    if (newRoomId) {
-      await assertRoomInLocation(tenantId, newRoomId, newLocationId)
-      await assertRoomAvailable(tenantId, newRoomId, newStartsAt, newEndsAt, { kind: 'class', id })
+    // Online capacity can't drop below the members already holding an online seat.
+    // Buffer and overbook seats are staff's and don't count against it.
+    if (patch.capacityOnline !== undefined) {
+      const { onlineUsed } = await countSeats(tx, tenantId, id)
+      if (patch.capacityOnline < onlineUsed) {
+        throw new ConflictError('capacity_below_bookings', { confirmed: onlineUsed })
+      }
     }
-  }
 
-  // Who is on the class, and what they're paid, belongs to the roster module —
-  // including main_instructor_id and instructor_pay_sgd, which live on this row.
-  const touchesMain = patch.mainInstructorId !== undefined || patch.instructorPaySgd !== undefined
-  const touchesRoster =
-    touchesMain ||
-    patch.supportingInstructors !== undefined ||
-    patch.supportingInstructorIds !== undefined
+    const newRoomId = patch.roomId ?? existing.roomId
+    const newLocationId = patch.locationId ?? existing.locationId
+    const movesRoom =
+      patch.roomId !== undefined ||
+      patch.locationId !== undefined ||
+      patch.startsAt !== undefined ||
+      patch.endsAt !== undefined
+    if (movesRoom && newRoomId) await assertRoomInLocation(tenantId, newRoomId, newLocationId)
 
-  const rosterPatch: RosterPatch = {
-    ...(touchesMain
-      ? {
-          main: {
-            ...(patch.mainInstructorId !== undefined
-              ? { instructorId: patch.mainInstructorId }
-              : {}),
-            ...(patch.instructorPaySgd !== undefined ? { paySgd: patch.instructorPaySgd } : {}),
-          },
-        }
-      : {}),
-    ...(patch.supportingInstructors !== undefined
-      ? { supporting: patch.supportingInstructors }
-      : {}),
-    ...(patch.supportingInstructorIds !== undefined
-      ? { supportingInstructorIds: patch.supportingInstructorIds }
-      : {}),
-  }
+    // Who is on the class, and what they're paid, belongs to the roster module —
+    // including main_instructor_id and instructor_pay_sgd, which live on this row.
+    const touchesMain = patch.mainInstructorId !== undefined || patch.instructorPaySgd !== undefined
+    const touchesRoster =
+      touchesMain ||
+      patch.supportingInstructors !== undefined ||
+      patch.supportingInstructorIds !== undefined
 
-  // A new roster, or the same roster at a new time, can put someone in two
-  // places at once. Ask about whoever the class will END UP with.
-  if (touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined) {
-    await assertInstructorsAvailable(
-      tenantId,
-      await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch),
-      { startsAt: newStartsAt, endsAt: newEndsAt },
-      { kind: 'class', id },
-    )
-  }
-  const rule = patch.packageRule ? await validateRule(db, tenantId, patch.packageRule) : undefined
+    const rosterPatch: RosterPatch = {
+      ...(touchesMain
+        ? {
+            main: {
+              ...(patch.mainInstructorId !== undefined
+                ? { instructorId: patch.mainInstructorId }
+                : {}),
+              ...(patch.instructorPaySgd !== undefined ? { paySgd: patch.instructorPaySgd } : {}),
+            },
+          }
+        : {}),
+      ...(patch.supportingInstructors !== undefined
+        ? { supporting: patch.supportingInstructors }
+        : {}),
+      ...(patch.supportingInstructorIds !== undefined
+        ? { supportingInstructorIds: patch.supportingInstructorIds }
+        : {}),
+    }
+    if (started && repricesWhoStays(await readRoster(tenantId, { kind: 'class', id }, tx), rosterPatch)) {
+      throw new ConflictError(`class_${state}`)
+    }
 
-  const { row, ruleChange } = await db.transaction(async tx => {
+    // A new roster, or the same roster at a new time, can put someone in two
+    // places at once. Ask about whoever the class will END UP with. Not once it has
+    // started: who taught it is a fact, whatever the rota or their leave says, and
+    // two instructors who swapped classes could never be put right one at a time.
+    const movesRoster = touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined
+    if (!started) {
+      await assertAvailable(
+        tx,
+        tenantId,
+        eventSubjects(
+          movesRoom ? newRoomId : null,
+          movesRoster ? await plannedInstructorIds(tenantId, { kind: 'class', id }, rosterPatch) : [],
+        ),
+        { startsAt: newStartsAt, endsAt: newEndsAt },
+        { kind: 'class', id },
+      )
+    }
+    const rule = patch.packageRule ? await validateRule(tx, tenantId, patch.packageRule) : undefined
+
     const set: Partial<typeof classes.$inferInsert> = {}
     if (patch.classTypeId !== undefined) set.classTypeId = patch.classTypeId
     if (patch.locationId !== undefined) set.locationId = patch.locationId
@@ -259,6 +361,20 @@ export async function updateClass(
     if (patch.capacityBuffer !== undefined) set.capacityBuffer = patch.capacityBuffer
     if (patch.creditCost !== undefined) set.creditCost = patch.creditCost
 
+    // Who was booked before the edit, for the emails a move owes them: a rule
+    // change below can promote someone who never knew the old time.
+    const movesStart = newStartsAt.getTime() !== existing.startsAt.getTime()
+    const movesClass = movesStart || newLocationId !== existing.locationId
+    const bookedBefore = movesClass
+      ? await tx
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), eq(bookings.state, 'confirmed')))
+      : []
+
+    // Who taught it before the edit, for the Updates it may owe them.
+    const instructorsBefore = await readInstructors(tenantId, 'class', id)
+
     let row = existing
     if (Object.keys(set).length) {
       const rows = await tx
@@ -266,13 +382,29 @@ export async function updateClass(
         .set(set)
         .where(and(eq(classes.tenantId, tenantId), eq(classes.id, id)))
         .returning()
-      // Read above, outside this transaction — so deleted since, by someone else.
-      if (!rows[0]) throw new NotFoundError('class_not_found')
-      row = rows[0]
+      row = rows[0]!
+    }
+
+    // Whoever held a booking for the old time may cancel free until the class
+    // starts (policy/evaluate-cancellation.ts). Before the rule change below: one
+    // it promotes is booked for the new time. This is the one place a class's
+    // start time changes. A ClassPass booking is ClassPass's to cancel.
+    if (movesStart) {
+      await tx
+        .update(bookings)
+        .set({ classMovedAt: now })
+        .where(
+          and(
+            eq(bookings.tenantId, tenantId),
+            eq(bookings.classId, id),
+            eq(bookings.state, 'confirmed'),
+            ne(bookings.source, 'classpass'),
+          ),
+        )
     }
 
     if (touchesRoster) {
-      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch)
+      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch, actorStaffId ? { actorStaffId } : undefined)
       // main_instructor_id / instructor_pay_sgd may have moved under us.
       const [fresh] = await tx
         .select()
@@ -282,15 +414,35 @@ export async function updateClass(
       if (fresh) row = fresh
     }
 
-    // Last, once the class row is locked by the writes above or by the rule's
-    // own: a booking made meanwhile waits on it and is then judged by the new rule.
+    // Last: a booking made meanwhile is waiting on the class row locked above,
+    // and is then judged by the new rule.
     let ruleChange: Awaited<ReturnType<typeof applyRuleChange>> | null = null
     if (rule) {
       ruleChange = await applyRuleChange(tx, tenantId, id, rule, actorStaffId ?? null)
       row = { ...row, packageRuleMode: rule.mode }
     }
-    return { row, ruleChange }
+
+    // The instructors are told when someone else moved the class or changed who teaches it.
+    const instructorsAfter = await readInstructors(tenantId, 'class', id)
+    await recordSessionChanged(tenantId, {
+      actorStaffId,
+      kind: 'class',
+      sessionId: id,
+      subject: await classSubject(tenantId, row.classTypeId),
+      before: { ...snapshotOf(existing), ...instructorsBefore },
+      after: { ...snapshotOf(row), ...instructorsAfter },
+    })
+    return {
+      row,
+      ruleChange,
+      movedFrom: movesClass
+        ? { startsAt: existing.startsAt, locationId: existing.locationId, bookingIds: bookedBefore.map(b => b.id) }
+        : null,
+    }
   })
+
+  // Its booked members are told when it moved to another time or place.
+  if (movedFrom) afterCommit(() => sendClassChangedEmails(tenantId, id, movedFrom))
 
   // Once the request's transaction has committed (`afterCommit`), never inside
   // it: this transaction is only a savepoint of the request's.

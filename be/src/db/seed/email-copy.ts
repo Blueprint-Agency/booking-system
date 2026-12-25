@@ -1,28 +1,16 @@
 /**
- * The copy every transactional email is made of, and the one shell they share.
+ * **Frozen, and not what any email says.** Today's wording is
+ * `services/notifications/email-copy.ts`; change that one.
  *
- * Pure on purpose, and separate from `./email-templates.ts` for the same reason
- * `services/notifications/purchase-email.ts` is separate from its `send-`
- * sibling: the seeder derives the studio's real origins from `../../env`, which
- * zod-parses the WHOLE backend env at import — right for a booting server, and
- * wrong for a copy file whose check has no database, auth secret or mail key
- * in sight. The origins arrive as an argument instead.
- *
- * Two rules bind everything below:
- *
- *  1. Every `{{var}}` used here must appear in that slug's entry in
- *     `services/notifications/variables.ts`. The renderer substitutes an
- *     unknown variable with an empty string rather than complaining, so drift
- *     shows up as a blank sentence in a member's inbox and nowhere else.
- *  2. **No sentence may promise behaviour the system does not have.** A
- *     template is copy, not a specification: it cannot make a refund happen, or
- *     an email send, by describing one. Where the outcome varies, the sentence
- *     is composed in code and arrives as a whole (`reason_line`,
- *     `validity_line`), because the renderer has no conditionals.
+ * This is the text studios were given as `email_templates` rows when they were
+ * created, up to when emails began to be rendered from code. Nothing reads those
+ * rows. The tests of the migrations that rewrote them (0105, 0108, 0109, 0114,
+ * 0117, 0138, 0139) compare against it byte for byte, so it must not change. It
+ * is deleted, with `./email-templates.ts` and those tests, when a later deploy
+ * drops the table.
  */
 
 import {
-  brandInitials,
   emailButton,
   emailCode,
   emailDetails,
@@ -53,8 +41,8 @@ export interface EmailTemplateSeed {
 export interface EmailStudio {
   /**
    * How the copy names the studio. A studio's stored templates are given
-   * `{{studio_name}}` (#400), filled with its Business name at send time; a
-   * literal name is what studios created before #400 were given, and what the
+   * `{{studio_name}}`, filled with its Business name at send time; a
+   * literal name is what studios created before the placeholder existed were given, and what the
    * previews and the copy's own checks build with.
    */
   name: string
@@ -76,9 +64,6 @@ export interface EmailOrigins {
   /** Whose emails these are. */
   studio: EmailStudio
 }
-
-/** An initial per word, capped at three — the header mark is a square, not a label. */
-export const studioInitials = brandInitials
 
 /**
  * A studio's name goes into HTML that is stored and later mailed, and it is
@@ -141,7 +126,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
   const ACCOUNT_URL = `${clientUrl}/account`
   const CLASSES_URL = `${clientUrl}/classes`
   const WORKSHOPS_URL = `${clientUrl}/workshops`
-  const PACKAGES_URL = `${clientUrl}/packages`
 
   /* ── Access: the three invitations and the password reset ────────────── */
 
@@ -181,18 +165,8 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
     },
   )
 
-  const WELCOME_BODY = body(
-    `Welcome to ${STUDIO_HTML}`,
-    [
-      'Hi {{client_name}},',
-      'Your account is ready. You can book classes, reserve a workshop place and request private sessions from the app.',
-      `A class needs credits or a plan — ${link(PACKAGES_URL, 'see what we offer')}.`,
-    ],
-    { cta: { href: CLASSES_URL, label: 'Browse the timetable' } },
-  )
-
   // Sent both to set a first password (an imported or invited member signing in
-  // for the first time) and to replace a forgotten one (#173), so it says "set".
+  // for the first time) and to replace a forgotten one, so it says "set".
   const PASSWORD_RESET_BODY = body(
     'Set your password',
     [
@@ -340,13 +314,15 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
 
   /* ── Private sessions ────────────────────────────────────────────────── */
 
-  // No promise of a decision email: nothing in `be/src` sends
-  // `pt_session_approved` or `pt_session_declined` yet, and copy cannot make a
-  // sender exist. It points at the page that does show the outcome.
+  // It promises no email about the outcome, only the page that shows it: a
+  // request is answered by staff scheduling it (`pt_session_approved`), by a
+  // cancel or by lapsing, and a member's account is where all three are read.
+  // `instructor_name` and `starts_at` are filled from a request that names no
+  // instructor and proposes times (services/notifications/send-pt-request-email.ts).
   const PT_REQUEST_SUBMITTED_BODY = body('Your private session request was received', [
     'Hi {{client_name}},',
     'You asked <strong>{{instructor_name}}</strong> for a private session on <strong>{{starts_at}}</strong>.',
-    'Nothing is confirmed and no session has been deducted yet. Your account shows the request and its outcome once the instructor has answered.',
+    'Nothing is confirmed yet. The session for this request is held from your package until it is answered. Your account shows the request and its outcome once the instructor has answered.',
     link(ACCOUNT_URL, 'View your requests'),
   ])
 
@@ -364,17 +340,13 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
     { note: 'Please arrive a few minutes early so you can settle before the session starts.' },
   )
 
-  const PT_SESSION_DECLINED_BODY = body('Your private session request was declined', [
-    'Hi {{client_name}},',
-    '<strong>{{instructor_name}}</strong> is not able to take your private session request.',
-    'Reason given: {{decline_note}}',
-    `Your session is untouched — you can request another time or another instructor. ${link(ACCOUNT_URL, 'Request another session')}`,
-  ])
-
+  // `refund_line` is a whole sentence, empty when no session went back: the
+  // debit comes back on expiry, but a package a Refund has Voided takes nothing
+  // (services/pt-sessions/cancel.ts), and the copy must not say either for it.
   const PT_REQUEST_EXPIRED_BODY = body('Your private session request expired', [
     'Hi {{client_name}},',
     'Your request to <strong>{{instructor_name}}</strong> for <strong>{{starts_at}}</strong> was not answered in time, so it has expired.',
-    `Nothing was deducted. ${link(ACCOUNT_URL, 'Request another time')}`,
+    `{{refund_line}} ${link(ACCOUNT_URL, 'Request another time')}`,
   ])
 
   // NTF-11 (§9e): the same email before and after scheduling. `refund_line` is
@@ -422,19 +394,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
     `${link('{{qr_url}}', 'Show your QR code')}<br />${emailLink('{{receipt_url}}', 'View your purchase')}`,
   ])
 
-  // Waitlist promotion is deferred (backend-architecture.md §jobs), so this row
-  // exists for the template editor. The claim is time-bound and paid — both
-  // facts belong in the copy, or the member reads it as a place already theirs.
-  const WORKSHOP_WAITLIST_PROMOTED_BODY = body(
-    'A place has opened in {{workshop_name}}',
-    [
-      'Hi {{client_name}},',
-      'A place has come free in <strong>{{workshop_name}}</strong>, starting <strong>{{date}}</strong>, and it is offered to you first.',
-      'Confirm and pay by <strong>{{claim_deadline}}</strong> to take it. After that the place is offered to the next person on the waitlist.',
-    ],
-    { cta: { href: '{{claim_url}}', label: 'Confirm and pay' } },
-  )
-
   // Automated refunds do not exist for a cancelled workshop — `services/
   // workshops/cancel.ts` marks affected bookings `refund_outcome='n_a'`. So the
   // copy says what is true: the studio arranges it by hand. `refund_line` is
@@ -458,11 +417,11 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
    *
    * `amount_paid` is the one figure, and it is safe as one: it reads the same
    * for every kind, currency included, and a free purchase prints the zero
-   * amount (#370). The confirmation is the member's receipt, so it says what
+   * amount. The confirmation is the member's receipt, so it says what
    * they paid.
    *
    * The anchor text is neutral on purpose: `receipt_url` is the member's
-   * Receipt in the booking app (#387), and the account page only for a grant
+   * Receipt in the booking app, and the account page only for a grant
    * no Receipt was issued for. The Receipt itself is drawn under this copy by
    * the frame (`services/receipts/email.ts`), so no template carries it.
    */
@@ -510,7 +469,7 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
   ])
 
   /**
-   * Merch and a standalone Cross-Location Add-On (#388), which grant no
+   * Merch and a standalone Cross-Location Add-On, which grant no
    * package and book no place, so there is no confirmation above for them to
    * ride on. One template for both, so nothing here may say which: the item
    * is `item_name`, and the itemised Receipt the frame draws under this copy
@@ -554,12 +513,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
     ],
     { note: 'Whatever is left does not carry over once it expires.' },
   )
-
-  const REFERRAL_CREDITED_BODY = body('You earned a referral credit', [
-    'Hi {{referrer_name}},',
-    `<strong>{{referee_name}}</strong> joined ${STUDIO_HTML} on your referral — thank you for bringing them in.`,
-    `<strong>{{credits_granted}}</strong> credit(s) have been added to your account. ${link(CLASSES_URL, 'Book a class')}`,
-  ])
 
   /* ── Staff-facing ────────────────────────────────────────────────────── */
 
@@ -626,7 +579,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
   ])
 
   return [
-    { slug: 'welcome', subject: `Welcome to ${STUDIO}`, bodyHtml: WELCOME_BODY },
     {
       slug: 'client_invite',
       subject: `Your ${STUDIO} account is ready`,
@@ -654,11 +606,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
       bodyHtml: PT_SESSION_APPROVED_BODY,
     },
     {
-      slug: 'pt_session_declined',
-      subject: 'Your private session request was declined',
-      bodyHtml: PT_SESSION_DECLINED_BODY,
-    },
-    {
       slug: 'pt_request_expired',
       subject: 'Your private session request expired',
       bodyHtml: PT_REQUEST_EXPIRED_BODY,
@@ -667,11 +614,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
       slug: 'workshop_purchase_confirmed',
       subject: 'Your place at {{workshop_name}} is confirmed',
       bodyHtml: WORKSHOP_PURCHASE_BODY,
-    },
-    {
-      slug: 'workshop_waitlist_promoted',
-      subject: "You're off the waitlist — {{workshop_name}}",
-      bodyHtml: WORKSHOP_WAITLIST_PROMOTED_BODY,
     },
     {
       slug: 'class_cancelled_credit_returned',
@@ -772,11 +714,6 @@ export function buildEmailTemplates(origins: EmailOrigins): EmailTemplateSeed[] 
       slug: 'checkin_nag',
       subject: 'Check-in is still open for {{session_label}}',
       bodyHtml: CHECKIN_NAG_BODY,
-    },
-    {
-      slug: 'referral_credited',
-      subject: 'You earned a referral credit',
-      bodyHtml: REFERRAL_CREDITED_BODY,
     },
     {
       slug: 'trial_pass_purchase_confirmed',

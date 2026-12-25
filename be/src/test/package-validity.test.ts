@@ -16,7 +16,7 @@ const DAY = 24 * HOUR
 const T = new Date('2031-03-10T04:00:00Z')
 
 /**
- * When a package starts and ends, over real HTTP (#215): Activation on the
+ * When a package starts and ends, over real HTTP: Activation on the
  * first booking it pays for, which package pays when a member holds several,
  * and what an Admin's hand on a package's expiry or Home Location does.
  *
@@ -49,7 +49,7 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     ptId: string
   }
   type Member = { clientId: string; headers: Record<string, string> }
-  type Kind = 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+  type Kind = 'credit_bundle' | 'unlimited' | 'pt'
 
   let one!: Studio
   let two!: Studio
@@ -103,10 +103,10 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     const instructor = await staffAt(tenant, 'instructor', 'instructor')
     await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
 
-    const catalogue = async (values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' | 'trial' }) => {
+    const catalogue = async (values: Partial<typeof schema.classPackages.$inferInsert> & { kind: 'credit_bundle' | 'unlimited' }) => {
       const [row] = await harness.db
         .insert(schema.classPackages)
-        .values({ tenantId: tenant.id, name: `${NAME} ${values.kind}`, priceSgd: '150.00', status: 'active', ...values })
+        .values({ tenantId: tenant.id, name: `${NAME} ${values.isTrial ? 'trial' : values.kind}`, priceSgd: '150.00', status: 'active', ...values })
         .returning({ id: schema.classPackages.id })
       return row!.id
     }
@@ -126,7 +126,7 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
       instructor,
       bundleId: await catalogue({ kind: 'credit_bundle', credits: 10, validityDays: 30 }),
       unlimitedId: await catalogue({ kind: 'unlimited', durationMonths: 1 }),
-      trialId: await catalogue({ kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' }),
+      trialId: await catalogue({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' }),
       ptId: pt!.id,
     }
   }
@@ -154,7 +154,7 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     at: Studio,
     who: Member,
     kind: Kind,
-    options: { credits?: number; expiresAt?: Date | null; locationId?: string } = {},
+    options: { credits?: number; expiresAt?: Date | null; locationId?: string; validityDays?: number; trial?: boolean } = {},
   ): Promise<string> {
     const unlimited = kind === 'unlimited'
     const [row] = await harness.db
@@ -163,11 +163,12 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
         tenantId: at.id,
         clientId: who.clientId,
         kind,
-        sourceClassPackageId: kind === 'pt' ? null : { credit_bundle: at.bundleId, unlimited: at.unlimitedId, trial: at.trialId }[kind],
+        isTrial: options.trial ?? false,
+        sourceClassPackageId: kind === 'pt' ? null : options.trial ? at.trialId : { credit_bundle: at.bundleId, unlimited: at.unlimitedId }[kind],
         sourcePtPackageId: kind === 'pt' ? at.ptId : null,
         locationId: unlimited ? (options.locationId ?? at.locationId) : null,
         durationMonths: unlimited ? 1 : null,
-        validityDays: unlimited ? null : 30,
+        validityDays: unlimited ? null : (options.validityDays ?? 30),
         creditsOrSessionsRemaining: unlimited ? null : (options.credits ?? 5),
         expiresAt: options.expiresAt ?? null,
         active: true,
@@ -264,7 +265,6 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const workshops = sql`SELECT id FROM workshops WHERE name LIKE ${`${NAME}%`}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
@@ -316,6 +316,17 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     assert.equal(started.expiresAt?.toISOString(), days(30).toISOString(), 'validity_days from the booking, not from the purchase')
     assert.equal(started.creditsOrSessionsRemaining, 2)
     assert.equal((await bookingRow(bookingId)).creditsOrSessionsUsed, 1)
+  })
+
+  test('PKG-40 a Dormant Credit Bundle frozen with a validity past what a date holds lists on the Book sheet, pays, and Activates for ten years', async () => {
+    const eve = await member(one)
+    const bundle = await holds(one, eve, 'credit_bundle', { credits: 3, validityDays: 2_000_000_000 })
+    const classId = await addClass(one)
+    const detail = await expectStatus(await harness.app.request(`/api/v1/me/classes/${classId}`, { headers: eve.headers }), 200)
+    assert.equal(detail.default_client_package_id, bundle)
+    assert.equal(detail.my_packages[0].activation_end_if_picked, days(3650).toISOString())
+    await bookOk(eve, classId)
+    assert.equal((await pkg(bundle)).expiresAt?.toISOString(), days(3650).toISOString())
   })
 
   test('PKG-13 a Dormant plan that would end before the class is not used or Activated, and the booking is refused when nothing else covers it', async () => {
@@ -506,9 +517,9 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
   /* ── an Admin's hand on a package ───────────────────────────────────── */
 
   test('PKG-25 an Admin editing the expiry of a Credit Bundle, Unlimited Plan or Trial with a reason moves it and writes a zero-delta ledger row naming both dates', async () => {
-    for (const kind of ['credit_bundle', 'unlimited', 'trial'] as const) {
+    for (const [kind, trial] of [['credit_bundle', false], ['unlimited', false], ['credit_bundle', true]] as const) {
       const max = await member(one)
-      const held = await holds(one, max, kind, { expiresAt: days(10) })
+      const held = await holds(one, max, kind, { expiresAt: days(10), trial })
       const moved = days(40)
       const res = await expectStatus(await setExpiry(one.admin, max, held, moved, 'test: extended for an injury'), 200)
       assert.equal(new Date(res.expires_at).toISOString(), moved.toISOString())

@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { AlertCircle, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import {
   EmptyState,
@@ -9,24 +10,25 @@ import {
   DialogFooter,
   Input,
   Label,
+  LoadFailure,
   Pagination,
   Select,
   DEFAULT_PAGE_SIZE,
 } from "@/components/ui";
-import {
-  DateRangeFilter,
-  presetRange,
-  type DateRange,
-} from "@/components/date-range-filter";
+import { DateRangeFilter } from "@/components/date-range-filter";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { presetRange, type DateRange } from "@/lib/date-range";
 import { useWorkspace } from "@/lib/workspace-context";
+import { getPortalToken } from "@/lib/portal-auth";
 import type { Api } from "@/lib/api";
+import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import {
   fetchActiveInstructors,
   fetchActiveLocations,
   type CatalogInstructor,
   type CatalogLocation,
 } from "@/lib/catalog";
-import { formatDate, formatSgd, formatTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, formatDate, formatSgd, formatTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { toast } from "sonner";
 import {
@@ -34,20 +36,27 @@ import {
   FINANCE_TYPES,
   METHOD_CATEGORIES,
   METHOD_CATEGORY_LABEL,
+  NO_ENTITY_LABEL,
   UNATTRIBUTED,
   createManualEntry,
   deleteManualEntry,
   downloadFinanceCsv,
+  entityFilterOptions,
+  entityScopeName,
   fetchFinance,
   fetchFinanceOverview,
   financeErrorMessage,
   financeNeedsReload,
+  financeSearch,
+  parseFinanceSearch,
   saveInstructorPay,
   type FinanceFilters,
   type FinanceOverview,
   type FinanceResponse,
   type FinanceRow,
 } from "@/lib/finance";
+import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
+import { useEntities } from "@/lib/use-entities";
 import { OverviewPanel } from "./overview";
 
 /**
@@ -75,25 +84,61 @@ import { OverviewPanel } from "./overview";
  *      an invitation to make our books disagree with theirs.
  */
 
+// `useSearchParams` needs a Suspense boundary above it, or the build bails out
+// of prerendering the whole route.
 export default function FinancePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-16 text-muted">
+          <Loader2 className="h-5 w-5 animate-spin" />
+        </div>
+      }
+    >
+      <FinanceScreen />
+    </Suspense>
+  );
+}
+
+function FinanceScreen() {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
+  // Read once: afterwards the screen owns its filter and writes it back.
+  const searchParams = useSearchParams();
+  const [initial] = useState(() => parseFinanceSearch(searchParams.toString(), presetRange(timezone, "month")));
 
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
   const [locations, setLocations] = useState<CatalogLocation[]>([]);
 
   // The period is shared by both halves of the page; everything else narrows
   // the ledger alone.
-  const [range, setRange] = useState<DateRange>(() => presetRange("month"));
+  const [range, setRange] = useState<DateRange>(initial.range);
   const [type, setType] = useState("");
   const [q, setQ] = useState("");
   const [location, setLocation] = useState("");
-  const [needsPay, setNeedsPay] = useState(false);
+  const [needsPay, setNeedsPay] = useState(initial.needsPay);
   const [method, setMethod] = useState("");
+  // The one narrowing control that also narrows the figures: an Entity is what
+  // the whole page can be about, so it rides with the period.
+  const [entity, setEntity] = useState(ALL_ENTITIES);
+  const { entities, status: entitiesStatus, reload: reloadEntities } = useEntities();
+
+  // Needs pay and the period live in the address bar, so a bell link opens on
+  // them and a reload keeps them. After commit, not in an updater: Next patches
+  // `replaceState` to update its Router.
+  useEffect(() => {
+    window.history.replaceState(null, "", financeSearch({ needsPay, range }));
+  }, [needsPay, range]);
 
   const [overview, setOverview] = useState<FinanceOverview | null>(null);
+  // The overview or the filters' lists could not be read: said, never a spinner
+  // that never ends or a Location filter with only "Unattributed" in it.
+  const [overviewFailed, setOverviewFailed] = useState(false);
+  const [listsFailed, setListsFailed] = useState(false);
+  const [listsAttempt, setListsAttempt] = useState(0);
   const [data, setData] = useState<FinanceResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
   const [exporting, setExporting] = useState(false);
 
   // Local draft values for the inline-editable amount cells.
@@ -103,8 +148,8 @@ export default function FinancePage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const filters: FinanceFilters = useMemo(
-    () => ({ type, q, location, needsPay, method, range }),
-    [type, q, location, needsPay, method, range],
+    () => ({ type, q, location, entity, needsPay, method, range }),
+    [type, q, location, entity, needsPay, method, range],
   );
 
   useEffect(() => {
@@ -119,26 +164,30 @@ export default function FinancePage() {
         if (cancelled) return;
         setInstructors(ins);
         setLocations(loc);
-      } catch {
-        /* filters degrade gracefully — the table still loads */
+        setListsFailed(false);
+      } catch (err) {
+        // The table still loads; the filters say they are incomplete.
+        if (!cancelled && !answeredElsewhere(err)) setListsFailed(true);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, listsAttempt]);
 
-  // The overview reloads on the period alone. Kept separate from the ledger's
-  // effect so typing in the search box doesn't re-run four analytics queries.
+  // The overview reloads on the period and the Entity alone. Kept separate from
+  // the ledger's effect so typing in the search box doesn't re-run four
+  // analytics queries.
   const loadOverview = useCallback(async () => {
     if (!api) return;
     setOverview(null);
+    setOverviewFailed(false);
     try {
-      setOverview(await fetchFinanceOverview(api, range));
-    } catch {
-      /* the ledger below is the load-bearing half; it reports its own errors */
+      setOverview(await fetchFinanceOverview(api, timezone, range, entity));
+    } catch (err) {
+      if (!answeredElsewhere(err)) setOverviewFailed(true);
     }
-  }, [api, range]);
+  }, [api, timezone, range, entity]);
 
   useEffect(() => {
     void loadOverview();
@@ -151,14 +200,15 @@ export default function FinancePage() {
     // Drop the old period's rows before asking for the new one's.
     setData(null);
     try {
-      setData(await fetchFinance(api, filters));
+      setData(await fetchFinance(api, timezone, filters));
       setDrafts({});
     } catch (err) {
-      setError(financeErrorMessage(err, "Couldn't load finance"));
+      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+      if (!answeredElsewhere(err)) setError(loadError(err));
     } finally {
       setLoading(false);
     }
-  }, [api, filters]);
+  }, [api, timezone, filters]);
 
   useEffect(() => {
     void load();
@@ -194,7 +244,8 @@ export default function FinancePage() {
     if (raw === undefined) return; // untouched
     const trimmed = raw.trim();
     const next = trimmed === "" ? null : Number(trimmed);
-    if (next !== null && (Number.isNaN(next) || next < 0)) {
+    // Only a manual entry goes below zero: it is a deduction.
+    if (next !== null && (Number.isNaN(next) || (next < 0 && row.kind !== "manual"))) {
       toast.error("Enter a valid amount.");
       return;
     }
@@ -255,9 +306,10 @@ export default function FinancePage() {
           </span>
           <input
             type="number"
-            min={0}
+            min={row.kind === "manual" ? undefined : 0}
             step="0.01"
-            inputMode="decimal"
+            // A phone's decimal keypad has no minus key, which a deduction needs.
+            inputMode={row.kind === "manual" ? undefined : "decimal"}
             placeholder="—"
             aria-label={`Pay for ${row.variant ?? FINANCE_TYPE_LABEL[row.type]}${
               row.user_name ? ` — ${row.user_name}` : ""
@@ -296,7 +348,7 @@ export default function FinancePage() {
     if (!api) return;
     setExporting(true);
     try {
-      await downloadFinanceCsv(api, filters);
+      await downloadFinanceCsv(getPortalToken, timezone, filters);
     } catch (err) {
       toast.error(financeErrorMessage(err, "Couldn't export"));
     } finally {
@@ -333,12 +385,42 @@ export default function FinancePage() {
 
       {/* The period. Drives the overview AND the ledger, so it sits above both
           rather than inside either. */}
-      <div className="mb-4 rounded-xl border border-border bg-card p-3 shadow-soft">
+      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-soft sm:flex-row sm:flex-wrap sm:items-end">
         <DateRangeFilter value={range} onChange={setRange} />
+        {/* Only a studio with two or more Entities has one to choose: with
+            one it would narrow nothing. Beside the period because it narrows
+            the figures below as well as the table. */}
+        {showEntityFilter(entities) && (
+          <FilterSelect
+            label="Entity"
+            value={entity}
+            onChange={setEntity}
+            allLabel="All entities"
+            options={entityFilterOptions(entities)}
+          />
+        )}
       </div>
 
+      {entitiesStatus === "failed" && (
+        <LoadFailure
+          what="the entity list"
+          variant="inline"
+          detail="The Entity filter is unavailable."
+          onRetry={reloadEntities}
+          className="mb-4"
+        />
+      )}
+
       {overview ? (
-        <OverviewPanel data={overview} unpricedCount={overview.unpriced_count} />
+        <OverviewPanel
+          data={overview}
+          unpricedCount={overview.unpriced_count}
+          entityName={entityScopeName(entity, entities)}
+        />
+      ) : overviewFailed ? (
+        <div className="rounded-xl border border-border bg-card shadow-soft">
+          <LoadFailure what="the period's figures" onRetry={loadOverview} className="py-6" />
+        </div>
       ) : (
         <div className="flex items-center justify-center py-10 text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
@@ -420,21 +502,40 @@ export default function FinancePage() {
         </button>
       )}
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
-        </div>
+      {listsFailed && (
+        <LoadFailure
+          what="the Location and instructor lists"
+          variant="inline"
+          detail="Those filters are incomplete."
+          onRetry={() => setListsAttempt((n) => n + 1)}
+          className="mb-4"
+        />
       )}
 
-      {loading ? (
+      {/* A ledger that failed to load is never drawn as "Nothing in this period". */}
+      {error ? (
+        <div className="rounded-xl border border-border bg-card shadow-soft">
+          <LoadFailure what="the transactions" detail={error.detail} onRetry={load} />
+        </div>
+      ) : loading ? (
         <div className="flex items-center justify-center py-16 text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
       ) : rows.length === 0 ? (
-        <EmptyState
-          title="Nothing in this period"
-          description="Purchases, refunds and completed sessions appear here."
-        />
+        // A filter below the figures can empty the table while the period above
+        // still has money in it: "nothing in this period" would contradict the
+        // tiles on the same screen.
+        type || q.trim() || location || method || needsPay ? (
+          <EmptyState
+            title="Nothing matches these filters"
+            description="No transaction in this period matches. Clear a filter to widen it."
+          />
+        ) : (
+          <EmptyState
+            title="Nothing in this period"
+            description="Purchases, refunds and completed sessions appear here."
+          />
+        )
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {/* Phones get one card per transaction: twelve columns scrolled
@@ -448,7 +549,7 @@ export default function FinancePage() {
                     {row.user_name ?? <span className="text-muted">—</span>}
                   </div>
                   <div className="text-xs text-muted">
-                    {formatDate(row.occurred_at)} · {formatTime(row.occurred_at)}
+                    {formatDate(timezone, row.occurred_at)} · {formatTime(timezone, row.occurred_at)}
                   </div>
                   <div className="mt-1.5 leading-6">
                     <RowTags row={row} />
@@ -471,6 +572,11 @@ export default function FinancePage() {
                   <MobileField label="Location">
                     <span className="break-words text-muted">
                       <LocationName row={row} />
+                    </span>
+                  </MobileField>
+                  <MobileField label="Entity">
+                    <span className="break-words text-muted">
+                      <EntityName row={row} />
                     </span>
                   </MobileField>
                   <MobileField label="Code">
@@ -504,6 +610,7 @@ export default function FinancePage() {
                   <th className="px-3 py-2.5 font-medium">Variant</th>
                   <th className="px-3 py-2.5 text-right font-medium">Price</th>
                   <th className="px-3 py-2.5 font-medium">Location</th>
+                  <th className="px-3 py-2.5 font-medium">Entity</th>
                   <th className="px-3 py-2.5 text-right font-medium">Discount</th>
                   <th className="px-3 py-2.5 font-medium">Code</th>
                   <th className="px-3 py-2.5 text-right font-medium">Money in</th>
@@ -515,10 +622,10 @@ export default function FinancePage() {
                 {visible.map((row) => (
                   <tr key={rowKey(row)} className="hover:bg-warm/40">
                     <td className="whitespace-nowrap px-3 py-2.5 text-muted">
-                      {formatDate(row.occurred_at)}
+                      {formatDate(timezone, row.occurred_at)}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-muted">
-                      {formatTime(row.occurred_at)}
+                      {formatTime(timezone, row.occurred_at)}
                     </td>
                     <td className="px-3 py-2.5 text-ink">
                       {row.user_name ?? <span className="text-muted">—</span>}
@@ -534,6 +641,9 @@ export default function FinancePage() {
                     </td>
                     <td className="px-3 py-2.5 text-muted">
                       <LocationName row={row} />
+                    </td>
+                    <td className="px-3 py-2.5 text-muted">
+                      <EntityName row={row} />
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums">
                       <Discount row={row} />
@@ -615,7 +725,7 @@ function RowTags({ row }: { row: FinanceRow }) {
           Refunded
         </span>
       )}
-      {/* Given by an admin, never sold (#176). Said on the row because the
+      {/* Given by an admin, never sold. Said on the row because the
           numbers beside it — a real list price against S$0 — otherwise read as
           a sale discounted to nothing, which is what the backend's marker
           exists to tell apart. It counts towards no total, here or in the
@@ -635,6 +745,11 @@ function LocationName({ row }: { row: FinanceRow }) {
   ) : (
     <>{row.location_name}</>
   );
+}
+
+/** The Entity the row is filed under, or a faint "No entity" (as Unattributed is). */
+function EntityName({ row }: { row: FinanceRow }) {
+  return row.entity_name ? <>{row.entity_name}</> : <span className="text-muted/60">{NO_ENTITY_LABEL}</span>;
 }
 
 function Discount({ row }: { row: FinanceRow }) {
@@ -728,9 +843,11 @@ function ManualEntryDialog({
   onCreated: () => void | Promise<void>;
 }) {
   const [instructorId, setInstructorId] = useState("");
+  const [direction, setDirection] = useState<"pay" | "deduct">("pay");
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
-  const [date, setDate] = useState(() => localDay());
+  const timezone = useStudioZone();
+  const [date, setDate] = useState(() => localDay(timezone));
   const [saving, setSaving] = useState(false);
 
   const amountNum = Number(amount);
@@ -749,9 +866,10 @@ function ManualEntryDialog({
     try {
       await createManualEntry(api, {
         instructorId,
-        amountSgd: amountNum,
+        amountSgd: direction === "deduct" ? -amountNum : amountNum,
         label: label.trim(),
         day: date,
+        timezone,
       });
       toast.success("Entry created");
       await onCreated();
@@ -782,6 +900,17 @@ function ManualEntryDialog({
           </Select>
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="me-direction">Type</Label>
+          <Select
+            id="me-direction"
+            value={direction}
+            onChange={(e) => setDirection(e.target.value === "deduct" ? "deduct" : "pay")}
+          >
+            <option value="pay">Extra pay</option>
+            <option value="deduct">Deduction</option>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="me-amount">Amount (S$)</Label>
           <Input
             id="me-amount"
@@ -801,7 +930,7 @@ function ManualEntryDialog({
             required
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="e.g. Cover for Jane, Jan workshop bonus"
+            placeholder={direction === "deduct" ? "e.g. Overpaid in January" : "e.g. Cover for Jane, Jan workshop bonus"}
           />
         </div>
         <div className="space-y-1.5">
@@ -810,6 +939,8 @@ function ManualEntryDialog({
             id="me-date"
             type="date"
             required
+            min={EARLIEST_DATE}
+            max={LATEST_DATE}
             value={date}
             onChange={(e) => setDate(e.target.value)}
           />

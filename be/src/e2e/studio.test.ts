@@ -5,7 +5,7 @@ import { harnessAddress, integrationTestsEnabled, SKIP_REASON, startTestApp, typ
 import { withEnv } from '../test/with-env'
 
 /**
- * The throwaway studio the browser journeys run in (#145).
+ * The throwaway studio the browser journeys run in.
  *
  * What is proven here is what the journeys cannot see for themselves: that the
  * studio is complete enough to buy, book, schedule and cancel in; that the
@@ -137,7 +137,7 @@ describe('e2e studio', { skip: integrationTestsEnabled ? false : SKIP_REASON }, 
           headers: { 'X-Tenant-Slug': made.slug },
         })
         assert.equal(res.status, 200, await res.clone().text())
-        assert.deepEqual(await res.json(), { online_payments: true })
+        assert.deepEqual(await res.json(), { online_payments: true, paynow: false })
       } finally {
         await studio.removeE2eStudio({ db: harness.db, slug: made.slug })
       }
@@ -149,7 +149,7 @@ describe('e2e studio', { skip: integrationTestsEnabled ? false : SKIP_REASON }, 
         const res = await harness.app.request('/api/v1/public/online-payments', {
           headers: { 'X-Tenant-Slug': made.slug },
         })
-        assert.deepEqual(await res.json(), { online_payments: false })
+        assert.deepEqual(await res.json(), { online_payments: false, paynow: false })
       } finally {
         await studio.removeE2eStudio({ db: harness.db, slug: made.slug })
       }

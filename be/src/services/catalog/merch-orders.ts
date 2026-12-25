@@ -7,9 +7,10 @@
  * Nothing is shipped, so there is nothing to fulfil: the order row is the
  * receipt the studio hands the item over against.
  */
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { merch, merchOrders } from '../../db/schema/catalog'
+import { purchases, stripePayments } from '../../db/schema/ledger'
 import { sendPurchaseReceiptEmail } from '../notifications/send-purchase-email'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
@@ -23,14 +24,14 @@ import type { BillingAddress } from '../billing-details/billing-details'
 import { saleLine } from '../billing/purchase-lines'
 import { tenantBusinessName } from '../tenants/mail-identity'
 
-export type MerchOrderRow = typeof merchOrders.$inferSelect
-export type MerchCheckout = CheckoutQuote<{ orderId: string }>
+type MerchOrderRow = typeof merchOrders.$inferSelect
+type MerchCheckout = CheckoutQuote<{ orderId: string }>
 
 export async function beginMerchCheckout(input: {
   tenantId: string
   clientId: string
   merchId: string
-  /** The member's chosen Billing details (#402): a free item is billed to them here. */
+  /** The member's chosen Billing details: a free item is billed to them here. */
   billTo: BillingAddress
 }): Promise<MerchCheckout> {
   const [item] = await db
@@ -42,7 +43,7 @@ export async function beginMerchCheckout(input: {
   if (item.archivedAt) throw new BadRequestError('merch_not_available')
 
   const totalCents = toCents(item.priceSgd)
-  // One item, no Promotion and no Promo Code: its line is its price (#382).
+  // One item, no Promotion and no Promo Code: its line is its price.
   const lines = [saleLine({ description: item.title, listPriceSgd: item.priceSgd })]
 
   // A free item still becomes an order — it is the line the studio hands it over
@@ -72,7 +73,7 @@ export async function beginMerchCheckout(input: {
       billTo: input.billTo,
     })
     // Its S$0.00 Receipt, which that Purchase was issued, is the member's
-    // email (#388), once the order's transaction has committed. The sender
+    // email, once the order's transaction has committed. The sender
     // reports and swallows, so a failed send cannot undo the order.
     const tenantId = input.tenantId
     afterCommit(() => sendPurchaseReceiptEmail(tenantId, purchase.id))
@@ -145,23 +146,41 @@ export async function recordMerchOrder(input: {
   return existing!
 }
 
+/** `refunded`: the sale's money went back, so there is nothing to collect. A free item has no payment and is never refunded. */
+type MerchOrderView = MerchOrderRow & { refunded: boolean }
+
 export async function listMerchOrders(
   tenantId: string,
   clientId: string,
-): Promise<MerchOrderRow[]> {
+): Promise<MerchOrderView[]> {
   return db
-    .select()
+    .select({
+      ...getTableColumns(merchOrders),
+      refunded: sql<boolean>`coalesce(${purchases.status} = 'refunded', false)`,
+    })
     .from(merchOrders)
+    .leftJoin(
+      stripePayments,
+      and(
+        eq(stripePayments.tenantId, merchOrders.tenantId),
+        eq(stripePayments.paymentIntentId, merchOrders.stripePaymentIntentId),
+      ),
+    )
+    .leftJoin(
+      purchases,
+      and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, stripePayments.purchaseId)),
+    )
     .where(and(eq(merchOrders.tenantId, tenantId), eq(merchOrders.clientId, clientId)))
     .orderBy(desc(merchOrders.createdAt))
 }
 
-export function serializeMerchOrder(row: MerchOrderRow) {
+export function serializeMerchOrder(row: MerchOrderView) {
   return {
     id: row.id,
     merch_id: row.merchId,
     title: row.title,
     amount_sgd: row.amountSgd,
     purchased_at: row.createdAt,
+    refunded: row.refunded,
   }
 }

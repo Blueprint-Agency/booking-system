@@ -2,32 +2,38 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { addMonths, differenceInDays } from "date-fns";
+import { useRouter } from "next/navigation";
 import { AlertCircle } from "lucide-react";
 import { getMemberToken } from "@/lib/member-auth";
-import { formatCurrency, formatExpiryDate } from "@/lib/utils";
+import { formatSgd } from "@/lib/utils";
 import { CheckoutFrame, checkoutCardClass } from "./checkout-frame";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { checkoutErrorMessage } from "@/lib/checkout-messages";
-import { blockedByPayments, NO_ONLINE_PAYMENTS, useOnlinePayments } from "@/lib/online-payments";
+import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
+import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { useLocations } from "@/lib/classes";
 import { useClientPackages, type LivePackage } from "@/lib/use-client-packages";
-import { roundsUpAPartMonth } from "@/lib/add-on-months";
+import { addMonthsUtc, roundsUpAPartMonth, wholeDaysUtc } from "@/lib/add-on-months";
 import { CrossLocationBlock, type AddOnDisabledReason } from "./cross-location-block";
 import { PayButton, StripeFootnote } from "./pay-button";
+import { PaymentWayPicker } from "./payment-way-picker";
 import { BillingDetailsPicker } from "./billing-details-picker";
 import { billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
+import { formatExpiryDate } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 
 /**
  * The part-months sentence, shown before the arithmetic so the surprising part
  * is answered before the number that provokes the question (§12). A commented
  * mirror of `crossLocationMonths` in `be/src/services/packages/validity.ts`: the
  * server's `months` is what is charged, and this only explains where it came from.
+ * The months and days are counted as the server counts them (UTC months, 24-hour
+ * days); the studio's zone only words the date the plan runs to.
  */
-function remainderSentence(expiresAt: string, months: number, now: Date = new Date()): string {
-  const end = new Date(expiresAt);
-  const runsTo = `Your plan runs to ${formatExpiryDate(expiresAt)}`;
+function remainderSentence(expiresAt: string, months: number, tz: string, now: number = Date.now()): string {
+  const end = Date.parse(expiresAt);
+  const runsTo = `Your plan runs to ${formatExpiryDate(tz, expiresAt)}`;
   // Anchored on the server's `months` rather than on a second month count of
   // this app's own, so the breakdown can never contradict the number charged:
   // the server rounded up, so all but the last month is whole and the days are
@@ -36,7 +42,7 @@ function remainderSentence(expiresAt: string, months: number, now: Date = new Da
     return `${runsTo} — ${months} month${months === 1 ? "" : "s"} left.`;
   }
   const whole = months - 1;
-  const days = Math.max(1, differenceInDays(end, addMonths(now, whole)));
+  const days = Math.max(1, wholeDaysUtc(addMonthsUtc(now, whole), end));
   const left = [
     whole > 0 ? `${whole} month${whole === 1 ? "" : "s"}` : null,
     `${days} day${days === 1 ? "" : "s"}`,
@@ -59,6 +65,7 @@ interface AddOnQuote {
  * page carries the block, the arithmetic the server quoted, and Pay.
  */
 export function AddOnCheckout({ planId }: { planId: string | null }) {
+  const tz = useStudioZone();
   const getToken = getMemberToken;
   const { packages, crossLocation, loading: packagesLoading } = useClientPackages();
   const { data: locations } = useLocations();
@@ -67,9 +74,13 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
   const [loadingQuote, setLoadingQuote] = useState(Boolean(planId));
   const [error, setError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
-  // Who the Add-On is billed to (#401): one of the member's Billing details.
+  // Who the Add-On is billed to: one of the member's Billing details.
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null);
   const [billToStatus, setBillToStatus] = useState<BillToStatus>("loading");
+  const router = useRouter();
+  const paymentWays = usePaymentWays();
+  const [pickedWay, setPickedWay] = useState<PaymentWay>("card");
+  const way = payingBy(paymentWays, pickedWay);
 
   useEffect(() => {
     if (!planId) return;
@@ -96,7 +107,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
             data.error === ERROR_CODES.cross_location_requires_unlimited
           )
             setReason("no_plan");
-          else setError(checkoutErrorMessage(data, "We couldn't price the add-on. Please try again."));
+          else setError(checkoutErrorMessage(data, "We couldn't price the add-on. Please try again.", tz));
           return;
         }
         setQuote(data as AddOnQuote);
@@ -119,22 +130,28 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
       const res = await fetchApi("/me/checkout/cross-location", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ client_package_id: planId, billing_details_id: billingDetailsId ?? undefined }),
+        body: JSON.stringify({
+          client_package_id: planId,
+          billing_details_id: billingDetailsId ?? undefined,
+          ...paidBy(way),
+        }),
       });
       const data = await res.json();
-      if (!res.ok || !data.url) {
-        setError(checkoutErrorMessage(res.ok ? null : data, "Could not start checkout. Please try again."));
+      const next = res.ok ? nextPaymentStep(data) : null;
+      if (!next) {
+        setError(checkoutErrorMessage(res.ok ? null : data, "Could not start checkout. Please try again.", tz));
         setRedirecting(false);
         return;
       }
-      window.location.href = data.url;
+      if (next.way === "paynow") router.push(next.href);
+      else window.location.href = next.href;
     } catch {
       setError("Network error. Please try again.");
       setRedirecting(false);
     }
   }
 
-  const onlinePayments = useOnlinePayments();
+  const onlinePayments = paymentWays && (paymentWays.card || paymentWays.paynow);
   const plan: LivePackage | null = packages.find((p) => p.id === planId) ?? null;
   const otherLocations = (locations ?? [])
     .filter((l) => l.id !== plan?.location?.id)
@@ -142,7 +159,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
   // A Dormant plan has no end date to count back from: it prices at its full
   // stored Duration, so there is nothing to explain and no sentence to show.
   const remainder =
-    quote && plan?.expiresAt ? remainderSentence(plan.expiresAt, quote.months) : null;
+    quote && plan?.expiresAt ? remainderSentence(plan.expiresAt, quote.months, tz) : null;
 
   if (packagesLoading || loadingQuote) {
     return (
@@ -169,7 +186,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
                 whole summary. It already names the item, the rate, the months
                 and the total; a second item row and a second total beside it
                 were a copy of the review page's summary that could only drift
-                from it (§494, #47). */}
+                from it. */}
             {/* Only with a quote or a refusal to state: a failed quote has no
                 months to multiply, and "0 months × S$30 = $0" read as a price. */}
             {(quote || reason) && (
@@ -184,10 +201,11 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
               />
             )}
 
-            {/* Bill to (#401) — only once there is something to pay for. */}
+            {/* Bill to — only once there is something to pay for. */}
             {quote && (
               <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
             )}
+            {quote && <PaymentWayPicker ways={paymentWays} value={way} onChange={setPickedWay} className="mt-4" />}
           </div>
 
           {error && (
@@ -198,7 +216,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
           )}
 
           {quote && blockedByPayments(onlinePayments, quote.price_sgd) ? (
-            // A studio that takes no online payments (#293): a sentence, not a Pay button.
+            // A studio that takes no online payments: a sentence, not a Pay button.
             <p className="text-sm text-muted text-center">{NO_ONLINE_PAYMENTS}</p>
           ) : quote ? (
             <>
@@ -208,10 +226,10 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
                 disabled={!billingDetailsId}
                 label={
                   billToPayLabel(billToStatus, Boolean(billingDetailsId)) ??
-                  `Pay ${formatCurrency(Number(quote.price_sgd))}`
+                  `Pay ${formatSgd(Number(quote.price_sgd))}${way === "paynow" ? " by PayNow" : ""}`
                 }
               />
-              <StripeFootnote />
+              {way === "card" && <StripeFootnote />}
             </>
           ) : (
             <Link

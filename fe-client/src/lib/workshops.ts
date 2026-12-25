@@ -12,16 +12,11 @@ export interface ApiLocationLite {
   address: string | null;
 }
 
-export interface ApiClassTypeLite {
-  id: string;
-  name: string;
-}
-
 export interface ApiInstructorLite {
   id: string;
   name: string;
   bio: string | null;
-  avatar_url: string | null;
+  photo_url: string | null;
 }
 
 export interface ApiWorkshopPromotion {
@@ -123,6 +118,7 @@ export function useWorkshop(id: string | undefined): {
   const { data, loading, error } = useCachedResource(
     isLoaded && session && id ? `workshop:${session.userId}:${id}` : null,
     () => api.get<ApiWorkshopDetail>(`/me/workshops/${id}`),
+    { notFound: "answer" },
   );
   if (signedOut) return { data: null, loading: false, signedOut, error: null };
   // Another workshop's page is never drawn under this one's address.
@@ -137,8 +133,9 @@ export { formatWorkshopDates } from "./workshop-dates";
 
 /**
  * Returns the effective price for a tier, factoring in the early-bird cutoff:
- *  - if early_bird_cutoff_at is in the future and early_bird_price_sgd is set,
- *    that's the price
+ *  - if early_bird_cutoff_at is in the future and early_bird_price_sgd is set
+ *    below the regular price, that's the price (one at or above it lowers
+ *    nothing, and the BE's `earlyBirdApplies` does not charge it)
  *  - otherwise use the workshop-level promo's effective_price_sgd (which the
  *    BE already resolved against regular_price_sgd via best-price-wins)
  */
@@ -151,14 +148,15 @@ export function tierEffectivePrice(tier: ApiWorkshopTier, now = new Date()): {
   const eb =
     tier.early_bird_price_sgd != null &&
     tier.early_bird_cutoff_at &&
-    new Date(tier.early_bird_cutoff_at) > now
+    new Date(tier.early_bird_cutoff_at) > now &&
+    Math.round(Number(tier.early_bird_price_sgd) * 100) < Math.round(Number(tier.regular_price_sgd) * 100)
       ? tier.early_bird_price_sgd
       : null;
   if (eb !== null) {
     return {
       amount: eb,
       isEarlyBird: true,
-      hasStrike: Number(eb) < Number(tier.regular_price_sgd),
+      hasStrike: true,
       strikeFrom: tier.regular_price_sgd,
     };
   }

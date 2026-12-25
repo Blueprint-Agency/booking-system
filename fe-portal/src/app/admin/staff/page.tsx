@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Plus,
   Mail,
@@ -22,12 +23,18 @@ import {
   EmptyState,
   Input,
   Label,
+  LoadFailure,
   PageHeader,
   Tabs,
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { answeredElsewhere } from "@/lib/failed-read";
+import { useAttention } from "@/components/attention/attention-provider";
+import { withoutParams } from "@/lib/attention";
+import { staffLinkTarget, type StaffLinkTarget } from "@/lib/staff-deep-link";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDate, formatRelative } from "@/lib/formatters";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
@@ -51,6 +58,8 @@ interface StaffApiRow {
   /** A new address awaiting its confirmation link; `email` signs in until then. */
   pending_email: PendingEmail | null;
   name: string;
+  /** Their own Profile picture; nobody else can change it. */
+  photo_url: string | null;
   first_name: string | null;
   last_name: string | null;
   phone: string | null;
@@ -103,13 +112,34 @@ interface StaffListResponse {
 
 type StaffTab = "admin" | "instructors";
 
+// `useSearchParams` (the bell's `?invitation=` / `?staff=` links) needs a Suspense boundary.
 export default function StaffPage() {
+  return (
+    <Suspense fallback={null}>
+      <StaffView />
+    </Suspense>
+  );
+}
+
+function StaffView() {
   const { api, currentStaff } = useWorkspace();
+  // The bell follows a resend, a revoke or a new address without waiting for the next poll.
+  const { refresh: refreshAttention } = useAttention();
+  const search = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  /** The invitation a bell link named: ringed and scrolled to. */
+  const [highlightInviteId, setHighlightInviteId] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffApiRow[]>([]);
   const [invites, setInvites] = useState<InvitationApiRow[]>([]);
   const [tab, setTab] = useState<StaffTab>("admin");
   const [view, setView] = useState<"active" | "archived">("active");
   const [loading, setLoading] = useState(true);
+  // The staff list has never been read: the page says so, and draws no counts,
+  // no "No active … yet" and no hidden invitations.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [everLoaded, setEverLoaded] = useState(false);
+  const nothingLoaded = loadFailed && !everLoaded;
   const [inviteDialog, setInviteDialog] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<InvitationApiRow | null>(null);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
@@ -127,10 +157,19 @@ export default function StaffPage() {
       const data = await api.get<StaffListResponse>("/portal/admin/staff");
       setStaff(data.staff);
       setInvites(data.invitations);
+      setLoadFailed(false);
+      setEverLoaded(true);
     } catch (err) {
-      const msg =
-        err instanceof ApiError ? `Failed to load (HTTP ${err.status}).` : "Failed to load.";
-      toast.error(msg);
+      // A `401` ends the session and maintenance puts up its screen; both
+      // replace this page, so no failure is drawn for them.
+      if (!answeredElsewhere(err)) {
+        const msg =
+          err instanceof ApiError ? `Failed to load (HTTP ${err.status}).` : "Failed to load.";
+        toast.error(msg);
+        // A re-read after an action that fails keeps the rows already read,
+        // under a notice; with none ever read, the page says so instead.
+        setLoadFailed(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -139,6 +178,41 @@ export default function StaffPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Held in a ref, as `useRequestDeepLink` holds its callback: the effect below
+  // runs on the URL and the loaded lists, not on this function's identity.
+  const showRef = useRef<(target: StaffLinkTarget) => void>(() => {});
+  useEffect(() => {
+    showRef.current = (target: StaffLinkTarget) => {
+      setTab(target.tab);
+      setView(target.view);
+      if (target.kind === "staff") {
+        setEditTarget(staff.find(s => s.id === target.id) ?? null);
+      } else {
+        setHighlightInviteId(target.id);
+      }
+    };
+  });
+
+  // A link from the bell shows its row: the person's profile opens, or the
+  // invitation is ringed, on the tab (and Active/Archived view) it belongs to.
+  // The params are dropped once used, so following the same link again works.
+  useEffect(() => {
+    // A list that failed to load has nothing to find the link's row in; the link waits for Try again.
+    if (loading || nothingLoaded) return;
+    const query = `?${search.toString()}`;
+    if (!search.has("invitation") && !search.has("staff")) return;
+    const target = staffLinkTarget(query, staff, invites);
+    if (target) showRef.current(target);
+    router.replace(`${pathname}${withoutParams(query, ["invitation", "staff"])}`, { scroll: false });
+  }, [loading, nothingLoaded, staff, invites, search, pathname, router]);
+
+  useEffect(() => {
+    if (!highlightInviteId) return;
+    document
+      .querySelector(`[data-invitation-id="${highlightInviteId}"]`)
+      ?.scrollIntoView?.({ block: "center" });
+  }, [highlightInviteId, tab, view, loading]);
 
   // Mirrors the backend rank rule (be/src/services/auth/staff-rank.ts): an admin
   // manages everyone, other admins included. The BE is the enforcement point —
@@ -222,6 +296,7 @@ export default function StaffPage() {
       const updated = await api.patch<StaffApiRow>(`/portal/admin/staff/${id}`, patch);
       setStaff(prev => prev.map(s => (s.id === updated.id ? updated : s)));
       toast.success("Profile updated.");
+      void refreshAttention();
       return updated;
     } catch (err) {
       if (err instanceof ApiError) {
@@ -268,6 +343,7 @@ export default function StaffPage() {
       toast.success(`${target.name} has been archived.`);
       setArchiveTarget(null);
       await refresh();
+      void refreshAttention();
     } catch (err) {
       if (err instanceof ApiError) {
         const body = err.body as { error?: string; message?: string } | null;
@@ -339,6 +415,7 @@ export default function StaffPage() {
       await api.post(`/portal/admin/staff/invitations/${inv.id}/resend`);
       toast.success(`Invitation re-sent to ${inv.email}.`);
       await refresh();
+      void refreshAttention();
     } catch (err) {
       const msg = err instanceof ApiError ? `Resend failed (HTTP ${err.status}).` : "Resend failed.";
       toast.error(msg);
@@ -355,6 +432,7 @@ export default function StaffPage() {
       toast.success(`Invitation to ${inv.email} revoked.`);
       setRevokeTarget(null);
       await refresh();
+      void refreshAttention();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         toast.error("That invitation has already been accepted.");
@@ -388,7 +466,7 @@ export default function StaffPage() {
             setView("active");
           }}
         >
-          Admin <TabCount n={adminCount} active={tab === "admin"} />
+          Admin {everLoaded && <TabCount n={adminCount} active={tab === "admin"} />}
         </TabButton>
         <TabButton
           active={tab === "instructors"}
@@ -397,7 +475,7 @@ export default function StaffPage() {
             setView("active");
           }}
         >
-          Instructors <TabCount n={instructorCount} active={tab === "instructors"} />
+          Instructors {everLoaded && <TabCount n={instructorCount} active={tab === "instructors"} />}
         </TabButton>
       </div>
 
@@ -405,8 +483,21 @@ export default function StaffPage() {
         <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
           Loading staff…
         </div>
+      ) : nothingLoaded ? (
+        <div className="rounded-xl border border-border bg-card">
+          <LoadFailure what="the staff list" onRetry={refresh} />
+        </div>
       ) : (
         <>
+          {loadFailed && (
+            <LoadFailure
+              what="the staff list"
+              variant="inline"
+              detail="Showing what loaded earlier."
+              onRetry={refresh}
+              className="mb-4"
+            />
+          )}
           {active.length + archived.length > 0 && (
             <Tabs
               value={view}
@@ -432,7 +523,10 @@ export default function StaffPage() {
                   {pendingInvites.map(inv => (
                     <li
                       key={inv.id}
-                      className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5"
+                      data-invitation-id={inv.id}
+                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5${
+                        inv.id === highlightInviteId ? " bg-accent/5 ring-1 ring-inset ring-accent" : ""
+                      }`}
                     >
                       {/* basis-full below sm so the email and its sent/expires
                           line get the full row width; the badge and the two
@@ -612,6 +706,7 @@ export default function StaffPage() {
             // Nothing moves until the link is clicked — the sign-in, and any
             // pending invitation, follow the address then.
             if (pending) toast.success(`Confirmation link sent to ${pending.email}.`);
+            void refreshAttention();
           }}
           onClose={() => setEditTarget(null)}
         />
@@ -672,6 +767,7 @@ function StaffRow({
   onPermissionsChange?: (next: InstructorPermission[]) => void;
   permissionsBusy?: boolean;
 }) {
+  const timezone = useStudioZone();
   const isArchived = staff.status === "archived";
   const isPending = staff.status === "pending";
 
@@ -680,7 +776,7 @@ function StaffRow({
   // one-word-per-line column.
   const identity = (
     <div className="flex min-w-0 basis-full items-center gap-3 sm:flex-1 sm:basis-auto">
-      <Avatar name={staff.name} size={36} />
+      <Avatar name={staff.name} src={staff.photo_url} size={36} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-medium break-words text-ink">{staff.name}</span>
@@ -713,9 +809,9 @@ function StaffRow({
   const meta = (
     <div className="shrink-0 text-xs text-muted">
       {isArchived
-        ? `Archived ${staff.archived_at ? formatDate(staff.archived_at) : ""}`
+        ? `Archived ${staff.archived_at ? formatDate(timezone, staff.archived_at) : ""}`
         : staff.accepted_at
-        ? `Joined ${formatDate(staff.accepted_at)}`
+        ? `Joined ${formatDate(timezone, staff.accepted_at)}`
         : staff.invited_at
         ? `Invited ${formatRelative(staff.invited_at)}`
         : "—"}

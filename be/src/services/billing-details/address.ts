@@ -1,5 +1,5 @@
 /**
- * A Billing details address (#399, #401): which countries it may be in, and how
+ * A Billing details address: which countries it may be in, and how
  * it reads, a line each. Pure, with no database import, so the Receipts CSV
  * (`receipts/csv.ts`) can read an address as the Receipt (`receipts/document.ts`)
  * does without building a pool.
@@ -46,7 +46,7 @@ export const COUNTRY_CODES: ReadonlySet<string> = new Set(
 const REGIONS = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'code' })
 
 /** A country's English name, from its code: the code itself where the runtime has no name for it. */
-export const countryName = (code: string): string => REGIONS.of(code) ?? code
+const countryName = (code: string): string => REGIONS.of(code) ?? code
 
 /**
  * A Bill to's address as it prints, a line each: the two address lines, then

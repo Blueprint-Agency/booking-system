@@ -7,7 +7,9 @@ import {
   workshopTierDays,
 } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
+import { payableSalesOfWorkshopTier } from '../billing/open-purchases'
 import { ConflictError, NotFoundError, BadRequestError } from '../../shared/errors'
+import { assertChargeablePrice } from '../../shared/sale-price'
 /**
  * The workshop exists **and is this tenant's**. Every entry point here starts
  * with it, so a workshop id borrowed from another studio is
@@ -17,7 +19,6 @@ import { ConflictError, NotFoundError, BadRequestError } from '../../shared/erro
 import { getWorkshop as ensureWorkshop } from './publish'
 
 export type WorkshopTierRow = typeof workshopTiers.$inferSelect
-export type WorkshopTierDayRow = typeof workshopTierDays.$inferSelect
 
 export interface TierWithDays extends WorkshopTierRow {
   dayIds: string[]
@@ -91,6 +92,8 @@ export async function createTier(
   input: CreateTierInput,
 ): Promise<TierWithDays> {
   await ensureWorkshop(tenantId, workshopId)
+  assertChargeablePrice(input.regularPriceSgd)
+  assertChargeablePrice(input.earlyBirdPriceSgd)
   await ensureDaysBelong(tenantId, workshopId, input.dayIds)
 
   return db.transaction(async tx => {
@@ -149,6 +152,8 @@ export async function updateTier(
     )
     .limit(1)
   if (!existing) throw new NotFoundError('workshop_tier_not_found')
+  assertChargeablePrice(patch.regularPriceSgd, existing.regularPriceSgd)
+  assertChargeablePrice(patch.earlyBirdPriceSgd, existing.earlyBirdPriceSgd)
 
   if (patch.dayIds) await ensureDaysBelong(tenantId, workshopId, patch.dayIds)
 
@@ -194,47 +199,96 @@ export async function updateTier(
   return refreshed
 }
 
+/**
+ * The workshop row, held until the caller's transaction ends, so a `deleteTier`
+ * (which takes the same row `FOR UPDATE` before anything else) waits for a sale
+ * the caller is about to record, and the caller's tier read after this waits
+ * for a removal already under way.
+ */
+export async function holdWorkshopAgainstTierRemoval(
+  tenantId: string,
+  workshopId: string,
+): Promise<typeof workshops.$inferSelect | undefined> {
+  const [row] = await db
+    .select()
+    .from(workshops)
+    .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, workshopId)))
+    .limit(1)
+    .for('key share')
+  return row
+}
+
 export async function deleteTier(
   tenantId: string,
   workshopId: string,
   tierId: string,
 ): Promise<void> {
-  await ensureWorkshop(tenantId, workshopId)
-  const [existing] = await db
-    .select()
-    .from(workshopTiers)
-    .where(
-      and(
-        eq(workshopTiers.tenantId, tenantId),
-        eq(workshopTiers.id, tierId),
-        eq(workshopTiers.workshopId, workshopId),
-      ),
-    )
-    .limit(1)
-  if (!existing) throw new NotFoundError('workshop_tier_not_found')
-
-  const rows = await db
-    .select({ n: count() })
-    .from(bookings)
-    .where(
-      and(
-        eq(bookings.tenantId, tenantId),
-        eq(bookings.workshopTierId, tierId),
-        sql`${bookings.state} = 'confirmed'`,
-      ),
-    )
-  const n = Number(rows[0]?.n ?? 0)
-  if (n > 0) {
-    throw new ConflictError('workshop_tier_has_bookings', { bookings: n })
-  }
-
-  await db.transaction(async tx => {
-    await tx
-      .delete(workshopTierDays)
+  await db.transaction(async () => {
+    await ensureWorkshop(tenantId, workshopId, { lock: true })
+    const [existing] = await db
+      .select()
+      .from(workshopTiers)
       .where(
-        and(eq(workshopTierDays.tenantId, tenantId), eq(workshopTierDays.workshopTierId, tierId)),
+        and(
+          eq(workshopTiers.tenantId, tenantId),
+          eq(workshopTiers.id, tierId),
+          eq(workshopTiers.workshopId, workshopId),
+        ),
       )
-    await tx
+      .limit(1)
+    if (!existing) throw new NotFoundError('workshop_tier_not_found')
+
+    const [{ tiers } = { tiers: 0 }] = await db
+      .select({ tiers: count() })
+      .from(workshopTiers)
+      .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.workshopId, workshopId)))
+    if (Number(tiers) <= 1) {
+      throw new ConflictError('workshop_tier_required', {
+        message: "A workshop needs at least one tier, so its last tier can't be removed.",
+      })
+    }
+
+    const [booked] = await db
+      .select({
+        confirmed: sql<number>`count(*) filter (where ${bookings.state} = 'confirmed')`,
+        past: sql<number>`count(*) filter (where ${bookings.state} <> 'confirmed')`,
+      })
+      .from(bookings)
+      .where(and(eq(bookings.tenantId, tenantId), eq(bookings.workshopTierId, tierId)))
+    const n = Number(booked?.confirmed ?? 0)
+    if (n > 0) {
+      throw new ConflictError('workshop_tier_has_bookings', {
+        bookings: n,
+        message: `This tier has ${n} confirmed booking${n === 1 ? '' : 's'}, so it can't be removed.`,
+      })
+    }
+    const past = Number(booked?.past ?? 0)
+    if (past > 0) {
+      throw new ConflictError('workshop_tier_has_booking_history', {
+        bookings: past,
+        message: `This tier has ${past} cancelled or no-show booking${past === 1 ? '' : 's'} on record, so it can't be removed.`,
+      })
+    }
+
+    const { unpaid, partPaid, paynow } = await payableSalesOfWorkshopTier(tenantId, tierId)
+    const unfinished = unpaid + partPaid + paynow
+    if (unfinished > 0) {
+      const clears =
+        partPaid > 0
+          ? 'A part-paid purchase holds it until it is paid in full or refunded.'
+          : paynow > 0
+            ? 'A PayNow payment holds it until you confirm it or mark it as not received.'
+            : 'The hold clears within a day if the member does not pay.'
+      throw new ConflictError('workshop_tier_has_open_purchases', {
+        purchases: unfinished,
+        message: `This tier has ${unfinished} unfinished purchase${unfinished === 1 ? '' : 's'} a member can still pay, so it can't be removed. ${clears}`,
+      })
+    }
+
+    await db
+      .delete(workshopTierDays)
+      .where(and(eq(workshopTierDays.tenantId, tenantId), eq(workshopTierDays.workshopTierId, tierId)))
+    await db
       .delete(workshopTiers)
       .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, tierId)))
   })

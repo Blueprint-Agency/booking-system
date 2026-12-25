@@ -44,14 +44,13 @@ import { staffInvitations, staffUsers } from '../../db/schema/identity'
 import { auditLog } from '../../db/schema/ledger'
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
-import { emailButton, emailHeading, emailNote, emailParagraph, escapeHtml, renderEmail } from '../mail/layout'
-import { sendStudioSystemEmail } from '../notifications/send'
+import { sendTemplatedEmail } from '../notifications/send'
 import { requireTenantUrl } from '../tenants/urls'
 import { isPlaceholderEmail } from './account-access'
 import type { StaffRole } from '../../db/enums'
 import { STAFF_EDIT_REFUSAL_MESSAGE, isTopRank, staffEditRefusal } from './staff-rank'
 
-export const EMAIL_CHANGE_LINK_TTL_MS = 24 * 60 * 60_000
+const EMAIL_CHANGE_LINK_TTL_MS = 24 * 60 * 60_000
 /** How soon another link may be sent for the same person. */
 export const EMAIL_CHANGE_RESEND_AFTER_MS = 30_000
 
@@ -105,7 +104,7 @@ function secretMatches(pending: PendingChange, staffId: string, secret: string):
  * The confirmation page, on the **studio's own portal**: the link is looked up
  * inside the Tenant it was issued for, as an invitation's is.
  */
-export function buildConfirmEmailUrl(portalUrl: string, token: string): string {
+function buildConfirmEmailUrl(portalUrl: string, token: string): string {
   return `${portalUrl.replace(/\/+$/, '')}/confirm-email?token=${encodeURIComponent(token)}`
 }
 
@@ -268,7 +267,7 @@ export async function pendingStaffEmails(
   return byStaff
 }
 
-export interface StartStaffEmailChangeInput {
+interface StartStaffEmailChangeInput {
   tenantId: string
   targetStaffId: string
   actorStaffId: string
@@ -326,11 +325,12 @@ export async function startStaffEmailChange(input: StartStaffEmailChangeInput): 
   })
 
   const link = buildConfirmEmailUrl(portalUrl, tokenFor(target.id, secret))
-  const sentOk = await sendStudioSystemEmail({
+  const sentOk = await sendTemplatedEmail({
     tenantId: input.tenantId,
     slug: 'staff_email_change_link',
     recipient: { email, userId: target.id, userKind: 'staff' },
-    render: (studio, redact) => emailChangeLinkEmail(studio, target.name, redact ? '#redacted' : link),
+    variables: { name: target.name, confirm_url: link },
+    secretVariables: ['confirm_url'],
   })
   // Unlike an everyday notice, this flow is nothing without the mail: say so,
   // rather than "Link sent" for a link nobody will receive. The row goes too,
@@ -394,7 +394,7 @@ function requesterStillEntitled(
   )
 }
 
-export type StaffEmailChangeLinkStatus = 'valid' | 'expired' | 'invalid'
+type StaffEmailChangeLinkStatus = 'valid' | 'expired' | 'invalid'
 
 /**
  * What the confirmation page shows before the click. Read-only, and public:
@@ -492,11 +492,11 @@ export async function confirmStaffEmailChange(input: { tenantId: string; token: 
   if (!isPlaceholderEmail(previousEmail)) {
     const changedBy = requester && requester.id !== target.id ? requester.name : null
     // Best-effort: the change is committed, and a notice that fails to send must not undo it.
-    await sendStudioSystemEmail({
+    await sendTemplatedEmail({
       tenantId: input.tenantId,
       slug: 'staff_email_changed_notice',
       recipient: { email: previousEmail, userId: target.id, userKind: 'staff' },
-      render: studio => emailChangedNotice(studio, target.name, pending.email, changedBy),
+      variables: { name: target.name, new_email: pending.email, changed_by: changedBy ?? '' },
     }).catch(err => reportError(err, 'staff email change notice failed', { scope: 'staff-email-change' }))
   }
 
@@ -523,50 +523,4 @@ export async function revokeStaffEmailChange(input: {
     .update(staffAuthVerifications)
     .set({ value: JSON.stringify({ ...pending, tokenHash: null }) })
     .where(and(eq(staffAuthVerifications.tenantId, input.tenantId), eq(staffAuthVerifications.id, row.id)))
-}
-
-/* ── the two messages, in the studio's name ─────────────────────────────── */
-
-export function emailChangeLinkEmail(studio: string, name: string, link: string) {
-  const subject = `Confirm your new ${studio} portal email`
-  return {
-    subject,
-    ...renderEmail({
-      brandName: studio,
-      subject,
-      bodyHtml: [
-        emailHeading('Confirm your new email'),
-        emailParagraph(`Hi ${escapeHtml(name)},`),
-        emailParagraph(
-          `This address was entered as the new sign-in email for your ${escapeHtml(studio)} portal account. Confirm it to start signing in with it:`,
-        ),
-        emailButton(escapeHtml(link), 'Confirm email'),
-        emailNote(
-          "The link works once and expires in 24 hours. Until it is confirmed, you keep signing in with your current email. If you weren't expecting this, ignore it — nothing changes.",
-        ),
-      ].join('\n'),
-      reason: `You're receiving this because this address was entered as a new sign-in email at ${studio}.`,
-    }),
-  }
-}
-
-export function emailChangedNotice(studio: string, name: string, newEmail: string, changedBy: string | null) {
-  const subject = `Your ${studio} portal email was changed`
-  const by = changedBy ? ` by ${escapeHtml(changedBy)}` : ''
-  return {
-    subject,
-    ...renderEmail({
-      brandName: studio,
-      subject,
-      bodyHtml: [
-        emailHeading('Your sign-in email was changed'),
-        emailParagraph(`Hi ${escapeHtml(name)},`),
-        emailParagraph(
-          `The email you sign in to the ${escapeHtml(studio)} portal with was changed${by} to <strong>${escapeHtml(newEmail)}</strong>. Your password is unchanged. This address no longer signs you in.`,
-        ),
-        emailNote(`If you didn't expect this, contact ${escapeHtml(studio)} straight away.`),
-      ].join('\n'),
-      reason: `You're receiving this because this address was your sign-in email at ${studio}.`,
-    }),
-  }
 }

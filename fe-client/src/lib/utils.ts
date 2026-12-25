@@ -5,18 +5,9 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/** Full currency formatting — whole dollars stay whole, cents show when present. */
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat("en-SG", {
-    style: "currency",
-    currency: "SGD",
-    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
-}
-
 /**
- * Compact `S$1,234` price tag used across catalogue cards. Whole dollars stay
+ * Money as every screen states it: `S$1,234`, never a bare `$` (which is what
+ * `Intl`'s own SGD style prints in this locale). Whole dollars stay
  * whole; cents are shown when present so a S$30.50 price never renders as S$31
  * (the card price must match what Stripe charges).
  */
@@ -33,33 +24,9 @@ export function formatSgd(price: string | number): string {
 
 /**
  * Human label for a package Duration, which is whole calendar months. The
- * days-based version this replaces guessed at months by dividing by 30, so the
- * catalogue's 365-day "12-Month Unlimited" rendered as "365 days".
+ * label is not derived from days: dividing by 30 guesses at months, and the
+ * catalogue's 365-day "12-Month Unlimited" would render as "365 days".
  */
 export function formatDurationMonths(months: number): string {
   return `${months} month${months === 1 ? "" : "s"}`;
-}
-
-/** "Thu, 12 Jun" in studio time — both studios are in Singapore. */
-export function formatDate(date: string): string {
-  return new Date(date).toLocaleDateString("en-SG", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "Asia/Singapore",
-  });
-}
-
-/**
- * "Tue, 24 Nov 2026" — for a package's expiry, which can be months out, so the
- * day and month alone leave the member guessing which year.
- */
-export function formatExpiryDate(date: string): string {
-  return new Date(date).toLocaleDateString("en-SG", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "Asia/Singapore",
-  });
 }

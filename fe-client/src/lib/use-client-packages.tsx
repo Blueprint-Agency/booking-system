@@ -12,7 +12,9 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname } from "next/navigation";
+import { ApiError } from "./api";
 import { fetchApi } from "./api-url";
+import { afterFailedRead } from "./failed-read";
 import { reportError } from "./report-error";
 import type { UnlimitedPlanCoverage } from "./package-picker";
 
@@ -39,10 +41,17 @@ export interface LivePackage {
   location: UnlimitedLocation | null;
   sessionType: "1on1" | "2on1" | null;
   /**
+   * The Entity the package was sold under; null when it has none. A private
+   * session request's class type must be in it (`ptPickRows`).
+   */
+  entityId: string | null;
+  /** The studio is refunding it: still live, but it can't pay for anything new. */
+  refundInProgress: boolean;
+  /**
    * The instructor this PT package's sessions are with; null means open to any
    * of them. Backend-derived — never re-tested here as "PT and bound".
    */
-  boundInstructor: { id: string; name: string } | null;
+  boundInstructor: { id: string; name: string; photo_url: string | null } | null;
 }
 
 /** The one Location a live Unlimited Plan Covers. Null when there is no live plan. */
@@ -112,7 +121,11 @@ interface RawClientPackage {
   cross_location_paid_sgd: string | null;
   unlimited_location: UnlimitedLocation | null;
   session_type: "1on1" | "2on1" | null;
-  bound_instructor: { id: string; name: string } | null;
+  /** Optional: a backend that predates Entities does not send it. */
+  entity_id?: string | null;
+  /** Optional: an older backend does not send it. */
+  refund_in_progress?: boolean;
+  bound_instructor: { id: string; name: string; photo_url: string | null } | null;
 }
 interface RawPackagesResponse {
   client_packages: RawClientPackage[];
@@ -193,6 +206,8 @@ function mapPackagesResponse(raw: RawPackagesResponse): ClientPackagesData {
     crossLocationPaidSgd: p.cross_location_paid_sgd,
     location: p.unlimited_location ?? null,
     sessionType: p.session_type,
+    entityId: p.entity_id ?? null,
+    refundInProgress: p.refund_in_progress ?? false,
     boundInstructor: p.bound_instructor ?? null,
   });
   const packages = pkgs.filter(isActive).map(toPackage);
@@ -228,6 +243,9 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
   // that branches on what the member owns (the checkout Home studio picker) must
   // not read "no live plan" out of an empty context and offer the wrong control.
   const [loading, setLoading] = useState(true);
+  // A read that failed, held until the next one lands. With nothing loaded it
+  // is never drawn as a zero balance (`failed-read.ts`).
+  const [failure, setFailure] = useState<unknown>(null);
   // Whose packages `data` holds. A re-read for the same member (a route
   // change, a refetch after checkout) keeps them on screen and updates them in
   // place: flipping `loading` back on would swap the page just arrived at back
@@ -243,6 +261,7 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
       latest.current++;
       loadedFor.current = null;
       setData(null);
+      setFailure(null);
       setLoading(false);
       return;
     }
@@ -264,15 +283,18 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
             status: res.status,
           });
         }
+        const body: unknown = await res.json().catch(() => null);
+        if (seq === latest.current) setFailure(new ApiError(res.status, body));
         return;
       }
       const mapped = mapPackagesResponse(await res.json());
       if (seq !== latest.current) return;
       loadedFor.current = userId;
       setData(mapped);
+      setFailure(null);
     } catch (err) {
-      // Non-fatal for the UI (falls back to zero values), but report so it's not silent.
       reportError(err, { scope: "load-packages" });
+      if (seq === latest.current) setFailure(err);
     } finally {
       if (seq === latest.current) setLoading(false);
     }
@@ -284,6 +306,7 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
       latest.current++;
       loadedFor.current = null;
       setData(null);
+      setFailure(null);
       setLoading(false);
       return;
     }
@@ -311,6 +334,8 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
   loadRef.current = load;
   const refetch = useCallback(() => loadRef.current(), []);
 
+  const settling = failure !== null && data === null && afterFailedRead(failure).loading;
+
   // One value per change, not per render: every page under the provider reads it.
   const value = useMemo<ClientPackagesValue>(
     () => ({
@@ -325,10 +350,10 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
       pt2on1: data?.ptSessions?.twoOnOne ?? 0,
       packages: data?.packages ?? [],
       endedPackages: data?.ended ?? [],
-      loading,
+      loading: loading || settling,
       refetch,
     }),
-    [data, loading, refetch],
+    [data, loading, settling, refetch],
   );
 
   return (

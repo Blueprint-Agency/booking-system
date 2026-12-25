@@ -13,7 +13,7 @@ import {
 import { totp } from './totp'
 
 /**
- * Staff onboarding through Better Auth (#115), over real HTTP.
+ * Staff onboarding through Better Auth, over real HTTP.
  *
  * Invitation-only in fact: inviting an admin, and creating an instructor, each
  * write the staff auth user and the `staff_users` row together and mail a link
@@ -65,7 +65,7 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
     return row ?? null
   }
 
-  /** The person's login at `tenantId` (studio one unless named): logins are per studio (#231). */
+  /** The person's login at `tenantId` (studio one unless named): logins are per studio. */
   const authUser = async (email: string, tenantId: string = one.id) => {
     const [row] = await harness.db
       .select()
@@ -158,6 +158,52 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.equal(row?.authUserId, user.id, 'the staff row is linked to it from the start')
     assert.deepEqual(await credentials(user.id), [], 'nobody has chosen a password yet')
     invitationMail(email)
+  })
+
+  test('TEN-79 the invitation email states when it expires on the studio\'s own clock: a Sydney studio\'s invitee reads Sydney time, a Singapore one Singapore time', async () => {
+    const adminAtTwo = await harness.signInAs('staff', at('admin-two'), two)
+    const adminUserTwo = await authUser(at('admin-two'), two.id)
+    await harness.db.insert(schema.staffUsers).values({
+      tenantId: two.id,
+      email: at('admin-two'),
+      name: 'Probe Admin Two',
+      role: 'admin',
+      status: 'active',
+      authUserId: adminUserTwo!.id,
+    })
+    const inviteeAtTwo = at('invitee-two')
+    const inviteeAtOne = at('invitee-one')
+    await expectStatus(
+      await send('/api/v1/portal/admin/staff/invite', { body: { email: inviteeAtTwo, role: 'admin' }, headers: adminAtTwo }),
+      201,
+    )
+    await invite(inviteeAtOne)
+
+    const expiresAt = async (tenantId: string, email: string) => {
+      const row = await staffRow(tenantId, email)
+      const [invitation] = await harness.db
+        .select()
+        .from(schema.staffInvitations)
+        .where(eq(schema.staffInvitations.staffUserId, row!.id))
+      return invitation!.expiresAt
+    }
+    const stated = (zone: string, at_: Date) =>
+      new Intl.DateTimeFormat('en-SG', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: zone,
+      }).format(at_)
+    const html = (email: string) => discardedMail.filter(m => m.to === email).at(-1)!.html
+    assert.ok(html(inviteeAtTwo).includes(stated('Australia/Sydney', await expiresAt(two.id, inviteeAtTwo))))
+    assert.ok(html(inviteeAtOne).includes(stated('Asia/Singapore', await expiresAt(one.id, inviteeAtOne))))
+    assert.ok(
+      !html(inviteeAtTwo).includes(stated('Asia/Singapore', await expiresAt(two.id, inviteeAtTwo))),
+      'and not the time it is in Singapore',
+    )
   })
 
   test('the link sets a password, and that password signs into the portal with the invited role', async () => {
@@ -268,6 +314,25 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.equal((await staffRow(one.id, email))?.status, 'pending')
   })
 
+  test('STF-46 a staff sign-up with a first or last name past 100 characters is refused 400 invalid_request with a sentence naming the field, and the invitation stays open', async () => {
+    const email = at('long-name')
+    await invite(email)
+    const { token } = invitationMail(email)
+
+    for (const [field, says] of [
+      ['first_name', /first name.*100/i],
+      ['last_name', /last name.*100/i],
+    ] as const) {
+      const body = await expectStatus(
+        await accept(one, token, 'a long enough password 1!', { first_name: 'Probe', last_name: 'Person', [field]: 'n'.repeat(101) }),
+        400,
+        'invalid_request',
+      )
+      assert.match(String(body.message), says, JSON.stringify(body))
+    }
+    assert.equal((await staffRow(one.id, email))?.status, 'pending')
+  })
+
   test('creating an instructor writes both rows and mails the same kind of link', async () => {
     const email = at('instructor')
     await expectStatus(
@@ -311,7 +376,7 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
     const email = at('archived')
     const atOne = await harness.signInAs('staff', email, one)
     const atTwo = await harness.signInAs('staff', email, two)
-    // Staff at both studios, on a login at each (#231).
+    // Staff at both studios, on a login at each.
     for (const tenant of [one, two]) {
       const user = await authUser(email, tenant.id)
       await harness.db.insert(schema.staffUsers).values({

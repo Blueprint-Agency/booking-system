@@ -9,6 +9,7 @@ import {
   uniqueIndex,
   primaryKey,
   check,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { tenantIdColumn } from './tenancy'
@@ -30,6 +31,40 @@ export const locations = pgTable(
   table => ({
     archivedIdx: index('locations_archived_idx').on(table.tenantId, table.archivedAt),
     deletedIdx: index('locations_deleted_idx').on(table.tenantId, table.deletedAt),
+  }),
+)
+
+// ============================================================================
+// entities — what a studio sells packages under (be/CONTEXT.md
+// § Entity). Named by the studio: Yoga, Pilates. A studio always has at least
+// one; every studio created or migrated starts with "All classes". Nothing
+// references one yet — Class Types and catalogue packages take an `entity_id`
+// in later changes, so an archive's "still in use" counts are zero until then.
+// Name and slug are unique per Tenant, case-insensitively, among the live
+// (non-archived) rows: an archived Entity gives its name back.
+// ============================================================================
+
+export const entities = pgTable(
+  'entities',
+  {
+    tenantId: tenantIdColumn(),
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    name: text('name').notNull(),
+    slug: text('slug').notNull(),
+    /** Display order, ascending. Gaps are fine; the order is what counts. */
+    position: integer('position').notNull(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => ({
+    positionIdx: index('entities_position_idx').on(table.tenantId, table.position),
+    nameLiveUnique: uniqueIndex('entities_name_live_unique')
+      .on(table.tenantId, sql`lower(${table.name})`)
+      .where(sql`${table.archivedAt} IS NULL`),
+    slugLiveUnique: uniqueIndex('entities_slug_live_unique')
+      .on(table.tenantId, sql`lower(${table.slug})`)
+      .where(sql`${table.archivedAt} IS NULL`),
   }),
 )
 
@@ -107,7 +142,7 @@ export const merchOrders = pgTable(
   {
     tenantId: tenantIdColumn(),
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
-    // Null once the member is permanently deleted (#144); the sale stays.
+    // Null once the member is permanently deleted; the sale stays.
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'restrict' }),
     merchId: uuid('merch_id').references(() => merch.id, { onDelete: 'set null' }),
     title: text('title').notNull(),
@@ -131,7 +166,7 @@ export const merchOrders = pgTable(
   }),
 )
 
-export const classTypes: any = pgTable(
+const classTypesTable = pgTable(
   'class_types',
   {
     tenantId: tenantIdColumn(),
@@ -143,11 +178,18 @@ export const classTypes: any = pgTable(
     difficulty: classDifficultyEnum('difficulty').notNull().default('general'),
     // Single-level hierarchy. Depth capped at 1 — enforced in service layer:
     // a child (parent_id IS NOT NULL) cannot itself become a parent.
-    parentId: uuid('parent_id').references((): any => classTypes.id, { onDelete: 'restrict' }),
+    parentId: uuid('parent_id').references((): AnyPgColumn => classTypesTable.id, { onDelete: 'restrict' }),
+    // The Entity this type belongs to, on EVERY row: a
+    // sub-type stores its parent's, kept equal by the service (a move rewrites
+    // the children in the same transaction). Nullable this deploy
+    // (migrations README rule 0); the service and routes require it, and NOT NULL
+    // is a later deploy. Reads of `classTypes.entityId` are untyped (`any` below).
+    entityId: uuid('entity_id').references(() => entities.id, { onDelete: 'restrict' }),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   table => ({
+    entityIdFkIdx: index('class_types_entity_id_fk_idx').on(table.entityId),
     parentIdFkIdx: index('class_types_parent_id_fk_idx').on(table.parentId),
     archivedIdx: index('class_types_archived_idx').on(table.tenantId, table.archivedAt),
     deletedIdx: index('class_types_deleted_idx').on(table.tenantId, table.deletedAt),
@@ -156,11 +198,27 @@ export const classTypes: any = pgTable(
   }),
 )
 
+/** The table's own name, which `classTypes` below cannot give: it is typed `any` (see there). */
+export type ClassTypesTableName = (typeof classTypesTable)['_']['name']
+
+/**
+ * Typed `any` as it always was: code reads its columns loosely. `classTypesTable`
+ * is the same table with its real type, so that `TableName` (`../table-names`)
+ * still finds the table's name.
+ */
+export const classTypes: any = classTypesTable
+
 export const instructors = pgTable('instructors', {
   tenantId: tenantIdColumn(),
   staffUserId: uuid('staff_user_id')
     .primaryKey()
     .references(() => staffUsers.id, { onDelete: 'cascade' }),
+  // Retired: the picture is the staff member's own, on `staff_users`, where
+  // `instructor_photos_to_staff` copied it. Nothing reads this one. The build
+  // before that migration still does, during the deploy and after a rollback
+  // (`src/db/migrations/README.md` rule 0), so a staff member's picture change
+  // writes the same key here too (`services/profile-pictures/pictures.ts`).
+  // That dual-write ends when a later deploy drops this column.
   photoR2Key: text('photo_r2_key'),
   // The Instructor Permissions an Admin has granted (be/docs/adr/0012). The
   // default is all three, and it lives here so every path that makes an

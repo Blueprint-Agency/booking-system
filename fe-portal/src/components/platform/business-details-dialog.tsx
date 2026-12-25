@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailure } from "@/components/ui/load-failure";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +20,7 @@ import {
 } from "@/lib/receipt-details";
 
 /**
- * A studio's Business details (#391, #398), corrected by the operator from
+ * A studio's Business details, corrected by the operator from
  * outside it: the Business name it trades under on its Receipts and emails, and
  * what its Receipts print beside it. The same fields and rules as the studio's
  * own Business details page; a save reaches only Receipts issued afterwards.
@@ -109,19 +110,17 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
     >
       {failed ? (
         <div className="flex flex-col gap-4">
-          <p className="text-sm text-error">Could not load the Business details: {failed}.</p>
+          <LoadFailure
+            what="the Business details"
+            onRetry={() => {
+              setFailed(null);
+              setAttempt((n) => n + 1);
+            }}
+            className="py-4"
+          />
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
               Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                setFailed(null);
-                setAttempt((n) => n + 1);
-              }}
-            >
-              Retry
             </Button>
           </DialogFooter>
         </div>

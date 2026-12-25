@@ -13,6 +13,7 @@ import { BTN_BOOK, BTN_SECONDARY, CARD } from "@/components/ui/styles";
 import { useHoldLoader } from "@/lib/loading-store";
 import { cn } from "@/lib/utils";
 import { usePractice, type PracticeView } from "@/lib/use-practice";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import {
   comparisonLine,
   durationParts,
@@ -35,7 +36,7 @@ const VIEWS: { value: PracticeView; label: string }[] = [
 ];
 
 /**
- * My activity (#340, #342; once "My practice"): what the member attended in a week, month or year
+ * My activity: what the member attended in a week, month or year
  * — group classes and private sessions — as a count over a chart, three
  * figures and the split of what they practised. It opens on this month; ‹ › step back through earlier
  * periods as far as the backend allows (`has_previous`, `has_next`), and
@@ -102,7 +103,7 @@ function PracticeBody({
   const comparison = comparisonLine(summary);
   const parts = practiceSplit(summary);
   const practised = practisedFigure(summary);
-  const today = studioToday(Date.now());
+  const today = studioToday(Date.now(), useStudioZone());
 
   return (
     <div aria-busy={pending} className={cn("transition-opacity", pending && "opacity-60")}>

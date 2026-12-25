@@ -24,7 +24,8 @@
  * translates the refusal into a typed error; nothing here touches the database.
  */
 import type { PackageRuleMode } from '../../db/enums'
-import { activationExpiry, isActivated, isDormant } from './validity'
+import { entitiesMatch } from '../catalog/entity-rules'
+import { activationExpiry, effectiveExpiry, isActivated, isDormant } from './validity'
 
 /**
  * What a class accepts: every class package (`all`), only the catalogue
@@ -51,9 +52,15 @@ export function acceptsPackage(rule: PackageRule, sourceClassPackageId: string |
 
 export interface CandidatePackage {
   id: string
-  kind: 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+  kind: 'credit_bundle' | 'unlimited' | 'pt'
   /** The catalogue package it was bought as — what a class's Package rule names. */
   sourceClassPackageId: string | null
+  /**
+   * The Entity of that catalogue package, which is the Entity of this one. Null
+   * for a package with no catalogue source (legacy, imported) or a catalogue
+   * package with no Entity: it keeps paying as it did before Entities.
+   */
+  entityId: string | null
   /** Null means Dormant, and nothing else (§3). */
   expiresAt: Date | null
   /** Home Location — set on an Unlimited Plan, null on every other kind (§1). */
@@ -68,16 +75,23 @@ export interface CandidatePackage {
    * Cover the other Location as well. Null means Home Location only.
    */
   crossLocationPaidSgd: string | null
+  /** Staff pressed Refund on its Purchase: it pays for nothing new (be/CONTEXT.md § Refund). */
+  refundInProgress: boolean
   /** Dormant packages are offered in the order they were bought. */
   purchasedAt: Date
 }
 
-export interface ClassifyInput {
+interface ClassifyInput {
   /** The client's active package rows, as the caller read them. */
   packages: CandidatePackage[]
   classLocationId: string
   classStartsAt: Date
   creditCost: number
+  /**
+   * The Entity of the class's Class Type. Null for a class type with no Entity
+   * (a legacy row): then no package is dropped for its Entity.
+   */
+  classEntityId: string | null
   /** The class's Package rule — `ACCEPTS_ALL` for a class that has none. */
   rule: PackageRule
   now: Date
@@ -101,16 +115,18 @@ export interface SelectionInput extends ClassifyInput {
  * problem the Add-On cannot touch.
  *
  * `not_accepted` comes first: no Add-On, top-up or renewal of that package can
- * make the class take it.
+ * make the class take it. `package_refund_in_progress` is next, for the same
+ * reason: nobody should be sold an Add-On for a package on its way out.
  */
 export type SelectionRefusal =
   | 'not_accepted'
+  | 'package_refund_in_progress'
   | 'location_not_covered'
   | 'plan_expires_before_class'
   | 'insufficient_credits'
 
 /** One live class package, read against one class. */
-export interface ClassifiedPackage {
+interface ClassifiedPackage {
   pkg: CandidatePackage
   /** Activated: its clock is running. False means Dormant. */
   running: boolean
@@ -126,7 +142,7 @@ export interface ClassifiedPackage {
   activateUntil: Date | null
 }
 
-export type SelectionResult =
+type SelectionResult =
   | {
       ok: true
       clientPackageId: string
@@ -142,7 +158,7 @@ export type SelectionResult =
   | { ok: false; refusal: 'client_package_not_found' }
 
 function isCreditKind(p: CandidatePackage): boolean {
-  return p.kind === 'credit_bundle' || p.kind === 'trial'
+  return p.kind === 'credit_bundle'
 }
 
 /**
@@ -180,15 +196,21 @@ function defaultOrder(a: CandidatePackage, b: CandidatePackage): number {
  * order. What the Book sheet lists, and what `selectPackage` chooses from.
  */
 export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
-  const { packages, classLocationId, classStartsAt, creditCost, rule, now } = input
+  const { packages, classLocationId, classStartsAt, creditCost, classEntityId, rule, now } = input
 
   // PT packages pay for private sessions, never classes — a different Family.
   // A package spent to zero has ended as surely as an expired one: the ledger
   // flips `active` off and the caller filters on it, but the rule must not
   // depend on that.
+  //
+  // A package of another Entity is not a candidate at all, the way another
+  // studio's package is not: dropped here, before any reason is worked out, so
+  // it is never offered, never the Default payer, and never a reason for a
+  // refusal. A member holding nothing else is `insufficient_credits`.
   const live = packages.filter(
     p =>
       p.kind !== 'pt' &&
+      entitiesMatch(p.entityId, classEntityId) &&
       (isDormant(p) || isActivated(p, now)) &&
       (!isCreditKind(p) || (p.creditsOrSessionsRemaining ?? 0) > 0),
   )
@@ -199,11 +221,12 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
     // with a three-month plan booking four months out would activate it and
     // instantly invalidate it for the very class that activated it.
     const activateUntil = running ? null : activationExpiry(p, now)
-    const coverEnd = running ? p.expiresAt : activateUntil
+    const coverEnd = effectiveExpiry(p, now)
     const credit = isCreditKind(p)
 
     let reason: SelectionRefusal | null = null
     if (!acceptsPackage(rule, p.sourceClassPackageId)) reason = 'not_accepted'
+    else if (p.refundInProgress) reason = 'package_refund_in_progress'
     else if (p.kind === 'unlimited' && !covers(p, classLocationId)) reason = 'location_not_covered'
     else if (!coverEnd || coverEnd < classStartsAt) reason = 'plan_expires_before_class'
     else if (credit && (p.creditsOrSessionsRemaining ?? 0) < creditCost) reason = 'insufficient_credits'

@@ -5,20 +5,25 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { getMemberToken } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
-import { Check } from "lucide-react";
+import { Check, CircleAlert } from "lucide-react";
 import { useClientPackages } from "@/lib/use-client-packages";
 import { OpenPurchases } from "@/components/account/open-purchases";
 import { usePartPaymentOptions, type OpenPurchase } from "@/lib/open-purchases";
 import { reportError } from "@/lib/report-error";
+import { formatDayAndTime } from "@/lib/studio-time";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { CheckoutFrame } from "@/components/checkout/checkout-frame";
 import { ContentLoading } from "@/components/ui/content-loading";
 import {
   confirmationEyebrow,
   confirmationOutcome,
+  NOT_GRANTED_COPY,
+  notGranted,
   PENDING_BODY,
   PENDING_HEADING,
   syncedReceipt,
   type ConfirmationOutcome,
+  type NotGranted,
   type SyncResult,
 } from "@/lib/checkout-return";
 
@@ -53,7 +58,7 @@ function ConfirmationCard({ children }: { children: React.ReactNode }) {
 
 /**
  * What was bought, as a receipt panel under the heading — one label, the
- * item, and a line about it. It replaces a second, larger heading that used to
+ * item, and a line about it. It is not a second, larger heading, which would
  * outrank the page's own.
  */
 function ReceiptPanel({
@@ -77,7 +82,7 @@ function ReceiptPanel({
 // ── The sync every paid flow does on landing ─────────────────────────────────
 /**
  * Record the provider's session now rather than waiting on webhook delivery
- * (no CLI listener in local dev), and say what it answered (#274).
+ * (no CLI listener in local dev), and say what it answered.
  *
  * Null while it runs. After that, only `confirmed` may be called a payment: a
  * session the provider has not marked paid, or a sync that failed, is
@@ -86,7 +91,7 @@ function ReceiptPanel({
  */
 function useCheckoutSync(stripeSessionId: string | null): {
   outcome: ConfirmationOutcome | null;
-  /** The Receipt the payment was given, once the sync says so (#384). */
+  /** The Receipt the payment was given, once the sync says so. */
   receipt: SyncedReceipt | null;
 } {
   const getToken = getMemberToken;
@@ -139,23 +144,34 @@ function ConfirmationHeader({
   return (
     <div className="text-center mb-6">
       <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-4">
-        {outcome === null || outcome === "pending" ? <Spinner /> : <Check className="w-8 h-8 text-accent" />}
+        <OutcomeIcon outcome={outcome} />
       </div>
       {outcome !== null && (
         <p className="text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">{confirmationEyebrow(outcome)}</p>
       )}
       <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
-        {outcome === null ? syncingHeading : outcome === "pending" ? PENDING_HEADING : doneHeading}
+        {outcome === null
+          ? syncingHeading
+          : outcome === "pending"
+            ? PENDING_HEADING
+            : notGranted(outcome)
+              ? NOT_GRANTED_COPY[outcome].heading
+              : doneHeading}
       </h1>
     </div>
   );
 }
 
-/** The body of the pending state: what to expect, and where to look. */
-function PendingNotice() {
+function OutcomeIcon({ outcome }: { outcome: ConfirmationOutcome | null }) {
+  if (outcome === null || outcome === "pending") return <Spinner />;
+  if (notGranted(outcome)) return <CircleAlert className="w-8 h-8 text-accent" />;
+  return <Check className="w-8 h-8 text-accent" />;
+}
+
+function OutcomeNotice({ body }: { body: string }) {
   return (
     <>
-      <p className="text-center text-base sm:text-lg text-muted">{PENDING_BODY}</p>
+      <p className="text-center text-base sm:text-lg text-muted">{body}</p>
       <div className={ctaRow}>
         <Link
           href="/account"
@@ -166,6 +182,12 @@ function PendingNotice() {
       </div>
     </>
   );
+}
+
+function UnsettledNotice({ outcome }: { outcome: ConfirmationOutcome | null }) {
+  if (outcome === "pending") return <OutcomeNotice body={PENDING_BODY} />;
+  if (notGranted(outcome)) return <OutcomeNotice body={NOT_GRANTED_COPY[outcome].body} />;
+  return null;
 }
 
 /** Settled — confirmed or free — as opposed to still syncing or pending. */
@@ -180,6 +202,7 @@ function WorkshopSuccess({
   stripeSessionId: string | null;
 }) {
   const { outcome } = useCheckoutSync(stripeSessionId);
+  const tz = useStudioZone();
   const [workshop, setWorkshop] = useState<{
     name: string;
     starts_at: string | null;
@@ -197,13 +220,7 @@ function WorkshopSuccess({
     return () => { cancelled = true; };
   }, [workshopId]);
 
-  const dateLine = workshop?.starts_at
-    ? new Date(workshop.starts_at).toLocaleString("en-SG", {
-        weekday: "short", day: "numeric", month: "short",
-        hour: "numeric", minute: "2-digit",
-        timeZone: "Asia/Singapore",
-      })
-    : null;
+  const dateLine = workshop?.starts_at ? formatDayAndTime(tz, workshop.starts_at) : null;
 
   return (
     <div id="summary">
@@ -214,7 +231,7 @@ function WorkshopSuccess({
           doneHeading="You're booked!"
         />
 
-        {outcome === "pending" && <PendingNotice />}
+        <UnsettledNotice outcome={outcome} />
 
         {/* The way onward never waits on the workshop's details: a member who
             has paid is not left on a page with nowhere to go if that read fails. */}
@@ -265,7 +282,7 @@ function MerchSuccess({ stripeSessionId }: { stripeSessionId: string | null }) {
           doneHeading="Thank you!"
         />
 
-        {outcome === "pending" && <PendingNotice />}
+        <UnsettledNotice outcome={outcome} />
 
         {settled(outcome) && (
           <>
@@ -298,7 +315,7 @@ function MerchSuccess({ stripeSessionId }: { stripeSessionId: string | null }) {
 
 // ── Cross-Location Add-On bought on its own ──────────────────────────────────
 /**
- * Where the standalone Add-On lands (#274). It used to fall through to
+ * Where the standalone Add-On lands. It must not fall through to
  * "Nothing to confirm", which reads as the purchase having gone nowhere.
  */
 function CrossLocationSuccess({ stripeSessionId }: { stripeSessionId: string | null }) {
@@ -320,7 +337,7 @@ function CrossLocationSuccess({ stripeSessionId }: { stripeSessionId: string | n
           doneHeading="Add-on active"
         />
 
-        {outcome === "pending" && <PendingNotice />}
+        <UnsettledNotice outcome={outcome} />
 
         {settled(outcome) && (
           <>
@@ -351,7 +368,7 @@ function CrossLocationSuccess({ stripeSessionId }: { stripeSessionId: string | n
 
 // ── Part payment: what is still owed ─────────────────────────────────────────
 /**
- * Where a part payment lands (#93).
+ * Where a part payment lands.
  *
  * It cannot say "you're all set", because it does not know that it is: the
  * payment may have cleared the balance or may have left some of it. So it syncs
@@ -369,12 +386,13 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
   const partPayment = usePartPaymentOptions();
   // What this session left owing, or nothing, or "not confirmed yet" — which
   // also covers a sync that failed. That last must never be shown as the
-  // second, and never as a payment received (#274) — see the sync below.
+  // second, and never as a payment received — see the sync below.
   const [outcome, setOutcome] = useState<
     | { kind: "syncing" }
     | { kind: "pending" }
     | { kind: "settled" }
     | { kind: "owing"; purchase: OpenPurchase }
+    | { kind: "not_granted"; outcome: NotGranted }
   >({ kind: "syncing" });
 
   // The same sync every other flow does — record the payment now rather than
@@ -401,8 +419,11 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
         if (cancelled) return;
         // A session the provider has not marked paid carries no Purchase, and
         // reading that absence as "nothing owed" told a member it was settled.
-        if (confirmationOutcome(stripeSessionId, { ok: true, body: data }) === "pending") {
+        const synced = confirmationOutcome(stripeSessionId, { ok: true, body: data });
+        if (synced === "pending") {
           setOutcome({ kind: "pending" });
+        } else if (notGranted(synced)) {
+          setOutcome({ kind: "not_granted", outcome: synced });
         } else {
           setOutcome(data.purchase ? { kind: "owing", purchase: data.purchase } : { kind: "settled" });
         }
@@ -410,7 +431,7 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
         // The money is safe — the webhook records it whatever happens here —
         // but we do not know what was taken or what is left. Saying "all set"
         // on a failed read is how a member who owes half is told they owe
-        // nothing, and "received" claims a payment nobody confirmed (#274).
+        // nothing, and "received" claims a payment nobody confirmed.
         reportError(err, { scope: "balance-confirmation" });
         if (!cancelled) setOutcome({ kind: "pending" });
       }
@@ -420,17 +441,23 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
   }, [stripeSessionId, getToken, refetchPackages]);
 
   const done = outcome.kind === "settled" || outcome.kind === "owing";
+  const unsettled: ConfirmationOutcome | null =
+    outcome.kind === "pending" ? "pending" : outcome.kind === "not_granted" ? outcome.outcome : null;
 
   return (
     <div id="summary">
       <ConfirmationCard>
         <div className="text-center mb-6">
           <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-4">
-            {done ? <Check className="w-8 h-8 text-accent" /> : <Spinner />}
+            <OutcomeIcon outcome={done ? "confirmed" : unsettled} />
           </div>
           {outcome.kind !== "syncing" && (
             <p className="text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">
-              {done ? "Part payment received" : confirmationEyebrow("pending")}
+              {outcome.kind === "settled"
+                ? "Payment received"
+                : done
+                  ? "Part payment received"
+                  : confirmationEyebrow(unsettled ?? "pending")}
             </p>
           )}
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
@@ -438,13 +465,15 @@ function BalanceSuccess({ stripeSessionId }: { stripeSessionId: string | null })
               ? "Recording your payment…"
               : outcome.kind === "pending"
                 ? PENDING_HEADING
-                : outcome.kind === "settled"
-                  ? "You're all set!"
-                  : "Thanks — here's what's left"}
+                : outcome.kind === "not_granted"
+                  ? NOT_GRANTED_COPY[outcome.outcome].heading
+                  : outcome.kind === "settled"
+                    ? "You're all set!"
+                    : "Thanks — here's what's left"}
           </h1>
         </div>
 
-        {outcome.kind === "pending" && <PendingNotice />}
+        <UnsettledNotice outcome={unsettled} />
 
         {outcome.kind === "settled" && (
           <>
@@ -560,7 +589,7 @@ function PackageSuccess({
           doneHeading="You're all set!"
         />
 
-        {outcome === "pending" && <PendingNotice />}
+        <UnsettledNotice outcome={outcome} />
 
         {settled(outcome) && (
           <>

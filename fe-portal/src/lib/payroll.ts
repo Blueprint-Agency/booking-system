@@ -2,8 +2,8 @@
 // shape it reads, and the mapping from a failed pay edit to the sentence a
 // human reads. Mirrors be/src/routes/portal/instructor/payroll.ts.
 //
-// The admin half of this module moved to ./finance when the Payroll page was
-// replaced by Finance (be/docs/adr/0002-finance-replaces-payroll.md). What stayed:
+// The admin half lives in ./finance, not here (be/docs/adr/0002-finance-replaces-payroll.md).
+// This module holds:
 //
 //   - The instructor read. It is deliberately NOT the Finance read scoped down.
 //     An instructor gets one flat total for themselves and never a studio
@@ -11,11 +11,11 @@
 //     `instructor_id` sent from that screen would be ignored, so the type
 //     refuses to carry one.
 //   - The error copy, which Finance imports rather than restates. A pay edit
-//     fails in four different ways that used to arrive as one anonymous 404 —
-//     the session was deleted, the instructor was taken off it, the amount was
-//     unusable, or nobody was named on a workshop. The screen showed
-//     "Couldn't save (HTTP 404)" for all four, so nobody could tell which one to
-//     fix. `payrollErrorMessage` is the only place that translation happens.
+//     fails in four different ways — the session was deleted, the instructor
+//     was taken off it, the amount was unusable, or nobody was named on a
+//     workshop. "Couldn't save (HTTP 404)" for all four would leave nobody able
+//     to tell which one to fix. `payrollErrorMessage` is the only place that
+//     translation happens.
 //
 // This stays separate from `scheduleErrorMessage`: the two surfaces share the
 // wire shape but not one error, and a class edit and a pay edit fail for
@@ -26,7 +26,7 @@
 // context, following `catalog.ts`.
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
-import { rangeToParams, type DateRange } from "@/components/date-range-filter";
+import { rangeToParams, type DateRange } from "@/lib/date-range";
 
 export interface ApiPayrollRow {
   kind: "class" | "pt" | "workshop" | "manual";
@@ -44,20 +44,6 @@ export interface ApiPayrollRow {
   instructor_pay_sgd: number | null;
 }
 
-export interface ApiPayrollTotal {
-  instructor_id: string;
-  instructor_name: string;
-  total_sgd: number;
-  session_count: number;
-}
-
-export interface ApiPayrollResponse {
-  rows: ApiPayrollRow[];
-  /** Per instructor, over the same filtered set as `rows`. */
-  totals: ApiPayrollTotal[];
-  /** Rows with no pay set yet. Counted here, excluded from every total. */
-  unpriced_count: number;
-}
 
 /** The instructor route answers with one flat total instead of a breakdown. */
 export interface ApiInstructorPayrollResponse {
@@ -67,36 +53,21 @@ export interface ApiInstructorPayrollResponse {
   unpriced_count: number;
 }
 
-export type PayrollSortKey =
-  | "instructor"
-  | "label"
-  | "date"
-  | "duration"
-  | "amount";
-
-export type SortDir = "asc" | "desc";
-
 /* --------------------------------- Reads --------------------------------- */
 
 /** The caller's own teaching log; the backend scopes it, never the query. */
 export function fetchInstructorPayroll(
   api: Api,
+  timezone: string,
   range: DateRange,
 ): Promise<ApiInstructorPayrollResponse> {
   return api.get<ApiInstructorPayrollResponse>(
     "/portal/instructor/payroll",
-    rangeToParams(range),
+    rangeToParams(timezone, range),
   );
 }
 
 /* ------------------------------- Error copy ------------------------------- */
-
-/** Mirrors `PayrollSaveReason` in be/src/services/payroll/save-reasons.ts. */
-export type PayrollSaveReason =
-  | "record_not_found"
-  | "instructor_not_assigned"
-  | "invalid_amount"
-  | "instructor_required";
 
 // Fallback wording only — the backend sends a `message` naming the KIND of
 // record ("that private session…"), which `payrollErrorMessage` prefers.

@@ -12,7 +12,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * Seats over HTTP (#307, spec-waitlist.md §2, §7, §10).
+ * Seats over HTTP (spec-waitlist.md §2, §7, §10).
  *
  * A class has online seats members book and buffer seats staff fill;
  * attendance capacity is their sum and the waitlist is not a seat. Staff book a
@@ -225,7 +225,6 @@ describe('class seats over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
@@ -394,6 +393,35 @@ describe('class seats over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     // buffer holds.
     await memberBooks(await member(one), classId)
     assert.equal((await catalogue(one, classId)).has_seats, false)
+  })
+
+  test('SEAT-07 a no-show held their seat: the class page and the timetable count them, as the roster lists them', async () => {
+    const classId = await addClass(one, { online: 2, buffer: 1 })
+    const absent = await memberBooks(await member(one), classId)
+    assert.equal(absent.status, 201, JSON.stringify(absent.body))
+    assert.equal((await memberBooks(await member(one), classId)).status, 201)
+    const startsAt = new Date(Date.now() - HOUR / 2)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+
+    const marked = await send('POST', `/portal/admin/bookings/${absent.body.booking_id}/no-show`, one.admin.headers)
+    assert.equal(marked.status, 200, JSON.stringify(marked.body))
+
+    const d = await detail(one, classId)
+    assert.equal(d.attendees.length, 2)
+    assert.equal(d.attending, 2)
+    assert.equal(d.booked_count, 2)
+    assert.equal(d.online_used, 2)
+
+    const from = new Date(startsAt.getTime() - HOUR).toISOString()
+    const to = new Date(startsAt.getTime() + HOUR).toISOString()
+    const timetable = await send('GET', `/portal/admin/schedule?type=class&from=${from}&to=${to}`, one.admin.headers)
+    assert.equal(timetable.status, 200, JSON.stringify(timetable.body))
+    const entry = timetable.body.entries.find((e: { id: string }) => e.id === classId)
+    assert.equal(entry.booked_count, 2)
+    assert.equal(entry.online_used, 2)
   })
 
   test('SEAT-05 another studio’s bookings never count toward this studio’s seats, and staff cannot cross', async () => {

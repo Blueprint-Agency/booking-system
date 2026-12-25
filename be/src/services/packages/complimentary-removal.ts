@@ -1,5 +1,5 @@
 /**
- * When a **Complimentary Package** may still be taken back (#176).
+ * When a **Complimentary Package** may still be taken back.
  *
  * A comp is removed, not refunded: no money moved, so there is nothing to give
  * back and the row itself goes. That is only honest while the package is
@@ -29,7 +29,7 @@ export type ComplimentaryBooking = {
   startsAt: Date | null
 }
 
-export type RemovalRefusal = 'package_touched'
+type RemovalRefusal = 'package_touched'
 
 /**
  * Null when the package may be removed, otherwise the refusal code. `now` is

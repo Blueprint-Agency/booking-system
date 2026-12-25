@@ -1,8 +1,10 @@
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages, classPackages, promoCodes, ptPackages } from '../../db/schema/packages'
+import { heldPackageEntityId } from '../catalog/entities'
 import { locations } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
+import { purchases } from '../../db/schema/ledger'
 import {
   familyOf,
   isActivated,
@@ -11,12 +13,19 @@ import {
   packageStanding,
   type PackageStanding,
 } from './validity'
+import { withRefundInProgress } from './ledger'
 import { readCrossLocationRateSgd } from './purchase'
 import { now as clockNow } from '../../lib/clock'
+import { publicObjectUrl } from '../../lib/r2'
 
 export interface ClientEntitlements {
+  /**
+   * The client has held a trial of any type in ANY Entity. The trial rules are
+   * per Entity and Trial Type (`trialStandingsByEntity`, which the member
+   * Packages page reads); this is the studio-wide answer.
+   */
   trialUsed: boolean
-  /** Trial is for brand-new members only: true iff the client owns NO packages yet. */
+  /** True iff the client owns NO packages yet, in any Entity (see `trialUsed`). */
   trialEligible: boolean
   hasActiveUnlimited: boolean
   /**
@@ -87,6 +96,7 @@ export async function getClientEntitlements(
     .select({
       id: clientPackages.id,
       kind: clientPackages.kind,
+      isTrial: clientPackages.isTrial,
       active: clientPackages.active,
       expiresAt: clientPackages.expiresAt,
       remaining: clientPackages.creditsOrSessionsRemaining,
@@ -124,10 +134,8 @@ export async function getClientEntitlements(
       if (familyOf(r.kind) === 'pt') ptFamilyRunning = true
       else classFamilyRunning = true
     }
-    if (r.kind === 'trial') {
-      trialUsed = true // any trial ever (active or expired) counts as used
-      if (consumable && balance > 0) hasActiveBundleCredits = true
-    } else if (r.kind === 'unlimited') {
+    if (r.isTrial) trialUsed = true // any trial ever (active or expired) counts as used
+    if (r.kind === 'unlimited') {
       if (consumable) {
         hasActiveUnlimited = true
         if (isDormant({ kind: 'unlimited', expiresAt: r.expiresAt })) dormant = true
@@ -187,7 +195,9 @@ export async function getClientEntitlements(
 
 export interface ClientPackageWithSource {
   id: string
-  kind: 'credit_bundle' | 'unlimited' | 'trial' | 'pt'
+  kind: 'credit_bundle' | 'unlimited' | 'pt'
+  /** Sold as a trial (be/CONTEXT.md § Trial), whatever its kind. */
+  isTrial: boolean
   sourcePackageId: string | null
   packageName: string
   creditsOrSessionsRemaining: number | null
@@ -215,21 +225,30 @@ export interface ClientPackageWithSource {
   /** '1on1' | '2on1' for PT packages; null otherwise. */
   sessionType: '1on1' | '2on1' | null
   /**
-   * The **Bound Instructor** this PT package's sessions are with (#109); null
+   * The Entity of the catalogue package this one was bought from (be/CONTEXT.md
+   * § Entity). Null when it has no source, or its source has no Entity yet.
+   */
+  entityId: string | null
+  /**
+   * The **Bound Instructor** this PT package's sessions are with; null
    * on an open package and on every other kind. Named here rather than left as
    * a bare id, because every surface that shows a binding shows the person.
    */
-  boundInstructor: { id: string; name: string } | null
+  boundInstructor: { id: string; name: string; photo_url: string | null } | null
   /** The Promo Code the member typed at purchase, as text; null if none (§11). */
   promoCode: string | null
   /**
-   * A **Complimentary Package** (#176) — given by an admin, never bought. Read
+   * A **Complimentary Package** — given by an admin, never bought. Read
    * from the row rather than worked out from "paid 0", which a $0 catalogue
    * item and a fully discounted sale also are.
    */
   complimentary: boolean
   /** Where it stands — running, dormant, expired, used up or ended (`packageStanding`). */
   standing: PackageStanding
+  /** Its Purchase was Refunded (be/CONTEXT.md § Void). */
+  voided: boolean
+  /** Staff pressed Refund on its Purchase and it has not finished: it pays for nothing new. */
+  refundInProgress: boolean
   /**
    * A Purchase paid for it through the payment provider. False for a comp, a
    * $0 trial pass and a package brought over from another system — none of
@@ -281,6 +300,7 @@ export async function listClientPackages(
     .select({
       id: clientPackages.id,
       kind: clientPackages.kind,
+      isTrial: clientPackages.isTrial,
       sourceClassPackageId: clientPackages.sourceClassPackageId,
       sourcePtPackageId: clientPackages.sourcePtPackageId,
       creditsOrSessionsRemaining: clientPackages.creditsOrSessionsRemaining,
@@ -295,15 +315,18 @@ export async function listClientPackages(
       locationName: locations.name,
       boundInstructorId: clientPackages.boundInstructorId,
       boundInstructorName: staffUsers.name,
+      boundInstructorPhotoKey: staffUsers.photoR2Key,
       classPackageName: classPackages.name,
       ptPackageName: ptPackages.name,
       classPackageCredits: classPackages.credits,
       ptPackageSessions: ptPackages.numSessions,
       active: clientPackages.active,
       ptSessionType: ptPackages.sessionType,
+      entityId: heldPackageEntityId,
       promoCode: promoCodes.code,
       complimentary: clientPackages.complimentary,
       purchaseId: clientPackages.purchaseId,
+      purchaseStatus: purchases.status,
     })
     .from(clientPackages)
     .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
@@ -313,11 +336,13 @@ export async function listClientPackages(
     // someone who has since been archived stays bound and says so.
     .leftJoin(staffUsers, eq(staffUsers.id, clientPackages.boundInstructorId))
     .leftJoin(promoCodes, eq(promoCodes.id, clientPackages.appliedPromoCodeId))
+    .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
     .where(and(...baseConds))
 
-  return rows.map(r => ({
+  return (await withRefundInProgress(db, tenantId, rows)).map(r => ({
     id: r.id,
     kind: r.kind as ClientPackageWithSource['kind'],
+    isTrial: r.isTrial,
     sourcePackageId: r.sourceClassPackageId ?? r.sourcePtPackageId,
     packageName: r.classPackageName ?? r.ptPackageName ?? 'Package',
     creditsOrSessionsRemaining: r.creditsOrSessionsRemaining,
@@ -333,8 +358,13 @@ export async function listClientPackages(
     validityDays: r.validityDays,
     crossLocationPaidSgd: r.crossLocationPaidSgd,
     sessionType: (r.ptSessionType ?? null) as '1on1' | '2on1' | null,
+    entityId: r.entityId ?? null,
     boundInstructor: r.boundInstructorId
-      ? { id: r.boundInstructorId, name: r.boundInstructorName || 'Instructor' }
+      ? {
+          id: r.boundInstructorId,
+          name: r.boundInstructorName || 'Instructor',
+          photo_url: publicObjectUrl(r.boundInstructorPhotoKey),
+        }
       : null,
     promoCode: r.promoCode ?? null,
     complimentary: r.complimentary,
@@ -345,5 +375,7 @@ export async function listClientPackages(
       active: r.active,
     }),
     paidOnline: r.purchaseId !== null,
+    voided: r.purchaseStatus === 'refunded',
+    refundInProgress: r.refundInProgress,
   }))
 }

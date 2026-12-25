@@ -1,0 +1,3 @@
+ALTER TYPE "public"."classpass_email_outcome" ADD VALUE 'waitlisted';--> statement-breakpoint
+ALTER TABLE "waitlist_entries" ADD COLUMN "classpass_reservation_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "waitlist_entries_classpass_reservation_unique" ON "waitlist_entries" USING btree ("tenant_id","classpass_reservation_id") WHERE "waitlist_entries"."status" = 'waiting' AND "waitlist_entries"."classpass_reservation_id" IS NOT NULL;

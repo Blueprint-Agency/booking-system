@@ -1,5 +1,5 @@
 /**
- * A member's Billing details (#399): the name-and-address sets a Purchase is
+ * A member's Billing details: the name-and-address sets a Purchase is
  * billed to — their own name, or a company's — kept at one studio, as their
  * login is (`docs/adr/0006-per-studio-logins.md`).
  *
@@ -28,10 +28,10 @@ import { COUNTRY_CODES, type BillingAddress } from './address'
 export type { BillingAddress } from './address'
 
 /** The most sets a member may keep at a studio. */
-export const BILLING_DETAILS_LIMIT = 3
+const BILLING_DETAILS_LIMIT = 3
 
 /** The country a set is in when the member does not say. */
-export const DEFAULT_BILLING_COUNTRY = 'SG'
+const DEFAULT_BILLING_COUNTRY = 'SG'
 
 export type BillingDetails = typeof clientBillingDetails.$inferSelect
 
@@ -40,7 +40,7 @@ export type BillingDetails = typeof clientBillingDetails.$inferSelect
  * field left out keeps its value, and an optional one sent blank or null is
  * cleared. Country left out on add is Singapore.
  */
-export type BillingDetailsInput = {
+type BillingDetailsInput = {
   name?: string
   line1?: string
   line2?: string | null
@@ -132,7 +132,7 @@ export async function ownBillingDetails(tenantId: string, clientId: string, id: 
 }
 
 /** The address a Purchase copies from a set: never its id, so nothing later can reach back. */
-export const billingAddressOf = (row: BillingDetails): BillingAddress => ({
+const billingAddressOf = (row: BillingDetails): BillingAddress => ({
   name: row.name,
   line1: row.line1,
   line2: row.line2,
@@ -143,9 +143,9 @@ export const billingAddressOf = (row: BillingDetails): BillingAddress => ({
 })
 
 /**
- * What a checkout bills (#401): the address of the member's chosen set, ready
+ * What a checkout bills: the address of the member's chosen set, ready
  * to copy onto the Purchase. Every member purchase names one, free ones
- * included (#402), so a checkout that names none is
+ * included, so a checkout that names none is
  * `400 billing_details_required`, and a set that is not the member's own is
  * `404 billing_details_not_found`: both before anything is opened or claimed.
  */

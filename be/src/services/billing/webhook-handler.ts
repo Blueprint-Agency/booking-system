@@ -19,9 +19,17 @@ import { and, eq, ne } from 'drizzle-orm'
 import { type RetryPolicy } from '../../lib/outbound'
 import { latestCharge, methodPatch } from './payment-methods'
 import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
-import { consumePromoCodeHold } from '../packages/promo-redemption'
-import { unwindRefund } from './refunds'
-import { openPurchase, purchaseById, recomputeBalance, type PurchaseRow } from './purchases'
+import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
+import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
+import { returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
+import {
+  markPurchaseAbandoned,
+  openPurchase,
+  paymentsForPurchase,
+  purchaseById,
+  recomputeBalance,
+  type PurchaseRow,
+} from './purchases'
 import { purchaseKindFor } from './checkout-session'
 import { toCents } from '../../shared/money'
 import { bookWorkshopPaid, tierDaysClash } from '../workshops/book'
@@ -35,7 +43,7 @@ import {
   sendWorkshopPurchaseEmail,
 } from '../notifications/send-purchase-email'
 import { logger, reportError } from '../../shared/logger'
-import { NotFoundError } from '../../shared/errors'
+import { ConflictError, NotFoundError } from '../../shared/errors'
 
 /** The provider's own receipt for a payment (§13), off its latest charge. */
 const receiptOf = (charge: Stripe.Charge | null): { receiptUrl?: string } =>
@@ -61,8 +69,48 @@ export async function receiptUrlPatch(
 }
 
 /**
+ * Who took a payment. For `stripe`, the account it is on. For `paynow` there is
+ * none: the member paid the studio's own QR and staff confirmed the money.
+ */
+type PaymentSource = { provider: 'stripe'; accountId: string } | { provider: 'paynow' }
+
+/** A checkout whose money is in: a paid Stripe session, or a PayNow Payment staff confirmed. */
+export interface PaidCheckout {
+  /** What was bought, as checkout wrote it. */
+  metadata: Record<string, string>
+  /** The provider's intent, or for PayNow an id of this platform's own. */
+  paymentIntentId: string
+  /**
+   * What **this payment** actually captured, which is not always the price of
+   * what was bought; null where the provider did not say.
+   *
+   * The ledger records money, and a part payment is one card's worth of it; the
+   * Purchase is what says the sale cost more. Writing the full price on a payment
+   * row that took half of it would make the Balance read as settled on the first
+   * card, and the grant would fire against money the studio does not have.
+   */
+  capturedSgd: string | null
+  source: PaymentSource
+}
+
+/** The payment row's columns that say who took it. Nothing else will say how a PayNow Payment was paid. */
+const takenBy = (source: PaymentSource) =>
+  source.provider === 'stripe'
+    ? { provider: 'stripe' as const, providerAccountId: source.accountId }
+    : { provider: 'paynow' as const, providerAccountId: null, method: 'paynow' }
+
+/** The payment's charge at the provider. None for PayNow, which no provider holds. */
+const chargeOf = async (
+  tenantId: string,
+  paymentIntentId: string,
+  source: PaymentSource,
+  retry?: RetryPolicy,
+): Promise<Stripe.Charge | null> =>
+  source.provider === 'stripe' ? latestCharge(tenantId, paymentIntentId, source.accountId, retry) : null
+
+/**
  * What a succeeded payment learns from its charge: the receipt, and how it was
- * paid (#282). One retrieve for both — the method is on the same charge the
+ * paid. One retrieve for both — the method is on the same charge the
  * receipt is — and best-effort for both: a failed retrieve writes neither and
  * the payment is banked all the same.
  */
@@ -70,34 +118,16 @@ async function chargePatch(
   tenantId: string,
   paymentIntentId: string,
   /**
-   * The account the intent lives on; null is the platform's (#97). Retrieved
-   * from *there* rather than from wherever the studio sells today — a member
-   * finishing a checkout begun before their studio moved holds an intent the
-   * studio's new key cannot see.
+   * The account the intent lives on. Retrieved from *there* rather than from
+   * wherever the studio sells today — a member finishing a checkout begun
+   * before their studio moved holds an intent the studio's new key cannot see.
    */
-  providerAccountId: string | null,
+  source: PaymentSource,
   retry?: RetryPolicy,
 ): Promise<Partial<typeof stripePayments.$inferInsert>> {
-  const charge = await latestCharge(tenantId, paymentIntentId, providerAccountId, retry)
+  const charge = await chargeOf(tenantId, paymentIntentId, source, retry)
   return { ...receiptOf(charge), ...methodPatch(charge) }
 }
-
-/**
- * What **this session** actually captured, which since #93 is not always the
- * price of what was bought.
- *
- * The ledger records money, and a part payment is one card's worth of it; the
- * Purchase is what says the sale cost more. Writing the full price on a payment
- * row that took half of it would make the Balance read as settled on the first
- * card, and the grant would fire against money the studio does not have.
- *
- * `amount_total` is the provider's own figure for the session and needs no
- * trusting — it is what the charge was, not what our metadata hoped it would
- * be. On every whole-price sale it equals the fallback exactly, which is why
- * this is safe to apply to sessions created long before part payment existed.
- */
-const capturedSgd = (session: Stripe.Checkout.Session, fallbackSgd: string): string =>
-  session.amount_total == null ? fallbackSgd : (session.amount_total / 100).toFixed(2)
 
 /**
  * Which Tenant a completed checkout belongs to.
@@ -128,7 +158,7 @@ async function tenantForClient(clientId: string): Promise<string> {
 }
 
 /**
- * Which Purchase this payment is evidence of part of. **Never null**: since #92
+ * Which Purchase this payment is evidence of part of. **Never null**:
  * the payment row's `purchase_id` is the only route from money to what the
  * money bought, so there is no shape of this that a payment may take.
  *
@@ -140,7 +170,7 @@ async function tenantForClient(clientId: string): Promise<string> {
  * `amount_paid_sgd` and the ledger that this record exists to prevent.
  *
  * Failing both, one is opened here and closed by the recompute a moment later.
- * That is a session created before #91 shipped and completed after #92 did: one
+ * That is a session created before Purchases existed and completed after they did: one
  * payment for the whole sale, the only shape this system has ever taken, and
  * the same Purchase the backfill would have given it.
  *
@@ -149,17 +179,25 @@ async function tenantForClient(clientId: string): Promise<string> {
  * than a legacy session, and minting a second sale record for money that
  * already has one is worse than failing. It throws, so the provider retries and
  * a human sees it.
+ *
+ * **The Purchase found is held** for the rest of the delivery (`FOR UPDATE`),
+ * before this payment's row is written, and squared with the provider first
+ * (`withReturnsHeard`). A refund unwinding it at the same moment then goes
+ * wholly before this delivery or wholly after it, so the status and the
+ * Balance decided below are never decided on a copy the refund has since
+ * changed (RFD-23).
  */
 async function purchaseForPayment(
   tenantId: string,
   meta: Record<string, string>,
   paymentIntentId: string,
   fallback: { clientId: string; amountSgd: string },
+  retry?: RetryPolicy,
 ): Promise<PurchaseRow> {
   if (meta.purchase_id) {
-    const named = await purchaseById(tenantId, meta.purchase_id)
+    const named = await purchaseById(tenantId, meta.purchase_id, { lock: true })
     if (!named) throw new NotFoundError('purchase_not_found', { purchaseId: meta.purchase_id })
-    return named
+    return withReturnsHeard(tenantId, named, paymentIntentId, retry)
   }
   const [row] = await db
     .select({ purchaseId: stripePayments.purchaseId })
@@ -172,8 +210,8 @@ async function purchaseForPayment(
     )
     .limit(1)
   if (row?.purchaseId) {
-    const recorded = await purchaseById(tenantId, row.purchaseId)
-    if (recorded) return recorded
+    const recorded = await purchaseById(tenantId, row.purchaseId, { lock: true })
+    if (recorded) return withReturnsHeard(tenantId, recorded, paymentIntentId, retry)
   }
   return openPurchase({
     tenantId,
@@ -185,6 +223,47 @@ async function purchaseForPayment(
     // by line, and nothing here can say it now.
     lines: [],
   })
+}
+
+/**
+ * The Purchase as it stands once every return the provider has made on it is
+ * heard — before this payment is counted towards it (RFD-23).
+ *
+ * The lock in `purchaseForPayment` puts this delivery and a refund's in turn,
+ * but not always in the order the money moved: a studio can return a card from
+ * the provider's dashboard and the member pay the rest on their Resume page a
+ * moment later, and the payment's delivery be the one that reaches here first.
+ * Counting the returned card would then settle the Balance and grant against
+ * money the studio no longer holds. So each other payment this open Purchase
+ * still counts is read back from the provider, and one given back in full is
+ * unwound here as its own `charge.refunded` would unwind it — before this
+ * payment's row exists, exactly as it was when the card went back. A Purchase
+ * left holding nothing closes Abandoned, and this payment lands on it late and
+ * is returned (`settleAndMayGrant`); the refund's own delivery, when it comes,
+ * finds it done.
+ *
+ * Only an open Purchase, and only the payments it counts: a settled one has
+ * granted already, and its refund is the unwind's to make. A read that fails
+ * counts the payment as held, as the charge lookup does everywhere here.
+ */
+async function withReturnsHeard(
+  tenantId: string,
+  purchase: PurchaseRow,
+  paymentIntentId: string,
+  retry: RetryPolicy | undefined,
+): Promise<PurchaseRow> {
+  if (purchase.status !== 'open') return purchase
+  const others = (await paymentsForPurchase(tenantId, purchase.id)).filter(
+    p => p.status === 'succeeded' && p.paymentIntentId !== paymentIntentId,
+  )
+  let heard = false
+  for (const payment of others) {
+    const charge = await latestCharge(tenantId, payment.paymentIntentId, payment.providerAccountId, retry)
+    if (!charge || !isRefundedInFull(charge)) continue
+    await unwindRefundForTenant(payment.paymentIntentId)
+    heard = true
+  }
+  return heard ? ((await purchaseById(tenantId, purchase.id)) ?? purchase) : purchase
 }
 
 /**
@@ -202,23 +281,117 @@ async function purchaseForPayment(
  * the next recompute could not see. On the settling payment the flip stays
  * where it was, after the grant, which is what makes a crash between the two
  * recoverable by the provider's next redelivery.
+ *
+ * **Nothing is granted on a charge the provider says was given back.** A
+ * studio can refund from the provider's dashboard while this payment's first
+ * delivery is failing, and that `charge.refunded` finds no payment row and
+ * returns (`unwindRefund`) — so a later redelivery, or the confirmation page's
+ * `sync-session`, would grant against money already returned. The charge is
+ * read first, and one refunded in full is recorded as refunded and unwound
+ * here, the same unwind its own event would have run: the payment is
+ * `refunded` and an ungranted Purchase closes Abandoned. A charge that cannot
+ * be read is not taken for refunded — the lookup is best-effort, as the
+ * receipt and the method are (PAY-22), and a grant that lands before its
+ * refund is unwound by the refund's own event.
+ *
+ * **The sale's Promo Code Hold is consumed here, and only for a Purchase still
+ * live** (PRM-21). The Hold is the member's one row for the code, not this
+ * Purchase's: a late payment on a closed Purchase that consumed it would take
+ * the Hold of the member's newer Purchase, and the unwind that returns the
+ * late payment stops at the closed Purchase without handing it back.
  */
 async function settleAndMayGrant(
   tenantId: string,
   purchase: PurchaseRow,
   paymentIntentId: string,
-  providerAccountId: string | null,
+  source: PaymentSource,
+  retry?: RetryPolicy,
+  promoCodeHold?: { promoCodeId: string; clientId: string } | null,
 ): Promise<boolean> {
+  const charge = await chargeOf(tenantId, paymentIntentId, source, retry)
+  if (charge && isRefundedInFull(charge)) {
+    await unwindRefundForTenant(paymentIntentId)
+    return false
+  }
+
+  // A Purchase a Refund has already closed grants nothing more, and money
+  // landing on it — a Resume page paid on while the studio refunded from the
+  // provider's dashboard — goes back with that Refund (RFD-21): recorded, then
+  // returned, rather than banked against a sale no screen lists.
+  if (purchase.status === 'refunded' || purchase.status === 'abandoned') {
+    await bankPayment(tenantId, paymentIntentId, { ...receiptOf(charge), ...methodPatch(charge) })
+    await returnLatePayment(tenantId, purchase.id, paymentIntentId)
+    return false
+  }
+
+  // **At the FIRST payment, not at settlement**. The price a Promo Code
+  // cut is already frozen on the Purchase, so a member paying with two cards is
+  // paying the discounted price whatever happens next; leaving the Redemption
+  // Held until the second card would let its Hold lapse and put a capped code's
+  // place back in the pool while somebody was mid-purchase at the discounted
+  // price. It only ever touches a Held row, so the second payment's delivery
+  // finds nothing to do.
+  if (promoCodeHold) await consumePromoCodeHold({ tenantId, ...promoCodeHold, paymentIntentId })
+
   const { settled } = await recomputeBalance(tenantId, purchase, paymentIntentId)
   if (settled) return true
 
   // Each part of a Part Payment is its own charge, so each keeps its own method.
-  await bankPayment(
-    tenantId,
-    paymentIntentId,
-    await chargePatch(tenantId, paymentIntentId, providerAccountId),
-  )
+  await bankPayment(tenantId, paymentIntentId, { ...receiptOf(charge), ...methodPatch(charge) })
   return false
+}
+
+/**
+ * A grant refused because the Purchase's stored terms are corrupt: one error
+ * line naming the Purchase, what was being granted and the key at fault, for a
+ * human to repair the record by hand. The error goes on up, so the delivery
+ * answers 500 and the provider redelivers.
+ */
+function reportCorruptTerms(err: unknown, context: Record<string, string>): void {
+  if (!(err instanceof CorruptSoldTermsError)) return
+  logger.error(
+    { ...context, key: err.key, value: err.value ?? null, reason: err.reason },
+    'stripe-webhook: a sale granted nothing because its frozen terms are corrupt, repair the Purchase and let the provider redeliver',
+  )
+}
+
+/**
+ * Has the provider given this charge back in full? Partials do not count
+ * (§14): a part-refund touches no entitlement, so there is nothing to unwind.
+ */
+function isRefundedInFull(charge: Stripe.Charge): boolean {
+  const captured = charge.amount_captured ?? charge.amount ?? 0
+  return captured > 0 && (charge.amount_refunded ?? 0) >= captured
+}
+
+/**
+ * Give back a sale whose money arrived and whose grant was then refused. Two
+ * grants are refused this way:
+ *  - a Trial Pass paid for on a second checkout the member opened before the
+ *    first one granted (PKG-43). Eligibility is asked when checkout starts, so
+ *    two can be open at once, and the one-trial index refuses the second grant;
+ *  - a workshop place whose tier was removed before the payment landed (WSP-27).
+ *
+ * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
+ * the Promo Code is handed back here rather than there.
+ *
+ * Never for PayNow: nothing here can send that money back, so the refusal goes
+ * up to the staff member confirming the payment, and nothing is recorded.
+ */
+async function returnRefusedSale(
+  tenantId: string,
+  purchaseId: string,
+  paymentIntentId: string,
+  source: PaymentSource,
+  retry: RetryPolicy | undefined,
+): Promise<void> {
+  await bankPayment(tenantId, paymentIntentId, await chargePatch(tenantId, paymentIntentId, source, retry))
+  await markPurchaseAbandoned(tenantId, purchaseId)
+  for (const payment of await paymentsForPurchase(tenantId, purchaseId)) {
+    if (payment.status !== 'succeeded') continue
+    await refundPromoCodeRedemption(tenantId, payment.paymentIntentId)
+    await returnLatePayment(tenantId, purchaseId, payment.paymentIntentId)
+  }
 }
 
 /**
@@ -229,7 +402,7 @@ async function settleAndMayGrant(
  * for days, and the confirmation page's `sync-session` fallback replays it by
  * hand; a session whose charge was refunded still reports itself paid. Without
  * the predicate that replay would flip a refunded payment back to `succeeded`,
- * which since #92 is the column that says what a Refund still has to return —
+ * which is the column that says what a Refund still has to return —
  * so a refunded plan would offer its Refund button again and reach the provider
  * for money already given back.
  */
@@ -248,6 +421,20 @@ async function bankPayment(
         ne(stripePayments.status, 'refunded'),
       ),
     )
+}
+
+async function bankedByConcurrentDelivery(tenantId: string, paymentIntentId: string): Promise<boolean> {
+  const [locked] = await db
+    .select({ status: stripePayments.status })
+    .from(stripePayments)
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        eq(stripePayments.paymentIntentId, paymentIntentId),
+      ),
+    )
+    .for('update')
+  return locked?.status === 'succeeded'
 }
 
 /** The payment this system already recorded for an intent, within its Tenant. */
@@ -327,6 +514,24 @@ function isCheckoutPaidEvent(event: Stripe.Event): boolean {
 }
 
 /**
+ * A full refund of a charge this studio's own checkout took, whose payment is
+ * not recorded yet (RFD-26).
+ *
+ * A late payment is given back inside the delivery that records it
+ * (`returnLatePayment`), so the provider can send its `charge.refunded` before
+ * that delivery commits. The unwind finds no payment row then and does nothing,
+ * and a 200 would tell the provider not to send it again: the payment would
+ * stay `succeeded` for money that went back. The charge carries the studio its
+ * checkout wrote, so a refund of this studio's own money is asked to come
+ * again; the route answers 503 with a warning, which is not an alert.
+ */
+export class RefundAheadOfPayment extends Error {
+  constructor(readonly paymentIntentId: string) {
+    super(`charge.refunded for ${paymentIntentId} arrived before its payment was recorded`)
+  }
+}
+
+/**
  * Refuse an event that arrived on one studio's endpoint and names another.
  *
  * The signature already established which studio sent this; this establishes
@@ -353,17 +558,17 @@ export function refuseWrongTenant(
 export async function handleStripeEvent(
   event: Stripe.Event,
   /**
-   * The studio whose endpoint this delivery arrived on (#100) — or, for the
+   * The studio whose endpoint this delivery arrived on — or, for the
    * member's confirmation page, whose own key the session was read back with.
    * Either way the provider has already proved *whose* event this is, and a
    * body that routes to a different studio is not one this may act on.
    *
-   * Required since #293: the platform's shared endpoint, where the body was the
-   * only thing that named a studio, is gone.
+   * Required: there is no platform-wide shared endpoint, where the body was the
+   * only thing that named a studio.
    */
   expectedTenantId: string,
   /**
-   * The account the money in this event is on (#97) — the one that **signed**
+   * The account the money in this event is on — the one that **signed**
    * the delivery, or the one the confirmation page read the session from.
    *
    * It comes from the signature check rather than from a fresh reading of the
@@ -387,9 +592,10 @@ export async function handleStripeEvent(
   const named = await tenantNamedByEvent(event)
   refuseWrongTenant(named, expectedTenantId, { eventId: event.id, eventType: event.type })
 
-  if (!isCheckoutPaidEvent(event)) {
-    return dispatchStripeEvent(event, expectedTenantId, providerAccountId, retry)
+  if (event.type === 'charge.refunded') {
+    return deliver({ refunded: event.data.object as Stripe.Charge }, expectedTenantId, retry)
   }
+  if (!isCheckoutPaidEvent(event)) return
 
   const session = event.data.object as Stripe.Checkout.Session
   // The member finished the hosted page but the money has not arrived — an
@@ -427,28 +633,48 @@ export async function handleStripeEvent(
   // must land in front of a human, not vanish — see `tenantForClient` below.
   if (!named) throw new NotFoundError('client_not_found', { clientId })
 
+  const paid: PaidCheckout = {
+    metadata: session.metadata ?? {},
+    // The session's own id where the intent is not resolved yet.
+    paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.id,
+    // The provider's own figure for the session, which needs no trusting: it is
+    // what the charge was, not what our metadata hoped it would be.
+    capturedSgd: session.amount_total == null ? null : (session.amount_total / 100).toFixed(2),
+    source: { provider: 'stripe', accountId: providerAccountId },
+  }
   // The delivery's own outermost transaction. What it registers with
   // `afterCommit` — the member's email — runs only once this has committed: a
   // delivery that failed part-way rolled back, and must not have mailed anyone
   // about a request that does not exist; its retry sends instead. A failed
   // send is reported, never thrown: failing the delivery now would only make
   // the provider retry one that finds nothing left to do.
-  await withTenant(named, () => dispatchStripeEvent(event, expectedTenantId, providerAccountId, retry))
+  await withTenant(named, () => deliver({ paid }, expectedTenantId, retry))
 }
 
-async function dispatchStripeEvent(
-  event: Stripe.Event,
+/**
+ * Record a PayNow Payment staff confirmed, and grant what it bought: the same
+ * steps a paid card checkout takes, so the Balance, the Receipt, the email and
+ * Finance cannot tell the two apart. Runs in the caller's transaction. A grant
+ * that is refused throws, and the caller's rollback leaves nothing recorded.
+ */
+export function deliverPaynowPayment(
+  tenantId: string,
+  paid: Omit<PaidCheckout, 'source'>,
+): Promise<void> {
+  return deliver({ paid: { ...paid, source: { provider: 'paynow' } } }, tenantId, undefined)
+}
+
+/** What a delivery is about: a checkout whose money is in, or a charge the provider gave back. */
+type Delivery = { paid: PaidCheckout } | { refunded: Stripe.Charge }
+
+async function deliver(
+  delivery: Delivery,
   expectedTenantId: string,
-  providerAccountId: string,
   retry: RetryPolicy | undefined,
 ): Promise<void> {
-  if (isCheckoutPaidEvent(event)) {
-    const session = event.data.object as Stripe.Checkout.Session
-    const meta = session.metadata ?? {}
+  if ('paid' in delivery) {
+    const { metadata: meta, paymentIntentId, capturedSgd, source } = delivery.paid
     const kind = meta.kind as string | undefined
-    const paymentIntentId = typeof session.payment_intent === 'string'
-      ? session.payment_intent
-      : session.id  // fallback to checkout session ID if PI not yet resolved
 
     if (kind === 'class_package' || kind === 'pt_package') {
       const packageId = meta.package_id
@@ -456,7 +682,7 @@ async function dispatchStripeEvent(
       if (!packageId || !clientId) return
       const tenantId = await tenantForClient(clientId)
 
-      const amountSgd = meta.amount_sgd ?? String(((session.amount_total ?? 0) / 100).toFixed(2))
+      const amountSgd = meta.amount_sgd ?? capturedSgd ?? '0.00'
       // The Add-On bought in the same session (§5): its own money, written into
       // its own column on the plan in the same insert. The plan's amount and the
       // Add-On's amount together are the charge, with no overlap.
@@ -473,7 +699,7 @@ async function dispatchStripeEvent(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd: chargedSgd,
-      })
+      }, retry)
 
       // Insert the stripe_payments row (we now have the confirmed PaymentIntent ID)
       if (!existing) {
@@ -484,51 +710,57 @@ async function dispatchStripeEvent(
           // The ledger records what THIS session charged; the split across the
           // plan and its Add-On lives on the plan, and the price of the whole
           // sale lives on the Purchase.
-          amountSgd: capturedSgd(session, chargedSgd),
+          amountSgd: capturedSgd ?? chargedSgd,
           kind: kind === 'class_package' ? 'class_package' : 'pt_package',
           clientId,
-          providerAccountId,
+          ...takenBy(source),
           status: 'pending',
         }).onConflictDoNothing()
       }
 
-      // Payment succeeded, so the Hold becomes a Consumed Redemption, stamped
-      // with the moment and the payment intent (§10 step 3).
-      //
-      // **At the FIRST payment, not at settlement** (#93). The price a Promo
-      // Code cut is already frozen on the Purchase, so a member paying with two
-      // cards is paying the discounted price whatever happens next; leaving the
-      // Redemption Held until the second card would let its Hold lapse and put
-      // a capped code's place back in the pool while somebody was mid-purchase
-      // at the discounted price. It only ever touches a Held row, so the second
-      // payment's delivery finds nothing to do.
       const promoCodeId = meta.promo_code_id || null
-      if (promoCodeId) {
-        await consumePromoCodeHold({ tenantId, promoCodeId, clientId, paymentIntentId })
+
+      // A sale paid in full at the first attempt clears here and carries on to
+      // the grant. A part payment stops, having banked its money and granted
+      // nothing.
+      //
+      // In one savepoint with the grant, so a grant refused for a Trial Pass
+      // the member already holds (PKG-43) leaves the Purchase as the settle
+      // found it, to be given back.
+      let granted: { clientPackageId: string } | null
+      try {
+        granted = await db.transaction(async () => {
+          const hold = promoCodeId ? { promoCodeId, clientId } : null
+          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold))) return null
+          return grantPackage(tenantId, {
+            clientId,
+            purchaseId: purchase.id,
+            amountSgd,
+            packageKind: kind === 'class_package' ? 'class' : 'pt',
+            packageId,
+            appliedPromotionId: meta.applied_promotion_id || null,
+            appliedPromoCodeId: promoCodeId,
+            // Home Location for an Unlimited Plan (§1). Checkout puts it on
+            // the session; this only carries it through.
+            locationId: meta.location_id || null,
+            // The instructor the member picked for an Instructor-Bound PT package.
+            // Checkout put it on the session and refused the purchase if it
+            // was wrong; this only carries it through.
+            instructorId: meta.instructor_id || null,
+            crossLocationPaidSgd: crossLocationSgd,
+            // The money is in: an archive or an edit since checkout cannot
+            // refuse it or change what it grants.
+            alreadySold: { metadata: purchase.metadata as Record<string, string> },
+          })
+        })
+      } catch (err) {
+        reportCorruptTerms(err, { purchaseId: purchase.id, packageId })
+        if (source.provider === 'paynow') throw err
+        if (!(err instanceof ConflictError && err.code === 'trial_already_used')) throw err
+        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        return
       }
-
-      // A sale paid in full at the first attempt — every sale before #93 — clears
-      // here and carries on exactly as it did before Purchases existed. A part
-      // payment stops, having banked its money and granted nothing.
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, providerAccountId))) return
-
-      const granted = await grantPackage(tenantId, {
-        clientId,
-        purchaseId: purchase.id,
-        amountSgd,
-        packageKind: kind === 'class_package' ? 'class' : 'pt',
-        packageId,
-        appliedPromotionId: meta.applied_promotion_id || null,
-        appliedPromoCodeId: promoCodeId,
-        // Home Location for an Unlimited Plan (§1). The checkout that puts it on
-        // the session is #23; this only carries it through.
-        locationId: meta.location_id || null,
-        // The instructor the member picked for an Instructor-Bound PT package
-        // (#109). Checkout put it on the session and refused the purchase if it
-        // was wrong; this only carries it through.
-        instructorId: meta.instructor_id || null,
-        crossLocationPaidSgd: crossLocationSgd,
-      })
+      if (!granted) return
 
       // Mark the payment succeeded + link the granted package so a second
       // delivery (webhook AND sync-session both fire in local dev) short-circuits
@@ -537,17 +769,17 @@ async function dispatchStripeEvent(
       // and so does how it was paid, which the Receipt below prints.
       await bankPayment(tenantId, paymentIntentId, {
         clientPackageId: granted.clientPackageId,
-        ...(await chargePatch(tenantId, paymentIntentId, providerAccountId, retry)),
+        ...(await chargePatch(tenantId, paymentIntentId, source, retry)),
       })
 
-      // The studio's Receipt for the sale (#384, #385), in this same
+      // The studio's Receipt for the sale, in this same
       // transaction, so the sale and its Receipt commit or roll back together.
       // After the payment is banked: the Receipt prints how it was paid —
       // every payment, when a Part Payment is what settled it. Idempotent, so
       // a redelivery or the confirmation page's fallback finds the one issued.
       const { issued } = await issueReceipt(db, tenantId, purchase.id)
 
-      // One confirmation per purchase, carrying its Receipt (#387), however
+      // One confirmation per purchase, carrying its Receipt, however
       // many times the provider retries: only the delivery that issued the
       // Receipt sends, once it has committed (`afterCommit`). The helper
       // cannot throw.
@@ -566,7 +798,7 @@ async function dispatchStripeEvent(
       if (!clientPackageId || !clientId) return
       const tenantId = await tenantForClient(clientId)
 
-      const amountSgd = meta.amount_sgd ?? String(((session.amount_total ?? 0) / 100).toFixed(2))
+      const amountSgd = meta.amount_sgd ?? capturedSgd ?? '0.00'
 
       const existing = await existingPayment(tenantId, paymentIntentId)
       if (existing?.status === 'succeeded') return
@@ -574,7 +806,7 @@ async function dispatchStripeEvent(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      })
+      }, retry)
 
       if (!existing) {
         await db
@@ -583,20 +815,24 @@ async function dispatchStripeEvent(
             tenantId,
             paymentIntentId,
             purchaseId: purchase.id,
-            amountSgd: capturedSgd(session, amountSgd),
+            amountSgd: capturedSgd ?? amountSgd,
             // The Add-On extends an Unlimited Plan, which is a class package.
             // The enum gains no fourth arm for it — Add-On revenue is read off
             // `client_packages.cross_location_paid_sgd`, not off this row (§15).
             kind: 'class_package',
             clientId,
             clientPackageId,
-            providerAccountId,
+            ...takenBy(source),
             status: 'pending',
           })
           .onConflictDoNothing()
       }
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, providerAccountId))) return
+      // This same payment, delivered twice at once: the other delivery filled the
+      // column, so finding it filled is not a second payment.
+      if (await bankedByConcurrentDelivery(tenantId, paymentIntentId)) return
+
+      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
 
       const applied = await applyCrossLocationAddOn(
         tenantId,
@@ -604,6 +840,7 @@ async function dispatchStripeEvent(
         clientPackageId,
         amountSgd,
       )
+      if (!applied && source.provider === 'paynow') throw new ConflictError('cross_location_already_added')
       if (!applied) {
         // The plan already carried an Add-On by the time this payment landed —
         // two sessions were open at once and this one lost. The money was taken
@@ -621,12 +858,12 @@ async function dispatchStripeEvent(
 
       await bankPayment(tenantId, paymentIntentId, {
         clientPackageId,
-        ...(await chargePatch(tenantId, paymentIntentId, providerAccountId, retry)),
+        ...(await chargePatch(tenantId, paymentIntentId, source, retry)),
       })
-      // The sale's Receipt (#385), once its payment is banked — as for a plan.
+      // The sale's Receipt, once its payment is banked — as for a plan.
       const { issued } = await issueReceipt(db, tenantId, purchase.id)
       // An Add-On grants no package, so it has no confirmation of its own: its
-      // email is the Receipt (#388), from the delivery that issued it, once
+      // email is the Receipt, from the delivery that issued it, once
       // that delivery has committed. The sender reports and swallows.
       if (issued) afterCommit(() => sendPurchaseReceiptEmail(tenantId, purchase.id))
       return
@@ -641,7 +878,7 @@ async function dispatchStripeEvent(
       if (!merchId || !clientId) return
       const tenantId = await tenantForClient(clientId)
 
-      const amountSgd = meta.amount_sgd ?? String(((session.amount_total ?? 0) / 100).toFixed(2))
+      const amountSgd = meta.amount_sgd ?? capturedSgd ?? '0.00'
 
       const existing = await existingPayment(tenantId, paymentIntentId)
       if (existing?.status === 'succeeded') return
@@ -649,7 +886,7 @@ async function dispatchStripeEvent(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      })
+      }, retry)
 
       if (!existing) {
         await db
@@ -658,16 +895,16 @@ async function dispatchStripeEvent(
             tenantId,
             paymentIntentId,
             purchaseId: purchase.id,
-            amountSgd: capturedSgd(session, amountSgd),
+            amountSgd: capturedSgd ?? amountSgd,
             kind: 'merch',
             clientId,
-            providerAccountId,
+            ...takenBy(source),
             status: 'pending',
           })
           .onConflictDoNothing()
       }
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, providerAccountId))) return
+      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
 
       await recordMerchOrder({
         tenantId,
@@ -681,17 +918,17 @@ async function dispatchStripeEvent(
       await bankPayment(
         tenantId,
         paymentIntentId,
-        await chargePatch(tenantId, paymentIntentId, providerAccountId, retry),
+        await chargePatch(tenantId, paymentIntentId, source, retry),
       )
-      // The sale's Receipt (#385), once its payment is banked — as for a plan.
+      // The sale's Receipt, once its payment is banked — as for a plan.
       const { issued } = await issueReceipt(db, tenantId, purchase.id)
-      // Merch has no confirmation of its own: its email is the Receipt (#388),
+      // Merch has no confirmation of its own: its email is the Receipt,
       // sent as the Add-On's is.
       if (issued) afterCommit(() => sendPurchaseReceiptEmail(tenantId, purchase.id))
       return
     }
 
-    // A corporate package (be-client § Corporate branch, #374). No credits: the
+    // A corporate package (be-client § Corporate branch). No credits: the
     // one pending Corporate Request this makes is the whole of what was bought,
     // and the studio settles the rest with the member over WhatsApp.
     if (kind === 'corporate_package') {
@@ -700,7 +937,7 @@ async function dispatchStripeEvent(
       if (!packageId || !clientId) return
       const tenantId = await tenantForClient(clientId)
 
-      const amountSgd = meta.amount_sgd ?? String(((session.amount_total ?? 0) / 100).toFixed(2))
+      const amountSgd = meta.amount_sgd ?? capturedSgd ?? '0.00'
 
       const existing = await existingPayment(tenantId, paymentIntentId)
       if (existing?.status === 'succeeded') return
@@ -708,7 +945,7 @@ async function dispatchStripeEvent(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      })
+      }, retry)
 
       if (!existing) {
         await db
@@ -717,32 +954,18 @@ async function dispatchStripeEvent(
             tenantId,
             paymentIntentId,
             purchaseId: purchase.id,
-            amountSgd: capturedSgd(session, amountSgd),
+            amountSgd: capturedSgd ?? amountSgd,
             kind: 'corporate_package',
             clientId,
-            providerAccountId,
+            ...takenBy(source),
             status: 'pending',
           })
           .onConflictDoNothing()
       }
 
-      // The request has no unique key of its own to stop a second one, so the
-      // payment row is the lock: two deliveries of this intent at once (the
-      // webhook and the confirmation page's fallback) queue here, and the one
-      // that waited reads the other's `succeeded` and stops.
-      const [locked] = await db
-        .select({ status: stripePayments.status })
-        .from(stripePayments)
-        .where(
-          and(
-            eq(stripePayments.tenantId, tenantId),
-            eq(stripePayments.paymentIntentId, paymentIntentId),
-          ),
-        )
-        .for('update')
-      if (locked?.status === 'succeeded') return
+      if (await bankedByConcurrentDelivery(tenantId, paymentIntentId)) return
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, providerAccountId))) return
+      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
 
       const { corporateRequestId } = await createCorporateRequest(tenantId, {
         clientId,
@@ -753,12 +976,12 @@ async function dispatchStripeEvent(
       await bankPayment(
         tenantId,
         paymentIntentId,
-        await chargePatch(tenantId, paymentIntentId, providerAccountId, retry),
+        await chargePatch(tenantId, paymentIntentId, source, retry),
       )
-      // The sale's Receipt (#385), once its payment is banked — as for a plan.
+      // The sale's Receipt, once its payment is banked — as for a plan.
       const { issued } = await issueReceipt(db, tenantId, purchase.id)
 
-      // Step 5: one confirmation, carrying the Receipt (#387), from the
+      // Step 5: one confirmation, carrying the Receipt, from the
       // delivery that issued it — a redelivery stopped at the `succeeded` guard
       // above, and one that got past it finds the Receipt already issued. Sent
       // once the delivery has committed (`afterCommit`); the sender reports
@@ -774,7 +997,7 @@ async function dispatchStripeEvent(
       if (!workshopId || !workshopTierId || !clientId) return
       const tenantId = await tenantForClient(clientId)
 
-      const amountSgd = meta.amount_sgd ?? String(((session.amount_total ?? 0) / 100).toFixed(2))
+      const amountSgd = meta.amount_sgd ?? capturedSgd ?? '0.00'
       const appliedPromotionId = meta.applied_promotion_id || null
 
       // Idempotency — skip if we already processed this payment intent
@@ -784,7 +1007,7 @@ async function dispatchStripeEvent(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      })
+      }, retry)
 
       if (!existing) {
         await db
@@ -793,21 +1016,16 @@ async function dispatchStripeEvent(
             tenantId,
             paymentIntentId,
             purchaseId: purchase.id,
-            amountSgd: capturedSgd(session, amountSgd),
+            amountSgd: capturedSgd ?? amountSgd,
             kind: 'workshop',
             clientId,
-            providerAccountId,
+            ...takenBy(source),
             status: 'pending',
           })
           .onConflictDoNothing()
       }
 
-      // Consumed at the first payment and the price locks with it — see the
-      // package branch above for why it cannot wait for settlement.
       const promoCodeId = meta.promo_code_id || null
-      if (promoCodeId) {
-        await consumePromoCodeHold({ tenantId, promoCodeId, clientId, paymentIntentId })
-      }
 
       // A workshop place is not held until the Balance reaches zero — the
       // booking is the grant, and it is not made while anything is outstanding.
@@ -817,24 +1035,40 @@ async function dispatchStripeEvent(
       // deliberately does not re-check it — for a sale paid in one go the money is
       // already captured and the gap is seconds. A part payment stretches that gap
       // to however long the member takes to come back, so a Balance settled weeks
-      // later can book past a workshop that has since filled, silently. #93's
-      // acceptance criteria say only that no place is held and that the member is
-      // told so, which is what ships here. Upgrade path: a capacity check on the
+      // later can book past a workshop that has since filled, silently. The rule
+      // says only that no place is held and that the member is
+      // told so, which is what happens here. Upgrade path: a capacity check on the
       // settling payment that refuses the booking and flags the Purchase for the
       // studio to refund — which needs a way to refund a Purchase that granted
       // nothing, and there is none yet (see `refundStatesFor`).
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, providerAccountId))) return
-
-      const booked = await bookWorkshopPaid(tenantId, {
-        clientId,
-        workshopId,
-        workshopTierId,
-        paymentIntentId,
-        purchaseId: purchase.id,
-        amountSgd,
-        appliedPromotionId,
-        appliedPromoCodeId: promoCodeId,
-      })
+      const hold = promoCodeId ? { promoCodeId, clientId } : null
+      let booked: Awaited<ReturnType<typeof bookWorkshopPaid>> | null
+      try {
+        booked = await db.transaction(async () => {
+          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold))) return null
+          return bookWorkshopPaid(tenantId, {
+            clientId,
+            workshopId,
+            workshopTierId,
+            paymentIntentId,
+            purchaseId: purchase.id,
+            amountSgd,
+            // The List Price checkout showed, off the Purchase's own copy and
+            // never the provider session's: an Admin's edit to the tier since
+            // cannot change what the place records.
+            frozenListPriceSgd: soldListPriceFromMetadata(purchase.metadata as Record<string, string>),
+            appliedPromotionId,
+            appliedPromoCodeId: promoCodeId,
+          })
+        })
+      } catch (err) {
+        reportCorruptTerms(err, { purchaseId: purchase.id, workshopTierId })
+        if (source.provider === 'paynow') throw err
+        if (!(err instanceof NotFoundError && err.code === 'workshop_tier_not_found')) throw err
+        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        return
+      }
+      if (!booked) return
 
       // The clash check ran at checkout start. A class booked while the member
       // was paying is not refused here — the money is taken, and there is no
@@ -853,7 +1087,7 @@ async function dispatchStripeEvent(
 
       // The provider's receipt link and how it was paid, off the charge,
       // before the Receipt is issued: the Receipt prints how it was paid.
-      const learned = await chargePatch(tenantId, paymentIntentId, providerAccountId, retry)
+      const learned = await chargePatch(tenantId, paymentIntentId, source, retry)
       if (Object.keys(learned).length > 0) {
         await db
           .update(stripePayments)
@@ -866,19 +1100,19 @@ async function dispatchStripeEvent(
           )
       }
 
-      // The sale's Receipt (#385). The booking banked the payment and the
+      // The sale's Receipt. The booking banked the payment and the
       // write above recorded how it was paid, so the Receipt prints both.
       const { issued } = await issueReceipt(db, tenantId, purchase.id)
 
-      // One confirmation, carrying the Receipt (#387), from the delivery that
+      // One confirmation, carrying the Receipt, from the delivery that
       // issued it, once that delivery has committed (`afterCommit`).
       if (issued) afterCommit(() => sendWorkshopPurchaseEmail(tenantId, booked.bookingId))
       return
     }
   }
 
-  if (event.type === 'charge.refunded') {
-    const charge = event.data.object as Stripe.Charge
+  if ('refunded' in delivery) {
+    const charge = delivery.refunded
     const paymentIntentId = typeof charge.payment_intent === 'string'
       ? charge.payment_intent
       : null
@@ -889,9 +1123,14 @@ async function dispatchStripeEvent(
     // a pure money event that touches no entitlement — the member's plan keeps
     // running and their bookings stand — so there is nothing here to unwind and
     // no amount to record. Only a full refund voids anything.
-    const captured = charge.amount_captured ?? charge.amount ?? 0
-    const fullyRefunded = captured > 0 && (charge.amount_refunded ?? 0) >= captured
-    if (!fullyRefunded) return
+    if (!isRefundedInFull(charge)) return
+
+    if (
+      charge.metadata?.tenant_id === expectedTenantId &&
+      !(await tenantForPaymentIntent(paymentIntentId, expectedTenantId))
+    ) {
+      throw new RefundAheadOfPayment(paymentIntentId)
+    }
 
     // The whole unwind lives on this event, so a refund issued from the portal
     // and one issued from the provider's dashboard are the same operation. It is

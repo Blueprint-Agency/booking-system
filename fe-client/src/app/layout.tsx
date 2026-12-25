@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Manrope } from "next/font/google";
 import { Toaster } from "sonner";
-import { getBrand } from "@/lib/brand";
+import { getBrand, isStudioPaused } from "@/lib/brand";
+import { isPlatformHost } from "@/lib/tenant-host";
 import { BrandProvider } from "@/components/brand/brand-provider";
+import { StudioGate } from "@/components/studio-gate";
 import { TelemetryUser } from "@/components/telemetry-user";
 import { ViewTransitionGuard } from "@/components/layout/view-transition-guard";
 import { DisplayPrefsSync } from "@/components/display-prefs-sync";
@@ -17,13 +20,11 @@ const sans = Manrope({ subsets: ["latin"], variable: "--font-sans" });
 /**
  * The tab title, the description and the icons are the studio's, resolved from
  * the request's hostname (`lib/brand.ts`). Static metadata here would put one
- * studio's name in every other studio's browser tab, which is the visible half
- * of #66.
+ * studio's name in every other studio's browser tab.
  *
  * The icon falls back to `/brand/platform-mark.svg` only when the studio has
- * supplied none, and that file is the platform's own mark. It used to be tenant
- * #1's logo, which meant every studio without a favicon of its own wore tenant
- * #1's — a fallback must be nobody's branding, never another tenant's.
+ * supplied none, and that file is the platform's own mark — a fallback must be
+ * nobody's branding, never another tenant's.
  *
  * There is no `apple` fallback for the same reason in reverse: an
  * apple-touch-icon is what a member pins to their home screen, so if the studio
@@ -52,6 +53,8 @@ export default async function RootLayout({
   // render it — so the studio's name is on the first paint rather than
   // replacing the platform's after a fetch.
   const brand = await getBrand();
+  const paused = await isStudioPaused();
+  const onPlatformHost = isPlatformHost((await headers()).get("host"));
 
   return (
     // `data-scroll-behavior` tells Next the smooth scrolling in `globals.css` is
@@ -66,9 +69,12 @@ export default async function RootLayout({
         <DisplayPrefsSync />
         <ViewTransitionGuard />
         <BrandProvider brand={brand}>
-          <MaintenanceGate>{children}</MaintenanceGate>
+          <MaintenanceGate>
+            <StudioGate paused={paused}>{children}</StudioGate>
+          </MaintenanceGate>
         </BrandProvider>
-        <TelemetryUser />
+        {/* The platform's own address has no studio, so no member session to read. */}
+        {!onPlatformHost && <TelemetryUser />}
         <Toaster position="top-center" richColors />
       </body>
     </html>

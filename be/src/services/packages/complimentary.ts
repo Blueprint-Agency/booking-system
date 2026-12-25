@@ -1,5 +1,5 @@
 /**
- * The **Complimentary Package** (#176): a catalogue package an admin gives a
+ * The **Complimentary Package**: a catalogue package an admin gives a
  * member at no charge, and the removal of one given by mistake.
  *
  * Giving goes through `grantPackage` — the same service a paid purchase uses —
@@ -10,19 +10,23 @@
  * second trial is refused, an Unlimited Plan names its Home Location and an
  * Instructor-Bound PT package names its instructor.
  *
- * Nothing is emailed. The admin comping a class tells the member; a templated
- * "your purchase is confirmed" for something nobody bought is not that message.
+ * Giving one emails nobody. The admin comping a class tells the member; a
+ * templated "your purchase is confirmed" for something nobody bought is not that
+ * message. Removing one does, when it cancels bookings: those were the member's.
  */
-import { and, eq, inArray } from 'drizzle-orm'
-import { db } from '../../db'
+import { and, asc, eq, inArray } from 'drizzle-orm'
+import { afterCommit, db, retryingTransaction } from '../../db'
+import { isRetryableAbort } from '../../db/retryable-abort'
 import { bookings } from '../../db/schema/bookings'
 import { auditLog, manualAdjustments } from '../../db/schema/ledger'
 import { clients } from '../../db/schema/identity'
-import { clientPackages } from '../../db/schema/packages'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
 import { cancelBooking } from '../bookings/cancel'
+import { lockForCancel } from '../bookings/lock-for-cancel'
+import { sendComplimentaryRemovedEmail, type ComplimentaryRemoval } from '../notifications/send-notices'
 import { cancelPtRequest } from '../pt-sessions/cancel'
 import { removalRefusal } from './complimentary-removal'
 import { recordAdjustment, type Tx } from './ledger'
@@ -153,7 +157,20 @@ export async function removeComplimentaryPackage(
 ): Promise<RemoveComplimentaryResult> {
   const reason = input.reason.trim()
   if (!reason) throw new BadRequestError('reason_required')
+  // One unit: a deadlock in any of its cancels starts the whole Remove over,
+  // rather than leaving the cancels before it standing under a refusal.
+  const { result, removal } = await retryingTransaction('Complimentary Remove', tx => removeUntouched(tx, tenantId, input, reason))
+  // The member is told what it cancelled, once it has committed. Never throws.
+  afterCommit(() => sendComplimentaryRemovedEmail(tenantId, removal))
+  return result
+}
 
+async function removeUntouched(
+  tx: Tx,
+  tenantId: string,
+  input: RemoveComplimentaryInput,
+  reason: string,
+): Promise<{ result: RemoveComplimentaryResult; removal: ComplimentaryRemoval }> {
   const [pkg] = await db
     .select()
     .from(clientPackages)
@@ -171,6 +188,13 @@ export async function removeComplimentaryPackage(
   if (!pkg.complimentary) throw new BadRequestError('not_complimentary')
 
   await assertUntouched(tenantId, input.clientPackageId)
+
+  await lockForCancel(tx, tenantId, {
+    ptRequestIds: await openPtRequestsOn(tenantId, input.clientPackageId),
+    bookingIds: await liveBookingsOn(tenantId, input.clientPackageId),
+  })
+  // Read before anything is cancelled: afterwards nothing links them to the package.
+  const removal = await removalNotice(tenantId, pkg.id, input.clientId)
 
   // PT first: cancelling a request cancels the session and the booking under
   // it, so doing the bookings first would leave a request pointing at a class
@@ -270,7 +294,44 @@ export async function removeComplimentaryPackage(
     })
   })
 
-  return { cancelledBookings }
+  return { result: { cancelledBookings }, removal }
+}
+
+/**
+ * What the member is told the removal cancelled: the bookings the package pays
+ * for, the seats on the private sessions it pays for (a 2-on-1 partner's among
+ * them), and the requests nobody has scheduled yet.
+ */
+async function removalNotice(tenantId: string, clientPackageId: string, clientId: string): Promise<ComplimentaryRemoval> {
+  const [named] = await db
+    .select({ classPackage: classPackages.name, ptPackage: ptPackages.name })
+    .from(clientPackages)
+    .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
+    .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
+    .limit(1)
+  const requestIds = await openPtRequestsOn(tenantId, clientPackageId)
+  const requests = requestIds.length
+    ? await db
+        .select({ status: ptRequests.status })
+        .from(ptRequests)
+        .where(and(eq(ptRequests.tenantId, tenantId), inArray(ptRequests.id, requestIds)))
+    : []
+  const seats = requestIds.length
+    ? await db
+        .select({ id: bookings.id })
+        .from(bookings)
+        .innerJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
+        .where(
+          and(eq(bookings.tenantId, tenantId), eq(bookings.state, 'confirmed'), inArray(ptSessions.ptRequestId, requestIds)),
+        )
+    : []
+  return {
+    clientId,
+    packageName: named?.classPackage ?? named?.ptPackage ?? 'Complimentary package',
+    bookingIds: [...new Set([...(await liveBookingsOn(tenantId, clientPackageId)), ...seats.map(s => s.id)])],
+    pendingRequests: requests.filter(r => r.status === 'pending').length,
+  }
 }
 
 type Handle = typeof db | Tx
@@ -314,6 +375,43 @@ async function cancelPtRequestsOn(
   clientPackageId: string,
   actorStaffId: string,
 ): Promise<void> {
+  for (const id of await openPtRequestsOn(tenantId, clientPackageId)) {
+    // A system cancel: the Remove cancelled them, not a person
+    // cancelling a session. The admin who took the package back is still
+    // named on the request and the ledger, like every other row it writes.
+    // A scheduled one that names no session is ended too, as an Admin's cancel
+    // of it is, rather than refusing the Remove (#549).
+    await cancelPtRequest(tenantId, { ptRequestId: id, source: 'system', actorStaffId, endsSessionless: true })
+  }
+}
+
+/** Cancel the classes the package paid for that have not been held yet. */
+async function cancelFutureBookingsOn(
+  tenantId: string,
+  clientPackageId: string,
+): Promise<number> {
+  let cancelled = 0
+  for (const id of await liveBookingsOn(tenantId, clientPackageId)) {
+    try {
+      // `packageVoided` is the same arm a refund's unwind uses: the credit is
+      // not handed back, because the package it would go to is being removed.
+      await cancelBooking(tenantId, { bookingId: id, source: 'system', credit: 'return', packageVoided: true })
+      cancelled += 1
+    } catch (err) {
+      if (isRetryableAbort(err)) throw err
+      // A booking that will not cancel is reported and left: the transaction
+      // below refuses the removal while any confirmed booking stands, so a
+      // failure here ends as a refusal rather than as an orphaned seat.
+      reportError(err, 'complimentary removal could not cancel booking', {
+        scope: 'complimentary',
+        bookingId: id,
+      })
+    }
+  }
+  return cancelled
+}
+
+async function openPtRequestsOn(tenantId: string, clientPackageId: string): Promise<string[]> {
   const rows = await db
     .select({ id: ptRequests.id })
     .from(ptRequests)
@@ -324,24 +422,13 @@ async function cancelPtRequestsOn(
         inArray(ptRequests.status, ['pending', 'scheduled']),
       ),
     )
-  for (const r of rows) {
-    // A system cancel (#350): the Remove cancelled them, not a person
-    // cancelling a session. The admin who took the package back is still
-    // named on the request and the ledger, like every other row it writes.
-    await cancelPtRequest(tenantId, { ptRequestId: r.id, source: 'system', actorStaffId })
-  }
+  return rows.map(r => r.id)
 }
 
-/** Cancel the classes the package paid for that have not been held yet. */
-async function cancelFutureBookingsOn(
-  tenantId: string,
-  clientPackageId: string,
-): Promise<number> {
+async function liveBookingsOn(tenantId: string, clientPackageId: string): Promise<string[]> {
   const rows = await db
     .select({ id: bookings.id })
     .from(bookings)
-    .leftJoin(classes, eq(classes.id, bookings.classId))
-    .leftJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
     .where(
       and(
         eq(bookings.tenantId, tenantId),
@@ -349,23 +436,7 @@ async function cancelFutureBookingsOn(
         eq(bookings.state, 'confirmed'),
       ),
     )
-
-  let cancelled = 0
-  for (const r of rows) {
-    try {
-      // `packageVoided` is the same arm a refund's unwind uses: the credit is
-      // not handed back, because the package it would go to is being removed.
-      await cancelBooking(tenantId, { bookingId: r.id, source: 'system', credit: 'return', packageVoided: true })
-      cancelled += 1
-    } catch (err) {
-      // A booking that will not cancel is reported and left: the transaction
-      // below refuses the removal while any confirmed booking stands, so a
-      // failure here ends as a refusal rather than as an orphaned seat.
-      reportError(err, 'complimentary removal could not cancel booking', {
-        scope: 'complimentary',
-        bookingId: r.id,
-      })
-    }
-  }
-  return cancelled
+    // A fixed order, so the bookings are cancelled in the same sequence on every run.
+    .orderBy(asc(bookings.id))
+  return rows.map(r => r.id)
 }

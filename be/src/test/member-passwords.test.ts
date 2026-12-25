@@ -11,7 +11,7 @@ import {
 } from './harness'
 
 /**
- * Members sign in with email and password (#173), through the routes a browser
+ * Members sign in with email and password, through the routes a browser
  * calls. The form asks for the email first: an address with a password is asked
  * for it; any other member here is mailed a set-password link, and an address
  * that is no member here is told so.
@@ -201,7 +201,7 @@ describe('member passwords', { skip: integrationTestsEnabled ? false : SKIP_REAS
     const headers = bearerAt(one, body.token as string)
     const profile = await expectStatus(await me(headers), 200)
     assert.equal(profile.email, email)
-    // The session is this studio's, so another studio cannot even see it (#231).
+    // The session is this studio's, so another studio cannot even see it.
     await expectStatus(await me({ ...headers, ...memberHeaders(two) }), 401, 'invalid_token')
   })
 
@@ -324,6 +324,29 @@ describe('member passwords', { skip: integrationTestsEnabled ? false : SKIP_REAS
         headers: memberHeaders(one),
       }),
       400,
+    )
+  })
+
+  test('AUTH-21 sign-up refuses a phone that is not a phone number with a reason, writes nothing, and leaves the code usable', async () => {
+    const email = at('sign-up-phone')
+    const otp = await codeFor(one, email)
+    const details = { email, otp, first_name: 'Ada', last_name: 'Lovelace', password: PASSWORD }
+
+    const refused = await send('/api/v1/public/members/register', {
+      body: { ...details, phone: 'call me maybe' },
+      headers: memberHeaders(one),
+    })
+    const text = await refused.text()
+    assert.equal(refused.status, 400, text)
+    const body = JSON.parse(text) as { error?: string; message?: string }
+    assert.equal(body.error, 'invalid_request', text)
+    assert.match(String(body.message), /7 to 15 digits/, text)
+    const rows = await harness.db.select().from(schema.clients).where(eq(schema.clients.email, email))
+    assert.deepEqual(rows, [], 'no member is written')
+
+    await expectStatus(
+      await send('/api/v1/public/members/register', { body: { ...details, phone: '+65 9123 4567' }, headers: memberHeaders(one) }),
+      200,
     )
   })
 

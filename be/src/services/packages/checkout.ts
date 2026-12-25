@@ -29,15 +29,16 @@ import {
 import { tenantBusinessName } from '../tenants/mail-identity'
 import { bestPrice, listActivePromotionsFor } from './promotions'
 import { applyPromoCode, type AppliedPromoCode } from './promo-redemption'
+import { classPackageTerms, ptPackageTerms, soldTermsMetadata, type SoldTerms } from './sold-terms'
 import {
   assertPurchasableLocation,
-  assertTrialEligible,
   grantFreePurchase,
   priceCrossLocationForNewPlan,
   purchaseFreeTrial,
   quoteCrossLocationAddOn,
   resolveBoundInstructor,
 } from './purchase'
+import { assertTrialEligible, trialTypeOf } from './trial-standing'
 
 /**
  * The lines a plan-plus-Add-On purchase charges, and the charge itself. Pure, so
@@ -81,12 +82,12 @@ export function purchaseLines(args: {
 }
 
 /**
- * The same sale as the Purchase records it (#382): the plan at its List Price
+ * The same sale as the Purchase records it: the plan at its List Price
  * with what came off it, and the Add-On as its months at the studio's rate. A
  * plan line a discount took to zero stays here, unlike the provider's lines:
  * the Receipt says what was bought, and the plan was.
  */
-export function packageSaleLines(args: {
+function packageSaleLines(args: {
   planName: string
   listPriceSgd: string
   reductions: Array<LineReduction | null>
@@ -105,7 +106,7 @@ export function packageSaleLines(args: {
   return lines
 }
 
-export interface PackageCheckoutInput {
+interface PackageCheckoutInput {
   /** Whose catalogue is being bought from, and where the grant lands. */
   tenantId: string
   clientId: string
@@ -115,7 +116,7 @@ export interface PackageCheckoutInput {
   /** Home Location — required for an Unlimited Plan, refused for anything else (§1). */
   locationId?: string
   /**
-   * The instructor picked for an Instructor-Bound PT package (#109) — required
+   * The instructor picked for an Instructor-Bound PT package — required
    * for one, refused for anything else. It rides provider session metadata to
    * the grant, exactly as `locationId` does.
    */
@@ -123,27 +124,27 @@ export interface PackageCheckoutInput {
   /** Buy the Cross-Location Add-On with the plan — one session, two line items (§5). */
   crossLocationAddOn?: boolean
   /**
-   * The member's chosen Billing details, resolved as theirs (#402). A sale
+   * The member's chosen Billing details, resolved as theirs. A sale
    * granted on the spot is billed to them here; a paid one carries them to the
    * Purchase its checkout session opens.
    */
   billTo: BillingAddress
 }
 
-export type PackageCheckout = CheckoutQuote<{ clientPackageId: string }>
+type PackageCheckout = CheckoutQuote<{ clientPackageId: string }>
 
 export async function beginPackageCheckout(input: PackageCheckoutInput): Promise<PackageCheckout> {
   const { tenantId, clientId, packageKind, packageId, locationId, instructorId } = input
 
   let packageName: string
-  let priceSgd: string
   let appliedPromotionId: string | null = null
   let effectivePriceSgd: string
   let productType: 'class_package' | 'pt_package'
-  /** The Promotion that lowered the price, for the Purchase's line (#382). */
+  /** The Promotion that lowered the price, for the Purchase's line. */
   let promotion: LineReduction | null = null
   /** The Add-On bought alongside the plan — its own line item and its own money. */
   let crossLocation: { months: number; rateSgd: string; priceSgd: string } | null = null
+  let terms: SoldTerms
 
   if (packageKind === 'class') {
     const [pkg] = await db
@@ -184,12 +185,27 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
     const eff = bestPrice(pkg.priceSgd, promos[pkg.id] ?? [])
     promotion = promotionReduction(promos[pkg.id] ?? [], eff.appliedPromotionId, eff.effectivePriceSgd)
 
-    // Trial pass: new-member-only + once-per-client. Gate BEFORE any charge.
-    if (pkg.kind === 'trial') {
-      await assertTrialEligible(tenantId, clientId)
+    // A trial: for a member new to group classes in its Entity, once. Gate
+    // BEFORE any charge.
+    if (pkg.isTrial) {
+      await assertTrialEligible(tenantId, clientId, pkg.entityId, 'group')
       // A $0 trial is granted immediately (no Stripe). A priced trial falls
-      // through to the standard paid-class-package Checkout below.
-      if (grantsWithoutPaying(toCents(eff.effectivePriceSgd))) {
+      // through to the standard paid-class-package Checkout below, and so does
+      // a free Unlimited trial bought with the Cross-Location Add-On: the
+      // Add-On is its own money, which only that path charges and grants.
+      if (!crossLocation && grantsWithoutPaying(toCents(eff.effectivePriceSgd))) {
+        // Nothing for a code to reduce, but a bad one is refused here as it is
+        // on every other checkout, never ignored.
+        if (input.promoCode) {
+          await applyPromoCode({
+            tenantId,
+            codeText: input.promoCode,
+            clientId,
+            product: { productType: 'class_package', productId: pkg.id },
+            productName: pkg.name,
+            basePriceSgd: eff.effectivePriceSgd,
+          })
+        }
         // A sale is a sale whether or not money moved: the Purchase opens and
         // closes here, because a total of zero leaves nothing outstanding.
         // Opened before the grant, so the confirmation carries its Receipt; a
@@ -202,16 +218,16 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
           lines: [saleLine({ description: pkg.name, listPriceSgd: pkg.priceSgd, reductions: [promotion] })],
           billTo: input.billTo,
         })
-        const result = await purchaseFreeTrial(tenantId, clientId, pkg.id, sale.id)
+        const result = await purchaseFreeTrial(tenantId, clientId, pkg.id, sale.id, locationId ?? null)
         return { outcome: 'granted', clientPackageId: result.clientPackageId }
       }
     }
 
     packageName = pkg.name
-    priceSgd = pkg.priceSgd
     appliedPromotionId = eff.appliedPromotionId
     effectivePriceSgd = eff.effectivePriceSgd
     productType = 'class_package'
+    terms = classPackageTerms(pkg)
   } else {
     const [pkg] = await db
       .select()
@@ -231,16 +247,21 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
     // roster as it stands then; this is the run that stops a member paying for
     // a purchase that was never going to land.
     await resolveBoundInstructor(tenantId, 'pt', pkg.instructorBound, instructorId)
+    // A PT trial: for a member new to its session type in its Entity, once.
+    // Before any charge; a free one then takes the zero-total path below.
+    if (pkg.isTrial) {
+      await assertTrialEligible(tenantId, clientId, pkg.entityId, trialTypeOf({ kind: 'pt', sessionType: pkg.sessionType }))
+    }
     if (input.crossLocationAddOn) await priceCrossLocationForNewPlan(tenantId, 'pt', null)
 
     const promos = await listActivePromotionsFor(tenantId, 'pt_package', [pkg.id])
     const eff = bestPrice(pkg.priceSgd, promos[pkg.id] ?? [])
     promotion = promotionReduction(promos[pkg.id] ?? [], eff.appliedPromotionId, eff.effectivePriceSgd)
     packageName = pkg.name
-    priceSgd = pkg.priceSgd
     appliedPromotionId = eff.appliedPromotionId
     effectivePriceSgd = eff.effectivePriceSgd
     productType = 'pt_package'
+    terms = ptPackageTerms(pkg)
   }
 
   // The Promo Code stacks on top of the automatic Promotion, which is already
@@ -256,6 +277,9 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
       product: { productType, productId: packageId },
       productName: packageName,
       basePriceSgd: effectivePriceSgd,
+      // The Add-On is charged whatever the code does to the plan, so a code
+      // that zeroes the plan beside it is Held for that payment, not spent now.
+      alongsideCents: crossLocation ? toCents(crossLocation.priceSgd) : 0,
     })
   }
 
@@ -272,7 +296,7 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
   })
   const lines = packageSaleLines({
     planName: packageName,
-    listPriceSgd: priceSgd,
+    listPriceSgd: terms.listPriceSgd,
     reductions: [promotion, promoCodeReduction(applied)],
     crossLocation,
   })
@@ -311,7 +335,7 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
       locationId: locationId ?? null,
       // The free path carries the pick directly — there is no provider session
       // for it to ride on, and a package bound only when a card was charged is
-      // the drift #109 exists to prevent.
+      // the drift this pick exists to prevent.
       instructorId: instructorId ?? null,
       crossLocationPaidSgd: crossLocationSgd,
     })
@@ -331,7 +355,7 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
       promo_code_id: applied?.promoCodeId ?? '',
       promo_discount_sgd: applied?.discountSgd ?? '0.00',
       applied_promotion_id: appliedPromotionId ?? '',
-      list_price_sgd: priceSgd,
+      ...soldTermsMetadata(terms),
       location_id: locationId ?? '',
       instructor_id: instructorId ?? '',
       // The plan's money and the Add-On's money, split without overlap: the two

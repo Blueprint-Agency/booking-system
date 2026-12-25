@@ -10,7 +10,7 @@ const MIGRATION = path.resolve(process.cwd(), 'src/db/migrations/0114_purchase_r
 const SLUG = 'purchase_receipt'
 
 /**
- * Migration 0114 (#388): Merch and a standalone Cross-Location Add-On send
+ * Migration 0114: Merch and a standalone Cross-Location Add-On send
  * their Receipt on `purchase_receipt`, a template studios created before it do
  * not have. The migration adds the default wording to every studio without
  * the row, and never touches a row a studio already has.
@@ -53,6 +53,7 @@ describe('migration 0114: the purchase receipt email reaches studios created bef
     for (const slug of [`receipt-mail-a-${run}`, `receipt-mail-b-${run}`]) {
       // With a first Admin, which is when a studio is given the default copy.
       const { tenant } = await provision.provisionTenant({ slug, name: `Receipt Mail ${slug}`, adminEmail: `owner@${slug}.test` })
+      await (await import('../db/seed/email-templates')).seedEmailTemplates(harness.db, tenant)
       studios.push({ id: tenant.id, slug })
     }
   })

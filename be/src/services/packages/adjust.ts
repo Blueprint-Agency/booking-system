@@ -5,15 +5,20 @@
  * manual_adjustments ledger row and its Credit movement (`recordAdjustment`;
  * delta=0 for every edit that moves no credits). See be-portal.md §3d.
  */
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, max } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages } from '../../db/schema/packages'
 import { locations } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
-import { BadRequestError, NotFoundError } from '../../shared/errors'
-import { recordAdjustment } from './ledger'
+import { bookings } from '../../db/schema/bookings'
+import { classes, ptSessions } from '../../db/schema/schedule'
+import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { now as clockNow } from '../../lib/clock'
+import { localDate, zoneFormat } from '../../lib/studio-time'
+import { tenantTimezone } from '../tenants/tenants'
+import { isVoided, lockPackages, recordAdjustment, type Tx } from './ledger'
 import { listActiveInstructors } from '../schedule/client-catalog'
-import { computeActive } from './validity'
+import { activationExpiry, computeActive } from './validity'
 import { boundInstructorChange, homeLocationMove, liveUnlimited } from './purchase'
 
 export type ClientPackageRow = typeof clientPackages.$inferSelect
@@ -23,28 +28,37 @@ export type ClientPackageRow = typeof clientPackages.$inferSelect
  * as owner, so a package id belonging to another studio's member names nothing
  * — the refusal is `client_package_not_found`, the same answer an id that does
  * not exist gets, and nothing about the row leaks.
+ *
+ * A Voided package is refused (`package_voided`): its member has been refunded
+ * for it, and it stays as the Void left it (be/CONTEXT.md § Void).
  */
-function ownedPackage(tenantId: string, clientId: string, clientPackageId: string) {
-  return and(
-    eq(clientPackages.tenantId, tenantId),
-    eq(clientPackages.id, clientPackageId),
-    eq(clientPackages.clientId, clientId),
-  )
-}
-
-async function loadOwnedPackage(
-  tenantId: string,
-  clientId: string,
-  clientPackageId: string,
+async function editablePackage(
+  handle: Pick<typeof db, 'select'>,
+  input: { tenantId: string; clientId: string; clientPackageId: string },
 ): Promise<ClientPackageRow> {
-  const [row] = await db
+  const [row] = await handle
     .select()
     .from(clientPackages)
-    .where(ownedPackage(tenantId, clientId, clientPackageId))
+    .where(
+      and(
+        eq(clientPackages.tenantId, input.tenantId),
+        eq(clientPackages.id, input.clientPackageId),
+        eq(clientPackages.clientId, input.clientId),
+      ),
+    )
     .limit(1)
   if (!row) throw new NotFoundError('client_package_not_found')
+  if (await isVoided(handle, input.tenantId, row.id)) throw new ConflictError('package_voided')
   return row
 }
+
+/**
+ * The most credits or sessions a package may hold after a staff edit: more than
+ * a member could use in the ten years a package may run (`MAX_VALIDITY_DAYS`),
+ * and far inside the `integer` balance column, which a larger figure overflowed
+ * as a 500.
+ */
+export const MAX_PACKAGE_BALANCE = 10_000
 
 export interface AdjustInput {
   tenantId: string
@@ -66,46 +80,69 @@ export async function adjustBalance(input: AdjustInput): Promise<ClientPackageRo
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const [pkg] = await tx
-      .select()
-      .from(clientPackages)
-      .where(ownedPackage(input.tenantId, input.clientId, input.clientPackageId))
-      .limit(1)
-    if (!pkg) throw new NotFoundError('client_package_not_found')
+    const pkg = await heldEditablePackage(tx, input)
     if (pkg.creditsOrSessionsRemaining === null) {
       throw new BadRequestError('cannot_adjust_unlimited_package')
     }
-    const next = pkg.creditsOrSessionsRemaining + input.delta
-    if (next < 0) throw new BadRequestError('balance_cannot_go_negative')
-
-    // Recompute the consumable flag — adding credits to an exhausted bundle must
-    // reactivate it, and zeroing one must deactivate it, without waiting for the
-    // nightly expiry sweep.
-    const nextActive = computeActive({
-      kind: pkg.kind,
-      expiresAt: pkg.expiresAt,
-      creditsOrSessionsRemaining: next,
-    })
-    // Topping up a spent package revives it with its expiry untouched, whatever
-    // else of its Family is running (be/docs/adr/0010).
-    const patch = { active: nextActive, expiresAt: pkg.expiresAt }
-
-    await tx
-      .update(clientPackages)
-      .set({ creditsOrSessionsRemaining: next, ...patch })
-      .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, pkg.id)))
-
-    await recordAdjustment(tx, {
-      tenantId: input.tenantId,
-      clientId: input.clientId,
-      clientPackageId: pkg.id,
-      delta: input.delta,
-      reason: input.reason.trim(),
-      actedByStaffId: input.actedByStaffId,
-    })
-
-    return { ...pkg, creditsOrSessionsRemaining: next, ...patch }
+    return moveBalance(tx, pkg, pkg.creditsOrSessionsRemaining, input)
   })
+}
+
+/**
+ * `editablePackage` with the row held to the end of the transaction, for an
+ * edit worked out from what the row says now. A booking, a cancel or another
+ * Admin's edit of the same package waits, or is waited for, so the balance
+ * written is never one worked out from a balance since spent.
+ */
+async function heldEditablePackage(
+  tx: Tx,
+  input: { tenantId: string; clientId: string; clientPackageId: string },
+): Promise<ClientPackageRow> {
+  await lockPackages(tx, input.tenantId, { packageIds: [input.clientPackageId] })
+  return editablePackage(tx, input)
+}
+
+/** Writes `delta` onto a package the caller holds and read `current` from, with its ledger rows. */
+async function moveBalance(
+  tx: Tx,
+  pkg: ClientPackageRow,
+  current: number,
+  input: AdjustInput,
+): Promise<ClientPackageRow> {
+  const next = current + input.delta
+  if (next < 0) throw new BadRequestError('balance_cannot_go_negative')
+  // Only a top-up is held to the most: a balance already above it may still come down.
+  if (input.delta > 0 && next > MAX_PACKAGE_BALANCE) {
+    throw new BadRequestError('balance_too_large', { max: MAX_PACKAGE_BALANCE })
+  }
+
+  // Recompute the consumable flag — adding credits to an exhausted bundle must
+  // reactivate it, and zeroing one must deactivate it, without waiting for the
+  // nightly expiry sweep.
+  const nextActive = computeActive({
+    kind: pkg.kind,
+    expiresAt: pkg.expiresAt,
+    creditsOrSessionsRemaining: next,
+  })
+  // Topping up a spent package revives it with its expiry untouched, whatever
+  // else of its Family is running (be/docs/adr/0010).
+  const patch = { active: nextActive, expiresAt: pkg.expiresAt }
+
+  await tx
+    .update(clientPackages)
+    .set({ creditsOrSessionsRemaining: next, ...patch })
+    .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, pkg.id)))
+
+  await recordAdjustment(tx, {
+    tenantId: input.tenantId,
+    clientId: input.clientId,
+    clientPackageId: pkg.id,
+    delta: input.delta,
+    reason: input.reason.trim(),
+    actedByStaffId: input.actedByStaffId,
+  })
+
+  return { ...pkg, creditsOrSessionsRemaining: next, ...patch }
 }
 
 export interface SetBalanceInput {
@@ -125,22 +162,22 @@ export async function setBalance(input: SetBalanceInput): Promise<ClientPackageR
   if (!Number.isInteger(input.balance) || input.balance < 0) {
     throw new BadRequestError('balance_must_be_nonnegative_integer')
   }
-  // Checked here, not left to `adjustBalance`: the reason it is handed is
-  // prefixed with "Set N:", which is never blank.
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
-  const pkg = await loadOwnedPackage(input.tenantId, input.clientId, input.clientPackageId)
-  if (pkg.creditsOrSessionsRemaining === null) {
-    throw new BadRequestError('cannot_set_balance_on_unlimited_package')
-  }
-  const delta = input.balance - pkg.creditsOrSessionsRemaining
-  if (delta === 0) throw new BadRequestError('balance_unchanged')
-  return adjustBalance({
-    tenantId: input.tenantId,
-    clientId: input.clientId,
-    clientPackageId: input.clientPackageId,
-    delta,
-    reason: `Set ${input.balance}: ${input.reason.trim()}`,
-    actedByStaffId: input.actedByStaffId,
+  return db.transaction(async tx => {
+    const pkg = await heldEditablePackage(tx, input)
+    if (pkg.creditsOrSessionsRemaining === null) {
+      throw new BadRequestError('cannot_set_balance_on_unlimited_package')
+    }
+    const delta = input.balance - pkg.creditsOrSessionsRemaining
+    if (delta === 0) throw new BadRequestError('balance_unchanged')
+    return moveBalance(tx, pkg, pkg.creditsOrSessionsRemaining, {
+      tenantId: input.tenantId,
+      clientId: input.clientId,
+      clientPackageId: input.clientPackageId,
+      delta,
+      reason: `Set ${input.balance}: ${input.reason.trim()}`,
+      actedByStaffId: input.actedByStaffId,
+    })
   })
 }
 
@@ -154,6 +191,9 @@ export interface SetCrossLocationInput {
   actedByStaffId: string
 }
 
+/** How an adjustment that attached an Add-On starts: Finance finds them by it, so rows already written fix its wording. */
+export const ADD_ON_ATTACHED_REASON = 'Cross-Location Add-On added at '
+
 /**
  * Staff attach or remove a **Cross-Location Add-On** (§5). Logged as a delta-0
  * manual_adjustment carrying the reason, exactly how an expiry-only edit is
@@ -166,19 +206,14 @@ export async function setCrossLocationAddOn(
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const [pkg] = await tx
-      .select()
-      .from(clientPackages)
-      .where(ownedPackage(input.tenantId, input.clientId, input.clientPackageId))
-      .limit(1)
-    if (!pkg) throw new NotFoundError('client_package_not_found')
+    const pkg = await editablePackage(tx, input)
     // Only an Unlimited Plan has a Home Location to extend.
     if (pkg.kind !== 'unlimited') throw new BadRequestError('cross_location_requires_unlimited')
 
     const reason =
       input.paidSgd === null
         ? `Cross-Location Add-On removed: ${input.reason.trim()}`
-        : `Cross-Location Add-On added at $${input.paidSgd}: ${input.reason.trim()}`
+        : `${ADD_ON_ATTACHED_REASON}$${input.paidSgd}: ${input.reason.trim()}`
 
     await tx
       .update(clientPackages)
@@ -224,12 +259,7 @@ export async function setHomeLocation(input: SetHomeLocationInput): Promise<Clie
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const [pkg] = await tx
-      .select()
-      .from(clientPackages)
-      .where(ownedPackage(input.tenantId, input.clientId, input.clientPackageId))
-      .limit(1)
-    if (!pkg) throw new NotFoundError('client_package_not_found')
+    const pkg = await editablePackage(tx, input)
 
     // Somewhere real, and somewhere classes can still be scheduled — moving a
     // member onto an archived Location strands them exactly as the wrong
@@ -306,7 +336,7 @@ export interface SetBoundInstructorInput {
 }
 
 /**
- * Bind, move or clear a purchased PT Package's **Bound Instructor** (#110) —
+ * Bind, move or clear a purchased PT Package's **Bound Instructor** —
  * the admin-side counterpart to the choice a member makes at checkout, for a
  * package sold open, a member changing coach, or a coach who has left.
  *
@@ -324,12 +354,7 @@ export async function setBoundInstructor(
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const [pkg] = await tx
-      .select()
-      .from(clientPackages)
-      .where(ownedPackage(input.tenantId, input.clientId, input.clientPackageId))
-      .limit(1)
-    if (!pkg) throw new NotFoundError('client_package_not_found')
+    const pkg = await editablePackage(tx, input)
 
     // The Tenant's active instructors, read only when there is a pick to check
     // against them — clearing a binding needs no roster. Same set the checkout
@@ -389,25 +414,88 @@ export interface SetExpiryInput {
 }
 
 /**
+ * The latest start among the confirmed class bookings and the scheduled PT
+ * sessions this package pays for that are still to come. Null when there are none.
+ */
+async function latestPaidStart(tx: Tx, tenantId: string, clientPackageId: string, now: Date): Promise<Date | null> {
+  const paid = and(
+    eq(bookings.tenantId, tenantId),
+    eq(bookings.clientPackageId, clientPackageId),
+    eq(bookings.state, 'confirmed'),
+  )
+  const [klass] = await tx
+    .select({ at: max(classes.startsAt) })
+    .from(bookings)
+    .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
+    .where(and(paid, eq(classes.lifecycle, 'active'), gt(classes.startsAt, now)))
+  const [pt] = await tx
+    .select({ at: max(ptSessions.startsAt) })
+    .from(bookings)
+    .innerJoin(ptSessions, and(eq(ptSessions.tenantId, bookings.tenantId), eq(ptSessions.id, bookings.ptSessionId)))
+    .where(and(paid, eq(ptSessions.lifecycle, 'active'), gt(ptSessions.startsAt, now)))
+  const starts = [klass?.at, pt?.at].filter((d): d is Date => d instanceof Date)
+  return starts.length ? new Date(Math.max(...starts.map(d => d.getTime()))) : null
+}
+
+const startDay = (timezone: string) =>
+  zoneFormat(timezone, 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+const startTime = (timezone: string) => zoneFormat(timezone, 'en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })
+
+/**
  * Change a package's expiry (duration). Logged as a delta-0 manual_adjustment
  * with a human-readable reason so it shows in the audit trail.
+ *
+ * A date before a class or PT session the package already pays for would
+ * leave that booking paid by a package that has ended, so it is refused,
+ * naming the earliest date allowed (scheduling is held to the same rule).
+ * The row is locked first, so a booking made meanwhile is seen.
+ *
+ * A blank expiry (back to Dormant) is refused only when the package pays for a
+ * booking that a fresh Activation now would not reach.
  */
 export async function setPackageExpiry(input: SetExpiryInput): Promise<ClientPackageRow> {
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
+  // Every date this writes or words is a day on the studio's clock.
+  const timezone = await tenantTimezone(input.tenantId)
 
   return db.transaction(async tx => {
-    const [pkg] = await tx
-      .select()
+    await tx
+      .select({ id: clientPackages.id })
       .from(clientPackages)
-      .where(ownedPackage(input.tenantId, input.clientId, input.clientPackageId))
-      .limit(1)
-    if (!pkg) throw new NotFoundError('client_package_not_found')
+      .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, input.clientPackageId)))
+      .for('update')
+    const pkg = await editablePackage(tx, input)
+
+    const now = clockNow()
+    const earliest = await latestPaidStart(tx, input.tenantId, pkg.id, now)
+    if (earliest && input.expiresAt && input.expiresAt < earliest) {
+      throw new ConflictError('expiry_before_paid_booking', {
+        earliest_expires_at: earliest.toISOString(),
+        message: `This package pays for a booking at ${startTime(timezone).format(earliest)} on ${startDay(timezone).format(earliest)}. Set its expiry no earlier than that.`,
+      })
+    }
 
     // A blank expiry returns the package to Dormant (§8) — the escape hatch the
     // one-way activation rule depends on, the way an admin undoes an Activation
     // caused by a class the studio itself cancelled. Every kind can be Dormant.
     // A null expiry means Dormant and nothing else — "no expiry" has left the domain.
-    const fmt = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : 'Dormant')
+    //
+    // It is refused only when the package pays for a booking that a fresh
+    // Activation now would not reach: any later Activation counts from its own
+    // moment, so it ends no earlier than now plus the package's length, and a
+    // booking within that reach cannot be stranded. Past it, staff had extended
+    // the date by hand, and the same booking would then be paid by a package
+    // that could end before it.
+    if (earliest && !input.expiresAt) {
+      const reach = activationExpiry(pkg, now)
+      if (reach && earliest > reach) {
+        throw new ConflictError('expiry_before_paid_booking', {
+          earliest_expires_at: earliest.toISOString(),
+          message: `This package pays for a booking at ${startTime(timezone).format(earliest)} on ${startDay(timezone).format(earliest)}. Returned to Dormant it could end before then. Keep an expiry no earlier than that.`,
+        })
+      }
+    }
+    const fmt = (d: Date | null) => (d ? localDate(timezone, d) : 'Dormant')
     const reason = `Expiry changed from ${fmt(pkg.expiresAt)} to ${fmt(input.expiresAt)}: ${input.reason.trim()}`
 
     // Extending an expired package's expiry must make its credits usable again

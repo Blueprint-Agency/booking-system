@@ -1,5 +1,5 @@
 "use client";
-// Add manually (#336): a private session staff put on the Schedule with its
+// Add manually: a private session staff put on the Schedule with its
 // members, no member request behind it. The form is the class form's Location,
 // room, time, instructor and pay fields plus the PT type; below it a member
 // search and roster like the class roster's, each member paying one session
@@ -13,8 +13,9 @@ import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { InstructorOption, useInstructorsOnLeave } from "@/components/schedule/instructor-leave";
 import { MemberSearch, SeatRowView, toSeat, type SeatRow } from "@/components/schedule/pt-seat";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { currentHourTime, todayIso } from "@/lib/formatters";
+import { LATEST_DATE, currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
 import { PAY_OPTIONAL_HINT } from "@/lib/pay";
 import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
@@ -28,6 +29,7 @@ import {
   seatChoice,
   seatLimit,
   seatReadErrorMessage,
+  sessionStartIso,
   sessionTypeLabel,
   type PtSessionType,
 } from "@/lib/pt-manual";
@@ -48,11 +50,12 @@ export function ManualPtSessionDialog({
   onCreated: () => void;
 }) {
   const { api, activeLocationId, currentStaff } = useWorkspace();
+  const timezone = useStudioZone();
 
   const [sessionType, setSessionType] = useState<PtSessionType>("1on1");
-  const [date, setDate] = useState(slot?.date ?? todayIso());
-  const [startTime, setStartTime] = useState(slot?.start ?? currentHourTime());
-  const [endTime, setEndTime] = useState(slot?.end ?? currentHourTime(1));
+  const [date, setDate] = useState(slot?.date ?? todayIso(timezone));
+  const [startTime, setStartTime] = useState(slot?.start ?? currentHourTime(timezone));
+  const [endTime, setEndTime] = useState(slot?.end ?? currentHourTime(timezone, 1));
   const [instructorId, setInstructorId] = useState("");
   const [locationId, setLocationId] = useState(activeLocationId ?? "");
   const [roomId, setRoomId] = useState("");
@@ -70,7 +73,8 @@ export function ManualPtSessionDialog({
 
   // An Instructor runs the session themselves; the route ignores anyone else.
   const sessionInstructorId = role === "admin" ? instructorId : (currentStaff?.id ?? "");
-  const shape = `${sessionType}|${sessionInstructorId}`;
+  const startsAt = sessionStartIso(timezone, date, startTime);
+  const shape = `${sessionType}|${sessionInstructorId}|${startsAt ?? ""}`;
 
   useEffect(() => {
     if (!api) return;
@@ -104,11 +108,11 @@ export function ManualPtSessionDialog({
 
   /**
    * Read one member's packages for the session as it is now. A reply for a
-   * shape since changed (the type or instructor moved on) is dropped: the
-   * re-read for the new shape is already on its way.
+   * shape since changed (the type, instructor or start moved on) is dropped:
+   * the re-read for the new shape is already on its way.
    */
   const read = useCallback(
-    async (member: MemberMatch, forShape: string, type: PtSessionType, forInstructor: string) => {
+    async (member: MemberMatch, forShape: string, type: PtSessionType, forInstructor: string, forStart: string | null) => {
       if (!api) return;
       if (!forInstructor) {
         setSeats((prev) =>
@@ -128,8 +132,9 @@ export function ManualPtSessionDialog({
           clientId: member.id,
           sessionType: type,
           instructorId: forInstructor,
+          startsAt: forStart,
         });
-        const choice = seatChoice(candidates);
+        const choice = seatChoice(candidates, timezone);
         setSeats((prev) =>
           prev.map((r) =>
             r.member.id === member.id && r.shape === forShape
@@ -147,20 +152,20 @@ export function ManualPtSessionDialog({
         );
       }
     },
-    [api, role],
+    [api, role, timezone],
   );
 
-  // Changing the type or instructor changes what each package may pay for:
-  // re-read every member's candidates.
+  // Changing the type, instructor or start changes what each package may pay
+  // for: re-read every member's candidates.
   const seatsRef = useRef(seats);
   useEffect(() => {
     seatsRef.current = seats;
   }, [seats]);
   useEffect(() => {
     for (const r of seatsRef.current) {
-      if (r.shape !== shape) void read(r.member, shape, sessionType, sessionInstructorId);
+      if (r.shape !== shape) void read(r.member, shape, sessionType, sessionInstructorId, startsAt);
     }
-  }, [shape, sessionType, sessionInstructorId, read]);
+  }, [shape, sessionType, sessionInstructorId, startsAt, read]);
 
   function addMember(m: MemberMatch) {
     if (seats.some((r) => r.member.id === m.id) || seats.length >= seatLimit(sessionType)) return;
@@ -169,7 +174,7 @@ export function ManualPtSessionDialog({
       { member: m, shape, state: "loading", candidates: null, choice: null, chosen: null, accepted: false, error: null },
     ]);
     setErr(null);
-    void read(m, shape, sessionType, sessionInstructorId);
+    void read(m, shape, sessionType, sessionInstructorId, startsAt);
   }
 
   function removeMember(id: string) {
@@ -186,7 +191,7 @@ export function ManualPtSessionDialog({
     e.preventDefault();
     if (!api || saving) return;
     const body = manualSessionBody(
-      { sessionType, instructorId, locationId, roomId, date, startTime, endTime, pay },
+      { sessionType, instructorId, locationId, roomId, date, startTime, endTime, pay, timezone },
       seats.map((r) => toSeat(r, sessionType)),
       role,
     );
@@ -197,15 +202,15 @@ export function ManualPtSessionDialog({
     setSaving(true);
     setErr(null);
     try {
-      await createManualSession(api, role, body);
+      await createManualSession(api, timezone, role, body);
       onCreated();
     } catch (e) {
-      setErr(manualSessionErrorMessage(e));
+      setErr(manualSessionErrorMessage(e, timezone));
       // A package that changed under the form: read that member again so the
       // row shows what it now needs.
       const refused = e instanceof ApiError ? (e.body as { client_id?: string } | null)?.client_id : undefined;
       const row = refused ? seats.find((r) => r.member.id === refused) : undefined;
-      if (row) void read(row.member, shape, sessionType, sessionInstructorId);
+      if (row) void read(row.member, shape, sessionType, sessionInstructorId, startsAt);
     } finally {
       setSaving(false);
     }
@@ -240,7 +245,8 @@ export function ManualPtSessionDialog({
               id="manual-pt-date"
               type="date"
               required
-              min={todayIso()}
+              min={todayIso(timezone)}
+              max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />

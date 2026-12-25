@@ -13,7 +13,7 @@ const NAME = `PromoMerch ${run}`
 const DAY = 24 * 60 * 60 * 1000
 
 /**
- * What a **member** does with the admin catalogue (#205): a Promo Code typed at
+ * What a **member** does with the admin catalogue: a Promo Code typed at
  * checkout, and merch bought and read back from their purchase history.
  *
  * Every step goes over HTTP the way the two apps send it — the admin makes the
@@ -144,16 +144,50 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     return calls.at(-1)!.args[0] as { metadata: Record<string, string>; line_items: any[] }
   }
 
+  /**
+   * Each session as the provider holds it. A session the platform has expired
+   * can no longer be paid, and one already paid can no longer be expired —
+   * Stripe answers both with an invalid-request error.
+   */
+  const sessionStatus = new Map<string, 'open' | 'complete' | 'expired'>()
+  const sessionId = (n: number) => `cs_promo_merch_${n}`
+  const expireAtProvider = (id: unknown) => {
+    if (sessionStatus.get(String(id)) !== 'open') {
+      throw Object.assign(new Error('Only Checkout Sessions with a status in ["open"] can be expired.'), {
+        type: 'StripeInvalidRequestError',
+      })
+    }
+    sessionStatus.set(String(id), 'expired')
+    return { id, object: 'checkout.session', status: 'expired' }
+  }
+
+  /**
+   * The member pays on the page of the `n`th session — which the provider takes
+   * only while that session is still open. Null when it is not: the page says
+   * the session has expired and no money moves.
+   */
+  async function payInTab(n: number): Promise<string | null> {
+    if (sessionStatus.get(sessionId(n)) !== 'open') return null
+    sessionStatus.set(sessionId(n), 'complete')
+    return deliverPaid(n)
+  }
+
   /** The provider's delivery for the last session, paid in full. */
-  async function payLastSession(): Promise<string> {
-    const params = lastSession()
+  const payLastSession = (): Promise<string> => deliverPaid(sessions)
+
+  /** The provider's `checkout.session.completed` for the `n`th session, paid in full. */
+  async function deliverPaid(n: number): Promise<string> {
+    const params = fake.callsTo('checkout.sessions.create')[n - 1]!.args[0] as {
+      metadata: Record<string, string>
+      line_items: any[]
+    }
     const intent = `pi_promo_merch_${randomUUID().slice(0, 12)}`
     const event = {
       id: `evt_${randomUUID()}`,
       type: 'checkout.session.completed',
       data: {
         object: {
-          id: `cs_promo_merch_${sessions}`,
+          id: sessionId(n),
           payment_intent: intent,
           payment_status: 'paid',
           amount_total: params.line_items.reduce((n, l) => n + l.price_data.unit_amount * (l.quantity ?? 1), 0),
@@ -197,14 +231,21 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     fake.reply('customers.create', () => ({ id: `cus_promo_merch_${randomUUID().slice(0, 8)}` }))
     fake.reply('checkout.sessions.create', () => {
       sessions++
-      return { id: `cs_promo_merch_${sessions}`, url: `https://pay.example.test/cs_promo_merch_${sessions}` }
+      sessionStatus.set(sessionId(sessions), 'open')
+      return { id: sessionId(sessions), url: `https://pay.example.test/${sessionId(sessions)}` }
     })
+    fake.reply('checkout.sessions.retrieve', (id: unknown) => ({
+      id,
+      object: 'checkout.session',
+      status: sessionStatus.get(String(id)) ?? 'expired',
+    }))
+    fake.reply('checkout.sessions.expire', expireAtProvider)
     fake.reply('webhooks.constructEvent', (body: unknown) => JSON.parse(String(body)))
 
     one = await studio(harness.tenants.one)
     two = await studio(harness.tenants.two)
     // Each studio sells on an account of its own — the only way a studio sells
-    // at all (#293) — and its deliveries arrive on its own endpoint.
+    // at all — and its deliveries arrive on its own endpoint.
     fake.ownAccount(one)
     fake.ownAccount(two)
 
@@ -391,6 +432,62 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     assert.equal(Number(purchase!.totalSgd), 150 + Number(addOnSgd))
   })
 
+  test('PRM-23 a code that takes an Unlimited Plan to zero beside a paid Cross-Location Add-On is Held until the Add-On is paid, not spent on a checkout the member walks away from', async () => {
+    const code = await promoCode(one, { kind: 'amount', percent_off: null, amount_off_sgd: '300.00', label: 'Plan on us' })
+    const who = await member(one)
+    const body = { package_id: plan.id, location_id: one.locationId, cross_location_add_on: true, promo_code: code.code }
+
+    const first = await checkout(who, body)
+    assert.equal(first.status, 200, JSON.stringify(first.body))
+    assert.ok(first.body.url, 'the Add-On is still to be paid')
+    const session = lastSession()
+    assert.equal(session.metadata.amount_sgd, '0.00', 'the plan is free')
+    assert.equal(session.line_items.length, 1, 'and only the Add-On is charged')
+    const [held] = await redemptionsOf(code.id)
+    assert.equal(held?.status, 'held', 'nothing has been paid, so the code is not spent')
+
+    // The member walks away from that page and comes back: the code is still theirs.
+    const again = await checkout(who, body)
+    assert.equal(again.status, 200, JSON.stringify(again.body))
+
+    const intent = await payLastSession()
+    const [consumed] = await redemptionsOf(code.id)
+    assert.equal(consumed?.status, 'consumed', 'spent once the Add-On is paid')
+    assert.equal(consumed?.stripePaymentIntentId, intent, 'against the payment, which a Refund hands the code back on')
+  })
+
+  test('PRM-27 a code that would leave S$0.01 to S$0.49 to pay is refused when it is typed and again at checkout; one that leaves S$0 or S$0.50 is taken', async () => {
+    const who = await member(one)
+    const amountOff = (amount: string) => promoCode(one, { kind: 'amount', percent_off: null, amount_off_sgd: amount, label: 'Nearly free' })
+
+    // The S$100.00 pass: S$99.70 off leaves S$0.30, which no card can be charged.
+    const tooMuch = await amountOff('99.70')
+    const says = `This code would bring ${bundle.name} below S$0.50, the least a card can be charged`
+    const checked = await validate(who, tooMuch.code)
+    assert.equal(checked.status, 200)
+    assert.equal(checked.body.valid, false, JSON.stringify(checked.body))
+    assert.equal(checked.body.reason, 'below_minimum')
+    assert.equal(checked.body.message, says)
+
+    const refused = await checkout(who, { package_id: bundle.id, promo_code: tooMuch.code })
+    assert.equal(refused.status, 400, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'promo_code_invalid')
+    assert.equal(refused.body.message, says)
+    assert.deepEqual(await purchasesOf(who.clientId), [], 'nothing was opened to charge')
+    assert.deepEqual(await redemptionsOf(tooMuch.id), [], 'and the code is not held')
+
+    const least = await amountOff('99.50')
+    assert.equal((await validate(who, least.code)).body.effective_price_sgd, '0.50')
+    const paid = await checkout(who, { package_id: bundle.id, promo_code: least.code })
+    assert.equal(paid.status, 200, JSON.stringify(paid.body))
+    assert.ok(paid.body.url)
+
+    const all = await amountOff('100.00')
+    const free = await checkout(who, { package_id: bundle.id, promo_code: all.code })
+    assert.equal(free.status, 201, JSON.stringify(free.body))
+    assert.equal(free.body.outcome, 'granted')
+  })
+
   test('PRM-04 an expired code is refused with "This code has expired"', async () => {
     const code = await promoCode(one, { expires_at: new Date(Date.now() - DAY).toISOString() })
     const who = await member(one)
@@ -515,6 +612,85 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     const again = await checkout(who, { package_id: bundle.id, promo_code: code.code })
     assert.equal(again.status, 400, JSON.stringify(again.body))
     assert.equal(again.body.message, "You've already used this code")
+  })
+
+  test('PRM-18 a member who opens checkout with one code in two tabs and pays in both gets the discount on one sale', async () => {
+    // Uncapped, so the first tab's payment page would live for the standard 24
+    // hours — every code is still one use per member.
+    const code = await promoCode(one)
+    const who = await member(one)
+
+    const firstTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(firstTab.status, 200, JSON.stringify(firstTab.body))
+    const first = sessions
+    const secondTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(secondTab.status, 200, 'coming back to checkout is not refused: the retry takes the Hold over')
+    const second = sessions
+
+    // The member pays on both pages, the older one first.
+    const paidFirst = await payInTab(first)
+    const paidSecond = await payInTab(second)
+
+    const paid = (await purchasesOf(who.clientId)).filter(p => p.status === 'paid')
+    assert.deepEqual(
+      paid.map(p => p.totalSgd),
+      ['80.00'],
+      'one sale paid at the discounted price, and no second one',
+    )
+    assert.equal(paidFirst, null, 'the first tab’s page can no longer take the discounted payment')
+    assert.ok(paidSecond, 'the tab the member came back to pays')
+    const granted = await harness.db
+      .select()
+      .from(schema.clientPackages)
+      .where(eq(schema.clientPackages.clientId, who.clientId))
+    assert.deepEqual(granted.map(g => g.appliedPromoCodeId), [code.id], 'one package carries the code')
+    const redemptions = await redemptionsOf(code.id)
+    assert.equal(redemptions.length, 1)
+    assert.equal(redemptions[0]!.status, 'consumed')
+    assert.equal(redemptions[0]!.stripePaymentIntentId, paidSecond, 'Consumed by the payment that used it')
+  })
+
+  test('PRM-19 a member who has paid with a code is refused it in another tab before the payment reaches the studio', async () => {
+    const code = await promoCode(one, { max_redemptions: 5 })
+    const who = await member(one)
+
+    const firstTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(firstTab.status, 200, JSON.stringify(firstTab.body))
+    const first = sessions
+    // Paid at the provider; its `checkout.session.completed` is still on its way.
+    sessionStatus.set(sessionId(first), 'complete')
+
+    const secondTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(secondTab.status, 400, JSON.stringify(secondTab.body))
+    assert.equal(secondTab.body.message, "You've already used this code")
+    assert.equal(sessions, first, 'no second payment session at the discount')
+    assert.equal((await purchasesOf(who.clientId)).length, 1, 'nothing more was opened to charge')
+
+    const intent = await deliverPaid(first)
+    const [consumed] = await redemptionsOf(code.id)
+    assert.equal(consumed?.status, 'consumed')
+    assert.equal(consumed?.stripePaymentIntentId, intent)
+  })
+
+  test('a second checkout with a code is refused while the provider cannot say the first one’s page is closed', async () => {
+    const code = await promoCode(one)
+    const who = await member(one)
+
+    const firstTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(firstTab.status, 200, JSON.stringify(firstTab.body))
+    const first = sessions
+
+    fake.reply('checkout.sessions.expire', () => {
+      throw Object.assign(new Error('Request timed out'), { type: 'StripeConnectionError' })
+    })
+    try {
+      const secondTab = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+      assert.equal(secondTab.status, 409, JSON.stringify(secondTab.body))
+      assert.equal(secondTab.body.error, 'checkout_session_busy')
+      assert.equal(sessions, first, 'no second payment session beside a first that may still be live')
+    } finally {
+      fake.reply('checkout.sessions.expire', expireAtProvider)
+    }
   })
 
   test('PRM-07 a code scoped to other products is refused naming the product being bought', async () => {
@@ -654,6 +830,83 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     assert.equal(history.body.orders[0].title, `${NAME} Towel`)
     assert.equal(history.body.orders[0].amount_sgd, '0.00')
     assert.equal(history.body.orders[0].merch_id, null, 'the order no longer points at the deleted item')
+  })
+
+  test('MRC-14 refunded merch reads refunded in the member’s history and to staff, and an order still owed does not', async () => {
+    const mat = await merchItem(one, `${NAME} Refunded mat`, '45.00')
+    const cup = await merchItem(one, `${NAME} Kept cup`, '12.00')
+    const who = await member(one)
+    const buy = async (id: string) => {
+      const res = await send('POST', '/api/v1/me/checkout/merch', who.headers, await billed(harness.app, who.headers, { merch_id: id }))
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return payLastSession()
+    }
+    const matIntent = await buy(mat.id)
+    await buy(cup.id)
+    const history = async () => {
+      const res = await send('GET', '/api/v1/me/merch-orders', who.headers)
+      return Object.fromEntries(res.body.orders.map((o: { title: string; refunded: boolean }) => [o.title, o.refunded]))
+    }
+    assert.deepEqual(await history(), { [mat.title]: false, [cup.title]: false })
+
+    // Merch is returned from the provider's dashboard, which tells us with this.
+    const refunded = await reply(
+      await harness.app.request(stripeWebhookPath(one.slug), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=fake' },
+        body: JSON.stringify({
+          id: `evt_${randomUUID()}`,
+          type: 'charge.refunded',
+          data: {
+            object: { id: `ch_${matIntent}`, payment_intent: matIntent, amount: 4500, amount_captured: 4500, amount_refunded: 4500, metadata: {} },
+          },
+        }),
+      }),
+    )
+    assert.equal(refunded.status, 200, JSON.stringify(refunded.body))
+
+    assert.deepEqual(await history(), { [mat.title]: true, [cup.title]: false })
+
+    const profile = await send('GET', `/api/v1/portal/admin/clients/${who.clientId}`, one.admin)
+    assert.deepEqual(
+      profile.body.payments.map((p: { amount_sgd: string; status: string }) => [p.amount_sgd, p.status]).sort(),
+      [['12.00', 'succeeded'], ['45.00', 'refunded']],
+      'the member’s page in the portal',
+    )
+    const window = new URLSearchParams({
+      from: new Date(Date.now() - 86_400_000).toISOString(),
+      to: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    const finance = await send('GET', `/api/v1/portal/admin/finance?${window}`, one.admin)
+    const sold = finance.body.rows.filter((r: { kind: string; variant: string }) => r.kind === 'merch' && [mat.title, cup.title].includes(r.variant))
+    assert.deepEqual(
+      Object.fromEntries(sold.map((r: { variant: string; refunded: boolean }) => [r.variant, r.refunded])),
+      { [mat.title]: true, [cup.title]: false },
+      'Finance',
+    )
+  })
+
+  test('PRM-25 a code typed on a package that is already free is refused if it is bad, and a good one is not spent', async () => {
+    const trial = await classPackage(one, {
+      name: `${NAME} Free trial`,
+      kind: 'credit_bundle',
+      is_trial: true,
+      credits: 1,
+      validity_days: 14,
+      price_sgd: '0.00',
+    })
+    const code = await promoCode(one)
+    const who = await member(one)
+
+    const bad = await checkout(who, { package_id: trial.id, promo_code: 'NOSUCHCODE' })
+    assert.equal(bad.status, 400, JSON.stringify(bad.body))
+    assert.equal(bad.body.error, 'promo_code_invalid')
+    assert.equal(bad.body.message, "We don't recognise that code")
+    assert.deepEqual(await purchasesOf(who.clientId), [], 'a refused code opens no sale')
+
+    const good = await checkout(who, { package_id: trial.id, promo_code: code.code })
+    assert.equal(good.status, 201, JSON.stringify(good.body))
+    assert.deepEqual(await redemptionsOf(code.id), [], 'the member keeps their one use')
   })
 
   test('MRC-07 archived merch leaves the shop and cannot be bought', async () => {

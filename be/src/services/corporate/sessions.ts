@@ -2,8 +2,9 @@ import { and, asc, eq, gte, isNull, lt, ne } from 'drizzle-orm'
 import { db } from '../../db'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
 import { corporatePackages } from '../../db/schema/packages'
-import { assertRoomAvailable, assertRoomInLocation } from '../schedule/room-conflicts'
-import { assertInstructorsAvailable, plannedInstructorIds } from '../schedule/occupancy'
+import { assertRoomInLocation } from '../schedule/room-conflicts'
+import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedule/occupancy'
+import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, readRoster, replaceRoster } from '../schedule/roster'
 import { NotFoundError } from '../../shared/errors'
 
@@ -12,6 +13,12 @@ export type CorporateSessionRow = typeof corporateSessions.$inferSelect
 export interface CreateCorporateSessionInput {
   corporatePackageId: string
   clientName: string
+  /**
+   * The member `clientName` was copied from, when the session is scheduled from
+   * their request. The instructor's Update names them, so it is stored with their
+   * id and permanent deletion removes it.
+   */
+  subjectClientId?: string
   mainInstructorId: string
   supportingInstructorIds: string[]
   // Either a studio location (locationId, optionally with a roomId) OR a free-text
@@ -40,7 +47,7 @@ export type CorporateSessionError =
   | 'bad_time_range'
   | 'location_required'
 
-export type CreateCorporateSessionResult =
+type CreateCorporateSessionResult =
   | { ok: true; session: CorporateSessionRow }
   | { ok: false; error: CorporateSessionError }
 
@@ -48,10 +55,10 @@ export interface CorporateSessionHydrated extends CorporateSessionRow {
   supportingInstructorIds: string[]
 }
 
-// The main-instructor conflict scan that used to live here is gone: it read the
-// main-instructor COLUMN of each kind, so a supporting instructor could be
-// double-booked, and workshops were matched on role='main' only. The occupancy
-// module asks the roster instead — see services/schedule/occupancy.ts.
+// Instructor conflicts are checked against the roster, not the main-instructor
+// COLUMN of each kind: a column scan lets a supporting instructor be
+// double-booked, and matches workshops on role='main' only. See
+// services/schedule/occupancy.ts.
 
 export async function createCorporateSession(
   tenantId: string,
@@ -84,24 +91,21 @@ export async function createCorporateSession(
   }
 
   // 4. Room (optional). A room only makes sense inside a studio location; validate
-  //    it belongs to that location and is free. Off-site venues carry no room.
+  //    it belongs to that location. Off-site venues carry no room.
   if (input.roomId) {
     if (!input.locationId) return { ok: false, error: 'location_required' }
     // Room must belong to location (throws on mismatch — let the AppError propagate
     // so misconfigured requests still surface 400, consistent with sister-services).
     await assertRoomInLocation(tenantId, input.roomId, input.locationId)
-    await assertRoomAvailable(tenantId, input.roomId, input.startsAt, input.endsAt)
   }
 
-  // 5. Nobody on the session may already be booked then — supporting included.
-  await assertInstructorsAvailable(
-    tenantId,
-    [input.mainInstructorId, ...input.supportingInstructorIds],
-    { startsAt: input.startsAt, endsAt: input.endsAt },
-  )
-
-  // 6. Insert in a transaction
   const session = await db.transaction(async tx => {
+    await assertAvailable(
+      tx,
+      tenantId,
+      eventSubjects(input.roomId, [input.mainInstructorId, ...input.supportingInstructorIds]),
+      { startsAt: input.startsAt, endsAt: input.endsAt },
+    )
     // The session row's own main_instructor_id FK points at
     // instructors.staff_user_id, so the profile row has to exist first.
     await ensureInstructors(tenantId, [input.mainInstructorId], tx)
@@ -132,6 +136,14 @@ export async function createCorporateSession(
       tenantId,
       { kind: 'corporate_session', id: row.id },
       { supportingInstructorIds: input.supportingInstructorIds },
+      { actorStaffId: input.createdByStaffId },
+    )
+    await recordSessionAssigned(
+      tenantId,
+      input.createdByStaffId,
+      { kind: 'corporate_session', id: row.id },
+      { main: [input.mainInstructorId] },
+      { tx, ...(input.subjectClientId ? { subjectClientId: input.subjectClientId } : {}) },
     )
     return row
   })
@@ -153,7 +165,7 @@ export async function getCorporateSession(
   return { ...row, supportingInstructorIds: supports }
 }
 
-export async function listSupportingInstructorIds(
+async function listSupportingInstructorIds(
   tenantId: string,
   corporateSessionId: string,
 ): Promise<string[]> {
@@ -164,7 +176,7 @@ export async function listSupportingInstructorIds(
   return roster.filter(r => r.role === 'supporting').map(r => r.instructorId)
 }
 
-export interface ListCorporateSessionsOpts {
+interface ListCorporateSessionsOpts {
   from?: Date
   to?: Date
   locationId?: string
@@ -240,6 +252,8 @@ export async function rescheduleCorporateSession(
   tenantId: string,
   id: string,
   patch: RescheduleCorporateSessionPatch,
+  /** Who made the edit: an instructor it adds is told, unless it was them. */
+  actorStaffId?: string,
 ): Promise<CreateCorporateSessionResult | { ok: false; error: 'not_found' }> {
   const [existing] = await db
     .select()
@@ -290,39 +304,33 @@ export async function rescheduleCorporateSession(
     return { ok: false, error: 'location_required' }
   }
 
-  // Room (optional) is only valid inside a studio location — validate coherence
-  // and availability only when both are present.
   if (nextRoomId) {
     if (!nextLocationId) return { ok: false, error: 'location_required' }
     await assertRoomInLocation(tenantId, nextRoomId, nextLocationId)
-    await assertRoomAvailable(tenantId, nextRoomId, nextStartsAt, nextEndsAt, {
-      kind: 'corporate_session',
-      id,
-    })
   }
 
-  // 4. Whoever the session will END UP with has to be free then — the merge
-  //    below is the same one the write performs, so the two can't disagree.
-  await assertInstructorsAvailable(
-    tenantId,
-    await plannedInstructorIds(
-      tenantId,
-      { kind: 'corporate_session', id },
-      {
-        ...(patch.mainInstructorId !== undefined
-          ? { main: { instructorId: patch.mainInstructorId } }
-          : {}),
-        ...(patch.supportingInstructorIds !== undefined
-          ? { supportingInstructorIds: patch.supportingInstructorIds }
-          : {}),
-      },
-    ),
-    { startsAt: nextStartsAt, endsAt: nextEndsAt },
-    { kind: 'corporate_session', id },
-  )
-
-  // 5. Apply in a transaction
   const session = await db.transaction(async tx => {
+    await assertAvailable(
+      tx,
+      tenantId,
+      eventSubjects(
+        nextRoomId,
+        await plannedInstructorIds(
+          tenantId,
+          { kind: 'corporate_session', id },
+          {
+            ...(patch.mainInstructorId !== undefined
+              ? { main: { instructorId: patch.mainInstructorId } }
+              : {}),
+            ...(patch.supportingInstructorIds !== undefined
+              ? { supportingInstructorIds: patch.supportingInstructorIds }
+              : {}),
+          },
+        ),
+      ),
+      { startsAt: nextStartsAt, endsAt: nextEndsAt },
+      { kind: 'corporate_session', id },
+    )
     const set: Partial<typeof corporateSessions.$inferInsert> = {}
     if (patch.corporatePackageId !== undefined) set.corporatePackageId = nextCorporatePackageId
     if (patch.clientName !== undefined) set.clientName = nextClientName
@@ -365,6 +373,7 @@ export async function rescheduleCorporateSession(
             ? { supportingInstructorIds: patch.supportingInstructorIds }
             : {}),
         },
+        actorStaffId ? { actorStaffId } : undefined,
       )
       // main_instructor_id may have moved under us.
       const [fresh] = await tx

@@ -83,7 +83,7 @@ type Overview = {
 const sum = (values: (number | null)[]) => values.reduce<number>((s, v) => s + Math.round((v ?? 0) * 100), 0) / 100
 
 /**
- * The admin's Finance page over real HTTP (#266): the ledger, the overview and
+ * The admin's Finance page over real HTTP: the ledger, the overview and
  * the CSV export, the pay writes it offers, and the refusals around them —
  * with a second studio's Money Events in the same month throughout, so a read
  * that forgot its Tenant has something to be visibly wrong about.
@@ -1139,6 +1139,32 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     const moneyIn = unattributed.reduce((s, line) => s + Math.round(Number(line.money_in_sgd || 0) * 100), 0) / 100
     // 150 + 500 − 500 + 0 + 25 + 120 + 0
     assert.equal(moneyIn, 295)
+  })
+
+  test('TEN-71 the CSV date and time columns are on the studio\'s own clock: Sydney\'s 00:30 on the 12th is 22:30 on the 11th at Singapore, and daylight saving moves the offset', async () => {
+    // Orders at fixed instants in 2030-31, in windows no other test reads.
+    const order = (at: Studio, who: Member, title: string, when: string) =>
+      merchOrder(at, who, title, '12.00', new Date(when), true)
+    await order(two, kai, 'Syd midnight', '2031-08-11T14:30:00Z')
+    await order(two, kai, 'Syd evening', '2031-08-12T13:30:00Z')
+    await order(one, mia, 'Sing midnight', '2031-08-11T16:30:00Z')
+    // 03:30 on 6 October 2030 in Sydney: daylight saving started at 02:00, an hour before. UTC+11, where UTC+10 would read 02:30.
+    await order(two, kai, 'Syd summer', '2030-10-05T16:30:00Z')
+
+    const window = { from: '2031-08-01T00:00:00Z', to: '2031-09-01T00:00:00Z' }
+    const row = (file: Record<string, string>[], title: string) => {
+      const found = file.find(line => line.variant === `${title} ${run}`)
+      assert.ok(found, `a CSV row for ${title}`)
+      return [found.date, found.time]
+    }
+    const theirs_ = await csv(adminAtTwo, window)
+    assert.deepEqual(row(theirs_, 'Syd midnight'), ['2031-08-12', '00:30'])
+    assert.deepEqual(row(theirs_, 'Syd evening'), ['2031-08-12', '23:30'])
+    assert.deepEqual(row(await csv(adminAtOne, window), 'Sing midnight'), ['2031-08-12', '00:30'])
+    assert.deepEqual(
+      row(await csv(adminAtTwo, { from: '2030-10-01T00:00:00Z', to: '2030-11-01T00:00:00Z' }), 'Syd summer'),
+      ['2030-10-06', '03:30'],
+    )
   })
 
   // ── refusals ─────────────────────────────────────────────────────────────

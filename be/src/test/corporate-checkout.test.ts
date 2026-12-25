@@ -21,7 +21,7 @@ const DOMAIN = `${run}.corporate-checkout.test`
 const NAME = `CorpCheckout ${run}`
 
 /**
- * Buying a corporate package (#374; fe-client-features §6.2, be-client
+ * Buying a corporate package (fe-client-features §6.2, be-client
  * `POST /checkout/package` and § Corporate branch, admin-restructure §9b).
  *
  * A corporate package is paid by card on the studio's own account, at its
@@ -294,6 +294,74 @@ describe('buying a corporate package over HTTP', { skip: integrationTestsEnabled
     assert.equal((await packagesOf(mia)).length, 0)
   })
 
+  test('CORP-17 a second payment confirmed for a corporate Purchase that already made its request makes no second request, and the delivery succeeds', async () => {
+    const mia = await member(one)
+    await expectStatus(await buyCorporate(mia), 200)
+    const { params } = lastCheckoutSession(fake)
+    const purchaseId = params.metadata.purchase_id
+    assert.ok(purchaseId, 'the session names its Purchase')
+    await expectStatus(await deliverTo(harness, one.slug, completedEvent(params, `pi_${randomUUID()}`)), 200)
+    const [made] = await requestsOf(mia)
+    assert.ok(made, 'the first payment made the request')
+
+    await expectStatus(await deliverTo(harness, one.slug, completedEvent(params, `pi_${randomUUID()}`)), 200)
+
+    assert.deepEqual(
+      (await requestsOf(mia)).map(r => [r.id, r.status, r.purchaseId]),
+      [[made.id, 'pending', purchaseId]],
+      'one request for the Purchase',
+    )
+  })
+
+  test('CORP-18 two writes making the Corporate Request for one Purchase at once make one request, and the second returns the first one’s', async () => {
+    const mia = await member(one)
+    const packageId = await corporatePackage(one, adminAtOne, '900.00')
+    const [sale] = await harness.db
+      .insert(schema.purchases)
+      .values({ tenantId: one.id, clientId: mia.clientId, kind: 'corporate_package', totalSgd: '900.00', amountPaidSgd: '900.00', status: 'paid' })
+      .returning({ id: schema.purchases.id })
+    const { db, withTenant } = await import('../db')
+    const { createCorporateRequest } = await import('../services/corporate/requests')
+    const input = { clientId: mia.clientId, corporatePackageId: packageId, purchaseId: sale!.id }
+
+    let release!: () => void
+    const released = new Promise<void>(resolve => (release = resolve))
+    let holding!: (pid: number) => void
+    const held = new Promise<number>(resolve => (holding = resolve))
+    const first = withTenant(one.id, async () => {
+      const made = await createCorporateRequest(one.id, input)
+      const [me] = await db.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
+      holding(me!.pid)
+      await released
+      return made
+    })
+    const holder = await Promise.race([
+      held,
+      first.then(() => assert.fail('the first write committed before the second started')),
+    ])
+
+    let answered = false
+    const second = withTenant(one.id, () => createCorporateRequest(one.id, input)).finally(() => (answered = true))
+    const deadline = Date.now() + 10_000
+    while (!answered) {
+      const [queued] = await harness.db.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND ${holder}::int = ANY(pg_blocking_pids(pid))`,
+      )
+      if (queued!.n > 0) break
+      assert.ok(Date.now() < deadline, 'the second write never waited on the first')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    release()
+
+    const [won, lost] = await Promise.all([first, second])
+    assert.equal(lost.corporateRequestId, won.corporateRequestId, 'the second write names the request the first made')
+    const made = await harness.db
+      .select({ id: schema.corporateRequests.id })
+      .from(schema.corporateRequests)
+      .where(eq(schema.corporateRequests.purchaseId, sale!.id))
+    assert.deepEqual(made.map(r => r.id), [won.corporateRequestId], 'one request for the Purchase')
+  })
+
   test('CORP-03 a delivery naming one studio’s corporate sale on another studio’s endpoint is refused, and nothing is written', async () => {
     const mia = await member(one)
     await expectStatus(await buyCorporate(mia), 200)
@@ -365,6 +433,43 @@ describe('buying a corporate package over HTTP', { skip: integrationTestsEnabled
     assert.deepEqual([theirs!.id, theirs!.status], [untouched.id, 'pending'])
     await expectStatus(await deliverTo(harness, one.slug, refundedEvent(intent, cents)), 200)
     assert.deepEqual(await requestsOf(mia), [after])
+  })
+
+  test('CORP-16 a corporate payment confirmed again after its Purchase was refunded makes no new Corporate Request, and the refund stands', async () => {
+    const mia = await member(one)
+    await expectStatus(await buyCorporate(mia), 200)
+    const { params } = lastCheckoutSession(fake)
+    const intent = `pi_${randomUUID()}`
+    const paid = completedEvent(params, intent)
+    await expectStatus(await deliverTo(harness, one.slug, paid), 200)
+    await expectStatus(await deliverTo(harness, one.slug, refundedEvent(intent, sessionTotal(params))), 200)
+
+    const requestsBefore = await requestsOf(mia)
+    const salesBefore = await purchasesOf(mia)
+    const paymentsBefore = await paymentsOf(mia)
+    assert.deepEqual(requestsBefore.map(r => r.status), ['cancelled'])
+    assert.deepEqual(salesBefore.map(p => p.status), ['refunded'])
+    assert.deepEqual(paymentsBefore.map(p => p.status), ['refunded'])
+
+    // The provider redelivers the original confirmation for days, a fresh event
+    // for the same payment can follow it, and the member reloading the
+    // confirmation page replays the session by hand. The session still says paid.
+    await expectStatus(await deliverTo(harness, one.slug, paid), 200)
+    await expectStatus(await deliverTo(harness, one.slug, completedEvent(params, intent)), 200)
+    fake.reply('checkout.sessions.retrieve', () => paid.data.object)
+    await expectStatus(
+      await harness.app.request('/api/v1/me/checkout/sync-session', {
+        method: 'POST',
+        headers: { ...mia.headers, ...json },
+        body: JSON.stringify({ session_id: paid.data.object.id }),
+      }),
+      200,
+    )
+
+    assert.deepEqual(await requestsOf(mia), requestsBefore, 'the money is back, so nothing is owed a request')
+    assert.deepEqual(await purchasesOf(mia), salesBefore, 'the Purchase stays refunded')
+    assert.deepEqual(await paymentsOf(mia), paymentsBefore, 'the payment stays refunded')
+    assert.equal((await packagesOf(mia)).length, 0)
   })
 
   test('CORP-15 a corporate Purchase refunded at the provider after its request was scheduled leaves the request and its session standing, and is reported for the admin to cancel', async () => {

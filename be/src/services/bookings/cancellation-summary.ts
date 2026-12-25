@@ -1,6 +1,6 @@
 /**
  * What a cancelled booking says of its cancellation, read the same way
- * wherever it is shown (#349, #351, #352): **when** it was cancelled, **who**
+ * wherever it is shown: **when** it was cancelled, **who**
  * cancelled, **where the credit went** — and the two lines that say so, worded
  * here once for the member and for staff, so neither app words a cancel its own
  * way. Built only from what the cancel recorded: the booking's `refund_outcome`
@@ -9,12 +9,13 @@
  *   - Who: a `cancellations` row with `source='client'` is the member's own;
  *     `system` is the studio's machinery (a Void, a Remove, a Package rule
  *     change) — **automatic**; admin or instructor is the named staff member,
- *     or the studio unnamed for a row written before #350, or no row at all.
+ *     or the studio unnamed for a row written before a cancel recorded who, or no row at all.
  *     Where no row is written to say — a workshop place, a corporate request, a
  *     private-session request ended while pending, a 2on1 partner reading the
  *     host's cancel — the caller says who (`by`).
  *   - Late: a member's cancel inside the Cancellation Window (a **Late
- *     cancel**). A studio cancel is never the member's late cancel.
+ *     cancel**). A studio cancel is never the member's late cancel, nor is the
+ *     member's cancel of a class the studio had moved to another time.
  *   - Outcome: the credit came back (`credit_returned`; a private session's
  *     session counts as its credit); money was refunded (`refunded`, a
  *     workshop); nothing was spent, or there is nowhere to return it
@@ -59,6 +60,8 @@ export interface CancellationRecord {
   cancelledAt: Date
   /** The staff member `cancelled_by_staff_id` names, by name. */
   staffName?: string | null
+  /** The booking's `class_moved_at` was set: free to cancel until the class started. Classes only. */
+  classMoved?: boolean
 }
 
 export interface CancellationFacts {
@@ -106,6 +109,8 @@ function actorOf(f: CancellationFacts): { actor: CancelActor; staffName: string 
   const staffName = f.record?.staffName ?? null
   switch (f.record?.source) {
     case 'client':
+    // Cancelled by the member on ClassPass: theirs, not the studio's.
+    case 'classpass':
       return { actor: 'member', staffName: null }
     case 'system':
       return { actor: 'automatic', staffName: null }
@@ -118,7 +123,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
   // A member who cancelled before the studio cancelled the whole class keeps
   // their own row: a whole-class cancel touches only confirmed bookings.
   const byMember = f.record?.source === 'client'
-  const late = byMember && !f.record!.wasWithinWindow
+  const late = byMember && !f.record!.wasWithinWindow && !f.record!.classMoved
   let outcome: CancellationOutcome
   if (f.refundOutcome === 'credit_returned' || f.refundOutcome === 'session_returned') outcome = 'credit_returned'
   else if (f.refundOutcome === 'stripe_refunded') outcome = 'refunded'
@@ -214,7 +219,7 @@ function outcomeLine(s: Said, whose: 'your' | 'their'): string {
  * member, the named staff member, or the studio's machinery. A system cancel
  * at or past `expires_at` is its expiry; one before it a Complimentary
  * Package's Remove, which names its admin in `resolved_by_staff_id` yet is no
- * staff cancel (#352). A request cancelled before the source was recorded
+ * staff cancel. A request cancelled before the source was recorded
  * falls back to its resolver: a staff member, else expiry once past
  * `expires_at`, else the member.
  */
@@ -241,6 +246,7 @@ export function cancellationRecord(r: {
   wasWithinCap: boolean | null
   cancelledAt: Date | string | null
   staffName?: string | null
+  classMovedAt?: Date | string | null
 }): CancellationRecord | null {
   if (r.source === null) return null
   return {
@@ -249,6 +255,7 @@ export function cancellationRecord(r: {
     wasWithinCap: r.wasWithinCap!,
     cancelledAt: new Date(r.cancelledAt!),
     staffName: r.staffName ?? null,
+    classMoved: !!r.classMovedAt,
   }
 }
 

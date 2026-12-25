@@ -4,14 +4,11 @@ import { z } from 'zod'
 import * as svc from '../../../services/corporate/requests'
 import { tenantId } from '../../../middleware/tenant'
 import { ERROR_CODES } from '../../../shared/error-codes'
+import { dateTime } from '../../../shared/date-time'
 
 // Corporate request triage for staff. Mirrors the PT request flow: no approve/
 // decline — admin negotiates over WhatsApp, then schedules (the implicit
 // approval) or cancels. See docs/md/be-portal.md §Corporate.
-
-const isoDate = z
-  .string()
-  .refine(v => !Number.isNaN(Date.parse(v)), { message: 'invalid iso datetime' })
 
 const idParam = z.object({ id: z.string().uuid() })
 
@@ -28,8 +25,8 @@ const scheduleSchema = z
     location_id: z.string().uuid().optional(),
     location_text: z.string().trim().min(1).max(300).optional(),
     room_id: z.string().uuid().optional(),
-    starts_at: isoDate,
-    ends_at: isoDate,
+    starts_at: dateTime('A start time'),
+    ends_at: dateTime('An end time'),
   })
   .refine(v => Boolean(v.location_id) || Boolean(v.location_text), {
     message: 'either location_id or location_text is required',
@@ -110,7 +107,7 @@ const app = new Hono()
     if (!result.ok) {
       return c.json({ error: result.error }, statusForScheduleError(result.error))
     }
-    c.set('auditTarget' as any, { table: 'corporate_requests', id })
+    c.set('auditTarget', { table: 'corporate_requests', id })
     const row = await svc.getCorporateRequest(tenantId(c), id)
     return c.json({ corporate_request: row ? serialize(row) : null }, 201)
   })
@@ -119,7 +116,7 @@ const app = new Hono()
     const actor = c.get('staffUserId') as string
     const row = await svc.cancelCorporateRequest(tenantId(c), id, actor)
     if (!row) return c.json({ error: ERROR_CODES.not_found }, 404)
-    c.set('auditTarget' as any, { table: 'corporate_requests', id })
+    c.set('auditTarget', { table: 'corporate_requests', id })
     const hydrated = await svc.getCorporateRequest(tenantId(c), id)
     return c.json({ corporate_request: hydrated ? serialize(hydrated) : null })
   })
@@ -128,7 +125,7 @@ const app = new Hono()
     const actor = c.get('staffUserId') as string
     const row = await svc.markCorporateRequestAttended(tenantId(c), id, actor)
     if (!row) return c.json({ error: ERROR_CODES.not_found }, 404)
-    c.set('auditTarget' as any, { table: 'corporate_requests', id })
+    c.set('auditTarget', { table: 'corporate_requests', id })
     const hydrated = await svc.getCorporateRequest(tenantId(c), id)
     return c.json({ corporate_request: hydrated ? serialize(hydrated) : null })
   })

@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { Dialog, DialogFooter, Button, Input, Label } from "@/components/ui";
 import { PromotionsEditor } from "./promotions-editor";
+import { EntityPicker } from "./entity-picker";
+import { TrialCheckbox } from "./trial-checkbox";
 import { hasPromotionOverlap } from "@/lib/promotions";
 import type { PtPackage, PtSessionType, Promotion } from "@/types";
 
@@ -19,20 +21,27 @@ export function PtPackageDialog({
   const [numSessions, setNumSessions] = useState<string>(pkg?.numSessions.toString() ?? "");
   const [validityDays, setValidityDays] = useState<string>(pkg?.validityDays.toString() ?? "");
   const [instructorBound, setInstructorBound] = useState<boolean>(pkg?.instructorBound ?? false);
+  // Fixed once the package is made: the server takes it on create only.
+  const [isTrial, setIsTrial] = useState<boolean>(pkg?.isTrial ?? false);
   const [priceSgd, setPriceSgd] = useState<string>(pkg?.priceSgd.toString() ?? "");
   const [promotions, setPromotions] = useState<Promotion[]>(pkg?.promotions ?? []);
+  // The Entity it is sold under; a new package starts in the studio's first.
+  const [entityId, setEntityId] = useState<string>(pkg?.entityId ?? "");
+  const [entityReady, setEntityReady] = useState(false);
   const promosOverlap = hasPromotionOverlap(promotions);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (promosOverlap) return;
+    if (promosOverlap || !entityReady) return;
     onSave({
       id: pkg?.id ?? `pt-${Date.now().toString(36)}`,
+      entityId,
       name: name.trim(),
       sessionType,
       numSessions: Number(numSessions),
       validityDays: Number(validityDays),
       instructorBound,
+      isTrial,
       priceSgd: Number(priceSgd),
       status: pkg?.status ?? "active",
       promotions,
@@ -66,11 +75,28 @@ export function PtPackageDialog({
           </div>
         </div>
 
+        <TrialCheckbox
+          id="pt-trial"
+          checked={isTrial}
+          onChange={setIsTrial}
+          locked={pkg !== null}
+          hint={`For members new to ${sessionType === "1on1" ? "1-on-1" : "2-on-1"} sessions in this Entity. Each member can buy one here, once.`}
+        />
+
+        <EntityPicker
+          value={entityId}
+          onChange={setEntityId}
+          saved={pkg?.entityId ? { id: pkg.entityId, name: pkg.entityName ?? null } : null}
+          previewPath={pkg ? `/portal/admin/pt-packages/${pkg.id}/entity-preview` : undefined}
+          onReady={setEntityReady}
+        />
+
         <div className="space-y-1.5">
           <Label htmlFor="pt-name">Name</Label>
           <Input
             id="pt-name"
             required
+            maxLength={160}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. 5-Session 1-on-1 Pack"
@@ -85,6 +111,7 @@ export function PtPackageDialog({
               required
               type="number"
               min={1}
+              max={200}
               value={numSessions}
               onChange={(e) => setNumSessions(e.target.value)}
             />
@@ -144,7 +171,7 @@ export function PtPackageDialog({
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={promosOverlap}>
+          <Button type="submit" disabled={promosOverlap || !entityReady}>
             {pkg ? "Save" : "Create"}
           </Button>
         </DialogFooter>

@@ -12,6 +12,8 @@ import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { assertOwnObjectKeys } from '../../lib/object-key'
 import { readRoster, readRosters, replaceRoster, type RosterAssignment } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
+import { readInstructors, recordSessionChanged, workshopFacts } from '../attention/session-updates'
+import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopRow = typeof workshops.$inferSelect
 
@@ -124,14 +126,21 @@ export interface UpdateWorkshopInput {
   supportingInstructors?: WorkshopInstructorInput[]
   supportingInstructorIds?: string[]
   imageR2Keys?: string[]
+  /** Who made the edit: the instructors are told of a change by anyone else, and one it adds is told, unless it was them. */
+  actorStaffId?: string
 }
 
-export async function getWorkshop(tenantId: string, id: string): Promise<WorkshopRow> {
-  const [row] = await db
+export async function getWorkshop(
+  tenantId: string,
+  id: string,
+  { lock = false }: { lock?: boolean } = {},
+): Promise<WorkshopRow> {
+  const query = db
     .select()
     .from(workshops)
     .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, id)))
     .limit(1)
+  const [row] = lock ? await query.for('update') : await query
   if (!row) throw new NotFoundError('workshop_not_found')
   return row
 }
@@ -140,6 +149,25 @@ export async function updateWorkshop(
   tenantId: string,
   id: string,
   patch: UpdateWorkshopInput,
+  opts: {
+    /**
+     * False when the caller tells the instructors this edit adds, and the ticket
+     * holders it moves, after it has written the rest of the save and the
+     * workshop's days are final.
+     */
+    announceAdded?: boolean
+  } = {},
+): Promise<WorkshopRow> {
+  // As one part of a larger save, that save tells the ticket holders, once.
+  if (opts.announceAdded === false) return writeWorkshop(tenantId, id, patch, opts)
+  return tellingAttendees(tenantId, id, () => writeWorkshop(tenantId, id, patch, opts))
+}
+
+async function writeWorkshop(
+  tenantId: string,
+  id: string,
+  patch: UpdateWorkshopInput,
+  opts: { announceAdded?: boolean },
 ): Promise<WorkshopRow> {
   const existing = await getWorkshop(tenantId, id)
   if (existing.lifecycle === 'cancelled') {
@@ -158,6 +186,8 @@ export async function updateWorkshop(
     patch.supportingInstructorIds !== undefined
 
   await db.transaction(async tx => {
+    const factsBefore = await workshopFacts(tenantId, id)
+    const instructorsBefore = await readInstructors(tenantId, 'workshop', id)
     const set: Partial<typeof workshops.$inferInsert> = {}
     if (patch.name !== undefined) set.name = patch.name
     if (patch.locationId !== undefined) set.locationId = patch.locationId
@@ -195,11 +225,26 @@ export async function updateWorkshop(
             ? { supportingInstructorIds: patch.supportingInstructorIds }
             : {}),
         },
+        patch.actorStaffId && opts.announceAdded !== false ? { actorStaffId: patch.actorStaffId } : undefined,
       )
       // A workshop with no main row is a broken row, not a state to save into.
       if (!roster.some(r => r.role === 'main')) {
         throw new BadRequestError('workshop_has_no_main_instructor')
       }
+    }
+
+    // The instructors are told when someone else moved the workshop to another location or changed who teaches it.
+    // A workshop with no day has no time to move or name, so there is nothing to tell.
+    const factsAfter = await workshopFacts(tenantId, id)
+    if (factsBefore && factsAfter) {
+      await recordSessionChanged(tenantId, {
+        actorStaffId: patch.actorStaffId,
+        kind: 'workshop',
+        sessionId: id,
+        subject: factsAfter.subject,
+        before: { ...factsBefore, roomId: null, ...instructorsBefore },
+        after: { ...factsAfter, roomId: null, ...(await readInstructors(tenantId, 'workshop', id)) },
+      })
     }
 
     if (patch.imageR2Keys !== undefined) {

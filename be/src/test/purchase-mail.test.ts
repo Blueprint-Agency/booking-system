@@ -5,6 +5,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
+import { refuseMail } from './refuse-mail'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.purchase-mail.test`
@@ -12,9 +13,9 @@ const DOMAIN = `${run}.purchase-mail.test`
 const NAME = `Purchase-mail ${run}`
 
 /**
- * The confirmation email a member is sent for what they buy (#226), read back
+ * The confirmation email a member is sent for what they buy, read back
  * from the test mail capture: a paid purchase and a free one both link the
- * member's own Receipt in their studio's booking app (#387), and an email that
+ * member's own Receipt in their studio's booking app, and an email that
  * cannot be sent never costs the member what they bought.
  *
  * Written from the NTF rows of the Scenario Inventory
@@ -47,7 +48,7 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
       .returning({ id: schema.classPackages.id })
     const [trial] = await harness.db
       .insert(schema.classPackages)
-      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'trial', credits: 1, validityDays: 14, priceSgd: '0.00' })
+      .values({ tenantId: tenant.id, name: `${NAME} first class`, kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
       .returning({ id: schema.classPackages.id })
     return { ...tenant, paidPackageId: paid!.id, freeTrialId: trial!.id }
   }
@@ -122,7 +123,7 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
     one = await studio(harness.tenants.one)
     two = await studio(harness.tenants.two)
     // Each studio sells on an account of its own — the only way a studio sells
-    // at all (#293) — and its deliveries arrive on its own endpoint.
+    // at all — and its deliveries arrive on its own endpoint.
     fake.ownAccount(one)
     fake.ownAccount(two)
   })
@@ -199,11 +200,7 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
   })
 
   test('NTF-07 when the confirmation cannot be sent, the purchase is still granted', async () => {
-    // Take the studio's template away, so the send fails after the grant.
-    const where = and(eq(schema.emailTemplates.tenantId, one.id), eq(schema.emailTemplates.slug, 'trial_pass_purchase_confirmed'))
-    const [template] = await harness.db.select().from(schema.emailTemplates).where(where)
-    assert.ok(template)
-    await harness.db.delete(schema.emailTemplates).where(where)
+    const restore = await refuseMail(harness, 'trial_pass_purchase_confirmed')
     try {
       const ivy = await member(one)
       const granted = await expectStatus(await buy(ivy, one.freeTrialId), 201)
@@ -212,11 +209,12 @@ describe('purchase confirmation email over HTTP', { skip: integrationTestsEnable
 
       const [held] = await packagesOf(ivy)
       assert.equal(held?.id, granted.client_package_id)
-      assert.equal(held?.kind, 'trial')
+      assert.equal(held?.kind, 'credit_bundle')
+      assert.equal(held?.isTrial, true)
       assert.equal(held?.creditsOrSessionsRemaining, 1)
       assert.equal(held?.active, true)
     } finally {
-      await harness.db.insert(schema.emailTemplates).values(template)
+      await restore()
     }
   })
 })

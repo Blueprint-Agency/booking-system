@@ -5,7 +5,7 @@ import type { Hono } from 'hono'
 import { withTenant } from '../db'
 import * as schema from '../db/schema'
 import { env } from '../env'
-import { seedEmailTemplates } from '../db/seed/email-templates'
+import { seedEntities } from '../db/seed/entities'
 import { seedPolicy } from '../db/seed/policy'
 import { tenantOrigin } from '../lib/allowed-origins'
 import { discardedMail, transport } from '../lib/mailer'
@@ -13,6 +13,7 @@ import { ensureAuthUser, setFirstStaffPassword } from '../services/auth/auth-use
 import { configureProviderAccount } from '../services/billing/provider-onboarding'
 import { saleLine } from '../services/billing/purchase-lines'
 import { createClassType } from '../services/catalog/class-types'
+import { createEntity, listEntities, updateEntity } from '../services/catalog/entities'
 import { createMerch } from '../services/catalog/merch'
 import { bookClass } from '../services/bookings/book'
 import { createClassPackage } from '../services/packages/class-packages'
@@ -30,7 +31,7 @@ import { forgetCachedTenants } from '../services/tenants/tenants'
 import { tenantTableOrder } from '../services/tenants/transfer'
 
 /**
- * The throwaway studio the browser journeys run in (#145), and its removal.
+ * The throwaway studio the browser journeys run in, and its removal.
  *
  * Staging holds real studios and real members until cutover, so the journeys
  * never touch one: each run makes a studio of its own under the reserved
@@ -90,6 +91,16 @@ export type E2eStudio = {
     staffWaitlistClassType: string
     /** The my bookings journey's class — days away, the holder booked into it. */
     myBookingsClassType: string
+    /**
+     * A class type in the studio's second Entity (Pilates; the first is Yoga, which
+     * holds every other class type here), so the member schedule has Entity buttons.
+     */
+    pilatesClassType: string
+    /**
+     * A class package in the second Entity: the Packages menu offers an Entity
+     * only once it has one on sale, and every other package here is Yoga's.
+     */
+    pilatesPackageName: string
     /** A free workshop, one day, the holder holding a place on it. */
     workshopName: string
     /** A one-on-one PT package; the holder's session is scheduled from it. */
@@ -124,6 +135,8 @@ export type E2eStudio = {
     waitlist: { id: string; startsAt: string }
     staffWaitlist: { id: string; startsAt: string }
     myBookings: { id: string; startsAt: string }
+    /** A class in the second Entity, hours out, bookable. */
+    pilates: { id: string; startsAt: string }
   }
   /** The staff waitlist class's line, in order, by the names staff see. */
   staffWaitlistLine: string[]
@@ -153,11 +166,14 @@ export type E2eStudio = {
      */
     holder: { email: string; token: string }
   }
-  /** Every member's password (they choose one at sign-up, #173), made for this run only. */
+  /** Every member's password (they choose one at sign-up), made for this run only. */
   memberPassword: string
 }
 
 const HOUR = 60 * 60 * 1000
+
+/** The e2e studio's IANA zone (`tenants.timezone`). Whole-hour offsets all year, so "on the hour" in UTC is on the hour here. */
+const E2E_STUDIO_TIMEZONE = 'Australia/Sydney'
 const DAY = 24 * HOUR
 const PACKAGE_CREDITS = 5
 /** Long enough for the journey to book it before it starts, short enough to be inside the window. */
@@ -168,7 +184,7 @@ const LATE_CANCEL_CLASS_STARTS_IN = 3 * HOUR
 /** Resend's sink: accepted and reported delivered, never sent to a person. */
 const addressFor = (slug: string, who: string) => `delivered+${slug}-${who}@resend.dev`
 
-export function isE2eSlug(slug: string): boolean {
+function isE2eSlug(slug: string): boolean {
   return slug.startsWith(E2E_SLUG_PREFIX) && /^[a-z0-9-]+$/.test(slug)
 }
 
@@ -186,14 +202,14 @@ function hourFromNow(days: number): Date {
 
 /**
  * The payment account the studio sells on. Every studio takes card payments on
- * its own account or not at all (#293), so without this the buy journey's
+ * its own account or not at all, so without this the buy journey's
  * checkout is refused `payments_not_configured`. Set up the way the super
- * portal sets up a studio's (#294): the key's mode checked against the
+ * portal sets up a studio's: the key's mode checked against the
  * environment, the account id asked of the provider, the studio's webhook
  * endpoint created on that account, and the key and signing secret sealed with
  * `PAYMENT_CREDENTIALS_KEY`.
  */
-export type E2ePayments = { secretKey: string }
+type E2ePayments = { secretKey: string }
 
 export async function createE2eStudio({
   app,
@@ -214,7 +230,11 @@ export async function createE2eStudio({
   if (!client || !portal) throw new Error('FRONTEND_URLS names no client or portal wildcard')
 
   const name = `E2E ${slug.slice(E2E_SLUG_PREFIX.length)}`
-  const [tenant] = await db.insert(schema.tenants).values({ slug, name }).returning()
+  // On a zone that is neither Singapore (the column's default) nor UTC, so a screen
+  // that formats a time in the browser's zone, or in a fixed offset, shows in the
+  // journeys. The browser itself is in a third zone in the journey that proves it
+  // (`e2e/journeys/schedule-a-class.spec.ts`).
+  const [tenant] = await db.insert(schema.tenants).values({ slug, name, timezone: E2E_STUDIO_TIMEZONE }).returning()
   if (!tenant) throw new Error('tenant insert returned no row')
   const seeded = { id: tenant.id, slug, name, timezone: tenant.timezone }
   // What a studio sets for its footer: a tagline, its own words, its legal and
@@ -242,10 +262,20 @@ export async function createE2eStudio({
     heroSubheading: `Classes at ${name}.`,
     footerText: site.footerText,
   })
-  // Mail templates and a cancellation policy: a created studio has neither
-  // until a person writes them, and booking mail and cancelling both need them.
-  await seedEmailTemplates(db, seeded)
+  // A cancellation policy: a created studio has none until a person writes it,
+  // and cancelling needs one.
   await seedPolicy(db, seeded)
+  // Every studio has an Entity, and "All classes" is the one a created studio starts with.
+  await seedEntities(db, seeded)
+  // Two Entities, so the member schedule shows its Entity buttons and
+  // both can be verified: the starting Entity is named for what the studio's
+  // classes are, and a second one is added. Every class type but one is in the first.
+  const entityIds = await withTenant(tenant.id, async () => {
+    const [first] = await listEntities(tenant.id, { includeArchived: false })
+    await updateEntity(tenant.id, first!.id, { name: 'Yoga', slug: 'yoga' })
+    const second = await createEntity(tenant.id, { name: 'Pilates' })
+    return { yoga: first!.id, pilates: second.id }
+  })
   if (payments) await configureProviderAccount(tenant.id, payments)
 
   const [location] = await db
@@ -295,6 +325,8 @@ export async function createE2eStudio({
     waitlistClassType: 'E2E waitlist class',
     staffWaitlistClassType: 'E2E staff waitlist class',
     myBookingsClassType: 'E2E my bookings class',
+    pilatesClassType: 'E2E pilates class',
+    pilatesPackageName: 'E2E pilates pack',
     workshopName: 'E2E workshop',
     ptPackageName: 'E2E private pack',
     corporatePackageName: 'E2E team session',
@@ -309,6 +341,14 @@ export async function createE2eStudio({
       validityDays: 30,
       priceSgd: catalogue.packagePriceSgd,
     }),
+    pilatesPackage: await createClassPackage(tenant.id, {
+      name: catalogue.pilatesPackageName,
+      kind: 'credit_bundle',
+      credits: 8,
+      validityDays: 60,
+      priceSgd: '120.00',
+      entityId: entityIds.pilates,
+    }),
     classTypes: {
       buy: await createClassType(tenant.id, { name: catalogue.buyClassType }),
       cancel: await createClassType(tenant.id, { name: catalogue.cancelClassType }),
@@ -318,6 +358,7 @@ export async function createE2eStudio({
       waitlist: await createClassType(tenant.id, { name: catalogue.waitlistClassType }),
       staffWaitlist: await createClassType(tenant.id, { name: catalogue.staffWaitlistClassType }),
       myBookings: await createClassType(tenant.id, { name: catalogue.myBookingsClassType }),
+      pilates: await createClassType(tenant.id, { name: catalogue.pilatesClassType, entity_id: entityIds.pilates }),
     },
   }))
   const { ptPackage, corporatePackage } = await withTenant(tenant.id, async () => ({
@@ -380,6 +421,8 @@ export async function createE2eStudio({
     staffWaitlist: await addClass(classTypes.staffWaitlist.id, hourFromNow(2), { online: 1, buffer: 1, waitlist: 3 }),
     // Days out and well outside the window, so its booking can still be cancelled.
     myBookings: await addClass(classTypes.myBookings.id, hourFromNow(5)),
+    // In the second Entity: on the Pilates button, not on the first one the schedule opens on.
+    pilates: await addClass(classTypes.pilates.id, hourFromNow(6)),
   }
 
   const register = async (who: string, lastName: string) => {
@@ -401,7 +444,7 @@ export async function createE2eStudio({
     const registered = await app.request('/api/v1/public/members/register', {
       method: 'POST',
       headers,
-      // Members choose a password at sign-up (#173); the code still proves the
+      // Members choose a password at sign-up; the code still proves the
       // address. One password for every member of a run, made for that run.
       body: JSON.stringify({
         email,
@@ -416,7 +459,7 @@ export async function createE2eStudio({
       throw new Error(`registering ${email} failed (${registered.status}): ${await registered.text()}`)
     }
     const { token } = (await registered.json()) as { token: string }
-    // Every member purchase is billed to Billing details (#402): each member
+    // Every member purchase is billed to Billing details: each member
     // keeps one set, their default, so a journey's checkout has it selected.
     const billing = await app.request('/api/v1/me/billing-details', {
       method: 'POST',
@@ -576,7 +619,7 @@ export async function createE2eStudio({
     if (!scheduled.ok) throw new Error(`scheduling the holder's private session failed: ${scheduled.error}`)
   })
   // A pending corporate request, written as the row a purchase leaves: how a
-  // member comes to hold one is changing (#374), and what the journeys check
+  // member comes to hold one is changing, and what the journeys check
   // is only what the member app offers once they do.
   await db.insert(schema.corporateRequests).values({
     tenantId: tenant.id,
@@ -616,12 +659,21 @@ export async function removeE2eStudio({ db, slug }: { db: Db; slug: string }): P
   const [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.slug, slug))
 
   if (!tenant) return false
-  const { order } = await tenantTableOrder()
+  const { order, deferred } = await tenantTableOrder()
   await db.transaction(async tx => {
+    // The references no write order satisfies (a PT request and its session
+    // name each other) are untied first, as `clearStudioRows` does.
+    for (const [table, columns] of Object.entries(deferred)) {
+      await tx.execute(sql`
+        UPDATE ${sql.identifier(table)}
+        SET ${sql.join(columns.map(c => sql`${sql.identifier(c)} = NULL`), sql`, `)}
+        WHERE tenant_id = ${tenant.id}
+      `)
+    }
     for (const table of [...order].reverse()) {
       await tx.execute(sql`DELETE FROM ${sql.identifier(table)} WHERE tenant_id = ${tenant.id}`)
     }
-    // Its logins are its own (#231) and outside `order`: what hangs off a user
+    // Its logins are its own and outside `order`: what hangs off a user
     // first, then the users, before the `tenants` row they restrict.
     for (const table of [
       schema.clientAuthSessions,

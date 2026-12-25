@@ -10,19 +10,13 @@
  * The portal renders these strings and derives nothing: **Untouched** is a
  * domain rule and lives on this side of the wire.
  */
-import { sgFormat } from '../../lib/time'
+import { zoneFormat } from '../../lib/studio-time'
 import { sgdText, toCents } from '../../shared/money'
+import { emailWhen } from '../notifications/email-dates'
 
-/** "12 Jun 2026" — the studio's only clock. */
-const SG_DATE = sgFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-/** "3 Sept 2026, 19:00" — a class a member has to recognise. */
-const SG_DATETIME = sgFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-})
+/** "12 Jun 2026" — on the studio's clock. */
+const studioDate = (timezone: string) =>
+  zoneFormat(timezone, 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -47,23 +41,24 @@ export function isUntouched(attendedCount: number): boolean {
  * Eligibility is a notice, not a gate: the admin reads this and may refund
  * anyway.
  *
- * "Used", with both halves named (#275): the count includes no-shows, and a
+ * "Used", with both halves named: the count includes no-shows, and a
  * sentence that said "attended" disagreed with the roster whenever one did.
  */
-export function attendedNotice(attendedCount: number, since: Date | null): string | null {
+export function attendedNotice(attendedCount: number, since: Date | null, timezone: string): string | null {
   if (isUntouched(attendedCount)) return null
   const classes = plural(attendedCount, 'class', 'classes')
   return since
-    ? `${classes} used (attended or no-show) since ${SG_DATE.format(since)}`
+    ? `${classes} used (attended or no-show) since ${studioDate(timezone).format(since)}`
     : `${classes} used (attended or no-show) on this purchase`
 }
 
 /**
  * What the Refund did to the entitlement. The provider sends the money receipt;
- * this is the sentence that says the plan has ended.
+ * this is the sentence that says the plan has ended. The amount is beside it in
+ * the email's details (`amount_refunded`).
  */
-export function voidedLine(packageName: string, amountSgd: string): string {
-  return `${packageName} has been refunded in full (${sgdText(toCents(amountSgd))}) and no longer covers any bookings.`
+export function voidedLine(packageName: string): string {
+  return `${packageName} no longer covers any bookings.`
 }
 
 export interface CancelledSession {
@@ -76,16 +71,16 @@ export interface CancelledSession {
  * silently is not acceptable, so the empty case still says so out loud rather
  * than leaving the member to wonder.
  */
-export function cancelledClassesLine(sessions: CancelledSession[]): string {
+export function cancelledClassesLine(sessions: CancelledSession[], timezone: string): string {
   if (sessions.length === 0) return 'You had no upcoming bookings on it, so nothing was cancelled.'
   const named = sessions
-    .map(s => `${s.name} on ${SG_DATETIME.format(s.startsAt)}`)
+    .map(s => `${s.name} on ${emailWhen(timezone).format(s.startsAt)}`)
     .join('; ')
   return `We have cancelled ${plural(sessions.length, 'upcoming booking', 'upcoming bookings')}: ${named}.`
 }
 
 /**
- * How long a part-paid Purchase may sit before the portal raises it (#95).
+ * How long a part-paid Purchase may sit before the portal raises it.
  *
  * Fourteen days, and the number is a judgement rather than a derivation: long
  * enough that a member who meant to come back with a second card still can,
@@ -110,17 +105,27 @@ export function daysSilent(lastActivityAt: Date, now: Date): number {
  * going.
  */
 export function isSilent(lastActivityAt: Date, now: Date): boolean {
-  return daysSilent(lastActivityAt, now) >= SILENT_AFTER_DAYS
-}
-
-/** What the portal prints beside a silent Purchase. */
-export function silenceNotice(lastActivityAt: Date, now: Date): string {
-  const days = daysSilent(lastActivityAt, now)
-  return `No payment for ${plural(days, 'day', 'days')} — last paid ${SG_DATE.format(lastActivityAt)}`
+  return lastActivityAt.getTime() <= silentCutoff(now).getTime()
 }
 
 /**
- * What an abandoned refund put back, in the terms a bank statement uses (#95).
+ * The instant a Purchase's last payment must be at or before to be silent at
+ * `now`: `isSilent` is exactly "no later than this". It is the one threshold the
+ * JS rule and the SQL that counts silent Purchases (`last payment <= cutoff`)
+ * both read, so the two cannot disagree.
+ */
+export function silentCutoff(now: Date): Date {
+  return new Date(now.getTime() - SILENT_AFTER_DAYS * DAY_MS)
+}
+
+/** What the portal prints beside a silent Purchase. */
+export function silenceNotice(lastActivityAt: Date, now: Date, timezone: string): string {
+  const days = daysSilent(lastActivityAt, now)
+  return `No payment for ${plural(days, 'day', 'days')} — last paid ${studioDate(timezone).format(lastActivityAt)}`
+}
+
+/**
+ * What an abandoned refund put back, in the terms a bank statement uses.
  *
  * The count matters as much as the total: one press of the button becomes one
  * provider call per payment, so a Purchase settled by two cards produces two
@@ -138,8 +143,8 @@ export function abandonedReturnLine(paymentCount: number, amountSgd: string): st
  * bookings, and a member told their package "no longer covers any bookings"
  * would go looking for a package they never had.
  */
-export function abandonedLine(itemName: string, amountSgd: string): string {
-  return `Your partial payment for ${itemName} has been cancelled and the ${sgdText(toCents(amountSgd))} you had paid returned in full.`
+export function abandonedLine(): string {
+  return 'What you had paid towards this purchase has been returned in full, and the purchase is closed.'
 }
 
 export interface RefundEmailInput {
@@ -147,8 +152,8 @@ export interface RefundEmailInput {
   packageName: string
   amountSgd: string
   cancelled: CancelledSession[]
-  /** Where the member checks what they still hold. */
-  accountUrl: string
+  /** The studio's zone: the classes cancelled are named on its clock. */
+  timezone: string
 }
 
 export function composeRefundEmail(input: RefundEmailInput): {
@@ -160,9 +165,9 @@ export function composeRefundEmail(input: RefundEmailInput): {
     variables: {
       client_name: input.clientName,
       package_name: input.packageName,
-      refund_line: voidedLine(input.packageName, input.amountSgd),
-      cancelled_line: cancelledClassesLine(input.cancelled),
-      account_url: input.accountUrl,
+      amount_refunded: sgdText(toCents(input.amountSgd)),
+      refund_line: voidedLine(input.packageName),
+      cancelled_line: cancelledClassesLine(input.cancelled, input.timezone),
     },
   }
 }
@@ -172,11 +177,10 @@ export interface AbandonedRefundEmailInput {
   /** What they were buying, frozen at checkout — never a package they hold. */
   itemName: string
   amountSgd: string
-  accountUrl: string
 }
 
 /**
- * The member's email for a Purchase they never finished (#95).
+ * The member's email for a Purchase they never finished.
  *
  * The **same template** as an ordinary Refund, with different sentences in it.
  * A second template would be a second thing for a studio to edit and keep in
@@ -194,10 +198,9 @@ export function composeAbandonedRefundEmail(input: AbandonedRefundEmailInput): {
     variables: {
       client_name: input.clientName,
       package_name: input.itemName,
-      refund_line: abandonedLine(input.itemName, input.amountSgd),
-      cancelled_line:
-        'Nothing had been issued to you on it — no package, no credits and no booking — so there was nothing to cancel.',
-      account_url: input.accountUrl,
+      amount_refunded: sgdText(toCents(input.amountSgd)),
+      refund_line: abandonedLine(),
+      cancelled_line: 'No package, credits or booking had been issued on it, so there was nothing to cancel.',
     },
   }
 }

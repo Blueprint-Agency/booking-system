@@ -26,11 +26,11 @@ export type InstructorPermission = (typeof instructorPermissionEnum.enumValues)[
 export const ALL_INSTRUCTOR_PERMISSIONS: readonly InstructorPermission[] = instructorPermissionEnum.enumValues
 export const invitationStatusEnum = pgEnum('invitation_status', ['pending', 'accepted', 'revoked', 'expired'])
 
-// Sign-in audit log (`auth_events`, #114). The pools are the three Better Auth
-// instances. The two impersonation kinds are written from #118 on; the last four
-// are a staff member's act on someone else's account (#119), and downloading a
-// member's data is one more (#143), and permanently deleting a member another —
-// the one staff act written with no subject, because the member is gone (#144).
+// Sign-in audit log (`auth_events`). The pools are the three Better Auth
+// instances. The last four
+// are a staff member's act on someone else's account, and downloading a
+// member's data is one more, and permanently deleting a member another —
+// the one staff act written with no subject, because the member is gone.
 export const authPoolEnum = pgEnum('auth_pool', ['client', 'staff', 'platform'])
 export const authEventKindEnum = pgEnum('auth_event_kind', [
   'sign_in',
@@ -51,14 +51,15 @@ export type AuthPool = (typeof authPoolEnum.enumValues)[number]
 export type AuthEventKind =(typeof authEventKindEnum.enumValues)[number]
 
 // Packages
-export const classPackageKindEnum = pgEnum('class_package_kind', ['credit_bundle', 'unlimited', 'trial'])
+// A trial is no kind: it is the `is_trial` box on a package of one of these (be/CONTEXT.md § Trial).
+export const classPackageKindEnum = pgEnum('class_package_kind', ['credit_bundle', 'unlimited'])
 export const ptSessionTypeEnum = pgEnum('pt_session_type', ['1on1', '2on1'])
 export const packageStatusEnum = pgEnum('package_status', ['active', 'archived'])
 // Corporate purchases deliberately do NOT create a client_packages row: they carry no
 // credits and the corporate_request IS the entitlement. (A 'corporate' kind here would
 // pollute listClientPackages, which renders the class/PT wallet.) The purchase record is
 // the corporate_request + a stripe_payments row (kind='corporate_package').
-export const clientPackageKindEnum = pgEnum('client_package_kind', ['credit_bundle', 'unlimited', 'trial', 'pt'])
+export const clientPackageKindEnum = pgEnum('client_package_kind', ['credit_bundle', 'unlimited', 'pt'])
 
 // Promotions (§4d)
 export const promotionParentEnum = pgEnum('promotion_parent', ['class_package', 'pt_package', 'workshop'])
@@ -116,7 +117,7 @@ export const ptRequestStatusEnum = pgEnum('pt_request_status', [
   'attended',
 ])
 
-// Who wrote a pt_requests row (#334):
+// Who wrote a pt_requests row:
 //   member — the member asked from their app, debiting their package at submit
 //   portal — staff created a manual session; the portal wrote the request itself
 //            so every session keeps one behind it. Each attendee's booking carries
@@ -144,6 +145,12 @@ export const bookingStateEnum = pgEnum('booking_state', ['confirmed', 'cancelled
 // `buffer` is one of `capacity_buffer`, filled only by staff; `overbook` is an
 // admin's booking past both. Workshop and PT bookings stay `online`, unread.
 export const bookingSeatEnum = pgEnum('booking_seat', ['online', 'buffer', 'overbook'])
+// How a booking reached the studio: `direct` through ReserveToday, the default
+// (every booking made before this column was backfilled to `direct`), or
+// `classpass`, a ClassPass booking: ClassPass paid for the seat, so no package
+// pays and no credit is spent.
+export const bookingSourceEnum = pgEnum('booking_source', ['direct', 'classpass'])
+export type BookingSource = (typeof bookingSourceEnum.enumValues)[number]
 // A class waitlist entry (spec-waitlist.md §3). Only `waiting` is in the line;
 // every other state is how it left: booked into a seat (`promoted`), left by the
 // member (`withdrawn`), taken out by staff or a class cancel (`removed`), or
@@ -159,13 +166,16 @@ export const refundOutcomeEnum = pgEnum('refund_outcome', [
 export const checkinStateEnum = pgEnum('checkin_state', ['pending', 'attended', 'no_show', 'n_a'])
 export const cancellationKindEnum = pgEnum('cancellation_kind', ['class', 'pt'])
 // `system`: the studio's machinery, not a person — a Refund's Void, a
-// Complimentary Package's Remove, a Package rule change (#350).
-export const cancellationSourceEnum = pgEnum('cancellation_source', ['client', 'admin', 'instructor', 'system'])
+// Complimentary Package's Remove, a Package rule change.
+// `classpass`: the member cancelled on ClassPass, and ClassPass's email said so.
+// Settles as a staff cancel does, with nothing to return; never a Late
+// cancel, never toward the Cancellation Cap.
+export const cancellationSourceEnum = pgEnum('cancellation_source', ['client', 'admin', 'instructor', 'system', 'classpass'])
 export const checkinMethodEnum = pgEnum('checkin_method', ['qr', 'code', 'manual'])
 export type RefundOutcome = (typeof refundOutcomeEnum.enumValues)[number]
 export type CancellationSource = (typeof cancellationSourceEnum.enumValues)[number]
 
-// Credit movements (#353): why a package's balance moved, or — for kept,
+// Credit movements: why a package's balance moved, or — for kept,
 // no_show and expired — why it did not come back. `opening` is the balance the
 // history starts from, written once by migration 0103 for packages bought before it.
 export const creditMovementCauseEnum = pgEnum('credit_movement_cause', [
@@ -195,8 +205,22 @@ export const leaveStatusEnum = pgEnum('leave_status', [
   'revoked',
 ])
 // 'none' = a full day. morning/afternoon are accepted by the schema but refused
-// at submission until half days land (ticket 05).
+// at submission until half days land.
 export const leaveHalfDayEnum = pgEnum('leave_half_day', ['none', 'morning', 'afternoon'])
+
+// Staff Updates: the kinds of event a staff member is told about. A new
+// kind adds a value here and a composer in services/attention/updates.ts.
+export const staffUpdateKindEnum = pgEnum('staff_update_kind', [
+  'leave_decided',
+  'session_assigned',
+  'class_cancelled_by_instructor',
+  'pt_session_cancelled_by_instructor',
+  'staff_joined',
+  'permissions_changed',
+  'session_changed',
+  'session_cancelled_by_admin',
+  'pt_session_cancelled_by_member',
+])
 
 // Ledger
 export const auditActorTypeEnum = pgEnum('audit_actor_type', ['staff', 'system'])
@@ -236,7 +260,7 @@ export const purchaseStatusEnum = pgEnum('purchase_status', [
 ])
 
 /**
- * How money that never reached a payment provider was paid (#282) — a sale made
+ * How money that never reached a payment provider was paid — a sale made
  * before the studio came to the platform, migrated. A payment the provider took
  * records the provider's own method name on its payment row instead, as text,
  * because the provider's list grows without us.
@@ -249,13 +273,40 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
   'other',
 ])
 
+/**
+ * Who took a payment. `stripe` is the studio's own Stripe account. `paynow` is
+ * the studio itself: the member paid its PayNow QR, and staff confirmed the
+ * money arrived. No provider holds a `paynow` payment, so nothing may ask one
+ * about it, a Refund included.
+ */
+export const paymentProviderEnum = pgEnum('payment_provider', ['stripe', 'paynow'])
+
+/**
+ * Where a PayNow Payment has got to.
+ *
+ * `awaiting` — the member was shown the QR and has not said they paid.
+ * `submitted` — the member says they paid. Pending confirmation by staff.
+ * `confirmed` — staff saw the money: recorded, and what was bought is granted.
+ * `rejected` — staff found no such payment. Nothing was granted.
+ * `cancelled` — replaced by a later checkout before the member said they paid.
+ */
+export const paynowPaymentStatusEnum = pgEnum('paynow_payment_status', [
+  'awaiting',
+  'submitted',
+  'confirmed',
+  'rejected',
+  'cancelled',
+])
+
 // Content
 export const emailRecipientKindEnum = pgEnum('email_recipient_kind', ['client', 'staff'])
 // Spec §4j uses `email_log` with a `status` column. The pgEnum is named `email_log_status` per
 // backend-architecture.md §4 enum list; the existing migration named the pg enum `email_status`
 // — we rename here to track the spec. The column reference is updated in `content.ts`.
-// The last four are what Resend's webhook reports after a send (#154); see
+// The last four are what Resend's webhook reports after a send; see
 // services/notifications/delivery-outcomes.ts for the order they move in.
+// `skipped` is an email the studio switched off: logged, never handed to the
+// mailer (services/notifications/switches.ts).
 export const emailLogStatusEnum = pgEnum('email_log_status', [
   'queued',
   'sent',
@@ -265,17 +316,57 @@ export const emailLogStatusEnum = pgEnum('email_log_status', [
   'complained',
   'delivery_delayed',
   'suppressed',
+  'skipped',
 ])
 
-// Inbox — `pt_request` value REMOVED per §4l. PT triage moved to `/admin/pt-requests`.
-export const inboxItemTypeEnum = pgEnum('inbox_item_type', [
-  'client_cancellation',
-  'admin_cancel_class_pt',
-  'admin_cancel_workshop',
-  'instructor_cancel_class',
+// ClassPass import. What a forwarded email turned out to be, and what
+// became of it. `gmail_confirmation` is Gmail's own email asking the studio to
+// confirm the forwarding address; `other` is anything that is neither.
+// Outcomes: `imported` booked the member; `waitlisted` found the class full and
+// put them in its line as a ClassPass waiting entry; `cancelled` cancelled the
+// booking (or withdrew the waiting entry, or closed the open review item) a
+// cancellation names; `noop` changed nothing, a booking closed in review because
+// ClassPass had cancelled it included; `review` / `unparsed` are kept for ClassPass review.
+export const classpassEmailKindEnum = pgEnum('classpass_email_kind', [
+  'booking',
+  'cancellation',
+  'roster',
+  'marketing',
+  'gmail_confirmation',
+  'other',
 ])
-// `inbox_action` enum is no longer used — action_taken/action_at/action_by_staff_id columns
-// were removed from inbox_items per §4l. Enum left undeclared (drop in migration SQL).
+export const classpassEmailOutcomeEnum = pgEnum('classpass_email_outcome', [
+  'imported',
+  'cancelled',
+  'noop',
+  'ignored',
+  'refused',
+  'unparsed',
+  'review',
+  'waitlisted',
+])
+
+// Why a ClassPass email was not placed: kept with an outcome of
+// `review` (or `unparsed`) so ClassPass review can list and filter it.
+// `unparsed`: a required field could not be read. `unmapped_location`: no
+// ClassPass location mapping for the email's location. `no_class` /
+// `ambiguous_class` / `class_cancelled`: the class at that Location and time.
+// `client_deleted`: the member's record here was removed. `already_booked`:
+// the member already holds a seat on that class. `import_off`: a trusted
+// booking or cancellation that arrived while the import was switched off, kept
+// for an Admin to decide on. `import_error`: placing it failed unexpectedly;
+// the email is kept and the error logged.
+export const classpassReviewReasonEnum = pgEnum('classpass_review_reason', [
+  'unparsed',
+  'unmapped_location',
+  'no_class',
+  'ambiguous_class',
+  'class_cancelled',
+  'client_deleted',
+  'already_booked',
+  'import_off',
+  'import_error',
+])
 
 // TS type aliases (handy for service layer)
 export type TenantStatus = (typeof tenantStatusEnum.enumValues)[number]
@@ -301,3 +392,6 @@ export type LeaveType = (typeof leaveTypeEnum.enumValues)[number]
 export type LeaveStatus = (typeof leaveStatusEnum.enumValues)[number]
 export type LeaveHalfDay = (typeof leaveHalfDayEnum.enumValues)[number]
 export type ClassDifficulty = (typeof classDifficultyEnum.enumValues)[number]
+export type ClassPassEmailKind = (typeof classpassEmailKindEnum.enumValues)[number]
+export type ClassPassEmailOutcome = (typeof classpassEmailOutcomeEnum.enumValues)[number]
+export type ClassPassReviewReason = (typeof classpassReviewReasonEnum.enumValues)[number]

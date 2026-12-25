@@ -42,11 +42,30 @@ export function seatsSummary(c: ClassSeats): SeatsSummary {
   };
 }
 
+/**
+ * How many bookings cancelling the class would end. A no-show stands as it is —
+ * their seat still counts as booked, but the cancel neither ends nor returns it.
+ */
+export function bookingsToCancel(roster: readonly { check_in_state: string }[]): number {
+  return roster.filter((r) => r.check_in_state !== "no_show").length;
+}
+
 /** The roster tag for a seat. Online seats are the ordinary case and carry none. */
 export function seatTag(seat: BookingSeat): string | null {
   if (seat === "buffer") return "Buffer";
   if (seat === "overbook") return "Overbook";
   return null;
+}
+
+/**
+ * How a booking reached the studio: `classpass` is a ClassPass booking,
+ * which ClassPass paid for — no package, no credits.
+ */
+export type BookingSource = "direct" | "classpass";
+
+/** The badge a booking's source earns on the roster and the member's profile. Direct carries none. */
+export function sourceBadge(source: BookingSource): string | null {
+  return source === "classpass" ? "ClassPass" : null;
 }
 
 /* ------------------------------ Staff booking ------------------------------ */
@@ -74,13 +93,14 @@ export interface StaffBookingResult {
  */
 export function staffBookClass(
   api: Api,
+  timezone: string,
   role: StaffRole,
   classId: string,
   clientId: string,
   overbook = false,
   clientPackageId: string | null = null,
 ): Promise<StaffBookingResult> {
-  return withClashConfirm("class", (extra) =>
+  return withClashConfirm("class", timezone, (extra) =>
     api.post<StaffBookingResult>(`/portal/${role}/schedule/classes/${classId}/bookings`, {
       client_id: clientId,
       ...(overbook ? { overbook: true } : {}),
@@ -94,11 +114,12 @@ export function staffBookClass(
 
 export type PackageRefusal =
   | "not_accepted"
+  | "package_refund_in_progress"
   | "location_not_covered"
   | "plan_expires_before_class"
   | "insufficient_credits";
 
-/** One of the member's class packages read against the class (#333). */
+/** One of the member's class packages read against the class. */
 export interface StaffMemberPackage {
   id: string;
   name: string;
@@ -150,6 +171,7 @@ export interface PackagePick {
 /** Why a greyed package can't pay, under its name in the select. */
 const REFUSAL_NOTE: Record<PackageRefusal, (p: StaffMemberPackage) => string> = {
   not_accepted: () => "Not accepted for this class",
+  package_refund_in_progress: () => "Being refunded",
   location_not_covered: (p) => (p.location ? `Covers ${p.location.name} only` : "Doesn't cover this Location"),
   plan_expires_before_class: () => "Ends before this class",
   insufficient_credits: () => "Not enough credits",
@@ -171,7 +193,7 @@ function optionLabel(p: StaffMemberPackage): string {
  * the server says why nothing can. Ineligible packages stay in the list,
  * greyed with their reason, so staff can tell the member why.
  */
-export function packagePick(res: StaffMemberPackages): PackagePick | null {
+export function packagePick(res: StaffMemberPackages, timezone: string): PackagePick | null {
   const eligible = res.packages.filter((p) => p.eligible);
   if (eligible.length < 2) return null;
   return {
@@ -183,7 +205,7 @@ export function packagePick(res: StaffMemberPackages): PackagePick | null {
       note: !p.eligible
         ? refusalNote(p)
         : p.activation_end_if_picked
-          ? `Starts today, runs until ${formatDate(p.activation_end_if_picked, "d MMM yyyy")}`
+          ? `Starts today, runs until ${formatDate(timezone, p.activation_end_if_picked, "d MMM yyyy")}`
           : null,
     })),
   };
@@ -193,6 +215,23 @@ export interface MemberMatch {
   id: string;
   name: string;
   email: string;
+}
+
+/**
+ * The one line a member search draws under its box when it has no rows: that it
+ * is searching, that the search failed, or that no members match. A failed
+ * search is never "No members match." — the member may well exist.
+ */
+export function memberSearchNotice(s: {
+  searchable: boolean;
+  searching: boolean;
+  failed: boolean;
+  shown: number;
+}): "searching" | "failed" | "none" | null {
+  if (!s.searchable) return null;
+  if (s.failed && !s.searching) return "failed";
+  if (s.shown > 0) return null;
+  return s.searching ? "searching" : "none";
 }
 
 /** Members matching `q`, for Add member. Each role searches through its own surface. */
@@ -221,6 +260,7 @@ const REFUSAL_COPY: Record<string, string> = {
   plan_expires_before_class: "This member's plan ends before the class.",
   // The class's Package rule accepts none of the member's packages.
   not_accepted: NOT_ACCEPTED_COPY,
+  package_refund_in_progress: "This member's package is being refunded, so it can't be used.",
   already_booked: "This member is already booked on this class.",
   class_already_started: "This class has already started.",
   class_not_found: "This class is no longer running.",
@@ -239,13 +279,13 @@ export function staffRefusalCopy(code: string | undefined): string | undefined {
  * an error: an admin may overbook, an instructor may not. Offering the waitlist
  * as well is `staffBookingPrompt` in `./class-waitlist`.
  */
-export function staffBookingRefusal(err: unknown, role: StaffRole): StaffBookingRefusal {
+export function staffBookingRefusal(err: unknown, role: StaffRole, timezone: string): StaffBookingRefusal {
   if (!(err instanceof ApiError)) return { kind: "error", message: "Network error" };
   const refused = permissionRefusal(err);
   if (refused) return { kind: "error", message: refused };
   // Staff were warned of the clash and chose not to book anyway.
   const clash = timeClashOf(err);
-  if (clash) return { kind: "error", message: timeClashRefusal(clash) };
+  if (clash) return { kind: "error", message: timeClashRefusal(clash, timezone) };
   const code = (err.body as { error?: string } | null)?.error;
   if (code === "class_full") {
     return role === "admin"

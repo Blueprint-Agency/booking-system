@@ -41,10 +41,10 @@ describe('moving a studio between deployments', () => {
     err.code === 'import_refused' && reason.test(String(err.details?.message))
 
   /** A third, empty Tenant to restore into — never one of the fixture pair. */
-  async function emptyTenant(slug: string) {
+  async function emptyTenant(slug: string, timezone = 'Asia/Singapore') {
     const [row] = await harness.db.execute<{ id: string }>(sql`
     INSERT INTO tenants (slug, name, timezone, status)
-    VALUES (${slug}, ${`Restored ${slug}`}, 'Asia/Singapore', 'active')
+    VALUES (${slug}, ${`Restored ${slug}`}, ${timezone}, 'active')
     RETURNING id
   `)
     return row!.id
@@ -53,9 +53,11 @@ describe('moving a studio between deployments', () => {
   /**
    * A studio of this test's own, with enough in it to be worth restoring.
    *
-   * Deliberately includes the two things a row count cannot check: a member who
-   * refers another (the self-reference the two-pass write exists for) and a waiver
-   * text (a `tenant_settings` column the application role may not read directly).
+   * Deliberately includes the things a row count cannot check: a member who
+   * refers another (the self-reference the two-pass write exists for), a waiver
+   * text (a `tenant_settings` column the application role may not read directly),
+   * and a scheduled PT request with its session — the two rows that name each
+   * other, which no write order satisfies and a delete must untie first.
    */
   async function studioWithData(slug: string): Promise<string> {
     const tenantId = await emptyTenant(slug)
@@ -69,15 +71,42 @@ describe('moving a studio between deployments', () => {
     INSERT INTO clients (tenant_id, auth_user_id, email, name, phone, referred_by_client_id)
     VALUES (${tenantId}, ${randomUUID()}, 'friend@restored.test', 'Referred Friend', '+6580000002', ${referrer!.id})
   `)
-    await harness.db.execute(sql`
-    INSERT INTO locations (tenant_id, name) VALUES (${tenantId}, 'The Studio')
+    const [location] = await harness.db.execute<{ id: string }>(sql`
+    INSERT INTO locations (tenant_id, name) VALUES (${tenantId}, 'The Studio') RETURNING id
   `)
     await harness.db.execute(sql`
     INSERT INTO tenant_settings (tenant_id, display_name, waiver_text)
     VALUES (${tenantId}, ${slug}, ${'The studio’s own words.'})
   `)
 
+    const [staff] = await harness.db.execute<{ id: string }>(sql`
+    INSERT INTO staff_users (tenant_id, auth_user_id, email, name, role, status)
+    VALUES (${tenantId}, ${randomUUID()}, 'coach@restored.test', 'Restored Coach', 'instructor', 'active')
+    RETURNING id
+  `)
+    await harness.db.execute(sql`INSERT INTO instructors (tenant_id, staff_user_id) VALUES (${tenantId}, ${staff!.id})`)
+    const [request] = await harness.db.execute<{ id: string }>(sql`
+    INSERT INTO pt_requests (tenant_id, client_id, location_id, session_type, status)
+    VALUES (${tenantId}, ${referrer!.id}, ${location!.id}, '1on1', 'pending')
+    RETURNING id
+  `)
+    const [session] = await harness.db.execute<{ id: string }>(sql`
+    INSERT INTO pt_sessions (tenant_id, pt_request_id, instructor_id, location_id, starts_at, ends_at, session_type,
+                             capacity_online, scheduled_at, scheduled_by_staff_id)
+    VALUES (${tenantId}, ${request!.id}, ${staff!.id}, ${location!.id}, now() + interval '2 days',
+            now() + interval '2 days 1 hour', '1on1', 1, now(), ${staff!.id})
+    RETURNING id
+  `)
+    await harness.db.execute(sql`
+    UPDATE pt_requests SET status = 'scheduled', scheduled_pt_session_id = ${session!.id} WHERE id = ${request!.id}
+  `)
+
     return tenantId
+  }
+
+  /** Strip the staff and PT rows `studioWithData` made, for a test that brings staff of its own. */
+  function withoutStaffRows(archive: { rows: Record<string, unknown[]> }) {
+    for (const table of ['instructors', 'pt_requests', 'pt_sessions']) archive.rows[table] = []
   }
 
   /**
@@ -87,7 +116,16 @@ describe('moving a studio between deployments', () => {
    * foreign keys that make a restore need an order make a delete need one too.
    */
   async function deleteTenantRows(tenantId: string) {
-    const { order } = await transfer.tenantTableOrder()
+    const { order, deferred } = await transfer.tenantTableOrder()
+    // The references no write order satisfies (a PT request and its session name
+    // each other) are untied first, as `clearStudioRows` does.
+    for (const [table, columns] of Object.entries(deferred)) {
+      await harness.db.execute(sql`
+        UPDATE ${sql.identifier(table)}
+        SET ${sql.join(columns.map(c => sql`${sql.identifier(c)} = NULL`), sql`, `)}
+        WHERE tenant_id = ${tenantId}
+      `)
+    }
     for (const table of [...order].reverse()) {
       await harness.db.execute(
         sql`DELETE FROM ${sql.identifier(table)} WHERE tenant_id = ${tenantId}`,
@@ -237,6 +275,7 @@ describe('moving a studio between deployments', () => {
     // the database itself was migrated.
     const source = await studioWithData(`oldrolesrc-${Date.now()}`)
     const archive = await transfer.exportTenant(source)
+    withoutStaffRows(archive)
     const staffId = randomUUID()
     archive.rows.staff_users = [
       {
@@ -279,11 +318,12 @@ describe('moving a studio between deployments', () => {
   })
 
   test('STF-33 an archive taken before Instructor Permissions existed restores every instructor with all three', options, async () => {
-    // Migration 0097 (#328) added `instructors.permissions`. An archive written
+    // Migration 0097 added `instructors.permissions`. An archive written
     // the day before has instructors rows without it, and must restore the way
     // the migration backfilled the database: every instructor holding all three.
     const source = await studioWithData(`prepermsrc-${Date.now()}`)
     const archive = await transfer.exportTenant(source)
+    withoutStaffRows(archive)
     const staffId = randomUUID()
     archive.rows.staff_users = [
       {
@@ -308,6 +348,55 @@ describe('moving a studio between deployments', () => {
     assert.deepEqual([...rows].map(r => r.permissions), ['{schedule_classes,take_pt_bookings,manage_rosters}'])
   })
 
+  test('TEN-48 an archive taken while inbox_items, waiver and waiver_signatures existed restores without them, and the rest of the studio comes across', options, async () => {
+    // Those three tables were dropped (#508). A backup taken the day before still
+    // lists them in its manifest and carries their rows; it must restore as a
+    // studio without them rather than be refused, and nothing is written for them.
+    const source = await studioWithData(`droppedtablessrc-${Date.now()}`)
+    const archive = await transfer.exportTenant(source)
+    const memberId = archive.rows.clients![0]!.id
+    const now = new Date().toISOString()
+    archive.rows.inbox_items = [
+      {
+        id: randomUUID(),
+        tenant_id: source,
+        type: 'client_cancellation',
+        payload: { clientId: memberId },
+        read_at: null,
+        read_by_staff_id: null,
+        created_at: now,
+      },
+    ]
+    archive.rows.waiver = [
+      { id: randomUUID(), tenant_id: source, body_html: '<p>Old waiver</p>', updated_at: now, updated_by_staff_id: null },
+    ]
+    archive.rows.waiver_signatures = [
+      { id: randomUUID(), tenant_id: source, client_id: memberId, signed_at: now },
+    ]
+    archive.manifest.tables.push('inbox_items', 'waiver', 'waiver_signatures')
+    archive.manifest.counts.inbox_items = 1
+    archive.manifest.counts.waiver = 1
+    archive.manifest.counts.waiver_signatures = 1
+
+    const old = await unpackArchive(await packArchive(archive))
+    assert.equal(old.rows.waiver_signatures?.length, 1, 'the archive on disk does carry the dropped tables')
+
+    const target = await emptyTenant(`droppedtablesdst-${Date.now()}`)
+    const summary = await transfer.importTenant(target, old)
+
+    assert.equal(summary.written.clients, archive.rows.clients!.length)
+    assert.equal(summary.written.locations, archive.rows.locations!.length)
+    for (const table of ['inbox_items', 'waiver', 'waiver_signatures']) {
+      assert.ok(!(table in summary.written), `${table} is not written`)
+    }
+    const [dropped] = await harness.db.execute<{ gone: boolean }>(sql`
+      SELECT to_regclass('public.inbox_items') IS NULL
+         AND to_regclass('public.waiver') IS NULL
+         AND to_regclass('public.waiver_signatures') IS NULL AS gone
+    `)
+    assert.equal(dropped?.gone, true, 'the three tables no longer exist')
+  })
+
   test('an archive row with no auth_user_id is refused by name', options, async () => {
     const source = await studioWithData(`noauthsrc-${Date.now()}`)
     const archive = await transfer.exportTenant(source)
@@ -329,10 +418,39 @@ describe('moving a studio between deployments', () => {
     )
   })
 
+  test('TEN-108 an archive is refused 409 archive_timezone_mismatch, naming both zones, by a studio on another zone, and writes nothing; one on the archive’s own zone restores', options, async () => {
+    const source = await studioWithData(`tzsrc-${Date.now()}`)
+    const archive = await transfer.exportTenant(source)
+    assert.equal(archive.manifest.tenant.timezone, 'Asia/Singapore')
+
+    // A studio's zone is fixed at creation, so a restore cannot move it: the
+    // archive's classes and leave days were written on the other clock.
+    const sydney = await emptyTenant(`tzsydney-${Date.now()}`, 'Australia/Sydney')
+    await assert.rejects(
+      () => transfer.importTenant(sydney, archive),
+      (err: { status?: number; code?: string; details?: { message?: string } }) =>
+        err.status === 409 &&
+        err.code === 'archive_timezone_mismatch' &&
+        /Asia\/Singapore/.test(String(err.details?.message)) &&
+        /Australia\/Sydney/.test(String(err.details?.message)),
+    )
+    const [after] = await harness.db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM clients WHERE tenant_id = ${sydney}`,
+    )
+    assert.equal(after!.n, 0, 'nothing was written')
+
+    const singapore = await emptyTenant(`tzsg-${Date.now()}`)
+    await transfer.importTenant(singapore, archive)
+    const [restored] = await harness.db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM clients WHERE tenant_id = ${singapore}`,
+    )
+    assert.equal(restored!.n, 2, 'the studio on the archive’s own zone gets its members')
+  })
+
   test('a studio copies into a second one beside it', options, async () => {
     // The ordinary operator flow: export studio A, create studio B, import into
-    // B — with A still on the platform the whole time. It used to break on the
-    // first platform-wide unique key it met.
+    // B — with A still on the platform the whole time. It must not break on the
+    // first platform-wide unique key it meets.
     const source = await studioWithData(`copysrc-${Date.now()}`)
     const archive = await transfer.exportTenant(source)
 
@@ -358,9 +476,9 @@ describe('moving a studio between deployments', () => {
       assert.ok(!originals.has(row.id), 'a copied row must not reuse the original row s id')
     }
 
-    // The login a member signs in with never travels in an archive (#229): each
+    // The login a member signs in with never travels in an archive: each
     // copied member names the login their email has in the client pool at the
-    // copy — logins are per studio (#231) — not the id the archive carried.
+    // copy — logins are per studio — not the id the archive carried.
     const accounts = await harness.db.execute<{ email: string; auth_user_id: string; login_id: string | null }>(sql`
     SELECT c.email, c.auth_user_id, u.id AS login_id
     FROM clients c LEFT JOIN client_auth_users u ON u.email = lower(c.email) AND u.tenant_id = c.tenant_id
@@ -388,6 +506,165 @@ describe('moving a studio between deployments', () => {
       sql`SELECT count(*)::int AS n FROM clients WHERE tenant_id = ${source}`,
     )
     assert.equal(before?.n, originals.size)
+  })
+
+  test('SUP-39 a studio\'s Entities travel in its archive: restored in place they keep their ids, copied beside it they are new rows with the same names, slugs, order and archived state', options, async () => {
+    const source = await studioWithData(`entsrc-${Date.now()}`)
+    await harness.db.execute(sql`
+      INSERT INTO entities (tenant_id, name, slug, position, archived_at) VALUES
+        (${source}, 'Yoga', 'yoga', 0, NULL),
+        (${source}, 'Pilates', 'pilates', 1, NULL),
+        (${source}, 'Barre', 'barre', 2, now())
+    `)
+    const archive = await transfer.exportTenant(source)
+    assert.deepEqual(archive.rows.entities!.map(r => r.name).sort(), ['Barre', 'Pilates', 'Yoga'])
+    assert.equal(archive.manifest.counts.entities, 3, 'the manifest counts them')
+    for (const row of archive.rows.entities!) assert.equal(row.tenant_id, source)
+
+    const lines = (tenantId: string) =>
+      harness.db.execute<{ id: string; name: string; slug: string; position: number; archived: boolean }>(sql`
+        SELECT id, name, slug, position, archived_at IS NOT NULL AS archived
+        FROM entities WHERE tenant_id = ${tenantId} ORDER BY position
+      `)
+    const original = [...(await lines(source))]
+    assert.deepEqual(original.map(r => [r.name, r.slug, r.position, r.archived]), [
+      ['Yoga', 'yoga', 0, false],
+      ['Pilates', 'pilates', 1, false],
+      ['Barre', 'barre', 2, true],
+    ])
+
+    // Beside the source: new rows, the same lines.
+    const copy = await emptyTenant(`entcopy-${Date.now()}`)
+    await transfer.importTenant(copy, archive)
+    const copied = [...(await lines(copy))]
+    assert.deepEqual(
+      copied.map(r => [r.name, r.slug, r.position, r.archived]),
+      original.map(r => [r.name, r.slug, r.position, r.archived]),
+    )
+    const originalIds = new Set(original.map(r => r.id))
+    for (const row of copied) assert.ok(!originalIds.has(row.id), 'a copied Entity is its own row')
+    assert.deepEqual([...(await lines(source))], original, 'the source is untouched')
+
+    // In place: emptied and put back, under the ids they had.
+    await deleteTenantRows(source)
+    assert.equal((await lines(source)).length, 0)
+    await transfer.importTenant(source, archive)
+    assert.deepEqual([...(await lines(source))], original)
+  })
+
+  test('SUP-40 an archive taken before Entities existed restores a studio with one Entity, "All classes", and one that carries its own is not given a second', options, async () => {
+    const source = await studioWithData(`entoldsrc-${Date.now()}`)
+    const archive = await transfer.exportTenant(source)
+    // The archive as it was before the table: no `entities` in it at all.
+    delete archive.rows.entities
+    archive.manifest.tables = archive.manifest.tables.filter(t => t !== 'entities')
+    delete archive.manifest.counts.entities
+
+    const target = await emptyTenant(`entolddst-${Date.now()}`)
+    const summary = await transfer.importTenant(target, archive)
+    assert.equal(summary.written.entities, 1)
+    const restored = await harness.db.execute<{ name: string; slug: string; position: number; archived: boolean }>(sql`
+      SELECT name, slug, position, archived_at IS NOT NULL AS archived FROM entities WHERE tenant_id = ${target}
+    `)
+    assert.deepEqual([...restored], [{ name: 'All classes', slug: 'all-classes', position: 0, archived: false }])
+
+    // An archive that has its own — renamed, say — keeps exactly those.
+    const owned = await studioWithData(`entownsrc-${Date.now()}`)
+    await harness.db.execute(sql`INSERT INTO entities (tenant_id, name, slug, position) VALUES (${owned}, 'Yoga', 'yoga', 0)`)
+    const own = await transfer.exportTenant(owned)
+    const ownTarget = await emptyTenant(`entowndst-${Date.now()}`)
+    await transfer.importTenant(ownTarget, own)
+    const names = await harness.db.execute<{ name: string }>(sql`SELECT name FROM entities WHERE tenant_id = ${ownTarget}`)
+    assert.deepEqual([...names].map(r => r.name), ['Yoga'])
+  })
+
+  test('SUP-41 each Class Type travels with its Entity: restored in place under the same ids, copied beside the source onto the copy’s own Entity of the same name, a sub-type with its parent’s', options, async () => {
+    const source = await studioWithData(`ctesrc-${Date.now()}`)
+    const [yoga] = await harness.db.execute<{ id: string }>(sql`
+      INSERT INTO entities (tenant_id, name, slug, position) VALUES (${source}, 'Yoga', 'yoga', 0) RETURNING id`)
+    const [pilates] = await harness.db.execute<{ id: string }>(sql`
+      INSERT INTO entities (tenant_id, name, slug, position) VALUES (${source}, 'Pilates', 'pilates', 1) RETURNING id`)
+    const [mat] = await harness.db.execute<{ id: string }>(sql`
+      INSERT INTO class_types (tenant_id, name, entity_id) VALUES (${source}, 'Mat', ${pilates!.id}) RETURNING id`)
+    await harness.db.execute(sql`
+      INSERT INTO class_types (tenant_id, name, entity_id, parent_id) VALUES (${source}, 'Mat Basics', ${pilates!.id}, ${mat!.id})`)
+    await harness.db.execute(sql`INSERT INTO class_types (tenant_id, name, entity_id) VALUES (${source}, 'Hatha', ${yoga!.id})`)
+    const archive = await transfer.exportTenant(source)
+
+    const placed = (tenantId: string) =>
+      harness.db.execute<{ id: string; name: string; entity_id: string; entity: string }>(sql`
+        SELECT ct.id, ct.name, ct.entity_id, e.name AS entity
+        FROM class_types ct JOIN entities e ON e.id = ct.entity_id AND e.tenant_id = ct.tenant_id
+        WHERE ct.tenant_id = ${tenantId} ORDER BY ct.name`)
+    const shape = (rows: Iterable<{ name: string; entity: string }>) => [...rows].map(r => [r.name, r.entity])
+    const original = [...(await placed(source))]
+    assert.deepEqual(shape(original), [['Hatha', 'Yoga'], ['Mat', 'Pilates'], ['Mat Basics', 'Pilates']])
+
+    // Beside the source: new rows, each in the copy's Entity of the same name.
+    const copy = await emptyTenant(`ctecopy-${Date.now()}`)
+    await transfer.importTenant(copy, archive)
+    const copied = [...(await placed(copy))]
+    assert.deepEqual(shape(copied), shape(original))
+    const originalEntityIds = new Set(original.map(r => r.entity_id))
+    for (const row of copied) assert.ok(!originalEntityIds.has(row.entity_id), 'the copy points at its own Entity')
+
+    // In place: emptied and put back, under the ids they had.
+    await deleteTenantRows(source)
+    await transfer.importTenant(source, archive)
+    assert.deepEqual([...(await placed(source))], original)
+  })
+
+  test('CPS-15 a studio copied beside its source gets a ClassPass address of its own, with no Gmail code', options, async () => {
+    const source = await studioWithData(`cpsrc-${Date.now()}`)
+    await harness.db.execute(sql`
+    INSERT INTO classpass_settings (tenant_id, address_token, enabled, gmail_confirmation_code, gmail_confirmation_link, gmail_confirmation_at)
+    VALUES (${source}, ${randomUUID().replace(/-/g, '')}, true, '493017286', 'https://mail-settings.google.com/mail/vf-%5Bx%5D-y', now())
+  `)
+    const archive = await transfer.exportTenant(source)
+    assert.equal(archive.rows.classpass_settings?.length, 1, 'the settings travel with the studio')
+
+    const target = await emptyTenant(`cpdst-${Date.now()}`)
+    await transfer.importTenant(target, archive)
+
+    const rows = await harness.db.execute<{
+      tenant_id: string
+      address_token: string
+      enabled: boolean
+      gmail_confirmation_code: string | null
+      gmail_confirmation_link: string | null
+    }>(
+      sql`SELECT tenant_id, address_token, enabled, gmail_confirmation_code, gmail_confirmation_link FROM classpass_settings WHERE tenant_id IN (${source}, ${target})`,
+    )
+    const copy = rows.find(r => r.tenant_id === target)
+    const original = rows.find(r => r.tenant_id === source)
+    assert.ok(copy && original)
+    assert.notEqual(copy.address_token, original.address_token, 'the copy never shares an address with its source')
+    assert.equal(copy.enabled, true)
+    assert.equal(copy.gmail_confirmation_code, null)
+    assert.equal(copy.gmail_confirmation_link, null)
+    assert.equal(original.gmail_confirmation_code, '493017286', 'the source is untouched')
+  })
+
+  test("CPS-27 a studio's ClassPass location mappings travel with it, each still naming its own copy of the Location", options, async () => {
+    const source = await studioWithData(`cplsrc-${Date.now()}`)
+    await harness.db.execute(sql`
+    INSERT INTO classpass_location_mappings (tenant_id, location_name, location_id)
+    SELECT tenant_id, 'northwind - harbour', id FROM locations WHERE tenant_id = ${source}
+  `)
+    const archive = await transfer.exportTenant(source)
+    const target = await emptyTenant(`cpldst-${Date.now()}`)
+    await transfer.importTenant(target, archive)
+
+    const rows = await harness.db.execute<{ tenant_id: string; location_name: string; location_tenant: string }>(sql`
+    SELECT m.tenant_id, m.location_name, l.tenant_id AS location_tenant
+    FROM classpass_location_mappings m JOIN locations l ON l.id = m.location_id
+    WHERE m.tenant_id IN (${source}, ${target})
+  `)
+    const copy = rows.find(r => r.tenant_id === target)
+    assert.ok(copy, 'the mapping is restored')
+    assert.equal(copy.location_name, 'northwind - harbour')
+    assert.equal(copy.location_tenant, target, "the copy's mapping names the copy's Location, not the source's")
+    assert.equal(rows.filter(r => r.tenant_id === source).length, 1, 'the source keeps its own')
   })
 
   test('one archive restores into two studios, even with the source gone', options, async () => {
@@ -423,7 +700,7 @@ describe('moving a studio between deployments', () => {
   })
 
   test('INV-14 a studio restored from its archive keeps its Receipts and their numbers, and its next Receipt takes the next number', options, async () => {
-    // Receipt numbers run on per studio with no gaps (#380). The counter is a
+    // Receipt numbers run on per studio with no gaps. The counter is a
     // studio row like any other: emptied with the studio, and only the archive
     // can bring it back. Without it the next sale would be numbered 1 again.
     const receipts = receiptFixtures(harness)
@@ -468,7 +745,7 @@ describe('moving a studio between deployments', () => {
   })
 
   test('INV-45 a studio restored from its archive keeps its receipt details; an archive made before it had any leaves the studio’s own', options, async () => {
-    // The receipt details (#391) are what the studio's next Receipt carries: a
+    // The receipt details are what the studio's next Receipt carries: a
     // restore that dropped them would number it R- and print none of them.
     const detailsAt = async (tenantId: string) => {
       const [row] = await harness.db.execute<Record<string, string | null>>(sql`

@@ -17,7 +17,7 @@ import {
 } from '../../db/schema'
 import { computeEventState, type EventState } from '../policy/event-state'
 import { combinedInstructorIds } from './lineup'
-import { attendanceCapacity, countSeatsByClass, seatsOf, type SeatCounts } from '../bookings/seats'
+import { attendanceCapacity, countSeatsByClass, SEAT_HOLDING_STATES, seatsOf, type SeatCounts } from '../bookings/seats'
 import { waitingCounts } from '../waitlist/line'
 import { now as clockNow } from '../../lib/clock'
 
@@ -57,15 +57,29 @@ export interface ScheduleEntryRow {
   dayCount: number | null
   /** The Class Series a class was created by; null for anything else. */
   seriesId: string | null
+  /**
+   * A class's Class Type's Entity (null for a class whose type has none yet).
+   * Null for every other kind: a workshop belongs to no Entity, and a private or
+   * corporate session is not filed by one on the schedule.
+   */
+  entityId: string | null
 }
 
-export interface ListScheduleOptions {
+interface ListScheduleOptions {
   from?: Date
   to?: Date
   type?: ScheduleKind
   instructorId?: string
   classTypeId?: string
   locationId?: string
+  /**
+   * An Entity id. Narrows classes only, by their Class Type's Entity: workshops,
+   * private sessions and corporate sessions stay in view under every Entity (so
+   * unlike `classTypeId`, it does not switch workshops or corporate sessions off).
+   * An id that is no Entity of the studio's leaves no classes. An archived
+   * Entity's id is accepted: its past classes are still on the schedule.
+   */
+  entityId?: string
 }
 
 function firstNameOf(full: string): string {
@@ -102,11 +116,13 @@ export async function listSchedule(
     }
     if (opts.classTypeId) conds.push(eq(classes.classTypeId, opts.classTypeId))
     if (opts.locationId) conds.push(eq(classes.locationId, opts.locationId))
+    if (opts.entityId) conds.push(eq(classTypes.entityId, opts.entityId))
 
     const rows = await db
       .select({
         id: classes.id,
         classTypeId: classes.classTypeId,
+        entityId: classTypes.entityId,
         className: classTypes.name,
         instructorId: classes.mainInstructorId,
         locationId: classes.locationId,
@@ -178,6 +194,7 @@ export async function listSchedule(
         dayIndex: null,
         dayCount: null,
         seriesId: r.seriesId,
+        entityId: r.entityId ?? null,
       })
     }
   }
@@ -303,13 +320,15 @@ export async function listSchedule(
         dayIndex: r.ord,
         dayCount: dayCountMap.get(r.workshopId) ?? 1,
         seriesId: null,
+        entityId: null,
       })
     }
   }
 
   // ---- pt sessions -----------------------------------------------------------
+  // A cancelled one stays listed, marked by its event state, as a cancelled class does.
   if (wantPt) {
-    const conds = [eq(ptSessions.tenantId, tenantId), eq(ptSessions.lifecycle, 'active')]
+    const conds = [eq(ptSessions.tenantId, tenantId)]
     if (opts.from) conds.push(gte(ptSessions.endsAt, opts.from))
     if (opts.to) conds.push(lt(ptSessions.startsAt, opts.to))
     if (opts.instructorId) conds.push(eq(ptSessions.instructorId, opts.instructorId))
@@ -347,6 +366,25 @@ export async function listSchedule(
             ),
           )
       : []
+    // The seats still held, as a class counts its own: a cancelled session reads
+    // 0 of its places, a 2on1 whose partner left reads 1 of 2, and one whose
+    // partner never came still reads 2.
+    // The names above stay as the session was made, so its label still says who
+    // it was for.
+    const bookedRows = ids.length
+      ? await db
+          .select({ ptSessionId: bookings.ptSessionId, cnt: sql<number>`count(*)::int` })
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.tenantId, tenantId),
+              inArray(bookings.ptSessionId, ids),
+              inArray(bookings.state, SEAT_HOLDING_STATES),
+            ),
+          )
+          .groupBy(bookings.ptSessionId)
+      : []
+    const bookedBySession = new Map(bookedRows.map(r => [r.ptSessionId, r.cnt]))
     const namesBySession = new Map<string, string[]>()
     for (const r of clientLinks) {
       const list = namesBySession.get(r.ptSessionId) ?? []
@@ -358,6 +396,7 @@ export async function listSchedule(
       const names = namesBySession.get(r.id) ?? []
       out.push({
         kind: 'pt',
+        entityId: null,
         id: r.id,
         workshopId: null,
         label: `Private · ${names.join(' + ') || 'Unknown'}`,
@@ -370,7 +409,7 @@ export async function listSchedule(
         startsAt: r.startsAt.toISOString(),
         endsAt: r.endsAt.toISOString(),
         capacity: attendanceCapacity(r),
-        bookedCount: names.length,
+        bookedCount: bookedBySession.get(r.id) ?? 0,
         seats: null,
         waiting: null,
         eventState: computeEventState({
@@ -449,6 +488,7 @@ export async function listSchedule(
       const supporting = supportingBySession.get(r.id) ?? []
       out.push({
         kind: 'corporate',
+        entityId: null,
         id: r.id,
         workshopId: null,
         label: r.packageName,

@@ -1,8 +1,10 @@
 import { buildEmailTemplates } from '../../../src/db/seed/email-copy'
 import { parseOriginPatterns, tenantOriginFor } from '../../../src/lib/origin'
 import { joinName, splitName } from '../../../src/lib/name'
+import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
 import type { StudioConfig } from './config'
+import { mapOtherEntities } from './entities'
 import { idsFor, secretToken } from './ids'
 import { mapHistory, type MappedHistory } from './history'
 import { configLookups } from './lookups'
@@ -204,8 +206,22 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     return row
   })
 
+  // The studio's one Entity. A Mindbody studio is one Entity as far as this
+  // export can tell, so everything it creates (Class Types, and the packages
+  // that name this id too) lands in it. Its name is the config's `entityName`:
+  // the generic default every studio starts with, unless the studio already
+  // calls its line of practice something. The studio renames and splits it from
+  // settings. Carried in the archive, because the archive is built offline, the
+  // importer refuses a studio that already has rows, and so the studio it is
+  // restored into arrives with no Entity of its own.
+  const entitySlug = slugForEntityName(config.entityName)
+  const entityId = id('entity', entitySlug)
+  const entities: Row[] = [
+    { id: entityId, tenant_id: tenantId, name: config.entityName, slug: entitySlug, position: 0, archived_at: null },
+  ]
+
   const classTypes: Row[] = config.classTypes.map(t => {
-    const row = { id: id('class-type', t.name.trim().toLowerCase()), tenant_id: tenantId, name: t.name }
+    const row = { id: id('class-type', t.name.trim().toLowerCase()), tenant_id: tenantId, name: t.name, entity_id: entityId }
     for (const name of [t.name, ...t.mindbodyNames]) ids.class_types![name] = row.id
     return row
   })
@@ -462,6 +478,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     balances: reports.balances,
     config,
     tenantId,
+    entityId,
     id,
     ids,
     memberNames,
@@ -481,6 +498,8 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
 
   // `validateConfig` has already refused a config whose owner is not among the staff.
   if (!ownerId) throw new Error('the owner is not among the staff coming across')
+  // The studio's other Entities, after the first: new, with nothing of the export in them.
+  const others = mapOtherEntities({ config, tenantId, id, ownerId })
   // One coder for the whole archive: a booking reference is unique within a
   // studio, and a class seat, a workshop place and a visit years ago all share
   // that one namespace.
@@ -497,7 +516,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   const ensurePtType = () => {
     if (!ptTypeId) {
       ptTypeId = id('class-type', ptTypeKey)
-      ptClassTypes.push({ id: ptTypeId, tenant_id: tenantId, name: config.ptClassType, archived_at: null })
+      ptClassTypes.push({ id: ptTypeId, tenant_id: tenantId, name: config.ptClassType, entity_id: entityId, archived_at: null })
       ids.class_types![config.ptClassType] = ptTypeId
     }
     return ptTypeId
@@ -629,17 +648,20 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   // Parents first, as an export writes them — the importer orders by the
   // schema, but a person reading the zip reads it in this order.
   const rows: Record<string, Row[]> = {
+    entities: [...entities, ...others.entities],
     locations,
     rooms,
-    class_types: [...classTypes, ...ptClassTypes],
+    class_types: [...classTypes, ...ptClassTypes, ...others.classTypes],
     staff_users: staffUsers,
     instructors: [...instructors, ...extraInstructors.values()],
     staff_invitations: invitations,
     clients,
     // Provider-less, and only a past sale that was returned: the Refund hangs from it.
     purchases: history.purchases,
-    class_packages: packages.classPackages,
-    pt_packages: packages.ptPackages,
+    class_packages: [...packages.classPackages, ...others.classPackages],
+    pt_packages: [...packages.ptPackages, ...others.ptPackages],
+    // A launch price on another Entity's package: after the packages it names.
+    promotions: others.promotions,
     client_packages: [...packages.clientPackages, ...history.clientPackages],
     class_series: schedule.classSeries,
     classes: [...history.classes, ...schedule.classes],
@@ -812,7 +834,7 @@ export function renderPreflight(p: Preflight): string {
   return `${lines.join('\n')}\n`
 }
 
-export type LiveAutopay = Omit<AutopayRow, 'date'> & { next: string; runs: number }
+type LiveAutopay = Omit<AutopayRow, 'date'> & { next: string; runs: number }
 
 /**
  * Autopay Detail lists every run due in the next 12 months, so a monthly

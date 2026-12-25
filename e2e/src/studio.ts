@@ -132,6 +132,22 @@ export function studio(): Studio {
 }
 
 /**
+ * The studio's time zone, as the apps themselves learn it: from the public slug
+ * lookup both proxies make on every request (`tenants.timezone`). The studio
+ * command's output does not carry it, so a journey that must read a time on the
+ * studio's clock asks the same place the member app does.
+ */
+export async function studioTimezone(request: APIRequestContext): Promise<string> {
+  const { slug, urls } = studio()
+  const res = await request.get(`${urls.api}/public/tenants/by-slug/${slug}`)
+  if (!res.ok()) throw new Error(`the slug lookup for ${slug} was refused (${res.status()}): ${await res.text()}`)
+  const body = (await res.json()) as { tenant?: { timezone?: string } }
+  const zone = body.tenant?.timezone
+  if (!zone) throw new Error(`the slug lookup for ${slug} named no time zone`)
+  return zone
+}
+
+/**
  * Give this page's API calls an address of its own, as a member or staff
  * member on their own device has.
  *
@@ -181,7 +197,7 @@ export async function visitSignedOut(page: Page): Promise<void> {
 /**
  * Finish signing a member in on the member app's own /login form, which the
  * page is already on: the email, then the password once the app says this
- * account has one (#173). For the journeys whose point is where sign-in sends
+ * account has one. For the journeys whose point is where sign-in sends
  * the member next; the rest start signed in (`signInMember`).
  */
 export async function completeMemberLogin(page: Page, member: { email: string }): Promise<void> {
@@ -215,7 +231,7 @@ export async function setStudioFlag(request: APIRequestContext, key: string, ena
 
 /**
  * Sign a staff member in through the portal's own form: the email first, and
- * the password once the portal says this account has one (#227).
+ * the password once the portal says this account has one.
  */
 export async function signInStaff(page: Page, person: { email: string }): Promise<void> {
   const { urls, staff } = studio()

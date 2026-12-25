@@ -6,9 +6,9 @@ import { releaseExpiredFormerSlugs } from '../services/tenants/former-slugs'
 import { suspendEndedTerms } from '../services/tenants/term'
 import { SLOT_CRON, isDailySlot } from './local-time'
 import { expireStaleSessions, completeEndedPtSessions } from '../services/pt-sessions/cancel'
-import { expirePackages, sendLapsingAlerts, sendExpiredNotifications } from '../services/packages/expire'
-import { flagExpiredWaivers } from '../services/waiver'
+import { expirePackages, sendLapsingAlerts } from '../services/packages/expire'
 import { expireWaitlists } from '../services/waitlist/line'
+import { pruneStaffUpdates } from '../services/attention/updates'
 import { sendCheckInNags } from '../services/bookings/check-in-nag'
 import { loadFeatureFlags } from '../services/feature-flags'
 import { now } from '../lib/clock'
@@ -137,12 +137,13 @@ export const scheduledJobs = {
   // Daily 01:00 tenant-local — package expiry
   expirePackages: dailyTenantJob('expirePackages', 1, expirePackages),
 
-  // Daily 08:00 tenant-local — lapsing + expired notifications
-  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts),
-  sendExpiredNotifications: dailyTenantJob('sendExpiredNotifications', 8, sendExpiredNotifications),
+  // Daily 03:00 tenant-local — staff Updates older than 90 days are deleted;
+  // the list stays relevant and the table small. Needs action items need no job:
+  // they are derived.
+  pruneStaffUpdates: dailyTenantJob('pruneStaffUpdates', 3, pruneStaffUpdates),
 
-  // Daily 02:00 tenant-local — flag clients with stale waiver signature
-  flagExpiredWaivers: dailyTenantJob('flagExpiredWaivers', 2, flagExpiredWaivers),
+  // Daily 08:00 tenant-local — lapsing-package reminders
+  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts),
 
   // Nightly, platform-wide — release renamed studios' old slugs whose redirect
   // window has ended. Not per tenant: `former_slugs` is platform data with no
@@ -168,9 +169,8 @@ export async function registerJobs() {
   cron.schedule('*/5 * * * *', scheduledJobs.expireWaitlists)
   cron.schedule(SLOT_CRON, scheduledJobs.sendCheckInNags)
   cron.schedule(SLOT_CRON, scheduledJobs.expirePackages)
+  cron.schedule(SLOT_CRON, scheduledJobs.pruneStaffUpdates)
   cron.schedule(SLOT_CRON, scheduledJobs.sendLapsingAlerts)
-  cron.schedule(SLOT_CRON, scheduledJobs.sendExpiredNotifications)
-  cron.schedule(SLOT_CRON, scheduledJobs.flagExpiredWaivers)
   cron.schedule('0 3 * * *', scheduledJobs.releaseExpiredFormerSlugs, { timezone: 'UTC' })
   cron.schedule(SLOT_CRON, scheduledJobs.suspendEndedTerms)
 }

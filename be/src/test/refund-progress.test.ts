@@ -6,14 +6,14 @@ import { memberFixtures } from './member-fixtures'
 import { ownAccountId, type StripeFake } from './stripe-fake'
 
 /**
- * What the portal's Refund screens are told (#275).
+ * What the portal's Refund screens are told.
  *
  * A Refund lands only when the provider's `charge.refunded` does. Until then the
- * payment row still reads `succeeded`, so the member page showed it as Paid and
- * offered the Refund again. And a Refund over two payments that failed on the
- * second left the first returned with nothing on the page to say so. Against a
- * real database, because both are about what a second read sees after the
- * first request has committed.
+ * payment row still reads `succeeded`, so the member page must not show it as
+ * Paid and offer the Refund again. And a Refund over two payments that fails on
+ * the second must leave the page saying the first was returned. Against a real
+ * database, because both are about what a second read sees after the first
+ * request has committed.
  */
 
 const DAY = 24 * 60 * 60 * 1000
@@ -114,7 +114,7 @@ describe('the state of a Refund between the button and the webhook', { skip: int
     const { installStripeFake } = await import('./stripe-fake')
     fake = installStripeFake()
     // The studio's own account — where every payment here was taken, and the
-    // only account a Refund can be issued on (#293).
+    // only account a Refund can be issued on.
     fake.ownAccount(harness.tenants.one)
     const [staff] = await harness.db
       .insert(schema.staffUsers)
@@ -201,6 +201,22 @@ describe('the state of a Refund between the button and the webhook', { skip: int
     const asked = fake.callsTo('refunds.create').map(c => (c.args[0] as { payment_intent: string }).payment_intent)
     assert.deepStrictEqual(asked, [m.intents[1]], 'only the payment not yet returned is asked for')
     assert.strictEqual((await stateOf(m)).progress, 'processing')
+  })
+
+  test('RFD-25 once one of two payments is back and the other is still held, the Refund names only the money still held, and the Purchase stays paid', async () => {
+    const m = await paidPackage(['100.00', '50.00'])
+
+    await refundsSvc.unwindRefund(m.intents[0]!, tenantId)
+
+    const state = await stateOf(m)
+    assert.strictEqual(state.amountSgd, '50.00')
+    assert.strictEqual(state.refundable, true)
+    assert.strictEqual(state.paymentCount, 1)
+    const [purchase] = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.id, m.purchaseId))
+    assert.strictEqual(purchase!.status, 'paid', 'a half-done Refund reopens nothing')
+    assert.strictEqual(purchase!.amountPaidSgd, '50.00')
+    const [pkg] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.id, m.clientPackageId))
+    assert.strictEqual(pkg!.active, true, 'and voids nothing')
   })
 
   test('RFD-14 a Refund Stripe accepted and never confirmed stops blocking the button after a day', async () => {

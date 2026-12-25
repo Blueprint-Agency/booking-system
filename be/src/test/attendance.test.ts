@@ -14,7 +14,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /**
- * Attendance over real HTTP (#216): who may mark a booking attended or a
+ * Attendance over real HTTP: who may mark a booking attended or a
  * no-show, on which sessions, what that does to the member's credit, and when a
  * session's check-in counts as finished.
  *
@@ -267,7 +267,6 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     const ours = `%@${DOMAIN}`
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staffIds = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM check_ins WHERE booking_id IN (SELECT id FROM bookings WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
@@ -349,7 +348,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await checkInsOf(bookingId)).length, 1)
   })
 
-  test("CHK-04 the main instructor marks their started class's booking attended and undoes it; they have no no-show action", async () => {
+  test("CHK-04 the main instructor marks their started class's booking attended and undoes it; the admin's no-show route is not theirs", async () => {
     const ed = await member(one, 'Ed Taught')
     const { bookingId } = await bookStarted(ed, teacherAtOne)
 
@@ -370,8 +369,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal(row.checkInState, 'pending')
     assert.equal((await checkInsOf(bookingId)).length, 0)
 
-    // No no-show under the instructor portal, and the admin one is not theirs.
-    assert.equal((await noShow(teacherAtOne, bookingId, 'instructor')).status, 404)
+    // Their own no-show is CHK-35's; the admin route is not theirs.
     assert.equal((await noShow(teacherAtOne, bookingId)).status, 403)
     row = await bookingRow(bookingId)
     assert.equal(row.state, 'confirmed')
@@ -427,6 +425,196 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     // A no-show twice is refused, and still returns nothing.
     assert.equal((await noShow(adminAtOne, bookingId)).status, 409)
     assert.equal(await creditsLeft(gi), 9)
+  })
+
+  test('CHK-33 a booking cancelled, or already a no-show, is refused a no-show as not_confirmed, and nothing moves', async () => {
+    const da = await member(one, 'Da Refused')
+    const absent = await bookStarted(da, teacherAtOne)
+    assert.equal((await noShow(adminAtOne, absent.bookingId)).status, 200)
+    const gone = await bookStarted(da, teacherAtOne)
+    const cancel = await post(`/api/v1/portal/admin/bookings/${gone.bookingId}/cancel`, adminAtOne.headers, { credit: 'return' })
+    assert.equal(cancel.status, 200, JSON.stringify(cancel.body))
+
+    for (const { bookingId } of [absent, gone]) {
+      const was = await snapshot(da, bookingId)
+      const res = await noShow(adminAtOne, bookingId)
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'not_confirmed')
+      assert.deepEqual(await snapshot(da, bookingId), was)
+    }
+  })
+
+  test('CHK-31 a booking checked in cannot be marked a no-show until its check-in is undone', async () => {
+    const ab = await member(one, 'Ab Attended')
+    const { bookingId } = await bookStarted(ab, teacherAtOne)
+    assert.equal((await tick(adminAtOne, bookingId, true)).status, 200)
+    const attended = await snapshot(ab, bookingId)
+
+    // In the room and absent at once is no record: refused, as a cancel of an
+    // attended booking is, and nothing moves.
+    const refused = await noShow(adminAtOne, bookingId)
+    assert.equal(refused.status, 409, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'booking_attended')
+    assert.deepEqual(await snapshot(ab, bookingId), attended)
+
+    // Undo the tick, and the no-show is the desk's to make.
+    assert.equal((await tick(adminAtOne, bookingId, false)).status, 200)
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+    const row = await bookingRow(bookingId)
+    assert.equal(row.state, 'no_show')
+    assert.equal(row.checkInState, 'no_show')
+    assert.equal((await checkInsOf(bookingId)).length, 0)
+    assert.equal(await creditsLeft(ab), 9)
+  })
+
+  test('CHK-32 undoing a no-show puts the booking back to booked and not checked in, the credit still spent', async () => {
+    const cb = await member(one, 'Cb Undone')
+    const { bookingId } = await bookStarted(cb, teacherAtOne)
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+
+    const undone = await tick(teacherAtOne, bookingId, false, 'instructor')
+    assert.equal(undone.status, 200, JSON.stringify(undone.body))
+    assert.equal(undone.body.check_in_state, 'pending')
+    const row = await bookingRow(bookingId)
+    assert.equal(row.state, 'confirmed', 'no longer a no-show anywhere it is counted')
+    assert.equal(row.checkInState, 'pending')
+    assert.equal(row.refundOutcome, 'n_a', 'nothing forfeited by a no-show that was taken back')
+    assert.equal(await creditsLeft(cb), 9)
+    assert.deepEqual(await ledger(cb), [])
+    assert.equal((await cancellationsOf(bookingId)).length, 0)
+
+    // It can be marked again, either way.
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+  })
+
+  test('CHK-35 the main instructor marks a no-show on their started class and undoes it: the credit stays spent and the history names them', async () => {
+    // A permission this needs none of: attendance is part of teaching.
+    await harness.db.update(schema.instructors).set({ permissions: [] }).where(eq(schema.instructors.staffUserId, teacherAtOne.staffId))
+    try {
+      const dee = await member(one, 'Dee Absent')
+      const classId = await addClass(one, 3 * DAY, teacherAtOne)
+      const { bookingId } = await book(dee, classId)
+
+      const early = await noShow(teacherAtOne, bookingId, 'instructor')
+      assert.equal(early.status, 422, JSON.stringify(early.body))
+      assert.equal(early.body.error, 'session_not_started')
+
+      await moveClass(classId, -HOUR)
+      assert.equal((await tick(teacherAtOne, bookingId, true, 'instructor')).status, 200)
+      const attended = await noShow(teacherAtOne, bookingId, 'instructor')
+      assert.equal(attended.status, 409, JSON.stringify(attended.body))
+      assert.equal(attended.body.error, 'booking_attended')
+      assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+
+      const marked = await noShow(teacherAtOne, bookingId, 'instructor')
+      assert.equal(marked.status, 200, JSON.stringify(marked.body))
+      let row = await bookingRow(bookingId)
+      assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['no_show', 'no_show', 'forfeited'])
+      assert.equal(await creditsLeft(dee), 9)
+      assert.equal((await cancellationsOf(bookingId)).length, 0)
+      const moved = (
+        await harness.db.select().from(schema.creditMovements).where(eq(schema.creditMovements.bookingId, bookingId))
+      ).filter(m => m.cause === 'no_show')
+      assert.deepEqual(
+        moved.map(m => [m.delta, m.actor, m.actedByStaffId]),
+        [[0, 'staff', teacherAtOne.staffId]],
+      )
+
+      const again = await noShow(teacherAtOne, bookingId, 'instructor')
+      assert.equal(again.status, 409, JSON.stringify(again.body))
+      assert.equal(again.body.error, 'not_confirmed')
+
+      assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+      row = await bookingRow(bookingId)
+      assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['confirmed', 'pending', 'n_a'])
+      assert.equal(await creditsLeft(dee), 9)
+    } finally {
+      await harness.db
+        .update(schema.instructors)
+        .set({ permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
+        .where(eq(schema.instructors.staffUserId, teacherAtOne.staffId))
+    }
+  })
+
+  test("CHK-36 an instructor is refused a no-show, or its undo, on another instructor's class, even one they support, and a no-show on a private session or workshop, even their own", async () => {
+    const eli = await member(one, 'Eli Theirs')
+    const { bookingId, classId } = await bookStarted(eli, otherTeacherAtOne)
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: one.id, classId, instructorId: teacherAtOne.staffId })
+    const untouched = await snapshot(eli, bookingId)
+    const refused = await noShow(teacherAtOne, bookingId, 'instructor')
+    assert.equal(refused.status, 403, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'not_your_session')
+    assert.deepEqual(await snapshot(eli, bookingId), untouched)
+
+    assert.equal((await noShow(adminAtOne, bookingId)).status, 200)
+    const absent = await snapshot(eli, bookingId)
+    for (const res of [
+      await noShow(teacherAtOne, bookingId, 'instructor'),
+      await tick(teacherAtOne, bookingId, false, 'instructor'),
+    ]) {
+      assert.equal(res.status, 403, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'not_your_session')
+    }
+    assert.deepEqual(await snapshot(eli, bookingId), absent)
+
+    const startsAt = new Date(Date.now() - HOUR)
+    const [session] = await harness.db
+      .insert(schema.ptSessions)
+      .values({
+        tenantId: one.id,
+        instructorId: teacherAtOne.staffId,
+        locationId: one.locationId,
+        roomId: one.roomId,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + HOUR),
+        sessionType: '1on1',
+        capacityOnline: 1,
+        scheduledAt: new Date(),
+        scheduledByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.ptSessions.id })
+    const [workshop] = await harness.db
+      .insert(schema.workshops)
+      .values({ tenantId: one.id, name: WORKSHOP_NAME, locationId: one.locationId, createdByStaffId: adminAtOne.staffId })
+      .returning({ id: schema.workshops.id })
+    const [tier] = await harness.db
+      .insert(schema.workshopTiers)
+      .values({ tenantId: one.id, workshopId: workshop!.id, name: 'Full', regularPriceSgd: '80.00', ord: 1 })
+      .returning({ id: schema.workshopTiers.id })
+    const held = await harness.db
+      .insert(schema.bookings)
+      .values([
+        {
+          tenantId: one.id,
+          clientId: eli.clientId,
+          kind: 'pt',
+          ptSessionId: session!.id,
+          creditsOrSessionsUsed: 1,
+          qrToken: `pt-no-show-${run}`,
+          code: `RT-N${run.slice(-5).toUpperCase()}`,
+        },
+        {
+          tenantId: one.id,
+          clientId: eli.clientId,
+          kind: 'workshop',
+          workshopId: workshop!.id,
+          workshopTierId: tier!.id,
+          creditsOrSessionsUsed: 0,
+          listPriceSgd: '80.00',
+          amountPaidSgd: '80.00',
+          qrToken: `workshop-no-show-${run}`,
+          code: `RT-M${run.slice(-5).toUpperCase()}`,
+        },
+      ])
+      .returning()
+    for (const booking of held) {
+      const res = await noShow(teacherAtOne, booking.id, 'instructor')
+      assert.equal(res.status, 403, `${booking.kind}: ${JSON.stringify(res.body)}`)
+      assert.equal(res.body.error, 'not_your_session')
+      assert.equal((await bookingRow(booking.id)).state, 'confirmed')
+    }
   })
 
   test("CHK-07 a session's check-in completes once every roster row is attended or no-show", async () => {
@@ -592,22 +780,34 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     const untouched = await snapshot(mo, bookingId)
     assert.equal(untouched.booking.checkInState, 'pending')
 
-    // Every scheduled job, run for this studio as the scheduler would.
-    const { withTenant } = await import('../db')
-    const { expireStaleSessions, completeEndedPtSessions } = await import('../services/pt-sessions/cancel')
-    const { expirePackages, sendLapsingAlerts, sendExpiredNotifications } = await import('../services/packages/expire')
-    const { flagExpiredWaivers } = await import('../services/waiver')
-    for (const job of [
-      expireStaleSessions,
-      completeEndedPtSessions,
-      expirePackages,
-      sendLapsingAlerts,
-      sendExpiredNotifications,
-      flagExpiredWaivers,
-    ]) {
-      await withTenant(one.id, async () => {
-        await job()
-      })
+    // Every scheduled job (`scheduledJobs`), fired as a cron tick fires it. The
+    // clock is pinned to the present and to this studio's own 01:00, 03:00 and
+    // 08:00 (the hours the daily jobs act on), and every job runs at each of
+    // those instants: the 5- and 15-minute jobs act on any tick, a daily job on
+    // the tick that is its studio's hour.
+    const { scheduledJobs } = await import('../jobs')
+    const { isDailySlot } = await import('../jobs/local-time')
+    const [studioRow] = await harness.db
+      .select({ timezone: schema.tenants.timezone })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, one.id))
+    assert.ok(studioRow)
+    const { timezone } = studioRow
+    const QUARTER = 15 * MINUTE
+    const slotAt = (localHour: number) => {
+      const from = Date.now()
+      for (let t = Math.ceil(from / QUARTER) * QUARTER; t < from + 2 * DAY; t += QUARTER) {
+        if (isDailySlot(timezone, localHour, new Date(t))) return new Date(t + 5 * MINUTE)
+      }
+      throw new Error(`no ${localHour}:00 slot for ${timezone}`)
+    }
+    try {
+      for (const tick of [new Date(), slotAt(1), slotAt(3), slotAt(8)]) {
+        harness.clock.set(tick)
+        for (const job of Object.values(scheduledJobs)) await job()
+      }
+    } finally {
+      harness.clock.reset()
     }
 
     const now = await snapshot(mo, bookingId)

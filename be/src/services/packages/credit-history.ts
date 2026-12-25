@@ -1,8 +1,12 @@
 /**
- * A package's Credit history (#353): its Credit movements, newest first, each
+ * A package's Credit history: its Credit movements, newest first, each
  * with the booking it was for and who made it. One read for both readers — the
  * member's My packages and the staff profile — which differ only in what the
  * route lets out (a staff member's name and note are staff-only).
+ *
+ * The ledger keeps every No-show ever marked; the history shows the one that
+ * stands. A mark staff took back, or one the member's check-in cleared, forfeited
+ * nothing, and one marked again is still one No-show.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -15,7 +19,7 @@ import { staffUsers } from '../../db/schema/identity'
 import { NotFoundError } from '../../shared/errors'
 import type { CreditMovementActor, CreditMovementCause } from './ledger'
 
-export interface CreditMovementView {
+interface CreditMovementView {
   id: string
   at: Date
   cause: Exclude<CreditMovementCause, 'opening'>
@@ -34,7 +38,7 @@ export interface CreditMovementView {
   note: string | null
 }
 
-export interface CreditHistory {
+interface CreditHistory {
   /** Where the record starts: the migration's `opening` row, else the purchase. */
   historyFrom: Date
   movements: CreditMovementView[]
@@ -67,6 +71,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
       staffName: staffUsers.name,
       bookingId: bookings.id,
       bookingKind: bookings.kind,
+      checkInState: bookings.checkInState,
       classTitle: classTypes.name,
       classStartsAt: classes.startsAt,
       ptStartsAt: ptSessions.startsAt,
@@ -91,10 +96,18 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
     .orderBy(desc(creditMovements.createdAt), desc(creditMovements.id))
 
   const opening = rows.find(r => r.cause === 'opening')
+  // Newest first, so the first No-show met on a booking is the one that stands.
+  const noShowShown = new Set<string>()
+  const superseded = (r: (typeof rows)[number]): boolean => {
+    if (r.cause !== 'no_show' || !r.bookingId) return false
+    if (r.checkInState !== 'no_show' || noShowShown.has(r.bookingId)) return true
+    noShowShown.add(r.bookingId)
+    return false
+  }
   return {
     historyFrom: opening?.at ?? pkg.purchasedAt,
     movements: rows.flatMap(r =>
-      r.cause === 'opening'
+      r.cause === 'opening' || superseded(r)
         ? []
         : [
             {

@@ -5,23 +5,26 @@ import { receiptHtmlPage } from '../services/receipts/html'
 import type { ReceiptRow } from '../services/receipts/issue'
 import { receiptPdf, receiptPdfFilename } from '../services/receipts/pdf'
 import { receiptStatus, type ReceiptSummary } from '../services/receipts/read'
+import { explainInvalid } from './explain-invalid'
+import { plainDate } from '../shared/plain-date'
+
+/** A Receipts filter refused for its shape, answered with the field's sentence. */
+export const explainReceiptsQuery = explainInvalid('That Receipts filter is not valid.')
 
 /**
- * How a Receipt goes over the wire, to the member (`/me/receipts`, #384) and
- * to the studio's admins (`/portal/admin/receipts`, #389) alike: one shape,
+ * How a Receipt goes over the wire, to the member (`/me/receipts`) and
+ * to the studio's admins (`/portal/admin/receipts`) alike: one shape,
  * one HTML and one PDF, so the two can never show the same Receipt differently.
  */
 
-/** A studio calendar day. */
-export const plainDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'a date like 2026-01-31' })
 
-export const RECEIPTS_PAGE_SIZE_DEFAULT = 20
-export const RECEIPTS_PAGE_SIZE_MAX = 100
+const RECEIPTS_PAGE_SIZE_DEFAULT = 20
+const RECEIPTS_PAGE_SIZE_MAX = 100
 
 /** The query every Receipts list takes: studio days, and the page. */
 export const receiptsListQuery = z.object({
-  from: plainDate.optional(),
-  to: plainDate.optional(),
+  from: plainDate('A from date').optional(),
+  to: plainDate('A to date').optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce.number().int().min(1).max(RECEIPTS_PAGE_SIZE_MAX).default(RECEIPTS_PAGE_SIZE_DEFAULT),
 })
@@ -37,7 +40,7 @@ export const receiptSummaryView = (r: ReceiptSummary) => ({
   status: r.status,
 })
 
-export const receiptView = (r: ReceiptRow) => ({
+const receiptView = (r: ReceiptRow) => ({
   id: r.id,
   number: r.displayNumber,
   kind: r.kind,
@@ -50,11 +53,11 @@ export const receiptView = (r: ReceiptRow) => ({
     registration_number: r.sellerRegistrationNumber,
     address: r.sellerAddress,
     footer: r.sellerFooter,
-    // The studio's contact email as of issue (#403), or null.
+    // The studio's contact email as of issue, or null.
     email: r.sellerEmail,
   },
   buyer: { name: r.buyerName, email: r.buyerEmail },
-  // Who the Purchase was billed to (#401), or null where it chose no Billing details.
+  // Who the Purchase was billed to, or null where it chose no Billing details.
   // Its fields are already the wire's: name, line1, line2, city, state, postcode, country.
   bill_to: r.billTo,
   lines: r.lines.map(l => ({
@@ -87,7 +90,7 @@ export async function receiptDetailView(r: ReceiptRow) {
   return { ...receiptView(r), html: receiptHtmlPage(receiptDocument(r, await receiptStudio(r))) }
 }
 
-/** The Receipt as its PDF (#386), saved under its number. */
+/** The Receipt as its PDF, saved under its number. */
 export async function receiptPdfResponse(c: Context, receipt: ReceiptRow): Promise<Response> {
   const bytes = await receiptPdf(receipt)
   c.header('Content-Type', 'application/pdf')

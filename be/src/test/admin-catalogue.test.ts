@@ -16,7 +16,7 @@ const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
 /**
- * The admin catalogue over HTTP (#205): promo codes, merch, marketing, rooms,
+ * The admin catalogue over HTTP: promo codes, merch, marketing, rooms,
  * feature flags, class packages and PT packages.
  *
  * The in-process app against real Postgres with both fixture Tenants, and a real
@@ -38,7 +38,7 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
 
   type Headers = Record<string, string>
   type Reply = { status: number; body: any }
-  type Studio = { id: string; slug: string; admin: Headers; adminId: string; locationId: string }
+  type Studio = { id: string; slug: string; admin: Headers; adminId: string; locationId: string; entityId: string }
 
   let one!: Studio
   let two!: Studio
@@ -88,7 +88,15 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
       .where(eq(schema.locations.tenantId, tenant.id))
       .limit(1)
     assert.ok(location, `expected a seeded location for ${tenant.slug}`)
-    return { ...tenant, admin: admin.headers, adminId: admin.id, locationId: location.id }
+    // Every package is sold under an Entity, which the admin routes require: the studio's first.
+    const [entity] = await harness.db
+      .select({ id: schema.entities.id })
+      .from(schema.entities)
+      .where(eq(schema.entities.tenantId, tenant.id))
+      .orderBy(schema.entities.position)
+      .limit(1)
+    assert.ok(entity, `expected a seeded Entity for ${tenant.slug}`)
+    return { ...tenant, admin: admin.headers, adminId: admin.id, locationId: location.id, entityId: entity.id }
   }
 
   const created = (res: Reply) => {
@@ -106,8 +114,10 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
       ...over,
     })
 
+  // Sold under the first studio's Entity unless a test names another's.
   const bundleBody = (name: string, over: Record<string, unknown> = {}) => ({
     name: `${NAME} ${name}`,
+    entity_id: one.entityId,
     kind: 'credit_bundle',
     credits: 5,
     validity_days: 60,
@@ -117,6 +127,7 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
 
   const ptBody = (name: string, over: Record<string, unknown> = {}) => ({
     name: `${NAME} ${name}`,
+    entity_id: one.entityId,
     session_type: '1on1',
     num_sessions: 5,
     validity_days: 90,
@@ -348,9 +359,39 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(row, undefined, 'none was saved')
   })
 
+  test('PRM-20 an amount off that rounds to zero or is past S$99,999.99, a cap past 1,000,000, or a blank label is refused, on create or edit', async () => {
+    const amount = (amount_off_sgd: unknown) => ({ kind: 'amount', percent_off: undefined, amount_off_sgd })
+    for (const [i, over] of [
+      amount('0.001'),
+      amount(0.004),
+      amount(1e20),
+      amount('100000.00'),
+      { max_redemptions: 99_999_999_999 },
+      { max_redemptions: 1_000_001 },
+      { label: '   ' },
+    ].entries()) {
+      const res = await newCode(one, `OUT${i}`, over)
+      assert.equal(res.status, 400, `${JSON.stringify(over)}: ${JSON.stringify(res.body)}`)
+    }
+    for (const value of ['0.001', 1e20]) {
+      assert.equal((await newCode(one, 'OUTX', amount(value))).body.error, 'invalid_promo_amount', String(value))
+    }
+    const [row] = await harness.db.select().from(schema.promoCodes).where(like(schema.promoCodes.code, `${CODE_PREFIX}-OUT%`))
+    assert.equal(row, undefined, 'none was saved')
+
+    const edge = created(await newCode(one, 'EDGE', { ...amount('99999.99'), max_redemptions: 1_000_000, label: '  Most off  ' }))
+    assert.deepEqual([edge.amount_off_sgd, edge.max_redemptions, edge.label], ['99999.99', 1_000_000, 'Most off'])
+    for (const patch of [{ label: ' ' }, { max_redemptions: 99_999_999_999 }, { kind: 'amount', amount_off_sgd: '0.004' }]) {
+      const res = await send('PATCH', `/promo-codes/${edge.id}`, one.admin, patch)
+      assert.equal(res.status, 400, `nor edited to ${JSON.stringify(patch)}: ${JSON.stringify(res.body)}`)
+    }
+    const after = (await send('GET', `/promo-codes/${edge.id}`, one.admin)).body
+    assert.deepEqual([after.amount_off_sgd, after.max_redemptions, after.label], ['99999.99', 1_000_000, 'Most off'])
+  })
+
   test('PRM-11 a code applies to everything or names its products, and never another studio’s', async () => {
     const mine = created(await send('POST', '/class-packages', one.admin, bundleBody('Scoped pass')))
-    const theirs = created(await send('POST', '/class-packages', two.admin, bundleBody('Their pass')))
+    const theirs = created(await send('POST', '/class-packages', two.admin, bundleBody('Their pass', { entity_id: two.entityId })))
     const product = (id: string) => ({ product_type: 'class_package', product_id: id })
 
     const both = await newCode(one, 'BOTH', { applies_to_all: true, products: [product(mine.id)] })
@@ -519,6 +560,51 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.deepEqual(errors().slice(errorsBefore), [], 'no unhandled error is logged')
   })
 
+  test('MRC-12 a merch title that is blank or past 200 characters, or a description past 4000, is refused 400 invalid_request with a sentence naming the field and its limit, and nothing is written', async () => {
+    const item = created(await send('POST', '/merch', one.admin, { title: `${NAME} Towel`, price_sgd: '20.00' }))
+    const [was] = await harness.db.select().from(schema.merch).where(eq(schema.merch.id, item.id))
+    const refusals = [
+      { body: { title: '   ', price_sgd: '5.00' }, says: /title/i },
+      { body: { title: 't'.repeat(201), price_sgd: '5.00' }, says: /title.*200/i },
+      { body: { title: `${NAME} Long`, description: 'd'.repeat(4001), price_sgd: '5.00' }, says: /description.*4,?000/i },
+    ]
+    for (const { body, says } of refusals) {
+      for (const [method, path] of [['POST', '/merch'], ['PATCH', `/merch/${item.id}`]] as const) {
+        const res = await send(method, path, one.admin, body)
+        const what = `${method} ${JSON.stringify(body).slice(0, 60)}: ${JSON.stringify(res.body).slice(0, 300)}`
+        assert.equal(res.status, 400, what)
+        assert.equal(res.body.error, 'invalid_request', what)
+        assert.match(String(res.body.message), says, what)
+      }
+    }
+    const rows = await harness.db.select().from(schema.merch).where(eq(schema.merch.title, `${NAME} Long`))
+    assert.deepEqual(rows, [], 'a refused create writes no item')
+    const [row] = await harness.db.select().from(schema.merch).where(eq(schema.merch.id, item.id))
+    assert.deepEqual(row, was, 'a refused edit changes nothing')
+  })
+
+  test('MRC-13 a merch item with no price, a price that is not a number, or an archived flag that is not on or off, is refused 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
+    const item = created(await send('POST', '/merch', one.admin, { title: `${NAME} Mat`, price_sgd: '30.00' }))
+    const [was] = await harness.db.select().from(schema.merch).where(eq(schema.merch.id, item.id))
+    const refusals = [
+      { method: 'POST', path: '/merch', body: { title: `${NAME} Priceless` }, says: /price/i },
+      { method: 'POST', path: '/merch', body: { title: `${NAME} Priceless`, price_sgd: true }, says: /price/i },
+      { method: 'PATCH', path: `/merch/${item.id}`, body: { price_sgd: null }, says: /price/i },
+      { method: 'PATCH', path: `/merch/${item.id}`, body: { archived: 'yes' }, says: /archived/i },
+    ] as const
+    for (const { method, path, body, says } of refusals) {
+      const res = await send(method, path, one.admin, body)
+      const what = `${method} ${JSON.stringify(body)}: ${JSON.stringify(res.body).slice(0, 300)}`
+      assert.equal(res.status, 400, what)
+      assert.equal(res.body.error, 'invalid_request', what)
+      assert.match(String(res.body.message), says, what)
+    }
+    const rows = await harness.db.select().from(schema.merch).where(eq(schema.merch.title, `${NAME} Priceless`))
+    assert.deepEqual(rows, [], 'a refused create writes no item')
+    const [row] = await harness.db.select().from(schema.merch).where(eq(schema.merch.id, item.id))
+    assert.deepEqual(row, was, 'a refused edit changes nothing')
+  })
+
   /* ── Rooms ──────────────────────────────────────────────────────────── */
 
   test('SCH-21 a room is made at one of the studio’s Locations, keeps it, and must be archived before it is deleted', async () => {
@@ -678,20 +764,33 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
   test('PKG-22 a trial Class Package saved without validity_days is refused', async () => {
     const res = await send('POST', '/class-packages', one.admin, {
       name: `${NAME} Trial`,
-      kind: 'trial',
+      entity_id: one.entityId,
+      kind: 'credit_bundle',
+      is_trial: true,
       credits: 1,
       price_sgd: '20.00',
     })
     assert.equal(res.status, 400, JSON.stringify(res.body))
     const trial = created(await send('POST', '/class-packages', one.admin, {
       name: `${NAME} Trial`,
-      kind: 'trial',
+      entity_id: one.entityId,
+      kind: 'credit_bundle',
+      is_trial: true,
       credits: 1,
       validity_days: 14,
       price_sgd: '20.00',
     }))
+    assert.equal(trial.is_trial, true)
     const cleared = await send('PATCH', `/class-packages/${trial.id}`, one.admin, { validity_days: null })
     assert.equal(cleared.status, 400, `nor cleared later: ${JSON.stringify(cleared.body)}`)
+  })
+
+  test('PKG-85 a Class Package of kind trial is refused: a trial is a Credit Bundle with is_trial true', async () => {
+    const res = await send('POST', '/class-packages', one.admin, bundleBody('Legacy trial kind', { kind: 'trial' }))
+    assert.equal(res.status, 400, JSON.stringify(res.body))
+    const trial = created(await send('POST', '/class-packages', one.admin, bundleBody('Ticked trial', { is_trial: true })))
+    assert.equal(trial.kind, 'credit_bundle')
+    assert.equal(trial.is_trial, true)
   })
 
   test('PKG-23 a PT package with validity days missing, 0 or above 3650 is refused', async () => {
@@ -702,6 +801,34 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     }
     const decade = created(await send('POST', '/pt-packages', one.admin, ptBody('Decade', { validity_days: 3650 })))
     assert.equal(decade.validity_days, 3650)
+  })
+
+  test('PKG-41 a class or PT package with a blank name, or a class package longer than ten years, is refused and never reaches the catalogue', async () => {
+    const refused = [
+      ['POST', '/class-packages', bundleBody('x', { name: '   ' })],
+      ['POST', '/class-packages', bundleBody('Eternal bundle', { validity_days: 3651 })],
+      ['POST', '/class-packages', { ...bundleBody('Eternal trial', { is_trial: true }), validity_days: 2_000_000_000 }],
+      ['POST', '/class-packages', bundleBody('Eternal plan', { kind: 'unlimited', credits: null, validity_days: null, duration_months: 121 })],
+      ['POST', '/pt-packages', ptBody('x', { name: '   ' })],
+    ] as const
+    for (const [method, path, body] of refused) {
+      const res = await send(method, path, one.admin, body)
+      assert.equal(res.status, 400, `${JSON.stringify(body)}: ${JSON.stringify(res.body)}`)
+    }
+    const bundle = created(await send('POST', '/class-packages', one.admin, bundleBody('Decade bundle', { validity_days: 3650 })))
+    created(await send('POST', '/class-packages', one.admin, bundleBody('Decade plan', { kind: 'unlimited', credits: null, validity_days: null, duration_months: 120 })))
+    const pt = created(await send('POST', '/pt-packages', one.admin, ptBody('Named')))
+    for (const [path, patch] of [
+      [`/class-packages/${bundle.id}`, { name: ' ' }],
+      [`/class-packages/${bundle.id}`, { validity_days: 2_000_000_000 }],
+      [`/pt-packages/${pt.id}`, { name: ' ' }],
+    ] as const) {
+      const res = await send('PATCH', path, one.admin, patch)
+      assert.equal(res.status, 400, `nor edited to ${JSON.stringify(patch)}: ${JSON.stringify(res.body)}`)
+    }
+    const [eternal] = await harness.db.select().from(schema.classPackages).where(like(schema.classPackages.name, `${NAME} Eternal%`))
+    assert.equal(eternal, undefined)
+    assert.equal((await send('GET', `/class-packages/${bundle.id}`, one.admin)).body.validity_days, 3650)
   })
 
   test('PKG-24 changing a PT package’s validity days leaves a sold package’s expiry and only moves future sales', async () => {
@@ -835,5 +962,76 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(notBool.status, 400)
     const badKey = await send('PATCH', '/feature-flags/Not%20a%20key!', one.admin, { enabled: true })
     assert.equal(badKey.status, 400)
+  })
+
+  /* ── Refusals a form can show ───────────────────────────────────────── */
+
+  /** Each body is refused `400 invalid_request` with a sentence matching `says`. */
+  async function refusedWithSentence(cases: readonly { method: string; path: string; body: unknown; says: RegExp }[]) {
+    for (const { method, path, body, says } of cases) {
+      const res = await send(method, path, one.admin, body)
+      const what = `${method} ${path} ${JSON.stringify(body).slice(0, 80)}: ${JSON.stringify(res.body).slice(0, 300)}`
+      assert.equal(res.status, 400, what)
+      assert.equal(res.body.error, 'invalid_request', what)
+      assert.match(String(res.body.message), says, what)
+    }
+  }
+
+  test('SCH-40 a class type or room name that is blank or past 120 characters, or a class type description past 500, is refused 400 invalid_request with a sentence naming the field and its limit, and nothing is written', async () => {
+    const type = created(await send('POST', '/class-types', one.admin, { name: `${NAME} Refusals type` }))
+    const room = created(await send('POST', '/rooms', one.admin, { location_id: one.locationId, name: `${NAME} Refusals room`, capacity: 10 }))
+    await refusedWithSentence([
+      { method: 'POST', path: '/class-types', body: { name: '' }, says: /name/i },
+      { method: 'POST', path: '/class-types', body: { name: 'n'.repeat(121) }, says: /name.*120/i },
+      { method: 'POST', path: '/class-types', body: { name: `${NAME} Wordy`, description: 'd'.repeat(501) }, says: /description.*500/i },
+      { method: 'PATCH', path: `/class-types/${type.id}`, body: { name: 'n'.repeat(121) }, says: /name.*120/i },
+      { method: 'PATCH', path: `/class-types/${type.id}`, body: { description: 'd'.repeat(501) }, says: /description.*500/i },
+      { method: 'POST', path: '/rooms', body: { location_id: one.locationId, name: '', capacity: 5 }, says: /name/i },
+      { method: 'POST', path: '/rooms', body: { location_id: one.locationId, name: 'n'.repeat(121), capacity: 5 }, says: /name.*120/i },
+      { method: 'PATCH', path: `/rooms/${room.id}`, body: { name: 'n'.repeat(121) }, says: /name.*120/i },
+      { method: 'PATCH', path: `/rooms/${room.id}`, body: { capacity: 0 }, says: /capacity/i },
+    ])
+    const [typeAfter] = await harness.db.select().from(schema.classTypes).where(eq(schema.classTypes.id, type.id))
+    assert.equal(typeAfter!.name, `${NAME} Refusals type`, 'a refused edit leaves the class type')
+    const [roomAfter] = await harness.db.select().from(schema.rooms).where(eq(schema.rooms.id, room.id))
+    assert.equal(roomAfter!.name, `${NAME} Refusals room`, 'a refused edit leaves the room')
+    const wordy = await harness.db.select().from(schema.classTypes).where(eq(schema.classTypes.name, `${NAME} Wordy`))
+    assert.deepEqual(wordy, [], 'a refused create writes no class type')
+  })
+
+  test('LOC-17 a location name that is blank or past 120 characters, an address past 500, a phone past 40, or a Maps link that is not a link, is refused 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
+    const location = created(await send('POST', '/locations', one.admin, { name: `${NAME} Refusals hall` }))
+    await refusedWithSentence([
+      { method: 'POST', path: '/locations', body: { name: '' }, says: /name/i },
+      { method: 'POST', path: '/locations', body: { name: 'n'.repeat(121) }, says: /name.*120/i },
+      { method: 'POST', path: '/locations', body: { name: `${NAME} Far`, address: 'a'.repeat(501) }, says: /address.*500/i },
+      { method: 'POST', path: '/locations', body: { name: `${NAME} Far`, phone: '9'.repeat(41) }, says: /phone.*40/i },
+      { method: 'POST', path: '/locations', body: { name: `${NAME} Far`, gmaps_url: 'not a link' }, says: /maps link/i },
+      { method: 'PATCH', path: `/locations/${location.id}`, body: { gmaps_url: `https://maps.example.com/${'x'.repeat(500)}` }, says: /maps link.*500/i },
+      { method: 'PATCH', path: `/locations/${location.id}`, body: { name: 'n'.repeat(121) }, says: /name.*120/i },
+    ])
+    const far = await harness.db.select().from(schema.locations).where(eq(schema.locations.name, `${NAME} Far`))
+    assert.deepEqual(far, [], 'a refused create writes no location')
+    const [after] = await harness.db.select().from(schema.locations).where(eq(schema.locations.id, location.id))
+    assert.equal(after!.name, `${NAME} Refusals hall`, 'a refused edit leaves the location')
+  })
+
+  test('PKG-47 a class or PT package name past 160 characters, PT sessions past 200, or a promotion with a blank label or a date that is not one, is refused 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
+    const bundle = created(await send('POST', '/class-packages', one.admin, bundleBody('Refusals bundle')))
+    const pt = created(await send('POST', '/pt-packages', one.admin, ptBody('Refusals PT')))
+    await refusedWithSentence([
+      { method: 'POST', path: '/class-packages', body: bundleBody('x', { name: 'n'.repeat(161) }), says: /name.*160/i },
+      { method: 'POST', path: '/class-packages', body: bundleBody('Promo', { promotions: [promotion({ label: '' })] }), says: /promotion.*label/i },
+      { method: 'POST', path: '/class-packages', body: bundleBody('Promo', { promotions: [promotion({ starts_at: '20260-01-01T00:00:00.000Z' })] }), says: /promotion.*date/i },
+      { method: 'PATCH', path: `/class-packages/${bundle.id}`, body: { name: 'n'.repeat(161) }, says: /name.*160/i },
+      { method: 'POST', path: '/pt-packages', body: ptBody('x', { name: 'n'.repeat(161) }), says: /name.*160/i },
+      { method: 'POST', path: '/pt-packages', body: ptBody('Many', { num_sessions: 201 }), says: /sessions.*200/i },
+      { method: 'POST', path: '/pt-packages', body: ptBody('Promo', { promotions: [promotion({ label: '' })] }), says: /promotion.*label/i },
+      { method: 'PATCH', path: `/pt-packages/${pt.id}`, body: { num_sessions: 201 }, says: /sessions.*200/i },
+    ])
+    const [ptAfter] = await harness.db.select().from(schema.ptPackages).where(eq(schema.ptPackages.id, pt.id))
+    assert.equal(ptAfter!.numSessions, 5, 'a refused edit leaves the PT package')
+    const promo = await harness.db.select().from(schema.classPackages).where(eq(schema.classPackages.name, `${NAME} Promo`))
+    assert.deepEqual(promo, [], 'a refused create writes no package')
   })
 })

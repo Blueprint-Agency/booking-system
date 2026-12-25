@@ -24,7 +24,7 @@ const at = (days: number, hours = 10) => new Date(BASE + days * DAY + hours * HO
 const PERIOD = { from: at(0, 0).toISOString(), to: at(10, 0).toISOString() }
 
 /**
- * Payroll over real HTTP (#204): the instructor's own Teaching log
+ * Payroll over real HTTP: the instructor's own Teaching log
  * (`GET /portal/instructor/payroll`) and the admin's pay writes on Finance
  * (`PATCH /finance/pay/:kind/:id`, `POST`/`DELETE /finance/manual`), with
  * Finance's per-instructor totals where a PAYR row compares against them.
@@ -165,7 +165,7 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         unpriced: boolean
         duration_minutes: number | null
       }[]
-      totals: { instructor_pay_sgd: number }
+      totals: { instructor_pay_sgd: number; net_sgd: number }
       instructor_totals: { instructor_id: string; total_sgd: number; session_count: number }[]
       unpriced_count: number
     }
@@ -341,9 +341,9 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     const ours = `%@${DOMAIN}`
     const clients = sql`SELECT id FROM clients WHERE email LIKE ${ours}`
     const staffIds = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM (${clients}) c)`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM manual_payroll_entries WHERE instructor_id IN (${staffIds})`)
+    await harness.db.execute(sql`UPDATE pt_requests SET scheduled_pt_session_id = NULL WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE scheduled_by_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staffIds})`)
@@ -542,6 +542,86 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     }
   })
 
+  test('PAYR-19 a held PT session stays on its instructors’ Teaching logs, priced, after the member who requested it is permanently deleted', async () => {
+    // Its own week, so the totals every other test reads are untouched.
+    const week = { from: at(60, 0).toISOString(), to: at(67, 0).toISOString() }
+
+    const email = emailFor(`leaver-${one.slug}`)
+    await harness.signInAs('client', email, one)
+    const [user] = await harness.db
+      .select({ id: schema.clientAuthUsers.id })
+      .from(schema.clientAuthUsers)
+      .where(eq(schema.clientAuthUsers.email, email))
+    const [leaver] = await harness.db
+      .insert(schema.clients)
+      .values({ tenantId: one.id, email, name: `Lee Leaver ${run}`, phone: '+6580000001', authUserId: user!.id })
+      .returning({ id: schema.clients.id })
+    const [request] = await harness.db
+      .insert(schema.ptRequests)
+      .values({
+        tenantId: one.id,
+        clientId: leaver!.id,
+        classTypeId: one.classTypeId,
+        locationId: one.locationId,
+        sessionType: '1on1',
+        status: 'scheduled',
+        expiresAt: at(60, 0),
+      })
+      .returning({ id: schema.ptRequests.id })
+    const [session] = await harness.db
+      .insert(schema.ptSessions)
+      .values({
+        tenantId: one.id,
+        ptRequestId: request!.id,
+        instructorId: tara.staffId,
+        locationId: one.locationId,
+        roomId: one.roomId,
+        startsAt: at(61),
+        endsAt: new Date(at(61).getTime() + 60 * MINUTE),
+        sessionType: '1on1',
+        instructorPaySgd: '25.00',
+        capacityOnline: 1,
+        scheduledAt: at(60, 0),
+        scheduledByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.ptSessions.id })
+    await harness.db
+      .update(schema.ptRequests)
+      .set({ scheduledPtSessionId: session!.id })
+      .where(eq(schema.ptRequests.id, request!.id))
+    await harness.db
+      .insert(schema.ptSessionSupportingInstructors)
+      .values({ tenantId: one.id, ptSessionId: session!.id, instructorId: omar.staffId, paySgd: '8.50' })
+
+    const deleted = await harness.app.request(`/api/v1/portal/admin/clients/${leaver!.id}/permanently`, {
+      method: 'DELETE',
+      headers: adminAtOne.headers,
+    })
+    assert.equal(deleted.status, 200, await deleted.text())
+    const [kept] = await harness.db
+      .select({ ptRequestId: schema.ptSessions.ptRequestId })
+      .from(schema.ptSessions)
+      .where(eq(schema.ptSessions.id, session!.id))
+    assert.ok(kept, 'the instructor’s session is kept')
+    assert.equal(kept.ptRequestId, null, 'without the request, which went with the member')
+
+    const taras = await myLog(tara, week)
+    assert.deepEqual(
+      taras.rows.map(r => [r.kind, r.id, r.label, r.instructor_pay_sgd]),
+      [['pt', session!.id, 'Private session', 25]],
+    )
+    assert.equal(taras.total_sgd, 25)
+    const omars = await myLog(omar, week)
+    assert.deepEqual(omars.rows.map(r => [r.kind, r.id, r.instructor_pay_sgd]), [['pt', session!.id, 8.5]])
+    assert.equal(omars.total_sgd, 8.5)
+
+    // Finance owes them the same, and counts nothing as Unpriced.
+    const fin = await finance(adminAtOne, { ...week, q: run })
+    assert.equal(fin.totals.instructor_pay_sgd, 33.5)
+    assert.equal(fin.instructor_totals.find(t => t.instructor_id === tara.staffId)?.total_sgd, 25)
+    assert.equal(fin.instructor_totals.find(t => t.instructor_id === omar.staffId)?.total_sgd, 8.5)
+  })
+
   // -- admin pay writes ---------------------------------------------------------
 
   test('an admin prices a class and clears it back to Unpriced, and the Teaching log follows', async () => {
@@ -654,12 +734,95 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(supporting.status, 400, JSON.stringify(supporting.body))
     assert.equal(supporting.body.error, 'invalid_amount')
 
-    const manual = await patchPay(adminAtOne, 'manual', ids.manual, { instructor_pay_sgd: -20.1 })
+    // A Manual Entry may be negative (PAYR-21), but not past the money column.
+    const manual = await patchPay(adminAtOne, 'manual', ids.manual, { instructor_pay_sgd: -1e15 })
     assert.equal(manual.status, 400, JSON.stringify(manual.body))
     assert.equal(manual.body.error, 'invalid_amount')
     assert.equal((await manualRow(ids.manual))?.amountSgd, '20.10')
 
     assert.equal((await myLog(tara, PERIOD)).total_sgd, 62.75, 'the Teaching log is unchanged')
+  })
+
+  test('PAYR-21 a deduction comes off the instructor’s total on Finance and their Teaching log, and can be corrected', async () => {
+    const financeBefore = await finance(adminAtOne, PERIOD)
+    const created = await postManual(adminAtOne, {
+      instructor_id: tara.staffId,
+      amount_sgd: -12.35,
+      label: `Overpaid ${run}`,
+      entry_date: (await manualRow(ids.manual))!.entryDate.toISOString(),
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    try {
+      assert.equal((await manualRow(created.body.id))?.amountSgd, '-12.35')
+      const log = await myLog(tara, PERIOD)
+      assert.equal(log.total_sgd, 50.4, '62.75 less 12.35')
+      assert.equal(log.rows.find(r => r.id === created.body.id)?.instructor_pay_sgd, -12.35)
+
+      const l = await finance(adminAtOne, PERIOD)
+      const cents = (v: number) => Math.round(v * 100)
+      assert.equal(cents(l.totals.instructor_pay_sgd), cents(financeBefore.totals.instructor_pay_sgd) - 1235)
+      assert.equal(cents(l.totals.net_sgd), cents(financeBefore.totals.net_sgd) + 1235, 'less pay owed leaves more')
+
+      const corrected = await patchPay(adminAtOne, 'manual', created.body.id, { instructor_pay_sgd: -2.75 })
+      assert.equal(corrected.status, 200, JSON.stringify(corrected.body))
+      assert.equal((await myLog(tara, PERIOD)).total_sgd, 60)
+    } finally {
+      await deleteManual(adminAtOne, created.body.id)
+    }
+    assert.equal((await myLog(tara, PERIOD)).total_sgd, 62.75)
+  })
+
+  test('PAYR-22 changing who taught a held class moves its pay to them on Finance and both Teaching logs, and one with no pay stays Unpriced', async () => {
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await harness.app.request(`/api/v1/portal/admin/schedule/classes/${id}`, {
+        method: 'PATCH',
+        headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await res.text()
+      assert.equal(res.status, 200, text)
+    }
+    // Days of its own, so no other row counts.
+    const period = { from: at(50, 0).toISOString(), to: at(52, 23).toISOString() }
+    const seen = async (id: string) => {
+      const inLog = async (who: Staff) => {
+        const row = (await myLog(who, period)).rows.find(r => r.id === id)
+        return row ? { pay: row.instructor_pay_sgd } : null
+      }
+      return {
+        finance: (await finance(adminAtOne, { ...period, q: run })).rows
+          .filter(r => r.id === id)
+          .map(r => [r.instructor_id, r.pay_sgd, r.unpriced]),
+        tara: await inLog(tara),
+        omar: await inLog(omar),
+      }
+    }
+    const total = async (who: Staff) =>
+      (await finance(adminAtOne, { ...period, q: run })).instructor_totals.find(t => t.instructor_id === who.staffId)
+        ?.total_sgd ?? 0
+
+    // As the portal sends it: the new main instructor with the amount beside them.
+    const priced = await addClass(one, tara, at(50), { pay: '45.00' })
+    assert.deepEqual([await total(tara), await total(omar)], [45, 0])
+    await edit(priced, { main_instructor_id: omar.staffId, instructor_pay_sgd: 45 })
+    assert.deepEqual(await seen(priced), { finance: [[omar.staffId, 45, false]], tara: null, omar: { pay: 45 } })
+    assert.deepEqual([await total(tara), await total(omar)], [0, 45])
+
+    // Never priced: still needs pay, now against the one who taught it.
+    const unpriced = await addClass(one, tara, at(51), { pay: null })
+    await edit(unpriced, { main_instructor_id: omar.staffId, instructor_pay_sgd: null })
+    assert.deepEqual(await seen(unpriced), { finance: [[omar.staffId, null, true]], tara: null, omar: { pay: null } })
+
+    // No amount sent: the old main's figure is theirs and does not stick to the
+    // new one, as before the start. It needs pay rather than carrying a guess.
+    const bare = await addClass(one, tara, at(52), { pay: '33.00' })
+    await edit(bare, { main_instructor_id: omar.staffId })
+    assert.deepEqual(await seen(bare), { finance: [[omar.staffId, null, true]], tara: null, omar: { pay: null } })
+
+    // A supporting instructor put right too, with their pay.
+    await edit(priced, { supporting_instructors: [{ instructor_id: tara.staffId, pay_sgd: 12 }] })
+    assert.deepEqual((await seen(priced)).tara, { pay: 12 })
+    assert.deepEqual((await seen(priced)).omar, { pay: 45 }, 'the main instructor keeps theirs')
   })
 
   // -- who may call what --------------------------------------------------------

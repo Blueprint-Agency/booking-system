@@ -1,5 +1,5 @@
 /**
- * A member's own practice summary (#317, "My practice" #340): the sessions
+ * A member's own practice summary ("My practice"): the sessions
  * they attended in a timeframe — group classes and private sessions — laid out
  * by day, week, month or year, against the timeframe before it, with what they
  * are booked into and not checked in, time on the mat, weeks in a row, their usual slot and
@@ -46,7 +46,7 @@ import {
 const TOP_CLASS_TYPES = 3
 
 /** A session in a week: attended, or booked and not checked in. */
-export interface PracticeSession {
+interface PracticeSession {
   kind: 'class' | 'pt'
   /** The class type's name; "Private session" for a private session. */
   name: string
@@ -54,7 +54,7 @@ export interface PracticeSession {
   status: 'attended' | 'booked'
 }
 
-export interface MemberAttendance {
+interface MemberAttendance {
   period: AttendancePeriod
   from: PlainDate
   to: PlainDate

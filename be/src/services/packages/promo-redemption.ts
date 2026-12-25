@@ -13,9 +13,15 @@
  *
  * Nothing sweeps a lapsed Hold. A used place is `consumed OR held_until > now()`
  * and `occupiesPlace` is the whole of that mechanism.
+ *
+ * The one call out to the payment provider is `endEarlierCheckouts`: a Hold is
+ * one row per member and code, so a second checkout takes it over, and the
+ * checkout it was taken from has to stop being payable at the discount.
  */
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { purchases } from '../../db/schema/ledger'
+import { paynowPayments } from '../../db/schema/paynow'
 import {
   classPackages,
   promoCodeProducts,
@@ -25,7 +31,10 @@ import {
 } from '../../db/schema/packages'
 import { workshopTiers, workshops } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
-import { BadRequestError, NotFoundError } from '../../shared/errors'
+import { outbound } from '../../lib/outbound'
+import { stripeForTenant } from '../../lib/stripe'
+import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { reportError } from '../../shared/logger'
 import { toCents } from '../../shared/money'
 import { bestPrice, listActivePromotionsFor } from './promotions'
 import { tierEffectivePrice } from '../workshops/book'
@@ -51,6 +60,13 @@ export interface RedemptionInput {
   productName: string
   /** Price after any automatic Promotion — a code takes its cut of that figure. */
   basePriceSgd: string
+  /**
+   * Money in the same sale that the code does not reach, in cents — a
+   * Cross-Location Add-On bought beside the plan. A code that takes the plan to
+   * zero leaves a sale that is still paid for while this is above zero, so the
+   * Redemption is Held for that payment rather than Consumed on the spot.
+   */
+  alongsideCents?: number
 }
 
 export interface AppliedPromoCode {
@@ -225,11 +241,15 @@ export async function applyPromoCode(input: RedemptionInput): Promise<AppliedPro
  * Claim a place. Run at the start of checkout, before the payment session
  * exists, so the session can be given the Hold's own expiry.
  *
- * A discount that takes the total to zero skips the payment provider entirely,
- * so its Redemption is written straight to `consumed` — there is no later
- * webhook to flip it.
+ * A discount that takes the whole sale to zero skips the payment provider
+ * entirely, so its Redemption is written straight to `consumed` — there is no
+ * later webhook to flip it. One that zeroes the line it reaches while the sale
+ * still charges for something beside it (`alongsideCents`) is Held like any
+ * other, and the payment for the rest consumes it: Consumed on the spot, a
+ * checkout the member walked away from would spend their one use of the code,
+ * and the Redemption would name no payment for a Refund to hand it back on.
  */
-export async function holdPromoCode(input: RedemptionInput): Promise<AppliedPromoCode> {
+async function holdPromoCode(input: RedemptionInput): Promise<AppliedPromoCode> {
   return db.transaction(async tx => {
     const now = clockNow()
     const found = await readCode(tx, input.tenantId, input.codeText, true)
@@ -245,7 +265,14 @@ export async function holdPromoCode(input: RedemptionInput): Promise<AppliedProm
     if (!evaluated.ok) refuse(evaluated.refusal, input.productName)
 
     const code = found!.code
-    const free = Number(evaluated.effectivePriceSgd) <= 0
+    // The member's own Hold is being taken over — another tab, or a checkout
+    // they walked away from. Whatever page that checkout opened must be dead
+    // before this one exists, or both could be paid at the discount.
+    if (found!.redemptions.some(r => r.clientId === input.clientId && r.status === 'held')) {
+      await endEarlierCheckouts(tx, input.tenantId, input.clientId, code.id, input.productName)
+    }
+
+    const free = toCents(evaluated.effectivePriceSgd) + (input.alongsideCents ?? 0) <= 0
     const heldUntil = holdExpiryFrom(now)
     const row = {
       status: free ? ('consumed' as const) : ('held' as const),
@@ -279,6 +306,175 @@ export async function holdPromoCode(input: RedemptionInput): Promise<AppliedProm
       holdExpiresAt: code.maxRedemptions != null ? heldUntil : null,
     }
   })
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * End the payment pages of this member's earlier checkouts on this code, before
+ * a new checkout takes their Hold over.
+ *
+ * A member holds one Redemption per code (§9), so a retry updates their own row
+ * rather than taking a second place. But the earlier checkout's price already
+ * has the discount in it: left payable, its payment would find the Hold gone to
+ * the new checkout, consume nothing, and the member would have the discount on
+ * two sales — and a Refund of either would hand the code back while the other
+ * still used it. So each earlier session is expired at the provider first, and
+ * the checkout being started now is the only one carrying the code.
+ *
+ * Race-free because the code's row is locked for the rest of the request (a
+ * request is one transaction, so the lock outlives this savepoint): a checkout
+ * started in another tab has either committed its Purchase, session id and
+ * all, before this reads, or is waiting on the lock until this one is done.
+ *
+ * What the provider says decides the rest:
+ * - expired now, or already expired: that page can take no payment;
+ * - already complete: the member has paid with this code and the webhook is on
+ *   its way, so this checkout is refused as a code they have used;
+ * - anything else — a timeout, an outage: the earlier page is alive and
+ *   unknown, so no second one is made beside it.
+ *
+ * Only Purchases opened in the last day are asked about: a provider session
+ * lives 24 hours at most.
+ */
+async function endEarlierCheckouts(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  promoCodeId: string,
+  productName: string,
+): Promise<void> {
+  await endEarlierPaynowPayments(tx, tenantId, clientId, promoCodeId, productName)
+  const earlier = await tx
+    .select({ id: purchases.id, checkoutSessionId: purchases.checkoutSessionId })
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        eq(purchases.clientId, clientId),
+        eq(purchases.status, 'open'),
+        isNotNull(purchases.checkoutSessionId),
+        sql`${purchases.metadata}->>'promo_code_id' = ${promoCodeId}`,
+        sql`${purchases.createdAt} > now() - interval '24 hours'`,
+      ),
+    )
+  if (earlier.length === 0) return
+
+  const stripe = await stripeForTenant(tenantId)
+  const busy = (err: unknown, purchaseId: string, checkoutSessionId: string): never => {
+    reportError(err, 'could not end an earlier checkout carrying the same Promo Code', {
+      scope: 'promo-code',
+      purchaseId,
+      checkoutSessionId,
+    })
+    throw new ConflictError('checkout_session_busy', {
+      message:
+        'Your other payment page for this code is still open. Close it, wait a moment, and try again.',
+    })
+  }
+
+  for (const { id, checkoutSessionId } of earlier) {
+    const sessionId = checkoutSessionId!
+    let status: string | null = null
+    try {
+      const ended = await outbound('stripe', 'checkout.sessions.expire', () =>
+        stripe.checkout.sessions.expire(sessionId),
+      )
+      status = ended.status
+    } catch (err) {
+      // Stripe's answer for a session that is no longer open. Anything else is
+      // about the call, and says nothing about the session.
+      if ((err as { type?: unknown } | null)?.type !== 'StripeInvalidRequestError') {
+        busy(err, id, sessionId)
+      }
+      // No longer open — which way it closed is the whole question.
+      try {
+        const session = await outbound('stripe', 'checkout.sessions.retrieve', () =>
+          stripe.checkout.sessions.retrieve(sessionId),
+        )
+        status = session.status
+      } catch (retrieveErr) {
+        busy(retrieveErr, id, sessionId)
+      }
+    }
+    if (status === 'complete') refuse('already_redeemed', productName)
+    if (status !== 'expired') busy(new Error(`checkout session is ${status}`), id, sessionId)
+  }
+}
+
+/**
+ * The same rule for a checkout paid by the studio's PayNow QR, which has no
+ * page at the provider to end. One the member has said they paid is a use of
+ * the code, waiting on staff; one they have not is cancelled, so it can no
+ * longer be submitted at the discount.
+ */
+async function endEarlierPaynowPayments(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  promoCodeId: string,
+  productName: string,
+): Promise<void> {
+  const earlier = await tx
+    .select({ id: paynowPayments.id, status: paynowPayments.status })
+    .from(paynowPayments)
+    .innerJoin(purchases, eq(purchases.id, paynowPayments.purchaseId))
+    .where(
+      and(
+        eq(paynowPayments.tenantId, tenantId),
+        eq(purchases.clientId, clientId),
+        inArray(paynowPayments.status, ['awaiting', 'submitted']),
+        sql`${purchases.metadata}->>'promo_code_id' = ${promoCodeId}`,
+      ),
+    )
+    .for('update', { of: paynowPayments })
+  if (earlier.some(p => p.status === 'submitted')) refuse('already_redeemed', productName)
+  if (earlier.length === 0) return
+  await tx
+    .update(paynowPayments)
+    .set({ status: 'cancelled' })
+    .where(
+      and(
+        eq(paynowPayments.tenantId, tenantId),
+        inArray(paynowPayments.id, earlier.map(p => p.id)),
+      ),
+    )
+}
+
+/** How long a paid PayNow Payment keeps its code's place while staff look for the money. */
+const PAYNOW_REVIEW_DAYS = 14
+
+/**
+ * Keep the member's place on a code while their PayNow Payment waits for staff.
+ * Never refused, even when the Hold lapsed and the code has run out since: they
+ * have already sent the discounted price, and a code one over its cap costs the
+ * studio less than a member whose money it holds and staff cannot see.
+ */
+export const keepPromoCodeHold = (args: { tenantId: string; promoCodeId: string; clientId: string }): Promise<void> =>
+  setHeldUntil(args, new Date(clockNow().getTime() + PAYNOW_REVIEW_DAYS * 24 * 60 * 60_000))
+
+/** Give the place back at once: the PayNow Payment it was kept for was rejected. */
+export const releasePromoCodeHold = (args: {
+  tenantId: string
+  promoCodeId: string
+  clientId: string
+}): Promise<void> => setHeldUntil(args, clockNow())
+
+async function setHeldUntil(
+  args: { tenantId: string; promoCodeId: string; clientId: string },
+  heldUntil: Date,
+): Promise<void> {
+  await db
+    .update(promoCodeRedemptions)
+    .set({ heldUntil, updatedAt: new Date() })
+    .where(
+      and(
+        eq(promoCodeRedemptions.tenantId, args.tenantId),
+        eq(promoCodeRedemptions.promoCodeId, args.promoCodeId),
+        eq(promoCodeRedemptions.clientId, args.clientId),
+        eq(promoCodeRedemptions.status, 'held'),
+      ),
+    )
 }
 
 /**

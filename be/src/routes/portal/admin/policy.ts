@@ -2,45 +2,43 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import * as svc from '../../../services/policy/update'
-import { BadRequestError } from '../../../shared/errors'
+import { explainInvalid } from '../../explain-invalid'
 import { tenantId } from '../../../middleware/tenant'
+import { isWholeCents, PRICE_CENTS_MESSAGE } from '../../../shared/sale-price'
 
 // A Leave Cap is a headcount of instructors on study leave at once, not a number
 // of days: at least 1 (zero would make study leave unobtainable) and at most 99,
 // which is more instructors than the studio will ever have.
 const LEAVE_CAP_MESSAGE = 'A Leave Cap must be between 1 and 99 instructors.'
 /** A whole number in a range, refused with one sentence whichever bound it broke. */
-const bounded = (message: string, min: number, max?: number) => {
-  const n = z.number({ message }).int(message).min(min, message)
-  return (max === undefined ? n : n.max(max, message)).optional()
-}
+const bounded = (message: string, min: number, max: number) =>
+  z.number({ message }).int(message).min(min, message).max(max, message).optional()
 
 const leaveCap = z.number().int(LEAVE_CAP_MESSAGE).min(1, LEAVE_CAP_MESSAGE).max(99, LEAVE_CAP_MESSAGE)
 
+/** A year in hours: the longest a Cancellation Window may run. */
+const MAX_WINDOW_HOURS = 365 * 24
+
 const LEAVE_CONFLICT_MESSAGE = 'A leave conflict must be a pair of instructors.'
 
-/** A rejected body answers with a reason an admin can read, not a raw zod dump. */
-const explainInvalid = (result: { success: boolean; error?: unknown }) => {
-  if (result.success) return
-  const issues = (result.error as z.ZodError | undefined)?.issues
-  throw new BadRequestError('invalid_policy', {
-    message: issues?.[0]?.message ?? 'That value is not allowed.',
-  })
-}
+const explainPolicy = explainInvalid('That value is not allowed.', 'invalid_policy')
 
-// Every field carries its own sentence, because `explainInvalid` below hands
+// Every field carries its own sentence, because `explainPolicy` hands
 // the first issue's message straight to an admin — a field left with zod's
 // default would answer them with "Number must be less than or equal to 365".
 const globalPatch = z.object({
-  // The Cancellation Cap switch (#318). Off leaves the count and cycle stored,
+  // The Cancellation Cap switch. Off leaves the count and cycle stored,
   // unread, for when it is switched back on.
   cancel_cap_enabled: z
     .boolean({ message: 'The cancellation cap is either on or off.' })
     .optional(),
-  cancel_cap_count: bounded('A cancellation cap must be 0 or more.', 0),
-  cancel_cap_cycle_days: bounded('A cancellation cycle must be at least 1 day.', 1),
-  class_window_hours: bounded('A class booking window must be 0 hours or more.', 0),
-  pt_window_hours: bounded('A PT booking window must be 0 hours or more.', 0),
+  // Each has a most, as every integer column does: past it the save overflowed
+  // as a 500. A cycle or window of a year, or 999 cancellations in one,
+  // already means "no limit" to every member.
+  cancel_cap_count: bounded('A cancellation cap must be between 0 and 999.', 0, 999),
+  cancel_cap_cycle_days: bounded('A cancellation cycle must be between 1 and 365 days.', 1, 365),
+  class_window_hours: bounded('A class booking window must be between 0 and 8760 hours (a year).', 0, MAX_WINDOW_HOURS),
+  pt_window_hours: bounded('A PT booking window must be between 0 and 8760 hours (a year).', 0, MAX_WINDOW_HOURS),
   leave_carry_over_cap_days: bounded('Carry-over must be between 0 and 365 days.', 0, 365),
   study_leave_cap: leaveCap.optional(),
   // The Cross-Location Add-On rate, per month. Repricing moves future purchases
@@ -49,13 +47,14 @@ const globalPatch = z.object({
     .number({ message: 'The Add-On rate must be a number.' })
     .min(0, 'The Add-On rate must be between $0 and $9999.')
     .max(9999, 'The Add-On rate must be between $0 and $9999.')
+    .refine(isWholeCents, PRICE_CENTS_MESSAGE)
     .optional(),
-  // Part Payment (#93). Off unless the studio says otherwise; turning it off
+  // Part Payment. Off unless the studio says otherwise; turning it off
   // hides the checkbox and leaves every Purchase already open resumable.
   part_payment_enabled: z
     .boolean({ message: 'Part Payment is either on or off.' })
     .optional(),
-  // The Check-in Window (#192). A day is the ceiling: a member checked in the
+  // The Check-in Window. A day is the ceiling: a member checked in the
   // evening before a morning class has not arrived for anything.
   check_in_opens_minutes_before: bounded('Check-in can open between 0 and 1440 minutes early.', 0, 1440),
   // Every declared Leave Conflict, as one replacement set. Which pairs are
@@ -127,7 +126,7 @@ const app = new Hono()
       leave_conflicts: await serializeConflicts(tenantId(c)),
     })
   })
-  .patch('/global', zValidator('json', globalPatch, explainInvalid), async c => {
+  .patch('/global', zValidator('json', globalPatch, explainPolicy), async c => {
     const body = c.req.valid('json')
     const staffId = c.get('staffUserId')
     const row = await svc.updateGlobalPolicy(
@@ -164,7 +163,7 @@ const app = new Hono()
       },
       staffId,
     )
-    c.set('auditTarget' as any, { table: 'global_policy', id: row.id })
+    c.set('auditTarget', { table: 'global_policy', id: row.id })
     return c.json({
       ...serializeGlobal(row),
       leave_conflicts: await serializeConflicts(tenantId(c)),
@@ -183,7 +182,7 @@ const app = new Hono()
       },
       staffId,
     )
-    c.set('auditTarget' as any, { table: 'pt_booking_config', id: row.id })
+    c.set('auditTarget', { table: 'pt_booking_config', id: row.id })
     return c.json(serializePt(row))
   })
 

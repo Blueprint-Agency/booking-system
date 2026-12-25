@@ -9,6 +9,7 @@ import {
 } from '../../db/schema/schedule'
 import { stripePayments } from '../../db/schema/ledger'
 import { isUniqueViolation } from '../../db/unique-violation'
+import { logger } from '../../shared/logger'
 import { now as clockNow } from '../../lib/clock'
 import { generateBookingCodes } from '../bookings/qr'
 import { lockMemberTime, memberClash, type HeldWindow } from '../bookings/member-time'
@@ -17,6 +18,7 @@ import type { BillingAddress } from '../billing-details/billing-details'
 import type { PurchaseLine } from '../billing/purchase-lines'
 import { bestPrice, listActivePromotionsFor } from '../packages/promotions'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { toCents } from '../../shared/money'
 import { sendWorkshopPurchaseEmail } from '../notifications/send-purchase-email'
 import { confirmedPlacesByDay, tierHasRoom } from './capacity'
 
@@ -45,20 +47,37 @@ export async function tierDaysClash(
 }
 
 /**
+ * Is the tier's early-bird price the price right now? While its cutoff is in
+ * the future, and only when it is below the regular price: an early-bird
+ * price is cut from the regular one (its List Price), so one typed at or above
+ * it lowers nothing and is not a price, as a Promotion that is not cheaper is
+ * not one (`bestPrice`). Mirrors fe-client's `tierEffectivePrice()`.
+ */
+export function earlyBirdApplies(
+  tier: Pick<WorkshopTierRow, 'regularPriceSgd' | 'earlyBirdPriceSgd' | 'earlyBirdCutoffAt'>,
+  now = clockNow(),
+): boolean {
+  return (
+    tier.earlyBirdPriceSgd != null &&
+    tier.earlyBirdCutoffAt != null &&
+    tier.earlyBirdCutoffAt > now &&
+    toCents(tier.earlyBirdPriceSgd) < toCents(tier.regularPriceSgd)
+  )
+}
+
+/**
  * Effective base price for a tier in SGD ("120.00"), mirroring fe-client's
  * `tierEffectivePrice()`: an early-bird price takes precedence over promotions
- * while the cutoff is in the future; otherwise best-price-wins applies against
- * the regular price. Returns the frozen promotion id only when a promotion
- * (not early-bird) set the price.
+ * while it applies (`earlyBirdApplies`); otherwise best-price-wins applies
+ * against the regular price. Returns the frozen promotion id only when a
+ * promotion (not early-bird) set the price.
  */
 export function tierEffectivePrice(
   tier: WorkshopTierRow,
   promos: Parameters<typeof bestPrice>[1],
   now = clockNow(),
 ): { baseSgd: string; appliedPromotionId: string | null } {
-  const earlyBirdActive =
-    tier.earlyBirdPriceSgd != null && tier.earlyBirdCutoffAt != null && tier.earlyBirdCutoffAt > now
-  if (earlyBirdActive) {
+  if (earlyBirdApplies(tier, now)) {
     return { baseSgd: tier.earlyBirdPriceSgd!, appliedPromotionId: null }
   }
   const eff = bestPrice(tier.regularPriceSgd, promos)
@@ -144,11 +163,21 @@ export interface BookWorkshopInput {
    * The Purchase that bought the place — the settled S$0.00 one for a free
    * workshop, which reaches no payment provider. A workshop's booking IS the
    * purchase, so this is the pointer a Refund routes on, in place of the
-   * payment intent (#92).
+   * payment intent.
    */
   purchaseId?: string | null
   /** amount paid in SGD as "120.00". "0.00" for free workshops. */
   amountSgd: string
+  /**
+   * The List Price the place records (§15): the tier's regular price, the
+   * headline figure an early-bird price or a Promotion is cut from, as the
+   * member was shown it. Supplied by the caller, who knows which sale this is:
+   * a paid place's checkout froze it on the Purchase, and a free place's is
+   * the one its own Purchase line was priced at. A free workshop stores it
+   * against zero paid, same as a comp grant; a zero would hide the giveaway.
+   * The money off is derived (list minus paid) and never stored.
+   */
+  listPriceSgd: string
   /** frozen promotion applied at purchase; null if none. */
   appliedPromotionId?: string | null
   /** frozen Promo Code the member typed at purchase (§11); null if none. */
@@ -179,18 +208,6 @@ async function insertWorkshopBooking(
     if (existing) return { ...existing, created: false }
   }
 
-  // Frozen workshop money (§15). List Price is the tier's regular price — the
-  // headline figure an early-bird or a Promotion is cut from — read here so BOTH
-  // the paid and the free path record it. A free workshop stores that price
-  // against zero paid, same as a comp grant; a zero would hide the giveaway.
-  // The money off is derived (list minus paid) and never stored.
-  const [tierRow] = await db
-    .select({ regularPriceSgd: workshopTiers.regularPriceSgd })
-    .from(workshopTiers)
-    .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, input.workshopTierId)))
-    .limit(1)
-  if (!tierRow) throw new NotFoundError('workshop_tier_not_found')
-
   try {
     const [row] = await db
       .insert(bookings)
@@ -202,7 +219,7 @@ async function insertWorkshopBooking(
         workshopTierId: input.workshopTierId,
         appliedPromotionId: input.appliedPromotionId ?? null,
         appliedPromoCodeId: input.appliedPromoCodeId ?? null,
-        listPriceSgd: tierRow.regularPriceSgd,
+        listPriceSgd: input.listPriceSgd,
         amountPaidSgd: input.amountSgd,
         state: 'confirmed',
         qrToken,
@@ -218,7 +235,7 @@ async function insertWorkshopBooking(
     // because the winner has already done it.
     //
     // Never over a refund: the provider redelivers for days and the
-    // confirmation page can replay the same session by hand, and since #92 this
+    // confirmation page can replay the same session by hand, and this
     // column is what says what a Refund still has to return.
     if (input.paymentIntentId) {
       await db
@@ -259,11 +276,41 @@ async function bookingForPurchase(
   return row ? { bookingId: row.id, qrToken: row.qrToken, code: row.code } : undefined
 }
 
+/**
+ * A place the member has paid for. It is recorded at the List Price checkout
+ * showed (`frozenListPriceSgd`, read off the Purchase's own copy), whatever an
+ * Admin did to the tier since. A Purchase from before checkout recorded one
+ * carries none, and is booked at the tier's price as it stands.
+ *
+ * The tier must still be there: a payment that lands on a removed tier is
+ * given back (WSP-27), and freezing the price does not lift that check.
+ */
 export async function bookWorkshopPaid(
   tenantId: string,
-  input: BookWorkshopInput & { paymentIntentId: string; purchaseId: string },
+  input: Omit<BookWorkshopInput, 'listPriceSgd'> & {
+    paymentIntentId: string
+    purchaseId: string
+    frozenListPriceSgd?: string | null
+  },
 ): Promise<{ bookingId: string; qrToken: string; code: string; created: boolean }> {
-  return insertWorkshopBooking(tenantId, input)
+  const { frozenListPriceSgd, ...booking } = input
+  const [tier] = await db
+    .select({ regularPriceSgd: workshopTiers.regularPriceSgd })
+    .from(workshopTiers)
+    .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, input.workshopTierId)))
+    .limit(1)
+  if (!tier) throw new NotFoundError('workshop_tier_not_found')
+
+  const placed = await insertWorkshopBooking(tenantId, { ...booking, listPriceSgd: frozenListPriceSgd ?? tier.regularPriceSgd })
+  // Only a delivery that inserted the place booked it at the tier price: the
+  // loser of a race, or a redelivery, gets the winner's booking back.
+  if (placed.created && frozenListPriceSgd == null) {
+    logger.info(
+      { purchaseId: input.purchaseId, workshopTierId: input.workshopTierId },
+      'stripe-webhook: a workshop sale checked out before its List Price was recorded is booked at the tier price as it stands',
+    )
+  }
+  return placed
 }
 
 export async function bookWorkshopFree(
@@ -278,9 +325,9 @@ export async function bookWorkshopFree(
      * price is allowed to be above zero when one is present.
      */
     appliedPromoCodeId?: string | null
-    /** The place as its Purchase records it (#382), adding up to S$0.00. */
+    /** The place as its Purchase records it, adding up to S$0.00. */
     lines: PurchaseLine[]
-    /** The member's chosen Billing details (#402), copied onto the Purchase. */
+    /** The member's chosen Billing details, copied onto the Purchase. */
     billTo?: BillingAddress | null
   },
 ): Promise<{ bookingId: string; qrToken: string; code: string }> {
@@ -350,13 +397,16 @@ export async function bookWorkshopFree(
       paymentIntentId: null,
       purchaseId: purchase.id,
       amountSgd: '0.00',
+      // The List Price its own Purchase line was priced at, decided in the
+      // request that priced it, so the place and its S$0.00 Receipt agree.
+      listPriceSgd: args.lines[0]?.listPriceSgd ?? tier.regularPriceSgd,
       appliedPromotionId: eff.appliedPromotionId,
       appliedPromoCodeId: args.appliedPromoCodeId ?? null,
     })
   })
 
   // The worst case in the set (§13): a confirmed booking with a QR code and a
-  // date that used to send nothing at all. The Purchase was opened just above,
+  // date, so it must send. The Purchase was opened just above,
   // so this call always inserts the booking and always sends, once the
   // request's transaction has committed (`afterCommit`). The helper cannot throw.
   afterCommit(() => sendWorkshopPurchaseEmail(tenantId, booked.bookingId))

@@ -18,7 +18,7 @@ const STUDIO_HOURS = 24
 /**
  * The class Cancellation Window (be/CONTEXT.md § Cancellation Window) is the
  * studio's class window on Global Policy, read live; a class carries none of its
- * own (the per-class window of #313 was removed). Every rule that turns on "the
+ * own. Every rule that turns on "the
  * class window" reads it at the time of the action — a member's cancel, the
  * waitlist closing, automatic seat-filling and the promotion email's cancel-by
  * time.
@@ -144,7 +144,7 @@ describe('class Cancellation Window', { skip: integrationTestsEnabled ? false : 
 
   /**
    * A member's cancel judged late under a `hours` window: refused naming that
-   * window, or — once a late cancel goes through (#312) — let through without
+   * window, or — once a late cancel goes through — let through without
    * the credit. Either way never a free cancel, and never some other failure.
    */
   function assertLate(res: Reply, hours: number) {
@@ -246,7 +246,6 @@ describe('class Cancellation Window', { skip: integrationTestsEnabled ? false : 
     const ourClasses = sql`SELECT id FROM classes WHERE class_type_id = ${classTypeId}`
     await harness.db.execute(sql`DELETE FROM feature_flags WHERE key = ${FLAG} AND updated_by_staff_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
-    await harness.db.execute(sql`DELETE FROM inbox_items WHERE payload->>'clientId' IN (SELECT id::text FROM clients WHERE email LIKE ${ours})`)
     await harness.db.execute(sql`DELETE FROM waitlist_entries WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
@@ -353,9 +352,15 @@ describe('class Cancellation Window', { skip: integrationTestsEnabled ? false : 
       .where(eq(schema.tenants.id, one.id))
     const timeZone = tenant!.timezone
     const cancelBy = new Date(cls.startsAt.getTime() - STUDIO_HOURS * HOUR)
-    const date = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-    const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true })
-    const expected = `${date.format(cancelBy)}, ${time.format(cancelBy)}`
+    const expected = new Intl.DateTimeFormat('en-SG', {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(cancelBy)
     assert.ok(mail.body.includes(expected), `expected the cancel-by "${expected}" in: ${mail.body}`)
 
     // Class 12h out: inside the studio's 24h, nobody is moved.

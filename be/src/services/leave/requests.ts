@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, lte, ne, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { db } from '../../db'
+import { afterCommit, db } from '../../db'
 import { leavePools, leaveRequests } from '../../db/schema/leave'
 import { instructors, leaveConflicts } from '../../db/schema/catalog'
 import { globalPolicy } from '../../db/schema/policy'
 import { staffUsers } from '../../db/schema/identity'
-import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase } from '../schedule/occupancy'
+import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase, lockOccupancy } from '../schedule/occupancy'
 import type { Tx } from '../schedule/roster'
+import { formatDateRange } from '../attention/format'
+import { recordUpdate } from '../attention/updates'
 import { emailEveryAdmin, sendTemplatedEmail } from '../notifications/send'
 import { reportError } from '../../shared/logger'
 import {
@@ -16,9 +19,17 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../shared/errors'
-import { r2Bucket, putObject, signedObjectUrl } from '../../lib/r2'
-import { sgFormat } from '../../lib/time'
+import { deleteUnreferencedObject, r2Bucket, putObject, signedObjectUrl } from '../../lib/r2'
+import { tenantKey } from '../../lib/object-key'
+import { now as clockNow } from '../../lib/clock'
+import { localDate } from '../../lib/studio-time'
+import { emailWhen } from '../notifications/email-dates'
+import { requireTenantUrl } from '../tenants/urls'
+import { tenantTimezone } from '../tenants/tenants'
 import * as rules from './rules'
+
+/** Today on the studio's clock, at the app's own instant. */
+const studioToday = async (tenantId: string) => localDate(await tenantTimezone(tenantId), clockNow())
 
 /**
  * Leave requests a staff member files for themselves — an instructor or an
@@ -129,6 +140,8 @@ async function leavePoolsFor(
   tenantId: string,
   staffUserId: string,
   leaveYear: number,
+  /** The Leave Year it is now on the studio's clock, read before the transaction opened. */
+  thisYear: number,
 ): Promise<Record<rules.LeaveType, LeavePool>> {
   const [person] = await tx
     .select({
@@ -208,7 +221,7 @@ async function leavePoolsFor(
   }
 
   // A Leave Year that has not arrived is computed, never frozen. See above.
-  if (leaveYear > rules.leaveYearOf(rules.sgToday(new Date()))) return fresh
+  if (leaveYear > thisYear) return fresh
 
   await tx
     .insert(leavePools)
@@ -226,7 +239,7 @@ async function leavePoolsFor(
 
   // Pool and Carried both come back from the row, never recomputed. An admin's
   // adjustment back-solves the Pool from a Remaining, so a stored Pool is
-  // deliberately NOT Assigned + Carried any more; recomputing Carried alongside
+  // deliberately NOT Assigned + Carried; recomputing Carried alongside
   // it would report a number that contradicts the Pool it is meant to explain.
   // Assigned is the profile's live figure either way — it is not part of the
   // freeze, and it is what the adjustment ceiling is measured from.
@@ -275,7 +288,7 @@ export type StaffLeaveFigures = Record<rules.LeaveType, LeaveFiguresResponse>
 
 /** Which Leave Year "now" is. The only one an admin may adjust: a future year
  *  has no stored Pool and a past one is frozen history. */
-const currentLeaveYear = () => rules.leaveYearOf(rules.sgToday(new Date()))
+const currentLeaveYear = async (tenantId: string) => rules.leaveYearOf(await studioToday(tenantId))
 
 async function yearRows(tx: Tx, tenantId: string, staffUserId: string, leaveYear: number) {
   return (
@@ -297,8 +310,9 @@ async function figuresFor(
   tenantId: string,
   staffUserId: string,
   leaveYear: number,
+  thisYear: number,
 ): Promise<StaffLeaveFigures> {
-  const pools = await leavePoolsFor(tx, tenantId, staffUserId, leaveYear)
+  const pools = await leavePoolsFor(tx, tenantId, staffUserId, leaveYear, thisYear)
   const rows = await yearRows(tx, tenantId, staffUserId, leaveYear)
   const of = (type: rules.LeaveType): LeaveFiguresResponse => {
     const f = rules.leavePoolFigures(type, pools[type].pool, rows, leaveYear)
@@ -334,12 +348,12 @@ async function currentLeaveFigures(
     .where(eq(globalPolicy.tenantId, tenantId))
     .limit(1)
   if (!policy) return new Map()
-  const leaveYear = currentLeaveYear()
+  const leaveYear = await currentLeaveYear(tenantId)
   return db.transaction(async tx => {
     const out = new Map<string, StaffLeaveFigures>()
     // ponytail: one round trip per staff member. Batch the pool/request reads
     // if the staff list ever gets long enough to notice.
-    for (const id of [...staffUserIds].sort()) out.set(id, await figuresFor(tx, tenantId, id, leaveYear))
+    for (const id of [...staffUserIds].sort()) out.set(id, await figuresFor(tx, tenantId, id, leaveYear, leaveYear))
     return out
   })
 }
@@ -397,9 +411,9 @@ export async function adjustRemainingDays(
   tenantId: string,
   input: AdjustRemainingInput,
 ): Promise<StaffLeaveFigures> {
-  const leaveYear = currentLeaveYear()
+  const leaveYear = await currentLeaveYear(tenantId)
   return db.transaction(async tx => {
-    const pools = await leavePoolsFor(tx, tenantId, input.staffUserId, leaveYear)
+    const pools = await leavePoolsFor(tx, tenantId, input.staffUserId, leaveYear, leaveYear)
     const rows = await yearRows(tx, tenantId, input.staffUserId, leaveYear)
 
     for (const type of LEAVE_TYPES) {
@@ -428,7 +442,7 @@ export async function adjustRemainingDays(
           ),
         )
     }
-    return figuresFor(tx, tenantId, input.staffUserId, leaveYear)
+    return figuresFor(tx, tenantId, input.staffUserId, leaveYear, leaveYear)
   })
 }
 
@@ -457,17 +471,19 @@ function balances(
  *  whole history (all years — the balances are the year-scoped part).
  *
  *  Which year "no year" means is a domain question, so it is answered here and
- *  not in the route: the leave year the Singapore-local today falls in.
+ *  not in the route: the leave year today falls in on the studio's clock.
  *
  *  A read that writes: this is where a Leave Year's Pool is first materialised,
  *  so it runs in a transaction under the staff member's lock. */
 export async function getOwnLeave(
   tenantId: string,
   staffUserId: string,
-  leaveYear = rules.leaveYearOf(rules.sgToday(new Date())),
+  year?: number,
 ): Promise<{ leave_year: number; balances: LeaveBalance[]; requests: LeaveRequestRow[] }> {
+  const thisYear = await currentLeaveYear(tenantId)
+  const leaveYear = year ?? thisYear
   return db.transaction(async tx => {
-    const pool = await leavePoolsFor(tx, tenantId, staffUserId, leaveYear)
+    const pool = await leavePoolsFor(tx, tenantId, staffUserId, leaveYear, thisYear)
     const rows = await tx
       .select()
       .from(leaveRequests)
@@ -509,12 +525,20 @@ export interface SubmitLeaveInput {
  * An instructor's submission takes one lock before that: the rule lock on
  * `instructors`, which is what the Leave Conflicts and the study Leave Cap are
  * serialised by. An admin is subject to neither and takes only their own.
+ *
+ * Before either, the person's occupancy (`lockOccupancy`), which a class or
+ * session saved for them takes too: the two are decided one after the other,
+ * and the second one's clash check sees the first.
  */
 export async function submitLeaveRequest(
   tenantId: string,
   input: SubmitLeaveInput,
 ): Promise<LeaveRequestRow> {
-  const now = new Date()
+  // The app's clock, and the studio's zone: read before the transaction opens, so
+  // nothing inside it needs a second connection.
+  const now = clockNow()
+  const timezone = await tenantTimezone(tenantId)
+  const today = localDate(timezone, now)
   const leaveYear = rules.leaveYearOf(input.startDate)
   const halfDay = input.halfDay ?? 'none'
 
@@ -529,6 +553,8 @@ export async function submitLeaveRequest(
       .limit(1)
     if (!applicant) throw new NotFoundError('staff_not_found')
     const teaches = applicant.role === 'instructor'
+
+    await lockOccupancy(tx, tenantId, [{ kind: 'instructor', id: input.staffUserId }])
 
     // Who this instructor is in a declared **Leave Conflict** with. An ARCHIVED
     // partner is not in the set — their conflicts refuse nothing — and nor is
@@ -569,7 +595,7 @@ export async function submitLeaveRequest(
             )
         ).map(r => r.id)
 
-    // An instructor's FIRST write-blocking statement: the rule lock. Locking
+    // Then, for an instructor, the rule lock. Locking
     // only the applicant's own row is not enough — two instructors in a
     // declared pair submitting the same dates take two different locks, both
     // read a clear calendar and both pass. So the applicant AND their partners
@@ -597,7 +623,7 @@ export async function submitLeaveRequest(
     // Takes this person's own row lock and returns the Pool this submission is
     // measured against, materialising it if this is the first anyone has
     // touched `leaveYear`, all under that one lock.
-    const pool = await leavePoolsFor(tx, tenantId, input.staffUserId, leaveYear)
+    const pool = await leavePoolsFor(tx, tenantId, input.staffUserId, leaveYear, rules.leaveYearOf(today))
 
     // The query narrows to this tenant, person and leave year; which statuses
     // and which type count is the pure rule's business.
@@ -617,7 +643,7 @@ export async function submitLeaveRequest(
       startDate: input.startDate,
       endDate: input.endDate,
       halfDay,
-      today: rules.sgToday(now),
+      today,
       pool: pool[input.type].pool,
       committedDays: rules.sumLeaveDays(existing.map(toDaysRow), {
         type: input.type,
@@ -671,12 +697,13 @@ export async function submitLeaveRequest(
         instructorId: p.staffUserId,
         instructorName: p.name,
         type: p.type,
-        ...rules.leaveWindow(p.startDate, p.endDate, p.halfDay),
+        ...rules.leaveWindow(timezone, p.startDate, p.endDate, p.halfDay),
       }))
       const capInput = {
         type: input.type,
         conflictPartnerIds: partnerIds,
-        window: rules.leaveWindow(input.startDate, input.endDate, halfDay),
+        window: rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay),
+        timezone,
         peers,
         studyCap: caps.study,
       }
@@ -700,7 +727,7 @@ export async function submitLeaveRequest(
       await findOccupancyConflicts(
         tenantId,
         { kind: 'instructor', id: input.staffUserId },
-        rules.leaveWindow(input.startDate, input.endDate, halfDay),
+        rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay),
         undefined,
         tx,
       ),
@@ -715,8 +742,8 @@ export async function submitLeaveRequest(
       throw new ConflictError('leave_clash', {
         message:
           events.length > 0
-            ? `${conflictMessage('Your schedule', events)} Cancel it before requesting leave.`
-            : `You already have leave ${leaveDaysPhrase(first)}. Withdraw or cancel that ` +
+            ? `${conflictMessage('Your schedule', events, timezone)} Cancel it before requesting leave.`
+            : `You already have leave ${leaveDaysPhrase(first, timezone)}. Withdraw or cancel that ` +
               `request before filing another over the same dates.`,
         conflicts,
       })
@@ -740,9 +767,7 @@ export async function submitLeaveRequest(
     return { inserted, capWarning }
   })
 
-  // Outside the transaction on purpose: the lock is released before anything
-  // touches SMTP.
-  await emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning)
+  afterCommit(() => emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning))
   return filed.inserted
 }
 
@@ -765,9 +790,10 @@ export async function transitionOwnLeaveRequest(
       ),
     )
     .limit(1)
+    .for('no key update')
   if (!row) throw new NotFoundError('leave_request_not_found')
 
-  const check = rules.checkOwnLeaveTransition(action, row, rules.sgToday(new Date()))
+  const check = rules.checkOwnLeaveTransition(action, row, await studioToday(tenantId))
   if (!check.ok) throw new ConflictError(check.code, { message: check.message })
 
   const [updated] = await db
@@ -823,6 +849,7 @@ export async function attachSupportingDocument(input: {
     )
     .limit(1)
   if (!row) throw new NotFoundError('leave_request_not_found')
+  refuseClosedForDocument(row.status)
 
   const check = rules.checkSupportingDocument({
     leaveType: row.type,
@@ -836,17 +863,56 @@ export async function attachSupportingDocument(input: {
     input.tenantId,
     row.staffUserId,
     row.id,
+    randomUUID(),
     check.extension,
   )
   await putObject(key, input.bytes, input.contentType)
+
+  // Locked only now, after the bucket call: a decision that committed while the
+  // file was uploading is read here, and one that comes later waits for this.
+  // The two refusals below delete the file just stored, and that first attempt
+  // is awaited (up to the 8 s storage deadline) while this transaction still
+  // holds the request's row lock, so an admin's decision on it waits behind a
+  // slow bucket. Only the retries of a failed delete run in the background.
+  const [current] = await db
+    .select({ status: leaveRequests.status, key: leaveRequests.supportingDocumentR2Key })
+    .from(leaveRequests)
+    .where(and(eq(leaveRequests.tenantId, input.tenantId), eq(leaveRequests.id, row.id)))
+    .for('update')
+  if (!current) {
+    await removeUnreferencedObject(input.tenantId, key, row.id)
+    throw new NotFoundError('leave_request_not_found')
+  }
+  const open = rules.checkRequestTakesDocument(current.status)
+  if (!open.ok) {
+    await removeUnreferencedObject(input.tenantId, key, row.id)
+    throw new ConflictError(open.code, { message: open.message })
+  }
 
   const [updated] = await db
     .update(leaveRequests)
     .set({ supportingDocumentR2Key: key, updatedAt: new Date() })
     .where(and(eq(leaveRequests.tenantId, input.tenantId), eq(leaveRequests.id, row.id)))
     .returning()
-  if (!updated) throw new NotFoundError('leave_request_not_found')
-  return updated
+  const replaced = current.key
+  // A key from before the studio prefix is left where it is, as it always was.
+  if (replaced?.startsWith(tenantKey(input.tenantId, ''))) {
+    afterCommit(() => removeUnreferencedObject(input.tenantId, replaced, row.id))
+  }
+  return updated!
+}
+
+/** Delete a Supporting Document no request points at: a refused upload, or the file a later upload replaced. */
+function removeUnreferencedObject(tenantId: string, key: string, leaveRequestId: string): Promise<void> {
+  return deleteUnreferencedObject(tenantId, key, {
+    message: 'leave document: removing a file no request points at failed',
+    context: { leaveRequestId },
+  })
+}
+
+function refuseClosedForDocument(status: LeaveRequestRow['status']): void {
+  const open = rules.checkRequestTakesDocument(status)
+  if (!open.ok) throw new ConflictError(open.code, { message: open.message })
 }
 
 /**
@@ -970,11 +1036,9 @@ export interface LeaveCalendarViewer {
 export const leaveViewer = (staff: typeof staffUsers.$inferSelect): LeaveCalendarViewer => ({
   staffUserId: staff.id,
   role: staff.role,
-  // No fallback: #63 landed and `tenant_id` is `NOT NULL` on every table, so
-  // this is a `string`. It used to read `?? TENANT_ONE_ID`, because while the
-  // column was nullable a staff row that predated tenancy really did belong to
-  // the first studio. Naming a studio here now would mean filing an impossible
-  // row under it rather than failing.
+  // No fallback: `tenant_id` is `NOT NULL` on every table, so this is a
+  // `string`. Naming a studio here would mean filing an impossible row under it
+  // rather than failing.
   tenantId: staff.tenantId,
 })
 
@@ -1055,12 +1119,13 @@ export async function listLeaveCalendar(
     partners.set(p.a, [...(partners.get(p.a) ?? []), p.b])
     partners.set(p.b, [...(partners.get(p.b) ?? []), p.a])
   }
-  const view = rules.leaveWindow(from, to)
+  const timezone = await tenantTimezone(viewer.tenantId)
+  const view = rules.leaveWindow(timezone, from, to)
   const peers = rows.map(({ row, staffName }) => ({
     instructorId: row.staffUserId,
     instructorName: staffName,
     type: row.type,
-    ...rules.leaveWindow(row.startDate, row.endDate, row.halfDay),
+    ...rules.leaveWindow(timezone, row.startDate, row.endDate, row.halfDay),
   }))
   const teaching = new Set(rows.filter(r => r.staffRole === 'instructor').map(r => r.row.staffUserId))
   // ponytail: O(n²) over one calendar window's rows, which is a handful of
@@ -1071,6 +1136,7 @@ export async function listLeaveCalendar(
           type: self.type,
           conflictPartnerIds: partners.get(self.instructorId) ?? [],
           window: rules.clipWindow(self, view),
+          timezone,
           // Excluded by PERSON, as the submission path excludes them — one
           // person's own overlapping rows (a backdated medical over leave that
           // has already ended) are one instructor away, not two.
@@ -1140,12 +1206,15 @@ export async function decideLeaveRequest(
     .from(leaveRequests)
     .where(and(eq(leaveRequests.tenantId, tenantId), eq(leaveRequests.id, input.id)))
     .limit(1)
+    .for('no key update')
   if (!row) throw new NotFoundError('leave_request_not_found')
 
-  const check = rules.checkAdminLeaveDecision(input.action, row, rules.sgToday(new Date()))
+  const check = rules.checkAdminLeaveDecision(input.action, row, await studioToday(tenantId))
   if (!check.ok) throw new ConflictError(check.code, { message: check.message })
 
-  const now = new Date()
+  // The app's instant, as every rule that turns on "now" reads it: the decision is stamped
+  // at it and the revoke email names it.
+  const now = clockNow()
   const revoking = input.action === 'revoke'
   const [updated] = await db
     .update(leaveRequests)
@@ -1174,24 +1243,23 @@ export async function decideLeaveRequest(
   // exists, so it names who took it back and when. An admin deciding their own
   // request already knows, and is not emailed about it.
   if (updated.staffUserId !== input.actorStaffId) {
-    await emailApplicantOfDecision(
-      tenantId,
-      updated,
-      reason,
-      revoking ? { staffId: input.actorStaffId, at: now } : undefined,
-    )
+    // The same person gets an Update in the bell, written in this transaction so
+    // it exists exactly when the decision does.
+    await recordUpdate(tenantId, 'leave_decided', [updated.staffUserId], {
+      leaveRequestId: updated.id,
+      outcome: updated.status === 'approved' ? 'approved' : updated.status === 'revoked' ? 'revoked' : 'rejected',
+      leaveType: updated.type,
+      range: formatDates(updated),
+      reason: reason || null,
+      actorName: await staffName(tenantId, input.actorStaffId, 'An admin'),
+    })
+    const revokedBy = revoking ? { staffId: input.actorStaffId, at: now } : undefined
+    afterCommit(() => emailApplicantOfDecision(tenantId, updated, reason, revokedBy))
   }
   return updated
 }
 
 // ── Notifications ──────────────────────────────────────────────────────────
-//
-// Both senders run AFTER the row is written and never throw: a request that has
-// already been filed or decided must not fail because SMTP — or a missing
-// template row on an unseeded database — misbehaved. What they DO do is report
-// the failure (shared/logger.ts), so a swallowed send is never a silent one. The
-// admin one gets both guarantees from `emailEveryAdmin`, which also owns who
-// "the admins" are.
 
 const HALF_DAY_LABEL: Record<LeaveRequestRow['halfDay'], string> = {
   none: '',
@@ -1233,6 +1301,9 @@ async function emailAdminsOfSubmission(
       instructor_name: await staffName(tenantId, row.staffUserId, 'A staff member'),
       leave_type: row.type,
       dates: formatDates(row),
+      // For the subject: "18–20 Aug", with the year only when it is another one.
+      short_dates:
+        formatDateRange(row.startDate, row.endDate, (await studioToday(tenantId)).slice(0, 4)) + HALF_DAY_LABEL[row.halfDay],
       days: String(Number(row.days)),
       reason: row.reason,
       cap_warning: capWarning,
@@ -1242,12 +1313,9 @@ async function emailAdminsOfSubmission(
   )
 }
 
-/** "…on 10 August 2026 at 15:42" — a revocation is a moment, not just a day:
- *  someone may lose and refile leave inside one afternoon. */
-const revokedAtFormat = sgFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' })
-
 /** Approved, rejected or revoked — one recipient, one shape. `revokedBy` is set
- *  on a revocation only, and is what that template's extra two lines render. */
+ *  on a revocation only. It names the time as well as the day: someone may lose
+ *  and refile leave inside one afternoon. */
 async function emailApplicantOfDecision(
   tenantId: string,
   row: LeaveRequestRow,
@@ -1256,11 +1324,13 @@ async function emailApplicantOfDecision(
 ): Promise<void> {
   try {
     const [staff] = await db
-      .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email })
+      .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email, role: staffUsers.role })
       .from(staffUsers)
       .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, row.staffUserId)))
       .limit(1)
     if (!staff) return
+    // Where each role keeps its own leave: an admin's `/admin/leave` is the queue.
+    const leavePage = staff.role === 'admin' ? '/admin/my-leave' : '/instructor/leave'
 
     await sendTemplatedEmail({
       tenantId,
@@ -1277,10 +1347,11 @@ async function emailApplicantOfDecision(
         dates: formatDates(row),
         days: String(Number(row.days)),
         reason,
+        leave_url: `${await requireTenantUrl('portal', tenantId)}${leavePage}`,
         ...(revokedBy
           ? {
               revoked_by: await staffName(tenantId, revokedBy.staffId, 'An admin'),
-              revoked_at: revokedAtFormat.format(revokedBy.at),
+              revoked_at: emailWhen(await tenantTimezone(tenantId)).format(revokedBy.at),
             }
           : {}),
       },

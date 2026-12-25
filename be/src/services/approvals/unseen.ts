@@ -19,9 +19,9 @@ import { classTypes, locations } from '../../db/schema/catalog'
 import { corporatePackages } from '../../db/schema/packages'
 import { corporateRequests, corporateSessions, ptRequests, ptSessions } from '../../db/schema/schedule'
 
-export type ApprovalKind = 'pt' | 'corporate'
+type ApprovalKind = 'pt' | 'corporate'
 
-export interface UnseenApproval {
+interface UnseenApproval {
   kind: ApprovalKind
   /** The request's id: what the member marks seen. */
   id: string
@@ -43,7 +43,7 @@ export async function listUnseenApprovals(tenantId: string, clientId: string): P
   const now = clockNow()
 
   // Only the requester's own: a 2on1 partner never asked, and a manual session
-  // (#334) is never pending, so it is never approved.
+  // is never pending, so it is never approved.
   const pt = await db
     .select({
       id: ptRequests.id,
