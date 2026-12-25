@@ -375,6 +375,8 @@ const studioConfigSchema = z.object({
     .object({
       classWindowHours: z.number().int().min(0).default(24),
       ptWindowHours: z.number().int().min(0).default(24),
+      /** The Cancellation Cap's switch. Off, every cancel made in time returns the credit, and the count and cycle are kept unread. */
+      cancelCapEnabled: z.boolean().default(true),
       cancelCapCount: z.number().int().min(0).default(3),
       cancelCapCycleDays: z.number().int().positive().default(30),
       ptBookInAdvanceDays: z.number().int().positive().default(7),
