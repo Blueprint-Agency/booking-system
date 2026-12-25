@@ -493,7 +493,7 @@ function FinanceScreen() {
         <button
           type="button"
           onClick={() => setNeedsPay(true)}
-          className="mb-4 flex w-full items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-left text-xs text-warning hover:bg-warning/20"
+          className="mb-4 flex w-full items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-left text-xs text-warning-ink hover:bg-warning/20"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           {data.unpriced_count} completed{" "}
@@ -600,7 +600,7 @@ function FinanceScreen() {
             {/* min-w makes the wrapper's overflow-x-auto actually do something:
                 a plain w-full table shrinks to the pane instead of scrolling,
                 and twelve columns then wrap one character per line. */}
-            <table className="w-full min-w-[1080px] text-sm">
+            <table className="w-full min-w-[1120px] text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted">
                   <th className="px-3 py-2.5 font-medium">Date</th>
@@ -704,7 +704,7 @@ function TypeTag({ row }: { row: FinanceRow }) {
   const danger = row.type === "refund";
   return (
     <span
-      className={`rounded-full border px-1.5 py-0.5 text-[10px] ${
+      className={`rounded-full border px-1.5 py-0.5 text-[11px] ${
         danger
           ? "border-error/40 bg-error/10 text-error"
           : "border-accent/40 bg-accent/10 text-accent"
@@ -721,7 +721,7 @@ function RowTags({ row }: { row: FinanceRow }) {
     <>
       <TypeTag row={row} />
       {row.refunded && row.kind !== "refund" && (
-        <span className="ml-1.5 rounded-full border border-error/40 bg-error/10 px-1.5 py-0.5 text-[10px] text-error">
+        <span className="ml-1.5 rounded-full border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] text-error">
           Refunded
         </span>
       )}
@@ -731,7 +731,7 @@ function RowTags({ row }: { row: FinanceRow }) {
           exists to tell apart. It counts towards no total, here or in the
           tiles. */}
       {row.complimentary && (
-        <span className="ml-1.5 rounded-full border border-border bg-paper px-1.5 py-0.5 text-[10px] text-muted">
+        <span className="ml-1.5 rounded-full border border-border bg-paper px-1.5 py-0.5 text-[11px] text-muted">
           Free
         </span>
       )}
@@ -741,7 +741,7 @@ function RowTags({ row }: { row: FinanceRow }) {
 
 function LocationName({ row }: { row: FinanceRow }) {
   return row.unattributed ? (
-    <span className="text-muted/60">Unattributed</span>
+    <span className="text-muted">Unattributed</span>
   ) : (
     <>{row.location_name}</>
   );
@@ -749,7 +749,7 @@ function LocationName({ row }: { row: FinanceRow }) {
 
 /** The Entity the row is filed under, or a faint "No entity" (as Unattributed is). */
 function EntityName({ row }: { row: FinanceRow }) {
-  return row.entity_name ? <>{row.entity_name}</> : <span className="text-muted/60">{NO_ENTITY_LABEL}</span>;
+  return row.entity_name ? <>{row.entity_name}</> : <span className="text-muted">{NO_ENTITY_LABEL}</span>;
 }
 
 function Discount({ row }: { row: FinanceRow }) {
@@ -762,7 +762,7 @@ function Discount({ row }: { row: FinanceRow }) {
 
 function PromoCode({ row }: { row: FinanceRow }) {
   return row.promo_code ? (
-    <span className="rounded border border-border bg-paper px-1.5 py-0.5 text-[10px] text-ink">
+    <span className="rounded border border-border bg-paper px-1.5 py-0.5 text-[11px] text-ink">
       {row.promo_code}
     </span>
   ) : (

@@ -196,7 +196,7 @@ function LocationCard({
   return (
     <div
       className={`rounded-xl border bg-card p-4 shadow-soft transition sm:p-5 ${
-        isArchived ? "border-border opacity-70" : "border-border hover:border-accent/40"
+        isArchived ? "border-border opacity-90" : "border-border hover:border-accent/40"
       }`}
     >
       {/* Wraps: a long name, or an archived card's Restore + Delete, pushes the

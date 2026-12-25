@@ -66,7 +66,7 @@ function LocationScopeInfo() {
           role="tooltip"
           className="absolute inset-x-3 top-full z-50 mt-2 rounded-lg border border-border bg-card p-3.5 text-left shadow-modal sm:inset-x-auto sm:right-0 sm:w-72"
         >
-          <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
+          <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-muted">
             Switching location affects
           </p>
           <div className="mb-3 flex flex-wrap gap-1.5">
@@ -190,7 +190,7 @@ export function WorkspaceSwitcher() {
             {role && !runsStudio(role) && (
               <>
                 <div className="border-t border-border" />
-                <p className="px-3 py-2 text-[11px] text-muted">
+                <p className="px-3 py-2 text-xs text-muted">
                   Contact an admin to request more workspace access.
                 </p>
               </>

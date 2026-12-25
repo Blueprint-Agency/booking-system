@@ -187,6 +187,16 @@ export function StaffEditDialog({
   const [editing, setEditing] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // What closing would lose. The dialog outlives each form in it, so it cannot
+  // tell an edit in progress from one already saved: a new form starts untouched.
+  const [profileTouched, setProfileTouched] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
+  const dirty = !submitting && ((editing && profileTouched) || (changingEmail && emailTouched));
+
+  function changeEmail() {
+    setEmailTouched(false);
+    setChangingEmail(true);
+  }
 
   async function save(patch: StaffEditPatch) {
     setSubmitting(true);
@@ -230,21 +240,24 @@ export function StaffEditDialog({
             ? `Update ${name || "this staff member"}'s profile details.`
             : shownEmail
       }
+      dirty={dirty}
     >
       {changingEmail && (
-        <StaffEmailChange
-          staff={current}
-          isSelf={isSelf}
-          onCancel={() => setChangingEmail(false)}
-          onSent={pending => {
-            setChangingEmail(false);
-            setPendingEmail(pending);
-          }}
-        />
+        <div onChange={() => setEmailTouched(true)}>
+          <StaffEmailChange
+            staff={current}
+            isSelf={isSelf}
+            onCancel={() => setChangingEmail(false)}
+            onSent={pending => {
+              setChangingEmail(false);
+              setPendingEmail(pending);
+            }}
+          />
+        </div>
       )}
       {/* Kept mounted while the email changes, so the edits typed so far survive
           the detour — hidden, not unmounted. */}
-      <div className={changingEmail ? "hidden" : undefined}>
+      <div className={changingEmail ? "hidden" : undefined} onChange={() => setProfileTouched(true)}>
         <div className="mb-4 flex items-center gap-3">
           <Avatar name={name || shownEmail} src={current.photo_url} size={56} className="text-sm" />
           <p className="min-w-0 text-xs text-muted">
@@ -265,9 +278,10 @@ export function StaffEditDialog({
           <StaffProfileForm
             staff={current}
             canChangeRole={canChangeRole}
-            onChangeEmail={emailChangeable ? () => setChangingEmail(true) : undefined}
+            onChangeEmail={emailChangeable ? changeEmail : undefined}
             onPendingEmailChange={setPendingEmail}
             submitting={submitting}
+            onPermissionsTouched={() => setProfileTouched(true)}
             onSubmit={save}
             onCancel={() => setEditing(false)}
           />
@@ -276,9 +290,12 @@ export function StaffEditDialog({
             staff={current}
             canEdit={canEdit}
             access={access}
-            onChangeEmail={emailChangeable ? () => setChangingEmail(true) : undefined}
+            onChangeEmail={emailChangeable ? changeEmail : undefined}
             onPendingEmailChange={setPendingEmail}
-            onEdit={() => setEditing(true)}
+            onEdit={() => {
+              setProfileTouched(false);
+              setEditing(true);
+            }}
             onClose={onClose}
           />
         )}
@@ -557,6 +574,7 @@ function StaffProfileForm({
   onChangeEmail,
   onPendingEmailChange,
   submitting,
+  onPermissionsTouched,
   onSubmit,
   onCancel,
 }: {
@@ -566,6 +584,8 @@ function StaffProfileForm({
   onChangeEmail?: () => void;
   onPendingEmailChange: (pending: PendingEmail | null) => void;
   submitting: boolean;
+  /** The switches are buttons, so the dialog hears of a change from here. */
+  onPermissionsTouched: () => void;
   onSubmit: (patch: StaffEditPatch) => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -732,7 +752,10 @@ function StaffProfileForm({
           <PermissionSwitches
             idPrefix="edit-perm"
             value={permissions}
-            onChange={setPermissions}
+            onChange={next => {
+              setPermissions(next);
+              onPermissionsTouched();
+            }}
             disabled={submitting}
           />
         </div>

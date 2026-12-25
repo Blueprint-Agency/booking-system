@@ -33,6 +33,8 @@ import {
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
+import { sameValue } from "@/lib/unsaved-changes";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -52,9 +54,8 @@ import {
   type CatalogInstructor,
   type CatalogRoom,
 } from "@/lib/catalog";
-import type { Capacity, ClassTypeDifficulty } from "@/types";
+import type { Capacity } from "@/types";
 
-const DIFFICULTIES: ClassTypeDifficulty[] = ["general", "beginner", "intermediate", "advanced"];
 export default function NewClassPage() {
   return (
     <Suspense fallback={<div className="min-h-screen bg-paper" />}>
@@ -102,10 +103,30 @@ function NewClassForm() {
   });
   const [creditCost, setCreditCost] = useState("1");
   const [packageRule, setPackageRule] = useState<PackageRuleDraft>(ACCEPTS_ALL_DRAFT);
-  const [difficulty, setDifficulty] = useState<ClassTypeDifficulty>("general");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const onLeave = useInstructorsOnLeave(date);
+
+  // Location is left out: it is the workspace's, not something entered here.
+  const entered = {
+    repeat,
+    classTypeId,
+    mainInstructorId,
+    mainPay,
+    supporting,
+    roomId,
+    date,
+    lastDate,
+    startTime,
+    endTime,
+    capacity,
+    creditCost,
+    packageRule,
+  };
+  const [opened] = useState(entered);
+  // The address's class type is filled in once the class types have loaded.
+  const prefilledType = classPrefillFromParams(params, [], classTypes).classTypeId ?? "";
+  const unsaved = useUnsavedChanges(!sameValue(entered, { ...opened, classTypeId: prefilledType }));
 
   useEffect(() => {
     if (!api) return;
@@ -201,13 +222,13 @@ function NewClassForm() {
     if (repeat) {
       if (await series.create()) {
         if (after.toast) toast.success(after.toast);
+        unsaved.saved();
         router.push(after.href);
       }
       return;
     }
     if (!classTypeId || !mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
-    void difficulty;
 
     // Wall times at the studio, whatever zone this browser is in.
     const startsAt = atLocalTime(timezone, date, startTime);
@@ -244,6 +265,7 @@ function NewClassForm() {
         package_rule: packageRuleBody(packageRule),
       });
       if (after.toast) toast.success(after.toast);
+      unsaved.saved();
       router.push(after.href);
     } catch (err) {
       setSubmitError(scheduleErrorMessage(err, "Failed to create class", timezone));
@@ -346,28 +368,6 @@ function NewClassForm() {
                 options={roomsForLocation.map((r) => ({ val: r.id, label: r.name }))}
               />
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label>Difficulty</Label>
-              <div className="flex flex-wrap gap-2">
-                {DIFFICULTIES.map((d) => (
-                  <button
-                    type="button"
-                    key={d}
-                    onClick={() => setDifficulty(d)}
-                    className={`min-h-9 rounded-full border px-3.5 py-1 text-xs transition sm:min-h-8 ${
-                      difficulty === d
-                        ? "border-accent bg-accent/10 text-ink"
-                        : "border-border bg-card text-muted hover:border-accent/40"
-                    }`}
-                  >
-                    {d[0].toUpperCase() + d.slice(1)}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-muted">
-                Set per-instance — the same class type can run at different levels.
-              </p>
-            </div>
           </div>
         </section>
 
@@ -468,6 +468,7 @@ function NewClassForm() {
           </Button>
         </div>
       </form>
+      {unsaved.dialog}
     </div>
   );
 }

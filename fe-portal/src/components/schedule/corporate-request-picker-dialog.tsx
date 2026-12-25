@@ -79,6 +79,7 @@ export function CorporateRequestPickerDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title="Schedule a pending corporate request"
+      dirty={false}
     >
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted">

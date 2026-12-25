@@ -19,6 +19,8 @@ import { Loader2, Check } from "lucide-react";
 import { Button, PageHeader, Input, Label, Badge } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay, localDayRange } from "@/lib/local-day";
+import { sameValue } from "@/lib/unsaved-changes";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 
@@ -68,6 +70,11 @@ function toDayInput(timezone: string, iso: string | null): string {
 
 function fromDayInput(timezone: string, day: string): string | null {
   return day ? localDayRange(timezone, day).end.toISOString() : null;
+}
+
+/** A number field's text as the number it means, or null when it is blank. */
+function amount(typed: string): number | null {
+  return typed.trim() === "" ? null : Number(typed);
 }
 
 function apiMessage(err: unknown): string {
@@ -148,6 +155,36 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
     [catalogue, selected],
   );
 
+  // Both sides as a save would send them, so "20" for "20.00", or a product
+  // since archived, is not an edit.
+  const offered = new Set(catalogue.map(refKey));
+  const entered = {
+    code: customCode.trim().toUpperCase(),
+    label: label.trim(),
+    kind,
+    off: amount(kind === "percent" ? percentOff : amountOffSgd),
+    cap: amount(maxRedemptions),
+    expiresOn,
+    products: appliesToAll ? "all" : productRefs.map(refKey).sort(),
+  };
+  const stored: typeof entered = row
+    ? {
+        code: row.code,
+        label: row.label.trim(),
+        kind: row.kind,
+        off: amount(String((row.kind === "percent" ? row.percent_off : row.amount_off_sgd) ?? "")),
+        cap: row.max_redemptions,
+        expiresOn: toDayInput(timezone, row.expires_at),
+        products: row.applies_to_all
+          ? "all"
+          : row.products
+              .map(refKey)
+              .filter((key) => offered.has(key))
+              .sort(),
+      }
+    : { code: "", label: "", kind: "amount", off: null, cap: null, expiresOn: "", products: "all" };
+  const unsaved = useUnsavedChanges(!loading && !loadError && !sameValue(entered, stored));
+
   const toggleProduct = (p: ApiScopableProduct) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -177,6 +214,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           applies_to_all: appliesToAll,
           products: appliesToAll ? [] : productRefs,
         });
+        unsaved.saved();
         router.push(`${LIST_HREF}/${created.id}/edit`);
         return;
       }
@@ -497,6 +535,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           </Button>
         </div>
       </form>
+      {unsaved.dialog}
     </div>
   );
 }

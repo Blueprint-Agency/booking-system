@@ -76,6 +76,7 @@ export function CancelClassDialog({
         if (!o && !busy) close();
       }}
       title="Cancel class"
+      dirty={busy ? false : undefined}
       description={
         target
           ? `${target.label} · ${formatDate(timezone, target.startsAt, "EEE d MMM")} ${formatTime(timezone, target.startsAt)}`

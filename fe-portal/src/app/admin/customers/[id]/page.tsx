@@ -1137,7 +1137,7 @@ function Section({
       <header className="mb-3 flex min-h-8 items-center gap-2">
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         {count !== undefined && (
-          <span className="rounded-full bg-warm px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+          <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
             {count}
           </span>
         )}
@@ -1189,7 +1189,7 @@ function AttendanceStrip({ attendance }: { attendance: ApiAttendance }) {
             className={cn(
               "mt-0.5 font-semibold tabular-nums",
               i < 3 ? "text-xl" : "text-base leading-7",
-              c.warn ? "text-warning" : "text-ink",
+              c.warn ? "text-warning-ink" : "text-ink",
             )}
           >
             {c.value}
@@ -1502,7 +1502,7 @@ function PackageCard({
       {/* The attended notice sits on the card itself, above the Refund action,
           and again in the dialog. It is a notice and not a gate (§14). */}
       {p.refundable && p.refund_notice && (
-        <div className="mt-2 inline-flex items-start gap-1 text-xs text-warning">
+        <div className="mt-2 inline-flex items-start gap-1 text-xs text-warning-ink">
           <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {p.refund_notice}
         </div>
       )}
@@ -1548,11 +1548,11 @@ function OpenPurchaseList({
               </div>
               <div className="shrink-0 text-right">
                 <p className="text-lg font-semibold text-ink">S${p.outstanding_sgd}</p>
-                <p className="text-[10px] uppercase tracking-wider text-muted">Outstanding</p>
+                <p className="text-xs uppercase tracking-wider text-muted">Outstanding</p>
               </div>
             </div>
             <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
-              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning-ink" />
               <span>
                 Grants nothing — no plan, no credits, no place held. Do not check this member
                 in against it.
@@ -1625,7 +1625,7 @@ function WorkshopPurchaseList({
             </div>
             {/* Same notice-not-gate treatment as the package cards (§14). */}
             {w.refundable && w.refund_notice && (
-              <div className="mt-1 inline-flex items-start gap-1 text-xs text-warning">
+              <div className="mt-1 inline-flex items-start gap-1 text-xs text-warning-ink">
                 <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {w.refund_notice}
               </div>
             )}
@@ -1678,6 +1678,7 @@ function DeleteClientDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Delete ${name} permanently?`}
       description="Everything this studio holds about them is deleted and cannot be restored. Payments, refunds and package sales stay in your accounts with their name removed. If they only want to stop booking, block them instead."
+      dirty={false}
     >
       <form
         className="space-y-4"
@@ -1761,6 +1762,7 @@ function BlockClientDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Block ${name}?`}
       description="The customer will be locked out of the booking app and hidden from the directory. Bookings, packages, and credit history are kept. An admin can unblock them later."
+      dirty={false}
     >
       <form
         className="space-y-4"
@@ -2079,7 +2081,7 @@ function BookingsSection({
               )}
             >
               {t.label}
-              <span className="rounded-full bg-warm px-1.5 text-[11px] tabular-nums text-muted">
+              <span className="rounded-full bg-warm px-1.5 text-xs tabular-nums text-muted">
                 {t.count}
               </span>
             </button>

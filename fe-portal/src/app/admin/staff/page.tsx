@@ -614,7 +614,7 @@ function StaffView() {
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
                 Archived
               </h2>
-              <div className="rounded-xl border border-border bg-card opacity-80 shadow-soft">
+              <div className="rounded-xl border border-border bg-card opacity-90 shadow-soft">
                 <ul className="divide-y divide-border">
                   {archived.map(s => (
                     <StaffRow
@@ -938,6 +938,11 @@ function InviteAdminDialog({
       onOpenChange={o => !o && !submitting && onClose()}
       title="Invite staff"
       description="They will receive an email with a sign-up link. The invitation expires in 7 days."
+      // The role and the permissions are buttons, which the dialog can't see change.
+      dirty={
+        !submitting &&
+        (email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length)
+      }
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">

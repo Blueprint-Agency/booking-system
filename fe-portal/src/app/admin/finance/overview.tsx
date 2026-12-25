@@ -155,7 +155,7 @@ function MoneyChain({
             {formatSgd(totals.net_sgd)}
           </div>
           {unpricedCount > 0 && (
-            <div className="mt-1 flex items-start gap-1 text-[10px] leading-tight text-warning">
+            <div className="mt-1 flex items-start gap-1 text-xs leading-tight text-warning-ink">
               <AlertCircle className="mt-px h-3 w-3 shrink-0" />
               Excludes {unpricedCount} unpriced{" "}
               {unpricedCount === 1 ? "session" : "sessions"}
@@ -183,7 +183,7 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
     <div className="rounded-xl border border-border bg-card p-3 shadow-soft">
       <div className="text-xs text-muted">{label}</div>
       <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink">{value}</div>
-      {hint && <div className="mt-0.5 text-[10px] leading-tight text-muted">{hint}</div>}
+      {hint && <div className="mt-0.5 text-xs leading-tight text-muted">{hint}</div>}
     </div>
   );
 }
@@ -294,7 +294,7 @@ function SalesByCategory({ data }: { data: FinanceOverview }) {
               <span className="text-base font-bold tabular-nums text-ink">
                 {formatSgd(total)}
               </span>
-              <span className="text-[10px] text-muted">gross</span>
+              <span className="text-xs text-muted">gross</span>
             </div>
           </div>
 
@@ -326,7 +326,7 @@ function SalesByCategory({ data }: { data: FinanceOverview }) {
                   {/* A share is what the ring shows; the amount is what an owner
                       writes down. Both, or the ring is decoration. */}
                   {sold && (
-                    <span className="shrink-0 text-[11px] tabular-nums text-muted">
+                    <span className="shrink-0 text-xs tabular-nums text-muted">
                       {Math.round((r.gross_sgd / total) * 100)}%
                     </span>
                   )}
@@ -349,7 +349,7 @@ function SalesByCategory({ data }: { data: FinanceOverview }) {
           something. A "collected" figure equal to gross on every row is noise
           that hides the rows where it isn't. */}
       {total > 0 && (
-        <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
+        <p className="mt-3 border-t border-border pt-2 text-xs leading-relaxed text-muted">
           {rows
             .filter((r) => r.count > 0)
             .map(
@@ -399,7 +399,7 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
                   style={{ width: max > 0 ? `${(Math.max(t.total_sgd, 0) / max) * 100}%` : "0%" }}
                 />
               </span>
-              <span className="shrink-0 text-[11px] text-muted">
+              <span className="shrink-0 text-xs text-muted">
                 {t.session_count} {t.session_count === 1 ? "session" : "sessions"}
               </span>
               <span className="min-w-16 shrink-0 text-right text-sm font-medium tabular-nums text-ink">
@@ -417,12 +417,12 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
 
 function Trend({ row }: { row: ClassPopularity }) {
   if (row.previous == null) {
-    return <span className="text-[11px] text-muted/60">—</span>;
+    return <span className="text-xs text-muted">—</span>;
   }
   const delta = row.attended - row.previous;
   if (delta === 0) {
     return (
-      <span className="flex items-center gap-0.5 text-[11px] text-muted">
+      <span className="flex items-center gap-0.5 text-xs text-muted">
         <Minus className="h-3 w-3" /> level
       </span>
     );
@@ -431,7 +431,7 @@ function Trend({ row }: { row: ClassPopularity }) {
   const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
     <span
-      className={`flex items-center gap-0.5 text-[11px] tabular-nums ${
+      className={`flex items-center gap-0.5 text-xs tabular-nums ${
         up ? "text-sage" : "text-error"
       }`}
       title={`${row.previous} in the previous period of the same length`}

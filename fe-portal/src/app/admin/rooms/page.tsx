@@ -283,7 +283,7 @@ function RoomList({
   const { visible, pagination } = usePaged(rooms);
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-      <ul className={`divide-y divide-border ${dimmed ? "opacity-70" : ""}`}>
+      <ul className={`divide-y divide-border ${dimmed ? "opacity-90" : ""}`}>
         {visible.map((room) => {
           const isArchived = !!room.archivedAt;
           return (

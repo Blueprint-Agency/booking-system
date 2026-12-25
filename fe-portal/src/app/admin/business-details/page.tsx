@@ -5,6 +5,7 @@ import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Input, Label, PageHeader, Textarea } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   RECEIPT_DETAIL_LIMITS,
@@ -73,6 +74,7 @@ export default function BusinessDetailsPage() {
   const dirty = (Object.keys(draft) as Array<keyof ReceiptDetailsDraft>).some(
     (key) => draft[key] !== saved[key],
   );
+  const unsaved = useUnsavedChanges(dirty);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -119,6 +121,7 @@ export default function BusinessDetailsPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
+      {unsaved.dialog}
       <PageHeader
         title="Business details"
         description="What your studio’s Receipts say about your business. Changes apply to Receipts issued after you save; Receipts already issued keep what they were issued with."

@@ -360,6 +360,8 @@ function EndDialog({
       open
       onOpenChange={(o) => !o && close()}
       title="End series"
+      // Once the series has ended there is only its result to read.
+      dirty={result ? false : undefined}
       description="No more classes are created from this date. Its classes from then on with no bookings are cancelled now; classes with bookings are listed for you to cancel one by one, which returns each member's credit or session to their package."
     >
       {result ? (

@@ -41,6 +41,7 @@ export function ReplaceTenantDialog({ tenant, onOpenChange, onConfirm }: Replace
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Replace from archive"
+      dirty={false}
       description={tenant ? `Replace everything ${tenant.name} holds with an archive’s contents.` : ""}
     >
       {tenant && (

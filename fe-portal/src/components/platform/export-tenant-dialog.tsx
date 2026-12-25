@@ -40,6 +40,7 @@ export function ExportTenantDialog({ tenant, onOpenChange, onExport }: ExportTen
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Export archive"
+      dirty={false}
       description={tenant ? `Everything ${tenant.name} holds, as a zip.` : ""}
     >
       <form

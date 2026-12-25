@@ -54,6 +54,10 @@ export function useSchedule(
   const { from, to, type, instructorId, classTypeId, locationId, entityId } = filters;
   const path = TIMETABLE_PATH[opts.surface ?? "admin"];
   const enabled = opts.enabled ?? true;
+  // What `entries` were read for (whose timetable, which days and filters), or
+  // null after a failed read.
+  const wanted = [path, from, to, type, instructorId, classTypeId, locationId, entityId].join("|");
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   // Only the latest read may land: stepping quickly (a month at a time on the
   // List) must never draw the range just left over the one now shown.
@@ -83,6 +87,7 @@ export function useSchedule(
       const res = await api.get<{ entries: ApiScheduleEntry[] }>(path, query);
       if (seq !== latest.current) return;
       setEntries(res.entries.map(scheduleEntryFromApi));
+      setLoadedFor(wanted);
     } catch (err) {
       if (seq !== latest.current) return;
       // A `401` ends the session (`lib/session-expiry.ts`) and the shell sends
@@ -92,14 +97,22 @@ export function useSchedule(
         setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
       }
       setEntries([]);
+      setLoadedFor(null);
     } finally {
       if (seq === latest.current) setLoading(false);
     }
-  }, [api, enabled, path, from, to, type, instructorId, classTypeId, locationId, entityId]);
+  }, [api, enabled, path, wanted, from, to, type, instructorId, classTypeId, locationId, entityId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  return { entries, loading, error, reload: load };
+  /**
+   * Whether `entries` are what is asked for now. False from the moment the
+   * range or a filter moves until its own sessions arrive; a reload of the same
+   * ones leaves it true.
+   */
+  const loaded = loadedFor === wanted;
+
+  return { entries, loading, loaded, error, reload: load };
 }

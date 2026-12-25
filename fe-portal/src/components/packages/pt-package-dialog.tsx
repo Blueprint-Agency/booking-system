@@ -5,6 +5,7 @@ import { PromotionsEditor } from "./promotions-editor";
 import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
 import { hasPromotionOverlap } from "@/lib/promotions";
+import { sameValue } from "@/lib/unsaved-changes";
 import type { PtPackage, PtSessionType, Promotion } from "@/types";
 
 export function PtPackageDialog({
@@ -53,6 +54,12 @@ export function PtPackageDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={pkg ? "Edit PT package" : "Add PT package"}
+      // The session type and the promotions are changed by buttons, which the dialog can't see.
+      dirty={
+        sessionType !== (pkg?.sessionType ?? "1on1") || !sameValue(promotions, pkg?.promotions ?? [])
+          ? true
+          : undefined
+      }
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">

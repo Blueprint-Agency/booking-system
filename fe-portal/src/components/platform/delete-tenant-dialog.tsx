@@ -63,6 +63,7 @@ export function DeleteTenantDialog({ api, tenant, onOpenChange, onDeleted }: Del
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Delete studio"
+      dirty={false}
       description={tenant ? `Permanently delete ${tenant.name} and everything it holds.` : ""}
     >
       {tenant && (

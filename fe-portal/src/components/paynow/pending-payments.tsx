@@ -139,7 +139,7 @@ function ConfirmDialog({
         <dd className="font-medium tabular-nums text-ink">S${payment.amount_sgd}</dd>
       </dl>
       <div className="mt-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
         <p>
           Check that S${payment.amount_sgd} is in the studio’s bank account first. A screenshot from the customer isn’t
           proof.
@@ -185,6 +185,7 @@ function RejectDialog({
       open
       onOpenChange={(o) => !o && !busy && onClose()}
       title="Mark as not received?"
+      dirty={busy ? false : undefined}
       description={`${payment.client_name} won’t get ${payment.item_name}. If the money turns up later, you can still confirm it from the list of past payments.`}
     >
       <form

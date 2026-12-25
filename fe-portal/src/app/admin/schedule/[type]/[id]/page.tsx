@@ -23,6 +23,7 @@ import {
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import {
   SupportingInstructorsField,
@@ -310,6 +311,11 @@ function ClassEditor({
   const mainPayLocked = started && typed.mainInstructorId === (filledFrom.main_instructor_id ?? "");
   const incomplete = !typed.classTypeId || !typed.mainInstructorId || !typed.locationId || !typed.roomId;
   const cannotSave = started ? !typed.mainInstructorId || !draftEdited(timezone, typed, filledFrom) : incomplete;
+  // A room since archived is not in the picker, which empties itself. Nobody edited that.
+  const storedRoomId = filledFrom.room?.id ?? "";
+  const roomOffered = rooms.some((r) => r.id === storedRoomId && r.location_id === filledFrom.location?.id);
+  const edited = !typed.roomId && !roomOffered ? { ...typed, roomId: storedRoomId } : typed;
+  const unsaved = useUnsavedChanges(!disabled && draftEdited(timezone, edited, filledFrom));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -585,6 +591,7 @@ function ClassEditor({
           </DialogFooter>
         </Dialog>
       )}
+      {unsaved.dialog}
     </section>
   );
 }

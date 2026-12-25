@@ -57,7 +57,7 @@ export function StudioMark({
         <div className="text-lg font-semibold tracking-tight text-ink">
           {brand.name}
           {badge ? (
-            <span className="ml-2 rounded-full bg-card px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+            <span className="ml-2 rounded-full bg-card px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-muted">
               {badge}
             </span>
           ) : null}

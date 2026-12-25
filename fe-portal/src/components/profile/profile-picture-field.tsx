@@ -4,6 +4,7 @@ import { Camera, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Dialog, DialogFooter, Label } from "@/components/ui";
 import { refusalMessage } from "@/lib/refusal-message";
+import { sameValue } from "@/lib/unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   MAX_ZOOM,
@@ -132,6 +133,7 @@ function FramePictureDialog({
 }) {
   const { api } = useWorkspace();
   const [framing, setFraming] = useState<Framing>(() => frameCentred(picked.size));
+  const [centred] = useState(framing);
   const [uploading, setUploading] = useState(false);
   const drag = useRef<{ x: number; y: number } | null>(null);
 
@@ -163,6 +165,8 @@ function FramePictureDialog({
       onOpenChange={o => !o && !uploading && onClose()}
       title="Frame your picture"
       description="Drag to move it, and zoom to fit. The circle is what everyone sees."
+      // Dragging the picture is not a form field, so the dialog can't see it.
+      dirty={!uploading && !sameValue(framing, centred)}
     >
       <div className="flex flex-col items-center gap-4">
         <div

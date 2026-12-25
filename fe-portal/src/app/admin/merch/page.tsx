@@ -172,7 +172,7 @@ function MerchCard({
   return (
     <div
       className={`flex gap-3 rounded-xl border bg-card p-4 shadow-soft transition sm:gap-4 ${
-        isArchived ? "border-border opacity-70" : "border-border hover:border-accent/40"
+        isArchived ? "border-border opacity-90" : "border-border hover:border-accent/40"
       }`}
     >
       <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-paper sm:h-20 sm:w-20">

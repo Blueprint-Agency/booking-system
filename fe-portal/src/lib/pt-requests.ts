@@ -66,6 +66,32 @@ export function ptBookingWindowProblem(minDays: number, maxDays: number): string
   return null;
 }
 
+/**
+ * Who the scheduling form starts on: the package's Bound Instructor while they
+ * are still active, else nobody (""), so an admin always says who runs it. An
+ * archived one is not quietly replaced by another name.
+ */
+export function ptInitialInstructor(
+  bound: { id: string } | null,
+  active: { id: string }[],
+): string {
+  return bound && active.some((i) => i.id === bound.id) ? bound.id : "";
+}
+
+/**
+ * Why a session can't be scheduled yet, naming the first choice still to make,
+ * or null. An Instructor runs the session themselves, so is not asked who does.
+ */
+export function ptScheduleProblem(
+  f: { instructorId: string; locationId: string; roomId: string },
+  role: "admin" | "instructor",
+): string | null {
+  if (role === "admin" && !f.instructorId) return "Pick an instructor to run this session.";
+  if (!f.locationId) return "Pick a location.";
+  if (!f.roomId) return "Pick a room.";
+  return null;
+}
+
 /** What staff write to the member, trimmed; null when there is nothing to send. */
 export function ptNoteOrNull(note: string): string | null {
   return note.trim() || null;

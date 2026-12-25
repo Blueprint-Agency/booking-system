@@ -80,7 +80,7 @@ export function UndoButton({
         <p
           id={hintId}
           role="status"
-          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] leading-snug text-muted shadow-soft animate-fade-in"
+          className="absolute right-0 top-full z-10 mt-1 w-56 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs leading-snug text-muted shadow-soft animate-fade-in"
         >
           {untickConfirmCopy(name).body}
         </p>

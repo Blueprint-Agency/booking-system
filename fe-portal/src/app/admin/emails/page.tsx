@@ -94,7 +94,7 @@ export default function EmailsPage() {
               {group.emails.map((e) => (
                 <li
                   key={e.slug}
-                  className={`flex items-center justify-between gap-4 px-4 py-3 sm:px-5 ${e.locked ? "opacity-50" : ""}`}
+                  className={`flex items-center justify-between gap-4 px-4 py-3 sm:px-5 ${e.locked ? "opacity-70" : ""}`}
                 >
                   <span className="min-w-0 text-sm text-ink">{e.name}</span>
                   <button

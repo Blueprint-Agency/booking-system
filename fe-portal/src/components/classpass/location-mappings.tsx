@@ -132,7 +132,7 @@ export function ClassPassLocationMappings({
               <div className="min-w-0 flex-1">
                 <code className="break-all text-sm text-ink">{m.location_name}</code>
                 {m.location.archived_at && (
-                  <p className="mt-0.5 text-xs text-warning">{m.location.name} is archived. Choose a live Location.</p>
+                  <p className="mt-0.5 text-xs text-warning-ink">{m.location.name} is archived. Choose a live Location.</p>
                 )}
               </div>
               <div className="flex items-center gap-2 sm:w-72">

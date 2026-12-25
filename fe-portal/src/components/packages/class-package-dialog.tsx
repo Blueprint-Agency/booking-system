@@ -5,6 +5,7 @@ import { PromotionsEditor } from "./promotions-editor";
 import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
 import { hasPromotionOverlap } from "@/lib/promotions";
+import { sameValue } from "@/lib/unsaved-changes";
 import type { ClassPackage, ClassPackageKind, Promotion } from "@/types";
 
 const KIND_LABELS: Record<ClassPackageKind, string> = {
@@ -62,6 +63,10 @@ export function ClassPackageDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={pkg ? "Edit package" : "Add package"}
+      // The type and the promotions are changed by buttons, which the dialog can't see.
+      dirty={
+        kind !== (pkg?.kind ?? "credit_bundle") || !sameValue(promotions, pkg?.promotions ?? []) ? true : undefined
+      }
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">

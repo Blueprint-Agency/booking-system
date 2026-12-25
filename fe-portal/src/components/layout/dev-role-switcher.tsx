@@ -57,7 +57,7 @@ export function DevRoleSwitcher() {
           <div className="border-b border-border px-3 py-2">
             <div className="truncate text-sm font-medium text-ink">{currentStaff.name}</div>
             <div className="truncate text-xs text-muted">{currentStaff.email}</div>
-            <div className="mt-0.5 text-[10px] uppercase tracking-wider text-muted">
+            <div className="mt-0.5 text-xs uppercase tracking-wider text-muted">
               {currentStaff.role}
             </div>
           </div>

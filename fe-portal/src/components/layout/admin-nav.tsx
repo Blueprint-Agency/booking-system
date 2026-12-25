@@ -212,7 +212,7 @@ function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: (
                 <MapPin className="h-[18px] w-[18px]" />
               </span>
               <div className={collapsed ? "sr-only" : "min-w-0"}>
-                <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted">
+                <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">
                   This location
                 </div>
                 <div

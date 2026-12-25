@@ -373,7 +373,7 @@ function CustomersList() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
                         <span className="tabular-nums">{c.phone || "—"}</span>
                         {showTrials && (
-                          <span className={c.attended === 0 ? "text-warning" : undefined}>
+                          <span className={c.attended === 0 ? "text-warning-ink" : undefined}>
                             {c.attended} attended
                           </span>
                         )}
@@ -441,7 +441,7 @@ function CustomersList() {
                       {showTrials && (
                         <td
                           className={`px-5 py-3 text-sm tabular-nums ${
-                            c.attended === 0 ? "text-warning" : "text-ink"
+                            c.attended === 0 ? "text-warning-ink" : "text-ink"
                           }`}
                         >
                           {c.attended}
@@ -575,7 +575,7 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
               </span>
             )}
           </div>
-          {s.hint && <div className="mt-0.5 text-[10px] leading-tight text-muted">{s.hint}</div>}
+          {s.hint && <div className="mt-0.5 text-xs leading-tight text-muted">{s.hint}</div>}
         </div>
       ))}
       </div>

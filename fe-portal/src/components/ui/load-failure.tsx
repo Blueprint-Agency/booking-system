@@ -56,7 +56,7 @@ export function LoadFailure({
         className,
       )}
     >
-      <AlertCircle className={cn("shrink-0", inline ? "h-3.5 w-3.5 text-warning" : "h-4 w-4 text-error")} aria-hidden />
+      <AlertCircle className={cn("shrink-0", inline ? "h-3.5 w-3.5 text-warning-ink" : "h-4 w-4 text-error")} aria-hidden />
       <span>{sentence ?? loadFailureSentence(what)}</span>
       {detail && <span className="text-muted">{detail}</span>}
       <button

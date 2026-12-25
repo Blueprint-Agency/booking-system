@@ -100,7 +100,7 @@ export function FiltersButton({
       <FilterIcon className="h-3.5 w-3.5" />
       Filters
       {active > 0 && (
-        <span className="rounded-full bg-accent px-1.5 text-[10px] font-bold text-white">{active}</span>
+        <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-white">{active}</span>
       )}
     </button>
   );
@@ -137,7 +137,7 @@ export function FilterPill({
 }) {
   return (
     <label className="inline-flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border bg-card px-2 focus-within:ring-2 focus-within:ring-accent sm:h-8">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">{label}</span>
+      <span className="text-xs font-semibold uppercase tracking-wider text-muted">{label}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}

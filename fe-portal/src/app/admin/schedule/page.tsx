@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { LoadFailure, PageHeader } from "@/components/ui";
@@ -80,6 +80,8 @@ export default function SchedulePage() {
   // click chooses when the thing goes. Nothing is placeable until then.
   const [addMode, setAddMode] = useState<AddKind | null>(null);
   const [pickedSlot, setPickedSlot] = useState<Slot | null>(null);
+  // The box the day and week grids scroll in.
+  const scrollBox = useRef<HTMLDivElement>(null);
   const list = view === "list";
 
   // A slot is picked on a grid, so arming a "+" from the List opens the week.
@@ -150,7 +152,7 @@ export default function SchedulePage() {
   const { entities: entityChoices } = useEntities("admin");
   const entityId = entityFilterQuery(entityPick, entityChoices);
 
-  const { entries: allEntries, loading, error, reload } = useSchedule(
+  const { entries: allEntries, loading, loaded, error, reload } = useSchedule(
     {
       from: range.from,
       to: range.to,
@@ -292,6 +294,7 @@ export default function SchedulePage() {
             headers stay put across the 6am–12am range; month and the List grow
             with the page. */}
         <div
+          ref={scrollBox}
           className={cn(
             "relative overflow-auto",
             (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]"
@@ -309,7 +312,7 @@ export default function SchedulePage() {
           {/* A schedule that failed to load is never drawn as an empty week. */}
           {error ? (
             <LoadFailure what="the schedule" onRetry={reload} className="py-16" />
-          ) : loading && allEntries.length === 0 ? (
+          ) : loading && !loaded && allEntries.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading schedule…
             </div>
@@ -327,6 +330,8 @@ export default function SchedulePage() {
               cursor={cursor}
               weekStart={range.first}
               entries={visibleEntries}
+              loaded={loaded}
+              scrollBox={scrollBox}
               resolver={resolver}
               onPickSlot={addMode ? pickSlot : null}
               onOpenDay={(d) => open(d, "day")}

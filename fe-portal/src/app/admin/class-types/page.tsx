@@ -341,7 +341,7 @@ function Tree({
   return (
     <div
       className={`overflow-hidden rounded-xl border border-border bg-card shadow-soft ${
-        dimmed ? "opacity-70" : ""
+        dimmed ? "opacity-90" : ""
       }`}
     >
       <ul className="divide-y divide-border">

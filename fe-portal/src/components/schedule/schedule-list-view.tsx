@@ -104,7 +104,7 @@ function WeekSection({
           />
           <span className="text-xs font-semibold uppercase tracking-wider text-ink">{range}</span>
           {thisWeek && (
-            <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-accent">
+            <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
               This week
             </span>
           )}
@@ -121,11 +121,11 @@ function WeekSection({
             week.days.map((d) => (
               <div key={d.day} className="border-t border-border">
                 <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
                     {formatPlainDay(d.day, "EEEE d MMM")}
                   </h3>
                   {d.day === today && (
-                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-accent">
+                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
                       Today
                     </span>
                   )}
@@ -187,7 +187,6 @@ function ListRow({
         "relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-l-4 px-3 py-2",
         kindClasses(entry),
         href && "transition-shadow hover:shadow-hover",
-        cancelled && "opacity-80",
       )}
     >
       <div className="min-w-0 flex-1">
@@ -206,12 +205,12 @@ function ListRow({
             title
           )}
           {entry.kind === "class" && entry.seriesId && (
-            <Repeat className="h-3 w-3 shrink-0 text-ink/50" aria-label="Part of a class series" />
+            <Repeat className="h-3 w-3 shrink-0 text-ink/70" aria-label="Part of a class series" />
           )}
           {dayChip && (
             <span
               className={cn(
-                "shrink-0 rounded px-1 py-px text-[9px] font-bold uppercase tracking-wide text-white",
+                "shrink-0 rounded px-1 py-px text-[11px] font-bold uppercase tracking-wide text-white",
                 kind.solid,
               )}
             >
@@ -232,7 +231,7 @@ function ListRow({
           </span>
         )}
         {entry.kind === "class" && waitingTag(entry.waiting) && (
-          <span className="text-xs tabular-nums text-warning">{waitingTag(entry.waiting)}</span>
+          <span className="text-xs tabular-nums text-warning-ink">{waitingTag(entry.waiting)}</span>
         )}
         {/* No kind label: the row's colour says it, as the legend under the card explains. */}
         <span className="sr-only">{kind.label}</span>

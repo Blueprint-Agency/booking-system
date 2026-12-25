@@ -274,7 +274,7 @@ export function LeaveCalendar() {
                 return (
                   <div
                     key={WEEKDAYS[i]}
-                    className="flex items-center gap-1.5 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted sm:text-xs"
+                    className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted sm:text-xs"
                   >
                     {WEEKDAYS[i]}
                     {view === "week" && (
@@ -309,7 +309,7 @@ export function LeaveCalendar() {
         </div>
       </div>
 
-      <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
+      <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3 w-5 rounded-sm" style={barStyle("#5a6174", false, false, false)} />
           Approved
@@ -420,7 +420,7 @@ function WeekRow({
                   type="button"
                   onClick={() => onOpenWeek(days[i])}
                   style={{ gridColumn: i + 1, gridRow: laneRow(layout.laneCount) }}
-                  className="mx-1 justify-self-start rounded px-1 py-0.5 text-[10px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   +{n} more
                 </button>
@@ -475,10 +475,10 @@ function Bar({
         )}
         {s.continuesBefore && <span aria-hidden className="text-muted">‹</span>}
         <span className="truncate">{e.staff.name}</span>
-        {half && <span className="shrink-0 text-[10px] font-medium text-muted">{half}</span>}
+        {half && <span className="shrink-0 text-[11px] font-medium text-ink/75">{half}</span>}
       </span>
       {view === "week" && detailLine && (
-        <span className="truncate text-[11px] text-muted">{detailLine}</span>
+        <span className="truncate text-xs text-ink/75">{detailLine}</span>
       )}
       <span className="sr-only">
         {`, ${pending ? "pending" : "approved"}, ${formatLeaveDayRange(e.start_date, e.end_date)}`}

@@ -102,6 +102,7 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
       open={Boolean(tenant)}
       onOpenChange={onOpenChange}
       title="Business details"
+      dirty={dirty}
       description={
         tenant
           ? `What ${tenant.name}’s Receipts and emails say about its business. Receipts already issued keep what they were issued with.`

@@ -8,6 +8,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
 import { entityRefusal } from "@/lib/entities";
+import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 
 export default function NewCorporatePackagePage() {
   const router = useRouter();
@@ -22,6 +23,16 @@ export default function NewCorporatePackagePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The first Entity is the picker's own choice, not an edit.
+  const [firstEntityId, setFirstEntityId] = useState("");
+  const pickEntity = (picked: string) => {
+    setEntityId(picked);
+    setFirstEntityId((first) => first || picked);
+  };
+  const unsaved = useUnsavedChanges(
+    name !== "" || description !== "" || priceSgd !== "" || entityId !== firstEntityId,
+  );
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!api) return;
@@ -34,6 +45,7 @@ export default function NewCorporatePackagePage() {
         description: description.trim() ? description.trim() : null,
         price_sgd: priceSgd,
       });
+      unsaved.saved();
       router.push("/admin/packages/corporate");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -61,7 +73,7 @@ export default function NewCorporatePackagePage() {
         onSubmit={onSubmit}
         className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
       >
-        <EntityPicker value={entityId} onChange={setEntityId} onReady={setEntityReady} />
+        <EntityPicker value={entityId} onChange={pickEntity} onReady={setEntityReady} />
 
         <div className="space-y-1.5">
           <Label htmlFor="cp-name">Name</Label>
@@ -118,6 +130,7 @@ export default function NewCorporatePackagePage() {
           </Button>
         </div>
       </form>
+      {unsaved.dialog}
     </div>
   );
 }

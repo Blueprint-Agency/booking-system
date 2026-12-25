@@ -1,12 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
-import { Plus, Repeat } from "lucide-react";
+import { ArrowDown, Plus, Repeat } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { cn } from "@/lib/utils";
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { minutesFromMidnight, startsOnDay, type GridView } from "@/lib/schedule-grid";
+import { laterToday, openingMinute } from "@/lib/schedule-opening";
 import { addDays, isoWeekday, localDate, startOfMonth, startOfWeek } from "@/lib/studio-time";
 import type { ScheduleEntry } from "@/lib/use-schedule";
 import type { Slot } from "@/lib/schedule";
@@ -37,6 +38,16 @@ function useToday(): string {
   return localDay(useStudioZone());
 }
 
+/** The time now, moved on each minute. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
 const HOUR_START = 6;
 const HOUR_END = 24;
 const HOUR_HEIGHT = 72;
@@ -44,17 +55,24 @@ const SLOT_MINUTES = 30;
 const SLOT_HEIGHT = (HOUR_HEIGHT * SLOT_MINUTES) / 60;
 const SLOT_COUNT = ((HOUR_END - HOUR_START) * 60) / SLOT_MINUTES;
 const TOTAL_HEIGHT = (HOUR_END - HOUR_START) * HOUR_HEIGHT;
+/** The sticky day headers (`h-11`), which cover the top of the scroll box. */
+const HEADER_HEIGHT = 44;
 
 /**
  * The grid for one view. `onPickSlot` arms it: slots light up and the next
  * click picks when the new thing goes (a month cell picks its day at a default
  * hour). Unarmed, a month cell opens its day in day view.
+ *
+ * The day and week grids open on the part of the day that matters
+ * (`lib/schedule-opening.ts`), scrolling `scrollBox` and never the page.
  */
 export function ScheduleCalendar({
   view,
   cursor,
   weekStart,
   entries,
+  loaded,
+  scrollBox,
   resolver,
   onPickSlot,
   onOpenDay,
@@ -64,17 +82,39 @@ export function ScheduleCalendar({
   /** The first day the week view draws (`gridDays(view, cursor).first`). */
   weekStart: string;
   entries: Entry[];
+  /** Whether `entries` are this range's own (`useSchedule`), not the last one's still showing. */
+  loaded: boolean;
+  /** The element the day and week grids scroll in. */
+  scrollBox: RefObject<HTMLDivElement | null>;
   resolver: CalendarResolver;
   onPickSlot: ((slot: Slot) => void) | null;
   onOpenDay: (day: string) => void;
 }) {
+  const now = useNow();
+  const grid = useRef<HTMLDivElement>(null);
+  const first = view === "day" ? cursor : weekStart;
+  const last = view === "day" ? cursor : addDays(weekStart, 6);
+  useOpeningScroll({ enabled: view !== "month", view, first, last, entries, loaded, scrollBox, grid });
   return (
     <>
-      {view === "day" && (
-        <DayView day={cursor} entries={entries} resolver={resolver} onPickSlot={onPickSlot} />
-      )}
-      {view === "week" && (
-        <WeekView weekStart={weekStart} entries={entries} resolver={resolver} onPickSlot={onPickSlot} />
+      {view !== "month" && (
+        // Takes focus when "N later today" goes, so the arrow keys scroll on
+        // from there. As wide as the grid, which that button needs to stay put
+        // while a phone scrolls the week sideways.
+        <div ref={grid} tabIndex={-1} className="min-w-fit focus:outline-none">
+          {view === "day" ? (
+            <DayView day={cursor} now={now} entries={entries} resolver={resolver} onPickSlot={onPickSlot} />
+          ) : (
+            <WeekView
+              weekStart={weekStart}
+              now={now}
+              entries={entries}
+              resolver={resolver}
+              onPickSlot={onPickSlot}
+            />
+          )}
+          <LaterToday now={now} entries={entries} scrollBox={scrollBox} grid={grid} />
+        </div>
       )}
       {view === "month" && (
         <MonthView
@@ -89,7 +129,147 @@ export function ScheduleCalendar({
   );
 }
 
-const GRID_VIEW_OPTIONS: readonly { v: View; label: string }[] = [
+/** Where `grid`'s top sits inside the scrolled content (a notice may be above it). */
+function gridTop(box: HTMLElement, grid: HTMLElement): number {
+  return grid.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
+}
+
+/** How much of the day fits in the box under its headers. */
+function minutesShown(box: HTMLElement): number {
+  return ((box.clientHeight - HEADER_HEIGHT) / HOUR_HEIGHT) * 60;
+}
+
+/** Puts a time of day at the top of the grid's own box, right under the headers. */
+function scrollToMinute(box: HTMLElement, grid: HTMLElement, minute: number) {
+  box.scrollTop = gridTop(box, grid) + (Math.max(0, minute - HOUR_START * 60) / 60) * HOUR_HEIGHT;
+}
+
+/** A phone shows part of the week: brings a day's column in beside the hours if it is cut off. */
+function scrollToDay(box: HTMLElement, grid: HTMLElement, day: string) {
+  const column = grid.querySelector(`[data-day="${day}"]`);
+  const hours = grid.querySelector("[data-hours]");
+  if (!column || !hours) return;
+  const { left, right } = column.getBoundingClientRect();
+  const from = hours.getBoundingClientRect().right;
+  // A pixel of slack: columns land on fractions of one.
+  if (left < from - 1 || right > box.getBoundingClientRect().right + 1) box.scrollLeft += left - from;
+}
+
+/**
+ * Scrolls a day or week to where it should open: once, when its own sessions
+ * arrive, and not at all if staff scrolled while they were loading. A reload of
+ * the same range, or a filter, moves nothing.
+ */
+function useOpeningScroll({
+  enabled,
+  view,
+  first,
+  last,
+  entries,
+  loaded,
+  scrollBox,
+  grid,
+}: {
+  enabled: boolean;
+  view: View;
+  first: string;
+  last: string;
+  entries: Entry[];
+  loaded: boolean;
+  scrollBox: RefObject<HTMLDivElement | null>;
+  grid: RefObject<HTMLDivElement | null>;
+}) {
+  const timezone = useStudioZone();
+  const range = useRef<{ key: string; scrollTop: number; placed: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const box = scrollBox.current;
+    if (!enabled || !box || !grid.current) {
+      range.current = null;
+      return;
+    }
+    const key = `${view}|${first}`;
+    if (range.current?.key !== key) {
+      range.current = { key, scrollTop: box.scrollTop, placed: false };
+    }
+    if (range.current.placed || !loaded) return;
+    range.current.placed = true;
+    if (Math.abs(box.scrollTop - range.current.scrollTop) > 1) return;
+    const minute = openingMinute({
+      timezone,
+      first,
+      last,
+      now: Date.now(),
+      sessions: entries,
+      visibleMinutes: minutesShown(box),
+    });
+    if (minute !== null) scrollToMinute(box, grid.current, minute);
+  }, [enabled, view, first, last, entries, loaded, scrollBox, grid, timezone]);
+}
+
+/**
+ * "3 later today": today's sessions still below the fold, and the way down to
+ * them. Gone once they are on screen, or when the grid does not show today.
+ */
+function LaterToday({
+  now,
+  entries,
+  scrollBox,
+  grid,
+}: {
+  now: number;
+  entries: Entry[];
+  scrollBox: RefObject<HTMLDivElement | null>;
+  grid: RefObject<HTMLDivElement | null>;
+}) {
+  const timezone = useStudioZone();
+  // The last time of day on screen; null until the box has been measured.
+  const [bottomMinute, setBottomMinute] = useState<number | null>(null);
+  useEffect(() => {
+    const box = scrollBox.current;
+    if (!box) return;
+    const measure = () => {
+      if (!grid.current) return;
+      const topMinute = HOUR_START * 60 + ((box.scrollTop - gridTop(box, grid.current)) / HOUR_HEIGHT) * 60;
+      // Rounded up: at the very end a fraction of a pixel must not read as more to come.
+      setBottomMinute(Math.ceil(topMinute + minutesShown(box)));
+    };
+    measure();
+    box.addEventListener("scroll", measure, { passive: true });
+    const resized = new ResizeObserver(measure);
+    resized.observe(box);
+    return () => {
+      box.removeEventListener("scroll", measure);
+      resized.disconnect();
+    };
+  }, [scrollBox, grid]);
+
+  const later =
+    bottomMinute === null ? null : laterToday({ timezone, now, sessions: entries, bottomMinute });
+  if (!later) return null;
+
+  const goThere = () => {
+    const box = scrollBox.current;
+    if (!box || !grid.current) return;
+    grid.current.focus({ preventScroll: true });
+    scrollToMinute(box, grid.current, later.startAt);
+    scrollToDay(box, grid.current, localDate(timezone, now));
+  };
+
+  return (
+    <div className="sticky bottom-3 left-1/2 z-40 h-0 w-0">
+      <button
+        type="button"
+        onClick={goThere}
+        className="absolute bottom-0 left-0 inline-flex h-9 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-3 text-xs font-medium text-ink shadow-soft transition-colors hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-8"
+      >
+        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+        <span className="tabular-nums">{later.count} later today</span>
+      </button>
+    </div>
+  );
+}
+
+const GRID_VIEW_OPTIONS:readonly { v: View; label: string }[] = [
   { v: "day", label: "Day" },
   { v: "week", label: "Week" },
   { v: "month", label: "Month" },
@@ -166,7 +346,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
           >
             <span
               className={cn(
-                "text-[10px] font-semibold uppercase tracking-wider",
+                "text-[11px] font-semibold uppercase tracking-wider",
                 selected ? "text-white/80" : "text-muted",
               )}
             >
@@ -185,11 +365,13 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
 
 function DayView({
   day,
+  now,
   entries,
   resolver,
   onPickSlot,
 }: {
   day: string;
+  now: number;
   entries: Entry[];
   resolver: CalendarResolver;
   onPickSlot: ((slot: Slot) => void) | null;
@@ -204,7 +386,7 @@ function DayView({
         <div className="relative" style={{ height: TOTAL_HEIGHT }}>
           {onPickSlot && <SlotLayer day={day} onPick={onPickSlot} />}
           <HourLines />
-          <NowIndicator day={day} />
+          <NowIndicator day={day} now={now} />
           <EventLayer entries={dayEntries} dense={false} resolver={resolver} />
         </div>
       </div>
@@ -216,11 +398,13 @@ function DayView({
 
 function WeekView({
   weekStart,
+  now,
   entries,
   resolver,
   onPickSlot,
 }: {
   weekStart: string;
+  now: number;
   entries: Entry[];
   resolver: CalendarResolver;
   onPickSlot: ((slot: Slot) => void) | null;
@@ -238,6 +422,7 @@ function WeekView({
           return (
             <div
               key={day}
+              data-day={day}
               className={cn(
                 "relative border-r border-border last:border-r-0",
                 today && "bg-accent/[0.03]"
@@ -247,7 +432,7 @@ function WeekView({
               <div className="relative" style={{ height: TOTAL_HEIGHT }}>
                 {onPickSlot && <SlotLayer day={day} onPick={onPickSlot} />}
                 <HourLines />
-                <NowIndicator day={day} />
+                <NowIndicator day={day} now={now} />
                 <EventLayer entries={dayEntries} dense resolver={resolver} />
               </div>
             </div>
@@ -285,7 +470,7 @@ function MonthView({
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
           <div
             key={d}
-            className="px-1 py-2 text-center text-[10px] font-semibold uppercase tracking-wider text-muted sm:px-2 sm:text-left sm:text-xs"
+            className="px-1 py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-2 sm:text-left sm:text-xs"
           >
             <span className="sm:hidden">{d.slice(0, 1)}</span>
             <span className="hidden sm:inline">{d}</span>
@@ -319,7 +504,7 @@ function MonthView({
                   title={formatPlainDay(day, "EEE d MMM")}
                   className="group absolute inset-0 z-20 flex items-center justify-center transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 focus-visible:outline-none"
                 >
-                  <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                     <Plus className="h-3 w-3" />
                     {formatPlainDay(day, "d MMM")}
                   </span>
@@ -348,7 +533,7 @@ function MonthView({
                   {formatPlainDay(day, "d")}
                 </span>
                 {dayEntries.length > 0 && (
-                  <span className="rounded-full bg-paper px-1.5 text-[10px] font-semibold tabular-nums text-muted">
+                  <span className="rounded-full bg-paper px-1.5 text-[11px] font-semibold tabular-nums text-muted">
                     {dayEntries.length}
                   </span>
                 )}
@@ -362,7 +547,7 @@ function MonthView({
                   );
                   const body = (
                     <>
-                      <span className="shrink-0 text-[10px] font-bold tabular-nums text-ink/60">
+                      <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink/75">
                         {formatTime(timezone, e.startsAt).replace("m", "")}
                       </span>
                       <span className="truncate">{e.label}</span>
@@ -394,7 +579,7 @@ function MonthView({
                   );
                 })}
                 {overflow > 0 && (
-                  <li className="px-1 text-[10px] font-medium text-muted">
+                  <li className="px-1 text-[11px] font-medium text-muted">
                     +{overflow} more
                   </li>
                 )}
@@ -412,7 +597,7 @@ function MonthView({
 function TimeGutter() {
   const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => HOUR_START + i);
   return (
-    <div className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
+    <div data-hours className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
       <div className="sticky top-0 z-10 h-11 border-b border-border bg-paper" />
       <div className="relative" style={{ height: TOTAL_HEIGHT }}>
         {hours.map((h, idx) => (
@@ -464,7 +649,7 @@ function SlotLayer({ day, onPick }: { day: string; onPick: (slot: Slot) => void 
             className="group absolute left-0 right-0 flex items-center justify-center transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 focus-visible:outline-none"
             style={{ top: i * SLOT_HEIGHT, height: SLOT_HEIGHT }}
           >
-            <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
               <Plus className="h-3 w-3" />
               {formatSlot(minutes)}
             </span>
@@ -509,7 +694,7 @@ function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
     >
       <span
         className={cn(
-          "text-[10px] font-semibold uppercase tracking-wider",
+          "text-[11px] font-semibold uppercase tracking-wider",
           today ? "text-accent" : "text-muted"
         )}
       >
@@ -547,11 +732,8 @@ function HourLines() {
   );
 }
 
-function NowIndicator({ day }: { day: string }) {
+function NowIndicator({ day, now }: { day: string; now: number }) {
   const timezone = useStudioZone();
-  // Read once on mount, as the grid has always done: the line is where "now"
-  // was when the page opened.
-  const [now] = useState(() => Date.now());
   if (day !== localDate(timezone, now)) return null;
   const minutes = minutesFromMidnight(timezone, now);
   const startMin = HOUR_START * 60;
@@ -741,10 +923,9 @@ function EventBlock({
   const className = cn(
     // Pointer events on either way, so the title tooltip shows on a block too
     // short to print its time.
-    "pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-md border border-l-4 px-2 py-1 leading-snug shadow-sm",
+    "pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-md border border-l-4 px-2 py-1 leading-tight shadow-sm",
     href && "transition-all duration-150 hover:z-20 hover:-translate-y-px hover:shadow-hover",
-    kindClasses(entry),
-    entry.eventState === "cancelled" && "opacity-70"
+    kindClasses(entry)
   );
   const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}`;
 
@@ -762,25 +943,25 @@ function EventBlock({
         </span>
         {entry.kind === "class" && entry.seriesId && <SeriesMark />}
         {tiny && (
-          <span className="ml-auto shrink-0 text-[10px] font-semibold tabular-nums text-ink/60">
+          <span className="ml-auto shrink-0 text-[11px] font-semibold tabular-nums text-ink/75">
             {formatTime(timezone, entry.startsAt)}
           </span>
         )}
         {dayChip && !tiny && (
-          <span className={cn("shrink-0 rounded px-1 py-px text-[9px] font-bold uppercase tracking-wide text-white", kind.solid)}>
+          <span className={cn("shrink-0 rounded px-1 py-px text-[11px] font-bold uppercase tracking-wide text-white", kind.solid)}>
             {dayChip}
           </span>
         )}
       </div>
 
       {!tiny && (
-        <div className="text-[11px] font-medium tabular-nums text-ink/65">
+        <div className="text-[11px] font-medium tabular-nums text-ink/75">
           {formatTime(timezone, entry.startsAt)} – {formatTime(timezone, entry.endsAt)}
         </div>
       )}
 
       {showSubtitle && subtitle && (
-        <div className="truncate text-[11px] text-ink/60">{subtitle}</div>
+        <div className="truncate text-[11px] text-ink/75">{subtitle}</div>
       )}
 
       {showFooter && (
@@ -792,7 +973,7 @@ function EventBlock({
             {!(dense && instructors && !showSubtitle) && (
               <span
                 className={cn(
-                  "shrink-0 text-[10px] font-bold uppercase tracking-[0.06em]",
+                  "shrink-0 text-[11px] font-bold uppercase tracking-[0.06em]",
                   kind.text
                 )}
               >
@@ -800,18 +981,18 @@ function EventBlock({
               </span>
             )}
             {instructors && !showSubtitle && (
-              <span className="truncate text-[10px] font-medium text-ink/70">
+              <span className="truncate text-[11px] font-medium text-ink/70">
                 {instructors}
               </span>
             )}
           </span>
           {entry.capacity !== null && entry.bookedCount !== null && (
-            <span className="shrink-0 rounded bg-ink/[0.07] px-1 text-[10px] font-bold tabular-nums text-ink/75">
+            <span className="shrink-0 rounded bg-ink/[0.07] px-1 text-[11px] font-bold tabular-nums text-ink/75">
               {entry.bookedCount}/{entry.capacity}
             </span>
           )}
           {entry.kind === "class" && waitingTag(entry.waiting) && (
-            <span className="shrink-0 text-[10px] font-medium tabular-nums text-warning">
+            <span className="shrink-0 text-[11px] font-medium tabular-nums text-warning-ink">
               {waitingTag(entry.waiting)}
             </span>
           )}
@@ -844,15 +1025,15 @@ export const KIND: Record<
   class: {
     label: "Class",
     chip: "bg-cyan/20 border-cyan-deep/40 border-l-cyan-deep hover:bg-cyan/30",
-    text: "text-cyan-deep",
-    solid: "bg-cyan-deep",
+    text: "text-cyan-ink",
+    solid: "bg-cyan-ink",
     swatch: "bg-cyan/20 border-cyan-deep",
   },
   workshop: {
     label: "Workshop",
     chip: "bg-warning/20 border-warning/40 border-l-warning hover:bg-warning/30",
-    text: "text-warning",
-    solid: "bg-warning",
+    text: "text-warning-ink",
+    solid: "bg-warning-ink",
     swatch: "bg-warning/20 border-warning",
   },
   pt: {
@@ -864,7 +1045,7 @@ export const KIND: Record<
   },
   corporate: {
     label: "Corporate",
-    chip: "bg-sage/20 border-sage/40 border-l-sage hover:bg-sage/30",
+    chip: "bg-sage/20 border-sage/40 border-l-sage hover:bg-sage/25",
     text: "text-sage",
     solid: "bg-sage",
     swatch: "bg-sage/20 border-sage",
@@ -882,7 +1063,7 @@ export function kindClasses(entry: Entry): string {
 function SeriesMark() {
   return (
     <Repeat
-      className="mt-0.5 h-3 w-3 shrink-0 text-ink/50"
+      className="mt-0.5 h-3 w-3 shrink-0 text-ink/70"
       aria-label="Part of a class series"
     >
       <title>Part of a class series</title>
@@ -914,7 +1095,7 @@ export function Legend({ tip }: { tip?: string }) {
         <span className="inline-block h-0.5 w-4 bg-error" />
         Now
       </div>
-      {tip && <div className="ml-auto text-[11px] text-muted">{tip}</div>}
+      {tip && <div className="ml-auto text-xs text-muted">{tip}</div>}
     </div>
   );
 }

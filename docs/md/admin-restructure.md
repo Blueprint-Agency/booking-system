@@ -86,7 +86,7 @@ Every date and time in the staff portal, and every time an admin or instructor t
 8. Schedule
    - **Timetable** — unified calendar view of all sessions (classes + workshops + PT) scoped to the active workspace
    - **Create Schedule** — every flow starts by arming the grid and clicking a slot (§7f):
-     - Class instance (class type, instructor, date/time, duration, capacity, credit cost, difficulty)
+     - Class instance (class type, instructor, date/time, duration, capacity, credit cost)
      - Workshop — the slot becomes the first day of a new workshop in the Packages editor (§7c)
      - Corporate session (via corporate request picker — see §9b)
      - PT session (via PT Request triage — see §9)
@@ -157,8 +157,9 @@ Locations are the workspace boundary — every scoped surface (Schedule, Rooms, 
 - `name`
 - `description` — short blurb shown to clients on `/classes` and workshop cards.
 - `parent_id: string | null` — single-level hierarchy. A class type may have a parent, but a child cannot itself become a parent (depth capped at 1). Rendered as a tree on the catalog page.
+- `difficulty: "general" | "beginner" | "intermediate" | "advanced"` — defaults to `general`.
 
-**Difficulty has moved off class types.** It is now set per-instance on `class_instances.difficulty: "general" | "beginner" | "intermediate" | "advanced"` during scheduling — the same class type can run at different levels depending on the scheduled session.
+**Difficulty is the class type's, not the class's.** It is stored on `class_types.difficulty` and set on the class type's form; every class of that type shows it, and scheduling a class or a weekly series does not ask for one. To run the same style at two levels, make two class types (or two sub-types).
 
 **Deletion rules:**
 - **Hard delete** — only if zero linked data (class type has never been used).
@@ -350,6 +351,7 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 
 - Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching workspace via the topbar re-renders the calendar.
 - Admin navigates by day / week / month, or switches to **List**.
+- **Where the day and week grids open** (`lib/schedule-opening.ts`; an Instructor's schedule too): showing today, about an hour before now on the studio's clock, or earlier to take in the start of a session still running, with now kept on screen; any other range, just before its earliest session. Once per range shown, and never after staff have scrolled. While sessions today are below the fold, an "N later today" button scrolls to them.
 - **List view** (`components/schedule/schedule-list-view.tsx`, `lib/schedule-list.ts`): one month at a time (the arrows step a month, the heading names it), laid out in its weeks, Monday to Sunday and cut to the month at either end. Each week is a section that opens and closes, headed by its dates and how many sessions it holds; inside, the days that have something on, each row with the time, name, instructors, location, booked/capacity, waitlist and a Cancelled badge, its kind told by its colour (the grid's tint and left stripe, explained by the legend). A click anywhere on the row opens the same page as the grid's block (a row's own action, such as an Instructor's Cancel, keeps its click). In the month holding today the weeks already over start closed; any other month opens whole. The Type and Instructor filters narrow it like the grids. The view rides in the address (`?view=list`) like the others, and arming a "+" from it opens the week grid to pick the slot. An Instructor's My schedule has the same List, with Cancel on a class they lead.
 
 **Filters (no Location filter — workspace is global now):**
@@ -377,7 +379,7 @@ Fields:
 - `location_id` — defaults to active workspace; not user-selectable.
 - Date and time
 - Duration
-- `difficulty: "general" | "beginner" | "intermediate" | "advanced"` — per-instance (moved off class type, see §2).
+- No difficulty: a class takes its class type's (§2).
 - **Capacity** — structured, see §7d below.
 - Credit cost (set manually per class instance — varies by class type but entered at scheduling time)
 - **Packages accepted** — the class's **Package rule** (`PackageRuleField`, be/CONTEXT.md § Package rule): a radio list, each option with its own one-line meaning, *All group packages* (the default) / *Only these* / *All except*, and for the last two a checklist of the studio's class packages grouped by kind (Unlimited Plans, Credit Bundles, Trials), searchable, with archived packages under their own heading — they are pickable, because members may still hold one. Exact packages only: no kind-level rule, no Class Type default. "Only these" with nothing ticked is refused (`package_rule_empty`); a PT, corporate or another studio's package is refused (`package_rule_invalid_package`). Sent as `package_rule: { mode, package_ids }`. Admins and Instructors both set it on the new-class screen; Admins also on the class editor (§10).

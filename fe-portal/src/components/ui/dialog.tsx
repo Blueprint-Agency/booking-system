@@ -1,8 +1,10 @@
 "use client";
-import { useEffect, useId } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useModalFocus } from "@/lib/use-modal-focus";
 import { cn } from "@/lib/utils";
+import { Button } from "./button";
 
 export interface DialogProps {
   open: boolean;
@@ -11,69 +13,123 @@ export interface DialogProps {
   description?: string;
   children: React.ReactNode;
   className?: string;
+  /**
+   * Whether closing would lose something, so the X, Escape and the backdrop ask
+   * first. Left out, the dialog works it out: true once anyone has typed or
+   * picked something in it. Pass `false` for a dialog whose fields hold nothing
+   * to lose (a search, a typed confirmation), or a condition when what is
+   * edited is not a form field (a row of buttons). The caller's own Cancel and
+   * a save close without asking.
+   */
+  dirty?: boolean;
 }
 
-export function Dialog({ open, onOpenChange, title, description, children, className }: DialogProps) {
+export function Dialog({ open, ...props }: DialogProps) {
+  if (!open || typeof document === "undefined") return null;
+  return <OpenDialog {...props} />;
+}
+
+/** Mounted only while open, so what was typed and what had focus belong to one opening. */
+function OpenDialog({ onOpenChange, title, description, children, className, dirty }: Omit<DialogProps, "open">) {
   // The title and description name the dialog for a screen reader, as a
   // labelled heading would; without them every portal dialog reads "dialog".
   const titleId = useId();
   const descriptionId = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onOpenChange(false);
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onOpenChange]);
+  const panel = useRef<HTMLDivElement>(null);
+  const [touched, setTouched] = useState(false);
+  const [asking, setAsking] = useState(false);
 
-  if (!open || typeof document === "undefined") return null;
+  function requestClose() {
+    if (dirty ?? touched) setAsking(true);
+    else onOpenChange(false);
+  }
+  useModalFocus(panel, { onEscape: requestClose });
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 animate-fade-in sm:p-4">
-      <div
-        className="absolute inset-0 bg-overlay"
-        onClick={() => onOpenChange(false)}
-        aria-hidden="true"
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={title ? titleId : undefined}
-        aria-describedby={description ? descriptionId : undefined}
-        // dvh, not vh: on mobile Safari the URL bar eats into vh, so a vh-sized
-        // dialog puts its own footer under the browser chrome.
-        className={cn(
-          "relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal animate-fade-up sm:max-h-[calc(100dvh-2rem)]",
-          className
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => onOpenChange(false)}
-          aria-label="Close"
-          className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink sm:right-2 sm:top-2 sm:p-2"
-        >
-          <X className="h-4 w-4" />
-        </button>
-        {(title || description) && (
-          // pr-10 keeps the heading clear of the close button on a narrow screen.
-          <div className="px-4 pr-10 pt-5 sm:px-6 sm:pr-12 sm:pt-6">
-            {title && <h2 id={titleId} className="break-words text-lg font-semibold text-ink">{title}</h2>}
-            {description && <p id={descriptionId} className="mt-1 break-words text-sm text-muted">{description}</p>}
+  return (
+    <>
+      {createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 animate-fade-in sm:p-4">
+          <div className="absolute inset-0 bg-overlay" onClick={requestClose} aria-hidden="true" />
+          <div
+            ref={panel}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
+            aria-describedby={description ? descriptionId : undefined}
+            tabIndex={-1}
+            // A dialog opened from inside this one is elsewhere in the document,
+            // but React still passes its events up to here.
+            onChange={(e) => {
+              if (e.currentTarget.contains(e.target as Node)) setTouched(true);
+            }}
+            // dvh, not vh: on mobile Safari the URL bar eats into vh, so a vh-sized
+            // dialog puts its own footer under the browser chrome.
+            className={cn(
+              "relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal outline-none animate-fade-up sm:max-h-[calc(100dvh-2rem)]",
+              className
+            )}
+          >
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="Close"
+              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            {(title || description) && (
+              // pr-10 keeps the heading clear of the close button on a narrow screen.
+              <div className="px-4 pr-10 pt-5 sm:px-6 sm:pr-12 sm:pt-6">
+                {title && <h2 id={titleId} className="break-words text-lg font-semibold text-ink">{title}</h2>}
+                {description && <p id={descriptionId} className="mt-1 break-words text-sm text-muted">{description}</p>}
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-4 sm:px-6 sm:pb-6">
+              {children}
+            </div>
           </div>
-        )}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-4 sm:px-6 sm:pb-6">
-          {children}
-        </div>
-      </div>
-    </div>,
-    document.body
+        </div>,
+        document.body
+      )}
+      <DiscardChangesDialog
+        open={asking}
+        onKeep={() => setAsking(false)}
+        onDiscard={() => {
+          setAsking(false);
+          onOpenChange(false);
+        }}
+      />
+    </>
+  );
+}
+
+/** "Discard changes?", asked before unsaved work is thrown away. */
+export function DiscardChangesDialog({
+  open,
+  onKeep,
+  onDiscard,
+}: {
+  open: boolean;
+  onKeep: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && onKeep()}
+      title="Discard changes?"
+      description="What you changed here hasn't been saved."
+      className="max-w-md"
+    >
+      <DialogFooter className="mt-0">
+        <Button type="button" variant="ghost" onClick={onKeep} autoFocus>
+          Keep editing
+        </Button>
+        <Button type="button" variant="danger" onClick={onDiscard}>
+          Discard
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 

@@ -176,14 +176,14 @@ function UnfinishedPurchases() {
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-lg font-semibold text-ink">S${p.paid_sgd}</p>
-                    <p className="text-[10px] uppercase tracking-wider text-muted">
+                    <p className="text-[11px] uppercase tracking-wider text-muted">
                       Held · S${p.outstanding_sgd} unpaid
                     </p>
                   </div>
                 </div>
 
                 <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
-                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning-ink" />
                   <span>
                     Grants nothing — no plan, no credits, no place held. Do not check this
                     customer in against it.
