@@ -22,6 +22,7 @@ import { useHoldLoader } from "@/lib/loading-store";
 import { Select } from "@/components/ui/select";
 import { BTN_SECONDARY, CARD } from "@/components/ui/styles";
 import { ComingUp } from "@/components/account/coming-up";
+import { BookingBanNotice } from "@/components/booking/booking-ban-notice";
 import { PolicyNotice } from "@/components/booking/policy-notice";
 import { StickyFilters } from "@/components/ui/sticky-filters";
 import { planHomeLocationId } from "@/lib/package-picker";
@@ -176,6 +177,7 @@ export function ClassFeed() {
     <BookingSurface>
       <PageHeader title="Schedule" />
       <ScheduleSegments />
+      <BookingBanNotice className="mb-4" />
       {/* A signed-in member's next booking, its check-in QR and its
           Cancel — the same ticket "Your bookings" leads with. */}
       <ComingUp variant="schedule" onChanged={refresh} />

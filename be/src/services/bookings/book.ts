@@ -37,6 +37,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '.
 import { now as clockNow } from '../../lib/clock'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { sendClassBookingEmail } from '../notifications/send-booking-email'
+import { assertMemberMayBook } from '../clients/booking-ban'
 
 export interface BookClassInput {
   clientId: string
@@ -136,6 +137,8 @@ async function bookIntoClass(
     // A member booked by staff must be one of this studio's members. RLS would
     // refuse the insert anyway; this makes it a 404 rather than a 500.
     if (input.role !== 'member') await assertStudioMember(tx, tenantId, clientId)
+    // A Booking ban stops the member, not the studio booking them.
+    else await assertMemberMayBook(tx, tenantId, clientId, now)
 
     // 2. Already booked? (one confirmed booking per client per class)
     if (await holdsSeat(tx, tenantId, clientId, classId)) throw new ConflictError('already_booked')

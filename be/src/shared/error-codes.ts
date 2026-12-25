@@ -32,6 +32,7 @@ export const ERROR_CODES = {
   billing_details_not_found: 'billing_details_not_found',
   billing_details_required: 'billing_details_required',
   booking_attended: 'booking_attended',
+  booking_banned: 'booking_banned',
   booking_cancelled: 'booking_cancelled',
   booking_not_found: 'booking_not_found',
   bound_instructor_requires_pt: 'bound_instructor_requires_pt',

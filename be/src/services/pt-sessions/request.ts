@@ -26,6 +26,7 @@ import { now as clockNow } from '../../lib/clock'
 import { sendPtRequestSubmittedEmail } from '../notifications/send-pt-request-email'
 import { tenantTimezone } from '../tenants/tenants'
 import { entitiesMatch } from '../catalog/entity-rules'
+import { assertMemberMayBook } from '../clients/booking-ban'
 
 /** The days after today, on the studio's clock, a member may propose a private session on. */
 export interface PtBookingWindow {
@@ -96,6 +97,7 @@ export async function submitPtRequest(
   tenantId: string,
   input: PtRequestInput,
 ): Promise<{ ptRequestId: string }> {
+  await assertMemberMayBook(db, tenantId, input.clientId, clockNow())
   if (input.slots.length === 0) throw new BadRequestError('no_slots')
   const window = await readPtBookingWindow(tenantId)
   // The studio's Book in advance window, counted in the studio's calendar days
