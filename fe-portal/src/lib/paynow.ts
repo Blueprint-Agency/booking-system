@@ -48,6 +48,7 @@ export const listPaynowPayments = (api: Api) =>
 export const confirmPaynowPayment = (api: Api, id: string) => api.post(`${BASE}/payments/${id}/confirm`);
 export const rejectPaynowPayment = (api: Api, id: string, reason: string) =>
   api.post(`${BASE}/payments/${id}/reject`, { reason });
+export const undoPaynowConfirmation = (api: Api, id: string) => api.post(`${BASE}/payments/${id}/undo`);
 export const refundPaynowPayment = (api: Api, id: string, reason: string) =>
   api.post(`${BASE}/payments/${id}/refund`, { reason });
 
@@ -76,6 +77,14 @@ export function paymentParam(search: string): string | null {
 export function refundedHere(p: Pick<PaynowPayment, "kind" | "status" | "refunded">): boolean {
   if (p.status !== "confirmed" || p.refunded) return false;
   return p.kind === "merch" || p.kind === "cross_location_add_on" || p.kind === "corporate_package";
+}
+
+/**
+ * Whether a confirmation can be undone from the PayNow page. The backend also
+ * refuses one the customer has booked with; an Add-On is never undone.
+ */
+export function undoable(p: Pick<PaynowPayment, "kind" | "status" | "refunded">): boolean {
+  return p.status === "confirmed" && !p.refunded && p.kind !== "cross_location_add_on";
 }
 
 /** What a decided payment came to, for its badge. */

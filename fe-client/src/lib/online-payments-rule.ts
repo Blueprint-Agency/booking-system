@@ -18,6 +18,10 @@ export interface PaymentWays {
 
 export type PaymentWay = "card" | "paynow";
 
+/** The ways to put to the member: each one the studio takes, a card first. None until they are known. */
+export const offeredWays = (ways: PaymentWays | null): PaymentWay[] =>
+  (["card", "paynow"] as const).filter((way) => ways?.[way]);
+
 /**
  * How this purchase will be paid: what the member picked, held to what the
  * studio takes. A card until they pick otherwise, and PayNow where it is the

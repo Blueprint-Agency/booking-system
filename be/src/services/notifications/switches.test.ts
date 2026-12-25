@@ -36,6 +36,7 @@ const MEMBER_LOCKED = [
   'workshop_changed',
   'complimentary_removed',
   'paynow_payment_rejected',
+  'paynow_confirmation_undone',
   'client_email_changed_notice',
 ]
 const STAFF_SWITCHABLE = ['checkin_nag', 'instructor_cancel_class', 'leave_request_submitted', 'leave_approved', 'leave_rejected', 'leave_revoked']

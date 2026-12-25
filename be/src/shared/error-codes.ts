@@ -269,6 +269,7 @@ export const ERROR_CODES = {
   paynow_not_available: 'paynow_not_available',
   paynow_payment_not_found: 'paynow_payment_not_found',
   paynow_payment_not_pending: 'paynow_payment_not_pending',
+  paynow_undo_refused: 'paynow_undo_refused',
   percent_off_required: 'percent_off_required',
   period_before_first_year: 'period_before_first_year',
   period_in_future: 'period_in_future',

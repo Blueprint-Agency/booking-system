@@ -199,6 +199,7 @@ const serializePaynowPayment = (p: PaynowPaymentView) => ({
   status: p.status,
   submitted_at: p.submittedAt,
   reject_reason: p.rejectReason,
+  replaced: p.replaced,
   created_at: p.createdAt,
 })
 

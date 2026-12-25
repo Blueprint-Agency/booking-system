@@ -337,6 +337,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/portal/admin/paynow/payments': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/paynow/payments/:id/confirm': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/paynow/payments/:id/reject': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Not found' } } },
+  'POST /api/v1/portal/admin/paynow/payments/:id/undo': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/paynow/payments/:id/refund': { gate: STUDIO_ADMIN, probe: { body: { reason: 'Sent back' } } },
   'GET /api/v1/portal/admin/paynow/settings': { gate: STUDIO_ADMIN },
   // A body the validator refuses: a saved one would name the admin who saved it, and outlive them.

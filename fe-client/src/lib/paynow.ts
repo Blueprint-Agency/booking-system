@@ -17,12 +17,31 @@ export interface PaynowPayment {
   item_name: string;
   amount_sgd: string;
   status: PaynowStatus;
-  /** When the member said they had paid. Null on a cancelled one: a newer checkout replaced it first. */
+  /** When the member said they had paid. Null until they do. */
   submitted_at: string | null;
   /** Why the studio could not find the payment. Only on a rejected one. */
   reject_reason: string | null;
+  /** Cancelled by a newer checkout with the same promo code, not by the member. Read with `wasReplaced`. */
+  replaced?: boolean;
   created_at: string;
 }
+
+/** Can the member still cancel it? Until the studio has decided, whether or not they said they paid. */
+export const canCancelPaynow = (p: PaynowPayment): boolean => p.status === "awaiting" || p.status === "submitted";
+
+/**
+ * Whether a newer checkout ended this one. A backend from before `replaced`
+ * let a member cancel only what they had said they paid, so there an unpaid
+ * one that is cancelled was always replaced.
+ */
+export const wasReplaced = (p: PaynowPayment): boolean =>
+  p.status === "cancelled" && (p.replaced ?? !p.submitted_at);
+
+/** The cancel was refused: say so without guessing why, and show it as it now stands. */
+export const CANCEL_REFUSED = "This payment couldn't be cancelled. Its latest status is shown here.";
+
+/** What cancelling takes back: a payment not made yet, or the request to confirm one. */
+export const paynowNoun = (p: PaynowPayment): "payment" | "request" => (p.submitted_at ? "request" : "payment");
 
 /** The payment on its own page. */
 export interface PaynowPaymentPage extends PaynowPayment {
@@ -59,5 +78,8 @@ export function usePaynowPayments() {
     void refetch();
   }, [refetch]);
 
-  return { payments, loading, failed };
+  /** Take one off the list at once: the server has already cancelled it. */
+  const drop = useCallback((id: string) => setPayments((all) => all.filter((p) => p.id !== id)), []);
+
+  return { payments, loading, failed, refetch, drop };
 }
