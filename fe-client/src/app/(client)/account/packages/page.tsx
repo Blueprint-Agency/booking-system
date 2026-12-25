@@ -163,11 +163,14 @@ function PackageCard({
   const expired = pkg.ended && pkg.expiresAt != null && new Date(pkg.expiresAt).getTime() <= Date.now();
   const state = pkg.ended
     ? { label: expired ? "Expired" : "Used up", tone: "text-muted" }
-    : pkg.dormant
-      ? { label: "Not started", tone: "text-ink" }
-      : { label: "Active", tone: "text-sage" };
-  // Held back until the rate has loaded, so the card never offers it at S$0.
-  const offerAddOn = !pkg.ended && otherLocationName && Number(rateSgd) > 0;
+    : pkg.refundInProgress
+      ? { label: "Being refunded", tone: "text-muted" }
+      : pkg.dormant
+        ? { label: "Not started", tone: "text-ink" }
+        : { label: "Active", tone: "text-sage" };
+  // Held back until the rate has loaded, so the card never offers it at S$0,
+  // and from a plan being refunded, which an Add-On would end with.
+  const offerAddOn = !pkg.ended && !pkg.refundInProgress && otherLocationName && Number(rateSgd) > 0;
 
   return (
     <div className={cn(CARD, "p-4 sm:p-5", pkg.ended && "bg-card/60 shadow-none")}>

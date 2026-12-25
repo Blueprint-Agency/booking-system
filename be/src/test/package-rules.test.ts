@@ -566,6 +566,35 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     assert.deepEqual(await told(waiting), ['class_waitlist_promoted'])
   })
 
+  test('CXL-76 one save that moves a class and promotes from its waitlist makes only the bookings it found free to cancel', async () => {
+    assert.equal((await setFlag(one, true)).status, 200)
+    const classId = await addClass(one, { capacity_online: 2, capacity_waitlist: 3 })
+    const [stays, leaves, waiting] = [await member(one), await member(one), await member(one)]
+    await holds(one, stays, one.mat)
+    await holds(one, leaves, one.promo)
+    await holds(one, waiting, one.mat)
+    await expectStatus(await book(stays, classId), 201)
+    await expectStatus(await book(leaves, classId), 201)
+    await expectStatus(await send('POST', waiting.headers, `/api/v1/me/waitlist/classes/${classId}`), 201)
+
+    const startsAt = nextStart()
+    await expectStatus(
+      await editClass(one, classId, {
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        package_rule: rule('except', [one.promo]),
+      }),
+      200,
+    )
+
+    const moved = async (who: Member) => {
+      const { bookings } = await expectStatus(await send('GET', who.headers, '/api/v1/me/bookings/upcoming'), 200)
+      return bookings.find((b: { class_id: string }) => b.class_id === classId)?.class_moved
+    }
+    assert.equal(await moved(stays), true)
+    assert.equal(await moved(waiting), false, 'promoted for the new time')
+  })
+
   test('PKR-07 a rule change that cancels nobody saves at once', async () => {
     const classId = await addClass(one)
     const fay = await member(one)

@@ -31,7 +31,7 @@ import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedu
 import { bookings, cancellations } from '../../db/schema/bookings'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { clientPackages, ptPackages } from '../../db/schema/packages'
-import { actorOfSource, debitCredits, keepCredit, refundCredits, type Tx } from '../packages/ledger'
+import { actorOfSource, debitCredits, keepCredit, refundCredits, withRefundInProgress, type Tx } from '../packages/ledger'
 import { activateOnSchedule, assertPackageCoversSession, reverseActivationOnCancel, sweepExpired } from '../packages/activation'
 import { activationExpiry } from '../packages/validity'
 import { lockMemberAndEvaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
@@ -178,7 +178,7 @@ async function choosePackage(
     })
 
   if (member.clientPackageId) {
-    const [pkg] = await tx
+    const named = await tx
       .select(packageColumns)
       .from(clientPackages)
       .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
@@ -192,6 +192,7 @@ async function choosePackage(
       // Postgres refuses FOR UPDATE on the nullable side of an outer join.
       .for('update', { of: clientPackages })
       .limit(1)
+    const [pkg] = await withRefundInProgress(tx, tenantId, named)
     if (!pkg) throw new NotFoundError('client_package_not_found')
     const verdict = judge(pkg)
     if (!verdict.ok) refuse(verdict.refusal, pkg, session.startsAt, now, await tenantTimezone(tenantId))
@@ -211,7 +212,7 @@ async function choosePackage(
     )
     .for('update', { of: clientPackages })
   const ordered = orderSeatCandidates(
-    held.map(pkg => ({ pkg, purchasedAt: pkg.purchasedAt, verdict: judge(pkg) })),
+    (await withRefundInProgress(tx, tenantId, held)).map(pkg => ({ pkg, purchasedAt: pkg.purchasedAt, verdict: judge(pkg) })),
     session,
   )
   const payer = ordered.find(c => c.verdict.ok)
@@ -1010,7 +1011,7 @@ export async function listSeatCandidates(
   const now = clockNow()
   const session = { sessionType: input.sessionType, instructorId: input.instructorId, startsAt: input.startsAt }
   const ordered = orderSeatCandidates(
-    rows.map(pkg => ({
+    (await withRefundInProgress(db, tenantId, rows)).map(pkg => ({
       pkg,
       purchasedAt: pkg.purchasedAt,
       verdict: mayPayForSeat({ pkg, session, actorIsAdmin: input.actorIsAdmin, now }),

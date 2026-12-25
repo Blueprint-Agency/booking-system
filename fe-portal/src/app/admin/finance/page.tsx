@@ -244,7 +244,8 @@ function FinanceScreen() {
     if (raw === undefined) return; // untouched
     const trimmed = raw.trim();
     const next = trimmed === "" ? null : Number(trimmed);
-    if (next !== null && (Number.isNaN(next) || next < 0)) {
+    // Only a manual entry goes below zero: it is a deduction.
+    if (next !== null && (Number.isNaN(next) || (next < 0 && row.kind !== "manual"))) {
       toast.error("Enter a valid amount.");
       return;
     }
@@ -305,9 +306,10 @@ function FinanceScreen() {
           </span>
           <input
             type="number"
-            min={0}
+            min={row.kind === "manual" ? undefined : 0}
             step="0.01"
-            inputMode="decimal"
+            // A phone's decimal keypad has no minus key, which a deduction needs.
+            inputMode={row.kind === "manual" ? undefined : "decimal"}
             placeholder="—"
             aria-label={`Pay for ${row.variant ?? FINANCE_TYPE_LABEL[row.type]}${
               row.user_name ? ` — ${row.user_name}` : ""
@@ -841,6 +843,7 @@ function ManualEntryDialog({
   onCreated: () => void | Promise<void>;
 }) {
   const [instructorId, setInstructorId] = useState("");
+  const [direction, setDirection] = useState<"pay" | "deduct">("pay");
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
   const timezone = useStudioZone();
@@ -863,7 +866,7 @@ function ManualEntryDialog({
     try {
       await createManualEntry(api, {
         instructorId,
-        amountSgd: amountNum,
+        amountSgd: direction === "deduct" ? -amountNum : amountNum,
         label: label.trim(),
         day: date,
         timezone,
@@ -897,6 +900,17 @@ function ManualEntryDialog({
           </Select>
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="me-direction">Type</Label>
+          <Select
+            id="me-direction"
+            value={direction}
+            onChange={(e) => setDirection(e.target.value === "deduct" ? "deduct" : "pay")}
+          >
+            <option value="pay">Extra pay</option>
+            <option value="deduct">Deduction</option>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="me-amount">Amount (S$)</Label>
           <Input
             id="me-amount"
@@ -916,7 +930,7 @@ function ManualEntryDialog({
             required
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="e.g. Cover for Jane, Jan workshop bonus"
+            placeholder={direction === "deduct" ? "e.g. Overpaid in January" : "e.g. Cover for Jane, Jan workshop bonus"}
           />
         </div>
         <div className="space-y-1.5">

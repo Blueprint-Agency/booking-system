@@ -20,7 +20,7 @@ import {
   wouldCancelCopy,
   type PackageRuleDraft,
 } from "@/lib/package-rule";
-import { classDraft, classPatch, draftEdited, type ClassDraft } from "@/lib/class-draft";
+import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
@@ -254,6 +254,9 @@ function ClassEditor({
   const { api } = useWorkspace();
   const timezone = useStudioZone();
   const disabled = data.lifecycle === "cancelled";
+  const state = computeEventState({ startsAt: data.starts_at, endsAt: data.ends_at, lifecycle: data.lifecycle });
+  // Once it starts, only who taught it can still be put right.
+  const started = state === "ongoing" || state === "completed";
 
   // The class the form was last filled from. A save compares against this, not
   // the newest read, so it sends only what was edited here.
@@ -270,7 +273,7 @@ function ClassEditor({
   const [endTime, setEndTime] = useState(initial.endTime);
   const [capacity, setCapacity] = useState<Capacity>(initial.capacity);
   const [packageRule, setPackageRule] = useState<PackageRuleDraft>(initial.packageRule);
-  const typed = useMemo<ClassDraft>(
+  const entered = useMemo<ClassDraft>(
     () => ({
       classTypeId,
       mainInstructorId,
@@ -298,6 +301,15 @@ function ClassEditor({
       packageRule,
     ],
   );
+  /** What the form shows and saves: as entered, until the class starts and locks most of it. */
+  const typed = useMemo(
+    () => (started ? startedClassDraft(timezone, entered, filledFrom) : entered),
+    [started, timezone, entered, filledFrom],
+  );
+  const locked = disabled || started;
+  const mainPayLocked = started && typed.mainInstructorId === (filledFrom.main_instructor_id ?? "");
+  const incomplete = !typed.classTypeId || !typed.mainInstructorId || !typed.locationId || !typed.roomId;
+  const cannotSave = started ? !typed.mainInstructorId || !draftEdited(timezone, typed, filledFrom) : incomplete;
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -335,19 +347,21 @@ function ClassEditor({
   }
 
   async function handleSave() {
-    if (!api) return;
-    if (!classTypeId || !mainInstructorId || !locationId || !roomId) return;
-    if (!date || !startTime || !endTime) return;
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
-      return;
-    }
-    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
-    if (problem) {
-      setErr(problem);
-      return;
+    if (!api || cannotSave) return;
+    // A started class sends its instructors alone, so nothing else is judged.
+    if (!started) {
+      if (!date || !startTime || !endTime) return;
+      const startsAt = atLocalTime(timezone, date, startTime);
+      const endsAt = atLocalTime(timezone, date, endTime);
+      if (endsAt <= startsAt) {
+        setErr("End time must be after start time.");
+        return;
+      }
+      const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+      if (problem) {
+        setErr(problem);
+        return;
+      }
     }
     const patch = classPatch(timezone, typed, filledFrom);
     setSaving(true);
@@ -393,13 +407,20 @@ function ClassEditor({
       className="mt-6 scroll-mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
     >
       <h2 className="mb-4 text-sm font-semibold text-ink">Edit class</h2>
+      {started && (
+        <p className="-mt-2 mb-4 text-sm text-muted">
+          This class has {state === "completed" ? "ended" : "started"}, so only who taught it can be changed. Pay goes to
+          whoever you pick: check the amount beside them before you save. To change the pay of someone already on the
+          class, use Finance.
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="cls-type">Class type</Label>
           <select
             id="cls-type"
-            value={classTypeId}
-            disabled={disabled || saving}
+            value={typed.classTypeId}
+            disabled={locked || saving}
             onChange={(e) => setClassTypeId(e.target.value)}
             className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
           >
@@ -442,29 +463,30 @@ function ClassEditor({
             step="0.01"
             inputMode="decimal"
             placeholder="Optional"
-            value={mainPay}
-            disabled={disabled || saving}
+            value={typed.mainPay}
+            disabled={disabled || saving || mainPayLocked}
             onChange={(e) => setMainPay(e.target.value)}
           />
         </div>
         <SupportingInstructorsField
           instructors={instructors}
           mainInstructorId={mainInstructorId}
-          value={supporting}
+          value={typed.supporting}
           onChange={setSupporting}
           onLeave={onLeave}
-          startTime={startTime}
+          startTime={typed.startTime}
           disabled={disabled}
           saving={saving}
+          payLockedFor={started ? filledFrom.supporting_instructors.map((s) => s.id) : []}
         />
         <LocationRoomFields
           idPrefix="cls"
           rooms={rooms}
-          locationId={locationId}
-          roomId={roomId}
+          locationId={typed.locationId}
+          roomId={typed.roomId}
           onLocationChange={setLocationId}
           onRoomChange={setRoomId}
-          disabled={disabled || saving}
+          disabled={locked || saving}
         />
         <div className="space-y-1.5">
           <Label htmlFor="cls-d">Date</Label>
@@ -472,8 +494,8 @@ function ClassEditor({
             id="cls-d"
             type="date"
             max={LATEST_DATE}
-            value={date}
-            disabled={disabled || saving}
+            value={typed.date}
+            disabled={locked || saving}
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
@@ -482,8 +504,8 @@ function ClassEditor({
           <Input
             id="cls-s"
             type="time"
-            value={startTime}
-            disabled={disabled || saving}
+            value={typed.startTime}
+            disabled={locked || saving}
             onChange={(e) => setStartTime(e.target.value)}
           />
         </div>
@@ -492,22 +514,22 @@ function ClassEditor({
           <Input
             id="cls-e"
             type="time"
-            value={endTime}
-            disabled={disabled || saving}
+            value={typed.endTime}
+            disabled={locked || saving}
             onChange={(e) => setEndTime(e.target.value)}
           />
         </div>
-        <fieldset disabled={disabled || saving} className="min-w-0 disabled:opacity-50 sm:col-span-2">
-          <CapacityFields value={capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
+        <fieldset disabled={locked || saving} className="min-w-0 disabled:opacity-50 sm:col-span-2">
+          <CapacityFields value={typed.capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
         </fieldset>
         <div className="min-w-0 sm:col-span-2">
           <PackageRuleField
             role="admin"
-            value={packageRule}
+            value={typed.packageRule}
             onChange={setPackageRule}
             named={data.package_rule.packages}
             hint={EDIT_RULE_HINT}
-            disabled={disabled || saving}
+            disabled={locked || saving}
           />
         </div>
       </div>
@@ -534,7 +556,7 @@ function ClassEditor({
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={saving || !classTypeId || !mainInstructorId || !locationId || !roomId}
+            disabled={saving || cannotSave}
           >
             {saving ? (
               <Loader2 className="h-4 w-4 animate-spin" />

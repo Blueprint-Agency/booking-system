@@ -92,7 +92,8 @@ const patchBody = z.object({
 // read "1" as a date in 2000.
 const createManualBody = z.object({
   instructor_id: z.string().uuid(),
-  amount_sgd: z.number().min(0).max(MAX_PAY_SGD),
+  // Negative is a deduction: an instructor overpaid before pays it back here.
+  amount_sgd: z.number().min(-MAX_PAY_SGD).max(MAX_PAY_SGD),
   label: z.string().trim().min(1),
   entry_date: dateTime('An entry date').optional(),
 })

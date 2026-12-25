@@ -11,11 +11,16 @@
  * A member's class cancel is decided here: once the class has started it
  * is refused `class_started`; inside the window it is a **Late cancel** — let
  * through, the credit kept, and counted toward the cap like any other.
+ *
+ * A booking whose class the studio moved to another start time
+ * (`bookings.class_moved_at`) is free to cancel until the class starts: the
+ * window and the cap do not decide it, and its cancel never counts toward the
+ * cap. Both are still reported as they were.
  */
-import { and, eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { globalPolicy } from '../../db/schema/policy'
-import { cancellations } from '../../db/schema/bookings'
+import { bookings, cancellations } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
 import { AppError, NotFoundError } from '../../shared/errors'
 import { insideCancelWindow } from './cancel-window'
@@ -28,12 +33,14 @@ export interface EvaluateInput {
   kind: CancellationKind
   sessionStartsAt: Date
   now: Date
+  /** The studio changed the class's start time under this booking (`bookings.class_moved_at`). Classes only. */
+  classMoved?: boolean
 }
 
 export interface EvaluateResult {
   allowed: true
   refund: 'full' | 'forfeit'
-  reason: 'within_window_within_cap' | 'over_cap' | 'late' | 'late_and_over_cap'
+  reason: 'class_moved' | 'within_window_within_cap' | 'over_cap' | 'late' | 'late_and_over_cap'
   wasWithinWindow: boolean
   wasWithinCap: boolean
   /** The configured cancellation window for this kind, in hours (for messaging/gating). */
@@ -102,7 +109,7 @@ export async function staffCancelInTime(
  * refused earlier, at its window, by its callers (`cancellation_window_passed`).
  */
 export async function evaluateCancellation(input: EvaluateInput): Promise<EvaluateResult> {
-  const { tenantId, clientId, kind, sessionStartsAt, now } = input
+  const { tenantId, clientId, kind, sessionStartsAt, now, classMoved = false } = input
 
   if (kind === 'class' && now >= sessionStartsAt) throw new AppError(422, 'class_started')
 
@@ -112,11 +119,20 @@ export async function evaluateCancellation(input: EvaluateInput): Promise<Evalua
   const windowHours = cancelWindowHoursFor(policy, kind)
   const wasWithinWindow = !insideCancelWindow(sessionStartsAt, windowHours, now)
 
-  // Cap: count this client's cancellations (class + PT, client-initiated) in the rolling cycle.
+  // Cap: count this client's cancellations (class + PT, client-initiated) in the rolling cycle,
+  // but for those of a class the studio had moved.
   const cycleStart = new Date(now.getTime() - policy.cancelCapCycleDays * DAY_MS)
   const [counted] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(cancellations)
+    .innerJoin(
+      bookings,
+      and(
+        eq(bookings.tenantId, cancellations.tenantId),
+        eq(bookings.id, cancellations.bookingId),
+        isNull(bookings.classMovedAt),
+      ),
+    )
     .where(
       and(
         eq(cancellations.tenantId, tenantId),
@@ -128,9 +144,10 @@ export async function evaluateCancellation(input: EvaluateInput): Promise<Evalua
   const priorCount = Number(counted?.n ?? 0)
   const wasWithinCap = !policy.cancelCapEnabled || priorCount < policy.cancelCapCount
 
-  const refund: EvaluateResult['refund'] = wasWithinWindow && wasWithinCap ? 'full' : 'forfeit'
-  const reason: EvaluateResult['reason'] =
-    wasWithinWindow && wasWithinCap
+  const refund: EvaluateResult['refund'] = classMoved || (wasWithinWindow && wasWithinCap) ? 'full' : 'forfeit'
+  const reason: EvaluateResult['reason'] = classMoved
+    ? 'class_moved'
+    : wasWithinWindow && wasWithinCap
       ? 'within_window_within_cap'
       : !wasWithinWindow && !wasWithinCap
         ? 'late_and_over_cap'
@@ -171,6 +188,7 @@ export function forfeitLine(reason: EvaluateResult['reason'], windowHours: numbe
       return `This cancellation came inside the ${windowHours}-hour cancellation window, and is past the number of cancellations the studio allows in one cycle. The credit for it was not returned.`
     // Not a forfeit at all — the caller sends the credit-returned template. The
     // sentence exists so an exhaustive switch stays exhaustive.
+    case 'class_moved':
     case 'within_window_within_cap':
       return 'The credit for it has been returned to your account.'
   }

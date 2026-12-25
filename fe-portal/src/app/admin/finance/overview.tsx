@@ -167,9 +167,13 @@ function MoneyChain({
   );
 }
 
-/** A zero deduction stays plain — "−$0" reads like a debt that isn't one. */
+/**
+ * A zero deduction stays plain — "−$0" reads like a debt that isn't one. Pay is
+ * below zero when a period's deductions outweigh its pay, which adds to Net.
+ */
 function deduction(amount: number): string {
-  return amount === 0 ? formatSgd(0) : `−${formatSgd(amount)}`;
+  if (amount === 0) return formatSgd(0);
+  return `${amount > 0 ? "−" : "+"}${formatSgd(Math.abs(amount))}`;
 }
 
 /* --------------------------------- Tiles ---------------------------------- */
@@ -391,7 +395,8 @@ function ByInstructor({ data }: { data: FinanceOverview }) {
               <span className="order-last h-1.5 basis-full overflow-hidden rounded-full bg-warm sm:order-none sm:flex-1 sm:basis-auto">
                 <span
                   className="block h-full rounded-full bg-warning"
-                  style={{ width: max > 0 ? `${(t.total_sgd / max) * 100}%` : "0%" }}
+                  // Deductions can leave a total below zero, which has no bar to draw.
+                  style={{ width: max > 0 ? `${(Math.max(t.total_sgd, 0) / max) * 100}%` : "0%" }}
                 />
               </span>
               <span className="shrink-0 text-[11px] text-muted">

@@ -293,6 +293,7 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       creditsUsed: bookings.creditsOrSessionsUsed,
       refundOutcome: bookings.refundOutcome,
       bookingCancelledAt: bookings.cancelledAt,
+      classMovedAt: bookings.classMovedAt,
       source: cancellations.source,
       wasWithinWindow: cancellations.wasWithinWindow,
       wasWithinCap: cancellations.wasWithinCap,

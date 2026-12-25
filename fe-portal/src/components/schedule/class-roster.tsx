@@ -2,7 +2,7 @@
 // The class session page's roster, shared by the admin and instructor portals
 // (spec-waitlist.md §10): seat stats, the booked members each tagged with the
 // seat they hold, whether each is checked in (checking in is the check-in
-// desk's alone; taking a mark back is offered here too), an Admin's No-show,
+// desk's alone; taking a mark back is offered here too), No-show,
 // Cancel, and Add member. Everything that differs
 // between the two roles is the `role` prop — which routes it calls, whether a
 // member's name links to their profile, and whether a full class may be
@@ -14,7 +14,7 @@ import { Check, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import { Avatar, Badge, Button, Input, LoadFailure } from "@/components/ui";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
-import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
+import { decidesNoShows, markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -155,7 +155,7 @@ export function ClassRoster({
 }: {
   role: StaffRole;
   classId: string;
-  /** From here on an Admin may mark a no-show. */
+  /** From here on a no-show may be marked. */
   startsAt: string;
   attendees: ScheduleClassAttendee[];
   /** Bookings cancelled off the class: listed apart, with no check-in or cancel. */
@@ -178,7 +178,7 @@ export function ClassRoster({
 
   // Checking someone in is the check-in desk's job alone. A wrong mark is put
   // right here too, so a booking checked in by mistake can be cancelled from
-  // the page that refuses to cancel it; an Admin also marks who never came.
+  // the page that refuses to cancel it; who never came is marked here as well.
   const { api } = useWorkspace();
   const now = useNow();
   const [undoing, setUndoing] = useState<string | null>(null);
@@ -279,7 +279,7 @@ export function ClassRoster({
                       />
                     ))}
                   {noShow && !attended && <Badge tone="error">No-show</Badge>}
-                  {noShow && !cancelled && role === "admin" && (
+                  {noShow && !cancelled && decidesNoShows(role, "class") && (
                     <Button
                       type="button"
                       size="sm"
@@ -292,7 +292,7 @@ export function ClassRoster({
                       Undo no-show
                     </Button>
                   )}
-                  {!cancelled && offersNoShow(role, a, startsAt, now) && (
+                  {!cancelled && offersNoShow(role, a, startsAt, now, "class") && (
                     <Button
                       type="button"
                       size="sm"
@@ -337,6 +337,7 @@ export function ClassRoster({
         onRefused={onChanged}
       />
       <NoShowDialog
+        audience={role}
         target={noShowFor}
         onClose={() => setNoShowFor(null)}
         onMarked={() => {

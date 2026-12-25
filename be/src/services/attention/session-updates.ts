@@ -3,6 +3,7 @@ import { db } from '../../db'
 import { classTypes } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { ptSessionClients, ptSessions, workshopDays, workshops } from '../../db/schema/schedule'
+import { now as clockNow } from '../../lib/clock'
 import { readRoster, type RosterEventKind } from '../schedule/roster'
 import { localDate } from '../tenants/term-dates'
 import { tenantTimezone } from '../tenants/tenants'
@@ -129,7 +130,7 @@ export async function workshopFacts(
  * the session on either side of the act.
  *
  * - Everyone who stays on it hears about a new time, room or location, or, if
- *   only the main instructor changed, about that.
+ *   only the main instructor changed, about that — unless the class had started.
  * - Whoever was taken off hears that, naming the new main instructor if they
  *   were the main. Their link goes to the schedule on that day.
  * - Whoever was added is told they were scheduled (`session_assigned`), not here.
@@ -190,7 +191,8 @@ export async function recordSessionChanged(
 
   if (timeMoved || placeChanged) {
     await write(stays, timeMoved ? 'moved' : 'changed', null)
-  } else if (mainChanged) {
+  } else if (mainChanged && !(kind === 'class' && before.startsAt <= clockNow())) {
+    // Who led a class that has started is nothing to whoever stays on it.
     // Someone who has become the main instructor chose nothing to be told of.
     await write(stays.filter(id => id !== after.mainId), 'instructor_changed', newMainName)
   }

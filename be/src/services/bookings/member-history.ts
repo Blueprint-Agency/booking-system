@@ -93,6 +93,7 @@ type Raw = {
   record_within_cap: boolean | null
   record_cancelled_at: string | Date | null
   record_staff_name: string | null
+  class_moved_at: string | Date | null
   workshop_cancelled: boolean | null
   workshop_cancelled_by: string | null
 }
@@ -154,6 +155,7 @@ export async function listCancelledMemberBookings(
           wasWithinCap: raw.record_within_cap,
           cancelledAt: raw.record_cancelled_at,
           staffName: raw.record_staff_name,
+          classMovedAt: raw.class_moved_at,
         }),
         by: workshopCanceller(raw),
       }),
@@ -323,6 +325,7 @@ async function readBookings(
       x.was_within_cap as record_within_cap,
       x.cancelled_at as record_cancelled_at,
       xs.name as record_staff_name,
+      b.class_moved_at,
       w.lifecycle = 'cancelled' as workshop_cancelled,
       ws.name as workshop_cancelled_by
     from bookings b

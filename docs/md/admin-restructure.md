@@ -555,7 +555,8 @@ Every scheduled item (class, workshop, PT) is clickable on the Schedule timetabl
 - Per-row booking actions where applicable
 
 **Class detail page additions:**
-- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; an Admin also marks a **No-show** and undoes one. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
+- Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; a **No-show** is marked and undone here too, by an Admin or by the Instructor who leads the class. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
+- **Who taught it** — once a class has started or ended, Edit class keeps only its main and supporting instructors open, so the person who really taught is the one paid; every other field shows locked, with a line saying why. The amount beside the main instructor goes to whoever is picked and can be changed for them; the pay of someone who stays is changed in Finance. No member is emailed. Classes only.
 - Cancel-this-instance action (admin) → triggers full credit refund
 - **Cancel** on each confirmed, not-attended roster row (admin on any class; instructor on a class they lead) → the staff cancel dialog, Return credit or Keep credit (§12)
 - **Cancelled (n)** (#352) — a collapsed section under the roster, on the admin page and the instructor's session page alike: each booking cancelled off the class with the member's name (linked to their profile for an admin), when it was cancelled and by whom (Member / the staff member's name / Automatic / Studio), and where the credit went in the profile's words; a Late cancel reads "Late cancel · credit not returned", marked as a warning. These rows carry no check-in and no Cancel. A cancelled class shows who was booked here, open from the start, instead of "No bookings yet."
@@ -590,7 +591,7 @@ Per-booking codes are **unique** — the system resolves both client identity an
 |---|---|---|
 | Check-in desk (`/admin/check-in`, `/instructor/check-in`) | QR + Code + Manual | The only place a member is checked in. Front-desk daily driver |
 
-The class session page shows each member's check-in and can take it back, and an Admin marks a no-show there, but it does not check anyone in. (Reversed: it used to change no attendance at all. Staff are on the class page when they find a wrong mark, so it is put right there; see § Class detail page additions.)
+The class session page shows each member's check-in and can take it back, and a no-show is marked there, but it does not check anyone in. (Reversed: it used to change no attendance at all. Staff are on the class page when they find a wrong mark, so it is put right there; see § Class detail page additions.)
 
 Both admin and instructor can perform check-in (instructor scoped to own sessions).
 
@@ -605,7 +606,7 @@ There is no location filter on the desk: it follows the workspace switcher's loc
 
 Unmarking only removes the check-in; it never returns the credit the booking spent.
 
-**No-show.** On the admin desk and the admin's class page, a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
+**No-show.** On the desk and the class page, for an Admin on any class or private session and for an Instructor on the classes they lead (a private session's is an Admin's alone), a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
 
 **State machines:**
 

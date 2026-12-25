@@ -17,7 +17,7 @@ const YEAR = 365 * DAY
 /**
  * An Admin's edit of a class's times over HTTP.
  *
- * Once a class has started it can no longer be edited or cancelled, its
+ * Once a class has started only who taught it can be changed, its
  * bookings are spent and its Instructor Pay is owed. So an edit that gives an
  * upcoming class a start that has already passed would turn a class that never
  * ran into one that did, with nothing left to undo it: it is refused, and so is
@@ -281,5 +281,99 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     const row = await classRow(cls.id)
     assert.equal(row.startsAt.getTime(), cls.startsAt.getTime())
     assert.equal(row.endsAt.getTime(), cls.endsAt.getTime())
+  })
+
+  /** Time passes: the class started `ago` ago, still an hour long. */
+  async function startedAgo(classId: string, ago: number): Promise<void> {
+    const startsAt = new Date(Math.floor((Date.now() - ago) / MINUTE) * MINUTE)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+  }
+
+  test('SCH-89 once a class has started or ended an admin may change who taught it and nothing else, and its members are not emailed', async () => {
+    const substitute = await staff('substitute', 'instructor')
+    const helper = await staff('helper', 'instructor')
+    const holder = await member()
+    for (const [ago, error] of [
+      [10 * MINUTE, 'class_ongoing'],
+      [5 * HOUR, 'class_completed'],
+    ] as const) {
+      const cls = await addClass()
+      const booked = await send('POST', '/me/bookings/class', holder.headers, { class_id: cls.id })
+      assert.equal(booked.status, 201, JSON.stringify(booked.body))
+      await startedAgo(cls.id, ago)
+      const mailed = () =>
+        harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, emailFor(`member${memberSeq}`)))
+      const mailBefore = (await mailed()).length
+      const before = await classRow(cls.id)
+
+      for (const body of [
+        { starts_at: new Date(before.startsAt.getTime() + DAY).toISOString() },
+        { ends_at: new Date(before.endsAt.getTime() + HOUR).toISOString() },
+        { location_id: locationId, room_id: roomId },
+        { capacity_online: 12 },
+        { credit_cost: 1 },
+        { class_type_id: classTypeId },
+        { package_rule: { mode: 'all' } },
+        // Pay of who stays is Finance's.
+        { instructor_pay_sgd: 55 },
+        // Nor does naming an instructor carry anything else through.
+        { main_instructor_id: substitute.id, capacity_online: 12 },
+        {},
+      ]) {
+        const res = await editClass(cls.id, body)
+        assert.equal(res.status, 409, `${JSON.stringify(body)} → ${JSON.stringify(res.body)}`)
+        assert.equal(res.body.error, error, JSON.stringify(body))
+      }
+      assert.deepEqual(await classRow(cls.id), before)
+
+      const res = await editClass(cls.id, {
+        main_instructor_id: substitute.id,
+        instructor_pay_sgd: 40,
+        supporting_instructors: [{ instructor_id: helper.id, pay_sgd: 15 }],
+      })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      assert.deepEqual(await classRow(cls.id), { ...before, mainInstructorId: substitute.id })
+
+      // A helper who stays keeps the price they have.
+      const repriced = await editClass(cls.id, { supporting_instructors: [{ instructor_id: helper.id, pay_sgd: 20 }] })
+      assert.equal(repriced.status, 409, JSON.stringify(repriced.body))
+      const helpers = await harness.db
+        .select()
+        .from(schema.classSupportingInstructors)
+        .where(eq(schema.classSupportingInstructors.classId, cls.id))
+      assert.deepEqual(helpers.map(h => [h.instructorId, h.paySgd]), [[helper.id, '15.00']])
+      assert.equal((await mailed()).length, mailBefore)
+    }
+  })
+
+  test('SCH-90 a substitute is refused as before the start when they were teaching elsewhere, are not an instructor here, or an instructor asks; a cancelled class takes none', async () => {
+    const busy = await staff('busy', 'instructor')
+    const cls = await addClass()
+    const other = await addClass()
+    await startedAgo(cls.id, 30 * HOUR)
+    await startedAgo(other.id, 30 * HOUR)
+    await harness.db.update(schema.classes).set({ mainInstructorId: busy.id }).where(eq(schema.classes.id, other.id))
+    const before = await classRow(cls.id)
+
+    const clash = await editClass(cls.id, { main_instructor_id: busy.id, instructor_pay_sgd: 40 })
+    assert.equal(clash.status, 409, JSON.stringify(clash.body))
+    assert.equal(clash.body.error, 'schedule_conflict')
+    const notAnInstructor = await editClass(cls.id, { main_instructor_id: admin.id, instructor_pay_sgd: 40 })
+    assert.equal(notAnInstructor.status, 400, JSON.stringify(notAnInstructor.body))
+    assert.equal(notAnInstructor.body.error, 'invalid_instructor_id')
+    const byInstructor = await send('PATCH', `/portal/admin/schedule/classes/${cls.id}`, instructor.headers, {
+      main_instructor_id: busy.id,
+    })
+    assert.equal(byInstructor.status, 403, JSON.stringify(byInstructor.body))
+    assert.deepEqual(await classRow(cls.id), before)
+
+    await harness.db.update(schema.classes).set({ lifecycle: 'cancelled' }).where(eq(schema.classes.id, other.id))
+    const cancelled = await editClass(other.id, { main_instructor_id: instructor.id })
+    assert.equal(cancelled.status, 409, JSON.stringify(cancelled.body))
+    assert.equal(cancelled.body.error, 'class_cancelled')
+    assert.equal((await classRow(other.id)).mainInstructorId, busy.id)
   })
 })

@@ -4,20 +4,27 @@
  * — so we write no `cancellations` row, only flip the booking state.
  *
  * Guarded by the session start time (mirrors markAttendance): a no-show can only be
- * recorded once the session has started, so an admin can't forfeit a member's credit on
+ * recorded once the session has started, so staff can't forfeit a member's credit on
  * a class/PT that hasn't happened yet.
+ *
+ * An Admin marks any class or private session; an Instructor only the classes they
+ * may work (`assertMayWorkClass`), never a private session.
  */
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
 import { bookings } from '../../db/schema/bookings'
 import { classes, ptSessions } from '../../db/schema/schedule'
-import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { recordMovement } from '../packages/ledger'
+import { assertMayWorkClass } from '../waitlist/staff'
+import type { CheckInSource } from './check-in'
 
 export interface MarkNoShowInput {
   bookingId: string
   actorStaffId: string
+  /** Who is acting. Defaults to `admin`, as `markAttendance` does. */
+  source?: CheckInSource
 }
 
 export async function markNoShow(tenantId: string, input: MarkNoShowInput): Promise<void> {
@@ -39,25 +46,22 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
       .for('update')
       .limit(1)
     if (!bk) throw new NotFoundError('booking_not_found')
-    if (bk.state !== 'confirmed') throw new ConflictError('not_confirmed')
-    if (bk.kind === 'workshop') throw new BadRequestError('workshop_no_show_unsupported')
-    // Attendance keeps state='confirmed', so the check above would let a member
-    // who was checked in be marked absent too, their check-in left standing
-    // beside the no-show. Untick the roster first if the check-in was the
-    // mistake: the same rule a cancel of an attended booking keeps (cancel.ts).
-    if (bk.checkInState === 'attended') throw new ConflictError('booking_attended')
 
-    // A no-show is only meaningful once the session has actually started.
-    let startsAt: Date
+    // The session is read, and the actor judged, before anything about the
+    // booking is said: an instructor learns nothing of one that is not theirs.
+    let startsAt: Date | null = null
     if (bk.kind === 'class') {
       const [cls] = await tx
-        .select({ startsAt: classes.startsAt })
+        .select({ startsAt: classes.startsAt, mainInstructorId: classes.mainInstructorId })
         .from(classes)
         .where(and(eq(classes.tenantId, tenantId), eq(classes.id, bk.classId!)))
         .limit(1)
       if (!cls) throw new NotFoundError('class_not_found')
+      assertMayWorkClass({ role: input.source ?? 'admin', staffId: input.actorStaffId }, cls)
       startsAt = cls.startsAt
-    } else {
+    } else if (input.source === 'instructor') {
+      throw new ForbiddenError('not_your_session', { message: 'Only an admin can mark a no-show outside a class.' })
+    } else if (bk.kind === 'pt') {
       const [pt] = await tx
         .select({ startsAt: ptSessions.startsAt })
         .from(ptSessions)
@@ -66,6 +70,16 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
       if (!pt) throw new NotFoundError('pt_session_not_found')
       startsAt = pt.startsAt
     }
+
+    if (bk.state !== 'confirmed') throw new ConflictError('not_confirmed')
+    if (!startsAt) throw new BadRequestError('workshop_no_show_unsupported')
+    // Attendance keeps state='confirmed', so the check above would let a member
+    // who was checked in be marked absent too, their check-in left standing
+    // beside the no-show. Untick the roster first if the check-in was the
+    // mistake: the same rule a cancel of an attended booking keeps (cancel.ts).
+    if (bk.checkInState === 'attended') throw new ConflictError('booking_attended')
+
+    // A no-show is only meaningful once the session has actually started.
     if (clockNow() < startsAt) throw new AppError(422, 'session_not_started')
 
     await tx

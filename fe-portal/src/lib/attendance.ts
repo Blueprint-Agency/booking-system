@@ -2,10 +2,11 @@
  * Correcting attendance on a roster, shared by the check-in desk and the class
  * page: marking a no-show, and taking either mark back.
  *
- * A no-show is an Admin's alone and waits for the start; the backend decides
- * both, and this only says when a row offers it. Undoing goes through the
- * manual tick, which puts the row back to booked and not checked in. Neither
- * moves a credit.
+ * A no-show waits for the start. An Admin marks one on any class or private
+ * session, an Instructor on the classes they teach. The backend decides all of
+ * it, and this only says when a row offers it. Undoing goes through the manual
+ * tick, which puts the row back to booked and not checked in. Neither moves a
+ * credit.
  *
  * Pure but for the two calls. See attendance.test.ts.
  */
@@ -13,14 +14,28 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import type { CheckInAudience, CheckInState } from "@/lib/check-in";
 
-/** Whether a row offers No-show: an Admin, a member not yet decided, a session that has started. */
+/**
+ * Whether No-show and its undo belong to these staff on this kind of session:
+ * an Admin's on both, an Instructor's on classes. An Instructor is only ever
+ * shown the sessions they teach.
+ */
+export function decidesNoShows(audience: CheckInAudience, kind: "class" | "pt"): boolean {
+  return audience === "admin" || kind === "class";
+}
+
+/** Whether a row offers No-show: staff who may, a member not yet decided, a session that has started. */
 export function offersNoShow(
   audience: CheckInAudience,
   row: { check_in_state: CheckInState },
   startsAt: string,
   now: Date,
+  kind: "class" | "pt",
 ): boolean {
-  return audience === "admin" && row.check_in_state === "pending" && now.getTime() >= new Date(startsAt).getTime();
+  return (
+    decidesNoShows(audience, kind) &&
+    row.check_in_state === "pending" &&
+    now.getTime() >= new Date(startsAt).getTime()
+  );
 }
 
 /** A row's two states after a mark. They move together, or a no-show taken back still reads as one. */
@@ -41,8 +56,8 @@ export function noShowConfirmCopy(name: string) {
   };
 }
 
-export function markNoShow(api: Api, bookingId: string): Promise<unknown> {
-  return api.post(`/portal/admin/bookings/${bookingId}/no-show`);
+export function markNoShow(api: Api, audience: CheckInAudience, bookingId: string): Promise<unknown> {
+  return api.post(`/portal/${audience}/bookings/${bookingId}/no-show`);
 }
 
 /** Takes a check-in or a no-show back: booked, and not checked in. */

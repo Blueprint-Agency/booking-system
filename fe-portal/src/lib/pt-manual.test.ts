@@ -107,6 +107,21 @@ test("PT-105 more than one Eligible package offers a select naming each, Ineligi
   );
 });
 
+test("RFD-52 a PT package being refunded is greyed with that reason, and a refused seat or type change says so", () => {
+  const choice = seatChoice({
+    default_client_package_id: "run",
+    packages: [cand({ id: "going", eligible: false, reason: "package_refund_in_progress" }), cand({ id: "run" })],
+  }, SG);
+  assert.deepStrictEqual(choice.options.map((o) => [o.id, o.disabled, o.note]), [
+    ["going", true, "Being refunded"],
+    ["run", false, null],
+  ]);
+  const refused = new ApiError(409, { error: "package_refund_in_progress" });
+  const copy = "That package is being refunded, so it can't be used.";
+  assert.strictEqual(manualSessionErrorMessage(refused, SG), copy);
+  assert.strictEqual(sessionActionErrorMessage(refused, "Couldn't change the type", SG), copy);
+});
+
 test("PT-105 a 1on1 seats one member and a 2on1 two", () => {
   assert.strictEqual(seatLimit("1on1"), 1);
   assert.strictEqual(seatLimit("2on1"), 2);

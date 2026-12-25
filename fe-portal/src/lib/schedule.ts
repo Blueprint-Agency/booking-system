@@ -461,8 +461,8 @@ const SCHEDULE_ERROR_COPY: Record<string, string> = {
   not_found: "Corporate session not found.",
   capacity_below_bookings:
     "Online booking can't go below the members already booked online. Cancel a booking first, or add seats as buffer.",
-  class_ongoing: "This class has started, so it can no longer be edited.",
-  class_completed: "This class has ended, so it can no longer be edited.",
+  class_ongoing: "This class has started, so only its instructors can be changed.",
+  class_completed: "This class has ended, so only its instructors can be changed.",
   // An edit may not move an upcoming class to a time that has already passed.
   starts_at_in_past:
     "A class can't be moved to a time that has already passed. Pick a date and start time still to come.",

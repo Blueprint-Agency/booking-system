@@ -55,15 +55,19 @@ export function CancelBookingDialog({
   const [cancelling, setCancelling] = useState(false);
   // Undefined while it loads; null once read with nothing to preview, or if the read failed.
   const [preview, setPreview] = useState<CancelPreview | null | undefined>(undefined);
+  // The list may have been read before the studio moved the class: the same read corrects it.
+  const [classMoved, setClassMoved] = useState(booking.class_moved ?? false);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
 
   useEffect(() => {
     let gone = false;
     api
-      .get<{ cancel_preview: CancelPreview | null }>(`/me/bookings/${booking.booking_id}`)
+      .get<{ cancel_preview: CancelPreview | null; class_moved?: boolean }>(`/me/bookings/${booking.booking_id}`)
       .then((b) => {
-        if (!gone) setPreview(b.cancel_preview);
+        if (gone) return;
+        setClassMoved(b.class_moved ?? false);
+        setPreview(b.cancel_preview);
       })
       .catch(() => {
         // The dialog states the whole rule instead; the cancel itself is the server's call.
@@ -140,7 +144,7 @@ export function CancelBookingDialog({
                 Checking your credit…
               </span>
             ) : (
-              classCancelNotice(policy, booking.was_unlimited, preview)
+              classCancelNotice(policy, booking.was_unlimited, preview, classMoved)
             )}
           </div>
           <div className="mt-6 flex flex-col-reverse sm:flex-row gap-2 sm:gap-3">

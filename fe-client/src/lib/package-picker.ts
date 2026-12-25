@@ -10,7 +10,7 @@
  * row and the cost line say. Pure, so each can be tested against the payload
  * that produces it.
  */
-import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy } from "./booking-copy.ts";
+import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy, refundInProgressCopy } from "./booking-copy.ts";
 import { formatExpiryDate } from "./studio-time.ts";
 
 /**
@@ -19,6 +19,7 @@ import { formatExpiryDate } from "./studio-time.ts";
  */
 export type PackageRefusal =
   | "not_accepted"
+  | "package_refund_in_progress"
   | "location_not_covered"
   | "plan_expires_before_class"
   | "insufficient_credits";
@@ -67,6 +68,8 @@ export function reasonText(pkg: MyClassPackage): string | null {
   switch (pkg.reason) {
     case "not_accepted":
       return "Not accepted for this class";
+    case "package_refund_in_progress":
+      return "Being refunded";
     case "location_not_covered":
       return pkg.location ? `Covers ${pkg.location.name} only` : "Doesn't cover this studio";
     case "plan_expires_before_class":
@@ -128,6 +131,8 @@ export function nothingEligibleCopy(packages: MyClassPackage[], entityName?: str
   const first = packages.find((p) => p.reason !== "not_accepted");
   if (!first) return notAcceptedCopy();
   switch (first.reason) {
+    case "package_refund_in_progress":
+      return refundInProgressCopy();
     case "location_not_covered":
       return notCoveredCopy(first.location?.name ?? null);
     case "plan_expires_before_class":

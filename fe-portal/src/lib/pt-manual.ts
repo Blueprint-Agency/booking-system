@@ -21,6 +21,7 @@ export type SeatRefusal =
   | "package_expired"
   | "insufficient_pt_credit"
   | "package_not_consumable"
+  | "package_refund_in_progress"
   | "package_expires_before_session"
   | "bound_to_other_instructor";
 
@@ -113,6 +114,7 @@ const REFUSAL_NOTE: Record<SeatRefusal, string> = {
   package_expired: "Expired",
   insufficient_pt_credit: "No sessions left",
   package_not_consumable: "Voided",
+  package_refund_in_progress: "Being refunded",
   package_expires_before_session: "Ends before this session",
   bound_to_other_instructor: "Bound to another instructor",
 };
@@ -503,6 +505,7 @@ const CREATE_ERROR_COPY: Partial<Record<ErrorCode, string>> = {
   package_expired: "That package has expired.",
   insufficient_pt_credit: "That package has no sessions left.",
   package_not_consumable: "That package has been voided.",
+  package_refund_in_progress: "That package is being refunded, so it can't be used.",
   bound_to_other_instructor: "That package is bound to another instructor. Ask an admin to add this member.",
   seat_needs_override: "A member's package has changed and needs Add anyway. Check the members and save again.",
   session_full: "Too many members for this session type.",

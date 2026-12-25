@@ -244,6 +244,8 @@ describe('member late cancellation and the Cancellation Cap', { skip: integratio
     await harness.db.execute(sql`DELETE FROM classes WHERE class_type_id = ${classTypeId}`)
     await harness.db.execute(sql`DELETE FROM class_types WHERE id = ${classTypeId}`)
     await harness.db.execute(sql`DELETE FROM rooms WHERE id = ${roomId}`)
+    await harness.db.execute(sql`DELETE FROM rooms WHERE name LIKE ${`${TAG} moves%`}`)
+    await harness.db.execute(sql`DELETE FROM locations WHERE name LIKE ${`${TAG} moves%`}`)
     await harness.db.execute(sql`DELETE FROM instructors WHERE staff_user_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM staff_users WHERE email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM email_log WHERE recipient_email LIKE ${ours}`)
@@ -312,6 +314,205 @@ describe('member late cancellation and the Cancellation Cap', { skip: integratio
     assert.ok(record)
     assert.equal(record.source, 'client')
     assert.equal(record.wasWithinWindow, false)
+  })
+
+  /* ── A class the studio moved ────────────────────────────────────── */
+
+  let slots = 0
+  /** A class in a room and with a teacher of its own, `startsIn` from now: free for the studio to move to any time. */
+  async function movableClass(startsIn: number): Promise<{ id: string; startsAt: Date }> {
+    const cls = await addClass(startsIn)
+    const name = `${TAG} moves ${++slots}`
+    const [room] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: one.id, locationId, name, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const [teacher] = await harness.db
+      .insert(schema.staffUsers)
+      .values({ tenantId: one.id, email: emailFor(`moves${slots}`), name, role: 'instructor', status: 'active', authUserId: randomUUID() })
+      .returning({ id: schema.staffUsers.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: teacher!.id })
+    await harness.db.update(schema.classes).set({ roomId: room!.id, mainInstructorId: teacher!.id }).where(eq(schema.classes.id, cls.id))
+    return cls
+  }
+
+  async function newPlace(name: string): Promise<{ locationId: string; roomId: string }> {
+    const [location] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: one.id, name, address: '1 Test Street' })
+      .returning({ id: schema.locations.id })
+    const [room] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: one.id, locationId: location!.id, name, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    return { locationId: location!.id, roomId: room!.id }
+  }
+
+  /** The studio edits a class, the admin's way. */
+  async function edit(classId: string, body: Record<string, unknown>): Promise<void> {
+    const res = await send('PATCH', `/portal/admin/schedule/classes/${classId}`, admin.headers, body)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+  }
+
+  const moveTo = (classId: string, startsAt: Date) =>
+    edit(classId, { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + HOUR).toISOString() })
+
+  const fromNow = (ms: number) => new Date(Date.now() + ms)
+
+  test('CXL-74 a class the studio moved is free to cancel inside the window: the credit comes back, the preview says so, and it is never called late', async () => {
+    const who = await member()
+    const cls = await movableClass(IN_TIME)
+    const bookingId = await booked(who, cls.id)
+    assert.equal((await detail(who, bookingId)).class_moved, false)
+    const startsAt = fromNow(LATE)
+    await moveTo(cls.id, startsAt)
+
+    const row = await detail(who, bookingId)
+    assert.equal(row.class_moved, true)
+    assert.equal(row.cancel_deadline, startsAt.toISOString(), 'free until the class starts')
+    assert.deepEqual(row.cancel_preview, { late: false, credit_back: true, credits: 1, unlimited: false })
+
+    const res = await cancel(who, bookingId)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    assert.deepEqual(res.body, { refund_outcome: 'credit_returned', refund_fired: true })
+    assert.equal(await creditsLeft(who), 10)
+    assert.equal((await cancellationOf(bookingId))?.wasWithinWindow, false, 'the record stays truthful')
+
+    const [cancelled] = await list(who, 'cancelled')
+    assert.deepEqual(summary(cancelled), { cancelled_by: 'member', late: false, outcome: 'credit_returned' })
+    assert.equal(cancelled.outcome_line, 'Credit returned')
+
+    // Staff read the same of it, on the roster and on the member's profile.
+    const roster = await send('GET', `/portal/admin/schedule/classes/${cls.id}`, admin.headers)
+    assert.equal(roster.status, 200, JSON.stringify(roster.body))
+    assert.deepEqual(
+      roster.body.cancelled_bookings.map((b: any) => [b.late, b.outcome_line]),
+      [[false, 'Credit returned']],
+    )
+    const history = inTenantContext(await import('../services/bookings/member-history'))
+    const [profile] = await history.listCancelledMemberBookings(one.id, who.clientId)
+    assert.equal(profile?.cancellation.staff.outcome, 'Credit returned')
+  })
+
+  test('CXL-75 a class the studio moved returns the credit past the Cancellation Cap, and cancelling it does not count toward the cap', async () => {
+    await setPolicy({ cancel_cap_count: 1 })
+    try {
+      const who = await member()
+      const moved = [await movableClass(IN_TIME), await movableClass(IN_TIME + 2 * HOUR)]
+      const bookingIds = [await booked(who, moved[0]!.id), await booked(who, moved[1]!.id)]
+      await moveTo(moved[0]!.id, fromNow(LATE))
+      await moveTo(moved[1]!.id, fromNow(LATE + 2 * HOUR))
+
+      // Before any other cancel: it leaves the member's one returned cancel unused.
+      assert.equal((await cancel(who, bookingIds[0]!)).body.refund_outcome, 'credit_returned')
+      assert.equal((await cancel(who, await bookedIn(who, IN_TIME))).body.refund_outcome, 'credit_returned', 'the moved one did not count')
+
+      // At the cap: the moved one still returns, an ordinary one does not.
+      assert.equal((await detail(who, bookingIds[1]!)).cancel_preview.credit_back, true)
+      assert.equal((await cancel(who, bookingIds[1]!)).body.refund_outcome, 'credit_returned')
+      assert.equal((await cancel(who, await bookedIn(who, IN_TIME))).body.refund_outcome, 'forfeited')
+      assert.equal(await creditsLeft(who), 9)
+    } finally {
+      await setPolicy({ cancel_cap_count: 10 })
+    }
+  })
+
+  test('CXL-76 a member who books after the class moved accepted the new time: a cancel inside the window is late', async () => {
+    const [before, after] = [await member(), await member()]
+    const cls = await movableClass(IN_TIME)
+    const early = await booked(before, cls.id)
+    await moveTo(cls.id, fromNow(LATE))
+    const later = await booked(after, cls.id)
+
+    const row = await detail(after, later)
+    assert.equal(row.class_moved, false)
+    assert.equal(row.cancel_preview.late, true)
+    assert.equal((await cancel(after, later)).body.refund_outcome, 'forfeited')
+    assert.equal((await cancel(before, early)).body.refund_outcome, 'credit_returned')
+  })
+
+  test('CXL-77 a new Location, room, instructor or end time, with the start resent unchanged, leaves the usual cancellation rules', async () => {
+    const who = await member()
+    const cls = await movableClass(LATE)
+    const bookingId = await booked(who, cls.id)
+    const place = await newPlace(`${TAG} moves elsewhere`)
+    await edit(cls.id, {
+      starts_at: cls.startsAt.toISOString(),
+      ends_at: new Date(cls.startsAt.getTime() + HOUR / 2).toISOString(),
+      location_id: place.locationId,
+      room_id: place.roomId,
+    })
+    const other = await movableClass(LATE)
+    const [borrowed] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, other.id))
+    await harness.db.delete(schema.classes).where(eq(schema.classes.id, other.id))
+    await edit(cls.id, { main_instructor_id: borrowed!.mainInstructorId })
+
+    const row = await detail(who, bookingId)
+    assert.equal(row.class_moved, false)
+    assert.equal(row.cancel_deadline, new Date(cls.startsAt.getTime() - WINDOW_HOURS * HOUR).toISOString())
+    assert.equal(row.cancel_preview.late, true)
+    assert.equal((await cancel(who, bookingId)).body.refund_outcome, 'forfeited')
+  })
+
+  test('CXL-81 a ClassPass booking on a class the studio moves is unchanged: still ClassPass’s to cancel', async () => {
+    const who = await member()
+    const cls = await movableClass(IN_TIME)
+    const ref = randomUUID()
+    const [booking] = await harness.db
+      .insert(schema.bookings)
+      .values({
+        tenantId: one.id,
+        clientId: who.clientId,
+        kind: 'class',
+        classId: cls.id,
+        source: 'classpass',
+        classpassReservationId: ref,
+        qrToken: ref,
+        code: ref.slice(0, 8),
+      })
+      .returning({ id: schema.bookings.id })
+    const startsAt = fromNow(LATE)
+    await moveTo(cls.id, startsAt)
+
+    const row = await detail(who, booking!.id)
+    assert.equal(row.class_moved, false)
+    assert.equal(row.cancel_deadline, new Date(startsAt.getTime() - WINDOW_HOURS * HOUR).toISOString())
+    const res = await cancel(who, booking!.id)
+    assert.equal(res.status, 409, JSON.stringify(res.body))
+    assert.equal(res.body.error, 'classpass_booking_cancel_on_classpass')
+  })
+
+  test('CXL-78 a moved class that has started is still refused', async () => {
+    const who = await member()
+    const cls = await movableClass(IN_TIME)
+    const bookingId = await booked(who, cls.id)
+    const startsAt = fromNow(LATE)
+    await moveTo(cls.id, startsAt)
+    harness.clock.set(startsAt)
+    try {
+      const res = await cancel(who, bookingId)
+      assert.equal(res.status, 422, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'class_started')
+      assert.equal((await bookingOf(bookingId)).state, 'confirmed')
+      assert.equal(await creditsLeft(who), 9)
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('CXL-79 the free cancel stays when the class is moved by a minute and then back; an Unlimited Plan’s cancel is still n_a', async () => {
+    const [who, unlimited] = [await member(), await member('unlimited')]
+    const cls = await movableClass(LATE)
+    const bookingId = await booked(who, cls.id)
+    const free = await booked(unlimited, cls.id)
+    await moveTo(cls.id, new Date(cls.startsAt.getTime() + 60_000))
+    await moveTo(cls.id, cls.startsAt)
+
+    assert.equal((await cancel(who, bookingId)).body.refund_outcome, 'credit_returned')
+    assert.deepEqual((await detail(unlimited, free)).cancel_preview, { late: false, credit_back: false, credits: 0, unlimited: true })
+    assert.equal((await cancel(unlimited, free)).body.refund_outcome, 'n_a')
+    const [cancelled] = await list(unlimited, 'cancelled')
+    assert.deepEqual(summary(cancelled), { cancelled_by: 'member', late: false, outcome: 'nothing_to_return' })
   })
 
   /* ── The cap switch ──────────────────────────────────────────────── */

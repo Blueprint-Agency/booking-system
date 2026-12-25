@@ -45,6 +45,8 @@ export interface LivePackage {
    * session request's class type must be in it (`ptPickRows`).
    */
   entityId: string | null;
+  /** The studio is refunding it: still live, but it can't pay for anything new. */
+  refundInProgress: boolean;
   /**
    * The instructor this PT package's sessions are with; null means open to any
    * of them. Backend-derived — never re-tested here as "PT and bound".
@@ -121,6 +123,8 @@ interface RawClientPackage {
   session_type: "1on1" | "2on1" | null;
   /** Optional: a backend that predates Entities does not send it. */
   entity_id?: string | null;
+  /** Optional: an older backend does not send it. */
+  refund_in_progress?: boolean;
   bound_instructor: { id: string; name: string; photo_url: string | null } | null;
 }
 interface RawPackagesResponse {
@@ -203,6 +207,7 @@ function mapPackagesResponse(raw: RawPackagesResponse): ClientPackagesData {
     location: p.unlimited_location ?? null,
     sessionType: p.session_type,
     entityId: p.entity_id ?? null,
+    refundInProgress: p.refund_in_progress ?? false,
     boundInstructor: p.bound_instructor ?? null,
   });
   const packages = pkgs.filter(isActive).map(toPackage);

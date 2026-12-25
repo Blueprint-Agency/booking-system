@@ -7,6 +7,7 @@ import { Check, Loader2, Undo2 } from "lucide-react";
 import { Button, Dialog, DialogFooter } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { markNoShow, markRefusal, noShowConfirmCopy } from "@/lib/attendance";
+import type { CheckInAudience } from "@/lib/check-in";
 import { untickConfirmCopy } from "@/lib/untick-confirm";
 
 /** How long "Undo?" waits for its second tap before settling back to Attended. */
@@ -93,13 +94,15 @@ export interface NoShowTarget {
   name: string;
 }
 
-/** "Mark {name} as a no-show?", saying what happens to the credit. Admin only. */
+/** "Mark {name} as a no-show?", saying what happens to the credit. */
 export function NoShowDialog({
+  audience,
   target,
   onClose,
   onMarked,
   onRefused,
 }: {
+  audience: CheckInAudience;
   /** The dialog is open while this is set. */
   target: NoShowTarget | null;
   onClose: () => void;
@@ -123,7 +126,7 @@ export function NoShowDialog({
     setBusy(true);
     setErr(null);
     try {
-      await markNoShow(api, target.bookingId);
+      await markNoShow(api, audience, target.bookingId);
       onMarked(target);
     } catch (e) {
       setErr(markRefusal(e));

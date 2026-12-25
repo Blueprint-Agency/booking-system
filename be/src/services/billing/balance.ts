@@ -11,7 +11,7 @@
  * and summing those as floats is how a purchase ends up one cent short of
  * settled and silently ungranted.
  */
-import { sql, type SQL } from 'drizzle-orm'
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { now as clockNow } from '../../lib/clock'
 import { toCents } from '../../shared/money'
 
@@ -157,6 +157,22 @@ export const REFUND_IN_FLIGHT_MS = 24 * 60 * 60 * 1000
 
 export function refundInFlight(requestedAt: Date | null, now: Date = clockNow()): boolean {
   return requestedAt != null && now.getTime() - requestedAt.getTime() < REFUND_IN_FLIGHT_MS
+}
+
+/**
+ * Whether a payment is one staff are giving back: asked for, and either back
+ * already or still held with the ask in flight (`refundInFlight`, as SQL). One
+ * such payment on the Purchase that bought a package stops the package paying
+ * for anything new (be/CONTEXT.md § Refund).
+ *
+ * An ask that came back counts for good, so a Refund that stopped part-way goes
+ * on blocking until staff finish it. A payment returned from the provider's own
+ * dashboard carries no ask and never counts.
+ */
+export const refundUnderwaySql = (p: { status: SQLWrapper; requestedAt: SQLWrapper }, now: Date = clockNow()): SQL<boolean> => {
+  // A string, not a Date: a raw `sql` parameter has no column mapper.
+  const inFlightSince = new Date(now.getTime() - REFUND_IN_FLIGHT_MS).toISOString()
+  return sql<boolean>`(${p.requestedAt} is not null and (${p.status} = 'refunded' or (${p.status} in ('succeeded', 'pending') and ${p.requestedAt} > ${inFlightSince})))`
 }
 
 /** What is left to pay. Never negative — an overpayment owes nothing, not less than nothing. */

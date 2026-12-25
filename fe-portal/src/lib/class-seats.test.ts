@@ -11,6 +11,7 @@ import {
   seatsSummary,
   sourceBadge,
   staffBookingRefusal,
+  staffRefusalCopy,
   type StaffMemberPackage,
 } from "./class-seats";
 
@@ -143,6 +144,18 @@ test("BKG-36 more than one Eligible package offers a select, the Default payer c
   );
   assert.strictEqual(pick.options[1]!.label, "10 Class Pass · 4 credits left");
   assert.strictEqual(pick.options[2]!.label, "Monthly Unlimited · Unlimited");
+});
+
+test("RFD-52 a member's package being refunded is greyed with that reason in the select, and a refused booking says so", () => {
+  const pick = packagePick({
+    default_client_package_id: "a",
+    packages: [pkg({ id: "going", eligible: false, reason: "package_refund_in_progress" }), pkg({ id: "a" }), pkg({ id: "b" })],
+  }, SINGAPORE);
+  assert.deepStrictEqual(pick!.options.map((o) => [o.id, o.disabled, o.note])[0], ["going", true, "Being refunded"]);
+  assert.strictEqual(
+    staffRefusalCopy("package_refund_in_progress"),
+    "This member's package is being refunded, so it can't be used.",
+  );
 });
 
 test("SCH-04 the capacity fields read attendance capacity and the waitlist apart", () => {

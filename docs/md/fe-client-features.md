@@ -63,12 +63,13 @@ A member can cancel a **class** until it starts (`422 class_started` after). The
 |---|---|---|---|---|
 | Class (credit-paid) | Credit returned | Cancelled, credit lost | Late cancellation, credit lost | Refused |
 | Class (Unlimited) | Place freed, nothing to return | Place freed, nothing to return | Late cancellation, place freed | Refused |
+| Class the studio moved to another start time after it was booked | As in time | As in time | As in time | Refused |
 | Private (pending) | Sessions returned | Sessions returned | Sessions returned | — |
 | Private (scheduled) | Session returned | Cancelled, session lost | Refused | Refused |
 
-Workshops are not cancelled by members (non-refundable). Every member cancel is recorded and counts toward the cap — Unlimited ones and late ones included — and they are recorded with the cap off too, so switching it back on counts the ones already in the cycle.
+Workshops are not cancelled by members (non-refundable). Every member cancel is recorded and counts toward the cap — Unlimited ones and late ones included, a class the studio moved excepted (`be/CONTEXT.md` § Moved class) — and they are recorded with the cap off too, so switching it back on counts the ones already in the cycle.
 
-fe-client reads the numbers from `GET /public/cancellation-policy` — none are compiled in — and states them on the schedule before a member books, in the cancel dialogs, and in the PT footnote. Each upcoming class booking carries `cancel_deadline` and says "Cancel by {time} to avoid a late cancellation." (or "Cancelling now is a late cancellation."); Cancel is offered on every confirmed booking until the class starts. The class cancel dialog reads the booking's `cancel_preview` from `GET /me/bookings/:id` when it opens — the server's own answer, cap included — and warns "This is a late cancellation — your credit won't be returned." when it applies. Member-facing copy never says "refund" for a credit or session coming back; a refund is money. Copy lives in `fe-client/src/lib/cancellation-copy.ts`.
+fe-client reads the numbers from `GET /public/cancellation-policy` — none are compiled in — and states them on the schedule before a member books, in the cancel dialogs, and in the PT footnote. Each upcoming class booking carries `cancel_deadline` and says "Cancel by {time} to avoid a late cancellation." (or "Cancelling now is a late cancellation."); one with `class_moved` says instead, on its card, its overlay and in its cancel dialog, "The studio changed the time, so you can cancel free until it starts." Cancel is offered on every confirmed booking until the class starts. The class cancel dialog reads the booking's `cancel_preview` from `GET /me/bookings/:id` when it opens — the server's own answer, cap included — and warns "This is a late cancellation — your credit won't be returned." when it applies. Member-facing copy never says "refund" for a credit or session coming back; a refund is money. Copy lives in `fe-client/src/lib/cancellation-copy.ts`.
 
 Reschedule is implemented as cancel + rebook — re-evaluated against policy.
 
@@ -252,6 +253,7 @@ _As built:_ there is no separate pricing page: `/pricing` redirects (308) to `/p
   | `reason` | Row says |
   |---|---|
   | `not_accepted` | "Not accepted for this class" — the class's **Package rule** does not take it (be/CONTEXT.md § Package rule) |
+  | `package_refund_in_progress` | "Being refunded" — the studio pressed Refund on it (be/CONTEXT.md § Refund) |
   | `location_not_covered` | "Covers {Location} only", with the Cross-Location Add-On link beside it (§7) |
   | `plan_expires_before_class` | "Ends before this class" |
   | `insufficient_credits` | "Not enough credits" |
@@ -287,7 +289,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 | `class_not_full` | "A spot just opened in this class — you can book it now." (the row is re-read and offers Book Now) |
 | `already_waitlisted` / `already_booked` | Nothing to explain: the row is re-read and shows the member's place or "Booked" |
 | `insufficient_credits` | The "You need a package" popup, as for booking |
-| `location_not_covered` / `plan_expires_before_class` / `not_accepted` | The booking's own copy for the same refusal |
+| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` | The booking's own copy for the same refusal |
 | anything else | The generic "Something went wrong. Please try again." dialog |
 
 **My Bookings** (`/account/classes`) lists the member's places in line in a **Waitlisted** group above Upcoming — class, instructor, location, time, "#N in line" and "Leave waitlist" (confirm dialog, then the banner *"Left the waitlist."*). Read from `GET /me/waitlist` in the same load as the bookings. When a seat opens the member is booked automatically and the class moves to Upcoming (`spec-waitlist.md` §5).

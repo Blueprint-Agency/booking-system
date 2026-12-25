@@ -14,6 +14,8 @@
  *   - The package row is locked FOR UPDATE inside the movement (re-locking a row the caller
  *     already locked in the same transaction is a no-op), so the read-modify-write is safe.
  *   - Overdraw is refused here, so every caller gets the same typed error.
+ *   - A debit from a package being refunded is refused here too, so no path that
+ *     spends can forget to ask. A return to one lands as usual.
  *   - Whether a session or credit lands on a package is decided here and nowhere
  *     else, after the row is held: a return to a Voided package moves nothing
  *     and answers `landed: false`, which every caller records (`n_a`).
@@ -32,12 +34,13 @@
  *   - `packages/expire.ts`, `packages/activation.ts` `sweepExpired` — the time-trigger
  *     that flips `active` on expiry; each records what it ended through `recordExpired`.
  */
-import { and, eq, inArray, or } from 'drizzle-orm'
+import { and, eq, inArray, ne, or } from 'drizzle-orm'
 import type { db } from '../../db'
 import { clientPackages } from '../../db/schema/packages'
-import { creditMovements, manualAdjustments, purchases } from '../../db/schema/ledger'
+import { creditMovements, manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import type { CancellationSource, creditMovementActorEnum, creditMovementCauseEnum } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { refundUnderwaySql } from '../billing/balance'
 import { applyMovement } from './validity'
 
 /** The handle `db.transaction(async tx => …)` hands its callback. */
@@ -129,6 +132,9 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
   // landed before the Void and is Voided along with the package.
   const voided = await isVoided(tx, input.tenantId, input.clientPackageId)
   if (sign === 1 && voided) return { remaining: pkg.remaining ?? 0, active: false, landed: false }
+  if (sign === -1 && (await isBeingRefunded(tx, input.tenantId, input.clientPackageId))) {
+    throw new ConflictError('package_refund_in_progress')
+  }
 
   const result = applyMovement(
     {
@@ -206,6 +212,57 @@ export async function isVoided(tx: Pick<Handle, 'select'>, tenantId: string, cli
     )
     .limit(1)
   return row !== undefined
+}
+
+/**
+ * Which of these packages are **being refunded**: staff pressed Refund on the
+ * Purchase that bought them and it has not finished (`refundUnderwaySql`). Such
+ * a package pays for nothing new. A standalone Cross-Location Add-On's own
+ * Purchase is not read, and a finished Refund is Void, not this.
+ *
+ * About to spend one, ask in a statement of its own once the row is held: a
+ * statement that waited for the row still reads payments as they stood before
+ * it waited, and would miss a Refund committed meanwhile.
+ */
+async function packagesBeingRefunded(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  clientPackageIds: readonly string[],
+): Promise<Set<string>> {
+  if (clientPackageIds.length === 0) return new Set()
+  const rows = await reader
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .innerJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .innerJoin(stripePayments, and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.purchaseId, purchases.id)))
+    .where(
+      and(
+        eq(clientPackages.tenantId, tenantId),
+        inArray(clientPackages.id, [...clientPackageIds]),
+        ne(purchases.status, 'refunded'),
+        refundUnderwaySql({ status: stripePayments.status, requestedAt: stripePayments.refundRequestedAt }),
+      ),
+    )
+  return new Set(rows.map(r => r.id))
+}
+
+/** Whether this one package is being refunded: `packagesBeingRefunded`. */
+export async function isBeingRefunded(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  clientPackageId: string,
+): Promise<boolean> {
+  return (await packagesBeingRefunded(reader, tenantId, [clientPackageId])).size > 0
+}
+
+/** Package rows already read (and held, when one is about to pay), each with whether it is being refunded. */
+export async function withRefundInProgress<T extends { id: string }>(
+  reader: Pick<Handle, 'select'>,
+  tenantId: string,
+  rows: readonly T[],
+): Promise<Array<T & { refundInProgress: boolean }>> {
+  const refunding = await packagesBeingRefunded(reader, tenantId, rows.map(r => r.id))
+  return rows.map(r => ({ ...r, refundInProgress: refunding.has(r.id) }))
 }
 
 export async function lockPackages(

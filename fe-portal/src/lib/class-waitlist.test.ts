@@ -46,6 +46,13 @@ test("WTL-17 a waiting member who can't pay says why, in staff terms", () => {
   );
 });
 
+test("RFD-52 a waiting member whose package is being refunded says so in the panel", () => {
+  assert.strictEqual(
+    paymentStatusLine({ status: "cannot_pay", reason: "package_refund_in_progress" }),
+    "Can't pay: their package is being refunded",
+  );
+});
+
 test("WTL-51 a row says what Add to class spends and from which package, and nothing when no package pays", () => {
   const pending = { status: "pending", package_name: "10-Class Pack" } as const;
   assert.strictEqual(

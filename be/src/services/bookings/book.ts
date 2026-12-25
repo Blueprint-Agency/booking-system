@@ -26,7 +26,7 @@ import type { BookingSeat } from '../../db/enums'
 import { generateBookingCodes } from './qr'
 import { countSeats, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
-import { debitCredits } from '../packages/ledger'
+import { debitCredits, withRefundInProgress } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
 import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
 import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
@@ -463,12 +463,17 @@ export function serializePaidWith(p: PaidWith | null) {
 
 /**
  * The member's packages that could pay for a class, as selection reads them,
- * with the catalogue name the Book sheet and staff are shown. Add
- * `.for('update', { of: clientPackages })` when about to spend one — Postgres
- * refuses to lock the nullable side of the outer join.
+ * with the catalogue name the Book sheet and staff are shown. Pass `lock` when
+ * about to spend one: the rows are then held before whether each is being
+ * refunded is read.
  */
-export function candidatePackages(reader: Tx | typeof db, tenantId: string, clientId: string) {
-  return reader
+export async function candidatePackages(
+  reader: Tx | typeof db,
+  tenantId: string,
+  clientId: string,
+  opts: { lock?: boolean } = {},
+) {
+  const query = reader
     .select({
       id: clientPackages.id,
       kind: clientPackages.kind,
@@ -496,6 +501,9 @@ export function candidatePackages(reader: Tx | typeof db, tenantId: string, clie
         eq(clientPackages.active, true),
       ),
     )
+  // Postgres refuses to lock the nullable side of the outer join.
+  const rows = opts.lock ? await query.for('update', { of: clientPackages }) : await query
+  return withRefundInProgress(reader, tenantId, rows)
 }
 
 export type PayAndBookResult =
@@ -593,7 +601,7 @@ export async function payAndBook(
   // `active`. Sweep the member's own rows first so the rows read below are the
   // ones the cron would leave — the same flip it does, a day early.
   await sweepExpired(tx, tenantId, clientId, now)
-  const pkgs = await candidatePackages(tx, tenantId, clientId).for('update', { of: clientPackages })
+  const pkgs = await candidatePackages(tx, tenantId, clientId, { lock: true })
 
   const choice = selectPackage({
     packages: pkgs,

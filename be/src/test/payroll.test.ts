@@ -165,7 +165,7 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         unpriced: boolean
         duration_minutes: number | null
       }[]
-      totals: { instructor_pay_sgd: number }
+      totals: { instructor_pay_sgd: number; net_sgd: number }
       instructor_totals: { instructor_id: string; total_sgd: number; session_count: number }[]
       unpriced_count: number
     }
@@ -734,12 +734,95 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(supporting.status, 400, JSON.stringify(supporting.body))
     assert.equal(supporting.body.error, 'invalid_amount')
 
-    const manual = await patchPay(adminAtOne, 'manual', ids.manual, { instructor_pay_sgd: -20.1 })
+    // A Manual Entry may be negative (PAYR-21), but not past the money column.
+    const manual = await patchPay(adminAtOne, 'manual', ids.manual, { instructor_pay_sgd: -1e15 })
     assert.equal(manual.status, 400, JSON.stringify(manual.body))
     assert.equal(manual.body.error, 'invalid_amount')
     assert.equal((await manualRow(ids.manual))?.amountSgd, '20.10')
 
     assert.equal((await myLog(tara, PERIOD)).total_sgd, 62.75, 'the Teaching log is unchanged')
+  })
+
+  test('PAYR-21 a deduction comes off the instructor’s total on Finance and their Teaching log, and can be corrected', async () => {
+    const financeBefore = await finance(adminAtOne, PERIOD)
+    const created = await postManual(adminAtOne, {
+      instructor_id: tara.staffId,
+      amount_sgd: -12.35,
+      label: `Overpaid ${run}`,
+      entry_date: (await manualRow(ids.manual))!.entryDate.toISOString(),
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    try {
+      assert.equal((await manualRow(created.body.id))?.amountSgd, '-12.35')
+      const log = await myLog(tara, PERIOD)
+      assert.equal(log.total_sgd, 50.4, '62.75 less 12.35')
+      assert.equal(log.rows.find(r => r.id === created.body.id)?.instructor_pay_sgd, -12.35)
+
+      const l = await finance(adminAtOne, PERIOD)
+      const cents = (v: number) => Math.round(v * 100)
+      assert.equal(cents(l.totals.instructor_pay_sgd), cents(financeBefore.totals.instructor_pay_sgd) - 1235)
+      assert.equal(cents(l.totals.net_sgd), cents(financeBefore.totals.net_sgd) + 1235, 'less pay owed leaves more')
+
+      const corrected = await patchPay(adminAtOne, 'manual', created.body.id, { instructor_pay_sgd: -2.75 })
+      assert.equal(corrected.status, 200, JSON.stringify(corrected.body))
+      assert.equal((await myLog(tara, PERIOD)).total_sgd, 60)
+    } finally {
+      await deleteManual(adminAtOne, created.body.id)
+    }
+    assert.equal((await myLog(tara, PERIOD)).total_sgd, 62.75)
+  })
+
+  test('PAYR-22 changing who taught a held class moves its pay to them on Finance and both Teaching logs, and one with no pay stays Unpriced', async () => {
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await harness.app.request(`/api/v1/portal/admin/schedule/classes/${id}`, {
+        method: 'PATCH',
+        headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await res.text()
+      assert.equal(res.status, 200, text)
+    }
+    // Days of its own, so no other row counts.
+    const period = { from: at(50, 0).toISOString(), to: at(52, 23).toISOString() }
+    const seen = async (id: string) => {
+      const inLog = async (who: Staff) => {
+        const row = (await myLog(who, period)).rows.find(r => r.id === id)
+        return row ? { pay: row.instructor_pay_sgd } : null
+      }
+      return {
+        finance: (await finance(adminAtOne, { ...period, q: run })).rows
+          .filter(r => r.id === id)
+          .map(r => [r.instructor_id, r.pay_sgd, r.unpriced]),
+        tara: await inLog(tara),
+        omar: await inLog(omar),
+      }
+    }
+    const total = async (who: Staff) =>
+      (await finance(adminAtOne, { ...period, q: run })).instructor_totals.find(t => t.instructor_id === who.staffId)
+        ?.total_sgd ?? 0
+
+    // As the portal sends it: the new main instructor with the amount beside them.
+    const priced = await addClass(one, tara, at(50), { pay: '45.00' })
+    assert.deepEqual([await total(tara), await total(omar)], [45, 0])
+    await edit(priced, { main_instructor_id: omar.staffId, instructor_pay_sgd: 45 })
+    assert.deepEqual(await seen(priced), { finance: [[omar.staffId, 45, false]], tara: null, omar: { pay: 45 } })
+    assert.deepEqual([await total(tara), await total(omar)], [0, 45])
+
+    // Never priced: still needs pay, now against the one who taught it.
+    const unpriced = await addClass(one, tara, at(51), { pay: null })
+    await edit(unpriced, { main_instructor_id: omar.staffId, instructor_pay_sgd: null })
+    assert.deepEqual(await seen(unpriced), { finance: [[omar.staffId, null, true]], tara: null, omar: { pay: null } })
+
+    // No amount sent: the old main's figure is theirs and does not stick to the
+    // new one, as before the start. It needs pay rather than carrying a guess.
+    const bare = await addClass(one, tara, at(52), { pay: '33.00' })
+    await edit(bare, { main_instructor_id: omar.staffId })
+    assert.deepEqual(await seen(bare), { finance: [[omar.staffId, null, true]], tara: null, omar: { pay: null } })
+
+    // A supporting instructor put right too, with their pay.
+    await edit(priced, { supporting_instructors: [{ instructor_id: tara.staffId, pay_sgd: 12 }] })
+    assert.deepEqual((await seen(priced)).tara, { pay: 12 })
+    assert.deepEqual((await seen(priced)).omar, { pay: 45 }, 'the main instructor keeps theirs')
   })
 
   // -- who may call what --------------------------------------------------------

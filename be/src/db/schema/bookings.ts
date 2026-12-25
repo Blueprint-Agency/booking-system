@@ -88,6 +88,12 @@ export const bookings = pgTable(
     }),
     bookedAt: timestamp('booked_at', { withTimezone: true }).notNull().defaultNow(),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    // When the studio last changed the start time of the class under this
+    // confirmed booking. Set, the member may cancel free until the class starts,
+    // outside the Cancellation Cap (`services/policy/evaluate-cancellation.ts`),
+    // and it is never cleared. Null on every other booking, one made after the
+    // change and a ClassPass one included.
+    classMovedAt: timestamp('class_moved_at', { withTimezone: true }),
   },
   table => ({
     // Each foreign key's own index, for the lookup deleting its parent makes

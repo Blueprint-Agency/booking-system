@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  CLASS_MOVED_LINE,
   LATE_CANCEL_LINE,
+  bookingCancelLine,
   canCancelClass,
   cancelDeadlineLine,
   classBookingNotice,
@@ -133,6 +135,32 @@ test("CXL-73 on an Unlimited plan the notice never says a credit comes back or i
       "Your Unlimited plan isn't charged a credit for it, so there's none to lose. " +
       "Cancelling still counts toward your 10 cancellations every 30 days.",
   );
+});
+
+test("CXL-80 a booking whose class the studio moved says once that it is free to cancel, and nothing of lateness or a cap", () => {
+  const free = "The studio changed the time, so you can cancel free until it starts.";
+  assert.equal(CLASS_MOVED_LINE, free);
+
+  const now = Date.parse("2026-09-25T10:00:00Z");
+  const past = "2026-09-25T09:00:00Z";
+  assert.equal(bookingCancelLine({ cancel_deadline: past, class_moved: true }, "6:00 PM", now), free);
+  assert.equal(bookingCancelLine({ cancel_deadline: past, class_moved: false }, "6:00 PM", now), cancelDeadlineLine(true, "6:00 PM"));
+  assert.equal(bookingCancelLine({ cancel_deadline: past }, "6:00 PM", now), cancelDeadlineLine(true, "6:00 PM"));
+
+  const said = [
+    [classCancelNotice(policy(), false, preview(), true), `${free} You'll get your 1 credit back.`],
+    [classCancelNotice(policy({ cancel_cap_count: 0 }), false, preview({ credits: 2 }), true), `${free} You'll get your 2 credits back.`],
+    [
+      classCancelNotice(policy(), true, preview({ unlimited: true, credits: 0, credit_back: false }), true),
+      `${free} Your Unlimited Plan wasn't charged for this class, so there's nothing to return.`,
+    ],
+    // The preview could not be read.
+    [classCancelNotice(policy(), false, null, true), free],
+  ];
+  for (const [actual, expected] of said) {
+    assert.equal(actual, expected);
+    assert.doesNotMatch(actual!, /late cancellation|counts toward|every 30 days/);
+  }
 });
 
 test("CXL-43 an upcoming booking says until when a cancel is in time", () => {

@@ -27,3 +27,8 @@ export function planRunsOutCopy(): string {
 export function notAcceptedCopy(): string {
   return "Your package isn't accepted for this class. Tap the class to see which packages are.";
 }
+
+/** `package_refund_in_progress`: the studio is refunding the package, which pays for nothing new from then on. */
+export function refundInProgressCopy(): string {
+  return "This package is being refunded, so it can't be used.";
+}

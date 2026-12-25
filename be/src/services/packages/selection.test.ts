@@ -28,6 +28,7 @@ const plan = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   validityDays: null,
   creditsOrSessionsRemaining: null,
   crossLocationPaidSgd: null,
+  refundInProgress: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -47,6 +48,7 @@ const bundle = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   validityDays: 90,
   creditsOrSessionsRemaining: 10,
   crossLocationPaidSgd: null,
+  refundInProgress: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -462,6 +464,23 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
   assert.deepStrictEqual(refused, { ok: false, refusal: 'location_not_covered' })
   assert.deepStrictEqual(select([bundle(), bundle()], { rule: only }), { ok: false, refusal: 'not_accepted' })
   assert.deepStrictEqual(select([], { rule: only }), { ok: false, refusal: 'insufficient_credits' })
+}
+
+// --- a package being refunded ---------------------------------------------------
+
+// It is passed over for one that can pay; picked, or alone, it says why. The
+// refund is the reason given even where an Add-On would otherwise be suggested,
+// and a class that does not accept it still says that first.
+{
+  const going = bundle({ refundInProgress: true, expiresAt: new Date('2026-07-01T00:00:00Z') })
+  const other = plan()
+  assert.strictEqual(ok(select([going, other])).clientPackageId, other.id)
+  const refused = { ok: false, refusal: 'package_refund_in_progress' }
+  assert.deepStrictEqual(select([going, other], { clientPackageId: going.id }), refused)
+  assert.deepStrictEqual(select([going]), refused)
+  assert.deepStrictEqual(select([plan({ refundInProgress: true, locationId: OTHER })]), refused)
+  const only = { mode: 'only', packageIds: [CATALOGUE_PLAN] } as const
+  assert.deepStrictEqual(select([going], { rule: only }), { ok: false, refusal: 'not_accepted' })
 }
 
 console.log('packages/selection.test ok')

@@ -14,7 +14,8 @@
  *     private-session request ended while pending, a 2on1 partner reading the
  *     host's cancel — the caller says who (`by`).
  *   - Late: a member's cancel inside the Cancellation Window (a **Late
- *     cancel**). A studio cancel is never the member's late cancel.
+ *     cancel**). A studio cancel is never the member's late cancel, nor is the
+ *     member's cancel of a class the studio had moved to another time.
  *   - Outcome: the credit came back (`credit_returned`; a private session's
  *     session counts as its credit); money was refunded (`refunded`, a
  *     workshop); nothing was spent, or there is nowhere to return it
@@ -59,6 +60,8 @@ export interface CancellationRecord {
   cancelledAt: Date
   /** The staff member `cancelled_by_staff_id` names, by name. */
   staffName?: string | null
+  /** The booking's `class_moved_at` was set: free to cancel until the class started. Classes only. */
+  classMoved?: boolean
 }
 
 export interface CancellationFacts {
@@ -120,7 +123,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
   // A member who cancelled before the studio cancelled the whole class keeps
   // their own row: a whole-class cancel touches only confirmed bookings.
   const byMember = f.record?.source === 'client'
-  const late = byMember && !f.record!.wasWithinWindow
+  const late = byMember && !f.record!.wasWithinWindow && !f.record!.classMoved
   let outcome: CancellationOutcome
   if (f.refundOutcome === 'credit_returned' || f.refundOutcome === 'session_returned') outcome = 'credit_returned'
   else if (f.refundOutcome === 'stripe_refunded') outcome = 'refunded'
@@ -243,6 +246,7 @@ export function cancellationRecord(r: {
   wasWithinCap: boolean | null
   cancelledAt: Date | string | null
   staffName?: string | null
+  classMovedAt?: Date | string | null
 }): CancellationRecord | null {
   if (r.source === null) return null
   return {
@@ -251,6 +255,7 @@ export function cancellationRecord(r: {
     wasWithinCap: r.wasWithinCap!,
     cancelledAt: new Date(r.cancelledAt!),
     staffName: r.staffName ?? null,
+    classMoved: !!r.classMovedAt,
   }
 }
 
