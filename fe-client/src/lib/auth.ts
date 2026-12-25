@@ -14,6 +14,8 @@ export type AppUser = {
   email: string;
   /** The member's own Profile picture, or null for their initials. */
   photoUrl: string | null;
+  /** When the member's Booking ban ends, or null when they have none (`lib/booking-ban.ts`). */
+  bookingBannedUntil: string | null;
 };
 
 /**
@@ -26,7 +28,7 @@ export type AppUser = {
  * One read per session, shared by every caller; `refreshAppUser()` re-reads it
  * after the profile page saves, so the top bar follows the edit.
  */
-type Profile = { name: string; email: string; photo_url: string | null };
+type Profile = { name: string; email: string; photo_url: string | null; booking_banned_until: string | null };
 
 /**
  * The same read carries the member's General settings, saved to their account
@@ -55,7 +57,12 @@ async function loadProfile(userId: string): Promise<void> {
     // Another member has signed in on this tab since the read set off: this
     // answer is theirs to ignore, name and display settings alike.
     if (requestedFor !== userId) return;
-    profile = { name: res.name, email: res.email, photo_url: res.photo_url ?? null };
+    profile = {
+      name: res.name,
+      email: res.email,
+      photo_url: res.photo_url ?? null,
+      booking_banned_until: res.booking_banned_until ?? null,
+    };
     adoptAccountDisplayPrefs(api, res.display_prefs, picksAtRead);
     profileFor = userId;
     emit();
@@ -118,6 +125,7 @@ export function useAppUser(): { user: AppUser | null; isLoaded: boolean; isSigne
       lastName: named?.lastName ?? "",
       email: session.email,
       photoUrl: own?.photo_url ?? null,
+      bookingBannedUntil: own?.booking_banned_until ?? null,
     },
     isLoaded: true,
     isSignedIn: true,

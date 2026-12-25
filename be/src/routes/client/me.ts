@@ -5,6 +5,8 @@ import { clients } from '../../db/schema/identity'
 import { clientFontSizeEnum, clientGenderEnum, clientThemeEnum } from '../../db/enums'
 import { editOwnProfile } from '../../services/clients/edit-profile'
 import { setDisplayPrefs } from '../../services/clients/display-prefs'
+import { liveBookingBan } from '../../services/clients/booking-ban'
+import { now } from '../../lib/clock'
 import {
   getClientEntitlements,
   serializeUnlimitedPlan,
@@ -48,6 +50,8 @@ function serializeProfile(row: typeof clients.$inferSelect) {
     gender: row.gender,
     photo_url: publicObjectUrl(row.photoR2Key),
     joined_at: row.joinedAt,
+    // While a Booking ban runs, when it ends. The reason stays with staff.
+    booking_banned_until: liveBookingBan(row, now()),
     // General settings. A null field is one the member has not chosen: the
     // app's default stands.
     display_prefs: { theme: row.theme, font_size: row.fontSize },

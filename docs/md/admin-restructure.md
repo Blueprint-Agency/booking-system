@@ -848,6 +848,8 @@ Two states: **Active** and **Blocked**.
 
 Admins block from the client profile ("Block") and reverse it from the banner on the same page ("Unblock"). Blocked clients are reachable via the admin-only **Blocked** filter on the clients list. Beside it, **No email** lists members imported without an address, and **Bouncing** those the studio's email isn't reaching, each with why (bounced, marked as spam, blocked by the mail provider) and since when; the bell's bouncing row opens it. No reason note required (internal action).
 
+**Ban from booking** is the lighter step, for repeated late cancels and no-shows: an Admin picks a number of days (7 to start with) and may note why. Until it ends the member keeps their account and bookings but cannot book a class, workshop or private session or join a waitlist; the member app tells them until when, never why. The profile shows the ban with its reason and a **Lift ban** button, and it ends by itself (`be/CONTEXT.md` § Booking ban).
+
 No hard delete — client records are never permanently removed (preserves booking history, check-in records, refund audit trail).
 
 ### 15d. Manual Package Adjustments

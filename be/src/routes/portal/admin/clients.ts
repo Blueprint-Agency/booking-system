@@ -56,6 +56,13 @@ import {
 import { creditHistory, serializeCreditHistory } from '../../../services/packages/credit-history'
 import { changeClientEmail } from '../../../services/clients/change-email'
 import { editClientProfile } from '../../../services/clients/edit-profile'
+import {
+  banFromBooking,
+  BOOKING_BAN_MAX_DAYS,
+  liftBookingBan,
+  liveBookingBan,
+} from '../../../services/clients/booking-ban'
+import { now } from '../../../lib/clock'
 import { explainInvalid } from '../../explain-invalid'
 import { dateTime } from '../../../shared/date-time'
 import { clientGenderEnum } from '../../../db/enums'
@@ -196,6 +203,15 @@ const profileSchema = z
   .refine(b => b.name !== undefined || b.phone !== undefined || b.gender !== undefined, {
     message: 'Change at least one of name, gender and phone.',
   })
+const BAN_DAYS_MESSAGE = `Choose a whole number of days, from 1 to ${BOOKING_BAN_MAX_DAYS}.`
+const bookingBanSchema = z.object({
+  days: z
+    .number({ message: BAN_DAYS_MESSAGE })
+    .int(BAN_DAYS_MESSAGE)
+    .min(1, BAN_DAYS_MESSAGE)
+    .max(BOOKING_BAN_MAX_DAYS, BAN_DAYS_MESSAGE),
+  reason: z.string({ message: 'A reason must be text.' }).max(2000, 'A reason can be at most 2000 characters.').optional(),
+})
 const EXPIRY_MESSAGE = 'A new expiry must be a date, like 2026-01-31, or none.'
 const expirySchema = z.object({
   expires_at: dateTime('A new expiry', EXPIRY_MESSAGE).nullable(),
@@ -220,6 +236,7 @@ function clientListRow(c: ClientListRow) {
 }
 
 function clientRow(c: ClientRow) {
+  const bannedUntil = liveBookingBan(c, now())
   return {
     id: c.id,
     name: c.name,
@@ -232,6 +249,8 @@ function clientRow(c: ClientRow) {
     suspended_at: c.suspendedAt,
     deleted_at: c.deletedAt,
     deleted_by_staff_id: c.deletedByStaffId,
+    // A Booking ban while it runs; one that has ended reads as none.
+    booking_ban: bannedUntil && { until: bannedUntil, reason: c.bookingBanReason },
   }
 }
 
@@ -746,6 +765,22 @@ const app = new Hono()
       gender: body.gender,
     })
     c.set('auditTarget', { table: 'clients', id })
+    return c.json(clientRow(row))
+  })
+  // ---- Booking ban: the member keeps their account and cannot book for
+  // themselves until it ends. Banning again replaces what was left. The
+  // service files the audit row, with the dates and the reason.
+  .put('/:id/booking-ban', zValidator('param', idParam), zValidator('json', bookingBanSchema, explainInvalid(BAN_DAYS_MESSAGE)), async c => {
+    const { id } = c.req.valid('param')
+    const { days, reason } = c.req.valid('json')
+    const row = await banFromBooking({ tenantId: tenantId(c), clientId: id, actorStaffId: c.get('staffUserId'), days, reason })
+    c.set('auditFiled', true)
+    return c.json(clientRow(row))
+  })
+  .delete('/:id/booking-ban', zValidator('param', idParam), async c => {
+    const { id } = c.req.valid('param')
+    const row = await liftBookingBan({ tenantId: tenantId(c), clientId: id, actorStaffId: c.get('staffUserId') })
+    c.set('auditFiled', true)
     return c.json(clientRow(row))
   })
   // Blocking is DELETE /:id + POST /:id/restore below — there is deliberately no

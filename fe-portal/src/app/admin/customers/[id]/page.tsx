@@ -14,6 +14,7 @@ import {
   Loader2,
   RotateCcw,
   AlertTriangle,
+  CalendarX,
   Download,
   Trash2,
   Gift,
@@ -56,6 +57,7 @@ import { sourceBadge, type BookingSource } from "@/lib/class-seats";
 import { creditKept, type StaffCancellation } from "@/lib/cancellations";
 import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
+import { banEnd, BookingBanDialog } from "@/components/clients/booking-ban-dialog";
 import { SendSetPasswordButton } from "@/components/access/send-set-password-button";
 import { SessionsPanel } from "@/components/access/sessions-panel";
 import { runsStudio } from "@/lib/staff-role";
@@ -292,6 +294,8 @@ interface ApiProfile {
   suspended_at: string | null;
   deleted_at: string | null;
   deleted_by_staff_id: string | null;
+  /** While it runs. Optional: a backend not yet redeployed does not send it. */
+  booking_ban?: { until: string; reason: string | null } | null;
   gender: "female" | "male" | "non_binary" | "prefer_not_to_say" | null;
   /** yyyy-mm-dd, or null when never given. */
   dob: string | null;
@@ -398,6 +402,8 @@ export default function ClientProfilePage({
   const [workshopRefundFor, setWorkshopRefundFor] = useState<ApiWorkshopPurchase | null>(null);
   const [cancelBookingFor, setCancelBookingFor] = useState<ApiBooking | null>(null);
   const [openPurchaseRefundFor, setOpenPurchaseRefundFor] = useState<ApiOpenPurchase | null>(null);
+  const [banOpen, setBanOpen] = useState(false);
+  const [liftingBan, liftBan] = useBusy();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [permanentDeleteOpen, setPermanentDeleteOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -480,6 +486,7 @@ export default function ClientProfilePage({
       setRemoveFor(null);
       setEmailOpen(false);
       setProfileOpen(false);
+      setBanOpen(false);
       setOpenPurchaseRefundFor(null);
       await load();
     } catch (err) {
@@ -603,6 +610,34 @@ export default function ClientProfilePage({
                     <RotateCcw className="h-3.5 w-3.5" />
                   )}
                   Unblock
+                </Button>
+              )}
+            </div>
+          )}
+
+          {!blocked && profile.booking_ban && (
+            <div className="flex flex-wrap items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
+              <CalendarX className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
+              <div className="min-w-0 flex-1 basis-48">
+                <div className="font-medium text-ink">
+                  Banned from booking until {banEnd(timezone, profile.booking_ban.until)}
+                </div>
+                <div className="mt-0.5 text-xs break-words text-muted">
+                  {profile.booking_ban.reason ? `Reason: ${profile.booking_ban.reason}. ` : ""}
+                  They can still sign in and cancel. Staff can still book them in.
+                </div>
+              </div>
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={liftingBan}
+                  onClick={() =>
+                    liftBan(() => runEdit(() => api!.del(`/portal/admin/clients/${id}/booking-ban`), "Booking ban lifted."))
+                  }
+                >
+                  {liftingBan ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                  Lift ban
                 </Button>
               )}
             </div>
@@ -788,6 +823,18 @@ export default function ClientProfilePage({
                       disabled={exporting}
                       onClick={downloadData}
                     />
+                    {!blocked && (
+                      <AccountAction
+                        icon={CalendarX}
+                        label={profile.booking_ban ? "Change booking ban" : "Ban from booking"}
+                        hint={
+                          profile.booking_ban
+                            ? "Sets a new number of days, counted from now."
+                            : "For a number of days. They keep their account and bookings."
+                        }
+                        onClick={() => setBanOpen(true)}
+                      />
+                    )}
                     {!blocked && (
                       <AccountAction
                         icon={ShieldOff}
@@ -1042,6 +1089,20 @@ export default function ClientProfilePage({
             )
           }
           onClose={() => setProfileOpen(false)}
+        />
+      )}
+
+      {canEdit && banOpen && profile && (
+        <BookingBanDialog
+          name={profile.name}
+          current={profile.booking_ban ?? null}
+          onSave={(ban) =>
+            runEdit(
+              () => api!.put(`/portal/admin/clients/${id}/booking-ban`, ban),
+              `Banned from booking for ${ban.days} ${ban.days === 1 ? "day" : "days"}.`,
+            )
+          }
+          onClose={() => setBanOpen(false)}
         />
       )}
 

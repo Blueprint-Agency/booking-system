@@ -118,6 +118,7 @@ Order is `joined_at, id`. Position is `1 + count(waiting rows for the class with
 
 | Check | Error |
 |---|---|
+| Member is under a Booking ban (`be/CONTEXT.md`); not asked when staff put them in line (§7) | 409 `booking_banned { banned_until }` |
 | Studio flag `waitlist_enabled` off | 409 `waitlist_disabled` |
 | Class missing / not `active` | 404 `class_not_found` |
 | `now ≥ starts_at − window` | 409 `waitlist_closed` (body carries that class's `window_hours`) |
@@ -139,7 +140,7 @@ The join check that the class starts outside the window is Mindbody's reason and
 1. If `now ≥ starts_at − window`, return. (Mindbody's default: no auto-add inside the window. Its "First to Claim" / "Continue auto-add" modes are SMS features and out of scope.)
 2. While `online_used < capacity_online`:
    - Take the first `waiting` entry in order that has not been tried in this call.
-   - Run `sweepExpired` and `selectPackage` for it, with no package named — so the member's **Default payer** pays (`be/docs/adr/0010-several-packages-run-per-family.md`: running soonest-ending first, then Dormant with Unlimited Plans before credits). The same holds for the join check (§4), staff Add to class (§7) and the panel's "Pending: <package>" (§10). If refused, leave it `waiting` and try the next (Mindbody: "Invalid" clients stay on the list and are re-checked when the next spot opens). A member who has since booked something at an overlapping time is skipped the same way (`time_clash`): nobody is there to say "book anyway", and cancelling the other booking puts them back in contention.
+   - Run `sweepExpired` and `selectPackage` for it, with no package named — so the member's **Default payer** pays (`be/docs/adr/0010-several-packages-run-per-family.md`: running soonest-ending first, then Dormant with Unlimited Plans before credits). The same holds for the join check (§4), staff Add to class (§7) and the panel's "Pending: <package>" (§10). If refused, leave it `waiting` and try the next (Mindbody: "Invalid" clients stay on the list and are re-checked when the next spot opens). A member who has since booked something at an overlapping time is skipped the same way (`time_clash`): nobody is there to say "book anyway", and cancelling the other booking puts them back in contention. So is a member under a Booking ban, until it ends.
    - Otherwise create the booking through `payAndBook`, the same code path as `bookClass` (debit, dormant activation, QR token, `seat = 'online'`), and set the entry `promoted` with `booking_id`. The caller sends the `class_waitlist_promoted` email once the transaction has committed (`sendPromotionEmails`).
 3. Stop when the seats are full or the line is exhausted.
 

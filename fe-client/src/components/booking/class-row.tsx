@@ -17,6 +17,7 @@ import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { type ApiClassCard, type ClassEntitlements } from "@/lib/classes";
 import { clashButton, clashFromBody, clashNote, clashRefusal, type ApiClash } from "@/lib/clash";
+import { bookingBanRefusal } from "@/lib/booking-ban";
 import { credits, planCoverage } from "@/lib/package-picker";
 import {
   BOOK_FILL,
@@ -230,6 +231,8 @@ export function ClassRow({
         const found = clashFromBody(err instanceof ApiError ? err.body : null);
         if (found) setClash(found);
         setBookError({ title: "Time clash", msg: clashRefusal(found, tz) });
+      } else if (code === ERROR_CODES.booking_banned) {
+        setBookError({ msg: bookingBanRefusal(err instanceof ApiError ? err.body : null, tz) });
       } else if (code === ERROR_CODES.class_already_started) {
         setBookError({ msg: "This class has already started." });
       } else if (code === ERROR_CODES.location_not_covered) {
@@ -270,6 +273,10 @@ export function ClassRow({
       const found = clashFromBody(body);
       if (found) setClash(found);
       setBookError({ title: "Time clash", msg: clashRefusal(found, tz) });
+      return;
+    }
+    if (errCode(err) === ERROR_CODES.booking_banned) {
+      setBookError({ title, msg: bookingBanRefusal(body, tz) });
       return;
     }
     const out = waitlistRefusal(errCode(err), body, planLocationName);

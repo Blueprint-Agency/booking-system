@@ -29,6 +29,7 @@ import { emailWhen } from '../notifications/email-dates'
 import { beforeWindow, nextToPromote, waitlistClosesAt, type PromotionOutcome } from './rules'
 import { waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
+import { bookingBannedUntil } from '../clients/booking-ban'
 
 export interface Promotion {
   entryId: string
@@ -43,8 +44,8 @@ export interface Promotion {
  * Fill the class's free online seats from its line, in order. A member whose
  * package cannot pay now, or who holds a booking at an overlapping time, is
  * skipped and stays `waiting` — buying a package, or cancelling the other
- * booking, puts them back in contention for the next seat. A ClassPass waiting
- * entry is booked as a ClassPass booking (`bookClassPassEntry`): ClassPass
+ * booking, puts them back in contention for the next seat. A member under a
+ * Booking ban is skipped the same way until it ends. A ClassPass waiting entry is booked as a ClassPass booking (`bookClassPassEntry`): ClassPass
  * paid, so no package is asked for and a clash does not skip it. Returns who
  * was booked, for the caller to email once the transaction has committed.
  */
@@ -105,6 +106,11 @@ export async function promoteFromWaitlist(
       }
       bookingId = booked.bookingId
     } else {
+      // Banned since they joined, or put in line by staff: a freed seat is not theirs to take.
+      if (await bookingBannedUntil(tx, tenantId, next.clientId, now)) {
+        outcomes.set(next.id, 'booking_banned')
+        continue
+      }
       // Nobody is there to pick, so the Default payer pays. A member who has
       // since booked something at an overlapping time is skipped, not moved:
       // nobody is there to say "book anyway".
