@@ -27,6 +27,11 @@ const fields = z.object({
     z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
   ),
 
+  // `false` starts the server without its background jobs (src/server.ts). Only
+  // the deploy's smoke-test container sets it: that one runs beside the live
+  // server on the live database, and would fire every job a second time.
+  RUN_JOBS: z.preprocess(v => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
+
   // Two connection strings to the same database, on purpose. DATABASE_URL is the
   // owner — migrations and seeds only. DATABASE_APP_URL is the `booking_app`
   // role the server actually runs as; it owns nothing and is not a superuser,

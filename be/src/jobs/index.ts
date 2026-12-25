@@ -1,5 +1,6 @@
 import cron from 'node-cron'
-import { logContext, logger, runWithLogContext } from '../shared/logger'
+import { currentEnv } from '../env'
+import { logContext, logger, reportError, runWithLogContext } from '../shared/logger'
 import { withTenant } from '../db'
 import { listJobTenants, type JobTenant } from '../services/tenants/tenants'
 import { releaseExpiredFormerSlugs } from '../services/tenants/former-slugs'
@@ -88,6 +89,18 @@ export function tenantJob(name: string, fn: () => Promise<unknown> | unknown) {
 }
 
 /**
+ * May this deployment send the reminders nobody's action set off?
+ *
+ * Every one but staging. Staging holds a copy of the real studios, so its
+ * members and instructors are real people at real addresses, and a reminder
+ * from it would reach them beside production's own, out of old data.
+ *
+ * It answers through `perTenant`'s `due`, so on staging the job still ticks and
+ * writes the heartbeat the job-stale alert counts.
+ */
+const sendsReminders = () => currentEnv('APP_ENV') !== 'staging'
+
+/**
  * A job that runs once per tenant per day, at `localHour` on that tenant's own
  * wall clock.
  *
@@ -95,10 +108,15 @@ export function tenantJob(name: string, fn: () => Promise<unknown> | unknown) {
  * the tenant list is re-read on every tick, so a studio created at 3pm has its
  * daily jobs that same night without anyone touching the scheduler.
  */
-function dailyTenantJob(name: string, localHour: number, fn: () => Promise<unknown> | unknown) {
+function dailyTenantJob(
+  name: string,
+  localHour: number,
+  fn: () => Promise<unknown> | unknown,
+  allowed: () => boolean = () => true,
+) {
   return safeJob(
     name,
-    perTenant(name, fn, (tenant, at) => isDailySlot(tenant.timezone, localHour, at)),
+    perTenant(name, fn, (tenant, at) => allowed() && isDailySlot(tenant.timezone, localHour, at)),
   )
 }
 
@@ -126,9 +144,9 @@ export const scheduledJobs = {
   expireWaitlists: tenantJob('expireWaitlists', expireWaitlists),
 
   // Every 15 min — a class or private session whose check-in is still pending
-  // 24 hours after it ended emails its Instructor, every active Admin copied,
-  // once (admin-restructure.md §11; services/bookings/check-in-nag.ts).
-  sendCheckInNags: tenantJob('sendCheckInNags', sendCheckInNags),
+  // 24 hours after it ended emails its Instructor alone, once
+  // (admin-restructure.md §11; services/bookings/check-in-nag.ts). Not on staging.
+  sendCheckInNags: safeJob('sendCheckInNags', perTenant('sendCheckInNags', sendCheckInNags, sendsReminders)),
 
   // The daily jobs below all ride the same 15-minute grid; the hour named is
   // each tenant's *local* hour, taken from `tenants.timezone`, never from a UTC
@@ -142,8 +160,8 @@ export const scheduledJobs = {
   // they are derived.
   pruneStaffUpdates: dailyTenantJob('pruneStaffUpdates', 3, pruneStaffUpdates),
 
-  // Daily 08:00 tenant-local — lapsing-package reminders
-  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts),
+  // Daily 08:00 tenant-local — lapsing-package reminders. Not on staging.
+  sendLapsingAlerts: dailyTenantJob('sendLapsingAlerts', 8, sendLapsingAlerts, sendsReminders),
 
   // Nightly, platform-wide — release renamed studios' old slugs whose redirect
   // window has ended. Not per tenant: `former_slugs` is platform data with no
@@ -159,18 +177,32 @@ export const scheduledJobs = {
   suspendEndedTerms: safeJob('suspendEndedTerms', suspendEndedTerms),
 }
 
-export async function registerJobs() {
-  // Boot: prime feature-flag cache — per tenant, since a flag is a tenant's own
-  // answer and the cache is keyed on it.
-  await perTenant('loadFeatureFlags', loadFeatureFlags)()
+/** When each job ticks, in UTC. Keyed by `scheduledJobs`, so a job with no schedule does not compile. */
+const SCHEDULES: Record<keyof typeof scheduledJobs, string> = {
+  expireStaleSessions: '*/5 * * * *',
+  completeEndedPtSessions: '*/5 * * * *',
+  expireWaitlists: '*/5 * * * *',
+  sendCheckInNags: SLOT_CRON,
+  expirePackages: SLOT_CRON,
+  pruneStaffUpdates: SLOT_CRON,
+  sendLapsingAlerts: SLOT_CRON,
+  releaseExpiredFormerSlugs: '0 3 * * *',
+  suspendEndedTerms: SLOT_CRON,
+}
 
-  cron.schedule('*/5 * * * *', scheduledJobs.expireStaleSessions)
-  cron.schedule('*/5 * * * *', scheduledJobs.completeEndedPtSessions)
-  cron.schedule('*/5 * * * *', scheduledJobs.expireWaitlists)
-  cron.schedule(SLOT_CRON, scheduledJobs.sendCheckInNags)
-  cron.schedule(SLOT_CRON, scheduledJobs.expirePackages)
-  cron.schedule(SLOT_CRON, scheduledJobs.pruneStaffUpdates)
-  cron.schedule(SLOT_CRON, scheduledJobs.sendLapsingAlerts)
-  cron.schedule('0 3 * * *', scheduledJobs.releaseExpiredFormerSlugs, { timezone: 'UTC' })
-  cron.schedule(SLOT_CRON, scheduledJobs.suspendEndedTerms)
+export async function registerJobs() {
+  // First, and needing no database: one that is briefly away at boot must not
+  // leave a server that answers requests and never runs a job.
+  // `noOverlap`: a tick that finds the job's last run still going is skipped.
+  for (const name of Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>) {
+    cron.schedule(SCHEDULES[name], scheduledJobs[name], { name, noOverlap: true, timezone: 'UTC' })
+  }
+
+  // Prime the feature-flag cache — per tenant, since a flag is a tenant's own
+  // answer and the cache is keyed on it.
+  try {
+    await perTenant('loadFeatureFlags', loadFeatureFlags)()
+  } catch (err) {
+    reportError(err, 'feature flags not loaded: each reads as off until a restart', { scope: 'boot' })
+  }
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { withEnv } from './with-env'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.scheduled-jobs.test`
@@ -204,5 +205,23 @@ describe('scheduled jobs', { skip: integrationTestsEnabled ? false : SKIP_REASON
     await jobs.scheduledJobs.sendLapsingAlerts()
     assert.equal((await remindersTo(lapsingAtOne)).length, 1)
     assert.equal((await remindersTo(laterAtOne)).length, 0)
+  })
+
+  describe('on staging', () => {
+    withEnv({ APP_ENV: 'staging' })
+
+    test('NTF-81 staging, which holds real members, sends no expiry reminder, and still expires packages', async () => {
+      const at0800 = slotFor(one, 8, aWeekOut())
+      const lapsing = await memberWithBundle(one, new Date(at0800.getTime() + 7 * DAY))
+      harness.clock.set(at0800)
+      await jobs.scheduledJobs.sendLapsingAlerts()
+      assert.equal((await remindersTo(lapsing)).length, 0)
+
+      const at0100 = slotFor(one, 1, at0800)
+      const lapsed = await memberWithBundle(one, new Date(at0100.getTime() - HOUR))
+      harness.clock.set(at0100)
+      await jobs.scheduledJobs.expirePackages()
+      assert.equal(await isActive(lapsed), false)
+    })
   })
 })

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { withEnv } from './with-env'
 import type { MailTransport, OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -293,6 +294,27 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     await jobs.scheduledJobs.sendCheckInNags()
     assert.deepEqual(drainNags(), [], 'exactly once')
     harness.clock.set(NOW)
+  })
+
+  describe('on staging', () => {
+    withEnv({ APP_ENV: 'staging' })
+
+    test('NTF-81 staging, which holds real instructors, nags nobody and claims no session', async () => {
+      harness.clock.set(NOW)
+      const classId = await classEnded(one, 25 * HOUR, ['pending'])
+      sent.splice(0)
+
+      await jobs.scheduledJobs.sendCheckInNags()
+
+      assert.deepEqual(drainNags(), [])
+      const [row] = await harness.db
+        .select({ claimedAt: schema.classes.checkinNagSentAt })
+        .from(schema.classes)
+        .where(eq(schema.classes.id, classId))
+      assert.equal(row!.claimedAt, null)
+      // Decided, so no later tick in this file finds it.
+      await harness.db.update(schema.bookings).set({ checkInState: 'attended' }).where(eq(schema.bookings.classId, classId))
+    })
   })
 
   test('NTF-18 a class whose Instructor has been archived nags every active Admin instead, at the admin check-in desk, and no archived Admin', async () => {

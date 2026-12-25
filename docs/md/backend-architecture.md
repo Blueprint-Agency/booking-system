@@ -198,11 +198,8 @@ be/
     │   └── feature-flags-cache.ts     # In-memory cache populated at boot + on toggle
     │
     ├── jobs/
-    │   ├── cron.ts                    # `node-cron` registrations — a 15-minute tick that asks each Tenant whether it is its hour (`jobs/local-time.ts`)
-    │   ├── handlers/
-    │   │   ├── checkin-nag.ts         # Every 15 min — sessions ended 24h ago with `pending` check-in (built as services/bookings/check-in-nag.ts)
-    │   │   ├── credit-expiry.ts       # Daily — client_packages expiring in ~7 days
-    │   │   └── send-email.ts          # Render via services/notifications/render → SMTP transport (lib/mailer.ts) → log
+    │   ├── index.ts                   # Every job and its `node-cron` schedule (§5); the work itself is in services/
+    │   ├── local-time.ts              # A 15-minute tick asks each Tenant whether it is its hour
     │   └── queue/                     # ADDED WHEN BullMQ lands for refund durability
     │       ├── queues.ts              # BullMQ queue instances + Redis connection
     │       ├── worker.ts              # Worker process entry (separate from HTTP)
@@ -1050,6 +1047,8 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 
 ### `node-cron` schedulers (in-process)
 
+Every schedule is in `SCHEDULES` (`jobs/index.ts`). A tick that finds the same job's last run still going is skipped. The two reminder jobs (`sendCheckInNags`, `sendLapsingAlerts`) email nobody on staging, which holds a copy of the real studios.
+
 | Job | Schedule | Handler |
 |---|---|---|
 | `email` send | Triggered (not scheduled) — invoked by any service through `services/notifications/send.ts` (`sendTemplatedEmail`, `emailEveryAdmin`, both ending in `deliver`), usually after commit | Render the copy with its variables → write `email_log` → `lib/mailer.ts` (Resend, through the send gate). An email the studio switched off (`email_switches`) is written `skipped` and never handed to the mailer; a locked one never reads its switch. Failures are logged and surfaced in `email_log.status='failed'` with `error` from the provider's refusal |
@@ -1060,6 +1059,11 @@ The prior `promo_codes_enabled` flag is **removed**. Promotions (per `fe-client-
 | Workshop admin-cancel | Triggered (not scheduled) by admin route | `services/workshops/cancel.ts:cancelWorkshop`: each confirmed booking on the workshop → `state='cancelled'`, `refund_outcome='n_a'`. Nobody is refunded automatically (#272): an Admin refunds a paid booking from the member's page. After commit, every attendee is emailed (NTF-10). No Inbox item is written. |
 | Class waitlist promote | Triggered (not scheduled) — `services/bookings/cancel.ts` calls `services/waitlist/promote.ts:promoteFromWaitlist` inside the cancel transaction, under the class row lock, when a confirmed **online** seat is cancelled outside the Cancellation Window. Books the first member in line whose package can pay (same path as a member booking), skips the rest without dropping them, and sends `class_waitlist_promoted` after commit (`spec-waitlist.md` §5). | — |
 | `expireWaitlists` | Every 5 min, per Tenant (`jobs/index.ts`) | `waitlist_entries` still `waiting` on a class whose `starts_at` has passed → `expired`. Reads already treat them so. |
+| `completeEndedPtSessions` | Every 5 min, per Tenant | A `scheduled` PT request whose session has ended → `attended` (`services/pt-sessions/cancel.ts`). |
+| `expirePackages` | Daily 01:00 in each Tenant's own `timezone` | Held packages past `expires_at` → `active=false`, each with an `expired` credit movement (`services/packages/expire.ts`). |
+| `pruneStaffUpdates` | Daily 03:00 in each Tenant's own `timezone` | Staff Updates older than 90 days are deleted (`services/attention/updates.ts`). |
+| `suspendEndedTerms` | Every 15 min, platform-wide | Active studios whose Term has ended → `suspended` (`services/tenants/term.ts`). Reads already treat them so. |
+| `releaseExpiredFormerSlugs` | Daily 03:00 UTC, platform-wide | Former Slugs past their redirect window are deleted (`services/tenants/former-slugs.ts`). Reads already ignore them. |
 | Workshop waitlist promote | **Not built.** Workshops have no waitlist (`spec-waitlist.md` §12), and no template is seeded for it. When it is built, it becomes a triggered handler on booking-cancel that picks the oldest waitlist row for each affected day and offers it, with an email of its own. | — |
 
 ### BullMQ (added when refund durability is required)
@@ -1258,7 +1262,7 @@ Run idempotently on fresh deployment:
 **This phase (in scope):**
 - All schema in §4 (including amendments: `clients.gender`/`dob`, `marketing_content`, `stripe_payments.receipt_url`, `feature_flags`, **`promotions`**, **`workshop_days`** + **`workshop_tier_days`**, **`pt_requests`** split out from `pt_sessions`, **`class_packages.kind='trial'`** + one-trial-per-client partial unique index, decomposed capacity on `classes` / `workshop_days` / `pt_sessions`).
 - All routes in §2: `routes/portal/admin/*`, `routes/portal/instructor/*` (read-only views), `routes/client/*`, `routes/public/*`, `routes/webhooks/*`.
-- All cron handlers in §5 (run via `node-cron`), including the new **`pt-request-expiry`** hourly sweep.
+- All cron handlers in §5 (run via `node-cron`).
 - Referral chain populated AND reward-grant logic wired (see §7 Referral conversion crediting).
 - **Promotions** (admin-published, best-price-wins resolved at purchase) — see §4d `promotions`. **Promo Codes** (typed by the member, crossing products, capped) ship separately in migration `0016` — see `spec-pre-launch-batch.md` §9–§11.
 - **Trials** as the `is_trial` tick on a class or PT package, with server-enforced once-per-type-per-Entity.

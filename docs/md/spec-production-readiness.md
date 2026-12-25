@@ -185,6 +185,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - If `registerJobs()` fails, the process currently serves with no jobs and an empty feature-flag cache. Retry with backoff, report through `reportError`, and fail `/health` if registration never succeeds.
 - Load feature flags before the server listens.
 - Closes: J-01, J-04, PIPE-15. Partly PIPE-07.
+- **Partly done:** the smoke container runs with `RUN_JOBS=false` (J-01), and the jobs are scheduled before the first database call, so a failed flag load no longer stops them (J-04). Left: flags loaded before the server listens, with a retry, and `/health` knowing about them.
 
 **PR-12 Body limits and per-route timeouts.** `be/src/app.ts`, `be/src/server.ts`
 - A global body limit of a few hundred kilobytes, with explicit larger limits on the upload routes only.
@@ -234,6 +235,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - Daily jobs: run on the first tick at or after their hour if the day's run has not happened.
 - Bound `expireStaleSessions` with a `LIMIT` per run; restrict `expireWaitlists` to recently started classes; stop `pruneStaffUpdates` returning every deleted id; correct the timezone comment the jobs audit found wrong.
 - Closes: J-02, J-05, J-06, J-07, J-08, J-09, J-10, J-11, DB-05.
+- **Partly done:** `noOverlap` on every schedule (J-05), the timezone comment (J-08), and `sendLapsingAlerts` sends after commit (J-03, listed under PR-02). Left: the reminder's marker column (a schema change), the cross-process lock, staggering, catch-up and the bounds.
 
 **PR-19 Studio export and import out of the request path.** `services/tenants/transfer.ts`, `services/tenants/import-jobs.ts`, `routes/platform/transfer.ts`
 - Stream the archive to and from R2 instead of buffering up to 1 GiB twice in the API process; build and parse it in a worker thread or a separate one-off process.

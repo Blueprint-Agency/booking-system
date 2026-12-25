@@ -561,7 +561,7 @@ export async function expireStaleSessions(): Promise<void> {
 }
 
 /**
- * Companion to flipNoShows (jobs/index.ts): a SCHEDULED PT request whose session
+ * Every 5 min (jobs/index.ts): a SCHEDULED PT request whose session
  * has ended moves to the terminal `attended` state, so it drops off the client's
  * "upcoming" list and surfaces under their "past" history (and the admin "attended"
  * filter). Per-booking check_in_state (attended / no_show) still records who actually

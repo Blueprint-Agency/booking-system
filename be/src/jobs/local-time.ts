@@ -55,8 +55,8 @@ export function localClock(timezone: string, at: Date): { hour: number; minute: 
  * True for the first slot of that local hour and no other, so a job fires
  * exactly once per local day. On a spring-forward day where the target hour does
  * not exist locally the job does not run that day — the same thing a
- * timezone-aware cron does, and the reason the daily hours here are ones no zone
- * skips.
+ * timezone-aware cron does. Of the hours used here some zones skip only 01:00
+ * (London, Lisbon), and package expiry then waits for the next night's run.
  */
 export function isDailySlot(timezone: string, localHour: number, at: Date): boolean {
   const { hour, minute } = localClock(timezone, at)
