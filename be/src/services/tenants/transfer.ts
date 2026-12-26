@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { db, withTenant } from '../../db'
 import { auditLog } from '../../db/schema/ledger'
+import { tenantPaynowSettings } from '../../db/schema/paynow'
 import { tenants } from '../../db/schema/tenancy'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { now as clockNow } from '../../lib/clock'
@@ -295,10 +296,11 @@ type ImportOptions =
  * What a replace leaves alone although it has a `tenant_id` and travels in an
  * archive: the studio's own payment account. A build of the studio's rows is
  * no reason to change whose account its money lands in, and a platform export
- * of another studio would otherwise hand this one that studio's keys. Nor is it
- * a reason to change the ClassPass address the studio's Gmail forwards to.
+ * of another studio would otherwise hand this one that studio's keys. The same
+ * goes for its PayNow settings, whose QR says which bank account is paid. Nor is
+ * it a reason to change the ClassPass address the studio's Gmail forwards to.
  */
-const KEPT_ON_REPLACE = new Set(['tenant_payment_credentials', 'classpass_settings'])
+const KEPT_ON_REPLACE = new Set(['tenant_payment_credentials', 'tenant_paynow_settings', 'classpass_settings'])
 
 type ImportSummary = {
   mode: ImportMode
@@ -406,8 +408,8 @@ const ACCOUNT_TABLES = { clients: 'client', staff_users: 'staff' } as const
  *
  * What a replace does not touch is everything else the archive cannot supply:
  * the `tenant_settings` row (the archive's is not applied), the payment
- * credentials (`KEPT_ON_REPLACE`), the Tenant row and its former Slugs. It is
- * recorded in the studio's own audit log, written after the rows so the
+ * credentials, PayNow settings and ClassPass address (`KEPT_ON_REPLACE`), the
+ * Tenant row and its former Slugs. It is recorded in the studio's own audit log, written after the rows so the
  * archive's own log does not take it with it.
  */
 export async function importTenant(
@@ -535,6 +537,13 @@ export async function importTenant(
         .limit(1)
       if (!locked) throw new NotFoundError('not_found')
       if (!slugConfirmed(replace.confirmSlug, locked.slug)) throw new BadRequestError('confirmation_mismatch')
+
+      // The PayNow settings stay, but the staff member they name goes with the
+      // rest of the rows.
+      await db
+        .update(tenantPaynowSettings)
+        .set({ updatedByStaffId: null })
+        .where(eq(tenantPaynowSettings.tenantId, targetTenantId))
 
       // The login tables, `tenant_settings`, `tenant_imports` and the Tenant row
       // are not in `order` at all, so they stay.

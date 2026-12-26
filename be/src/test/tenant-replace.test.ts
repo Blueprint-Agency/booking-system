@@ -371,6 +371,33 @@ describe('replacing a studio from an archive', { skip: integrationTestsEnabled ?
     assert.equal((after.tenants![0] as { status: string }).status, 'suspended')
   })
 
+  test('SUP-49 a replace leaves the studio’s PayNow switch, QR, number and message as they were, and never brings another studio’s', async () => {
+    const target = await studio('keeps-paynow')
+    const source = await studio('paynow-src')
+    for (const [tenant, number] of [[target, '6580000001'], [source, '6580000002']] as const) {
+      await admin(tenant, email('owner', tenant), 'Owner')
+      const [owner] = await harness.db.select().from(schema.staffUsers).where(eq(schema.staffUsers.tenantId, tenant.id))
+      await harness.db.insert(schema.tenantPaynowSettings).values({
+        tenantId: tenant.id,
+        enabled: true,
+        qrR2Key: `t/${tenant.id}/paynow/qr.jpg`,
+        whatsappNumber: number,
+        whatsappMessage: `Paid ${number}`,
+        updatedByStaffId: owner!.id,
+      })
+    }
+    const paynow = async () => (await snapshot(target)).tenant_paynow_settings as Record<string, unknown>[]
+
+    const [before] = await paynow()
+    await json(await replaceNow(target, await zipOf(await exported(source))), 200)
+    assert.deepEqual(await paynow(), [{ ...before, updated_by_staff_id: null }], 'only who last saved it goes, with the staff the replace deletes')
+    // An archive with no PayNow settings, as the Mindbody build of a studio may be, does not switch it off.
+    const silent = await exported(source)
+    silent.rows.tenant_paynow_settings = []
+    await json(await replaceNow(target, await zipOf(silent)), 200)
+    assert.deepEqual(await paynow(), [{ ...before, updated_by_staff_id: null }])
+  })
+
   test('SUP-16 a replace whose typed Slug is not the studio’s is refused, and one that fails part-way leaves the studio exactly as it was', async () => {
     const target = await studio('refused')
     const source = await studio('refused-src')

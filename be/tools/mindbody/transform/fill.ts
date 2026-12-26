@@ -103,6 +103,8 @@ export type StudioAnswers = {
    * a replace leaves the studio with no name matched.
    */
   classpass?: { enabled: boolean; locations?: Record<string, string> }
+  /** Who a member messages once they have paid by PayNow, with its country code. On a replace the studio keeps its own. */
+  paynow?: { whatsappNumber: string }
   /**
    * How each Mindbody payment method label is filed here (`Cash` → `cash`). The
    * studio's own labels, so they live here and not in the code. A past purchase
@@ -449,6 +451,7 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   // 21. Waitlists.
   c.waitlist = { ...DEFAULT_WAITLIST, ...answers.waitlist, classTypes: { ...answers.waitlist?.classTypes } }
   c.classpass = answers.classpass ?? null
+  c.paynow = answers.paynow ?? null
   // How each Mindbody payment method is filed: the answers' table, as it is.
   c.paymentMethods = { ...(answers.paymentMethods ?? {}) }
 
