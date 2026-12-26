@@ -8,6 +8,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
+import { fetchWaitlistSwitch, setWaitlistsOn } from "@/lib/class-waitlist";
 import { ptBookingWindowProblem } from "@/lib/pt-requests";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 
@@ -28,6 +29,9 @@ interface PolicyState {
   bookInAdvanceDays: number;
   /** The earliest a member may propose a private session, in days after today. */
   minBookInAdvanceDays: number;
+  /** Whether members can join a full class's waitlist. */
+  waitlistsOn: boolean;
+  /** When anything on the page last changed. */
   updatedAt: string | null;
 }
 
@@ -90,6 +94,7 @@ function emptyPolicy(): PolicyState {
     checkInOpensMinutesBefore: 30,
     bookInAdvanceDays: 0,
     minBookInAdvanceDays: 0,
+    waitlistsOn: false,
     updatedAt: null,
   };
 }
@@ -118,6 +123,44 @@ function diffGlobal(saved: PolicyState, draft: PolicyState) {
   return out;
 }
 
+/** A switch and the sentence it answers. It changes the form, not the studio: Save does that. */
+function PolicySwitch({
+  id,
+  label,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex w-fit cursor-pointer items-center gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-labelledby={`${id}-label`}
+        onClick={() => onChange(!checked)}
+        // The before: box widens the hit area to thumb size without growing the switch.
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          checked ? "bg-accent" : "bg-border"
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+            checked ? "translate-x-5" : "translate-x-0.5"
+          }`}
+        />
+      </button>
+      <span id={`${id}-label`} className="min-w-0 text-sm font-medium text-ink">
+        {label}
+      </span>
+    </label>
+  );
+}
+
 export default function PolicyPage() {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
@@ -139,9 +182,10 @@ export default function PolicyPage() {
     setLoading(true);
     setError(null);
     try {
-      const [r, staff] = await Promise.all([
+      const [r, staff, waitlists] = await Promise.all([
         api.get<ApiPolicy>("/portal/admin/policy"),
         api.get<{ staff: StaffRow[] }>("/portal/admin/staff"),
+        fetchWaitlistSwitch(api),
       ]);
       setInstructors(staff.staff.filter((m) => m.role === "instructor" && m.status === "active"));
       setConflicts(r.leave_conflicts);
@@ -161,7 +205,13 @@ export default function PolicyPage() {
         checkInOpensMinutesBefore: r.global_policy.check_in_opens_minutes_before,
         bookInAdvanceDays: r.pt_booking_config.book_in_advance_days,
         minBookInAdvanceDays: r.pt_booking_config.min_book_in_advance_days,
-        updatedAt: r.global_policy.updated_at,
+        waitlistsOn: waitlists.enabled,
+        // The page saves to three places. ISO times sort as text.
+        updatedAt:
+          [r.global_policy.updated_at, r.pt_booking_config.updated_at, waitlists.updatedAt]
+            .filter((at) => at !== null)
+            .sort()
+            .at(-1) ?? null,
       };
       setPolicy(next);
       setDraft(next);
@@ -206,7 +256,8 @@ export default function PolicyPage() {
     draft.ptWindowHours !== policy.ptWindowHours ||
     draft.leaveCarryOverCapDays !== policy.leaveCarryOverCapDays ||
     draft.bookInAdvanceDays !== policy.bookInAdvanceDays ||
-    draft.minBookInAdvanceDays !== policy.minBookInAdvanceDays;
+    draft.minBookInAdvanceDays !== policy.minBookInAdvanceDays ||
+    draft.waitlistsOn !== policy.waitlistsOn;
   // Not while the form is off the screen: it is read again after a save.
   const unsaved = useUnsavedChanges(dirty && !loading && !error);
 
@@ -253,6 +304,8 @@ export default function PolicyPage() {
         );
       }
       await Promise.all(ops);
+      // Last, so a refused policy never leaves waitlists switched behind a failed save.
+      if (draft.waitlistsOn !== policy.waitlistsOn) await setWaitlistsOn(api, draft.waitlistsOn);
       toast.success("Policy saved.");
       await load();
     } catch (err) {
@@ -294,28 +347,12 @@ export default function PolicyPage() {
 
       <form onSubmit={handleSave} className="space-y-6">
         <FormSection title="Cancellation cap">
-          <label className="flex w-fit cursor-pointer items-center gap-3">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={draft.cancelCapEnabled}
-              aria-labelledby="cap-enabled-label"
-              onClick={() => setDraft({ ...draft, cancelCapEnabled: !draft.cancelCapEnabled })}
-              // The before: box widens the hit area to thumb size without growing the switch.
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                draft.cancelCapEnabled ? "bg-accent" : "bg-border"
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  draft.cancelCapEnabled ? "translate-x-5" : "translate-x-0.5"
-                }`}
-              />
-            </button>
-            <span id="cap-enabled-label" className="min-w-0 text-sm font-medium text-ink">
-              Limit how many cancellations return the credit
-            </span>
-          </label>
+          <PolicySwitch
+            id="cap-enabled"
+            label="Limit how many cancellations return the credit"
+            checked={draft.cancelCapEnabled}
+            onChange={(cancelCapEnabled) => setDraft({ ...draft, cancelCapEnabled })}
+          />
           <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="cap-count">Max cancellations</Label>
@@ -411,6 +448,18 @@ export default function PolicyPage() {
               />
             </div>
           </FieldGrid>
+        </FormSection>
+
+        <FormSection title="Class waitlists">
+          <PolicySwitch
+            id="waitlists-on"
+            label="Let members join a full class’s waitlist"
+            checked={draft.waitlistsOn}
+            onChange={(waitlistsOn) => setDraft({ ...draft, waitlistsOn })}
+          />
+          <p className="text-xs text-muted">
+            They are booked in automatically when a seat opens. Off, a full class just reads Full.
+          </p>
         </FormSection>
 
         <FormSection title="Check-in">

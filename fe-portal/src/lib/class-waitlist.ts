@@ -7,7 +7,6 @@
 
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
-import { fetchFeatureFlags, WAITLIST_FLAG } from "@/lib/feature-flags";
 import { NOT_ACCEPTED_REASON } from "@/lib/package-rule";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import {
@@ -219,14 +218,28 @@ export function addToClassRefusal(err: unknown, role: StaffRole, timezone: strin
     : { kind: "error", message: "No seats left." };
 }
 
+/** The studio's waitlist switch (spec-waitlist.md §8), on the Global Policy page. */
+const WAITLIST_FLAG = "waitlist_enabled";
+
+/** The switch and when it last changed. One nobody has set is off. */
+export async function fetchWaitlistSwitch(api: Api): Promise<{ enabled: boolean; updatedAt: string | null }> {
+  const res = await api.get<{ feature_flags: { key: string; enabled: boolean; updated_at: string }[] }>(
+    "/portal/admin/feature-flags",
+  );
+  const flag = res.feature_flags.find((f) => f.key === WAITLIST_FLAG);
+  return { enabled: flag?.enabled ?? false, updatedAt: flag?.updated_at ?? null };
+}
+
+export async function setWaitlistsOn(api: Api, enabled: boolean): Promise<void> {
+  await api.patch(`/portal/admin/feature-flags/${WAITLIST_FLAG}`, { enabled });
+}
+
 /**
  * Whether the studio has waitlists on, for a scheduling form's capacity fields.
- * Admins read the switchboard; instructors read the switches their forms need.
+ * Admins read the switch itself; instructors read the switches their forms need.
  */
 export async function fetchWaitlistsOn(api: Api, role: StaffRole): Promise<boolean> {
-  if (role === "admin") {
-    return (await fetchFeatureFlags(api)).some((f) => f.key === WAITLIST_FLAG && f.enabled);
-  }
+  if (role === "admin") return (await fetchWaitlistSwitch(api)).enabled;
   const res = await api.get<{ waitlist_enabled: boolean }>("/portal/instructor/catalog/features");
   return res.waitlist_enabled;
 }
