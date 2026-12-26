@@ -120,6 +120,8 @@ function ClassPassView() {
       (view) => {
         if (cancelled) return;
         setStatus(view);
+        // Chosen once, on opening: the last step ticking must not pull the page off Setup.
+        setTab((was) => was ?? tabShown(null, view));
         setError(false);
         setAnswered(attempt);
       },
@@ -339,7 +341,6 @@ function ClassPassView() {
             onEnable={() => act(() => setClassPassEnabled(api, true), "ClassPass import turned on.")}
             onCopy={copy}
             onMapped={afterReviewChange}
-            onShowBookings={() => choose("bookings")}
             reviewRevision={reviewVersion}
           />
           <ImportSettings api={api} status={status} busy={busy} act={act} copy={copy} />

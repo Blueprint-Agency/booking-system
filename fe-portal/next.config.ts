@@ -24,6 +24,8 @@ const nextConfig: NextConfig = {
     return [
       { source: "/admin/clients", destination: "/admin/customers", permanent: true },
       { source: "/admin/clients/:path*", destination: "/admin/customers/:path*", permanent: true },
+      // The Features page held one switch, class waitlists, now on Global Policy.
+      { source: "/admin/feature-flags", destination: "/admin/policy", permanent: true },
     ];
   },
   // Hardening headers and the Content-Security-Policy on every response.

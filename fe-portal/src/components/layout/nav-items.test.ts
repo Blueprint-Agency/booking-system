@@ -45,17 +45,25 @@ test("CPS-19 the sidebar offers ClassPass to an admin among the active location'
   const classpass = NAV_ITEMS.find((item) => item.href === "/admin/classpass");
   assert.ok(classpass, "ClassPass is in the nav");
   assert.equal(classpass.label, "ClassPass");
-  const here = NAV_ITEMS.filter((item) => item.workspaceScoped).map((item) => item.label);
+  const here = NAV_ITEMS.filter((item) => item.group === "Location").map((item) => item.label);
   assert.equal(here[here.indexOf("PT Requests") + 1], "ClassPass");
   assert.equal(visibleToRole(classpass, "admin"), true);
   assert.equal(visibleToRole(classpass, "instructor"), false);
 });
 
-test("ADM-14 the everyday pages are always in view and everything else folds into four groups", () => {
+test("ADM-14 the location's pages and the everyday ones are always in view and everything else folds into four groups", () => {
   const labels = (place: string) => NAV_ITEMS.filter((item) => item.group === place).map((item) => item.label);
-  assert.deepEqual(labels("Location"), ["Schedule", "Check-in", "PT Requests", "ClassPass"]);
+  assert.deepEqual(labels("Location"), ["Schedule", "Check-in", "PT Requests", "ClassPass", "Rooms"]);
   assert.deepEqual(labels("Studio"), ["Customers", "Corporate Requests"]);
   assert.deepEqual(NAV_GROUPS.map((g) => g.group), ["Money", "Packages", "Team", "Settings"]);
+  assert.deepEqual(labels("Settings"), [
+    "Class Types",
+    "Entities",
+    "Global Policy",
+    "Business details",
+    "PayNow settings",
+    "Emails",
+  ]);
   // No item is in a place the menu doesn't draw.
   const drawn = new Set<string>(["Location", "Studio", ...NAV_GROUPS.map((g) => g.group)]);
   assert.deepEqual(NAV_ITEMS.filter((item) => !drawn.has(item.group)), []);
@@ -102,7 +110,7 @@ test("ADM-15 the location switcher goes with the pages it filters, and no others
   ]) {
     assert.equal(followsLocation(path), true, path);
   }
-  for (const path of ["/admin/customers", "/admin/finance", "/admin/corporate-requests", "/admin/staff", "/admin/my-leave"]) {
+  for (const path of ["/admin/customers", "/admin/finance", "/admin/corporate-requests", "/admin/staff", "/admin/policy", "/admin/my-leave"]) {
     assert.equal(followsLocation(path), false, path);
   }
 });

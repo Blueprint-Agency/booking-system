@@ -1,5 +1,5 @@
 import type { InstructorPermission } from '../../../src/db/enums'
-import type { OfflineMethod } from './config'
+import type { OfflineMethod, StudioConfig } from './config'
 import type { ReportFacts, StaffFact } from './facts'
 import { locationNamedIn, type LocationSpelling } from './lookups'
 import { normaliseClassName, normaliseStaffName, paymentMethodKey } from './values'
@@ -30,6 +30,10 @@ export type StudioAnswers = {
     mailReplyTo?: string | null
     /** Printed at the foot of every email. */
     emailFooter?: string | null
+    /** Where the studio's logo is hosted. Left out, or on a replace, the Tenant keeps the one it has. */
+    logoUrl?: string | null
+    /** What its Receipts print. Each one left out, or all of them on a replace, the Tenant keeps its own. */
+    businessDetails?: Partial<StudioConfig['studio']['businessDetails']>
   }
   /** Decision 2: the Locations, as the config spells them. */
   locations: Json[]
@@ -93,6 +97,12 @@ export type StudioAnswers = {
    * each starts at 0 and staff type a figure in the portal.
    */
   waitlist?: { enabled?: boolean; capacity?: number; classTypes?: Record<string, number> }
+  /**
+   * The ClassPass import: its switch, and the Location (by key) each name in
+   * ClassPass's emails is. Left out, the archive says nothing of ClassPass, and
+   * a replace leaves the studio with no name matched.
+   */
+  classpass?: { enabled: boolean; locations?: Record<string, string> }
   /**
    * How each Mindbody payment method label is filed here (`Cash` → `cash`). The
    * studio's own labels, so they live here and not in the code. A past purchase
@@ -254,6 +264,8 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
     admins: answers.studio.admins,
     mailReplyTo: answers.studio.mailReplyTo ?? null,
     emailFooter: answers.studio.emailFooter ?? null,
+    logoUrl: answers.studio.logoUrl ?? null,
+    businessDetails: { ...answers.studio.businessDetails },
   })
 
   // 2. Locations.
@@ -436,6 +448,7 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   if (answers.entities !== undefined) c.entities = answers.entities
   // 21. Waitlists.
   c.waitlist = { ...DEFAULT_WAITLIST, ...answers.waitlist, classTypes: { ...answers.waitlist?.classTypes } }
+  c.classpass = answers.classpass ?? null
   // How each Mindbody payment method is filed: the answers' table, as it is.
   c.paymentMethods = { ...(answers.paymentMethods ?? {}) }
 

@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert";
-import { ApiError } from "./api";
+import { ApiError, type Api } from "./api";
 import {
   addToClassCost,
   addToClassRefusal,
+  fetchWaitlistSwitch,
   paymentStatusLine,
+  setWaitlistsOn,
   staffBookingPrompt,
   staffJoinRefusal,
   waitingTag,
@@ -12,7 +14,6 @@ import {
   waitlistFieldLabel,
   waitlistStat,
 } from "./class-waitlist";
-import { FEATURE_FLAGS } from "./feature-flags";
 
 // The studio's zone, which the clash sentences read their times in.
 const SG = "Asia/Singapore";
@@ -179,8 +180,18 @@ test("WTL-23 the capacity form's Waitlist field says when the studio has waitlis
   assert.strictEqual(waitlistFieldLabel(undefined), "Waitlist", "unknown yet reads as the plain label");
 });
 
-test("the feature-flags screen lists the waitlist switch with a one-line description", () => {
-  const flag = FEATURE_FLAGS.find((f) => f.key === "waitlist_enabled");
-  assert.ok(flag, "waitlist_enabled is on the screen");
-  assert.ok(flag.description.length > 0 && !flag.description.includes("\n"));
+test("WTL-53 Global Policy reads the studio's waitlist switch, off until somebody sets it, and saves that switch alone", async () => {
+  const flags = [{ key: "something_else", enabled: true, updated_at: "2026-10-01T00:00:00Z" }];
+  const calls: unknown[] = [];
+  const api = {
+    get: async () => ({ feature_flags: flags }),
+    patch: async (path: string, body?: unknown) => void calls.push([path, body]),
+  } as unknown as Api;
+
+  assert.deepStrictEqual(await fetchWaitlistSwitch(api), { enabled: false, updatedAt: null });
+  flags.push({ key: "waitlist_enabled", enabled: true, updated_at: "2026-10-04T07:38:00Z" });
+  assert.deepStrictEqual(await fetchWaitlistSwitch(api), { enabled: true, updatedAt: "2026-10-04T07:38:00Z" });
+
+  await setWaitlistsOn(api, false);
+  assert.deepStrictEqual(calls, [["/portal/admin/feature-flags/waitlist_enabled", { enabled: false }]]);
 });

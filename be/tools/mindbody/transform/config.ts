@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { instructorPermissionEnum, offlinePaymentMethodEnum, type InstructorPermission } from '../../../src/db/enums'
 import { DEFAULT_ENTITY_NAME, ENTITY_SLUG_MAX, slugForEntityName } from '../../../src/services/catalog/entity-rules'
+import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
 import { proposeCatalogue } from './catalogue'
 import type { MindbodyReports } from './mapper'
 import { proposeSchedule } from './schedule-proposal'
@@ -302,6 +303,32 @@ const studioConfigSchema = z.object({
     mailReplyTo: z.string().nullable().default(null),
     /** Printed at the foot of every email. Optional; naming nothing beats naming the wrong premises. */
     emailFooter: z.string().nullable().default(null),
+    /**
+     * Where the studio's logo is hosted. Read by a first import only: a replace
+     * keeps the studio's own settings. The importer leaves out a logo uploaded
+     * at another Tenant, which the preflight says.
+     */
+    logoUrl: z.string().url().nullable().default(null),
+    /**
+     * What its Receipts print. Read by a first import only, as the logo is, and
+     * each one left null is not said, so the Tenant keeps the one it has. The
+     * limits are `cleanBusinessDetails`'s.
+     */
+    businessDetails: z
+      .object({
+        businessName: z.string().trim().min(1).max(200).nullable().default(null),
+        registrationNumber: z.string().trim().min(1).max(50).nullable().default(null),
+        address: z.string().trim().min(1).max(500).nullable().default(null),
+        footer: z.string().trim().min(1).max(1000).nullable().default(null),
+        receiptPrefix: z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,8}[A-Za-z0-9])?$/, 'up to 10 letters or digits, with hyphens only between them')
+          .nullable()
+          .default(null),
+      })
+      .strict()
+      .default({}),
   }),
   /**
    * When the download finished — the "as of" moment for everything imported,
@@ -371,6 +398,18 @@ const studioConfigSchema = z.object({
   history: historySchema.nullable().default(null),
   /** Decision 21: how long a class's line may be. Left out: the switch on, every class at 0. */
   waitlist: waitlistSchema.default({}),
+  /**
+   * The studio's ClassPass import: its switch, and which Location each name
+   * ClassPass's emails use is (`{ "<ClassPass's name>": "<location key>" }`, as
+   * the portal's ClassPass page holds them). Null is not said. The address
+   * ClassPass's emails are forwarded to is the platform's and never in here: a
+   * replace keeps the studio's, a new studio is given one.
+   */
+  classpass: z
+    .object({ enabled: z.boolean(), locations: z.record(z.string(), z.string().min(1)).default({}) })
+    .strict()
+    .nullable()
+    .default(null),
   policy: z
     .object({
       classWindowHours: z.number().int().min(0).default(24),
@@ -438,6 +477,8 @@ export type StudioConfig = {
     admins: { email: string; name: string | null }[]
     mailReplyTo: string | null
     emailFooter: string | null
+    logoUrl: string | null
+    businessDetails: Parsed['studio']['businessDetails']
   }
   asOf: string
   secret: string
@@ -480,6 +521,7 @@ export type StudioConfig = {
   }[]
   history: { from: string; purchases: boolean } | null
   waitlist: { enabled: boolean; capacity: number; classTypes: Record<string, number> }
+  classpass: Parsed['classpass']
   policy: Parsed['policy']
   staff: (
     | {
@@ -635,6 +677,14 @@ export function validateConfig(raw: unknown): StudioConfig {
   })
   if (c.defaultLocation && !locationKeys.has(c.defaultLocation)) {
     problems.push(`defaultLocation "${c.defaultLocation}" names no Location`)
+  }
+  const classpassNames = new Set<string>()
+  for (const [name, key] of Object.entries(c.classpass?.locations ?? {})) {
+    if (!locationKeys.has(key)) problems.push(`classpass.locations "${name}": "${key}" names no Location`)
+    const stored = normaliseClassPassLocation(name)
+    if (!stored) problems.push('classpass.locations: a ClassPass name is blank')
+    if (classpassNames.has(stored)) problems.push(`classpass.locations "${name}" is listed twice: ClassPass names are matched whatever their case, spacing or dashes`)
+    classpassNames.add(stored)
   }
 
   const roomNames = new Set<string>()

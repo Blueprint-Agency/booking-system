@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * The studio's identity in the portal chrome: a square mark and the studio's
- * name, in the four places staff see it — both navs, the sign-in screen and the
- * sign-up screen.
+ * The studio's identity in the portal chrome: its logo, or its initials and
+ * name when it has uploaded none, in the four places staff see it — both navs,
+ * the sign-in screen and the sign-up screen.
  *
  * One component rather than four copies, because the failure it exists to
  * prevent is a *partial* rebrand: three surfaces resolving the Tenant and the
@@ -41,34 +41,39 @@ export function StudioMark({
       ? "bg-accent shadow-soft"
       : "bg-gradient-to-br from-accent to-accent-deep shadow-sm transition-transform group-hover:scale-105";
 
-  return (
-    <>
-      {brand.logoUrl ? (
-        // Whole, at its own shape: a wordmark cropped to a square says nothing.
-        // On a sign-in screen it has the line above the name to itself.
+  const pill = badge ? (
+    <span className="rounded-full bg-card px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-muted">
+      {badge}
+    </span>
+  ) : null;
+
+  // A logo says the studio's name itself, so the name is not written beside it.
+  if (brand.logoUrl) {
+    return (
+      <>
+        {/* Whole, at its own shape: a wordmark cropped to a square says nothing. */}
         <span className={size === "auth" ? "flex basis-full justify-center" : "shrink-0"}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={brand.logoUrl}
-            alt=""
-            className={`w-auto object-contain ${size === "auth" ? "h-16 max-w-60" : "h-8 max-w-24"}`}
+            alt={brand.name}
+            className={`w-auto object-contain ${size === "auth" ? "h-16 max-w-60" : "h-10 max-w-44 object-left"}`}
           />
         </span>
-      ) : (
-        <span
-          className={`grid shrink-0 place-items-center rounded-lg font-bold text-white ${box} ${gradient}`}
-        >
-          {studioInitials(brand.name)}
-        </span>
-      )}
+        {pill}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <span className={`grid shrink-0 place-items-center rounded-lg font-bold text-white ${box} ${gradient}`}>
+        {studioInitials(brand.name)}
+      </span>
       {size === "auth" ? (
-        <div className="text-lg font-semibold tracking-tight text-ink">
+        <div className="flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
           {brand.name}
-          {badge ? (
-            <span className="ml-2 rounded-full bg-card px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-muted">
-              {badge}
-            </span>
-          ) : null}
+          {pill}
         </div>
       ) : (
         <span className="group-hover:text-accent">{brand.name}</span>
