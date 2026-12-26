@@ -45,11 +45,11 @@ export interface ClassPassSetup {
   location_mappings: number;
   /** Open review items waiting on a ClassPass location nobody has mapped. */
   unmapped_location_reviews: number;
-  /** The first ClassPass booking made, cancelled since or not; null before one. */
+  /** The first ClassPass booking made, cancelled since or not; null before one. No step waits on it. */
   first_classpass_booking_at: string | null;
 }
 
-export type SetupStepKey = "enable" | "forwarding" | "filter" | "locations" | "test_booking";
+export type SetupStepKey = "enable" | "forwarding" | "filter" | "locations";
 
 export interface SetupStep {
   key: SetupStepKey;
@@ -98,7 +98,6 @@ export function setupGuide(setup: ClassPassSetup): {
     // Setup needs one mapping. A new name ClassPass writes later is a review item
     // (mapped from the Bookings tab), not setup coming undone.
     ["locations", setup.location_mappings > 0],
-    ["test_booking", setup.first_classpass_booking_at !== null],
   ];
   const current = facts.find(([, done]) => !done)?.[0] ?? null;
   const steps = facts.map(([key, done]): SetupStep => ({

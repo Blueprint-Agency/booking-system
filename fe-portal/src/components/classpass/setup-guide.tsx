@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, PartyPopper } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, LoadFailure, Select } from "@/components/ui";
+import { Button, LoadFailure, Select } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { formatDateTime } from "@/lib/formatters";
@@ -28,11 +28,10 @@ const TITLES: Record<SetupStepKey, string> = {
   forwarding: "Add the address to Gmail",
   filter: "Confirm it and filter ClassPass emails",
   locations: "Match your location names",
-  test_booking: "Test a real booking",
 };
 
 /**
- * The ClassPass setup guide: five steps as an accordion, each ticked by a fact
+ * The ClassPass setup guide: four steps as an accordion, each ticked by a fact
  * the backend works out (`status.setup`), so a step ticks itself once it has
  * happened. Only the first step not done is open; any other opens on click.
  * With every step done it folds into an "All set" banner.
@@ -45,7 +44,6 @@ export function ClassPassSetupGuide({
   onEnable,
   onCopy,
   onMapped,
-  onShowBookings,
   reviewRevision,
 }: {
   api: Api;
@@ -56,8 +54,6 @@ export function ClassPassSetupGuide({
   onCopy: (text: string, what: string) => void;
   /** A location was mapped from here: the page's mappings, review list and status are stale. */
   onMapped: () => void;
-  /** Switch to the Bookings tab, where items that couldn't be placed say why. */
-  onShowBookings: () => void;
   /** Bumped by the page when the review list may have changed. */
   reviewRevision: number;
 }) {
@@ -75,12 +71,23 @@ export function ClassPassSetupGuide({
   }
 
   if (guide.complete && !open) {
+    // Setup needs one mapping, so other location names may still hold bookings back.
+    const waiting = status.setup.unmapped_location_reviews;
     return (
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sage/40 bg-sage/10 p-4 shadow-soft sm:px-6">
         <div className="flex items-center gap-2 text-sm text-ink">
           <PartyPopper className="h-4 w-4 text-sage" />
           <span>
-            <strong>All set.</strong> ClassPass bookings are arriving on your rosters.
+            {waiting > 0 ? (
+              <>
+                <strong>Setup is done.</strong> {waiting === 1 ? "1 booking is" : `${waiting} bookings are`} still waiting
+                for a location name to be matched, on the Bookings tab.
+              </>
+            ) : (
+              <>
+                <strong>All set.</strong> New ClassPass bookings go straight onto your rosters.
+              </>
+            )}
           </span>
         </div>
         <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
@@ -200,24 +207,6 @@ export function ClassPassSetupGuide({
             Locations
           </a>{" "}
           below.
-        </p>
-      </>
-    ),
-    test_booking: (
-      <>
-        <ol className="list-[lower-alpha] space-y-1 pl-5">
-          <li>Book one of your classes with your own ClassPass account.</li>
-          <li>
-            Within minutes, you’re on that class’s roster here with a <Badge tone="cyan">ClassPass</Badge> badge.
-          </li>
-          <li>Cancel it on ClassPass, and you drop off the roster.</li>
-        </ol>
-        <p className="text-xs text-muted">
-          Not there?{" "}
-          <button type="button" onClick={onShowBookings} className="text-accent underline">
-            Bookings
-          </button>{" "}
-          says why.
         </p>
       </>
     ),

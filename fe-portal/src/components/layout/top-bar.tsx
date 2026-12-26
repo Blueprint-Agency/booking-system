@@ -17,10 +17,13 @@ export function TopBar({ children }: { children: ReactNode }) {
   );
 }
 
-/** Whose portal this is, where no sidebar says it. */
+/**
+ * Whose portal this is, where no sidebar says it. On a phone a logo is capped,
+ * so a wide one leaves room for the menu button, the bell and the account menu.
+ */
 export function TopBarStudio() {
   return (
-    <div className="flex min-w-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-ink [&>span+span]:truncate [&>span:first-child]:shrink-0">
+    <div className="flex min-w-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-ink [&>span+span]:truncate [&>span:first-child]:shrink-0 max-sm:[&_img]:max-w-[40vw]">
       <StudioMark />
     </div>
   );

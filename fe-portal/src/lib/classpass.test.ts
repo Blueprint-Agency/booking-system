@@ -34,14 +34,13 @@ const EVERYTHING_DONE: ClassPassSetup = {
 
 const states = (setup: ClassPassSetup) => setupGuide(setup).steps.map((s) => [s.key, s.state]);
 
-test("CPS-109 the setup guide's five steps start with turning the import on as the current one, and the rest still to come", () => {
+test("CPS-109 the setup guide's four steps start with turning the import on as the current one, and the rest still to come", () => {
   const guide = setupGuide(NOTHING_DONE);
   assert.deepEqual(states(NOTHING_DONE), [
     ["enable", "current"],
     ["forwarding", "upcoming"],
     ["filter", "upcoming"],
     ["locations", "upcoming"],
-    ["test_booking", "upcoming"],
   ]);
   assert.equal(guide.current, "enable");
   assert.equal(guide.complete, false);
@@ -54,7 +53,6 @@ test("CPS-109 each step ticks on its own fact, and the current step is the first
     ["forwarding", "current"],
     ["filter", "upcoming"],
     ["locations", "upcoming"],
-    ["test_booking", "upcoming"],
   ]);
   // Gmail's code has arrived and ClassPass's first email too; the import is still off.
   const outOfOrder = {
@@ -68,10 +66,9 @@ test("CPS-109 each step ticks on its own fact, and the current step is the first
     ["forwarding", "done"],
     ["filter", "done"],
     ["locations", "upcoming"],
-    ["test_booking", "upcoming"],
   ]);
   assert.equal(setupGuide(outOfOrder).current, "enable");
-  assert.deepEqual(states({ ...EVERYTHING_DONE, first_classpass_booking_at: null }).at(-1), ["test_booking", "current"]);
+  assert.deepEqual(states({ ...EVERYTHING_DONE, location_mappings: 0 }).at(-1), ["locations", "current"]);
 });
 
 test("CPS-109 forwarding counts as done once ClassPass's own mail arrives, even if Gmail's confirmation never reached us", () => {
@@ -107,6 +104,8 @@ test("CPS-111 with every step done the guide is complete, has no current step, a
   assert.equal(guide.current, null);
   assert.equal(guide.complete, true);
   assert.equal(guide.poll, false);
+  // The guide doesn't wait on a first booking.
+  assert.equal(setupGuide({ ...EVERYTHING_DONE, first_classpass_booking_at: null }).complete, true);
 });
 
 test("CPS-28 the mapping editor offers the studio's live Locations by name, never an archived one", () => {
