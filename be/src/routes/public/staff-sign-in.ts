@@ -10,9 +10,10 @@ import { staffSignInStep } from '../../services/auth/staff-sign-in-step'
  *   The email step of a studio portal's sign-in form
  *   (`services/auth/staff-sign-in-step.ts`). `password`: ask for it and sign in
  *   at `/api/v1/auth/staff/sign-in/email`. `link_sent`: show "check your email" —
- *   a set-password link went out if the address is staff here who cannot sign
- *   in with a password yet, and nothing did otherwise; the answer is the same.
+ *   staff here with no password yet, mailed a set-password link unless their
+ *   invitation has lapsed.
  *
+ *   404 account_not_found — the address is not current staff at this studio
  *   429 too_many_requests — per address and per email
  *
  * Public because nobody is signed in yet; it runs in the Tenant context the

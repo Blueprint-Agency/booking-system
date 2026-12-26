@@ -53,8 +53,6 @@ export async function nextSignInStep(input: FromCaller): Promise<SignInStep> {
  * studio. A blocked member is answered as any other and mailed nothing
  * (`mailClientPasswordReset`); their sign-in is where they meet the refusal.
  *
- * Members only: the portal's staff step still answers the same for any address.
- *
  * The pool is asked first, whoever the address is: its per-address and
  * per-email link budgets are what keep this answer from being an unlimited
  * who-is-a-member lookup. It mails nothing to an address that is no member.
