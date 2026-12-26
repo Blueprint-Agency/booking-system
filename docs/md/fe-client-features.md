@@ -632,7 +632,7 @@ Every package the member has bought, each marked **Active**, **Not started** (Do
 
 What the member attended in a week, month or year, from `GET /me/bookings/attendance?period=week|month|year[&on=YYYY-MM-DD]` (be-client §3). A **session** is a group class or a private session the member was marked attended at — imported history included; workshops are left out of the headline and the chart (the backend counts them by their first day, not by day) and shown only as a part of What you practised; no-shows, cancellations and sessions not yet ticked never show. Words and layout are `lib/practice.ts` (tested in `practice.test.ts`); the read is `lib/use-practice.ts`. A period is **current** while there is no later one to step to (`has_next`).
 
-- **Placing**: in the account sidebar and the mobile account menu right after My bookings — "My activity", hint "Sessions you've attended". The page has the "‹ Account" back link below `lg`.
+- **Placing**: in the account sidebar and the mobile account menu right after My bookings — "My activity". The page has the "‹ Account" back link below `lg`.
 - **Title**: "My activity", with no line under it (the lifetime total is not shown).
 - **One card height**: the chart's card keeps one height across Week, Month and Year — the head (count or empty line) holds a fixed height, and the chart area is sized to a six-week month, the tallest it gets, with the week's and year's columns stretching to fill it and the legend at its foot — so switching period never makes the card jump.
 - **Period switch**: **Week / Month / Year** (the account's segmented tabs), opening on Month. Switching period goes to the current one.
@@ -728,7 +728,7 @@ How the app looks for the member: **Theme** (Light, Dark) and **Text size** (Sma
 The studio's own **Receipt** for each completed purchase (be/CONTEXT.md § Money), read from `GET /me/receipts` and `GET /me/receipts/:id` (be-client § `receipts.ts`). Words and money formats are `lib/receipts.ts` (tested in `receipts.test.ts`).
 
 **Business logic**
-- **Placing**: in the account sidebar and the mobile account menu after Merch — "Receipts", hint "The studio's receipt for each purchase". The page has the "‹ Account" back link below `lg`.
+- **Placing**: in the account sidebar and the mobile account menu after Merch — "Receipts". The page has the "‹ Account" back link below `lg`.
 - **List**, newest first, 20 to a page with Newer / Older: for each, what it was for, its number (`R-000123`), the day it was issued, its total and its status (**Issued**, or **Refunded** in red). Each row opens the Receipt.
 - **Date filter**: From and To dates (studio days, both inclusive, either may be left empty); an end before the start is refused on the page and not sent. "Clear dates" removes both.
 - **Empty state**: "No receipts yet" with a Browse packages link; with dates picked, "No receipts in these dates".

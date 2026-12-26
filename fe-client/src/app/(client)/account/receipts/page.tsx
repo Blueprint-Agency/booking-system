@@ -60,7 +60,7 @@ export default function AccountReceiptsPage() {
 
   return (
     <div>
-      <AccountPageHeader title="Receipts" description="The studio's receipt for everything you've bought." />
+      <AccountPageHeader title="Receipts" />
 
       <fieldset className="mb-5 grid grid-cols-2 gap-3 sm:max-w-md">
         <legend className="sr-only">Filter by date</legend>

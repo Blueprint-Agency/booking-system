@@ -360,10 +360,7 @@ export default function WorkshopDetailPage() {
                   >
                     {isFree ? "Book for free" : "Book now"}
                   </BuyButton>
-                  {/* A paid tier goes to our review page first, not straight to
-                      the payment provider; a free one is booked on the spot. */}
                   <p className="text-xs leading-relaxed text-muted text-center">
-                    {isFree ? "" : "You'll review your order before paying. "}
                     Workshop bookings can&apos;t be cancelled in the app.
                   </p>
                 </>

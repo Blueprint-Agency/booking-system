@@ -147,10 +147,7 @@ export default function ProfilePage() {
 
   return (
     <div>
-      <AccountPageHeader
-        title="Profile & security"
-        description="Keep your details current so the studio can reach you."
-      />
+      <AccountPageHeader title="Profile & security" />
 
       <div className="max-w-3xl space-y-5">
         <ProfilePictureCard />

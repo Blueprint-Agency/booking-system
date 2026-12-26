@@ -171,7 +171,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
 
   return (
     <div id="checkout">
-      <CheckoutFrame title="Checkout" description="Review your add-on, then pay securely.">
+      <CheckoutFrame title="Checkout">
         <div className="space-y-5">
 
           <div className={checkoutCardClass}>

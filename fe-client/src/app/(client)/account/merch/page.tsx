@@ -77,7 +77,6 @@ export default function AccountMerchPage() {
           <EmptyState
             icon={ShoppingBag}
             title="No merch yet"
-            description="Anything you buy from the studio shop shows up here."
             cta={{ href: "/merch", label: "Browse merch" }}
           />
         </div>

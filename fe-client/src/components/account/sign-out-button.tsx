@@ -64,9 +64,6 @@ export function SignOutButton({ className }: { className?: string }) {
             <h3 id="sign-out-title" className="text-lg font-bold text-ink">
               Sign out?
             </h3>
-            <p className="mt-1 text-sm text-muted">
-              You&apos;ll need to sign in again to see your bookings and credits.
-            </p>
             <div className="mt-6 flex gap-3">
               <button
                 type="button"

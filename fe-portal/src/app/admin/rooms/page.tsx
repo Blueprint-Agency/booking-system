@@ -217,10 +217,7 @@ export default function RoomsPage() {
           />
         )
       ) : archived.length === 0 ? (
-        <EmptyState
-          title="No archived rooms"
-          description="Archived rooms will appear here."
-        />
+        <EmptyState title="No archived rooms" />
       ) : (
         <RoomList
           rooms={archived}
