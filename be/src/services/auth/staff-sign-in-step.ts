@@ -37,7 +37,7 @@ import { spendSignInStepBudget, spendStaffLinkBudget } from './rate-limit'
  *
  * Budgeted per address and per email before either answer, as the member step
  * is; the link is budgeted per email on top, so the step cannot flood an inbox —
- * and a spent link budget still answers `link_sent` (`mailQuietly`).
+ * and a spent link budget still answers `link_sent` (`mailWithinBudget`).
  */
 
 type StaffSignInStep = { next: 'password' } | { next: 'link_sent' }
@@ -94,21 +94,19 @@ export async function staffSignInStep(input: {
     staff.authUserId &&
     !isPlaceholderEmail(email) &&
     (invitedHere || (staff.status === 'active' && !(await hasStaffPassword(db, staff.authUserId))))
-  if (owedLink) await mailQuietly(input.from, email, input.tenantId)
+  if (owedLink) await mailWithinBudget(input.from, email, input.tenantId)
   return { next: 'link_sent' }
 }
 
 /**
- * Mail the link unless a budget is spent — and answer `link_sent` either way:
- * the links already mailed are in the inbox, and one of them still works. The
- * step budget above is what a caller meets instead.
+ * Mail the link unless this email's own link budget is spent, which is still
+ * answered `link_sent`: the links already mailed are in that inbox.
+ *
+ * The pool's per-address limit is another matter, shared by everyone on the
+ * studio's wifi. Its refusal (`password_link_refused`) reaches the caller, so
+ * nobody is told a link is on its way when none was mailed.
  */
-async function mailQuietly(from: Headers, email: string, tenantId: string): Promise<void> {
+async function mailWithinBudget(from: Headers, email: string, tenantId: string): Promise<void> {
   if (!(await spendStaffLinkBudget(tenantId, email))) return
-  try {
-    await mailStaffSetPasswordLink(from, email, await requireTenantUrl('portal', tenantId))
-  } catch (err) {
-    if (err instanceof AppError && err.code === 'password_link_refused') return
-    throw err
-  }
+  await mailStaffSetPasswordLink(from, email, await requireTenantUrl('portal', tenantId))
 }

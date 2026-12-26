@@ -777,7 +777,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 ### 14c. Archive & removal rules
 
 **Staff accounts (admin + instructor):**
-- **Archive:** active sessions are force-logged-out immediately; pending invites the staff member sent remain valid. Their own invitation, if they have not accepted it yet, stops working, and no set-password email goes to them. An archived account can be unarchived.
+- **Archive:** active sessions are force-logged-out immediately; pending invites the staff member sent remain valid. Their own invitation, if they have not accepted it yet, stops working, and no set-password email goes to them. An archived account can be unarchived; someone who never accepted goes back to pending, with their invitation open again.
 - **Delete:** a soft delete, allowed only on an already-archived account — audit log integrity depends on actor identity surviving.
 - **Admins manage every staff account, including other admins:** archive, unarchive, delete, change role, and sign out everywhere. Instructors can do none of these.
 - **No self-archive and no self role-change** — a staff member cannot archive their own account or change their own role.

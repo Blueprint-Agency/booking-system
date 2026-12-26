@@ -15,6 +15,7 @@ import { staffSignInStep } from '../../services/auth/staff-sign-in-step'
  *
  *   404 account_not_found — the address is not current staff at this studio
  *   429 too_many_requests — per address and per email
+ *   403 password_link_refused — the auth pool's per-address link limit; nothing was mailed
  *
  * Public because nobody is signed in yet; it runs in the Tenant context the
  * portal's hostname named, like every other route.

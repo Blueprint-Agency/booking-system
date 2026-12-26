@@ -331,6 +331,47 @@ describe('staff email-first sign-in', { skip: integrationTestsEnabled ? false : 
     assert.equal(mailsTo(email).length, 0, 'deleted')
   })
 
+  test('STF-62 an archive that commits while the invitee is resetting their password wins', async () => {
+    const email = at('archived-mid-reset')
+    const staff = await staffAt(one, email, await authUserId(email, false), 'pending')
+    assert.deepEqual(await step(one, email), { next: 'link_sent' })
+    const token = resetTokenFor(email)
+
+    let resetting!: Promise<unknown>
+    await harness.db.transaction(async tx => {
+      await tx.update(schema.staffUsers).set({ status: 'archived' }).where(eq(schema.staffUsers.id, staff.id))
+      resetting = resetPassword(one, token)
+      // Long enough for the request to reach the row this transaction holds.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    })
+    await resetting
+    assert.equal((await staffRow(one.id, email))?.status, 'archived')
+    assert.equal(await invitationStatus(staff.id), 'pending')
+  })
+
+  test('STF-63 when the address limit stops a link being mailed, the step says so rather than "link_sent"', async () => {
+    // One address, as a studio's wifi is: the pool mails it so many links a minute.
+    const wifi = { ...portalHeaders(one), 'Content-Type': 'application/json' }
+    const refused: string[] = []
+    for (let i = 0; i < 8; i++) {
+      const email = at(`wifi-${i}`)
+      await staffAt(one, email, await authUserId(email, false), 'active')
+      const res = await harness.app.request('/api/v1/public/staff/sign-in-step', {
+        method: 'POST',
+        headers: wifi,
+        body: JSON.stringify({ email }),
+      })
+      if (res.status === 200) {
+        assert.equal(mailsTo(email).length, 1, `${email} was told a link is on its way`)
+        continue
+      }
+      assert.equal(((await res.json()) as { error: string }).error, 'password_link_refused')
+      assert.equal(mailsTo(email).length, 0)
+      refused.push(email)
+    }
+    assert.ok(refused.length > 0 && refused.length < 8, `${refused.length} of 8 refused`)
+  })
+
   test('STF-58 staff at another studio only are not registered here, and are mailed nothing', async () => {
     // Their password is that studio's, so here they are an unknown address like any other.
     const elsewhere = at('elsewhere')

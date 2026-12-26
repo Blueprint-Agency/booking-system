@@ -339,6 +339,8 @@ export async function acceptInvitation(input: {
 
     // Locked, and its status read again: an archive committing between the
     // lookup above and the activation below would otherwise be overwritten.
+    // The staff row before the invitation, here and in the two functions below
+    // that write both, so no two of them can deadlock.
     const [staff] = inv.staffUserId
       ? await tx
           .select()
@@ -423,6 +425,8 @@ export async function acceptInvitationOnPasswordReset(tenantId: string, authUser
         ),
       )
       .limit(1)
+      // An archive in flight is waited for, and then no longer matches `pending`.
+      .for('update')
     if (!staff) return false
 
     // The expiry is a rule and reads the clock; the acceptance stamps are
@@ -587,13 +591,24 @@ export async function revokeInvitation(
   _actorStaffId: string,
 ): Promise<StaffInvitationRow> {
   return db.transaction(async tx => {
-    const [inv] = await tx
-      .select()
-      .from(staffInvitations)
-      .where(
-        and(eq(staffInvitations.tenantId, tenantId), eq(staffInvitations.id, invitationId)),
-      )
-      .limit(1)
+    const read = () =>
+      tx
+        .select()
+        .from(staffInvitations)
+        .where(
+          and(eq(staffInvitations.tenantId, tenantId), eq(staffInvitations.id, invitationId)),
+        )
+        .limit(1)
+    const [found] = await read()
+    if (found?.staffUserId) {
+      await tx
+        .select({ id: staffUsers.id })
+        .from(staffUsers)
+        .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, found.staffUserId)))
+        .for('update')
+    }
+    // Read again under the lock: an acceptance it waited for has now committed.
+    const [inv] = await read()
     if (!inv) throw new NotFoundError('invitation_not_found')
     if (inv.status === 'accepted') throw new ConflictError('already_accepted')
     if (inv.status !== 'pending') {
