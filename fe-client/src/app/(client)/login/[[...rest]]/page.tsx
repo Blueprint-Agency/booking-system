@@ -29,7 +29,7 @@ const labelClass =
   "text-sm font-medium text-ink mb-1.5 block";
 const primaryBtnClass =
   "w-full min-h-[48px] rounded-full bg-ink text-paper py-3 text-sm font-semibold hover:bg-ink/90 mt-2 disabled:opacity-50";
-const titleClass = "text-2xl sm:text-3xl font-extrabold tracking-tight text-ink mb-2";
+const titleClass = "text-2xl sm:text-3xl font-extrabold tracking-tight text-ink";
 /** A text-styled action, still a full-height touch target. */
 const textBtnClass = "inline-flex min-h-[44px] items-center font-medium text-accent-deep hover:underline disabled:opacity-50";
 
@@ -147,7 +147,7 @@ function LoginContent() {
   if (!isLoaded || redirectTarget) {
     return (
       <AuthSplitShell imageKey={IMAGE_KEY} quote={QUOTE}>
-        <h1 className={titleClass}>
+        <h1 className={`${titleClass} mb-2`}>
           One moment…
         </h1>
       </AuthSplitShell>
@@ -161,7 +161,7 @@ function LoginContent() {
   if (view === "link") {
     return (
       <AuthSplitShell imageKey={IMAGE_KEY} quote={QUOTE}>
-        <h1 className={titleClass}>
+        <h1 className={`${titleClass} mb-2`}>
           Check your email
         </h1>
         <p className="text-sm text-muted mb-8">
@@ -188,7 +188,7 @@ function LoginContent() {
   if (view === "password") {
     return (
       <AuthSplitShell imageKey={IMAGE_KEY} quote={QUOTE}>
-        <h1 className={titleClass}>
+        <h1 className={`${titleClass} mb-2`}>
           Enter your password
         </h1>
         <p className="text-sm text-muted mb-8">Signing in as {email.trim()}.</p>
@@ -219,12 +219,9 @@ function LoginContent() {
 
   return (
     <AuthSplitShell imageKey={IMAGE_KEY} quote={QUOTE}>
-      <h1 className={titleClass}>
+      <h1 className={`${titleClass} mb-6`}>
         Welcome back
       </h1>
-      <p className="text-sm text-muted mb-8">
-        Enter your email to sign in.
-      </p>
       <form onSubmit={handleEmail} className="space-y-4">
         <div>
           <label htmlFor="email" className={labelClass}>Email</label>

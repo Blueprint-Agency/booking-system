@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
 import { img } from "@/data/images";
 import { useBrand } from "@/components/brand/brand-provider";
 import { PAGE_FILL } from "@/components/ui/styles";
@@ -37,18 +36,8 @@ export function AuthSplitShell({
           className="object-cover photo-warm"
         />
         <div className="absolute inset-0 bg-ink/30" />
-        <div className="absolute inset-0 flex flex-col justify-between p-12 text-paper">
-          <Link href="/" className="self-start text-lg font-bold tracking-tight">
-            {brand.logoUrl ? (
-              // On a card of its own: a logo drawn for a light page would sink into the photo.
-              <span className="block rounded-2xl bg-white px-5 py-4 shadow-soft">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={brand.logoUrl} alt={brand.name} className="h-14 w-auto max-w-64 object-contain" />
-              </span>
-            ) : (
-              brand.name
-            )}
-          </Link>
+        {/* No logo or name here: the top bar above already carries it. */}
+        <div className="absolute inset-0 flex flex-col justify-end p-12 text-paper">
           {quote ? (
             <blockquote className="max-w-md text-2xl font-serif leading-snug">
               &ldquo;{quote}&rdquo;
