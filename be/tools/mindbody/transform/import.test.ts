@@ -1192,6 +1192,35 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     )
   })
 
+  test('the PayNow WhatsApp number arrives with a first import, PayNow off; a replace keeps the studio\'s own settings and QR', async () => {
+    const studio = await transformedStudio(config => {
+      config.paynow = { whatsappNumber: '+65 8000 0000' }
+    })
+    const paynowNow = async () =>
+      (await harness.db.select().from(schema.tenantPaynowSettings).where(eq(schema.tenantPaynowSettings.tenantId, studio.tenant.id)))[0]!
+    const restored = await importZip(studio.tenant.id, studio.zip)
+    assert.equal(restored.status, 200, JSON.stringify(restored.body))
+    const first = await paynowNow()
+    assert.deepEqual([first.whatsappNumber, first.enabled, first.qrR2Key], ['6580000000', false, null])
+
+    // The studio uploads its QR, turns PayNow on and changes the number; then it is built again.
+    await harness.db
+      .update(schema.tenantPaynowSettings)
+      .set({ enabled: true, qrR2Key: `t/${studio.tenant.id}/paynow/qr.jpg`, whatsappNumber: '6581111111' })
+      .where(eq(schema.tenantPaynowSettings.tenantId, studio.tenant.id))
+    const before = await paynowNow()
+    const replaced = await importZip(studio.tenant.id, studio.zip, { mode: 'replace', confirm_slug: studio.slug })
+    assert.equal(replaced.status, 200, JSON.stringify(replaced.body))
+    assert.deepEqual(await paynowNow(), before)
+
+    await assert.rejects(
+      transformedStudio(config => {
+        config.paynow = { whatsappNumber: '8000 0000' }
+      }),
+      /paynow\.whatsappNumber "8000 0000" is not a full number with its country code/,
+    )
+  })
+
   test('an import run 10 days after the download has invitations that are still valid', async () => {
     const studio = await transformedStudio()
     // As the transform writes them for a download 10 days ago: sent then, lapsed 3 days since.

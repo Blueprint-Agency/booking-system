@@ -7,6 +7,7 @@ import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenan
 import type { StudioConfig } from './config'
 import { mapOtherEntities } from './entities'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
+import { cleanWhatsappNumber } from '../../../src/services/paynow/message'
 import { idsFor, secretBytes, secretToken } from './ids'
 import { mapHistory, type MappedHistory } from './history'
 import { configLookups } from './lookups'
@@ -289,6 +290,11 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
       location_id: ids.locations![key],
     }
   })
+
+  // Off until an admin uploads the studio's QR: with none, there is nothing to pay.
+  const paynowSettings: Row[] = config.paynow
+    ? [{ tenant_id: tenantId, enabled: false, whatsapp_number: cleanWhatsappNumber(config.paynow.whatsappNumber) }]
+    : []
 
   const details = config.studio.businessDetails
   const tenantSettings: Row[] = [
@@ -724,6 +730,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     global_policy: globalPolicy,
     pt_booking_config: ptBookingConfig,
     feature_flags: featureFlags,
+    tenant_paynow_settings: paynowSettings,
     classpass_settings: classpassSettings,
     classpass_location_mappings: classpassLocations,
     email_templates: emailTemplates,
