@@ -7,10 +7,7 @@ import { GeneralSettingsCard } from "@/components/account/general-settings-card"
 export default function GeneralSettingsPage() {
   return (
     <div>
-      <AccountPageHeader
-        title="General settings"
-        description="Choose how the app looks for you."
-      />
+      <AccountPageHeader title="General settings" />
       <div className="max-w-3xl space-y-5">
         <GeneralSettingsCard />
       </div>

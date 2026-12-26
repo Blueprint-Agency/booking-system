@@ -233,10 +233,7 @@ export default function ClassPackagesPage() {
           )}
           {view === "archived" &&
             (archived.length === 0 ? (
-              <EmptyState
-                title="No archived packages"
-                description="Archived packages will appear here."
-              />
+              <EmptyState title="No archived packages" />
             ) : (
               <PackageGroup
                 title="Archived"

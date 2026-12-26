@@ -58,7 +58,6 @@ export default function MerchPage() {
           <EmptyState
             icon={ShoppingBag}
             title="Nothing in the shop yet"
-            description="New items show up here when the studio adds them."
           />
         </div>
       )}

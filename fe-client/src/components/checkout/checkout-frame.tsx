@@ -9,13 +9,11 @@ import { PAGE_FILL } from "@/components/ui/styles";
  */
 export function CheckoutFrame({
   title,
-  description,
   width = "narrow",
   centred = false,
   children,
 }: {
   title?: string;
-  description?: string;
   width?: "narrow" | "wide";
   /** Centre the column in the page's height: for a page that is one card. */
   centred?: boolean;
@@ -27,7 +25,6 @@ export function CheckoutFrame({
         {title && (
           <header className="mb-5 sm:mb-6">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">{title}</h1>
-            {description && <p className="mt-1 text-sm text-muted">{description}</p>}
           </header>
         )}
         {children}

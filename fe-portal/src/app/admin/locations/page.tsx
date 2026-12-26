@@ -145,10 +145,7 @@ export default function LocationsPage() {
           ))}
         </CardGrid>
       ) : archived.length === 0 ? (
-        <EmptyState
-          title="No archived locations"
-          description="Archived locations will appear here."
-        />
+        <EmptyState title="No archived locations" />
       ) : (
         <CardGrid>
           {archived.map((loc) => (

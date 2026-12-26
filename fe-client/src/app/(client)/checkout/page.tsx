@@ -455,7 +455,7 @@ function CheckoutContent() {
 
   return (
     <div id="checkout">
-      <CheckoutFrame title="Checkout" description="Review your order, then pay securely.">
+      <CheckoutFrame title="Checkout">
         <div className="space-y-5">
 
           {cancelled && (

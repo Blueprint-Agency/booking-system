@@ -604,10 +604,7 @@ function StaffView() {
               </section>
             </>
           ) : archived.length === 0 ? (
-            <EmptyState
-              title="No archived staff"
-              description="Archived staff will appear here."
-            />
+            <EmptyState title="No archived staff" />
           ) : (
             <section>
               <h2 className="mb-3 text-base font-semibold text-ink">
