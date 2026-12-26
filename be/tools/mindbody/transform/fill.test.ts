@@ -201,6 +201,17 @@ test('the logo and Business details in the answers reach the studio\'s settings;
   }, 'a detail not given is not carried at all: carried as null, the importer would clear the Tenant\'s own')
   assert.deepEqual(await settingsOf({}), { logo_url: null })
 
+  const { preflight } = await transformMindbody({
+    reportsDir: path.join(FIXTURES, 'reports'),
+    config: (() => {
+      const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8'))
+      config.studio.logoUrl = 'https://cdn.example.test/t/11111111-1111-4111-8111-111111111111/branding/logo.png'
+      return config
+    })(),
+    tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a',
+  })
+  assert.ok(JSON.stringify(preflight).includes('uploaded at another Tenant'), 'a logo the importer will leave out is said in the preflight')
+
   await assert.rejects(settingsOf({ businessDetails: { receiptPrefix: 'NW 1' } }), /receiptPrefix.*up to 10 letters or digits/)
   await assert.rejects(settingsOf({ businessDetails: { uen: '1' } as never }), /businessDetails/, 'a misspelt field is refused, not dropped')
 })

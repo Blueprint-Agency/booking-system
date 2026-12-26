@@ -1182,9 +1182,13 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
 
     await assert.rejects(
       transformedStudio(config => {
-        config.classpass = { enabled: true, locations: { 'A-B': 'location-1', 'a - b': 'location-9' } }
+        config.classpass = { enabled: true, locations: { 'A-B': 'location-1', 'a - b': 'location-9', 'A-B ': 'location-2', ' ': 'location-1' } }
       }),
-      (err: Error) => /"location-9" names no Location/.test(err.message) && /"a - b" is listed twice/.test(err.message),
+      (err: Error) =>
+        /"location-9" names no Location/.test(err.message) &&
+        /"a - b" is listed twice/.test(err.message) &&
+        /"A-B " is listed twice/.test(err.message) &&
+        /a ClassPass name is blank/.test(err.message),
     )
   })
 

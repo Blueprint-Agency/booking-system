@@ -304,13 +304,15 @@ const studioConfigSchema = z.object({
     /** Printed at the foot of every email. Optional; naming nothing beats naming the wrong premises. */
     emailFooter: z.string().nullable().default(null),
     /**
-     * Where the studio's logo is hosted: the URL its Business details page gave
-     * an uploaded one. The importer leaves out a logo in another studio's folder.
+     * Where the studio's logo is hosted. Read by a first import only: a replace
+     * keeps the studio's own settings. The importer leaves out a logo uploaded
+     * at another Tenant, which the preflight says.
      */
     logoUrl: z.string().url().nullable().default(null),
     /**
-     * What its Receipts print. Each one left null is not said, so the importer
-     * keeps the studio's own. The limits are `cleanBusinessDetails`'s.
+     * What its Receipts print. Read by a first import only, as the logo is, and
+     * each one left null is not said, so the Tenant keeps the one it has. The
+     * limits are `cleanBusinessDetails`'s.
      */
     businessDetails: z
       .object({
@@ -404,7 +406,7 @@ const studioConfigSchema = z.object({
    * replace keeps the studio's, a new studio is given one.
    */
   classpass: z
-    .object({ enabled: z.boolean(), locations: z.record(z.string().trim().min(1), z.string().min(1)).default({}) })
+    .object({ enabled: z.boolean(), locations: z.record(z.string(), z.string().min(1)).default({}) })
     .strict()
     .nullable()
     .default(null),
@@ -680,6 +682,7 @@ export function validateConfig(raw: unknown): StudioConfig {
   for (const [name, key] of Object.entries(c.classpass?.locations ?? {})) {
     if (!locationKeys.has(key)) problems.push(`classpass.locations "${name}": "${key}" names no Location`)
     const stored = normaliseClassPassLocation(name)
+    if (!stored) problems.push('classpass.locations: a ClassPass name is blank')
     if (classpassNames.has(stored)) problems.push(`classpass.locations "${name}" is listed twice: ClassPass names are matched whatever their case, spacing or dashes`)
     classpassNames.add(stored)
   }

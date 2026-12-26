@@ -30,9 +30,9 @@ export type StudioAnswers = {
     mailReplyTo?: string | null
     /** Printed at the foot of every email. */
     emailFooter?: string | null
-    /** Where the studio's uploaded logo is hosted. Left out, the Tenant keeps the one it has. */
+    /** Where the studio's logo is hosted. Left out, or on a replace, the Tenant keeps the one it has. */
     logoUrl?: string | null
-    /** What its Receipts print. Each one left out, the Tenant keeps its own. */
+    /** What its Receipts print. Each one left out, or all of them on a replace, the Tenant keeps its own. */
     businessDetails?: Partial<StudioConfig['studio']['businessDetails']>
   }
   /** Decision 2: the Locations, as the config spells them. */

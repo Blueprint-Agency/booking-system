@@ -1,6 +1,7 @@
 import { buildEmailTemplates } from '../../../src/db/seed/email-copy'
 import { parseOriginPatterns, tenantOriginFor } from '../../../src/lib/origin'
 import { joinName, splitName } from '../../../src/lib/name'
+import { inAnotherTenantsFolder } from '../../../src/lib/object-key'
 import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
 import type { StudioConfig } from './config'
@@ -602,6 +603,9 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     )
   }
   schedule.notes.push(...packages.notes)
+  if (config.studio.logoUrl && inAnotherTenantsFolder(tenantId, config.studio.logoUrl)) {
+    schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import leaves it out — upload it on this studio\'s Business details page')
+  }
 
   /* ── Workshops and retreats, to come and held, and who has a place (`./workshops.ts`) ── */
 
