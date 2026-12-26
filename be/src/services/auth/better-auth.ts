@@ -308,7 +308,7 @@ function passwordPool(
   },
   mail: {
     twoFactorCode: (user: { email: string; name: string }, code: string) => Promise<void>
-    passwordReset: (user: { email: string; name: string }, url: string) => Promise<void>
+    passwordReset: (user: { id: string; email: string; name: string }, url: string) => Promise<void>
   },
 ) {
   const model = (table: keyof typeof tables) => `${pool}Auth${table[0]!.toUpperCase()}${table.slice(1)}`

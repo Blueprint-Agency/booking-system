@@ -41,6 +41,13 @@ answer never reaches the pool's limiter.
 > before looking, so the pool's per-address and per-email link budgets bound how often it can be
 > asked. The staff email step is unchanged and still answers the same for any address.
 
+> **Amended 2026-12-26.** The staff email step now says so too: 404 `account_not_found` for an
+> address that is not current staff at this studio (nobody invited it, or it is archived or
+> deleted), and the portal's "Forgot password" asks the step first. "Check your email" read to an
+> outsider as an invitation to register, when staff accounts only ever come from an admin's
+> invitation. The cost is the member form's: the portal says who is staff here, bounded by the
+> step's budgets (20 a minute per address, 10 per email per 5 minutes).
+
 An imported member, a member an admin added, and a member who joined by code before passwords all
 have an account with no password credential, so each of them takes the link on their first
 sign-in. The platform sends no invitations to members.

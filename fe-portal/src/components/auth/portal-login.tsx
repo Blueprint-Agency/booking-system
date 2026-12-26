@@ -21,7 +21,8 @@
  * On a studio's portal the link goes to staff with no password at this studio
  * — each studio has its own sign-in — and to staff still pending here,
  * for whom following the link accepts their invitation
- * (`be/src/services/auth/staff-sign-in-step.ts`).
+ * (`be/src/services/auth/staff-sign-in-step.ts`). An email that is not staff here
+ * is told it is not registered, at the email step and at "Forgot password".
  */
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -32,6 +33,7 @@ import { OtpInput } from "@/components/auth/otp-input";
 import { PasswordInput } from "@/components/auth/password-input";
 import { ApiError, apiFetch } from "@/lib/api";
 import { safeNextPath, signedInRedirectTarget } from "@/lib/auth-redirect";
+import { signInStepError } from "@/lib/sign-in-step";
 import { portalHomePath } from "@/lib/super-portal";
 import { portalAuth, usePortalSession } from "@/lib/portal-auth";
 
@@ -42,7 +44,7 @@ type AuthError = { status?: number; code?: string; message?: string } | null | u
 type SignInStep =
   | { step: "password" }
   | { step: "set_password"; sent: boolean; retryAfterSeconds: number }
-  /** A studio portal's answer: a link went out if one was owed, and the answer does not say. */
+  /** A studio portal's answer for staff with no password yet: a link went out, unless their invitation has lapsed. */
   | { step: "link_sent" };
 
 /**
@@ -157,16 +159,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
       return next === "password" ? { step: "password" } : { step: "link_sent" };
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
-      // `password_link_refused`: the auth pool's own per-address budget for links, spent.
-      const throttled =
-        err.status === 429 || (err.body as { error?: string } | null)?.error === "password_link_refused";
-      setError(
-        throttled
-          ? "Too many attempts. Wait a minute, then try again."
-          : err.status === 400
-            ? "Enter a valid email address."
-            : "We couldn't continue. Please try again.",
-      );
+      setError(signInStepError(err.status, err.body, body.email));
       return null;
     }
   }
@@ -274,6 +267,17 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   function handleRequestReset(e: React.FormEvent) {
     e.preventDefault();
     void run(async () => {
+      if (!superPortal) {
+        // The pool's own reset answers the same for any address, so the email
+        // step says whether this one is staff here. Staff with no password yet
+        // are mailed their link by the step itself.
+        const result = await askSignInStep();
+        if (!result) return;
+        if (result.step === "link_sent") {
+          applyLinkSentStep();
+          return;
+        }
+      }
       const { error: sendErr } = await portalAuth.requestPasswordReset({
         email: email.trim(),
         redirectTo: `${window.location.origin}/login`,
@@ -476,8 +480,10 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
       <>
         <h1 className="mb-1 text-lg font-semibold text-ink">Check your email</h1>
         <p className="mb-5 break-words text-sm text-muted">
-          If {email.trim()} can sign in here, we sent it a link to set your password. It works once, for one hour.
-          Once your password is set, you&apos;re in.
+          A link to set your password is on its way to {email.trim()}. It works once, for one hour.
+        </p>
+        <p className="mb-5 text-sm text-muted">
+          No email? Your invitation may have expired. Ask a studio admin to resend it.
         </p>
         {error && <ErrorNote message={error} />}
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
@@ -555,6 +561,11 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
             Continue
           </Button>
         </form>
+        {!superPortal && (
+          <p className="mt-6 text-xs text-muted">
+            Staff accounts are invite-only. Ask an admin if you don&apos;t have one yet.
+          </p>
+        )}
       </>
     );
   }
