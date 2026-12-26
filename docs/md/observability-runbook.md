@@ -77,6 +77,10 @@ download it was built from: `mindbody-import.md` § Looking up one member.
 
 Grafana stack: **https://blueprintdigital.grafana.net**
 
+> **"We do not recognize the instance URL" or "Your instance is loading" means the
+> page is asleep, not gone.** It sleeps when nobody opens it. Reload, and it is back
+> in under a minute. Logs keep arriving while it sleeps (checked 2026-12-26).
+
 ### Dashboards
 - **Hosts** (per-container CPU / memory / disk) — https://blueprintdigital.grafana.net/d/bp-hosts/hosts
 - **Endpoints** (synthetic checks) — https://blueprintdigital.grafana.net/d/bp-endpoints/endpoints
@@ -231,9 +235,9 @@ Three line shapes worth recognising:
   caller got a retryable 503.
   **Read this twice at 2am:** a failing vendor writes no `level=error` line, so
   it does not show up in the "Errors only" query and **does not trip the
-  error-rate alert**. "Stripe is down" looks like silence here. If members are
-  reporting failed payments or missing mail and the error rate is flat, query
-  the warns directly:
+  error-rate alert**. Stripe has a rule of its own, **Booking Stripe calls
+  failing** (§5). Mail and storage have none, so if members are missing mail and
+  the error rate is flat, query the warns directly:
   `{compose_service="booking-be"} |= "outbound call" | json | outcome != "ok"`.
 - **`cron job ok`** — one `info` with `job`, `outcome=ok` and `ms` per successful
   scheduler run — every tick, whether or not any Tenant was due. This is the
@@ -251,17 +255,18 @@ so "no error line" does not mean "no failure". Only unhandled errors produce an
 
 | Rule | What it means | Check first |
 |---|---|---|
-| **Booking backend error rate** — `count_over_time({compose_service="booking-be", level="error"}[5m]) > 20` | more unhandled errors than normal in five minutes | Open `{compose_service="booking-be", level="error"}` in Explore for that window. Take one line's `requestId` and pull the whole request. Usually one route, one deploy: check whether the sha changed (`grep IMAGE_TAG .env` in the stack) and whether every error shares a `tenantId` (one studio's data) or spreads across all (the code). |
+| **Booking backend error rate** — `count_over_time({compose_service="booking-be", level=~"error\|fatal"}[5m]) > 20`, for 2 minutes | more unhandled errors than normal in five minutes | Open `{compose_service="booking-be", level="error"}` in Explore for that window. Take one line's `requestId` and pull the whole request. Usually one route, one deploy: check whether the sha changed (`grep IMAGE_TAG .env` in the stack) and whether every error shares a `tenantId` (one studio's data) or spreads across all (the code). |
 | **Booking Stripe webhook failing** — any `level=error` with `webhook=stripe` | a webhook Stripe signed got as far as our handler and the handler threw. Stripe will retry, so this is not yet lost money — but it will stop retrying. | `{compose_service="booking-be", level="error"} \| json \| webhook="stripe"`. Read the error: `client_not_found` / `tenant` errors mean the event routed to nothing (see **Tenant routing** in `be/CONTEXT.md`); anything else is a handler bug. Cross-check the event in the Stripe dashboard before replaying. A `warn` with `webhook=stripe` instead is a **refused signature** — that is someone sending us junk, or a rotated signing secret — or `refund arrived before its payment, asking for redelivery`, which is a refund racing the delivery that records its payment: answered 503 and redelivered by Stripe, it needs nothing unless it repeats for the same `paymentIntentId` for hours. |
+| **Booking Stripe calls failing** — any `outbound call` to Stripe with `outcome` `error` or `timeout` in 5 minutes | the backend called Stripe and got an error, or no answer in 8s, so a member may not have been able to pay. Expected refusals do not fire it: closing a checkout that has already ended, a card already removed, an admin saving a wrong key. | `{compose_service="booking-be", level="warn"} \|= "outbound call" \| json \| vendor="stripe"`. Read `op` and `err_type`. Many `tenantId`s, or timeouts → status.stripe.com. One `tenantId` → that studio's Stripe account or key. |
 | **Public endpoint failing** — a synthetic check fails ≥2 runs in a row | the URL did not answer from Grafana's probes. For an API name, `/health` returned non-200 — which includes **503, the database being unreachable**. Lands in the **infra** channel. | `ssh bp-bpvps2`, `docker compose ps` in the stack. Container down → `docker compose logs`. Container **up and healthy but the check is red** → it is Postgres, not the app: check the `postgres` container and Database Observability. Frontend name red → Vercel status and the Vercel deployment, not the box. |
-| **Booking job `<job>` not running** — zero `outcome=ok` lines for that `job` in 25h (no-data also fires) | a daily cron job has not reported a successful run in over a day. Four of these: two daily jobs × two environments. (The `sendExpiredNotifications` job is gone, so its two rules, staging and production, are deleted in Grafana with this deploy.) | `{compose_service="booking-be"} \|= "cron job ok" \| json \| job="<name>"` — is it *late* or *absent*? Absent: is the container up, and has it been up for >25h (`docker compose ps`)? Then look for `cron job failed` / `cron job failed for tenant` with the same `job`. Note what this rule really proves: the daily jobs ride a shared 15-minute grid and write `cron job ok` on **every tick**, whether or not a Tenant was due, so silence means *the scheduler stopped*, not "no studio needed it". The hour each job acts on is that **Tenant's own local hour** from `tenants.timezone` — `expirePackages` 01:00, `sendLapsingAlerts` 08:00 — so a job doing nothing for a given studio is normal for 23 of 24 ticks. |
+| **Booking job `<job>` not running** — zero `cron job ok` lines for that `job` in 2h, for 15 minutes (no-data also fires) | the job has not reported a successful run for two hours. Four of these: `expirePackages` and `sendLapsingAlerts`, on staging and production. No other job has a rule. All four stay quiet while the month's logs allowance is spent, because the lines are then refused, not missing. | `{compose_service="booking-be"} \|= "cron job ok" \| json \| job="<name>"` — is it *late* or *absent*? Absent: is the container up (`docker compose ps`)? Then look for `cron job failed` / `cron job failed for tenant` with the same `job`. Note what this rule really proves: the daily jobs ride a shared 15-minute grid and write `cron job ok` on **every tick**, whether or not a Tenant was due, so silence means *the scheduler stopped*, not "no studio needed it". The hour each job acts on is that **Tenant's own local hour** from `tenants.timezone` — `expirePackages` 01:00, `sendLapsingAlerts` 08:00 — so a job doing nothing for a given studio is normal for 23 of 24 ticks. |
 
-Two known blind spots, both ticketed, both worth remembering at 2am:
+If the agents stop shipping, `No metrics arriving from <host>` or `Loki is refusing
+log pushes` fires in the **infra** channel
+([infrastructure#40](https://github.com/Blueprint-Agency/infrastructure/issues/40)).
 
-- **Nothing alerts when the agents stop shipping.** If the Grafana Cloud push
-  token is revoked or Alloy dies, every rule goes quiet instead of firing.
-  Silence is not health — glance at the Hosts dashboard for recent data.
-  ([infrastructure#40](https://github.com/Blueprint-Agency/infrastructure/issues/40))
+One known blind spot, worth remembering at 2am:
+
 - **A stack whose files changed in a *failed* deploy is never re-synced by later
   deploys**, so a config fix can sit in the infra repo unapplied while the rules
   that depend on it match nothing.
@@ -313,4 +318,4 @@ for restore.
 | Loki logs | 50 GB / 14 days retention | fine; `logging:` caps (json-file, 10m × 3) on every booking service keep the host's own disk bounded |
 | Metric series | 10k | fine |
 | Faro sessions | 50k / month | fine |
-| Synthetic check executions | **100k / month**, counted per probe per run | **over.** The full set is ~1.43M/month at 3 probes × 60s, hidden by a Pro trial ending **2026-09-27**. A shape that fits: the two `/health` checks every 2 minutes, the other names every 15, one probe each (~80k). Needs a decision before that date. |
+| Synthetic check executions | **100k / month**, counted per probe per run | fine: 72,000 a month (2026-12-26). The two `/health` checks run every 2 minutes and the other ten names every 15, from one probe each. |
