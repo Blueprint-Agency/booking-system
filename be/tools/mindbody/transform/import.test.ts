@@ -119,9 +119,10 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     config.history = { from: '2026-06-01', purchases }
   }
 
-  async function importZip(tenantId: string, zip: Buffer) {
+  async function importZip(tenantId: string, zip: Buffer, fields: Record<string, string> = {}) {
     const form = new FormData()
     form.append('archive', new File([new Uint8Array(zip)], 'studio.zip', { type: 'application/zip' }))
+    for (const [name, value] of Object.entries(fields)) form.append(name, value)
     const res = await harness.app.request(`/api/v1/platform/tenants/${tenantId}/import`, {
       method: 'POST',
       headers: operator,
@@ -1102,6 +1103,93 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     // What the archive does say still lands.
     assert.equal(settings!.display_name, 'Mindbody Fixture Studio')
     assert.equal(settings!.mail_reply_to, 'owner@example.test')
+  })
+
+  test('the import writes the logo and Business details the config names, and keeps the Tenant\'s own where it names none', async () => {
+    const detailsOf = async (tenantId: string) => {
+      const [row] = await harness.db.execute<Record<string, unknown>>(sql`
+        SELECT logo_url, business_name, receipt_prefix, receipt_registration_number, receipt_address, receipt_footer
+        FROM tenant_settings WHERE tenant_id = ${tenantId}`)
+      return Object.values(row!)
+    }
+    const own = ['https://cdn.example.test/own.png', 'Own Name Pte Ltd', 'OWN', '200000001A', '1 Own Lane', 'Own footer']
+    const setOwn = (tenantId: string) =>
+      harness.db.execute(sql`
+        UPDATE tenant_settings SET logo_url = ${own[0]}, business_name = ${own[1]}, receipt_prefix = ${own[2]},
+          receipt_registration_number = ${own[3]}, receipt_address = ${own[4]}, receipt_footer = ${own[5]}
+        WHERE tenant_id = ${tenantId}`)
+
+    const silent = await transformedStudio()
+    await setOwn(silent.tenant.id)
+    assert.equal((await importZip(silent.tenant.id, silent.zip)).status, 200)
+    assert.deepEqual(await detailsOf(silent.tenant.id), own)
+
+    const named = await transformedStudio()
+    await setOwn(named.tenant.id)
+    Object.assign(named.archive.rows.tenant_settings![0]!, {
+      logo_url: `https://cdn.example.test/t/${named.tenant.id}/branding/logo.png`,
+      business_name: 'Fixture Studio Pte Ltd',
+      receipt_registration_number: '209912345N',
+    })
+    const { packArchive } = await import('../../../src/services/tenants/transfer-archive')
+    assert.equal((await importZip(named.tenant.id, await packArchive(named.archive))).status, 200)
+    assert.deepEqual(await detailsOf(named.tenant.id), [
+      `https://cdn.example.test/t/${named.tenant.id}/branding/logo.png`,
+      'Fixture Studio Pte Ltd',
+      'OWN',
+      '209912345N',
+      '1 Own Lane',
+      'Own footer',
+    ])
+  })
+
+  test('the ClassPass switch and Location names arrive with the import; a replace keeps the address Gmail forwards to', async () => {
+    const studio = await transformedStudio(config => {
+      config.classpass = { enabled: true, locations: { 'Fixture Studio-Main Hall': 'location-1', 'Fixture Studio – Riverside': 'location-2' } }
+    })
+    const settingsNow = async () =>
+      (await harness.db.select().from(schema.classpassSettings).where(eq(schema.classpassSettings.tenantId, studio.tenant.id)))[0]!
+    const namesNow = async () =>
+      (
+        await harness.db
+          .select({ name: schema.classpassLocationMappings.locationName, location: schema.locations.name })
+          .from(schema.classpassLocationMappings)
+          .innerJoin(schema.locations, eq(schema.locations.id, schema.classpassLocationMappings.locationId))
+          .where(eq(schema.classpassLocationMappings.tenantId, studio.tenant.id))
+      ).sort((a, b) => a.name.localeCompare(b.name))
+    const names = [
+      { name: 'fixture studio - main hall', location: 'Main Hall' },
+      { name: 'fixture studio - riverside', location: 'Riverside' },
+    ]
+
+    const restored = await importZip(studio.tenant.id, studio.zip)
+    assert.equal(restored.status, 200, JSON.stringify(restored.body))
+    const first = await settingsNow()
+    assert.equal(first.enabled, true)
+    assert.notEqual(first.addressToken, studio.archive.rows.classpass_settings![0]!.address_token, 'a new studio gets an address of its own')
+    assert.deepEqual(await namesNow(), names)
+
+    // Gmail is set up on that address, and the studio is built again.
+    await harness.db
+      .update(schema.classpassSettings)
+      .set({ gmailConfirmationCode: '123456789', gmailConfirmationAt: new Date() })
+      .where(eq(schema.classpassSettings.tenantId, studio.tenant.id))
+    const before = await settingsNow()
+    const replaced = await importZip(studio.tenant.id, studio.zip, { mode: 'replace', confirm_slug: studio.slug })
+    assert.equal(replaced.status, 200, JSON.stringify(replaced.body))
+    assert.deepEqual(await settingsNow(), before, 'the address, its confirmation and the switch are left as they were')
+    assert.deepEqual(await namesNow(), names)
+
+    await assert.rejects(
+      transformedStudio(config => {
+        config.classpass = { enabled: true, locations: { 'A-B': 'location-1', 'a - b': 'location-9', 'A-B ': 'location-2', ' ': 'location-1' } }
+      }),
+      (err: Error) =>
+        /"location-9" names no Location/.test(err.message) &&
+        /"a - b" is listed twice/.test(err.message) &&
+        /"A-B " is listed twice/.test(err.message) &&
+        /a ClassPass name is blank/.test(err.message),
+    )
   })
 
   test('an import run 10 days after the download has invitations that are still valid', async () => {
