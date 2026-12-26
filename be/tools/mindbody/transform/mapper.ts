@@ -5,7 +5,8 @@ import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
 import type { StudioConfig } from './config'
 import { mapOtherEntities } from './entities'
-import { idsFor, secretToken } from './ids'
+import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
+import { idsFor, secretBytes, secretToken } from './ids'
 import { mapHistory, type MappedHistory } from './history'
 import { configLookups } from './lookups'
 import { mapPackages, memberHomes, type AccountBalance, type NotMigrated } from './packages'
@@ -265,12 +266,45 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     body_html: t.bodyHtml,
   }))
 
+  // The ClassPass switch and Location names. The address token is a stand-in the
+  // importer never writes: it gives a restored studio a fresh one, and a replace
+  // leaves the studio's whole settings row, address included, as it is.
+  const classpassSettings: Row[] = config.classpass
+    ? [
+        {
+          id: id('classpass', 'settings'),
+          tenant_id: tenantId,
+          address_token: secretBytes(config.secret, `classpass-address:${tenantId}`).toString('hex').slice(0, 32),
+          enabled: config.classpass.enabled,
+        },
+      ]
+    : []
+  const classpassLocations: Row[] = Object.entries(config.classpass?.locations ?? {}).map(([name, key]) => {
+    const locationName = normaliseClassPassLocation(name)
+    return {
+      id: id('classpass-location', locationName),
+      tenant_id: tenantId,
+      location_name: locationName,
+      location_id: ids.locations![key],
+    }
+  })
+
+  const details = config.studio.businessDetails
   const tenantSettings: Row[] = [
     {
       tenant_id: tenantId,
       display_name: config.studio.displayName,
-      // Mindbody holds no branding, so none is said: the importer keeps the
-      // logo, theme, copy and mail-from the super portal gave the Tenant.
+      logo_url: config.studio.logoUrl,
+      // Only the ones named are written at all: the importer clears a Business
+      // detail the archive carries as null, and leaves one it does not carry.
+      ...(details.businessName === null ? {} : { business_name: details.businessName }),
+      ...(details.receiptPrefix === null ? {} : { receipt_prefix: details.receiptPrefix }),
+      ...(details.registrationNumber === null ? {} : { receipt_registration_number: details.registrationNumber }),
+      ...(details.address === null ? {} : { receipt_address: details.address }),
+      ...(details.footer === null ? {} : { receipt_footer: details.footer }),
+      // Null here is "not said", and the importer keeps the Tenant's own: the
+      // logo above where none is named, and the theme, copy and mail-from,
+      // which neither Mindbody nor the config holds.
       mail_from_name: null,
       mail_reply_to: config.studio.mailReplyTo,
       copy: null,
@@ -686,6 +720,8 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     global_policy: globalPolicy,
     pt_booking_config: ptBookingConfig,
     feature_flags: featureFlags,
+    classpass_settings: classpassSettings,
+    classpass_location_mappings: classpassLocations,
     email_templates: emailTemplates,
     tenant_settings: tenantSettings,
   }

@@ -174,6 +174,37 @@ test('reply-to and footer in the answers reach the studio\'s settings and every 
   assert.ok(archive.rows.email_templates!.every(t => String(t.body_html).includes('1 Invented Lane')), 'the footer is on every email')
 })
 
+test('the logo and Business details in the answers reach the studio\'s settings; what they leave out is not said', async () => {
+  const reports = await readReports(path.join(FIXTURES, 'reports'))
+  const asOf = dateOfIso(AS_OF)
+  const facts = reportFacts(reports, asOf, { offSiteVenues: ANSWERS.offSiteVenues })
+  const settingsOf = async (studio: Partial<StudioAnswers['studio']>) => {
+    const answers = { ...ANSWERS, studio: { ...ANSWERS.studio, ...studio } }
+    const filledStudio = fillConfigs(starterConfig(reports, AS_OF), answers, facts, staffFacts(reports, asOf)).staging!.studio
+    // The fixture studio, with the two as fill writes them.
+    const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8'))
+    Object.assign(config.studio, { logoUrl: filledStudio.logoUrl, businessDetails: filledStudio.businessDetails })
+    const { archive } = await transformMindbody({ reportsDir: path.join(FIXTURES, 'reports'), config, tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a' })
+    return Object.fromEntries(Object.entries(archive.rows.tenant_settings![0]!).filter(([column]) => /^(logo_url|business_name|receipt_)/.test(column)))
+  }
+
+  const said = await settingsOf({
+    logoUrl: 'https://cdn.example.test/logo.png',
+    businessDetails: { businessName: ' Northwind Yoga Pte Ltd ', registrationNumber: '209912345N', address: '1 Invented Lane', receiptPrefix: 'NW' },
+  })
+  assert.deepEqual(said, {
+    logo_url: 'https://cdn.example.test/logo.png',
+    business_name: 'Northwind Yoga Pte Ltd',
+    receipt_prefix: 'NW',
+    receipt_registration_number: '209912345N',
+    receipt_address: '1 Invented Lane',
+  }, 'a detail not given is not carried at all: carried as null, the importer would clear the Tenant\'s own')
+  assert.deepEqual(await settingsOf({}), { logo_url: null })
+
+  await assert.rejects(settingsOf({ businessDetails: { receiptPrefix: 'NW 1' } }), /receiptPrefix.*up to 10 letters or digits/)
+  await assert.rejects(settingsOf({ businessDetails: { uen: '1' } as never }), /businessDetails/, 'a misspelt field is refused, not dropped')
+})
+
 test('the Cancellations report proposes the class cancellation window: the cut-off between members\' early and late cancels', async () => {
   // The fixture's members cancel late 90 minutes before a class, and early a day and more before one.
   const { facts, configs } = await filled()

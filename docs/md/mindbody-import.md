@@ -33,7 +33,7 @@ the freeze — decisions 11 and 12 are fixed **in Mindbody**, so they have to be
 
 | # | Decision | What the studio provides | Default if they have no view |
 |---|---|---|---|
-| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`) | — (required) |
+| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`). Optionally its Business details, which its Receipts print (`answers.json` `studio.businessDetails`: `businessName`, `registrationNumber`, `address`, `footer`, `receiptPrefix`), and its logo (`studio.logoUrl`: the hosted URL, once it is uploaded on the portal's Business details page) | — (required); a Business detail or logo not given leaves the studio's own as it is |
 | 2 | Locations | Name, address, phone for each | — (required) |
 | 3 | Rooms | Which Mindbody room spellings are one Room; capacity of each; which "rooms" are really off-site venues | Off-site venues dropped from Rooms |
 | 4 | Class capacity | Seats per class, per Room, with exceptions per class name | Room capacity |
@@ -54,6 +54,13 @@ the freeze — decisions 11 and 12 are fixed **in Mindbody**, so they have to be
 | 19 | Class Series | Which weekly classes repeat, and the term end date to extend to | Proposed from the last 4 weeks |
 | 20 | Cutover timing | Freeze start, launch date, the date Mindbody may be cancelled | — (required) |
 | 21 | Waitlists | Every class has a waitlist; its length, from 0, is a figure staff type in the portal. Optionally, a figure for classes still to come (`waitlist.capacity`) and Class Types that take another (`waitlist.classTypes`, by name). `answers.json` `waitlist`, filled into the config by `fill`. Never open: `transform` does not wait on it | Switch on, every class at 0 until staff set a figure |
+
+A studio that takes ClassPass bookings also gives its **ClassPass** setup (`answers.json` `classpass`:
+`enabled`, and `locations`, the Location key each name in ClassPass's emails is), copied from the
+portal's ClassPass page. Never open: left out, nothing is said. A **replace** keeps the studio's
+ClassPass address, Gmail confirmation and switch, but deletes its Location names with the rows they
+point at, so without this every ClassPass booking afterwards waits in review. A **new** studio is given
+an address of its own, which its Gmail has to be pointed at once.
 
 The studio's own answers — its slug, its Locations, its owner's email — live in the studio's
 private folder outside the repository (`studio/answers.json` and the configs filled from it; see section 2).
@@ -604,7 +611,10 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
 - `fill` proposes `policy.classWindowHours` from the Cancellations report: the smallest whole
   hour that parts the members' own early cancels from their late ones. `fill` prints it, with how
   many cancels were on the wrong side of it; with no early or no late self-cancel, the config's
-  own value stands. `studio.mailReplyTo` and `studio.emailFooter` come from `answers.json`.
+  own value stands. `studio.mailReplyTo`, `studio.emailFooter`,
+  `studio.logoUrl` and `studio.businessDetails` come from `answers.json`. An uploaded logo is one
+  Tenant's file: imported into another Tenant (staging, a new studio) it is left out, and is
+  uploaded there by hand.
 - Same reports + same config + same Tenant id → the same zip, byte for byte. Row ids are
   UUID v5 of the Tenant id and the Mindbody key; invitation tokens are keyed by the config's
   `secret`, which `starter` writes once at random.
