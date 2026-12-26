@@ -417,8 +417,9 @@ function StaffView() {
       await refresh();
       void refreshAttention();
     } catch (err) {
+      const said = err instanceof ApiError ? (err.body as { message?: string } | null)?.message : undefined;
       const msg = err instanceof ApiError ? `Resend failed (HTTP ${err.status}).` : "Resend failed.";
-      toast.error(msg);
+      toast.error(said ?? msg);
     } finally {
       setBusyInviteId(null);
     }

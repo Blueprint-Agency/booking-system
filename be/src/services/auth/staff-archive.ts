@@ -20,7 +20,7 @@
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
-import { staffUsers } from '../../db/schema/identity'
+import { staffInvitations, staffUsers } from '../../db/schema/identity'
 import { joinName } from '../../lib/name'
 import {
   BadRequestError,
@@ -173,6 +173,8 @@ export async function archiveStaff(input: ArchiveStaffInput): Promise<StaffUserR
 
 /**
  * Unarchive a staff user — flip status back to 'active' and clear archived_at.
+ * Someone archived before they accepted their invitation goes back to 'pending':
+ * unarchiving reopens the invitation, and only accepting it makes them active.
  * Refuses if already active, soft-deleted, or pending (never been activated).
  */
 export async function unarchiveStaff(input: {
@@ -198,11 +200,25 @@ export async function unarchiveStaff(input: {
     throw new BadRequestError('staff_not_archived', { status: target.status })
   }
 
+  const [unaccepted] = target.acceptedAt
+    ? []
+    : await db
+        .select({ id: staffInvitations.id })
+        .from(staffInvitations)
+        .where(
+          and(
+            eq(staffInvitations.tenantId, tenantId),
+            eq(staffInvitations.staffUserId, target.id),
+            eq(staffInvitations.status, 'pending'),
+          ),
+        )
+        .limit(1)
+
   const now = new Date()
   const [updated] = await db
     .update(staffUsers)
     .set({
-      status: 'active',
+      status: unaccepted ? 'pending' : 'active',
       archivedAt: null,
       archivedByStaffId: null,
       updatedAt: now,
