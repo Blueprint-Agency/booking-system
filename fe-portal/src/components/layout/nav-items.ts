@@ -3,6 +3,7 @@ import {
   Banknote,
   Briefcase,
   CalendarDays,
+  DoorOpen,
   HandHeart,
   Mail,
   Package,
@@ -19,9 +20,10 @@ export type NavScope = "global" | "workspace" | "both";
 export type NavGroup = "Money" | "Packages" | "Team" | "Settings";
 
 /**
- * Where an item sits. "Location" and "Studio" are the everyday pages, always in
- * view: the first under the location switcher that filters them, the second
- * below it, the same whichever location is picked. The rest fold away.
+ * Where an item sits. "Location" and "Studio" are always in view: the first is
+ * every page the location switcher filters, right under it, the second the
+ * everyday pages that are the same whichever location is picked. The rest fold
+ * away, and none of them changes with the switcher.
  */
 export type NavPlace = "Location" | "Studio" | NavGroup;
 
@@ -30,32 +32,28 @@ export type NavCounts = AttentionSummary["by_group"];
 export interface NavItem {
   label: string;
   href: string;
-  /** Everyday pages have one; inside a group the group's own icon is enough. */
+  /** Pages always in view have one; inside a group the group's own icon is enough. */
   icon?: LucideIcon;
   group: NavPlace;
-  /** Role visibility (see `visibleToRole`): studio admins see every scope. NOT location filtering. */
+  /** Role visibility (see `visibleToRole`): studio admins see every scope. NOT location filtering, which is `group`. */
   scope: NavScope;
-  /**
-   * True when the page's data changes with the location switcher. On a phone the
-   * switcher is in the top bar on these pages only (`followsLocation`). Distinct
-   * from `scope`, which is about role visibility.
-   */
-  workspaceScoped?: boolean;
   /** The attention count shown beside it. */
   badge?: keyof NavCounts;
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  // --- Every day, at the active location ---
-  { group: "Location", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace", workspaceScoped: true },
-  { group: "Location", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", workspaceScoped: true, badge: "check_in" },
+  // --- At the active location: every page the switcher filters, and no other ---
+  { group: "Location", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace" },
+  { group: "Location", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", badge: "check_in" },
   // PT Requests IS location-scoped: pt_requests.location_id is set at request time
   // (the client picks a studio), so both this list and its count filter by the
   // active location. Contrast Corporate Requests, which has none until scheduled.
-  { group: "Location", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", workspaceScoped: true, badge: "pt_requests" },
+  { group: "Location", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", badge: "pt_requests" },
   // ClassPass: its review queue and bookings are the active location's, and so is its
   // count. Its Setup tab is the studio's.
-  { group: "Location", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", workspaceScoped: true, badge: "classpass" },
+  { group: "Location", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", badge: "classpass" },
+  // Set up once, but each location has its own, so it is here and not in Settings.
+  { group: "Location", label: "Rooms", href: "/admin/rooms", icon: DoorOpen, scope: "both" },
 
   // --- Every day, the whole studio ---
   // The page is /admin/customers; the API behind it stays /portal/admin/clients.
@@ -97,7 +95,6 @@ export const NAV_ITEMS: NavItem[] = [
 
   // --- Settings: set up once, changed now and then ---
   { group: "Settings", label: "Class Types", href: "/admin/class-types", scope: "global" },
-  { group: "Settings", label: "Rooms", href: "/admin/rooms", scope: "both", workspaceScoped: true },
   // What the studio sells packages under (Yoga, Pilates).
   { group: "Settings", label: "Entities", href: "/admin/entities", scope: "global" },
   { group: "Settings", label: "Global Policy", href: "/admin/policy", scope: "global" },
@@ -108,7 +105,6 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Settings", label: "PayNow settings", href: "/admin/paynow-settings", scope: "global" },
   // Which of the studio's emails go out: a switch each, locked ones shown.
   { group: "Settings", label: "Emails", href: "/admin/emails", scope: "global" },
-  { group: "Settings", label: "Features", href: "/admin/feature-flags", scope: "global" },
 ];
 
 export const NAV_GROUPS: { group: NavGroup; icon: LucideIcon }[] = [
@@ -129,9 +125,12 @@ export function groupOf(pathname: string): NavGroup | null {
   return NAV_GROUPS.find((g) => g.group === place)?.group ?? null;
 }
 
-/** Whether the page at `pathname` shows only the location picked in the switcher. */
+/**
+ * Whether the page at `pathname` shows only the location picked in the switcher.
+ * On a phone the switcher is in the top bar on these pages only.
+ */
 export function followsLocation(pathname: string): boolean {
-  return NAV_ITEMS.some((item) => item.workspaceScoped && isCurrent(item, pathname));
+  return NAV_ITEMS.some((item) => item.group === "Location" && isCurrent(item, pathname));
 }
 
 /** Everything waiting on these items: what a closed group shows, so folding it hides no work. */

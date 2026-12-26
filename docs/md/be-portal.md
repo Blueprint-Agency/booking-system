@@ -453,7 +453,7 @@ The studio's emails and their switches (#467, admin-restructure §16). Studio ad
 ### `feature-flags.ts`
 | Method | Path | Effect |
 |---|---|---|
-| GET | `/feature-flags` | List rows. A key with no row is off. Known keys: `waitlist_enabled` (class waitlists, spec-waitlist §8 — members can join a full class's line; off, joins are refused and existing lines still promote and can be worked). The portal's Features screen lists every known key with a one-line description. |
+| GET | `/feature-flags` | List rows. A key with no row is off. Known keys: `waitlist_enabled` (class waitlists, spec-waitlist §8 — members can join a full class's line; off, joins are refused and existing lines still promote and can be worked). The portal sets it on the Global Policy page. |
 | PATCH | `/feature-flags/:key` | `{ enabled: bool }`. Updates DB + invalidates `lib/feature-flags-cache.ts` (process-local). Multi-instance deployments require pub/sub trigger — deferred. |
 
 ### `settings.ts`
