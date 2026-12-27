@@ -47,7 +47,6 @@ export default function BillingDetailsPage() {
     <div>
       <AccountPageHeader
         title="Billing details"
-        description="The names and addresses your receipts are made out to. Keep up to three — yourself, your company — and choose one at checkout."
         action={
           !loading && !failed && sets.length > 0 && !full ? (
             <button type="button" onClick={() => setSheet({ mode: "add" })} className={BTN_PRIMARY}>

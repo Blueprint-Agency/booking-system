@@ -63,6 +63,11 @@ point at, so without this every ClassPass booking afterwards waits in review. A 
 opened its ClassPass page has no switch to keep: after a replace, turn it on there. A **new** studio is given
 an address of its own, which its Gmail has to be pointed at once.
 
+A studio that takes **PayNow** itself also gives the WhatsApp number members message once they have
+paid (`answers.json` `paynow.whatsappNumber`, with its country code). A first import writes it and
+leaves PayNow off, because it needs the studio's QR: upload it on the portal's PayNow page and turn it
+on there. A **replace** keeps the studio's PayNow settings, QR included.
+
 The studio's own answers — its slug, its Locations, its owner's email — live in the studio's
 private folder outside the repository (`studio/answers.json` and the configs filled from it; see section 2).
 None of them belongs in this repository.
@@ -750,7 +755,7 @@ rehearsal passed and the preflight has been answered.
    keeps it, and their second factor; a person new in this build gets a login with no password, as
    on a first import. **Anyone not in the new build loses their login on the Tenant** — an account
    registered on it by hand for a test included — with its password and sessions.
-   Branding, settings, payment account and status are left as they were: a replace never opens a
+   Branding, settings, payment account, PayNow settings, ClassPass address and status are left as they were: a replace never opens a
    suspended Tenant, so reactivate it by hand if that is the next step. From a script, the same
    is `POST /api/v1/platform/tenants/<id>/import` with `mode=replace` and `confirm_slug=<slug>`
    beside the `archive` file.

@@ -330,10 +330,7 @@ export default function PrivateSessionsPage() {
             )}
             {view === "archived" &&
               (archived.length === 0 ? (
-                <EmptyState
-                  title="No archived PT packages"
-                  description="Archived PT packages will appear here."
-                />
+                <EmptyState title="No archived PT packages" />
               ) : (
                 <PackageGroup
                   title="Archived"

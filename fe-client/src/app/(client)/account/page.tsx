@@ -69,7 +69,7 @@ function AccountMenu() {
         </Link>
         <nav aria-label="Account">
           <ul className="divide-y divide-ink/5">
-            {ACCOUNT_SECTIONS.map(({ href, label, hint, icon: Icon }) => (
+            {ACCOUNT_SECTIONS.map(({ href, label, icon: Icon }) => (
               <li key={href}>
                 <Link
                   href={href}
@@ -78,10 +78,7 @@ function AccountMenu() {
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/8 text-accent-deep">
                     <Icon className="h-[18px] w-[18px]" />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-ink">{label}</span>
-                    <span className="block text-xs text-muted truncate">{hint}</span>
-                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-semibold text-ink">{label}</span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
                 </Link>
               </li>
