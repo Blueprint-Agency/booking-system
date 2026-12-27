@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm'
-import { db, withTenant } from '../../db'
+import { db, outsideTenant, withTenant } from '../../db'
 import { tenantImports, tenants, type TenantImportRow } from '../../db/schema/tenancy'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
@@ -37,11 +37,11 @@ import { ArchiveError, unpackArchive } from './transfer-archive'
  * writes every row in one transaction, so a job that died part-way wrote
  * nothing, and the message can say so.
  *
- * Every read and write here opens its own `withTenant`. Progress is written
- * from *inside* the import's transaction, and a write through that
- * transaction's `db` would be invisible to the page until the commit — which is
- * the whole of the time the page wants to see it. `withTenant` always opens a
- * fresh transaction on its own pooled connection, so these commit at once.
+ * Every read and write here opens its own `withTenant`. Progress is reported
+ * from *inside* the import's transaction, and a write that joined it would be
+ * invisible to the page until the commit — which is the whole of the time the
+ * page wants to see it. So `ProgressWriter` writes through `outsideTenant`, on a
+ * connection of its own, and each write commits at once.
  */
 
 type ImportStatus = 'uploading' | 'processing' | 'succeeded' | 'failed'
@@ -651,7 +651,7 @@ class ProgressWriter {
     if (!patch) return
     this.lastWrite = Date.now()
     this.chain = this.chain
-      .then(() => patchJob(this.tenantId, this.jobId, patch))
+      .then(() => outsideTenant(() => patchJob(this.tenantId, this.jobId, patch)))
       .catch(err => logger.warn({ err, jobId: this.jobId }, 'tenant import: progress not written'))
   }
 

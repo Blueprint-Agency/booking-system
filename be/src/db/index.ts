@@ -24,13 +24,28 @@ const url = process.env.DATABASE_APP_URL
 // Invariant: boot-time configuration — the process does not start without it.
 if (!url) throw new Error('DATABASE_APP_URL is required')
 
-const client = postgres(url)
+/**
+ * How many connections this process may hold. A request holds one from start to
+ * finish, its call to the payment provider included, so this is how many are
+ * served at once; the rest wait their turn. A deploy's smoke container has a
+ * pool of its own beside the live server's, and both must fit in Postgres's
+ * default of 100 connections.
+ */
+const POOL_SIZE = 20
+
+const client = postgres(url, { max: POOL_SIZE })
 const pool = drizzle(client, { schema })
 
 type Db = PostgresJsDatabase<typeof schema>
 /** Work to run once the transaction a scope opened has committed. */
 type AfterCommitWork = () => Promise<unknown> | unknown
-type TenantScope = { tenantId: string; tx: Db; afterCommit: AfterCommitWork[] }
+type TenantScope = {
+  tenantId: string
+  tx: Db
+  afterCommit: AfterCommitWork[]
+  /** Shared by a scope and its savepoints: no longer open once the transaction has ended. */
+  transaction: { open: boolean }
+}
 
 const scope = new AsyncLocalStorage<TenantScope>()
 
@@ -48,6 +63,17 @@ const scope = new AsyncLocalStorage<TenantScope>()
  * another studio's data, the precise failure the policies exist to prevent.
  * `src/test/rls.test.ts` pins that down.
  *
+ * **Inside an open context for the same Tenant, it is a savepoint of that one**,
+ * on the connection already held. A second connection would be one the caller
+ * waits for while keeping its own: with every connection held that way, none is
+ * ever given back and the whole API stops. `fn` failing takes back what `fn`
+ * wrote and nothing else, and its `afterCommit` work waits for the outermost
+ * commit. A context for another Tenant, or on an isolation level of its own,
+ * cannot be a savepoint, so asking for one there throws. Await it where it is
+ * opened: a savepoint left running beside the code around it takes that code's
+ * writes back with its own. Work that must run beside it goes through
+ * `outsideTenant`.
+ *
  * The cost is that a request holds a pooled connection for its whole life,
  * including any Stripe or mail call inside it. That is the price of a database
  * that can refuse a cross-tenant read; if it starts to bite, the fix is to move
@@ -60,7 +86,19 @@ export async function withTenant<T>(
   fn: () => Promise<T>,
   options: { isolation?: 'repeatable read' } = {},
 ): Promise<T> {
+  const outer = scope.getStore()
+  // Work left running after its context ended still carries that context's
+  // store. Its transaction is gone, so the work opens one of its own.
+  if (outer?.transaction.open) {
+    // Invariant: code acting for one studio never opens another's context.
+    if (outer.tenantId !== tenantId) throw new Error('withTenant called inside another Tenant context')
+    // Invariant: Postgres takes an isolation level only before a transaction's first query.
+    if (options.isolation) throw new Error('withTenant cannot set the isolation level of an open context')
+    return savepoint(outer)(() => fn())
+  }
+
   const work: AfterCommitWork[] = []
+  const transaction = { open: true }
   const result = await pool.transaction(async tx => {
     // Before anything else, because Postgres refuses SET TRANSACTION once the
     // transaction has run a query — and `set_config` below is a query.
@@ -76,12 +114,30 @@ export async function withTenant<T>(
       await tx.execute(sql`set transaction isolation level repeatable read`)
     }
     await tx.execute(sql`select set_config('app.tenant_id', ${tenantId}, true)`)
-    return scope.run({ tenantId, tx: tx as unknown as Db, afterCommit: work }, fn)
+    try {
+      return await scope.run({ tenantId, tx: tx as unknown as Db, afterCommit: work, transaction }, fn)
+    } finally {
+      transaction.open = false
+    }
   })
   // Committed. A transaction that threw never reaches here, so its work is
   // dropped with it.
   await runAfterCommit(tenantId, work)
   return result
+}
+
+/**
+ * Run `fn` as if no Tenant context were open, so a `withTenant` inside it takes
+ * a connection of its own and commits at once, whatever the transaction around
+ * it goes on to do.
+ *
+ * For background work started inside a context that nobody in it waits for: an
+ * import's progress, which the page must read before the import commits. Never
+ * for work the open context awaits. That would hold one connection while
+ * waiting for another, which is how the pool runs dry for good.
+ */
+export function outsideTenant<T>(fn: () => T): T {
+  return scope.exit(fn)
 }
 
 /**
