@@ -22,6 +22,8 @@ export interface PtPickable {
   entityId?: string | null;
   /** The studio is refunding it: it can't pay for anything new. */
   refundInProgress?: boolean;
+  /** Their bank is disputing its payment: it can't pay for anything until that is decided. */
+  paymentDisputed?: boolean;
   boundInstructor: { id: string; name: string } | null;
 }
 
@@ -124,13 +126,15 @@ export function ptPickRows<P extends PtPickable>(
       const entityMismatch = !ptPackageFitsEntity(pkg.entityId, classTypeEntityId);
       const reason = pkg.refundInProgress
         ? "Being refunded"
-        : entityMismatch
-          ? "Not for the class type you picked — choose another class type, or Any"
-          : left < cost
-            ? `Only ${sessionsWord(left)} left — this request needs ${cost}`
-            : latestStart !== null && end !== null && latestStart > end
-              ? `Runs until ${ptEndLabel(end, timezone)}, before one of your times`
-              : null;
+        : pkg.paymentDisputed
+          ? "On hold: payment disputed"
+          : entityMismatch
+            ? "Not for the class type you picked — choose another class type, or Any"
+            : left < cost
+              ? `Only ${sessionsWord(left)} left — this request needs ${cost}`
+              : latestStart !== null && end !== null && latestStart > end
+                ? `Runs until ${ptEndLabel(end, timezone)}, before one of your times`
+                : null;
       return { pkg, eligible: reason === null, reason, meta, entityMismatch };
     });
 }

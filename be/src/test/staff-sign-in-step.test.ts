@@ -224,7 +224,7 @@ describe('staff email-first sign-in', { skip: integrationTestsEnabled ? false : 
     await staffAt(one, email, await authUserId(email, true), 'active')
     const staff = await staffAt(two, email, await authUserId(email, false, two), 'pending', -60_000)
 
-    // Not arrived, and no password here: the uniform answer, and nothing mailed.
+    // Not arrived, and no password here: nothing is mailed until an admin resends.
     assert.deepEqual(await step(two, email), { next: 'link_sent' })
     assert.equal(mailsTo(email).length, 0)
 
@@ -274,16 +274,109 @@ describe('staff email-first sign-in', { skip: integrationTestsEnabled ? false : 
     assert.equal(mailsTo(email).length, 3, 'three links per email per window, and no refusal to tell them apart')
   })
 
-  test('an address that is not staff here answers the same, and is mailed nothing', async () => {
-    const stranger = at('stranger')
-    assert.deepEqual(await step(one, stranger), { next: 'link_sent' })
-    assert.equal(mailsTo(stranger).length, 0)
+  const forgotPassword = async (tenant: { slug: string }, email: string) =>
+    expectStatus(
+      await post('/api/v1/auth/staff/request-password-reset', tenant, {
+        email,
+        redirectTo: `${frontendOrigin('staff', tenant)}/login`,
+      }),
+      200,
+    )
 
-    // Staff at another studio only: their password is that studio's, so
-    // here they are an unknown address like any other.
+  /** The email step tells this address it is not registered at `tenant`. */
+  const assertNotRegistered = async (tenant: { slug: string }, email: string) => {
+    const body = await expectStatus(await post('/api/v1/public/staff/sign-in-step', tenant, { email }), 404)
+    assert.equal(body.error, 'account_not_found')
+  }
+
+  test('STF-58 an outsider who tries the sign-in form, "Forgot password" and sign-up is told they are not registered, mailed nothing and gets no account', async () => {
+    const outsider = at('outsider')
+    await assertNotRegistered(one, outsider)
+    await forgotPassword(one, outsider)
+    const signUp = await post('/api/v1/auth/staff/sign-up/email', one, {
+      email: outsider,
+      password: NEW_PASSWORD,
+      name: 'Outsider',
+    })
+    assert.ok(signUp.status >= 400 && signUp.status < 500, await signUp.clone().text())
+
+    assert.equal(mailsTo(outsider).length, 0)
+    assert.equal(await staffRow(one.id, outsider), null)
+    const logins = await harness.db
+      .select({ id: schema.staffAuthUsers.id })
+      .from(schema.staffAuthUsers)
+      .where(eq(schema.staffAuthUsers.email, outsider))
+    assert.deepEqual(logins, [])
+  })
+
+  test('STF-59 archived and deleted staff are not registered at the email step, and "Forgot password" mails them no link', async () => {
+    const current = at('stayed')
+    await staffAt(one, current, await authUserId(current, true), 'active')
+    const answer = await forgotPassword(one, current)
+    assert.equal(mailsTo(current).length, 1, 'staff who are still here get theirs')
+
+    const email = at('left')
+    const staff = await staffAt(one, email, await authUserId(email, true), 'active')
+    const setStaff = (values: Partial<typeof schema.staffUsers.$inferInsert>) =>
+      harness.db.update(schema.staffUsers).set(values).where(eq(schema.staffUsers.id, staff.id))
+
+    await setStaff({ status: 'archived', archivedAt: new Date() })
+    assert.deepEqual(await forgotPassword(one, email), answer)
+    await assertNotRegistered(one, email)
+    assert.equal(mailsTo(email).length, 0, 'archived')
+
+    await setStaff({ deletedAt: new Date() })
+    assert.deepEqual(await forgotPassword(one, email), answer)
+    await assertNotRegistered(one, email)
+    assert.equal(mailsTo(email).length, 0, 'deleted')
+  })
+
+  test('STF-62 an archive that commits while the invitee is resetting their password wins', async () => {
+    const email = at('archived-mid-reset')
+    const staff = await staffAt(one, email, await authUserId(email, false), 'pending')
+    assert.deepEqual(await step(one, email), { next: 'link_sent' })
+    const token = resetTokenFor(email)
+
+    let resetting!: Promise<unknown>
+    await harness.db.transaction(async tx => {
+      await tx.update(schema.staffUsers).set({ status: 'archived' }).where(eq(schema.staffUsers.id, staff.id))
+      resetting = resetPassword(one, token)
+      // Long enough for the request to reach the row this transaction holds.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    })
+    await resetting
+    assert.equal((await staffRow(one.id, email))?.status, 'archived')
+    assert.equal(await invitationStatus(staff.id), 'pending')
+  })
+
+  test('STF-63 when the address limit stops a link being mailed, the step says so rather than "link_sent"', async () => {
+    // One address, as a studio's wifi is: the pool mails it so many links a minute.
+    const wifi = { ...portalHeaders(one), 'Content-Type': 'application/json' }
+    const refused: string[] = []
+    for (let i = 0; i < 8; i++) {
+      const email = at(`wifi-${i}`)
+      await staffAt(one, email, await authUserId(email, false), 'active')
+      const res = await harness.app.request('/api/v1/public/staff/sign-in-step', {
+        method: 'POST',
+        headers: wifi,
+        body: JSON.stringify({ email }),
+      })
+      if (res.status === 200) {
+        assert.equal(mailsTo(email).length, 1, `${email} was told a link is on its way`)
+        continue
+      }
+      assert.equal(((await res.json()) as { error: string }).error, 'password_link_refused')
+      assert.equal(mailsTo(email).length, 0)
+      refused.push(email)
+    }
+    assert.ok(refused.length > 0 && refused.length < 8, `${refused.length} of 8 refused`)
+  })
+
+  test('STF-58 staff at another studio only are not registered here, and are mailed nothing', async () => {
+    // Their password is that studio's, so here they are an unknown address like any other.
     const elsewhere = at('elsewhere')
     await staffAt(one, elsewhere, await authUserId(elsewhere, true), 'active')
-    assert.deepEqual(await step(two, elsewhere), { next: 'link_sent' })
+    await assertNotRegistered(two, elsewhere)
     assert.equal(mailsTo(elsewhere).length, 0)
   })
 })

@@ -15,6 +15,7 @@ import {
   stripePaymentKindEnum,
   stripePaymentStatusEnum,
 } from '../enums'
+import type { PartRefund } from '../../services/billing/part-refunds'
 import type { PurchaseLine } from '../../services/billing/purchase-lines'
 import type { ReceiptPayment } from '../../services/receipts/snapshot'
 import type { BillingAddress } from '../../services/billing-details/address'
@@ -147,7 +148,12 @@ export const purchases = pgTable(
     // unfinished purchases come off `clientCreatedIdx` below, which already
     // leads with the two columns that query filters on and ends with the one it
     // orders by — so part payment needed no index of its own.
-    statusIdx: index('purchases_status_idx').on(table.tenantId, table.status),
+    // The status is in the `where` because an enum column cannot narrow a lookup
+    // behind Row-Level Security (see `bookings_check_in_pending_idx`).
+    openIdx: index('purchases_open_idx').on(table.tenantId).where(sql`${table.status} = 'open'`),
+    refundedIdx: index('purchases_refunded_idx')
+      .on(table.tenantId, table.refundedAt)
+      .where(sql`${table.status} = 'refunded'`),
     // Scoped to the Tenant for the same reason `stripe_payments_intent_unique`
     // is (migration 0040): a studio's archive restored beside its source keeps
     // the provider's identifiers in both.
@@ -371,6 +377,20 @@ export const stripePayments = pgTable(
      * refund made on the provider's own dashboard never sets it.
      */
     refundRequestedAt: timestamp('refund_requested_at', { withTimezone: true }),
+    /**
+     * Money that went back without returning the whole payment: each **Part
+     * Refund** made on the provider's dashboard, and each Dispute lost for less
+     * than the payment. Oldest first, each dated the day it happened so Finance
+     * never restates a closed month. A Part Refund ends nothing the payment bought.
+     */
+    partRefunds: jsonb('part_refunds').$type<PartRefund[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The provider's id for the **Dispute** the member's bank opened on this payment. The latest, if it had several. */
+    disputeId: text('dispute_id'),
+    /** The provider's own word for where that Dispute stands (`needs_response`, `under_review`, `won`, `lost`). */
+    disputeStatus: text('dispute_status'),
+    disputedAt: timestamp('disputed_at', { withTimezone: true }),
+    /** When the provider stops taking the studio's answer to it. */
+    disputeDueAt: timestamp('dispute_due_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   table => ({
@@ -390,6 +410,11 @@ export const stripePayments = pgTable(
     clientCreatedIdx: index('stripe_payments_client_created_idx').on(table.tenantId, table.clientId, table.createdAt),
     // Every recompute of a Balance reads a Purchase's payments by this.
     purchaseIdx: index('stripe_payments_purchase_idx').on(table.tenantId, table.purchaseId),
+    // The few payments a Refund ever touched: what the bell and Finance ask
+    // after, out of every payment the studio took.
+    refundIdx: index('stripe_payments_refund_idx')
+      .on(table.tenantId, table.purchaseId)
+      .where(sql`${table.status} = 'refunded' OR ${table.refundRequestedAt} IS NOT NULL`),
   }),
 )
 
@@ -541,6 +566,8 @@ export const receipts = pgTable(
     numberUnique: uniqueIndex('receipts_number_unique').on(table.tenantId, table.number),
     displayNumberUnique: uniqueIndex('receipts_display_number_unique').on(table.tenantId, table.displayNumber),
     clientIssuedIdx: index('receipts_client_issued_idx').on(table.tenantId, table.clientId, table.issuedAt),
+    // The studio's list, newest first, a page at a time.
+    issuedIdx: index('receipts_issued_idx').on(table.tenantId, table.issuedAt, table.number),
   }),
 )
 

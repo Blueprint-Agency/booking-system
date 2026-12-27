@@ -12,6 +12,7 @@ import {
 } from './harness'
 import { isoWeekday, localDateOf } from '../services/schedule/series-dates'
 import { abortOnce } from './abort-once'
+import { giveFreePackage } from './free-package'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.waitlist.test`
@@ -1367,12 +1368,11 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     // `packageVoided` cancel a Refund's unwind uses.
     const classId = await addClass(one, { online: 1, waitlist: 3 })
     const gifted = await member(one, false)
-    const issued = await send('POST', `/portal/admin/clients/${gifted.clientId}/packages/issue`, one.admin.headers, {
-      package_kind: 'class',
-      package_id: one.classPackageId,
-      reason: 'Goodwill after a cancelled class',
+    const given = await giveFreePackage(one.id, {
+      clientId: gifted.clientId,
+      packageKind: 'class',
+      packageId: one.classPackageId,
     })
-    assert.equal(issued.status, 201, JSON.stringify(issued.body))
     await booked(gifted, classId)
 
     const waiter = await member(one)
@@ -1380,7 +1380,7 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
 
     const removed = await send(
       'POST',
-      `/portal/admin/clients/${gifted.clientId}/packages/${issued.body.client_package_id}/remove`,
+      `/portal/admin/clients/${gifted.clientId}/packages/${given}/remove`,
       one.admin.headers,
       { reason: 'Given by mistake' },
     )

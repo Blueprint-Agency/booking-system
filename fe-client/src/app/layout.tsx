@@ -3,7 +3,9 @@ import { headers } from "next/headers";
 import { Manrope } from "next/font/google";
 import { Toaster } from "sonner";
 import { getBrand, isStudioPaused } from "@/lib/brand";
-import { isPlatformHost } from "@/lib/tenant-host";
+import { getApiBaseUrl } from "@/lib/api-url";
+import { earlyReadsScript } from "@/lib/early-reads";
+import { isPlatformHost, tenantSlugFromHost } from "@/lib/tenant-host";
 import { BrandProvider } from "@/components/brand/brand-provider";
 import { StudioGate } from "@/components/studio-gate";
 import { TelemetryUser } from "@/components/telemetry-user";
@@ -54,7 +56,9 @@ export default async function RootLayout({
   // replacing the platform's after a fetch.
   const brand = await getBrand();
   const paused = await isStudioPaused();
-  const onPlatformHost = isPlatformHost((await headers()).get("host"));
+  const host = (await headers()).get("host");
+  const onPlatformHost = isPlatformHost(host);
+  const slug = tenantSlugFromHost(host);
 
   return (
     // `data-scroll-behavior` tells Next the smooth scrolling in `globals.css` is
@@ -64,6 +68,17 @@ export default async function RootLayout({
     <html lang="en" className={sans.variable} data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: DISPLAY_PREFS_SCRIPT }} />
+        {slug && !paused && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: earlyReadsScript({
+                apiBaseUrl: getApiBaseUrl(),
+                slug,
+                warnUnread: process.env.NODE_ENV === "development",
+              }),
+            }}
+          />
+        )}
       </head>
       <body className="antialiased">
         <DisplayPrefsSync />

@@ -254,6 +254,7 @@ _As built:_ there is no separate pricing page: `/pricing` redirects (308) to `/p
   |---|---|
   | `not_accepted` | "Not accepted for this class" — the class's **Package rule** does not take it (be/CONTEXT.md § Package rule) |
   | `package_refund_in_progress` | "Being refunded" — the studio pressed Refund on it (be/CONTEXT.md § Refund) |
+  | `package_payment_disputed` | "On hold: payment disputed" — the member's bank wants its payment back (be/CONTEXT.md § Dispute) |
   | `location_not_covered` | "Covers {Location} only", with the Cross-Location Add-On link beside it (§7) |
   | `plan_expires_before_class` | "Ends before this class" |
   | `insufficient_credits` | "Not enough credits" |
@@ -289,7 +290,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 | `class_not_full` | "A spot just opened in this class — you can book it now." (the row is re-read and offers Book Now) |
 | `already_waitlisted` / `already_booked` | Nothing to explain: the row is re-read and shows the member's place or "Booked" |
 | `insufficient_credits` | The "You need a package" popup, as for booking |
-| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` | The booking's own copy for the same refusal |
+| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` / `package_payment_disputed` | The booking's own copy for the same refusal |
 | anything else | The generic "Something went wrong. Please try again." dialog |
 
 **My Bookings** (`/account/classes`) lists the member's places in line in a **Waitlisted** group above Upcoming — class, instructor, location, time, "#N in line" and "Leave waitlist" (confirm dialog, then the banner *"Left the waitlist."*). Read from `GET /me/waitlist` in the same load as the bookings. When a seat opens the member is booked automatically and the class moves to Upcoming (`spec-waitlist.md` §5).
@@ -548,7 +549,7 @@ The dead `/checkout` page from the earlier spec is gone. `/checkout` is now a re
 
 **The blocked class is a nudge, not an ad.** On `/classes`, a class outside a member's plan coverage is shown, not hidden — the row dims, takes a "Not in your plan" lock chip where the Book button was, and carries one line under a hairline: "Your plan covers **Harbour Studio** only. [Add Parkside Studio for $30/month]". The link is weighted below the class itself — a louder treatment was tried and rejected because this state repeats on every wrong-Location class in the week's schedule, and at that density an accent border and a filled button read as an ad break. Coverage is read across **every** plan the member holds (`entitlements.unlimited_plans`), not one; a member who also holds credits, or a second plan homed at that Location, pays with it by picking it on the Book sheet (§3.1). *(The "· or [use 1 credit]" link that used to follow is gone with `use_credits` — `be/docs/adr/0010-several-packages-run-per-family.md`.)* A blocked class never silently spends a credit.
 
-**One confirmation email per completed purchase**, none for an admin's complimentary grant. Merch and an Add-On bought on its own grant no package, so their email is the Receipt itself (#388):
+**One confirmation email per completed purchase**, a package staff add for the member included, gift or paid. Merch and an Add-On bought on its own grant no package, so their email is the Receipt itself (#388):
 
 | Purchase | Slug |
 |---|---|
@@ -576,7 +577,7 @@ Every purchase succeeds even if the email fails to send — the send is a fire-a
 **Where admin comes in**
 - Admin sees every transaction — package purchases and workshop purchases both have their own row on the client detail page — and issues a Refund from either, always the full amount, always the same operation whether triggered from the portal button or from the payment provider's own dashboard (`backend-architecture.md` § Purchase Refunds). Refunding cancels every future booking the purchase paid for and hands any Promo Code back to the member and the code's pool; classes already attended stand as history.
 - Admin manages payment provider settings (PayNow/GrabPay/Card per Phase 1 differentiator), tax (GST), receipt branding.
-- Admin must handle disputes and edge cases (chargebacks). There is no partial refund anywhere in the system, so there is nothing to calculate.
+- Admin answers disputes (chargebacks) in Stripe. While one is open the package it is about can't book anything new: the member's card for it reads "On hold: payment disputed", and a booking says to contact the studio. A Part Refund is only ever made in Stripe, so there is nothing to calculate here (`backend-architecture.md` § Purchase Refunds).
 
 ---
 
@@ -735,7 +736,7 @@ The studio's own **Receipt** for each completed purchase (be/CONTEXT.md § Money
 - **Detail** `/account/receipts/[id]`: the Receipt is the `html` the backend draws (`components/receipts/receipt-document.tsx` frames it, sandboxed, with no script), the one design the PDF, the confirmation email and the studio portal share, so this page lays nothing out itself: the studio (with its logo, Business name, registration number and address where the studio has set them) beside the number; the amount paid with a **PAID** or **REFUNDED** chip and how it was paid (`Paid by Apple Pay · Visa •••• 4242 on 9 Oct 2026`, **Refunded on {date}** once refunded, or "No payment: nothing was due."); Issued to, Issued on and Paid with; each line with its Qty, Unit price (List Price) and Amount, each discount (Promotion, or "Promo code {code}") under its line; Subtotal, Discount, **Total paid**; the studio's footer note; "Powered by ReserveToday". Under it, **Download PDF** saves the same Receipt as `R-000123.pdf` (`GET /me/receipts/:id/pdf`, fetched with the member's session, #386); while it is fetched the button reads "Preparing PDF…", and a failure says so under the button and leaves the page as it was. Amounts are always to the cent, `S$150.00`, the form the confirmation emails use. Another member's Receipt, or one at another studio, reads "We couldn't find that receipt on your account".
 - **No tax line, no GST**: the total is exactly what the member was charged. A Receipt is never edited or voided, and nothing on it changes when a package is renamed or the member changes their name.
 - **The confirmation page links to it**: after a paid package, the "Your purchase" panel carries **View receipt R-000123** once the payment is confirmed.
-- Every purchase has one once it is paid in full, a free one included (S$0.00, no payments); a part-paid one has none until its last payment. A Complimentary Package has none. The emailed receipt follows (#387).
+- Every purchase has one once it is paid in full, a free one included (S$0.00, no payments); a part-paid one has none until its last payment. A package staff add has one too, a gift's at S$0.00; a free package with no sale behind it (given before gifts were sales, or imported) has none. The emailed receipt follows (#387).
 
 **User journey**
 - Pay for a package → "View receipt" on the confirmation → the Receipt → Download PDF. Later: Account → Receipts → pick the dates → open one.

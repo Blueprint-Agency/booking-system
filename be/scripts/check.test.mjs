@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BASE_FLAGS,
+  DURATIONS,
   LOADER,
   connectionReason,
   databaseRefusal,
@@ -95,13 +96,24 @@ test('the shards of a file list are disjoint, together the whole list, and the s
   assert.deepEqual(shardFiles(files, { index: 6, total: 6 }), [])
 })
 
-test('the checkout’s own test files shard without loss', () => {
+test('shards are cut by how long each file takes, and a file nobody timed still runs once', () => {
+  const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'new.test.ts']
+  const took = { 'a.test.ts': 9000, 'b.test.ts': 4000, 'c.test.ts': 4000, 'd.test.ts': 3000, 'deleted.test.ts': 50_000 }
+  const shards = [1, 2].map(index => shardFiles(files, { index, total: 2 }, took))
+  assert.deepEqual(shards, [
+    ['a.test.ts', 'new.test.ts'],
+    ['b.test.ts', 'c.test.ts', 'd.test.ts'],
+  ])
+})
+
+test('the checkout’s own test files shard without loss, by the recorded durations', () => {
   const all = listTestFiles(beDir)
+  const durations = JSON.parse(readFileSync(join(beDir, DURATIONS), 'utf8'))
   assert.ok(all.length > 100, `${all.length} test files found`)
   assert.ok(all.includes('scripts/check.test.mjs'))
   assert.ok(all.every(f => !f.includes('\\')), 'forward slashes, so the slicing is the same on every OS')
   const total = 6
-  const shards = Array.from({ length: total }, (_, i) => shardFiles(all, { index: i + 1, total }))
+  const shards = Array.from({ length: total }, (_, i) => shardFiles(all, { index: i + 1, total }, durations))
   assert.deepEqual(shards.flat().sort(), all)
   assert.deepEqual(new Set(shards.flat()).size, all.length)
 })

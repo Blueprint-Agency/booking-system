@@ -1,0 +1,86 @@
+Sun Dec 27 11:53:21 UTC 2026
+## users N=25 VUS= D=40s
+page_ms            med=369 p95=1413 p99=1923 max=1971 n=138
+http_req_waiting   med=149 p95=813 p99=1066 max=1430 n=1229
+requests/s=25.6 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 62% max 100% | api 28% db 14% | prod health max 57ms fails 0
+
+## users N=35 VUS= D=40s
+page_ms            med=421 p95=1378 p99=1994 max=2053 n=191
+http_req_waiting   med=141 p95=731 p99=1171 max=2023 n=1718
+requests/s=35.0 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 75% max 100% | api 35% db 18% | prod health max 52ms fails 0
+
+## users N=50 VUS= D=40s
+page_ms            med=1132 p95=3095 p99=3413 max=3502 n=246
+http_req_waiting   med=406 p95=1662 p99=2280 max=2794 n=2248
+requests/s=45.2 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 88% max 100% | api 42% db 23% | prod health max 51ms fails 0
+
+## users N=75 VUS= D=40s
+page_ms            med=2778 p95=6010 p99=6692 max=7981 n=307
+http_req_waiting   med=1089 p95=3088 p99=3657 max=5039 n=2922
+requests/s=58.4 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 99% max 100% | api 50% db 28% | prod health max 46ms fails 0
+
+## users N=100 VUS= D=40s
+page_ms            med=5906 p95=10954 p99=11424 max=11663 n=327
+http_req_waiting   med=2831 p95=4671 p99=5287 max=6910 n=3253
+requests/s=65.1 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 99% max 100% | api 50% db 28% | prod health max 45ms fails 0
+
+## users N=50 VUS= D=40s
+page_ms            med=710 p95=2424 p99=2846 max=2870 n=248
+http_req_waiting   med=272 p95=1182 p99=1630 max=2022 n=2266
+requests/s=47.2 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 86% max 100% | api 41% db 24% | prod health max 59ms fails 0
+
+## login N=5 VUS= D=20s
+login_ms           med=254 p95=2385 p99=2814 max=2957 n=101
+http_req_waiting   med=134 p95=1917 p99=2344 max=2511 n=202
+requests/s=10.0 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 91% max 100% | api 68% db 3% | prod health max 54ms fails 0
+
+## login N=8 VUS= D=20s
+login_ms           med=4637 p95=7076 p99=7413 max=7547 n=161
+http_req_waiting   med=1919 p95=4981 p99=5731 max=5914 n=322
+requests/s=12.5 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 100% max 100% | api 81% db 3% | prod health max 48ms fails 0
+
+## buy N=5 VUS= D=20s
+checkout_ms        med=901 p95=1117 p99=1180 max=1202 n=101
+grant_ms           med=1502 p95=1988 p99=2143 max=2287 n=101
+http_req_waiting   med=1166 p95=1882 p99=2095 max=2287 n=202
+requests/s=8.5 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 71% max 85% | api 38% db 13% | prod health max 35ms fails 0
+
+## buy N=10 VUS= D=15s
+checkout_ms        med=1699 p95=3414 p99=3488 max=3607 n=139
+grant_ms           med=4414 p95=6013 p99=6176 max=6270 n=139
+http_req_waiting   med=3094 p95=5884 p99=6115 max=6269 n=278
+requests/s=12.6 failed_steps=0 http_failed=0.00% not_started=12
+host: busy avg 91% max 100% | api 41% db 14% | prod health max 315ms fails 0
+
+## rush N=44 VUS= D=8s
+book_ms            med=2523 p95=3025 p99=3141 max=3188 n=44
+http_req_waiting   med=2522 p95=3024 p99=3139 max=3185 n=44
+requests/s=10.5 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 72% max 100% | api 19% db 23% | prod health max 55ms fails 0
+
+## rush N=100 VUS= D=12s
+book_ms            med=8485 p95=9776 p99=10119 max=10130 n=100
+http_req_waiting   med=8481 p95=9774 p99=10117 max=10129 n=100
+requests/s=9.0 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 99% max 100% | api 27% db 33% | prod health max 53ms fails 0
+
+## users+buy N=2 VUS=50 D=40s
+page_ms            med=3746 p95=7500 p99=8597 max=9081 n=190
+checkout_ms        med=2878 p95=5128 p99=5956 max=5994 n=81
+grant_ms           med=6666 p95=9358 p99=10280 max=10298 n=81
+http_req_waiting   med=1723 p95=4943 p99=7378 max=10298 n=2022
+requests/s=40.4 failed_steps=0 http_failed=0.00% not_started=0
+host: busy avg 99% max 100% | api 50% db 24% | prod health max 63ms fails 0
+
+Sun Dec 27 12:01:42 UTC 2026
+bench errors: 0  prod errors: 0
+

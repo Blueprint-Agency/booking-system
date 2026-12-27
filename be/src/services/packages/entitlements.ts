@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages, classPackages, promoCodes, ptPackages } from '../../db/schema/packages'
 import { heldPackageEntityId } from '../catalog/entities'
@@ -13,8 +13,9 @@ import {
   packageStanding,
   type PackageStanding,
 } from './validity'
-import { withRefundInProgress } from './ledger'
+import { withPackageHolds } from './ledger'
 import { readCrossLocationRateSgd } from './purchase'
+import { staffSaleTakenBackUnused } from './trial-standing'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 
@@ -104,11 +105,14 @@ export async function getClientEntitlements(
       locationId: clientPackages.locationId,
       locationName: locations.name,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
+      addedByMistake: staffSaleTakenBackUnused('client_packages'),
     })
     .from(clientPackages)
     .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
     .leftJoin(locations, eq(locations.id, clientPackages.locationId))
     .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId)))
+    // Oldest first: the first live Unlimited Plan is the one an Add-On is offered on.
+    .orderBy(asc(clientPackages.purchasedAt), asc(clientPackages.id))
 
   let trialUsed = false
   let hasActiveUnlimited = false
@@ -134,7 +138,8 @@ export async function getClientEntitlements(
       if (familyOf(r.kind) === 'pt') ptFamilyRunning = true
       else classFamilyRunning = true
     }
-    if (r.isTrial) trialUsed = true // any trial ever (active or expired) counts as used
+    // Any trial ever (active or expired) counts as used, but for one staff added by mistake.
+    if (r.isTrial && !r.addedByMistake) trialUsed = true
     if (r.kind === 'unlimited') {
       if (consumable) {
         hasActiveUnlimited = true
@@ -167,7 +172,7 @@ export async function getClientEntitlements(
   }
 
   // Eligible only when the client owns nothing yet (any package kind disqualifies).
-  const trialEligible = rows.length === 0
+  const trialEligible = rows.every(r => r.addedByMistake)
 
   return {
     trialUsed,
@@ -249,6 +254,8 @@ export interface ClientPackageWithSource {
   voided: boolean
   /** Staff pressed Refund on its Purchase and it has not finished: it pays for nothing new. */
   refundInProgress: boolean
+  /** The member's bank is disputing its payment: it pays for nothing new until that is decided. */
+  paymentDisputed: boolean
   /**
    * A Purchase paid for it through the payment provider. False for a comp, a
    * $0 trial pass and a package brought over from another system — none of
@@ -338,8 +345,11 @@ export async function listClientPackages(
     .leftJoin(promoCodes, eq(promoCodes.id, clientPackages.appliedPromoCodeId))
     .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
     .where(and(...baseConds))
+    // Oldest first, said out loud: without it the order is whichever index
+    // Postgres happened to read by, and a wallet's cards could swap places.
+    .orderBy(asc(clientPackages.purchasedAt), asc(clientPackages.id))
 
-  return (await withRefundInProgress(db, tenantId, rows)).map(r => ({
+  return (await withPackageHolds(db, tenantId, rows)).map(r => ({
     id: r.id,
     kind: r.kind as ClientPackageWithSource['kind'],
     isTrial: r.isTrial,
@@ -377,5 +387,6 @@ export async function listClientPackages(
     paidOnline: r.purchaseId !== null,
     voided: r.purchaseStatus === 'refunded',
     refundInProgress: r.refundInProgress,
+    paymentDisputed: r.paymentDisputed,
   }))
 }

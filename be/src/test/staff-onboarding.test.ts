@@ -305,6 +305,83 @@ describe('staff onboarding', { skip: integrationTestsEnabled ? false : SKIP_REAS
     }
   })
 
+  test('STF-57 archiving an invitee closes their invitation link: it opens as revoked, accepts nothing and cannot be resent', async () => {
+    const email = at('archived-invitee')
+    await invite(email)
+    const { token, count } = invitationMail(email)
+    const row = await staffRow(one.id, email)
+    await expectStatus(
+      await send(`/api/v1/portal/admin/staff/${row!.id}/archive`, { body: {}, headers: admin }),
+      200,
+    )
+
+    const lookup = await expectStatus(
+      await send(`/api/v1/public/staff-invitation?token=${token}`, { headers: portalHeaders(one) }),
+      200,
+    )
+    assert.equal(lookup.status, 'revoked')
+    await expectStatus(await accept(one, token, NEW_PASSWORD), 409, 'invitation_revoked')
+    assert.equal((await staffRow(one.id, email))?.status, 'archived', 'only an admin brings them back')
+    assert.deepEqual(await credentials(row!.authUserId!), [], 'and no password was set')
+
+    const [invitation] = await harness.db
+      .select()
+      .from(schema.staffInvitations)
+      .where(eq(schema.staffInvitations.staffUserId, row!.id))
+    await expectStatus(
+      await send(`/api/v1/portal/admin/staff/invitations/${invitation!.id}/resend`, { body: {}, headers: admin }),
+      409,
+      'staff_archived',
+    )
+    assert.equal(invitationMail(email).count, count, 'nothing more was mailed')
+  })
+
+  test('STF-61 unarchiving someone who never accepted reopens their invitation and does not make them active staff', async () => {
+    const accepting = at('unarchived-accepts')
+    const revoked = at('unarchived-revoked')
+    for (const email of [accepting, revoked]) {
+      await invite(email)
+      const row = await staffRow(one.id, email)
+      for (const act of ['archive', 'unarchive']) {
+        await expectStatus(
+          await send(`/api/v1/portal/admin/staff/${row!.id}/${act}`, { body: {}, headers: admin }),
+          200,
+        )
+      }
+      assert.equal((await staffRow(one.id, email))?.status, 'pending')
+    }
+
+    await expectStatus(await accept(one, invitationMail(accepting).token, NEW_PASSWORD), 200)
+    assert.equal((await staffRow(one.id, accepting))?.status, 'active')
+
+    const [invitation] = await harness.db
+      .select()
+      .from(schema.staffInvitations)
+      .where(eq(schema.staffInvitations.email, revoked))
+    await expectStatus(
+      await send(`/api/v1/portal/admin/staff/invitations/${invitation!.id}/revoke`, { body: {}, headers: admin }),
+      200,
+    )
+    assert.equal(await staffRow(one.id, revoked), null, 'revoking still removes them')
+  })
+
+  test('STF-62 an archive that commits while the invitee is accepting wins', async () => {
+    const email = at('archived-mid-accept')
+    await invite(email)
+    const { token } = invitationMail(email)
+    const row = await staffRow(one.id, email)
+
+    let accepting!: Promise<Response>
+    await harness.db.transaction(async tx => {
+      await tx.update(schema.staffUsers).set({ status: 'archived' }).where(eq(schema.staffUsers.id, row!.id))
+      accepting = Promise.resolve(accept(one, token, NEW_PASSWORD))
+      // Long enough for the request to reach the row this transaction holds.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    })
+    await expectStatus(await accepting, 409, 'invitation_revoked')
+    assert.equal((await staffRow(one.id, email))?.status, 'archived')
+  })
+
   test('a password shorter than the pool allows is refused, and the invitation stays open', async () => {
     const email = at('short-password')
     await invite(email)

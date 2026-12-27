@@ -71,7 +71,7 @@ const AttentionContext = createContext<AttentionValue>(EMPTY);
  * staff open it from the bell; a sign-in or reload never opens it.
  */
 export function AttentionProvider({ children }: { children: ReactNode }) {
-  const { api, currentStaff, activeLocationId } = useWorkspace();
+  const { api, currentStaff, activeLocationId, accessibleLocations } = useWorkspace();
   // An instructor's pages cover every location at once, so their counts do too.
   const locationId = runsStudio(currentStaff?.role) ? activeLocationId : null;
   const pathname = usePathname();
@@ -86,7 +86,11 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
   // The latest request wins: a slow answer for the workspace just left must not overwrite this one.
   const latest = useRef(0);
 
-  const signedIn = Boolean(api && currentStaff);
+  // A browser that remembers no location is given the first one a moment after
+  // the staff member loads. Reading before then would only be done over.
+  const choosingLocation =
+    runsStudio(currentStaff?.role) && !activeLocationId && accessibleLocations.length > 0;
+  const signedIn = Boolean(api && currentStaff) && !choosingLocation;
 
   const read = useCallback(async () => {
     if (!api || !currentStaff) return;

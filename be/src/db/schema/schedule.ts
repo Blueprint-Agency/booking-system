@@ -106,7 +106,9 @@ export const classes = pgTable(
     locationStartsIdx: index('classes_location_starts_idx').on(table.tenantId, table.locationId, table.startsAt),
     roomStartsIdx: index('classes_room_starts_idx').on(table.tenantId, table.roomId, table.startsAt),
     classTypeIdx: index('classes_class_type_idx').on(table.tenantId, table.classTypeId),
-    lifecycleStartsIdx: index('classes_lifecycle_starts_idx').on(table.tenantId, table.lifecycle, table.startsAt),
+    // A window is `ends_at >= from and starts_at < to`. For this week or later,
+    // the first half is the one that leaves out the studio's history.
+    endsAtIdx: index('classes_ends_at_idx').on(table.tenantId, table.endsAt),
     endsAfterStarts: check('classes_ends_after_starts', sql`${table.endsAt} > ${table.startsAt}`),
     capacityOnlineNonNeg: check(
       'classes_capacity_online_non_negative',
@@ -713,11 +715,8 @@ export const ptSessions = pgTable(
       table.instructorId,
       table.startsAt,
     ),
-    lifecycleStartsIdx: index('pt_sessions_lifecycle_starts_idx').on(
-      table.tenantId,
-      table.lifecycle,
-      table.startsAt,
-    ),
+    // As `classes_ends_at_idx`.
+    endsAtIdx: index('pt_sessions_ends_at_idx').on(table.tenantId, table.endsAt),
     roomStartsIdx: index('pt_sessions_room_starts_idx').on(table.tenantId, table.roomId, table.startsAt),
     ptRequestUnique: uniqueIndex('pt_sessions_pt_request_unique').on(table.ptRequestId),
     // Circular FK back to pt_requests.id (resolved post-table-declaration).

@@ -158,9 +158,8 @@ async function packageGrantedBy(tenantId: string, purchaseId: string): Promise<s
  * the caller: a *priced* trial arrives here through the webhook and must still
  * get the trial email.
  *
- * A comp grant never calls this. A comp grant is not a purchase — "your
- * purchase is confirmed" is false, and an admin correcting a record must not
- * mail the member.
+ * A package staff add is confirmed the same way, a gift included: it is a sale
+ * with a Receipt, at S$0 (`packages/staff-sale.ts`).
  *
  * It carries the Purchase's Receipt: the block, the PDF and the link.
  * The Purchase is the package's own; a free package is granted with none on

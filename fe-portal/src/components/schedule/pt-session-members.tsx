@@ -8,7 +8,7 @@
 // who leaves and an upgrade asking for the partner through that same row.
 
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { Loader2, Plus, UserMinus } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { AddSeatForm } from "@/components/schedule/pt-seat";

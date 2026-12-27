@@ -16,6 +16,7 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { bookings } from '../../db/schema/bookings'
 import type { BookingSeat } from '../../db/enums'
 import type { Tx } from '../schedule/roster'
@@ -100,7 +101,7 @@ export async function countSeatsByClass(
     .where(
       and(
         eq(bookings.tenantId, tenantId),
-        inArray(bookings.classId, classIds),
+        anyOf(bookings.classId, classIds),
         inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )

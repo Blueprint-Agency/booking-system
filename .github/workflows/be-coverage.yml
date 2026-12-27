@@ -55,7 +55,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: be/package-lock.json
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
 
       # Node's own coverage (no dependency), written as lcov and summarised by
       # the next step. Every flag is written `--flag=value`: check.mjs passes on

@@ -71,7 +71,7 @@ export interface OpenPurchaseView {
   refundProgress: RefundProgress
 }
 
-const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none', byHand: false }
+const NOTHING_HELD: HeldPayments = { count: 0, progress: 'none', byHand: false, partReturnedSgd: '0.00' }
 
 /**
  * The Balance, recomputed from the payment rows rather than read off the
@@ -667,9 +667,8 @@ export async function listSilentPartPaidPurchases(
     )
     out.push({
       ...view(row.purchase, outstanding, held.get(row.purchase.id) ?? {
+        ...NOTHING_HELD,
         count: Number(row.paymentCount ?? 0),
-        progress: 'none',
-        byHand: false,
       }),
       clientId: row.purchase.clientId,
       clientName: row.clientName,

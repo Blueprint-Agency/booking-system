@@ -26,16 +26,26 @@ export function maintenanceMessage(status: number, body: unknown): string | null
 type Listener = (message: string) => void;
 
 let listener: Listener | null = null;
+/**
+ * What was heard before anyone was listening. The page's first reads go out
+ * before React draws (`readAhead`, `lib/portal-auth.ts`), so their answer can
+ * be here before the gate is.
+ */
+let unheard: string | null = null;
 
 /** Called once by the maintenance gate with what maintenance should do. */
 export function onMaintenance(fn: Listener | null): void {
   listener = fn;
+  const message = unheard;
+  unheard = null;
+  if (message !== null) fn?.(message);
 }
 
 /** Tell the app if the backend answered with maintenance. Returns whether it did. */
 export function noteMaintenance(status: number, body: unknown): boolean {
   const message = maintenanceMessage(status, body);
   if (message === null) return false;
-  listener?.(message);
+  if (listener) listener(message);
+  else unheard = message;
   return true;
 }

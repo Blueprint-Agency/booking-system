@@ -103,13 +103,15 @@ const app = new Hono()
     const clientId = c.get('clientId')
     const filters = classCatalog.parseClassFilters(c.req.query())
     const cards = await classCatalog.listClassCards(tenantId(c), filters, clientId)
-    const bookedIds = await classCatalog.myBookedClassIds(
-      tenantId(c),
-      clientId,
-      cards.map(card => card.id),
-    )
-    // The member's own booking each class overlaps: one body, one class at a time.
-    const clashes = await classCatalog.myClashes(tenantId(c), clientId, cards)
+    const [bookedIds, clashes] = await Promise.all([
+      classCatalog.myBookedClassIds(
+        tenantId(c),
+        clientId,
+        cards.map(card => card.id),
+      ),
+      // The member's own booking each class overlaps: one body, one class at a time.
+      classCatalog.myClashes(tenantId(c), clientId, cards),
+    ])
     return c.json({
       classes: cards.map(card => ({
         ...card,

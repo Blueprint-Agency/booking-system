@@ -92,6 +92,8 @@ function serializeClientPackage(r: Awaited<ReturnType<typeof listClientPackages>
     bound_instructor: r.boundInstructor,
     // The studio is refunding it: still live, but it can't pay for anything new.
     refund_in_progress: r.refundInProgress,
+    // Nor can one whose payment their bank is disputing, until that is decided.
+    payment_disputed: r.paymentDisputed,
   }
 }
 

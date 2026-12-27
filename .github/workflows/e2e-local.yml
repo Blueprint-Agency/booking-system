@@ -43,11 +43,13 @@ jobs:
           POSTGRES_DB: booking_e2e
         ports:
           - 5432:5432
+        # Every second, not every five: Docker's first probe waits one interval,
+        # and the job waits for a probe to pass. Still 50 s of tries.
         options: >-
           --health-cmd "pg_isready -U postgres -d booking_e2e"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 50
 
     # Throwaway values for a throwaway stack. The backend reads these when the
     # journeys start it (e2e/src/local-stack.ts), and so does its `e2e:studio`
@@ -78,13 +80,18 @@ jobs:
             fe-portal/package-lock.json
             e2e/package-lock.json
 
-      - name: Install
+      # The browser alongside the packages: it needs only `e2e/`'s own, which are
+      # in within seconds, and is mostly downloading. `--only-shell` because the
+      # journeys run headless, which is the headless shell; the full Chrome it
+      # leaves out was never launched.
+      - name: Install packages and Chromium
         shell: bash
         run: |
           pids=()
-          for app in be fe-client fe-portal e2e; do
+          for app in be fe-client fe-portal; do
             (cd "$app" && npm ci --no-audit --no-fund) & pids+=($!)
           done
+          (cd e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps --only-shell chromium) & pids+=($!)
           for pid in "${pids[@]}"; do wait "$pid"; done
 
       - name: Typecheck journeys
@@ -95,7 +102,13 @@ jobs:
         working-directory: be
         run: npm run db:migrate
 
-      - uses: actions/cache@v4
+      # Restored on every run, saved only by a push (the last step). A pull
+      # request reads its base branch's cache; saving one of its own took ~4 s
+      # and ~250 MB a run, most of the repository's 10 GB, and GitHub evicts
+      # other caches (npm's) to make room.
+      - name: Restore Next's build cache
+        id: next-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             fe-client/.next/cache
@@ -113,10 +126,6 @@ jobs:
           done
           for pid in "${pids[@]}"; do wait "$pid"; done
 
-      - name: Install Chromium
-        working-directory: e2e
-        run: npx playwright install --with-deps chromium
-
       # Starts the backend and both frontends, then the Stripe stub, then makes
       # the run's studio — all from the Playwright config.
       - name: Journeys
@@ -132,3 +141,12 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 14
+
+      - name: Save Next's build cache
+        if: github.event_name == 'push' && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            fe-client/.next/cache
+            fe-portal/.next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}

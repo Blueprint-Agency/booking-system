@@ -7,3 +7,13 @@ docs
 *.md
 .git
 .gitignore
+
+# Nothing in the image reads these. The snapshots alone are over 50 MB, and only
+# `db:generate` uses them; migrating reads the .sql files and `_journal.json`.
+src/db/migrations/meta/*_snapshot.json
+**/*.test.ts
+src/test
+# Except the one file the Dockerfile loads the app with.
+!src/test/environment.ts
+tools
+scripts

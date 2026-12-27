@@ -126,8 +126,10 @@ and neither stack is touched.
   TAP summary reads `# skipped 0`, so a `test.skip` cannot pass as a pass either.
 - **Stateless.** The job tests the commit in front of it and nothing else: it records no count and
   reuses no earlier run's result. Every push runs the whole suite, whether or not a pull request
-  already tested the same tree; at ~2 minutes wall-clock, that costs less than the bookkeeping
-  that skipped it.
+  already tested the same tree; run in slices, that costs less than the bookkeeping that skipped it.
+- **A newer push to a pull request cancels its older run**, whole (the workflow-level `concurrency`).
+  The organization runs 20 jobs at a time and a pull request takes about 12, so a stale run makes
+  every other one queue. Pushes, the merge queue and dispatches are never cancelled by it.
 - **One workflow per pull request.** `deploy-be.yml` is the only workflow a PR triggers, on every
   PR whatever it touches. It calls `test-guardrails.yml` (`guardrails`) and `e2e-local.yml`
   (`journeys-pr`) as jobs; its `changes` job still decides which app checks a PR needs. The same
@@ -192,6 +194,22 @@ merging.
 > `docker inspect booking-be-prod --format '{{.Image}}'` against
 > `docker image inspect blueprintagency/booking-be:latest --format '{{.Id}}'`. A healthy container
 > is not evidence of a current one.
+
+### The backend image
+
+`be/Dockerfile`, built and pushed by the `deploy` job. Three things keep a deploy short, most of
+which is spent on the VPS:
+
+- **Layers are reused from the last deploy.** Runners start with no Docker cache, so the build reads
+  the `:staging` and `:latest` images' (`cache-from`, with `cache-to: type=inline` storing what a
+  later build needs inside the image). While `package.json`, its lockfile and the base image are unchanged,
+  the `node_modules` layer is the same one, so it is neither pushed again nor pulled again by the VPS.
+- **Compiled sources ship in the image.** The Dockerfile loads the app once, so tsx's compiled copies
+  are there when a container starts, rather than compiled by the smoke test and again by the live
+  server. It loads it in the test run's environment (`be/src/test/environment.ts`), which names no
+  database or real service.
+- **`be/.dockerignore` leaves out what no container reads**: tests, `tools/`, and drizzle's schema
+  snapshots (50+ MB; only `db:generate` uses them).
 
 ### Browser journeys gate both deploys
 
@@ -351,6 +369,22 @@ portal). The backfill copies the studio's name, prefix and details onto each Rec
 when it runs, the same as a live sale. Receipts are never rewritten, so details set later reach only
 later Receipts.
 
+### New Stripe events on endpoints that already exist (one-off)
+
+A studio's webhook endpoint is made with the events the handler acts on that day
+(`PROVIDER_WEBHOOK_EVENTS`). When a deploy adds to the list — the `charge.dispute.*` events, with
+migration 0159 — run this **once per environment**, staging first, **after its backend deploy and
+both Vercel builds have finished**, so every screen has words for what the new events do. Until then Stripe does not send those events, and a disputed payment changes nothing here:
+
+```bash
+ssh bp-bpvps2
+cd /root/stacks/booking-staging          # booking-prod for production
+docker compose run --rm -T booking-be npm run -s billing:sync-webhook-events
+```
+
+It prints one line per studio: `updated`, `unchanged`, or `none` for a studio with no Stripe account.
+Each endpoint and its signing secret are kept, and only its event list grows. Safe to run again.
+
 ### Rolling back the backend
 
 > Rolling back at 2am because something alerted? Start at
@@ -456,9 +490,14 @@ Notes:
 > holds an older copy of the same studios, so a member complaint is read on prod
 > (`observability-runbook.md` § Reading a studio's data).
 
-> There is no `vercel.json` in either frontend on purpose. Vercel's defaults already give
-> `main` → production and every other branch → preview; a `git.deploymentEnabled` block existed
-> only while `main` was intentionally dead, and re-adding one silently disables a branch.
+> **Each frontend's `vercel.json` sets the function region and nothing else.** `"regions": ["sin1"]`
+> renders pages in Singapore, the Vercel region nearest the backend in Kuala Lumpur; without it they
+> render in Vercel's default, Washington DC (`iad1`). The file overrides the dashboard's setting. To
+> check a deployment, read its `x-vercel-id` header: the second label is the region that rendered.
+>
+> Do not add a `git.deploymentEnabled` block. Vercel's defaults already give `main` → production and
+> every other branch → preview; one existed only while `main` was intentionally dead, and re-adding
+> it silently disables a branch.
 
 > The BE Traefik router matches a **full** hostname (`BOOKING_FQDN`), not `${BOOKING_HOST}.${BASE_DOMAIN}` —
 > bpvps2's host-wide `BASE_DOMAIN` is `teeko.ai` and cannot express `reservetoday.app`. The compose
@@ -548,7 +587,7 @@ A studio's charges carry **no statement descriptor suffix**: its own account's s
 
 1. checks the key's mode against the environment — production accepts `sk_live_…` or `sk_test_…` (or their restricted `rk_live_…` / `rk_test_…` forms — a test key lets a studio be tried end to end with test cards before it takes real money, and the form warns that no real money will be taken), staging and development only `sk_test_…` / `rk_test_…`; a key of the wrong mode is refused before it reaches the provider and nothing is stored;
 2. asks Stripe which account the key opens — that account id is what the super portal shows back;
-3. **creates the webhook endpoint on the studio's own account**, at **`https://api.<root domain>/api/v1/webhooks/stripe/{slug}`**, subscribed to exactly `checkout.session.completed` and `charge.refunded`, pinned to the API version the backend reads;
+3. **creates the webhook endpoint on the studio's own account**, at **`https://api.<root domain>/api/v1/webhooks/stripe/{slug}`**, subscribed to exactly the events in `PROVIDER_WEBHOOK_EVENTS` (`services/billing/provider-setup.ts`), pinned to the API version the backend reads;
 4. stores the key and the endpoint's signing secret sealed, with the endpoint's id.
 
 **Then switch off the provider's own receipt emails on the studio's account (#387).** In the studio's Stripe dashboard, Settings → Business → Customer emails, turn off **Successful payments**. The platform mails the member the studio's own Receipt in the purchase confirmation; left on, every paid purchase also sends the provider's receipt, so the member gets two. This is a manual step: the platform does not change the account's email settings from code. Check it before the studio's first live sale.

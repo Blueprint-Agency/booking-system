@@ -1,7 +1,7 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,

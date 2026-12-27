@@ -17,12 +17,15 @@ import { toCents, toSgd } from '../../shared/money'
 import type { BillingAddress } from '../billing-details/billing-details'
 import { issueReceipt, stampReceiptRefunded } from '../receipts/issue'
 import { amountPaidCents, isSettled, outstandingCents, type PaymentEvidence } from './balance'
+import type { PartRefund } from './part-refunds'
 import { linesTotalCents, type PurchaseLine } from './purchase-lines'
 
 export type PurchaseRow = typeof purchases.$inferSelect
 export type PurchaseKind = PurchaseRow['kind']
 
 export interface OpenPurchaseInput {
+  /** Named by the caller so asking twice is one sale (`packages/staff-sale.ts`); made here otherwise. */
+  id?: string
   tenantId: string
   clientId: string
   kind: PurchaseKind
@@ -69,6 +72,7 @@ export async function openPurchase(input: OpenPurchaseInput): Promise<PurchaseRo
   const [row] = await db
     .insert(purchases)
     .values({
+      id: input.id,
       tenantId: input.tenantId,
       clientId: input.clientId,
       kind: input.kind,
@@ -106,6 +110,7 @@ export async function openSettledPurchase(
   const [row] = await db
     .insert(purchases)
     .values({
+      id: input.id,
       tenantId: input.tenantId,
       clientId: input.clientId,
       kind: input.kind,
@@ -165,13 +170,18 @@ export async function purchaseById(
   return row ?? null
 }
 
+export type PaymentProvider = (typeof stripePayments.$inferSelect)['provider']
+
+/** The studio took this money itself, so it is the studio that returns it: no provider can. */
+export const takenByStudio = (provider: PaymentProvider): boolean => provider !== 'stripe'
+
 /** One payment on a Purchase, as the Refund path needs to see it. */
 export interface PurchasePayment {
   paymentIntentId: string
   amountSgd: string
   status: 'pending' | 'succeeded' | 'refunded' | 'failed'
-  /** Who took it. A `paynow` payment is returned by the studio itself, never by a provider call. */
-  provider: 'stripe' | 'paynow'
+  /** Who took it — see `takenByStudio`. */
+  provider: PaymentProvider
   /**
    * The account this payment was taken on; null is the platform's own.
    *
@@ -185,6 +195,10 @@ export interface PurchasePayment {
    * payment, it means that Refund is on its way and not to be asked for again.
    */
   refundRequestedAt: Date | null
+  /** What has gone back on it in parts, on the provider's dashboard or to a Dispute. */
+  partRefunds: PartRefund[]
+  /** Where its latest Dispute stands, in the provider's words; null when it never had one. */
+  disputeStatus: string | null
 }
 
 /**
@@ -207,9 +221,25 @@ export async function paymentsForPurchase(
       provider: stripePayments.provider,
       providerAccountId: stripePayments.providerAccountId,
       refundRequestedAt: stripePayments.refundRequestedAt,
+      partRefunds: stripePayments.partRefunds,
+      disputeStatus: stripePayments.disputeStatus,
     })
     .from(stripePayments)
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.purchaseId, purchaseId)))
+}
+
+/**
+ * One payment, read with its Purchase held, so a Refund, a Part Refund and a
+ * Dispute landing on it at the same moment take turns. The Purchase first, as
+ * every path that holds both does.
+ */
+export async function paymentWithPurchaseHeld(tenantId: string, paymentIntentId: string) {
+  const where = and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId))
+  const [found] = await db.select({ purchaseId: stripePayments.purchaseId }).from(stripePayments).where(where).limit(1)
+  if (!found) return null
+  await purchaseById(tenantId, found.purchaseId, { lock: true })
+  const [payment] = await db.select().from(stripePayments).where(where).limit(1)
+  return payment ?? null
 }
 
 /**

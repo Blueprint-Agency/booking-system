@@ -127,7 +127,16 @@ describe('better auth pools', { skip: integrationTestsEnabled ? false : SKIP_REA
     const { forgetCachedMailIdentity } = await import('../services/tenants/mail-identity')
     forgetCachedMailIdentity()
 
-    await ensureAuthUser(harness.db, 'staff', { tenantId: tenant.id, email: STAFF, name: 'Probe Staff' })
+    const staffAuthUserId = await ensureAuthUser(harness.db, 'staff', { tenantId: tenant.id, email: STAFF, name: 'Probe Staff' })
+    // The set-password link goes to current staff of the studio, so they are one.
+    await harness.db.insert(schema.staffUsers).values({
+      tenantId: tenant.id,
+      email: STAFF,
+      name: 'Probe Staff',
+      role: 'instructor',
+      status: 'active',
+      authUserId: staffAuthUserId,
+    })
     await ensureAuthUser(harness.db, 'platform', { email: PLATFORM, name: 'Probe Operator' })
   })
 
@@ -141,6 +150,7 @@ describe('better auth pools', { skip: integrationTestsEnabled ? false : SKIP_REA
       .delete(schema.emailLog)
       .where(inArray(schema.emailLog.recipientEmail, [MEMBER, STAFF, PLATFORM]))
     await harness.db.delete(schema.clientAuthUsers).where(eq(schema.clientAuthUsers.email, MEMBER))
+    await harness.db.delete(schema.staffUsers).where(eq(schema.staffUsers.email, STAFF))
     await harness.db.delete(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.email, STAFF))
     await harness.db.delete(schema.platformAuthUsers).where(eq(schema.platformAuthUsers.email, PLATFORM))
     await harness.close()

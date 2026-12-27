@@ -414,9 +414,9 @@ export async function rejectPaynowPayment(
 
 /**
  * Record that the studio sent a confirmed payment back, and undo what it
- * granted: the unwind a card's refund runs. For what has no Refund button of
- * its own, Merch and the like, which a card sale returns from the Stripe
- * dashboard; a package or a workshop place is refunded from the member's page.
+ * granted: the unwind a card's refund runs. For Merch and the like, which the
+ * member's payments list refunds too (`issueSaleRefund`); a package or a workshop
+ * place is refunded only from the member's page, which shows what was used.
  */
 export async function refundPaynowPayment(
   tenantId: string,
