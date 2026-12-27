@@ -27,7 +27,7 @@ skeletons and no per-section spinners.
 | `lib/loading-store.ts` / `ContentLoading` | Counts what is still loading. `useHoldLoader` is a **layout** effect, so a page's holds are registered before `PageTransition` decides whether there is anything to wait for. |
 | `components/layout/app-loader.tsx` | The one spinner: shown after 120ms, held up for at least 300ms. |
 | `lib/resource-cache.ts` | Stale-while-revalidate for backend reads. The first mount reads; later mounts draw the cached value at once and re-read quietly. It shares one in-flight request between callers and drops responses that arrive late. |
-| `lib/early-reads.ts` | The first page of a visit only. An inline `<head>` script sends the reads that page is certain to make while its JavaScript is still downloading; the API clients pick each answer up once, in place of sending the same request. |
+| `lib/early-reads.ts` | The first page of a visit only. An inline `<head>` script sends the reads that page is certain to make while its JavaScript is still downloading; the API clients pick each answer up once, in place of sending the same request. One that failed is sent again, and any write, sign-in or sign-out drops those left. |
 | `components/layout/scroll-to-top.tsx` | A new page opens at its top, before paint. Back / Forward is left alone, so the browser restores the member's place. |
 | `next.config.ts` `experimental.staleTimes.dynamic` | Next's client router cache keeps a visited page's server payload for 30s, so going back to a tab needs no server round trip. This is safe because every page is a client component that reads its data in the browser: the payload carries no member data. |
 
@@ -37,7 +37,8 @@ skeletons and no per-section spinners.
   returns depends on who is signed in, the key carries `session.userId`.
 - **A page that gains or loses a read on opening updates the list in
   `lib/early-reads.ts`.** A missing entry only makes the read start later; a
-  leftover one sends a request nobody uses.
+  leftover one sends a request nobody uses, and `next dev` names it in the
+  browser console 15 seconds after the page loads.
 - **Some reads are not cached, and on purpose:** open purchases and the checkout
   sync. A stale answer to any of them is actively misleading. Each
   file says so; keep it that way.

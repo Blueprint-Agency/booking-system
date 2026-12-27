@@ -5,10 +5,10 @@
  * `earlyReadsScript` is an inline `<head>` script (`app/layout.tsx`). It sends
  * the reads listed below for the address being opened and leaves the answers on
  * `window`. The API clients (`api-request.ts`, `api-url.ts`, `member-auth.ts`)
- * ask `takeEarlyRead` before each GET: the first call for that URL is handed
+ * send everything through `fetchFromApi`: the first GET of such a URL is handed
  * the answer already on its way, and every later one goes to the backend as
- * usual. Status, refusals, sign-outs and failures are handled by those clients
- * exactly as for a request of their own.
+ * usual. Status, refusals and sign-outs are handled by those clients exactly as
+ * for a request of their own.
  *
  * Nothing is stored or shared: an answer belongs to one page load of one
  * hostname, is handed out once, and only to a caller sending the same session

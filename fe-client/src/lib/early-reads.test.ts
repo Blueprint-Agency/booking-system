@@ -89,6 +89,66 @@ test("an old answer is dropped", () => {
   assert.equal(takeEarlyRead(`${API}/public/entities`), null);
 });
 
+test("an answer cut off halfway is a failed read, and an error status is an answer", async () => {
+  const run = async (response: Response) => {
+    const window: { __earlyReads?: Record<string, { response: Promise<Response> }> } = {};
+    new Function("window", "location", "document", "localStorage", "fetch", earlyReadsScript({ apiBaseUrl: API, slug: "northwind" }))(
+      window,
+      { pathname: "/login", search: "" },
+      { cookie: "" },
+      { getItem: () => null },
+      () => Promise.resolve(response),
+    );
+    return window.__earlyReads![`${API}/public/entities`]!.response;
+  };
+  const cut = new ReadableStream({
+    start(body) {
+      body.enqueue(new TextEncoder().encode('{"entities":['));
+      body.error(new TypeError("network error"));
+    },
+  });
+  await assert.rejects(run(new Response(cut)));
+
+  const refused = await run(new Response('{"error":"maintenance"}', { status: 503, headers: { "content-type": "application/json" } }));
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), { error: "maintenance" });
+});
+
+test("in development, reads no page picked up are named 15 seconds after the load; in production nothing is", () => {
+  const warned: unknown[][] = [];
+  const later: { run: () => void; ms: number }[] = [];
+  const visit = (warnUnread: boolean) => {
+    let loaded = () => {};
+    const window = { __earlyReads: {} as Record<string, unknown>, addEventListener: (_: string, f: () => void) => (loaded = f) };
+    new Function(
+      "window",
+      "location",
+      "document",
+      "localStorage",
+      "fetch",
+      "setTimeout",
+      "console",
+      earlyReadsScript({ apiBaseUrl: API, slug: "northwind", warnUnread }),
+    )(
+      window,
+      { pathname: "/packages", search: "" },
+      { cookie: "" },
+      { getItem: () => null },
+      () => Promise.resolve(new Response("")),
+      (run: () => void, ms: number) => later.push({ run, ms }),
+      { warn: (...args: unknown[]) => warned.push(args) },
+    );
+    loaded();
+    delete window.__earlyReads[`${API}/public/entities`];
+    for (const { run } of later) run();
+  };
+  visit(false);
+  assert.deepEqual([later, warned], [[], []]);
+  visit(true);
+  assert.equal(later[0]!.ms, 15_000);
+  assert.deepEqual(warned.map(([, urls]) => urls), [[`${API}/public/online-payments`]]);
+});
+
 test("nothing in the page's settings can end the script element", () => {
   assert.ok(!earlyReadsScript({ apiBaseUrl: "https://x/</script>", slug: "a" }).includes("</script>"));
 });
