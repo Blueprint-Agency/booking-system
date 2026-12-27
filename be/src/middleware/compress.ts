@@ -64,13 +64,14 @@ export const compressLargeReads: MiddlewareHandler = async (c, next) => {
   const type = headers.get('content-type') ?? ''
   if (status !== 200 || !TEXT.test(type)) return
   if (headers.has('content-encoding') || /\bno-transform\b/i.test(headers.get('cache-control') ?? '')) return
-  // A CSV export is written with `c.body`, and is rarely small.
-  const text = type.startsWith('application/json') ? written : await c.res.clone().text()
-  if (text === undefined || text.length < SMALLEST_WORTH_IT) return
+  // A CSV export is written with `c.body`, and is rarely small. As bytes: read
+  // as text it would lose the byte-order mark Excel needs (`shared/csv.ts`).
+  const body = type.startsWith('application/json') ? written : new Uint8Array(await c.res.clone().arrayBuffer())
+  if (body === undefined || Buffer.byteLength(body) < SMALLEST_WORTH_IT) return
 
   headers.set('Vary', varies(headers.get('Vary')))
   if (!acceptsGzip(c.req.header('accept-encoding'))) return
-  c.res = new Response(await compressed(text, { level: constants.Z_BEST_SPEED }), c.res)
+  c.res = new Response(await compressed(body, { level: constants.Z_BEST_SPEED }), c.res)
   c.res.headers.delete('Content-Length')
   c.res.headers.set('Content-Encoding', 'gzip')
 }

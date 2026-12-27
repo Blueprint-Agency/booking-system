@@ -9,7 +9,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import postgres from 'postgres'
-import { benchDatabaseUrl, LARGE } from './config'
+import { benchDatabaseUrl, LARGE, withBenchLogin } from './config'
 import type { Statement } from './server'
 
 type Plan = {
@@ -83,7 +83,7 @@ async function main() {
   }
 }
 
-main().catch(err => {
+withBenchLogin(main).catch(err => {
   console.error(err)
   process.exitCode = 1
 })

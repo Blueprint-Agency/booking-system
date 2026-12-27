@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { acceptsGzip, compressLargeReads } from '../middleware/compress'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 
@@ -123,5 +123,41 @@ describe('compressing large reads, on the API itself', { skip: integrationTestsE
     assert.equal(res.headers.get('content-encoding'), 'gzip')
     assert.equal(res.headers.get('access-control-allow-origin'), headers.Origin)
     assert.equal(gunzipSync(Buffer.from(await res.arrayBuffer())).toString(), await plain.text())
+  })
+
+  test('TEN-155 a gzipped Finance export unpacks to the plain file byte for byte, the mark Excel reads it by included', async () => {
+    const { one } = harness.tenants
+    const email = `csv-probe-${Date.now().toString(36)}@staff.test`
+    const headers = await harness.signInAs('staff', email, one)
+    const [user] = await harness.db.select().from(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.email, email))
+    const [staff] = await harness.db
+      .insert(schema.staffUsers)
+      .values({ tenantId: one.id, email, name: 'Zoë Probe', role: 'admin', status: 'active', authUserId: user!.id })
+      .returning({ id: schema.staffUsers.id })
+    try {
+      await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: staff!.id })
+      await harness.db.insert(schema.manualPayrollEntries).values(
+        Array.from({ length: 80 }, (_, i) => ({
+          tenantId: one.id,
+          instructorId: staff!.id,
+          amountSgd: '12.50',
+          label: `Cover — class ${i} ··`,
+          entryDate: new Date('2031-05-04T04:00:00Z'),
+          createdByStaffId: staff!.id,
+        })),
+      )
+      const path = '/api/v1/portal/admin/finance/export?from=2031-05-01T00:00:00Z&to=2031-05-31T00:00:00Z'
+      const plain = Buffer.from(await (await harness.app.request(path, { headers })).arrayBuffer())
+      const res = await harness.app.request(path, { headers: { ...headers, 'Accept-Encoding': 'gzip' } })
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('content-encoding'), 'gzip')
+      assert.deepEqual([...plain.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'the export starts with a byte-order mark')
+      assert.ok(gunzipSync(Buffer.from(await res.arrayBuffer())).equals(plain))
+    } finally {
+      await harness.db.delete(schema.manualPayrollEntries).where(eq(schema.manualPayrollEntries.instructorId, staff!.id))
+      await harness.db.delete(schema.instructors).where(eq(schema.instructors.staffUserId, staff!.id))
+      await harness.db.delete(schema.staffUsers).where(eq(schema.staffUsers.id, staff!.id))
+      await harness.db.delete(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.id, user!.id))
+    }
   })
 })

@@ -319,6 +319,9 @@ export const promoCodeRedemptions = pgTable(
   table => ({
     clientIdFkIdx: index('promo_code_redemptions_client_id_fk_idx').on(table.clientId),
     tenantIdFkIdx: index('promo_code_redemptions_tenant_id_fk_idx').on(table.tenantId),
+    // The unique index below leaves refunded Redemptions out, so it cannot find
+    // every one a Promo Code has.
+    promoCodeIdFkIdx: index('promo_code_redemptions_promo_code_id_fk_idx').on(table.promoCodeId),
     // The one-use-per-member rule. It also makes the Hold idempotent: a member
     // who abandons and retries updates their own row. It is **partial** (§14):
     // a refunded Redemption is not deleted — the ledger is the only evidence of

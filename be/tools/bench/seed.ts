@@ -14,7 +14,7 @@ import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../../src/db/schema'
 import { seedPolicy } from '../../src/db/seed/policy'
-import { BENCH_ROLE, BENCH_ROLE_PASSWORD, benchDatabaseUrl, PLATFORM_ADMIN, STUDIOS, type Studio } from './config'
+import { benchDatabaseUrl, PLATFORM_ADMIN, STUDIOS, type Studio } from './config'
 
 const client = postgres(benchDatabaseUrl('owner'), { max: 1, onnotice: () => {} })
 
@@ -190,13 +190,6 @@ function statements(s: Studio): string[] {
 async function main() {
   const [{ n }] = (await client`select count(*)::int as n from tenants`) as unknown as [{ n: number }]
   if (n > 0) throw new Error('this database already holds studios: seed an empty, migrated one')
-
-  const [role] = await client`select 1 from pg_roles where rolname = ${BENCH_ROLE}`
-  if (!role) {
-    await client.unsafe(
-      `create role ${BENCH_ROLE} login nosuperuser nobypassrls inherit password '${BENCH_ROLE_PASSWORD}' in role booking_app`,
-    )
-  }
 
   for (const studio of STUDIOS) {
     const started = performance.now()

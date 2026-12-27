@@ -2,10 +2,11 @@
  * What the bench tools agree on: the database, the invented studios in it, the
  * server's environment, and the requests that are measured.
  */
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'dotenv'
+import postgres from 'postgres'
 
 export const BE_DIR = join(__dirname, '..', '..')
 export const BENCH_DB = process.env.BENCH_DB || 'reservetoday-perf-be'
@@ -20,18 +21,34 @@ if (!BENCH_DB.startsWith('reservetoday-perf-')) {
 const vars = parse(readFileSync(join(BE_DIR, '.env')))
 
 /**
- * The role the bench server connects as: a login of its own that inherits every
- * grant of `booking_app` and, like it, is bound by the Row-Level Security
- * policies. Not `booking_app` itself, whose password belongs to the whole
- * Postgres server: a test run on the same machine sets it to another one.
+ * Run `fn` with a login for the bench server to connect as, gone again after.
+ *
+ * It inherits every grant of `booking_app` and, like it, is bound by the
+ * Row-Level Security policies. Not `booking_app` itself, whose password belongs
+ * to the whole Postgres server: a test run on the same machine sets it to
+ * another one. Each run makes its own, named and with a password nobody else
+ * knows, handed to the servers it starts through the environment. A run killed
+ * outright leaves its login behind, with a password that died with it.
  */
-export const BENCH_ROLE = 'booking_app_bench'
-export const BENCH_ROLE_PASSWORD = 'bench-local-only'
+export async function withBenchLogin<T>(fn: () => Promise<T>): Promise<T> {
+  const role = `booking_app_bench_${randomBytes(4).toString('hex')}`
+  const password = randomBytes(24).toString('hex')
+  const owner = postgres(benchDatabaseUrl('owner'), { max: 1, onnotice: () => {} })
+  try {
+    await owner.unsafe(`create role ${role} login nosuperuser nobypassrls inherit password '${password}' in role booking_app`)
+    process.env.BENCH_LOGIN = `${role}:${password}`
+    return await fn()
+  } finally {
+    await owner.unsafe(`drop role if exists ${role}`)
+    await owner.end()
+  }
+}
 
-/** The bench database on the local Postgres `be/.env` names, as the owner or as the app. */
+/** The bench database on the local Postgres `be/.env` names, as the owner or as the app (`withBenchLogin`). */
 export function benchDatabaseUrl(as: 'owner' | 'app', database = BENCH_DB): string {
   const [user, password] =
-    as === 'owner' ? [vars.POSTGRES_USER!, vars.POSTGRES_PASSWORD!] : [BENCH_ROLE, BENCH_ROLE_PASSWORD]
+    as === 'owner' ? [vars.POSTGRES_USER!, vars.POSTGRES_PASSWORD!] : (process.env.BENCH_LOGIN ?? '').split(':')
+  if (!user || !password) throw new Error('no bench login: run this inside withBenchLogin')
   const auth = `${encodeURIComponent(user)}:${encodeURIComponent(password)}`
   return `postgres://${auth}@localhost:${vars.POSTGRES_PORT || '5432'}/${encodeURIComponent(database)}`
 }

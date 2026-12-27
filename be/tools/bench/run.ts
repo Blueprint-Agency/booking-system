@@ -19,7 +19,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { Agent, request } from 'node:http'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { BE_DIR, BENCH_DB, headersFor, SCENARIOS, type Scenario } from './config'
+import { BE_DIR, BENCH_DB, headersFor, SCENARIOS, withBenchLogin, type Scenario } from './config'
 import { flamegraph, hottest } from './flamegraph'
 import type { Statement } from './server'
 
@@ -272,7 +272,7 @@ async function main() {
   else throw new Error('usage: run.ts counts|timed|profile|compare …')
 }
 
-main()
+withBenchLogin(main)
   .catch(err => {
     console.error(err)
     process.exitCode = 1

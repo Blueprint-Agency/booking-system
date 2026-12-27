@@ -468,8 +468,10 @@ function signedToken(bearerToken: string, secret: string): string | null {
   }
   const [token, signature, ...rest] = value.split('.')
   if (!token || !signature || rest.length > 0) return null
-  const expected = createHmac('sha256', secret).update(token).digest()
-  const given = Buffer.from(signature, 'base64')
+  // The written forms are compared, not the bytes they decode to: a decoder
+  // forgives missing padding and stray characters, and Better Auth does not.
+  const expected = Buffer.from(createHmac('sha256', secret).update(token).digest('base64'))
+  const given = Buffer.from(signature)
   return given.length === expected.length && timingSafeEqual(given, expected) ? token : null
 }
 

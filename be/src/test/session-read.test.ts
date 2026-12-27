@@ -63,6 +63,24 @@ describe('reading a session', { skip: integrationTestsEnabled ? false : SKIP_REA
     }
   })
 
+  test('AUTH-22 a genuine signature written any other way than it was issued is refused, as Better Auth refuses it', async () => {
+    const [token, signature] = decodeURIComponent(headers.Authorization!.slice('Bearer '.length)).split('.')
+    assert.match(signature!, /=$/, 'issued in padded base64')
+    const base64url = signature!.replaceAll('+', '-').replaceAll('/', '_')
+    const rewritten = {
+      'padding removed': signature!.replace(/=+$/, ''),
+      'junk after the padding': `${signature}!!`,
+      'junk inside': `${signature!.slice(0, 10)}*${signature!.slice(10)}`,
+      'padding added': `${signature}=`,
+      'base64url, unpadded': base64url.replace(/=+$/, ''),
+    }
+    for (const [how, other] of Object.entries(rewritten)) {
+      const res = await me({ ...headers, Authorization: `Bearer ${encodeURIComponent(`${token}.${other}`)}` })
+      assert.equal(res.status, 401, `accepted a signature with ${how}`)
+    }
+    assert.equal((await me(headers)).status, 200, 'the token as issued still works')
+  })
+
   test('AUTH-22 an expired session is refused, and so is one signed out, on the very next request', async () => {
     assert.equal((await me(headers)).status, 200)
     await expireAt(new Date(Date.now() - 1_000))

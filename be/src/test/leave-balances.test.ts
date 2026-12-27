@@ -559,6 +559,40 @@ describe('leave balances and pools over HTTP', { skip: integrationTestsEnabled ?
     assert.equal(balanceOf(await ownLeave(stored), 'annual').remaining_days, 8)
   })
 
+  test('LEV-149 the staff list answers while someone’s leave is being filed: it waits only for a person whose year it has yet to store', async () => {
+    const filing = await instructor('Xan Filing')
+    await storePool(one, filing, Y, { annual: 14, medical: 14, study: 7 })
+    await staffList(adminAtOne) // whoever is left over from other tests is stored too
+    const isWaiting = (list: Promise<unknown>) =>
+      Promise.race([list.then(() => false), new Promise<boolean>(resolve => setTimeout(resolve, 1_500, true))])
+
+    await harness.db.transaction(async tx => {
+      // The lock a submission and an adjustment hold until they commit.
+      await tx
+        .select({ id: schema.staffUsers.id })
+        .from(schema.staffUsers)
+        .where(eq(schema.staffUsers.id, filing.staffId))
+        .for('no key update')
+      const list = staffList(adminAtOne)
+      assert.equal(await isWaiting(list), false, 'the list waited for a lock it does not need')
+      assert.ok((await list).some(s => s.id === filing.staffId))
+    })
+
+    // The same lock on a person never read is waited for, which proves the lock above was the real one.
+    const unread = await instructor('Yas Unread')
+    let list!: Promise<any[]>
+    await harness.db.transaction(async tx => {
+      await tx
+        .select({ id: schema.staffUsers.id })
+        .from(schema.staffUsers)
+        .where(eq(schema.staffUsers.id, unread.staffId))
+        .for('no key update')
+      list = staffList(adminAtOne)
+      assert.equal(await isWaiting(list), true)
+    })
+    assert.equal((await list).find(s => s.id === unread.staffId).annual_pool_days, 14)
+  })
+
   test('LEV-02 an Assigned Days figure below 0 or above 365 is refused and nothing changes; 0 and 365 are accepted', async () => {
     const uma = await instructor('Uma Bounds')
 

@@ -37,6 +37,17 @@ was collapsed into it because no deployed database needed that history preserved
    Never expand and contract in the same migration or the same deploy. The CI `drift` job
    checks that the schema and the migrations agree; it cannot check this — review does.
 
+   **Changing a column's type, or remaking an enum, is felt by the build still serving.** It
+   holds statements prepared for the old type, and the first request to use one on it fails;
+   `src/db/prepared.ts` then prepares them all afresh, so the next ones do not. Prefer adding a
+   column. Where the type has to change, expect one failed request per server and keep it out
+   of busy hours.
+
+   **A migration that drops or alters on a busy table starts with
+   `SET LOCAL lock_timeout = '5s';`.** Waiting for its lock, it holds up every request behind
+   it. Timed out, it changes nothing, and the deploy is run again. Build new indexes first and
+   drop old ones last, as `0160_indexes_behind_rls` does.
+
 1. **`generate` is never automatic.** `make init` only runs `db:migrate` + `db:seed`.
    Never add `db:generate` to an automated target — it would regenerate against the
    live schema on every run.
