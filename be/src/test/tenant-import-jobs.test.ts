@@ -141,6 +141,35 @@ describe('importing a studio archive as a job', { skip: integrationTestsEnabled 
     assert.equal((await latest(target)).id, done.id, 'but is still the studio’s latest')
   })
 
+  test('TEN-154 progress made inside the import is on the page while the import is still running', { timeout: 60_000 }, async () => {
+    const target = await emptyTenant('midway')
+    const started = (await json(await start(target, zip.length), 201)).job
+    let release!: () => void
+    const released = new Promise<void>(resolve => (release = resolve))
+    // The import counts every table before it writes one. Holding a table keeps
+    // it there, its transaction open and nothing committed.
+    const holding = harness.db.transaction(async tx => {
+      await tx.execute(sql`LOCK TABLE bookings IN ACCESS EXCLUSIVE MODE`)
+      await json(await upload(target, started.id, zip), 202)
+      await released
+    })
+    try {
+      const deadline = Date.now() + 15_000
+      let job = await latest(target)
+      while (job.phase !== 'checking' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        job = await latest(target)
+      }
+      assert.equal(job.phase, 'checking', 'the page never saw the import get under way')
+      assert.equal(job.status, 'processing')
+      assert.ok(job.total > 0, 'and how much there is to do')
+    } finally {
+      release()
+      await holding
+    }
+    assert.equal((await settled(target)).status, 'succeeded')
+  })
+
   test('a second import is refused while one is running, and an abandoned upload reads back as interrupted', async () => {
     const target = await emptyTenant('busy')
     const first = (await json(await start(target, zip.length), 201)).job

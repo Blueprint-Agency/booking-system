@@ -11,9 +11,8 @@ import { classDifficultyEnum } from '../../db/enums'
 import { NotFoundError } from '../../shared/errors'
 import { liveEntityWithSlug, type EntityRef } from '../catalog/entities'
 import { ENTITY_SLUG_MAX } from '../catalog/entity-rules'
-import { readRosters, type Tx } from './roster'
+import { supportingInstructorsByClass, type Tx } from './roster'
 import { countSeats, countSeatsByClass, seatsOf, spotsLeft, type SeatCounts } from '../bookings/seats'
-import { lineupsOf } from './lineup'
 import { waitlistSummaries, type WaitlistSummary } from '../waitlist/line'
 import { clashJson, firstClash, heldWindows } from '../bookings/member-time'
 import { namedClassRule, namedRuleJson } from './package-rules'
@@ -222,7 +221,7 @@ export async function listClassCards(
     tenantId,
     rows.map(r => r.id),
   )
-  const supportingByClass = await loadSupportingByClass(
+  const supportingByClass = await supportingInstructorsByClass(
     tenantId,
     rows.map(r => r.id),
   )
@@ -255,20 +254,6 @@ export async function listClassCards(
       effective_cancel_window_hours: windowHours,
     }
   })
-}
-
-async function loadSupportingByClass(
-  tenantId: string,
-  classIds: string[],
-): Promise<Map<string, string[]>> {
-  // Classes with nobody supporting now get an empty entry rather than none —
-  // every caller reads through `?? []`, so the result is the same.
-  return new Map(
-    [...lineupsOf(await readRosters(tenantId, 'class', classIds))].map(([id, l]) => [
-      id,
-      l.supportingInstructorIds,
-    ]),
-  )
 }
 
 export async function getClassDetail(

@@ -1374,6 +1374,32 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal((await packagesOf(ivy)).length, 1)
   })
 
+  test('PAY-112 more members confirm their payments at once than the API has database connections, and every one is granted', { timeout: 60_000 }, async () => {
+    const sessions = new Map<string, ReturnType<typeof paidSession>>()
+    const buyers: { who: Member; sessionId: string }[] = []
+    for (let i = 0; i < 30; i++) {
+      const who = await member(one)
+      await expectStatus(await buyClass(who, one.bundleId), 200)
+      const session = paidSession(`pi_${randomUUID()}`)
+      sessions.set(session.id, session)
+      buyers.push({ who, sessionId: session.id })
+    }
+    fake.reply('checkout.sessions.retrieve', async (id: unknown) => {
+      // The provider's own round trip: long enough for every connection to be held at once.
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return sessions.get(String(id))
+    })
+
+    const synced = await Promise.all(
+      buyers.map(async b =>
+        expectStatus(await post(b.who, '/api/v1/me/checkout/sync-session', { session_id: b.sessionId }), 200),
+      ),
+    )
+
+    assert.deepEqual(synced.map(s => s.status), buyers.map(() => 'granted'))
+    for (const { who } of buyers) assert.equal((await packagesOf(who)).length, 1)
+  })
+
   test('PAY-64 a confirmation page reloaded after the studio refunded the package is told the Purchase was refunded, not granted', async () => {
     const eve = await member(one)
     await expectStatus(await buyClass(eve, one.bundleId), 200)
