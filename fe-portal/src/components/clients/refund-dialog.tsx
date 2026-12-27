@@ -2,7 +2,13 @@
 import { useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
-import { refundEffects, refundIntro, splitPaymentLines, type RefundFacts } from "@/lib/refund-copy";
+import {
+  isGiftRefund,
+  refundEffects,
+  refundIntro,
+  splitPaymentLines,
+  type RefundFacts,
+} from "@/lib/refund-copy";
 
 /**
  * Refund one purchase (§14). A Refund is always the **full amount**, so there is
@@ -44,12 +50,13 @@ export function RefundDialog({
    * press it rather than by a bookkeeper a week later.
    */
   paymentCount?: number;
-  /** Paid by PayNow: the admin sends the money back themselves, and is told so first. */
+  /** The studio took the money itself: the admin gives it back themselves, and is told so first. */
   byHand?: boolean;
   onConfirm: (reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const isUnfinished = facts.kind === "unfinished";
+  const gift = isGiftRefund(facts);
   const effects = refundEffects(facts);
   const [splitHead, splitDetail] = splitPaymentLines(paymentCount);
   const [reason, setReason] = useState("");
@@ -58,8 +65,8 @@ export function RefundDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Refund ${packageName}?`}
-      description={refundIntro(byHand)}
+      title={gift ? `Take back ${packageName}?` : `Refund ${packageName}?`}
+      description={refundIntro(byHand, gift)}
       busy={busy}
     >
       <form
@@ -95,9 +102,9 @@ export function RefundDialog({
             <div>
               <div className="font-medium text-ink">{notice}</div>
               <div className="text-xs text-muted">
-                The studio does not normally refund a{" "}
+                The studio does not normally {gift ? "take back" : "refund"} a{" "}
                 {facts.kind === "workshop" ? "workshop" : "package"} once a class on it has been
-                used. You can still refund it — say why below.
+                used. You can still do it — say why below.
               </div>
             </div>
           </div>
@@ -112,7 +119,11 @@ export function RefundDialog({
             autoFocus
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Free text — this is the only record of why the refund was given."
+            placeholder={
+              gift
+                ? "Free text — this is the only record of why it was taken back."
+                : "Free text — this is the only record of why the refund was given."
+            }
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>
@@ -126,7 +137,7 @@ export function RefundDialog({
             className="bg-error text-white hover:bg-error/90"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {isUnfinished ? "Refund and close" : `Refund S$${facts.amountSgd}`}
+            {isUnfinished ? "Refund and close" : gift ? "Take back gift" : `Refund S$${facts.amountSgd}`}
           </Button>
         </DialogFooter>
       </form>

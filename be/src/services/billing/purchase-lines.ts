@@ -13,12 +13,15 @@
  */
 import { toCents, toSgd } from '../../shared/money'
 
-/** Where a discount came from. An early-bird price is a workshop tier's own, and has no id of its own. */
-export type DiscountSource = 'promotion' | 'promo_code' | 'early_bird'
+/**
+ * Where a discount came from. An early-bird price is a workshop tier's own, and
+ * `staff` is a price staff typed for a package they added: neither has an id.
+ */
+export type DiscountSource = 'promotion' | 'promo_code' | 'early_bird' | 'staff'
 
 export interface LineDiscount {
   source: DiscountSource
-  /** The Promotion's or Promo Code's id; null for an early-bird price. */
+  /** The Promotion's or Promo Code's id; null for an early-bird or a staff price. */
   id: string | null
   /** What the member was shown: the Promotion's label, the code they typed. */
   label: string

@@ -37,7 +37,7 @@ import type { KeptWorkshopTicket } from '../clients/kept-workshop-ticket'
 import { NO_ENTITY, nameEntities, purchaseEntities } from './entity'
 import type { MoneyEvent, MoneyEventType } from './events'
 import { saleLocations } from './location'
-import { offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
+import { GIFT, offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
 
 /**
  * The Location filter. A Location id narrows to that studio; the literal
@@ -563,16 +563,25 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     .from(stripePayments)
     .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
     .where(refundOfRevenue(tenantId))
+  // A gift staff took back: no payment to read it off, and no Refund row,
+  // because no money moved. The tag is all it gets.
+  const giftsTakenBack = await db
+    .select({ id: purchases.id })
+    .from(purchases)
+    .where(and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'refunded'), eq(purchases.totalSgd, '0.00')))
   const refundedIntents = new Set(refundedPayments.map(r => r.intent))
   const refundedPurchases = new Set([
     ...refundedPayments.map(r => r.purchaseId),
     ...migratedRefundedIds.map(r => r.id),
+    ...giftsTakenBack.map(r => r.id),
   ])
   const isRefunded = (intent: string | null) => intent != null && refundedIntents.has(intent)
   const purchaseRefunded = (purchaseId: string | null) =>
     purchaseId != null && refundedPurchases.has(purchaseId)
 
   const paidWith = await paymentMethods(tenantId)
+  /** A free package's method: Gift where staff added it as a sale, none on one from before that, or imported. */
+  const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
 
   // Which Entity each corporate sale and each Refund belongs to: neither row has
   // a column for it, so it is read off what the Purchase bought.
@@ -614,9 +623,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       promoCode: r.promoCode,
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.complimentary,
-      // A comp has no Purchase, so this is empty for it anyway; said outright
-      // because nobody paid for one, whatever a row might claim.
-      methods: r.complimentary ? [] : paidWith.forPurchase(r.purchaseId),
+      methods: r.complimentary ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
     })
     // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
     // so each is its own Money Event with no discount — never a discount on the
@@ -661,7 +668,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         paidSgd: a.amountSgd,
         refunded: purchaseRefunded(a.purchaseId),
         complimentary: a.complimentary,
-        methods: a.complimentary ? [] : paidWith.forPurchase(a.purchaseId),
+        methods: a.complimentary ? givenWith(a.purchaseId) : paidWith.forPurchase(a.purchaseId),
       })
     }
   }

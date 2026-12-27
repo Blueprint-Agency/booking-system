@@ -2,15 +2,16 @@ import assert from 'node:assert'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { startTestApp, integrationTestsEnabled, inTenantContext, SKIP_REASON, type TestApp } from './harness'
+import { giveFreePackage } from './free-package'
 
 /**
- * The **Complimentary Package** — a catalogue package an admin gives at
- * no charge — against a real database, because everything that makes a comp a
- * comp lives where the pure tests cannot reach it: it goes through the same
- * grant a sale does (so it lands Dormant and the Family and one-trial rules
+ * A **Complimentary Package** with no sale behind it (given before gifts were
+ * sales, or imported) against a real database, because everything that makes a
+ * comp a comp lives where the pure tests cannot reach it: it goes through the
+ * same grant a sale does (so it lands Dormant and the Family and one-trial rules
  * hold), Finance lists it without counting it, the Trial Funnel does not call
  * the member Converted, and removing it is refused the moment a class it paid
- * for has been held.
+ * for has been held. A gift staff add today is a sale: `staff-sale.test.ts`.
  */
 
 const HOUR = 60 * 60 * 1000
@@ -87,15 +88,14 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     return client!.id
   }
 
-  const give = (clientId: string, over: Partial<Parameters<typeof compSvc.giveComplimentaryPackage>[1]> = {}) =>
-    compSvc.giveComplimentaryPackage(tenantId, {
+  const give = async (clientId: string, over: Partial<Parameters<typeof giveFreePackage>[1]> = {}) => ({
+    clientPackageId: await giveFreePackage(tenantId, {
       clientId,
       packageKind: 'class',
       packageId: bundleCatalogId,
-      reason: 'a class was cancelled at short notice',
-      actedByStaffId: staffId,
       ...over,
-    })
+    }),
+  })
 
   const row = async (id: string) => {
     const [r] = await harness.db
@@ -259,33 +259,6 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     assert.ok((await row(clientPackageId))!.expiresAt, 'the first booking Activates it, losing none of its validity')
   })
 
-  test('PKG-10 the reason is required, and lands on the ledger and the audit log', async () => {
-    const clientId = await newMember()
-    await assert.rejects(
-      () => give(clientId, { reason: '   ' }),
-      (err: { code?: string }) => err.code === 'reason_required',
-      'a free package with no record of why it was free is refused',
-    )
-
-    const { clientPackageId } = await give(clientId, { reason: 'prize winner' })
-
-    const adjustments = await clientsSvc.listRecentAdjustments(tenantId, clientId)
-    const entry = adjustments.find(a => a.clientPackageId === clientPackageId)
-    assert.ok(entry, 'the grant is on the member’s package adjustment ledger')
-    assert.equal(entry.delta, 0, 'no credit moved — the package arrived with its balance')
-    assert.match(entry.reason, /prize winner/)
-    assert.equal(entry.actedByStaffId, staffId)
-
-    const [audit] = await harness.db
-      .select()
-      .from(schema.auditLog)
-      .where(eq(schema.auditLog.targetId, clientPackageId))
-    assert.ok(audit, 'and in the audit log with the acting admin')
-    assert.equal(audit.action, 'complimentary_package_given')
-    assert.equal(audit.actorStaffId, staffId)
-    assert.equal((audit.payload as { reason?: string }).reason, 'prize winner')
-  })
-
   test('the rules a sale obeys hold for free: one trial, a Home Location, a Bound Instructor', async () => {
     const clientId = await newMember()
     await give(clientId, { packageId: trialCatalogId })
@@ -377,8 +350,6 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal(booking!.state, 'cancelled', 'the class it paid for is cancelled')
     assert.equal(booking!.clientPackageId, null, 'the booking survives with its link cleared')
 
-    // Both the grant and the removal are filed against the package id, so the
-    // removal is looked up by its action rather than by being the only row.
     const [audit] = await harness.db
       .select()
       .from(schema.auditLog)
@@ -476,21 +447,5 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
       'a class that was attended is what removing would rewrite',
     )
     assert.ok(await row(clientPackageId), 'and the package stands')
-  })
-
-  test('a Location from another studio, and a member from another studio, are not givable to', async () => {
-    const clientId = await newMember()
-    await assert.rejects(
-      () =>
-        compSvc.giveComplimentaryPackage(harness.tenants.two.id, {
-          clientId,
-          packageKind: 'class',
-          packageId: bundleCatalogId,
-          reason: 'across the tenant line',
-          actedByStaffId: staffId,
-        }),
-      (err: { code?: string }) => err.code === 'client_not_found',
-      'the second studio cannot give the first studio’s member anything',
-    )
   })
 })

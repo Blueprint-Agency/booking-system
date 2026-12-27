@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isGiftRefund,
   REFUND_PROCESSING_LABEL,
   refundEffects,
   refundFailureMessage,
+  refundIntro,
   refundIssuedMessage,
   refundProgressTag,
   refundReplyToast,
@@ -57,6 +59,25 @@ test("a finished Refund is a success, led by the backend's own line when it send
     refundReplyToast("unfinished", done, "2 payments returned, totalling S$120.00").message,
     "2 payments returned, totalling S$120.00. Refund issued. The purchase closes once Stripe confirms.",
   );
+});
+
+test("RFD-55 taking back a gift promises no money and never waits for Stripe", () => {
+  const facts = {
+    kind: "package",
+    amountSgd: "0.00",
+    crossLocationPaidSgd: "0.00",
+    includesAddOn: true,
+    upcomingBookingCount: 1,
+    promoCode: null,
+  } as const;
+  const said = [
+    refundIntro(false, isGiftRefund(facts)),
+    ...refundEffects(facts),
+    refundReplyToast("package", { complete: true, requested_count: 0, covered_payment_count: 0, by_hand: false }).message,
+  ];
+  assert.equal(said.length, 4);
+  assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$/);
+  assert.equal(isGiftRefund({ ...facts, amountSgd: "10.00" }), false);
 });
 
 test("the toast after issuing a Refund names Stripe, not 'the provider'", () => {

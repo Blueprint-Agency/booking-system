@@ -428,9 +428,10 @@ export const clientPackages = pgTable(
      * pointer here rather than one per card — which is exactly what the payment
      * intent it replaces could not express.
      *
-     * Nullable for the same rows the intent was nullable for, and no others:
-     * an admin-issued grant (§16) and a $0 trial pass are grants no sale paid
-     * for. Everything the payment provider ever touched carries one.
+     * Nullable for the same rows the intent was nullable for, and no others: a
+     * $0 trial pass, and a free package from before staff's gifts were sales
+     * (or imported), are grants no sale paid for. Everything the payment
+     * provider ever touched carries one, and so does every package staff add.
      */
     purchaseId: uuid('purchase_id').references((): AnyPgColumn => purchases.id, {
       onDelete: 'restrict',
@@ -462,11 +463,11 @@ export const clientPackages = pgTable(
     // No "one Activated package per Family" index: any number of packages may
     // run at once in either Family, and the member picks the payer
     // (be/docs/adr/0010; migration 0093 dropped the two partial unique indexes).
-    // A comp took no money and never reached the payment provider — so no
-    // Purchase bought it. The check is against `purchase_id` (migration 0065).
+    // A comp took no money. It may name a Purchase: a gift staff add is a S$0
+    // sale with a Receipt. One from before that, or imported, names none.
     complimentaryFree: check(
       'client_packages_complimentary_free',
-      sql`NOT ${table.complimentary} OR (${table.amountPaidSgd} = 0 AND ${table.purchaseId} IS NULL)`,
+      sql`NOT ${table.complimentary} OR ${table.amountPaidSgd} = 0`,
     ),
     nonNegBalance: check(
       'client_packages_non_negative_balance',
