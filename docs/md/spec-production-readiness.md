@@ -20,7 +20,7 @@ Seven read-only audits ran in parallel, one per slice. Each read the code and wr
 
 Limits of the evidence:
 
-- **Nothing was run.** No load test, no `EXPLAIN`, no bundle analysis. Query counts are read off the code. Latency and plan claims are marked SUSPECTED in the reports and need the measurements in §7.
+- **Nothing was run for the audits.** No load test, no `EXPLAIN`, no bundle analysis. Query counts are read off the code. Latency and plan claims are marked SUSPECTED in the reports and need the measurements in §7. The member half of the load test has been run since (2026-12-27, [`load-test-results.md`](./load-test-results.md)), and it corrects §2.
 - **The infra repo was not read.** Postgres `max_connections`, the container memory limit, Traefik compression and timeouts, Docker log rotation and the Resend plan are not in this repository (§8).
 - **The portal API audit was only spot-checked by its own author.** It verified C-01 and the super-portal findings; the other portal findings came from sub-passes it did not re-read line by line.
 - **The frontend audits did not read every file.** They read every data-fetching path; the staff app's ~370 files were not all read line by line.
@@ -29,6 +29,8 @@ Limits of the evidence:
 Severity, as used throughout: **P0** breaks or blocks at the target load; **P1** a real cost or risk at the target load; **P2** waste or a best-practice gap; **P3** a nit.
 
 ## 2. Verdict
+
+> **Measured 2026-12-27: this first paragraph was wrong about the current host.** CPU is the limit. On its one core, about 50 members active at once is the ceiling, half the target; at 100 nothing fails, but pages take several seconds. Numbers and method: [`load-test-results.md`](./load-test-results.md).
 
 For ordinary browsing and booking, one backend process and one Postgres can carry 100 members and 10 staff. Query volume and CPU are not the limit: the per-request overhead is about six cheap indexed statements, and the pipeline audit estimates roughly 55 requests a second at this load.
 
@@ -636,6 +638,7 @@ Every finding in the seven reports, and the work item that closes it.
 The audits read code. These turn SUSPECTED into known, and prove each phase worked.
 
 1. **A load test at the target shape**, against staging with production-sized seed data: 100 virtual members (browse the schedule, open a class, book, cancel, view bookings; 30 of them booking one class in the same second) and 10 staff (calendar week-stepping, class detail, check-in desk open, finance, one Class Series create, one class cancel). Record p50/p95/p99 latency, error rate, pool in-use and waiting, and Postgres `pg_stat_activity`. Run it before Phase 0 for a baseline and after each phase.
+   - **Members: done** (2026-12-27), on a throwaway stack on the production host rather than staging: [`load-test-results.md`](./load-test-results.md). **Still owed:** the 10 staff, cancelling a booking, and pool in-use and waiting.
 2. **The same test with Resend made slow**, to prove PR-02 took mail off the request path.
 3. **`EXPLAIN (ANALYZE, BUFFERS)` as `booking_app`** for the timetable, finance list, receipts list, member search, attention summary and the Resend webhook lookup. Plans read as the owner are not evidence: the owner bypasses RLS.
 4. **`pg_stat_user_indexes` after two weeks of production traffic**, for PR-35.
