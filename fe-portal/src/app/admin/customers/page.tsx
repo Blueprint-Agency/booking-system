@@ -1,32 +1,26 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
-import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, Plus, Loader2, KeyRound } from "lucide-react";
 import { toast } from "sonner";
-import PhoneInput, { isValidPhoneNumber } from "react-phone-number-input";
-import "react-phone-number-input/style.css";
+import { Link } from "@/components/ui/link";
 import {
   Avatar,
   Badge,
   Button,
-  Dialog,
-  DialogFooter,
   DEFAULT_PAGE_SIZE,
   Input,
   isPageSize,
-  Label,
   PageHeader,
   Pagination,
   Select,
 } from "@/components/ui";
-import type { ClientGender } from "@/components/clients/edit-profile-dialog";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
-import { addCustomerError } from "@/lib/add-customer";
 import { formatDate } from "@/lib/formatters";
 import {
   CUSTOMER_FILTER_LABEL,
@@ -38,6 +32,9 @@ import {
   type CustomerFilter,
 } from "@/lib/customer-filter";
 import { useEntities } from "@/lib/use-entities";
+
+const loadAddClientDialog = () => import("@/components/clients/add-client-dialog");
+const AddClientDialog = dynamic(() => loadAddClientDialog().then((m) => m.AddClientDialog), { ssr: false });
 
 type StatusFilter = CustomerFilter;
 type SortKey = "joined" | "name";
@@ -162,8 +159,8 @@ function CustomersList() {
   const searchParams = useSearchParams();
   // Read once: afterwards the list owns its position and writes it back.
   const [state, setState] = useState<ListState>(() => readState(searchParams.toString()));
-  // What is typed, ahead of the debounced `state.q` the backend is asked for.
-  const [query, setQuery] = useState(state.q);
+  // Moved on to empty the search box: a new box starts from `state.q`.
+  const [searchBox, setSearchBox] = useState(0);
   const [result, setResult] = useState<ApiClientPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -185,12 +182,7 @@ function CustomersList() {
     writeState(state);
   }, [state]);
 
-  // Debounce the search box into the list state.
-  useEffect(() => {
-    if (query.trim() === state.q) return;
-    const t = setTimeout(() => update({ q: query.trim() }), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [query, state, update]);
+  const search = useCallback((q: string) => update({ q }), [update]);
 
   const load = useCallback(async () => {
     if (!api) return;
@@ -255,24 +247,19 @@ function CustomersList() {
       <PageHeader
         title="Customers"
         actions={
-          <Button onClick={() => setAddOpen(true)}>
+          <Button
+            onClick={() => setAddOpen(true)}
+            // About to be pressed: have the dialog here by the time it is.
+            onPointerEnter={() => void loadAddClientDialog()}
+            onFocus={() => void loadAddClientDialog()}
+          >
             <Plus className="h-4 w-4" /> Customer
           </Button>
         }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="relative w-full sm:max-w-md sm:flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <Input
-            type="search"
-            placeholder="Search by name, email or phone…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="pl-9"
-            aria-label="Search customers"
-          />
-        </div>
+        <SearchBox key={searchBox} q={state.q} onSearch={search} />
         {/* A thumb-sized row on a phone: scrolls sideways rather than wrapping
             one chip onto a line of its own. */}
         <div
@@ -484,7 +471,7 @@ function CustomersList() {
                       variant="ghost"
                       className="ml-1"
                       onClick={() => {
-                        setQuery("");
+                        setSearchBox((n) => n + 1);
                         update({ q: "", status: "all" });
                       }}
                     >
@@ -510,13 +497,41 @@ function CustomersList() {
         )}
       </div>
 
-      <AddClientDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        onCreated={() => {
-          setAddOpen(false);
-          void load();
-        }}
+      {addOpen && (
+        <AddClientDialog
+          open
+          onOpenChange={setAddOpen}
+          onCreated={() => {
+            setAddOpen(false);
+            void load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * What is typed, ahead of the debounced `q` the backend is asked for. It holds
+ * the typing itself, so a keystroke draws this box and not the whole list.
+ */
+function SearchBox({ q, onSearch }: { q: string; onSearch: (q: string) => void }) {
+  const [query, setQuery] = useState(q);
+  useEffect(() => {
+    if (query.trim() === q) return;
+    const t = setTimeout(() => onSearch(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [query, q, onSearch]);
+  return (
+    <div className="relative w-full sm:max-w-md sm:flex-1">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+      <Input
+        type="search"
+        placeholder="Search by name, email or phone…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        className="pl-9"
+        aria-label="Search customers"
       />
     </div>
   );
@@ -582,196 +597,3 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
   );
 }
 
-type Gender = Exclude<ClientGender, "non_binary">;
-
-/** The backend's cap on a member's name (`POST /portal/admin/clients`). */
-const NAME_MAX = 160;
-
-/** The member's own sign-up asks these three, so a member added here is asked the same. */
-const GENDERS: { value: Gender; label: string }[] = [
-  { value: "female", label: "Female" },
-  { value: "male", label: "Male" },
-  { value: "prefer_not_to_say", label: "Prefer not to say" },
-];
-
-/**
- * Add a member with the details sign-up asks for. "Email them an invite" is on
- * by default; off, the studio tells the member itself, and their first sign-in
- * mails them the set-password link all the same.
- */
-function AddClientDialog({
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => void;
-}) {
-  const { api } = useWorkspace();
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState<string | undefined>(undefined);
-  const [gender, setGender] = useState<Gender | "">("");
-  const [sendInvite, setSendInvite] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Reset fields whenever the dialog opens.
-  useEffect(() => {
-    if (open) {
-      setFirstName("");
-      setLastName("");
-      setEmail("");
-      setPhone(undefined);
-      setGender("");
-      setSendInvite(true);
-      setError(null);
-    }
-  }, [open]);
-
-  async function handleSubmit() {
-    if (!api) return;
-    if (!firstName.trim() || !lastName.trim()) return setError("First and last name are required.");
-    const name = `${firstName.trim()} ${lastName.trim()}`;
-    if (name.length > NAME_MAX) return setError(`The full name can be at most ${NAME_MAX} characters.`);
-    if (!email.trim()) return setError("Email is required.");
-    if (!phone || !isValidPhoneNumber(phone)) return setError("Enter a valid phone number.");
-    if (!gender) return setError("Choose a gender, or “Prefer not to say”.");
-    setError(null);
-    setSaving(true);
-    try {
-      await api.post("/portal/admin/clients", {
-        name,
-        email: email.trim(),
-        phone,
-        gender,
-        send_invite: sendInvite,
-      });
-      toast.success(
-        sendInvite ? "Customer created — an invite email has been sent." : "Customer created — no email sent.",
-      );
-      onCreated();
-    } catch (err) {
-      const msg = addCustomerError(err);
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Add customer"
-      busy={saving}
-      description="Creates the member's account. They set their own password the first time they sign in."
-    >
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="client-first-name">First name</Label>
-            <Input
-              id="client-first-name"
-              autoComplete="off"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              placeholder="e.g. Aisha"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="client-last-name">Last name</Label>
-            <Input
-              id="client-last-name"
-              autoComplete="off"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              placeholder="e.g. Tan"
-            />
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="client-email">Email</Label>
-          <Input
-            id="client-email"
-            type="email"
-            autoComplete="off"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="e.g. aisha@example.com"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="client-phone">Phone</Label>
-          <PhoneInput
-            id="client-phone"
-            international
-            defaultCountry="SG"
-            value={phone}
-            onChange={setPhone}
-            inputComponent={Input}
-            className="flex items-center gap-2"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="client-gender">Gender</Label>
-          <Select
-            id="client-gender"
-            value={gender}
-            onChange={(e) => setGender(e.target.value as Gender | "")}
-          >
-            <option value="" disabled>
-              Choose…
-            </option>
-            {GENDERS.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <label className="flex items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={sendInvite}
-            onChange={(e) => setSendInvite(e.target.checked)}
-          />
-          <span>
-            <span className="font-medium text-ink">Email them an invite</span>
-            <span className="block text-xs text-muted">
-              {sendInvite
-                ? "They get a welcome email with a link to sign in."
-                : "Nothing is emailed. When they sign in with this email, we'll send them a link to set a password."}
-            </span>
-          </span>
-        </label>
-        {error && (
-          <div className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">
-            {error}
-          </div>
-        )}
-      </div>
-
-      <DialogFooter>
-        <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
-          Cancel
-        </Button>
-        <Button onClick={handleSubmit} disabled={saving}>
-          {saving ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" /> Creating…
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" /> Add customer
-            </>
-          )}
-        </Button>
-      </DialogFooter>
-    </Dialog>
-  );
-}

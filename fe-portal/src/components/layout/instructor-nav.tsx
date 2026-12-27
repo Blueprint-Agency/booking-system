@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { usePathname } from "next/navigation";
 import { StudioMark } from "@/components/brand/studio-mark";
 import { useWorkspace } from "@/lib/workspace-context";

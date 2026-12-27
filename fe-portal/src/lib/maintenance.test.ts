@@ -30,3 +30,12 @@ test("SUP-30 noting a maintenance answer tells the app, with the message; anythi
   assert.equal(noteMaintenance(503, MAINTENANCE), true);
   assert.deepEqual(seen, ["Upgrading. Back by 10pm."]);
 });
+
+test("SUP-30 maintenance answered before the screen that shows it is there is shown once it is, and only once", () => {
+  assert.equal(noteMaintenance(503, MAINTENANCE), true);
+  const seen: string[] = [];
+  onMaintenance(message => seen.push(message));
+  assert.deepEqual(seen, ["Upgrading. Back by 10pm."]);
+  onMaintenance(message => seen.push(message));
+  assert.deepEqual(seen, ["Upgrading. Back by 10pm."]);
+});

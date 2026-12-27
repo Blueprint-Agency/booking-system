@@ -58,7 +58,20 @@ export async function apiFetch<T = unknown>(
   getToken: TokenGetter,
   opts: RequestOptions = {},
 ): Promise<T> {
-  const token = await getToken();
+  return apiStart<T>(path, await getToken(), opts)();
+}
+
+/**
+ * Sends the request now and hands back the way to read its answer. What a
+ * refusal sets off (the session ended, the maintenance screen, the `ApiError`)
+ * waits for that read, so a request sent ahead of the page (`readAhead` in
+ * `lib/portal-auth.ts`) does nothing on its own.
+ */
+export function apiStart<T = unknown>(
+  path: string,
+  token: string | null,
+  opts: RequestOptions = {},
+): () => Promise<T> {
   // The API hostname carries no tenancy — one backend serves every studio — so
   // every call names its own Tenant, read off the page's host.
   const headers: Record<string, string> = {
@@ -71,7 +84,7 @@ export async function apiFetch<T = unknown>(
   const isFormData = opts.body instanceof FormData;
   if (opts.body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
 
-  const answer = await sendApiRequest(
+  const sent = sendApiRequest(
     buildUrl(path, opts.query),
     {
       method: opts.method ?? "GET",
@@ -93,13 +106,18 @@ export async function apiFetch<T = unknown>(
       timeoutMs: isFormData ? UPLOAD_TIMEOUT_MS : DEFAULT_API_TIMEOUT_MS,
     },
   );
-  if (!answer.ok) {
-    // Only a call that actually sent `Authorization` says anything about the session.
-    noteSessionExpiry(answer.status, Boolean(token), token || undefined);
-    noteMaintenance(answer.status, answer.body);
-    throw new ApiError(answer.status, answer.body);
-  }
-  return answer.body as T;
+  // Never read, its failure is nobody's; read, it is thrown below as ever.
+  sent.catch(() => {});
+  return async () => {
+    const answer = await sent;
+    if (!answer.ok) {
+      // Only a call that actually sent `Authorization` says anything about the session.
+      noteSessionExpiry(answer.status, Boolean(token), token || undefined);
+      noteMaintenance(answer.status, answer.body);
+      throw new ApiError(answer.status, answer.body);
+    }
+    return answer.body as T;
+  };
 }
 
 /**

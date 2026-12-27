@@ -22,8 +22,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import Link from "next/link";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen, type LucideIcon } from "lucide-react";
+import { Link } from "@/components/ui/link";
 import { useDismiss } from "@/lib/use-dismiss";
 import { useStoredSetting } from "@/lib/use-stored-setting";
 import { cn } from "@/lib/utils";

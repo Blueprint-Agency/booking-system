@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { BadgeCheck, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { useAttention } from "@/components/attention/attention-provider";

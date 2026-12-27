@@ -17,6 +17,11 @@ const nextConfig: NextConfig = {
   // server treats those as cross-origin and refuses to serve its internal
   // assets to them unless they're allowed here. Dev-only; production unaffected.
   allowedDevOrigins: ["*.localhost", "*.portal.localhost"],
+  // How long (seconds) a page fetched ahead by a link (`components/ui/link.tsx`)
+  // is opened from: long enough for the click that follows, and shorter than the
+  // proxy's own memory of a hostname (`FRESH_MS`, `lib/tenant.ts`), so a studio
+  // that moves or closes is noticed as soon as it was.
+  experimental: { staleTimes: { static: 30 } },
   // The admin Customers page moved from /admin/clients to /admin/customers.
   // Bookmarks and links in old emails still land. Permanent: the old path is
   // not coming back. Only the page moved — the API is still /portal/admin/clients.

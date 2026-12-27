@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import {
@@ -100,6 +100,34 @@ export default function FinancePage() {
   );
 }
 
+/** Wait this long after the last keystroke before reading the period's ledger again. */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/**
+ * The User box. It holds what is being typed and hands it on once the typing
+ * stops, so a name is one read of the period's whole ledger, not one a letter.
+ * Leaving the box hands it on at once: an Export pressed next is of what it says.
+ */
+function UserSearch({ id, q, onSearch }: { id: string; q: string; onSearch: (q: string) => void }) {
+  const [typed, setTyped] = useState(q);
+  useEffect(() => {
+    if (typed === q) return;
+    const t = setTimeout(() => onSearch(typed), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [typed, q, onSearch]);
+  return (
+    <input
+      id={id}
+      type="search"
+      value={typed}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => onSearch(typed)}
+      placeholder="Customer or instructor…"
+      className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[14rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    />
+  );
+}
+
 function FinanceScreen() {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
@@ -193,20 +221,27 @@ function FinanceScreen() {
     void loadOverview();
   }, [loadOverview]);
 
+  // Only the newest read may land: a slow answer for the filters just left must
+  // not be drawn under the ones now shown.
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
     if (!api) return;
+    const seq = ++latestLoad.current;
     setLoading(true);
     setError(null);
     // Drop the old period's rows before asking for the new one's.
     setData(null);
     try {
-      setData(await fetchFinance(api, timezone, filters));
+      const answer = await fetchFinance(api, timezone, filters);
+      if (seq !== latestLoad.current) return;
+      setData(answer);
       setDrafts({});
     } catch (err) {
+      if (seq !== latestLoad.current) return;
       // A `401` or maintenance is answered by the sign-in and the maintenance screen.
       if (!answeredElsewhere(err)) setError(loadError(err));
     } finally {
-      setLoading(false);
+      if (seq === latestLoad.current) setLoading(false);
     }
   }, [api, timezone, filters]);
 
@@ -442,14 +477,7 @@ function FinanceScreen() {
               a name is on is what the Type column says, and needing to know it
               before you can search is the instructor-shaped assumption this
               screen is getting rid of. */}
-          <input
-            id="fin-user"
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Customer or instructor…"
-            className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[14rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          />
+          <UserSearch id="fin-user" q={q} onSearch={setQ} />
         </div>
         <FilterSelect
           label="Type"

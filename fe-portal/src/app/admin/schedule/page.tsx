@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { LoadFailure, PageHeader } from "@/components/ui";
@@ -71,6 +71,7 @@ export default function SchedulePage() {
   // its view, kept across a trip to a class's form or detail and back.
   const { cursor, view, today: todayKey, ready, setDate: setCursor, setView, open } =
     useSchedulePosition("admin-schedule-position");
+  const openDay = useCallback((day: string) => open(day, "day"), [open]);
   const [type, setType] = useState<FilterType>("all");
   const [instructorId, setInstructorId] = useState<string>("all");
   // An Entity id, or ALL_ENTITIES. The filter is offered with two or more Entities.
@@ -334,7 +335,7 @@ export default function SchedulePage() {
               scrollBox={scrollBox}
               resolver={resolver}
               onPickSlot={addMode ? pickSlot : null}
-              onOpenDay={(d) => open(d, "day")}
+              onOpenDay={openDay}
             />
           )}
         </div>

@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, apiFetch } from "./api";
+import { ApiError, apiFetch, apiStart } from "./api";
 import { bearerToken, hasBearer, noteSessionExpiry, onSessionExpired } from "./session-expiry";
 
 const realFetch = globalThis.fetch;
@@ -61,4 +61,21 @@ test("ADM-08 a portal call with no token, or answered with a 403 or a 500, does 
   globalThis.fetch = answering(500, { error: "internal_error" });
   await assert.rejects(apiFetch("/portal/x", async () => "tok-live"));
   assert.deepEqual(seen, []);
+});
+
+test("ADM-08 a call sent ahead of the page ends the session only when its 401 is read, not when it lands", async () => {
+  const { seen } = expiries();
+  let sent = 0;
+  const refused = answering(401, { error: "unauthorized" });
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    sent += 1;
+    return refused(...args);
+  }) as typeof fetch;
+  const read = apiStart("/portal/auth/me", "tok-ahead");
+  assert.equal(sent, 1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(seen, []);
+  await assert.rejects(read(), (err: unknown) => err instanceof ApiError && err.status === 401);
+  assert.deepEqual(seen, ["tok-ahead"]);
+  assert.equal(sent, 1);
 });

@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, LoadFailure, PageHeader, Select } from "@/components/ui";
@@ -92,6 +92,7 @@ export default function InstructorSchedulePage() {
   // Kept across a trip to a class's page and back, as the Admin's Schedule is.
   const { cursor, view, today, ready, setDate, setView, open } =
     useSchedulePosition("instructor-schedule-position");
+  const openDay = useCallback((day: string) => open(day, "day"), [open]);
   const list = view === "list";
   // My schedule or the Full studio schedule, kept for the tab like the position.
   // The stored choice is only known in the browser: null while the server draws
@@ -386,7 +387,7 @@ export default function InstructorSchedulePage() {
               scrollBox={scrollBox}
               resolver={resolver}
               onPickSlot={addMode ? pickSlot : null}
-              onOpenDay={(d) => open(d, "day")}
+              onOpenDay={openDay}
             />
           )}
         </div>
