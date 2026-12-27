@@ -5,6 +5,7 @@ import { rateLimiter } from 'hono-rate-limiter'
 import { sql } from 'drizzle-orm'
 import { db } from './db'
 import { originAllowed } from './lib/allowed-origins'
+import { compressLargeReads } from './middleware/compress'
 import { errorBoundary, onAppError } from './middleware/error'
 import { requestId } from './middleware/request-id'
 import { requestLogger } from './middleware/logger'
@@ -68,6 +69,8 @@ app.use(
     maxAge: 2 * 60 * 60,
   }),
 )
+// Inside CORS, so a preflight never reaches it and `Vary` keeps CORS's `Origin`.
+app.use('/api/v1/*', compressLargeReads)
 
 // Maintenance mode (services/platform/maintenance.ts): while the super portal
 // has it on, every tenant-facing request — member, staff, public, a studio

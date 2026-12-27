@@ -2,12 +2,22 @@ import { formatDistanceToNow, parseISO } from "date-fns";
 import { localDay } from "./local-day";
 import { formatInZone, formatPlain, localClock } from "./studio-time";
 
+/**
+ * Money's formatter for each least number of decimals, built on first use and
+ * kept: a ledger prints hundreds of amounts, and building one costs more than
+ * using it.
+ */
+const moneyFormats = new Map<number, Intl.NumberFormat>();
+
 /** Money as `S$1,234.50`. `Intl`'s own SGD style prints a bare `$` in this locale. */
 export function formatSgd(amount: number): string {
-  const digits = Math.abs(amount).toLocaleString("en-SG", {
-    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
+  const decimals = amount % 1 === 0 ? 0 : 2;
+  let format = moneyFormats.get(decimals);
+  if (!format) {
+    format = new Intl.NumberFormat("en-SG", { minimumFractionDigits: decimals, maximumFractionDigits: 2 });
+    moneyFormats.set(decimals, format);
+  }
+  const digits = format.format(Math.abs(amount));
   return `${amount < 0 ? "-" : ""}S$${digits}`;
 }
 

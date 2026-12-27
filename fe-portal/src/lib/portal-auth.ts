@@ -26,6 +26,7 @@
 import { useSyncExternalStore } from "react";
 import { createAuthClient } from "better-auth/react";
 import { twoFactorClient } from "better-auth/client/plugins";
+import { apiStart } from "@/lib/api";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { portalAuthBasePath, portalAuthPool } from "@/lib/auth-pool";
 import { noteMaintenance } from "@/lib/maintenance";
@@ -115,6 +116,53 @@ export const portalAuth = createAuthClient({
   },
   plugins: [twoFactorClient()],
 });
+
+/** The pages behind `WorkspaceProvider`, which all wait for `/portal/auth/me`. */
+const STAFF_PAGE = /^\/(admin|instructor)(\/|$)/;
+/** An answer read ahead is used only by the page load it was sent for. */
+const READ_AHEAD_FOR_MS = 15_000;
+
+/** Better Auth's session store, which its types leave open. A read already on its way is shared, never repeated. */
+interface SessionAtom {
+  listen: (listener: () => void) => () => void;
+  get: () => { refetch: () => Promise<void> };
+}
+
+let meAhead: { token: string; sentAt: number; read: () => Promise<unknown> } | null = null;
+
+/**
+ * Starts the two reads every signed-in page waits for, from
+ * `instrumentation-client.ts`, before React has drawn anything: who the session
+ * is, and on a studio's pages the staff member. They used to go out one after
+ * the other once the page was up, so each page opened a whole round trip later.
+ *
+ * It only sends. The session lands in Better Auth's store, which asks once
+ * however many are listening. The staff member's answer waits for
+ * `WorkspaceProvider`, which takes it (`takeMeAhead`) after checking that the
+ * session is this studio's, and acts on a refusal then, as it always has.
+ */
+export function readAhead(): void {
+  const session = portalAuth.$store.atoms.session as SessionAtom | undefined;
+  // Listening keeps the store alive from here on. Left to itself it would ask
+  // from a timer, which on a slow machine fires only once React is done drawing.
+  session?.listen(() => {});
+  void session?.get().refetch();
+  const token = readPortalToken();
+  if (pool !== "staff" || !token || !STAFF_PAGE.test(window.location.pathname)) return;
+  meAhead = { token, sentAt: Date.now(), read: apiStart("/portal/auth/me", token) };
+}
+
+/**
+ * The answer to the `/portal/auth/me` sent by `readAhead`, once: null when none
+ * was sent, when it is no longer fresh, or when this hostname has since come to
+ * hold another session. The caller then asks for itself.
+ */
+export function takeMeAhead<T>(): Promise<T> | null {
+  const ahead = meAhead;
+  meAhead = null;
+  if (!ahead || ahead.token !== readPortalToken() || Date.now() - ahead.sentAt > READ_AHEAD_FOR_MS) return null;
+  return ahead.read() as Promise<T>;
+}
 
 /**
  * Sign out: end the session on the backend, and forget the token whatever the

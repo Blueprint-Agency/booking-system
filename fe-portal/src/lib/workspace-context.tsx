@@ -18,7 +18,7 @@ import { reportError } from "@/lib/report-error";
 import { knownPermissions, mayDo, type InstructorPermission } from "@/lib/instructor-permissions";
 import { runsStudio } from "@/lib/staff-role";
 import { sessionTenantRefusal } from "@/lib/session-tenant";
-import { getPortalToken, signOutPortal, usePortalSession } from "@/lib/portal-auth";
+import { getPortalToken, signOutPortal, takeMeAhead, usePortalSession } from "@/lib/portal-auth";
 import {
   assertLoadedInFull,
   confirmArchive,
@@ -209,7 +209,8 @@ export function WorkspaceProvider({
     setLoading(true);
     setMeFailed(false);
     try {
-      const me = await api.get<AuthMePayload>("/portal/auth/me");
+      // The first load's was sent before the page was up; every later one is asked for here.
+      const me = await (takeMeAhead<AuthMePayload>() ?? api.get<AuthMePayload>("/portal/auth/me"));
       const accessible = me.locations.map(l => ({
         id: l.id,
         name: l.name,
@@ -454,32 +455,60 @@ export function WorkspaceProvider({
     [currentStaff, permissions],
   );
 
-  const value: WorkspaceContextValue = {
-    loading,
-    meFailed,
-    currentStaff,
-    role: currentStaff?.role ?? null,
-    permissions,
-    may,
-    locations,
-    manageableLocations,
-    locationsStatus,
-    retryLocations,
-    accessibleLocations,
-    activeLocation,
-    activeLocationId,
-    setActiveLocationId,
-    addLocation,
-    updateLocation,
-    archiveLocation,
-    restoreLocation,
-    switchStaff,
-    updateStaffGrants,
-    allStaff: currentStaff ? [currentStaff] : [],
-    api,
-    refresh: loadMe,
-    setOwnPhoto,
-  };
+  // Held between renders: this provider draws again on every navigation, and a
+  // new object each time would draw every page, menu and bell again with it.
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      loading,
+      meFailed,
+      currentStaff,
+      role: currentStaff?.role ?? null,
+      permissions,
+      may,
+      locations,
+      manageableLocations,
+      locationsStatus,
+      retryLocations,
+      accessibleLocations,
+      activeLocation,
+      activeLocationId,
+      setActiveLocationId,
+      addLocation,
+      updateLocation,
+      archiveLocation,
+      restoreLocation,
+      switchStaff,
+      updateStaffGrants,
+      allStaff: currentStaff ? [currentStaff] : [],
+      api,
+      refresh: loadMe,
+      setOwnPhoto,
+    }),
+    [
+      loading,
+      meFailed,
+      currentStaff,
+      permissions,
+      may,
+      locations,
+      manageableLocations,
+      locationsStatus,
+      retryLocations,
+      accessibleLocations,
+      activeLocation,
+      activeLocationId,
+      setActiveLocationId,
+      addLocation,
+      updateLocation,
+      archiveLocation,
+      restoreLocation,
+      switchStaff,
+      updateStaffGrants,
+      api,
+      loadMe,
+      setOwnPhoto,
+    ],
+  );
 
   // Replaces the shell rather than rendering inside it: every page under this
   // provider assumes a staff row, and there isn't one.

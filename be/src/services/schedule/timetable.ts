@@ -1,5 +1,6 @@
 import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import {
   bookings,
   classes,
@@ -17,6 +18,7 @@ import {
 } from '../../db/schema'
 import { computeEventState, type EventState } from '../policy/event-state'
 import { combinedInstructorIds } from './lineup'
+import { supportingInstructorsByClass } from './roster'
 import { attendanceCapacity, countSeatsByClass, SEAT_HOLDING_STATES, seatsOf, type SeatCounts } from '../bookings/seats'
 import { waitingCounts } from '../waitlist/line'
 import { now as clockNow } from '../../lib/clock'
@@ -140,30 +142,11 @@ export async function listSchedule(
       .where(and(...conds))
 
     const ids = rows.map(r => r.id)
-    const seatsByClass = await countSeatsByClass(db, tenantId, ids)
-    const waitingByClass = await waitingCounts(tenantId, ids, clockNow())
-
-    const supportingByClass = new Map<string, string[]>()
-    if (ids.length) {
-      const supportingRows = await db
-        .select({
-          classId: classSupportingInstructors.classId,
-          instructorId: classSupportingInstructors.instructorId,
-        })
-        .from(classSupportingInstructors)
-        .where(
-          and(
-            eq(classSupportingInstructors.tenantId, tenantId),
-            inArray(classSupportingInstructors.classId, ids),
-          ),
-        )
-      for (const r of supportingRows) {
-        const list = supportingByClass.get(r.classId) ?? []
-        list.push(r.instructorId)
-        supportingByClass.set(r.classId, list)
-      }
-      for (const list of supportingByClass.values()) list.sort()
-    }
+    const [seatsByClass, waitingByClass, supportingByClass] = await Promise.all([
+      countSeatsByClass(db, tenantId, ids),
+      waitingCounts(tenantId, ids, clockNow()),
+      supportingInstructorsByClass(tenantId, ids),
+    ])
 
     for (const r of rows) {
       const supporting = supportingByClass.get(r.id) ?? []
@@ -362,7 +345,7 @@ export async function listSchedule(
           .where(
             and(
               eq(ptSessionClients.tenantId, tenantId),
-              inArray(ptSessionClients.ptSessionId, ids),
+              anyOf(ptSessionClients.ptSessionId, ids),
             ),
           )
       : []
@@ -378,7 +361,7 @@ export async function listSchedule(
           .where(
             and(
               eq(bookings.tenantId, tenantId),
-              inArray(bookings.ptSessionId, ids),
+              anyOf(bookings.ptSessionId, ids),
               inArray(bookings.state, SEAT_HOLDING_STATES),
             ),
           )

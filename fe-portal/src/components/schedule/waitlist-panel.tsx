@@ -6,7 +6,7 @@
 // it never strands the members already in line (§8).
 
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { Loader2 } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";

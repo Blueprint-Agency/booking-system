@@ -126,8 +126,10 @@ and neither stack is touched.
   TAP summary reads `# skipped 0`, so a `test.skip` cannot pass as a pass either.
 - **Stateless.** The job tests the commit in front of it and nothing else: it records no count and
   reuses no earlier run's result. Every push runs the whole suite, whether or not a pull request
-  already tested the same tree; at ~2 minutes wall-clock, that costs less than the bookkeeping
-  that skipped it.
+  already tested the same tree; run in slices, that costs less than the bookkeeping that skipped it.
+- **A newer push to a pull request cancels its older run**, whole (the workflow-level `concurrency`).
+  The organization runs 20 jobs at a time and a pull request takes about 12, so a stale run makes
+  every other one queue. Pushes, the merge queue and dispatches are never cancelled by it.
 - **One workflow per pull request.** `deploy-be.yml` is the only workflow a PR triggers, on every
   PR whatever it touches. It calls `test-guardrails.yml` (`guardrails`) and `e2e-local.yml`
   (`journeys-pr`) as jobs; its `changes` job still decides which app checks a PR needs. The same
@@ -192,6 +194,22 @@ merging.
 > `docker inspect booking-be-prod --format '{{.Image}}'` against
 > `docker image inspect blueprintagency/booking-be:latest --format '{{.Id}}'`. A healthy container
 > is not evidence of a current one.
+
+### The backend image
+
+`be/Dockerfile`, built and pushed by the `deploy` job. Three things keep a deploy short, most of
+which is spent on the VPS:
+
+- **Layers are reused from the last deploy.** Runners start with no Docker cache, so the build reads
+  the `:staging` and `:latest` images' (`cache-from`, with `cache-to: type=inline` storing what a
+  later build needs inside the image). While `package.json`, its lockfile and the base image are unchanged,
+  the `node_modules` layer is the same one, so it is neither pushed again nor pulled again by the VPS.
+- **Compiled sources ship in the image.** The Dockerfile loads the app once, so tsx's compiled copies
+  are there when a container starts, rather than compiled by the smoke test and again by the live
+  server. It loads it in the test run's environment (`be/src/test/environment.ts`), which names no
+  database or real service.
+- **`be/.dockerignore` leaves out what no container reads**: tests, `tools/`, and drizzle's schema
+  snapshots (50+ MB; only `db:generate` uses them).
 
 ### Browser journeys gate both deploys
 

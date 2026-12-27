@@ -5,7 +5,7 @@ import { LoadFailure } from "@/components/ui/load-failure";
  * inside a package editor. A Promotion nests because it belongs to one product;
  * a Promo Code crosses products and cannot.
  */
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Loader2 } from "lucide-react";
 import {

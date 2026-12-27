@@ -100,9 +100,31 @@ export function addMonths(date: PlainDate, months: number): PlainDate {
 
 const wallClockFormats = new Map<string, Intl.DateTimeFormat>();
 
+/**
+ * What `readWallClock` answered, per zone. Drawing a week asks for the same few
+ * dozen instants thousands of times (each session, once per day column and
+ * label, on every render), and `Intl` takes long enough over one for that to be
+ * most of the timetable's drawing time. The answer for an instant never changes.
+ */
+const wallClocks = new Map<string, Map<number, number>>();
+/** Past this many instants a zone's answers are dropped and start again, so a tab left open does not grow. */
+const WALL_CLOCKS_KEPT = 5_000;
+
 /** Wall-clock fields of `instant` in `timezone`, read back as if they were UTC.
  *  Throws `RangeError` on a zone name the runtime does not know. */
 function wallClockAsUtc(timezone: string, instant: number): number {
+  let known = wallClocks.get(timezone);
+  if (!known) wallClocks.set(timezone, (known = new Map()));
+  let wall = known.get(instant);
+  if (wall === undefined) {
+    wall = readWallClock(timezone, instant);
+    if (known.size >= WALL_CLOCKS_KEPT) known.clear();
+    known.set(instant, wall);
+  }
+  return wall;
+}
+
+function readWallClock(timezone: string, instant: number): number {
   let format = wallClockFormats.get(timezone);
   if (!format) {
     format = new Intl.DateTimeFormat("en-US", {

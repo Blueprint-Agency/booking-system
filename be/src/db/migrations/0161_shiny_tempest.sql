@@ -1,0 +1,1 @@
+CREATE INDEX "promo_code_redemptions_promo_code_id_fk_idx" ON "promo_code_redemptions" USING btree ("promo_code_id");

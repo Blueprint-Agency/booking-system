@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm'
+import { and, eq, gte, isNull, lt } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import { bookings } from '../../db/schema/bookings'
@@ -202,31 +203,23 @@ export async function listClassCards(
     .innerJoin(locations, eq(classes.locationId, locations.id))
     .where(and(...conds))
     .orderBy(classes.startsAt)
-  const waitlists = await waitlistSummaries(tenantId, rows, clientId)
 
+  const ids = rows.map(r => r.id)
   const roomIds = Array.from(new Set(rows.map(r => r.roomId).filter((v): v is string => !!v)))
-  const roomById = new Map<string, { id: string; name: string }>()
-  if (roomIds.length) {
-    const roomRows = await db
-      .select({ id: rooms.id, name: rooms.name })
-      .from(rooms)
-      .where(
-        and(eq(rooms.tenantId, tenantId), inArray(rooms.id, roomIds), isNull(rooms.deletedAt)),
-      )
-    for (const r of roomRows) roomById.set(r.id, { id: r.id, name: r.name })
-  }
-
-  const seats = await countSeatsByClass(
-    db,
-    tenantId,
-    rows.map(r => r.id),
-  )
-  const supportingByClass = await supportingInstructorsByClass(
-    tenantId,
-    rows.map(r => r.id),
-  )
-
-  const windowHours = await classCancelWindow(tenantId)
+  // None of these reads needs another's answer, so they go to the database together.
+  const [waitlists, roomRows, seats, supportingByClass, windowHours] = await Promise.all([
+    waitlistSummaries(tenantId, rows, clientId),
+    roomIds.length
+      ? db
+          .select({ id: rooms.id, name: rooms.name })
+          .from(rooms)
+          .where(and(eq(rooms.tenantId, tenantId), anyOf(rooms.id, roomIds), isNull(rooms.deletedAt)))
+      : [],
+    countSeatsByClass(db, tenantId, ids),
+    supportingInstructorsByClass(tenantId, ids),
+    classCancelWindow(tenantId),
+  ])
+  const roomById = new Map(roomRows.map(r => [r.id, { id: r.id, name: r.name }]))
 
   return rows.map(r => {
     const supporting = supportingByClass.get(r.id) ?? []
@@ -382,7 +375,7 @@ export async function myBookedClassIds(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.state, 'confirmed'),
-        inArray(bookings.classId, classIds),
+        anyOf(bookings.classId, classIds),
       ),
     )
   const out = new Set<string>()

@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, getIP } from 'better-auth/api'
@@ -449,6 +450,82 @@ const sessionReaders: Record<AuthPool, SessionReader> = {
   platform: platformAuth.api.getSession as unknown as SessionReader,
 }
 
+/** What Better Auth itself signs, ages and refreshes a session by. */
+type PoolContext = Promise<{ secret: string; sessionConfig: { expiresIn: number; updateAge: number } }>
+const poolContexts: Record<AuthPool, PoolContext> = {
+  client: clientAuth.$context as unknown as PoolContext,
+  staff: staffAuth.$context as unknown as PoolContext,
+  platform: platformAuth.$context as unknown as PoolContext,
+}
+
+/** `<token>.<signature>`, as `set-auth-token` hands it out: the token, if the signature is this server's. */
+function signedToken(bearerToken: string, secret: string): string | null {
+  let value: string
+  try {
+    value = decodeURIComponent(bearerToken)
+  } catch {
+    return null
+  }
+  const [token, signature, ...rest] = value.split('.')
+  if (!token || !signature || rest.length > 0) return null
+  // The written forms are compared, not the bytes they decode to: a decoder
+  // forgives missing padding and stray characters, and Better Auth does not.
+  const expected = Buffer.from(createHmac('sha256', secret).update(token).digest('base64'))
+  const given = Buffer.from(signature)
+  return given.length === expected.length && timingSafeEqual(given, expected) ? token : null
+}
+
+/** The session and its user as one row, or none. */
+async function sessionRow(pool: AuthPool, token: string): Promise<(PoolSession & { expiresAt: Date }) | undefined> {
+  if (pool === 'client') {
+    const { clientAuthSessions: s, clientAuthUsers: u } = schema
+    const [row] = await db
+      .select({ sessionId: s.id, userId: u.id, email: u.email, claimedTenantId: s.claimedTenantId, impersonatedBy: s.impersonatedBy, expiresAt: s.expiresAt })
+      .from(s)
+      .innerJoin(u, eq(u.id, s.userId))
+      .where(eq(s.token, token))
+    return row
+  }
+  if (pool === 'staff') {
+    const { staffAuthSessions: s, staffAuthUsers: u } = schema
+    const [row] = await db
+      .select({ sessionId: s.id, userId: u.id, email: u.email, claimedTenantId: s.claimedTenantId, expiresAt: s.expiresAt })
+      .from(s)
+      .innerJoin(u, eq(u.id, s.userId))
+      .where(eq(s.token, token))
+    return row && { ...row, impersonatedBy: null }
+  }
+  const { platformAuthSessions: s, platformAuthUsers: u } = schema
+  const [row] = await db
+    .select({ sessionId: s.id, userId: u.id, email: u.email, expiresAt: s.expiresAt })
+    .from(s)
+    .innerJoin(u, eq(u.id, s.userId))
+    .where(eq(s.token, token))
+  return row && { ...row, claimedTenantId: null, impersonatedBy: null }
+}
+
+/**
+ * The answer for a session in good standing, in one read, or null for "ask
+ * Better Auth".
+ *
+ * Every authenticated request asks, and Better Auth takes two reads and a pass
+ * through its endpoint machinery to answer. This only ever says yes, and only
+ * to what Better Auth would say yes to without writing anything: this server's
+ * signature, a row in this pool, not expired and not yet due its daily
+ * extension. Everything else, every refusal included, stays Better Auth's.
+ */
+async function readSessionInGoodStanding(pool: AuthPool, bearerToken: string): Promise<PoolSession | null> {
+  const { secret, sessionConfig } = await poolContexts[pool]
+  const token = signedToken(bearerToken, secret)
+  if (!token) return null
+  const row = await sessionRow(pool, token)
+  if (!row) return null
+  const { expiresAt, ...session } = row
+  const now = Date.now()
+  const extendFrom = expiresAt.getTime() - (sessionConfig.expiresIn - sessionConfig.updateAge) * 1000
+  return expiresAt.getTime() > now && extendFrom > now ? session : null
+}
+
 /**
  * The session a bearer token names in this pool, or null.
  *
@@ -461,6 +538,8 @@ const sessionReaders: Record<AuthPool, SessionReader> = {
  * in, and "sessions travel as bearer tokens" would be half true.
  */
 export async function readPoolSession(pool: AuthPool, bearerToken: string): Promise<PoolSession | null> {
+  const known = await readSessionInGoodStanding(pool, bearerToken)
+  if (known) return known
   const headers = new Headers({ authorization: `Bearer ${bearerToken}` })
   const found = await sessionReaders[pool]({ headers })
   if (!found) return null

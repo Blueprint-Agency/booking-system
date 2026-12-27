@@ -87,7 +87,22 @@ export const emailLog = pgTable(
   },
   table => ({
     recipientQueuedIdx: index('email_log_recipient_queued_idx').on(table.tenantId, table.recipientUserId, table.queuedAt),
-    statusIdx: index('email_log_status_idx').on(table.tenantId, table.status),
+    // Who mail is not reaching (services/notifications/bouncing.ts), answered
+    // from the index alone: the last three columns are what that read checks and
+    // returns. The status cannot be the `where`, as it is for
+    // `bookings_check_in_pending_idx`: a new database runs every migration in one
+    // transaction, and Postgres refuses to index by an enum value that same
+    // transaction added.
+    outcomeIdx: index('email_log_outcome_idx')
+      .on(table.tenantId, table.outcomeAt, table.status, table.recipientUserKind, table.recipientUserId)
+      .where(sql`${table.outcomeAt} IS NOT NULL`),
+    // How many the platform sent today, asked after every one of them
+    // (`email_log_sent_today()`), so across studios and by the day alone.
+    sentAtIdx: index('email_log_sent_at_idx').on(table.sentAt).where(sql`${table.sentAt} IS NOT NULL`),
+    // The row a delivery webhook is about.
+    messageIdx: index('email_log_message_idx')
+      .on(table.tenantId, table.smtpMessageId)
+      .where(sql`${table.smtpMessageId} IS NOT NULL`),
     templateQueuedIdx: index('email_log_template_queued_idx').on(table.tenantId, table.templateSlug, table.queuedAt),
   }),
 )

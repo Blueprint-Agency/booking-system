@@ -313,7 +313,14 @@ async function figuresFor(
   thisYear: number,
 ): Promise<StaffLeaveFigures> {
   const pools = await leavePoolsFor(tx, tenantId, staffUserId, leaveYear, thisYear)
-  const rows = await yearRows(tx, tenantId, staffUserId, leaveYear)
+  return figuresOf(pools, await yearRows(tx, tenantId, staffUserId, leaveYear), leaveYear)
+}
+
+function figuresOf(
+  pools: Record<rules.LeaveType, Pick<LeavePool, 'pool' | 'carried'>>,
+  rows: rules.LeaveDaysRow[],
+  leaveYear: number,
+): StaffLeaveFigures {
   const of = (type: rules.LeaveType): LeaveFiguresResponse => {
     const f = rules.leavePoolFigures(type, pools[type].pool, rows, leaveYear)
     return { carried_days: pools[type].carried, pool_days: f.pool, remaining_days: f.remaining }
@@ -325,11 +332,12 @@ async function figuresFor(
  * This Leave Year's figures for each of these staff members — what the admin
  * staff list shows so the edit form prefills without a second call.
  *
- * A read that writes, like every Pool read: it goes through `leavePoolsFor`,
- * so the year is materialised under the usual per-person lock rather than
- * being guessed at. The locks are taken in id order, the same order
- * `assertNotLastAdmin` locks admin rows in, so a staff list and a demotion
- * running together cannot deadlock.
+ * Whoever's year is already stored is read with everyone else's, in one read of
+ * the Pools and one of the requests, and locks nobody. A year nobody has asked
+ * for yet goes through `leavePoolsFor`, a read that writes: it is materialised
+ * under the usual per-person lock rather than being guessed at. Those locks are
+ * taken in id order, the same order `assertNotLastAdmin` locks admin rows in, so
+ * a staff list and a demotion running together cannot deadlock.
  *
  * A studio with no policy row yet has no carry-over cap to compose a Pool
  * with, so it gets no figures rather than a failed read: this runs under the
@@ -349,13 +357,55 @@ async function currentLeaveFigures(
     .limit(1)
   if (!policy) return new Map()
   const leaveYear = await currentLeaveYear(tenantId)
-  return db.transaction(async tx => {
-    const out = new Map<string, StaffLeaveFigures>()
-    // ponytail: one round trip per staff member. Batch the pool/request reads
-    // if the staff list ever gets long enough to notice.
-    for (const id of [...staffUserIds].sort()) out.set(id, await figuresFor(tx, tenantId, id, leaveYear, leaveYear))
-    return out
+  const [storedPools, requests] = await Promise.all([
+    db
+      .select({
+        staffUserId: leavePools.staffUserId,
+        type: leavePools.type,
+        days: leavePools.days,
+        carriedDays: leavePools.carriedDays,
+      })
+      .from(leavePools)
+      .where(
+        and(
+          eq(leavePools.tenantId, tenantId),
+          inArray(leavePools.staffUserId, [...staffUserIds]),
+          eq(leavePools.leaveYear, leaveYear),
+        ),
+      ),
+    db
+      .select()
+      .from(leaveRequests)
+      .where(
+        and(
+          eq(leaveRequests.tenantId, tenantId),
+          inArray(leaveRequests.staffUserId, [...staffUserIds]),
+          eq(leaveRequests.leaveYear, leaveYear),
+        ),
+      ),
+  ])
+  const poolsOf = new Map<string, Partial<Record<rules.LeaveType, Pick<LeavePool, 'pool' | 'carried'>>>>()
+  for (const p of storedPools) {
+    poolsOf.set(p.staffUserId, {
+      ...poolsOf.get(p.staffUserId),
+      [p.type]: { pool: Number(p.days), carried: Number(p.carriedDays) },
+    })
+  }
+
+  const out = new Map<string, StaffLeaveFigures>()
+  const unread: string[] = []
+  for (const id of staffUserIds) {
+    const { annual, medical, study } = poolsOf.get(id) ?? {}
+    if (annual && medical && study) {
+      const rows = requests.filter(r => r.staffUserId === id).map(toDaysRow)
+      out.set(id, figuresOf({ annual, medical, study }, rows, leaveYear))
+    } else unread.push(id)
+  }
+  if (unread.length === 0) return out
+  await db.transaction(async tx => {
+    for (const id of unread.sort()) out.set(id, await figuresFor(tx, tenantId, id, leaveYear, leaveYear))
   })
+  return out
 }
 
 /**
