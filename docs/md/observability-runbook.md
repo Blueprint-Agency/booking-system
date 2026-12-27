@@ -128,7 +128,13 @@ then look for the placeholder in the newest event:
 
 A `page_url` with a real slug in it on a line newer than the deploy is a
 regression. The rewriting lives in each app's `src/lib/telemetry-redaction.ts`;
-`src/lib/telemetry.ts` is only where it is hung off Faro's `beforeSend`.
+`src/lib/telemetry.ts` is only where it is hung off Faro's `beforeSend`
+(`src/lib/telemetry-faro.ts`).
+
+**Both apps start Faro a few seconds after the page has loaded**, so its script
+does not hold the page up. Errors before that are held and sent when it starts,
+and an error starts it at once; an error the app caught itself keeps the time
+it happened. A visit that ends within those seconds with no error sends nothing.
 
 **How Faro data is actually labelled in Loki**, which is not how the rest of this
 page's queries work and is the thing that wastes ten minutes at 2am. The stream

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { afterFailedRead, type FailedReadOptions } from "@/lib/failed-read";
+import { useHydrated } from "@/lib/use-hydrated";
 
 /**
  * What the app has already read from the backend during this visit, keyed by
@@ -50,7 +51,8 @@ function fetchCached<T>(key: string, fetcher: () => Promise<T>, fresh = false): 
  *
  *  - Nothing cached for `key`: `loading` until the read lands.
  *  - Something cached: drawn at once, `loading` false, and re-read quietly —
- *    the rows update in place rather than blink.
+ *    the rows update in place rather than blink. Only a component that arrives
+ *    with the page's first load is not re-read for a value that load read.
  *  - `refresh()` re-reads in place, with no loading state.
  *
  * Responses that land after the key has moved on are dropped, so a slow read
@@ -88,10 +90,24 @@ export function useCachedResource<T>(
     setState(current);
   }
 
+  // The page hydrates after the frame around it, whose reads may have landed by
+  // then. Drawing one in the hydrating render, where the server's HTML shows
+  // none, makes React throw that HTML away and build the page again: that
+  // render is still loading.
+  const hydrated = useHydrated();
+  const hydrating = useRef(!hydrated);
+
   useEffect(() => {
+    // What the frame read as this same page opened is this page's read too.
+    const opening = hydrating.current;
+    hydrating.current = false;
     if (key === null) return;
     let cancelled = false;
-    fetchCached(key, () => fetcherRef.current()).then(
+    const read =
+      opening && values.has(key)
+        ? Promise.resolve(values.get(key) as T)
+        : fetchCached(key, () => fetcherRef.current());
+    read.then(
       (data) => {
         if (!cancelled) setState({ key, data, error: null });
       },
@@ -115,10 +131,15 @@ export function useCachedResource<T>(
     }
   }, []);
 
+  if (!hydrated) return { data: null, loading: true, error: null, refresh };
+
   const hasValue = key !== null && values.has(key);
   if (key !== null && !hasValue && current.error !== null) {
     return { ...afterFailedRead(current.error, failed), error: current.error, refresh };
   }
   const loading = key === null || !hasValue;
-  return { data: current.data, loading, error: current.error, refresh };
+  // A value another component's read landed since this one last drew is drawn
+  // with it, never as "loaded, and nothing there".
+  const data = current.data === null && hasValue ? (cachedValue<T>(key) as T) : current.data;
+  return { data, loading, error: current.error, refresh };
 }

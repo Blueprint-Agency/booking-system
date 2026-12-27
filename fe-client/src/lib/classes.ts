@@ -259,20 +259,22 @@ export function useCanBookClass(): {
 } {
   const { isLoaded, session } = useMemberSession();
   const api = useApi();
-  const { packages, isUnlimited, classCredits } = useClientPackages();
+  const { packages, isUnlimited, classCredits, loading: packagesLoading } = useClientPackages();
   const { data: ent, loading, refresh } = useCachedResource(
     isLoaded && session ? `me:${session.userId}:class-entitlements` : null,
     () => api.get<{ entitlements: ClassEntitlements }>("/me/class-packages").then((res) => res.entitlements),
   );
 
   // The member's packages were read again (a cancel, a purchase): what they
-  // hold may have changed, so this answer is read again too.
-  const readFor = useRef(packages);
+  // hold may have changed, so this answer is read again too. Not for their first
+  // landing, which is no change: this answer was asked for alongside it.
+  const readFor = useRef<typeof packages | null>(null);
   useEffect(() => {
-    if (readFor.current === packages) return;
+    if (packagesLoading || readFor.current === packages) return;
+    const first = readFor.current === null;
     readFor.current = packages;
-    void refresh();
-  }, [packages, refresh]);
+    if (!first) void refresh();
+  }, [packages, packagesLoading, refresh]);
 
   if (!isLoaded) return { canBook: false, loaded: false, entitlements: null };
   if (!session) return { canBook: false, loaded: true, entitlements: null };

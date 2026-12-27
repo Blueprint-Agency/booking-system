@@ -290,7 +290,10 @@ export function ClientPackagesProvider({ children }: { children: ReactNode }) {
       const mapped = mapPackagesResponse(await res.json());
       if (seq !== latest.current) return;
       loadedFor.current = userId;
-      setData(mapped);
+      // The same packages keep the same object, so a re-read that found nothing
+      // new (every page change makes one) draws nothing again and has nothing
+      // that follows a change (`useCanBookClass`) read again either.
+      setData((held) => (JSON.stringify(held) === JSON.stringify(mapped) ? held : mapped));
       setFailure(null);
     } catch (err) {
       reportError(err, { scope: "load-packages" });

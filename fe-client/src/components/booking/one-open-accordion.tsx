@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -54,6 +54,10 @@ export function OneOpenAccordion({
         : has(initialKey)
           ? initialKey!
           : (sections[0]?.key ?? null);
+
+  // The open section draws first; the closed ones follow straight after, in
+  // time the browser has spare. They have no height, so nothing moves.
+  const drawClosed = useDeferredValue(true, false);
 
   // Opening a section moves everything around it: the one closing above it
   // pulls it up, and its own contents grow below. Once the slide has settled,
@@ -147,7 +151,7 @@ export function OneOpenAccordion({
               )}
             >
               <div className="min-h-0 overflow-hidden">
-                <div className="pb-3">{children(key)}</div>
+                <div className="pb-3">{(isOpen || drawClosed) && children(key)}</div>
               </div>
             </div>
           </section>

@@ -1,4 +1,5 @@
 import { DEFAULT_API_TIMEOUT_MS } from "@/lib/api-request";
+import { fetchFromApi } from "@/lib/early-reads";
 import { currentImpersonationGrant, IMPERSONATION_GRANT_HEADER } from "@/lib/impersonation-handoff";
 import { bearerToken, noteSessionExpiry } from "@/lib/session-expiry";
 import { noteStudioRefusal } from "@/lib/studio-refusal";
@@ -37,11 +38,7 @@ export async function fetchApi(path: string, init: RequestInit = {}): Promise<Re
   // exactly as `api.ts` does (`lib/impersonation-handoff.ts`).
   const impGrant = currentImpersonationGrant();
   if (impGrant && bearerToken(headers)) headers.set(IMPERSONATION_GRANT_HEADER, impGrant);
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...init,
-    headers,
-    signal: init.signal ?? AbortSignal.timeout(DEFAULT_API_TIMEOUT_MS),
-  });
+  const res = await fetchFromApi(`${getApiBaseUrl()}${path}`, { ...init, headers }, DEFAULT_API_TIMEOUT_MS);
   const sent = bearerToken(headers);
   noteSessionExpiry(res.status, sent !== undefined, sent);
   if (res.status === 403) noteStudioRefusal(403, await res.clone().json().catch(() => null), sent);
