@@ -456,9 +456,14 @@ Notes:
 > holds an older copy of the same studios, so a member complaint is read on prod
 > (`observability-runbook.md` § Reading a studio's data).
 
-> There is no `vercel.json` in either frontend on purpose. Vercel's defaults already give
-> `main` → production and every other branch → preview; a `git.deploymentEnabled` block existed
-> only while `main` was intentionally dead, and re-adding one silently disables a branch.
+> **Each frontend's `vercel.json` sets the function region and nothing else.** `"regions": ["sin1"]`
+> renders pages in Singapore, the Vercel region nearest the backend in Kuala Lumpur; without it they
+> render in Vercel's default, Washington DC (`iad1`). The file overrides the dashboard's setting. To
+> check a deployment, read its `x-vercel-id` header: the second label is the region that rendered.
+>
+> Do not add a `git.deploymentEnabled` block. Vercel's defaults already give `main` → production and
+> every other branch → preview; one existed only while `main` was intentionally dead, and re-adding
+> it silently disables a branch.
 
 > The BE Traefik router matches a **full** hostname (`BOOKING_FQDN`), not `${BOOKING_HOST}.${BASE_DOMAIN}` —
 > bpvps2's host-wide `BASE_DOMAIN` is `teeko.ai` and cannot express `reservetoday.app`. The compose
