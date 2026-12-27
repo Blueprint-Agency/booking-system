@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm'
 import type Stripe from 'stripe'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { cardPaid, checkoutWebhook, paidWith } from './checkout-webhook'
+import { giveFreePackage } from './free-package'
 import type { StripeFake } from './stripe-fake'
 
 /**
@@ -147,13 +148,10 @@ describe('payment method', { skip: integrationTestsEnabled ? false : SKIP_REASON
         { instructorId: staffId, amountSgd: 40, label: 'Bonus', entryDate: new Date() },
         staffId,
       )
-      const comp = inTenantContext(await import('../services/packages/complimentary'))
-      await comp.giveComplimentaryPackage(checkout.tenantId, {
+      await giveFreePackage(checkout.tenantId, {
         clientId: await checkout.member(FIN),
         packageKind: 'class',
         packageId: await checkout.bundle('200.00'),
-        reason: 'a class was cancelled at short notice',
-        actedByStaffId: staffId,
       })
       window = { from, to: new Date(Date.now() + 60_000) }
       run = `${checkout.runName} ${FIN}`

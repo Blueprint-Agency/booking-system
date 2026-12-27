@@ -453,7 +453,7 @@ export interface GrantPackageInput {
  * Insert a client_packages row from a purchased catalogue package. Used by:
  *  - billing webhook (Stripe-paid purchases)
  *  - free trial pass purchase
- *  - admin complimentary grants
+ *  - a package staff add (`staff-sale.ts`)
  *
  * Throws ConflictError('trial_already_used') for a trial when the member already
  * holds one in the trial's Entity (`assertNoTrialInEntity`).
@@ -633,7 +633,7 @@ export async function grantPackage(
 }
 
 /** The package already granted for a Purchase, if any (§13 idempotency). */
-async function packageForPurchase(
+export async function packageForPurchase(
   tenantId: string,
   purchaseId: string,
 ): Promise<string | undefined> {

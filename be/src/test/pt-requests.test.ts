@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { frontendOrigin, harnessAddress, integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { abortOnce } from './abort-once'
+import { giveFreePackage } from './free-package'
 import { inFlightTogether, type Holder } from './in-flight'
 
 const run = Date.now().toString(36)
@@ -4349,16 +4350,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
 
   test('PKG-42 a member cancelling a pending request on a Complimentary Package while an Admin removes it: both go through, and the package is gone', async () => {
     const ivo = await member(one, 'Ivo Racing')
-    const comp = (
-      await expectStatus(
-        await harness.app.request(`/api/v1/portal/admin/clients/${ivo.clientId}/packages/issue`, {
-          method: 'POST',
-          headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ package_kind: 'pt', package_id: one.pt['1on1'], reason: 'Given by mistake' }),
-        }),
-        201,
-      )
-    ).client_package_id as string
+    const comp = await giveComp(ivo)
     const requests = [
       await requestOk(one, ivo, { sessionType: '1on1', clientPackageId: comp }),
       await requestOk(one, ivo, {
@@ -4400,18 +4392,9 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
 
   // ── Removing a Complimentary package that paid for a sessionless request (#549) ──
 
-  /** A Complimentary PT package given to `who` through the portal, as an Admin gives one. */
-  async function giveComp(who: Member): Promise<string> {
-    return (
-      await expectStatus(
-        await harness.app.request(`/api/v1/portal/admin/clients/${who.clientId}/packages/issue`, {
-          method: 'POST',
-          headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ package_kind: 'pt', package_id: one.pt['1on1'], reason: 'Given by mistake' }),
-        }),
-        201,
-      )
-    ).client_package_id as string
+  /** A Complimentary PT package `who` holds with no sale behind it: the kind an Admin Removes. */
+  function giveComp(who: Member): Promise<string> {
+    return giveFreePackage(one.id, { clientId: who.clientId, packageKind: 'pt', packageId: one.pt['1on1'] })
   }
 
   // Sessions of the tests below are a day apart, weeks out (inside a package's first
@@ -4529,16 +4512,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
 
   test('CUS-26 a pending private session request cancelled by removing its Complimentary Package reads Automatic on the profile, not as the admin’s cancel', async () => {
     const pia = await member(one, 'Pia Removed')
-    const comp = (
-      await expectStatus(
-        await harness.app.request(`/api/v1/portal/admin/clients/${pia.clientId}/packages/issue`, {
-          method: 'POST',
-          headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ package_kind: 'pt', package_id: one.pt['1on1'], reason: 'Given by mistake' }),
-        }),
-        201,
-      )
-    ).client_package_id as string
+    const comp = await giveComp(pia)
     const pending = await requestOk(one, pia, { sessionType: '1on1', clientPackageId: comp })
     await expectStatus(
       await harness.app.request(`/api/v1/portal/admin/clients/${pia.clientId}/packages/${comp}/remove`, {
