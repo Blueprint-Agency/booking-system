@@ -1,25 +1,18 @@
 /**
- * The **Complimentary Package**: a catalogue package an admin gives a
- * member at no charge, and the removal of one given by mistake.
+ * Removing a **Complimentary Package** no sale stands behind: one an admin gave
+ * before gifts were sales, or one an import brought over.
  *
- * Giving goes through `grantPackage` — the same service a paid purchase uses —
- * so a comp is indistinguishable from a purchase except in money: nothing paid,
- * the catalogue price frozen as its List Price, no payment intent, and the
- * `complimentary` marker that keeps it out of Gross. Every rule a sale obeys
- * therefore holds for free: it lands Dormant, one package per Family runs, a
- * second trial is refused, an Unlimited Plan names its Home Location and an
- * Instructor-Bound PT package names its instructor.
+ * Nothing makes these from the portal any more. A gift is a sale at S$0
+ * (`staff-sale.ts`), with a Purchase and a Receipt that must outlive it, so it is
+ * taken back by a Refund and refused here.
  *
- * Giving one emails nobody. The admin comping a class tells the member; a
- * templated "your purchase is confirmed" for something nobody bought is not that
- * message. Removing one does, when it cancels bookings: those were the member's.
+ * The member is emailed when a Remove cancels bookings: those were theirs.
  */
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { isRetryableAbort } from '../../db/retryable-abort'
 import { bookings } from '../../db/schema/bookings'
 import { auditLog, manualAdjustments } from '../../db/schema/ledger'
-import { clients } from '../../db/schema/identity'
 import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
@@ -29,101 +22,7 @@ import { lockForCancel } from '../bookings/lock-for-cancel'
 import { sendComplimentaryRemovedEmail, type ComplimentaryRemoval } from '../notifications/send-notices'
 import { cancelPtRequest } from '../pt-sessions/cancel'
 import { removalRefusal } from './complimentary-removal'
-import { recordAdjustment, type Tx } from './ledger'
-import { grantPackage } from './purchase'
-
-/** What a comp records as paid — for the plan and for an Add-On given with it. */
-const FREE = '0.00'
-
-export interface GiveComplimentaryInput {
-  clientId: string
-  packageKind: 'class' | 'pt'
-  /** id of the `class_packages` or `pt_packages` row being given. */
-  packageId: string
-  /** Why it was free. Required — it is the only record of that. */
-  reason: string
-  /** Home Location for an Unlimited Plan; refused on every other kind. */
-  locationId?: string | null
-  /**
-   * Give the **Cross-Location Add-On** with the plan, at $0. Only an Unlimited
-   * Plan can carry one, and a comped Add-On is recorded as zero paid rather
-   * than as absent — "given, free" and "not given" are different facts.
-   */
-  crossLocation?: boolean
-  /** The Bound Instructor for an Instructor-Bound PT package. */
-  instructorId?: string | null
-  actedByStaffId: string
-}
-
-/**
- * Give a member a catalogue package at no charge.
- *
- * The reason lands twice, deliberately: on the member's package adjustment
- * ledger, which is the panel an admin reads on the member's own page, and in
- * the audit log, which is where the acting staff member's actions are traced.
- * Neither can be derived from the other — the ledger row dies with the package
- * if the grant is removed, and the audit log never names the wallet.
- */
-export async function giveComplimentaryPackage(
-  tenantId: string,
-  input: GiveComplimentaryInput,
-): Promise<{ clientPackageId: string }> {
-  const reason = input.reason.trim()
-  if (!reason) throw new BadRequestError('reason_required')
-
-  // The member must be this studio's, and not blocked: a package given to
-  // somebody who cannot sign in here is a grant nobody can spend.
-  const [member] = await db
-    .select({ id: clients.id, deletedAt: clients.deletedAt })
-    .from(clients)
-    .where(and(eq(clients.tenantId, tenantId), eq(clients.id, input.clientId)))
-    .limit(1)
-  if (!member) throw new NotFoundError('client_not_found')
-  if (member.deletedAt) throw new ConflictError('client_blocked')
-
-  const granted = await grantPackage(tenantId, {
-    clientId: input.clientId,
-    // No Purchase, because no sale. Which is also why there is no idempotency
-    // key here: giving the same package twice is two gifts, and the admin who
-    // did it can remove one.
-    purchaseId: null,
-    amountSgd: FREE,
-    packageKind: input.packageKind,
-    packageId: input.packageId,
-    locationId: input.locationId,
-    instructorId: input.instructorId,
-    crossLocationPaidSgd: input.crossLocation ? FREE : null,
-    complimentary: true,
-  })
-
-  await recordAdjustment(db, {
-    tenantId,
-    clientId: input.clientId,
-    clientPackageId: granted.clientPackageId,
-    // No credit moved — the package arrived with its balance. The ledger's
-    // delta-0 rows are how every non-credit admin edit already records itself.
-    delta: 0,
-    reason: `Complimentary package: ${reason}`,
-    actedByStaffId: input.actedByStaffId,
-  })
-
-  await db.insert(auditLog).values({
-    tenantId,
-    actorStaffId: input.actedByStaffId,
-    actorType: 'staff',
-    action: 'complimentary_package_given',
-    targetTable: 'client_packages',
-    targetId: granted.clientPackageId,
-    payload: {
-      reason,
-      clientId: input.clientId,
-      packageKind: input.packageKind,
-      packageId: input.packageId,
-    },
-  })
-
-  return { clientPackageId: granted.clientPackageId }
-}
+import type { Tx } from './ledger'
 
 export interface RemoveComplimentaryInput {
   clientId: string
@@ -183,9 +82,10 @@ async function removeUntouched(
     )
     .limit(1)
   if (!pkg) throw new NotFoundError('client_package_not_found')
-  // Only a comp is removable. A purchase is refunded, which gives the money
-  // back and leaves the row voided — deleting one would delete the sale.
-  if (!pkg.complimentary) throw new BadRequestError('not_complimentary')
+  // Only a comp with no sale behind it is removable. Anything sold, a gift
+  // included, is refunded, which leaves the row voided: deleting one would
+  // delete the sale and strand its Receipt.
+  if (!pkg.complimentary || pkg.purchaseId) throw new BadRequestError('not_complimentary')
 
   await assertUntouched(tenantId, input.clientPackageId)
 

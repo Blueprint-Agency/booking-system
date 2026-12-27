@@ -83,7 +83,7 @@ export const FINANCE_TYPES = Object.keys(FINANCE_TYPE_LABEL) as FinanceType[];
  * be/src/services/finance/methods.ts, which files the payment provider's own
  * method names under these. Insertion order is the filter's order.
  */
-export type MethodCategory = "card" | "paynow" | "wallet" | "bank_transfer" | "cash" | "other";
+export type MethodCategory = "card" | "paynow" | "wallet" | "bank_transfer" | "cash" | "gift" | "other";
 
 export const METHOD_CATEGORY_LABEL: Record<MethodCategory, string> = {
   card: "Card",
@@ -91,6 +91,7 @@ export const METHOD_CATEGORY_LABEL: Record<MethodCategory, string> = {
   wallet: "Wallet",
   bank_transfer: "Bank transfer",
   cash: "Cash",
+  gift: "Gift",
   other: "Other",
 };
 

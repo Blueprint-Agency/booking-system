@@ -4,6 +4,7 @@ import type { clientGenderEnum } from '../../db/enums'
 import { clients } from '../../db/schema/identity'
 import { clientPackages } from '../../db/schema/packages'
 import { heldPackageEntityIdSql } from '../catalog/entities'
+import { staffSaleTakenBackUnused } from '../packages/trial-standing'
 import { bookings } from '../../db/schema/bookings'
 import { manualAdjustments } from '../../db/schema/ledger'
 import { endClientSessionsAt, ensureAuthUser } from '../auth/auth-users'
@@ -118,9 +119,12 @@ export interface ClientDirectoryPage {
 // left out) and what Converted means (a package of that Entity). With none,
 // every trial counts and nothing is narrowed.
 
-/** `cp` is a trial: any, or, under an Entity, one whose catalogue package is in it. */
+/**
+ * `cp` is a trial: any, or, under an Entity, one whose catalogue package is in
+ * it. Never one staff added by mistake and took back unused.
+ */
 const isTrial = (entity?: string) =>
-  entity ? sql`cp.is_trial and ${isOfEntity(entity)}` : sql`cp.is_trial`
+  sql`cp.is_trial and not ${staffSaleTakenBackUnused('cp')}${entity ? sql` and ${isOfEntity(entity)}` : sql``}`
 
 /**
  * `cp` is a package of the Entity: a class package or a private package whose
