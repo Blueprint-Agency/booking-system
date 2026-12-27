@@ -12,6 +12,7 @@
  */
 import { and, asc, eq, gt, inArray, lte } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { waitlistEntries } from '../../db/schema/bookings'
 import { classes } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
@@ -55,7 +56,7 @@ async function liveWaiting(reader: Reader, tenantId: string, classIds: string[],
     .where(
       and(
         eq(waitlistEntries.tenantId, tenantId),
-        inArray(waitlistEntries.classId, classIds),
+        anyOf(waitlistEntries.classId, classIds),
         eq(waitlistEntries.status, 'waiting'),
         gt(classes.startsAt, now),
       ),

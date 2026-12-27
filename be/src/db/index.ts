@@ -4,6 +4,7 @@ import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { sql } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from './schema'
+import { keepPrepared } from './prepared'
 import { isRetryableAbort } from './retryable-abort'
 import { logger, reportError } from '../shared/logger'
 
@@ -33,7 +34,7 @@ if (!url) throw new Error('DATABASE_APP_URL is required')
  */
 const POOL_SIZE = 20
 
-const client = postgres(url, { max: POOL_SIZE })
+const client = keepPrepared(postgres(url, { max: POOL_SIZE }))
 const pool = drizzle(client, { schema })
 
 type Db = PostgresJsDatabase<typeof schema>

@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages, classPackages, promoCodes, ptPackages } from '../../db/schema/packages'
 import { heldPackageEntityId } from '../catalog/entities'
@@ -111,6 +111,8 @@ export async function getClientEntitlements(
     .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
     .leftJoin(locations, eq(locations.id, clientPackages.locationId))
     .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId)))
+    // Oldest first: the first live Unlimited Plan is the one an Add-On is offered on.
+    .orderBy(asc(clientPackages.purchasedAt), asc(clientPackages.id))
 
   let trialUsed = false
   let hasActiveUnlimited = false
@@ -343,6 +345,9 @@ export async function listClientPackages(
     .leftJoin(promoCodes, eq(promoCodes.id, clientPackages.appliedPromoCodeId))
     .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
     .where(and(...baseConds))
+    // Oldest first, said out loud: without it the order is whichever index
+    // Postgres happened to read by, and a wallet's cards could swap places.
+    .orderBy(asc(clientPackages.purchasedAt), asc(clientPackages.id))
 
   return (await withPackageHolds(db, tenantId, rows)).map(r => ({
     id: r.id,

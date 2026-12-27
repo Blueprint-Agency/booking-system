@@ -29,6 +29,7 @@
  */
 import { and, count, eq, gt, inArray, ne, or, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction, withTenant } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { isRetryableAbort } from '../../db/retryable-abort'
 import { tenantForPaymentIntent } from '../../db/routing'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
@@ -352,6 +353,20 @@ export interface RefundNeedingAdmin {
   lastAskedAt: Date
 }
 
+/** The Purchases with a payment that is back or that a Refund asked for, found by `stripe_payments_refund_idx`. */
+async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ purchaseId: stripePayments.purchaseId })
+    .from(stripePayments)
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        sql`(${stripePayments.status} = 'refunded' or ${stripePayments.refundRequestedAt} is not null)`,
+      ),
+    )
+  return rows.map(r => r.purchaseId)
+}
+
 /**
  * The Purchases whose Refund an admin has to look at, one grouped row each, with
  * `incomplete` and `staleCount` computed in SQL: `refundsNeedingAdmin` reads the
@@ -359,8 +374,12 @@ export interface RefundNeedingAdmin {
  * written once. A Purchase is a candidate when some payment is held and a Refund
  * has asked for one or one is back; it needs an admin when it is `incomplete`
  * (`refundIncompleteSql`, the twin of `refundProgress`) or has a stale ask.
+ *
+ * `purchaseIds` are the Purchases a Refund ever touched
+ * (`purchasesTouchedByRefund`): no other can be a candidate, and grouping only
+ * those spares reading every payment the studio ever took.
  */
-function refundCandidates(tenantId: string, now: Date) {
+function refundCandidates(tenantId: string, now: Date, purchaseIds: readonly string[]) {
   // A string, not a Date: see `heldPaymentsFor`.
   const cutoff = new Date(now.getTime() - REFUND_IN_FLIGHT_MS).toISOString()
   const held = sql`${stripePayments.status} in ('succeeded', 'pending')`
@@ -394,6 +413,7 @@ function refundCandidates(tenantId: string, now: Date) {
         inArray(stripePayments.status, ['succeeded', 'pending', 'refunded']),
         // A payment with no purchase or a purchase with no member has nobody to name.
         sql`${stripePayments.purchaseId} is not null and ${purchases.clientId} is not null`,
+        anyOf(stripePayments.purchaseId, purchaseIds),
       ),
     )
     .groupBy(stripePayments.purchaseId, purchases.clientId, clients.name, purchases.metadata)
@@ -410,7 +430,9 @@ export async function countRefundsNeedingAdmin(
   now: Date,
   which: 'incomplete' | 'stale',
 ): Promise<number> {
-  const candidates = refundCandidates(tenantId, now).as('refund_candidates')
+  const touched = await purchasesTouchedByRefund(tenantId)
+  if (touched.length === 0) return 0
+  const candidates = refundCandidates(tenantId, now, touched).as('refund_candidates')
   const [row] = await db
     .select({ n: count() })
     .from(candidates)
@@ -419,7 +441,7 @@ export async function countRefundsNeedingAdmin(
 }
 
 export async function refundsNeedingAdmin(tenantId: string, now: Date): Promise<RefundNeedingAdmin[]> {
-  const rows = await refundCandidates(tenantId, now)
+  const rows = await refundCandidates(tenantId, now, await purchasesTouchedByRefund(tenantId))
   const out: RefundNeedingAdmin[] = []
   for (const r of rows) {
     if (!r.purchaseId || !r.clientId) continue

@@ -53,6 +53,18 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes its older run's answer stale, so that run
+# is cancelled whole. The organization runs 20 jobs at a time and a pull
+# request takes about 12: left running, a stale run makes the new one, and every
+# other branch's, wait for runners. Only pull requests. Every push, queue entry
+# and dispatch gets a group of its own (its run id), so none of them ever waits
+# or is cancelled here; what orders deploys is the job-level groups on
+# `test-shard`, `journeys` (e2e-local.yml) and `deploy` below. A re-run cancels
+# nothing: it may be of an older commit than the run in progress.
+concurrency:
+  group: booking-be-run-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   # The workflow-level `paths` above only decides whether the workflow runs at
   # all. A push touching only fe-client must not build and deploy the backend,
@@ -96,16 +108,18 @@ jobs:
   # The backend suite, in slices. The harness holds a Postgres advisory lock on
   # its database for a whole run, so the files cannot run side by side on one
   # database; what runs side by side is N jobs, each with a Postgres of its
-  # own, each running one N-th of the file list (`SHARD=i/N`, be/scripts/
-  # check.mjs: the list sorted, every N-th file). A slice is still serial, in
-  # one process, so a slice is the same run as `npm run check` on fewer files.
+  # own, each running a slice of the file list (`SHARD=i/N`, be/scripts/
+  # check.mjs: cut by how long each file takes, so the slices end together). A
+  # slice is still serial, in one process, so a slice is the same run as
+  # `npm run check` on fewer files.
   #
   # The slices are the one matrix list below; `strategy.job-total` hands
   # check.mjs the count, so the list cannot disagree with the denominator, and
   # check.mjs itself refuses a shard outside 1..N and checks that the N slices
-  # are the whole file list, each file once. A whole run was ~7.5 minutes; six
-  # slices should be about 2, most of it the fixed cost of a job (checkout,
-  # npm ci, migrate and seed) rather than tests. To rebalance, edit the list.
+  # are the whole file list, each file once. To rebalance, refresh the recorded
+  # durations (docs/md/testing.md § Shards in CI). More slices are not free: the
+  # organization runs 20 jobs at a time, so a wider matrix makes the next run
+  # wait for runners, and the journeys take as long as six slices do.
   test-shard:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
@@ -150,11 +164,13 @@ jobs:
           POSTGRES_DB: booking_test
         ports:
           - 5432:5432
+        # Every second, not every five: Docker's first probe waits one interval,
+        # and the job waits for a probe to pass. Still 50 s of tries.
         options: >-
           --health-cmd "pg_isready -U postgres -d booking_test"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 50
 
     # Only the database. The rest of the test environment — NODE_ENV=test (what
     # keeps the mailer off Resend), APP_ENV, the auth secrets, FRONTEND_URLS,
@@ -218,7 +234,11 @@ jobs:
             exit 1
           fi
 
-      - run: npm ci
+      # Every install in CI skips npm's audit: it only prints a count, fails
+      # nothing, and waits on the registry's advisory endpoint. In fe-portal's
+      # job that made the install 35-64 s; without it, beside three others in
+      # the journeys job, the same install takes ~14 s.
+      - run: npm ci --no-audit --no-fund
 
       # `npm run check`, the command a local run uses (be/scripts/check.mjs), so
       # the two cannot drift apart; SHARD (env above) picks this job's slice of
@@ -304,9 +324,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d booking_drift"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 50
 
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/booking_drift
@@ -322,7 +342,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: be/package-lock.json
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
 
       - name: Every migration applies to an empty database
         run: npm run db:migrate
@@ -358,7 +378,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: fe-client/package-lock.json
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
       - run: npm run check
       # A frontend-only change skips the backend `test` job, so its copy of the
       # error catalogue is checked here too.
@@ -381,7 +401,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: fe-portal/package-lock.json
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
       - run: npm run check
       - name: Error catalogues match
         working-directory: .
@@ -574,6 +594,15 @@ jobs:
           tags: |
             blueprintagency/booking-be:${{ env.IMAGE_TAG }}
             blueprintagency/booking-be:${{ github.sha }}
+          # A runner has no Docker cache of its own, so reuse the layers of the
+          # images the last deploys pushed. With package.json and its lockfile
+          # unchanged the node_modules layer is then the very one the VPS already
+          # holds, and it is neither pushed nor pulled again. A missing image is
+          # not an error.
+          cache-from: |
+            type=registry,ref=blueprintagency/booking-be:staging
+            type=registry,ref=blueprintagency/booking-be:latest
+          cache-to: type=inline
 
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4

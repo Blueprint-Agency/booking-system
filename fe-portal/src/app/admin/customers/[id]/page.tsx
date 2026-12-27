@@ -1,6 +1,6 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {

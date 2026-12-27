@@ -168,6 +168,14 @@ export function harnessAddress(): string {
 }
 
 /**
+ * `HARNESS_PASSWORD` hashed, once per process. The hash is as slow as
+ * production's on purpose, a whole run signs in thousands of accounts, and all
+ * of them have the same password, so they share one stored hash. The sign-in
+ * itself still verifies it in full.
+ */
+let harnessPasswordHash: Promise<string> | null = null
+
+/**
  * The person's login in `pool` — at `tenant`, for the studio pools, whose logins
  * are per studio — with the harness password as its credential.
  */
@@ -180,7 +188,7 @@ async function ensureCredential(
   const { ensureAuthUser } = await import('../services/auth/auth-users')
   const { hashPassword } = await import('better-auth/crypto')
   const name = email.split('@')[0]!
-  const password = await hashPassword(HARNESS_PASSWORD)
+  const password = await (harnessPasswordHash ??= hashPassword(HARNESS_PASSWORD))
 
   if (pool === 'platform') {
     const accounts = schema.platformAuthAccounts

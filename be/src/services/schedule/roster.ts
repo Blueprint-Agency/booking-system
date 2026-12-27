@@ -28,6 +28,7 @@
  * business.
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { anyOf } from '../../db/any-of'
 import { db } from '../../db'
 import {
   classes,
@@ -136,7 +137,7 @@ export async function supportingInstructorsByClass(
     .where(
       and(
         eq(classSupportingInstructors.tenantId, tenantId),
-        inArray(classSupportingInstructors.classId, classIds),
+        anyOf(classSupportingInstructors.classId, classIds),
       ),
     )
     .orderBy(classSupportingInstructors.instructorId)

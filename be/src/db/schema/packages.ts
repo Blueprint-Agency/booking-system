@@ -319,6 +319,9 @@ export const promoCodeRedemptions = pgTable(
   table => ({
     clientIdFkIdx: index('promo_code_redemptions_client_id_fk_idx').on(table.clientId),
     tenantIdFkIdx: index('promo_code_redemptions_tenant_id_fk_idx').on(table.tenantId),
+    // The unique index below leaves refunded Redemptions out, so it cannot find
+    // every one a Promo Code has.
+    promoCodeIdFkIdx: index('promo_code_redemptions_promo_code_id_fk_idx').on(table.promoCodeId),
     // The one-use-per-member rule. It also makes the Hold idempotent: a member
     // who abandons and retries updates their own row. It is **partial** (§14):
     // a refunded Redemption is not deleted — the ledger is the only evidence of
@@ -450,6 +453,10 @@ export const clientPackages = pgTable(
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),
     clientExpiryIdx: index('client_packages_client_expiry_idx').on(table.tenantId, table.clientId, table.expiresAt),
+    // What the studio sold in a period (Finance).
+    purchasedIdx: index('client_packages_purchased_idx').on(table.tenantId, table.purchasedAt),
+    // Who ever held a trial (the Customers page's Trials filter and its funnel).
+    trialIdx: index('client_packages_trial_idx').on(table.tenantId, table.clientId).where(sql`${table.isTrial}`),
     // One plan per Purchase — the index that decides a redelivery race.
     // Partial, because a comp grant has no
     // Purchase and any number of them may exist.

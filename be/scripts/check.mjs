@@ -20,7 +20,7 @@
  *   SHARD=2/6 npm run check
  *
  * `SHARD=i/n` runs the i-th of n slices of the whole suite: the file list the
- * default patterns match, sorted, every n-th file from the i-th. CI runs the
+ * default patterns match, cut so each slice takes about as long. CI runs the
  * suite as n such slices side by side, each on a database of its own, because
  * the harness holds one advisory lock per database for a whole run (see
  * docs/md/testing.md § Shards in CI). A slice runs serially, in one process,
@@ -96,14 +96,36 @@ export function listTestFiles(beDir) {
 }
 
 /**
- * The files shard `index` of `total` runs: `files` sorted, every `total`-th
- * from the `index`-th. Deterministic, so the same checkout always slices the
- * same way, and checked: the shards together must be the whole list, no file in
- * two of them or in none, or a file could drop out of CI without a red run.
+ * What the slow test files take, in milliseconds, so the shards can be cut to
+ * take the same time. Only the balance depends on it, never which files run: a
+ * file it does not name counts as a short one, and a name with no file is
+ * ignored. Refresh it when the slowest shard drifts from the rest
+ * (docs/md/testing.md § Shards in CI).
  */
-export function shardFiles(files, { index, total }) {
+export const DURATIONS = 'scripts/test-durations.json'
+
+/** What a test file `DURATIONS` does not name counts as, in milliseconds. */
+const SHORT_FILE_MS = 1000
+
+/**
+ * The files shard `index` of `total` runs: the longest file first, each to the
+ * shard with the least to do so far. Deterministic, so the same checkout always
+ * slices the same way, and checked: the shards together must be the whole list,
+ * no file in two of them or in none, or a file could drop out of CI without a
+ * red run.
+ */
+export function shardFiles(files, { index, total }, durations = {}) {
   const sorted = [...files].sort()
-  const shards = Array.from({ length: total }, (_, i) => sorted.filter((_, j) => j % total === i))
+  const cost = f => durations[f] ?? SHORT_FILE_MS
+  const shards = Array.from({ length: total }, () => [])
+  const busy = shards.map(() => 0)
+  // `sort` is stable, so files of the same length keep their alphabetical order.
+  for (const file of [...sorted].sort((a, b) => cost(b) - cost(a))) {
+    const least = busy.indexOf(Math.min(...busy))
+    shards[least].push(file)
+    busy[least] += cost(file)
+  }
+  for (const shard of shards) shard.sort()
   const union = shards.flat().sort()
   if (union.length !== sorted.length || union.some((f, k) => f !== sorted[k])) {
     throw new Error(`shards 1..${total} do not cover the ${sorted.length} test files exactly once`)
@@ -191,7 +213,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     let slice = []
     if (shard) {
       const all = listTestFiles(beDir)
-      slice = shardFiles(all, shard)
+      slice = shardFiles(all, shard, JSON.parse(readFileSync(join(beDir, DURATIONS), 'utf8')))
       console.log(`check: shard ${shard.index}/${shard.total}, ${slice.length} of ${all.length} test files:\n  ${slice.join('\n  ')}`)
     }
     argv = nodeArgs([...args, ...slice])

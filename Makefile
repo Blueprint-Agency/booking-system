@@ -36,10 +36,13 @@ urls:
 	echo '  localhost:3000 / :3001 resolve no Tenant and will 404.' && \
 	echo ''
 
+# --no-audit: npm waits for the registry's audit answer before it finishes, half
+# a minute or more for fe-portal alone, only to print a count. `npm audit` still
+# answers when you want to know.
 install:
-	(cd fe-client && npm install) & \
-	(cd fe-portal && npm install) & \
-	(cd be && npm install) & \
+	(cd fe-client && npm install --no-audit --no-fund) & \
+	(cd fe-portal && npm install --no-audit --no-fund) & \
+	(cd be && npm install --no-audit --no-fund) & \
 	wait
 
 build:
@@ -59,9 +62,9 @@ studio:
 # `Program Files (x86)`, and a recursive call through that path fails on Windows.
 # Keep them in step with `install`, `ensure-db`, `migrate`, `seed` and `build`.
 init:
-	(cd fe-client && npm install) & \
-	(cd fe-portal && npm install) & \
-	(cd be && npm install) & \
+	(cd fe-client && npm install --no-audit --no-fund) & \
+	(cd fe-portal && npm install --no-audit --no-fund) & \
+	(cd be && npm install --no-audit --no-fund) & \
 	wait
 	docker compose --env-file be/.env up -d --wait
 	docker exec reservetoday-db createdb -U postgres reservetoday 2>/dev/null || true

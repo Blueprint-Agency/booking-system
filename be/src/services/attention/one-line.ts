@@ -14,11 +14,21 @@ export function oneLine(kind: {
   /** The row that stands for `n` of them; `first` is the most pressing. */
   summary(n: number, first: ProviderItem, ctx: AttentionContext): { title: string; detail: string }
 }): Pick<AttentionProvider, 'count' | 'badgeCount' | 'list' | 'lines'> {
+  // One read of the bell asks for the same total twice: once for the row, once
+  // for the badge or the row's own words. A context lives for that one read.
+  const totals = new WeakMap<AttentionContext, Map<string | undefined, Promise<number>>>()
+  const total = (ctx: AttentionContext, scope: CountScope): Promise<number> => {
+    const known = totals.get(ctx) ?? new Map<string | undefined, Promise<number>>()
+    totals.set(ctx, known)
+    const n = known.get(scope.locationId) ?? kind.total(ctx, scope)
+    known.set(scope.locationId, n)
+    return n
+  }
   return {
-    count: async (ctx, scope) => Math.min(1, await kind.total(ctx, scope)),
-    badgeCount: kind.total,
+    count: async (ctx, scope) => Math.min(1, await total(ctx, scope)),
+    badgeCount: total,
     list: async ctx => {
-      const [n, [first]] = await Promise.all([kind.total(ctx, {}), kind.each(ctx, 1)])
+      const [n, [first]] = await Promise.all([total(ctx, {}), kind.each(ctx, 1)])
       if (!first) return []
       if (n <= 1) return [first]
       return [

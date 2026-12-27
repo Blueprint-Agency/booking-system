@@ -133,9 +133,11 @@ const isTrial = (entity?: string) =>
  */
 const isOfEntity = (entity: string) => sql`${heldPackageEntityIdSql('cp')} = ${entity}::uuid`
 
-const hasTrial = (clientId: SQL, entity?: string) => sql`exists (
-  select 1 from ${clientPackages} cp
-  where cp.client_id = ${clientId} and ${isTrial(entity)}
+// The studio's trials found once and looked up in, not once per member: most
+// members never had one, and each would be asked.
+const hasTrial = (tenantId: string, clientId: SQL, entity?: string) => sql`${clientId} in (
+  select cp.client_id from ${clientPackages} cp
+  where cp.tenant_id = ${tenantId}::uuid and ${isTrial(entity)}
 )`
 const trialAttendedCount = (tenantId: string, clientId: SQL, entity?: string) => sql`(
   select count(*) from ${clientPackages} cp
@@ -171,7 +173,7 @@ export async function listClientsPage(
   const conds: SQL[] = [eq(clients.tenantId, tenantId)]
   if (opts.filter === 'blocked') conds.push(isNotNull(clients.deletedAt))
   else if (opts.filter === 'active' || !opts.includeDeleted) conds.push(isNull(clients.deletedAt))
-  if (opts.filter === 'trials') conds.push(hasTrial(sql`${clients.id}`, entity))
+  if (opts.filter === 'trials') conds.push(hasTrial(tenantId, sql`${clients.id}`, entity))
   if (opts.filter === 'no_email') conds.push(memberWithoutEmail(tenantId))
   // The bell's own list of members whose mail is bouncing, so its count and this page agree.
   const bouncing = new Map(
@@ -194,7 +196,8 @@ export async function listClientsPage(
       : [desc(clients.joinedAt), asc(clients.id)]
 
   const [countRow, members] = await Promise.all([
-    db.select({ n: sql<number>`count(*)::int` }).from(clients).where(where),
+    // Under `trials` the funnel below counts the same members.
+    opts.filter === 'trials' ? [] : db.select({ n: sql<number>`count(*)::int` }).from(clients).where(where),
     db
       .select()
       .from(clients)
@@ -246,7 +249,7 @@ export async function listClientsPage(
       converted: facts.get(m.id)?.converted ?? false,
       emailProblem: bouncing.get(m.id) ?? null,
     })),
-    total: countRow[0]?.n ?? 0,
+    total: funnel?.trials ?? countRow[0]?.n ?? 0,
     funnel,
   }
 }
