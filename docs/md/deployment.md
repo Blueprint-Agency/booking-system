@@ -351,6 +351,22 @@ portal). The backfill copies the studio's name, prefix and details onto each Rec
 when it runs, the same as a live sale. Receipts are never rewritten, so details set later reach only
 later Receipts.
 
+### New Stripe events on endpoints that already exist (one-off)
+
+A studio's webhook endpoint is made with the events the handler acts on that day
+(`PROVIDER_WEBHOOK_EVENTS`). When a deploy adds to the list — the `charge.dispute.*` events, with
+migration 0159 — run this **once per environment**, staging first, **after its backend deploy has
+finished**. Until then Stripe does not send those events, and a disputed payment changes nothing here:
+
+```bash
+ssh bp-bpvps2
+cd /root/stacks/booking-staging          # booking-prod for production
+docker compose run --rm -T booking-be npm run -s billing:sync-webhook-events
+```
+
+It prints one line per studio: `updated`, `unchanged`, or `none` for a studio with no Stripe account.
+Each endpoint and its signing secret are kept, and only its event list grows. Safe to run again.
+
 ### Rolling back the backend
 
 > Rolling back at 2am because something alerted? Start at
@@ -553,7 +569,7 @@ A studio's charges carry **no statement descriptor suffix**: its own account's s
 
 1. checks the key's mode against the environment — production accepts `sk_live_…` or `sk_test_…` (or their restricted `rk_live_…` / `rk_test_…` forms — a test key lets a studio be tried end to end with test cards before it takes real money, and the form warns that no real money will be taken), staging and development only `sk_test_…` / `rk_test_…`; a key of the wrong mode is refused before it reaches the provider and nothing is stored;
 2. asks Stripe which account the key opens — that account id is what the super portal shows back;
-3. **creates the webhook endpoint on the studio's own account**, at **`https://api.<root domain>/api/v1/webhooks/stripe/{slug}`**, subscribed to exactly `checkout.session.completed` and `charge.refunded`, pinned to the API version the backend reads;
+3. **creates the webhook endpoint on the studio's own account**, at **`https://api.<root domain>/api/v1/webhooks/stripe/{slug}`**, subscribed to exactly the events in `PROVIDER_WEBHOOK_EVENTS` (`services/billing/provider-setup.ts`), pinned to the API version the backend reads;
 4. stores the key and the endpoint's signing secret sealed, with the endpoint's id.
 
 **Then switch off the provider's own receipt emails on the studio's account (#387).** In the studio's Stripe dashboard, Settings → Business → Customer emails, turn off **Successful payments**. The platform mails the member the studio's own Receipt in the purchase confirmation; left on, every paid purchase also sends the provider's receipt, so the member gets two. This is a manual step: the platform does not change the account's email settings from code. Check it before the studio's first live sale.

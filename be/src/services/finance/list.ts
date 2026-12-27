@@ -17,11 +17,12 @@
  *   - stripe_payments (corporate)      → corporate
  *   - merch_orders                     → merch
  *   - stripe_payments (refunded)       → refund
+ *   - stripe_payments (part_refunds)   → refund of part of a payment
  *   - purchases (refunded, unpaid here) → refund of a migrated sale
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, notExists, notInArray, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientPackages, classPackages, ptPackages, promoCodes } from '../../db/schema/packages'
 import { bookings } from '../../db/schema/bookings'
@@ -29,6 +30,8 @@ import { manualAdjustments, purchases, stripePayments } from '../../db/schema/le
 import { locations, merchOrders } from '../../db/schema/catalog'
 import { workshops } from '../../db/schema/schedule'
 import { clients } from '../../db/schema/identity'
+import { toSgd } from '../../shared/money'
+import { remainingCents } from '../billing/part-refunds'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
 import { heldPackageEntityId } from '../catalog/entities'
@@ -187,6 +190,44 @@ const refundOfRevenue = (tenantId: string) =>
       gte(stripePayments.refundedAt, purchases.settledAt),
     ),
   )
+
+/**
+ * Every **Part Refund** of revenue in the window, one row per time money went
+ * back: made on the provider's dashboard, or lost to a Dispute for less than the
+ * payment. Each stays on its own date when the rest is refunded later, and the
+ * Refund row then carries only what was left.
+ *
+ * A Purchase still `open` or closed `abandoned` was never revenue, as in
+ * `refundOfRevenue`. A part returned before the sale settled does count: unlike a
+ * payment returned whole it was not asked for again, so the sale closed short by it.
+ *
+ * Filtered to the window here: the dates are inside the JSON, and these are few.
+ */
+async function partRefundRows(tenantId: string, filter: FinanceFilter) {
+  const rows = await db
+    .select({
+      paymentId: stripePayments.id,
+      partRefunds: stripePayments.partRefunds,
+      clientName: clients.name,
+      purchaseId: stripePayments.purchaseId,
+      clientPackageId: stripePayments.clientPackageId,
+    })
+    .from(stripePayments)
+    .leftJoin(clients, eq(clients.id, stripePayments.clientId))
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        ne(stripePayments.partRefunds, []),
+        notInArray(purchases.status, ['open', 'abandoned']),
+      ),
+    )
+  return rows
+    .flatMap(({ partRefunds, ...r }) =>
+      partRefunds.map((p, i) => ({ ...r, id: `${r.paymentId}:${i + 1}`, at: new Date(p.at), amountSgd: p.amount_sgd })),
+    )
+    .filter(r => inWindow(r.at, filter))
+}
 
 interface AddOnSale {
   purchaseId: string
@@ -496,6 +537,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paymentIntentId: stripePayments.paymentIntentId,
       refundedAt: stripePayments.refundedAt,
       amountSgd: stripePayments.amountSgd,
+      partRefunds: stripePayments.partRefunds,
       kind: stripePayments.kind,
       clientName: clients.name,
       purchaseId: stripePayments.purchaseId,
@@ -516,9 +558,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ),
     )
 
+  const partRows = await partRefundRows(tenantId, filter)
+
   // A Refund of a sale that reached no payment provider: one made before the
-  // studio came to the platform, migrated with its return. There is no
-  // payment row to date it, so the Purchase carries the date itself. A
+  // studio came to the platform, migrated with its return or refunded here
+  // since. There is no payment row to date it, so the Purchase carries the date itself. A
   // Purchase with a payment behind it is refunded through that payment and
   // read above — never here as well, or the month would lose it twice.
   const migratedRefunded = and(
@@ -590,13 +634,14 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     [
       ...corporateRows.map(r => r.purchaseId),
       ...refundRows.map(r => r.purchaseId),
+      ...partRows.map(r => r.purchaseId),
       ...migratedRefundRows.map(r => r.id),
     ],
-    refundRows.flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
+    [...refundRows, ...partRows].flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
   )
   // Each Refund sits under its sale's Location, so filtering to one shows both.
   const soldAt = await saleLocations(tenantId, [
-    ...refundRows.map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
+    ...[...refundRows, ...partRows].map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
     ...migratedRefundRows.map(r => ({ purchaseId: r.id, planId: null })),
   ])
 
@@ -729,6 +774,9 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   }
 
   for (const r of refundRows) {
+    // What went back in parts is on rows of its own, below.
+    const left = toSgd(remainingCents(r))
+    if (left === '0.00') continue
     events.push({
       ...base,
       kind: 'refund',
@@ -740,10 +788,29 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       // Guarded by isNotNull above; the cast is the query's shape, not a guess.
       occurredAt: r.refundedAt as Date,
       party: r.clientName,
-      paidSgd: `-${r.amountSgd}`,
+      paidSgd: `-${left}`,
       refunded: true,
       // Where the money went back: the payment it returned.
       methods: paidWith.forPayment(r.id),
+    })
+  }
+
+  for (const r of partRows) {
+    events.push({
+      ...base,
+      kind: 'refund',
+      type: 'refund',
+      id: r.id,
+      entityId: filedUnder.ofPurchase(r.purchaseId, r.clientPackageId),
+      ...soldAt(r.purchaseId, r.clientPackageId),
+      occurredAt: r.at,
+      // The one Refund row that names itself: without it, a smaller figure than
+      // the sale's reads as a mistake.
+      variant: 'Part refund',
+      party: r.clientName,
+      paidSgd: `-${r.amountSgd}`,
+      refunded: true,
+      methods: paidWith.forPayment(r.paymentId),
     })
   }
 

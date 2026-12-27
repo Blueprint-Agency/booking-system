@@ -576,7 +576,7 @@ Every purchase succeeds even if the email fails to send — the send is a fire-a
 **Where admin comes in**
 - Admin sees every transaction — package purchases and workshop purchases both have their own row on the client detail page — and issues a Refund from either, always the full amount, always the same operation whether triggered from the portal button or from the payment provider's own dashboard (`backend-architecture.md` § Purchase Refunds). Refunding cancels every future booking the purchase paid for and hands any Promo Code back to the member and the code's pool; classes already attended stand as history.
 - Admin manages payment provider settings (PayNow/GrabPay/Card per Phase 1 differentiator), tax (GST), receipt branding.
-- Admin must handle disputes and edge cases (chargebacks). There is no partial refund anywhere in the system, so there is nothing to calculate.
+- Admin answers disputes (chargebacks) in Stripe. While one is open the package it is about can't book anything new: the member's card for it reads "On hold: payment disputed", and a booking says to contact the studio. A Part Refund is only ever made in Stripe, so there is nothing to calculate here (`backend-architecture.md` § Purchase Refunds).
 
 ---
 

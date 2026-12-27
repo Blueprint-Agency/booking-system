@@ -2126,30 +2126,24 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     await expectStatus(await book(rex, elsewhere), 201)
   })
 
-  /** What the billing code says out loud about money owed back, while `run` runs. */
-  async function refundsOwedDuring(run: () => Promise<void>): Promise<string[]> {
-    const said: string[] = []
-    const original = console.error
-    console.error = (...args: unknown[]) => {
-      if (String(args[0]).includes('duplicate cross-location add-on payment')) said.push(String(args[0]))
-      else original(...args)
-    }
-    try {
-      await run()
-    } finally {
-      console.error = original
-    }
-    return said
+  /** The payments Stripe is asked to give back while `run` runs. */
+  async function returnedDuring(run: () => Promise<void>): Promise<string[]> {
+    const asked = fake.callsTo('refunds.create').length
+    await run()
+    return fake
+      .callsTo('refunds.create')
+      .slice(asked)
+      .map(c => (c.args[0] as { payment_intent: string }).payment_intent)
   }
 
-  test('PAY-101 the webhook and the confirmation page delivering one standalone Add-On payment at once record it once, and report no refund owed', async () => {
+  test('PAY-101 the webhook and the confirmation page delivering one standalone Add-On payment at once record it once, and give nothing back', async () => {
     const uma = await member(one)
     const plan = await holds(one, uma, 'unlimited', { durationMonths: 2 })
     await expectStatus(await buyAddOn(uma, plan), 200)
     const [sale] = await purchasesOf(uma)
     const intent = `pi_${randomUUID()}`
 
-    const owed = await refundsOwedDuring(async () => {
+    const returned = await returnedDuring(async () => {
       // Both have found no payment recorded before either can record one.
       await inFlightTogether<unknown>(harness.db, sql`SELECT id FROM purchases WHERE id = ${sale!.id}`, [
         () => deliver({ intent }).then(res => expectStatus(res, 200)),
@@ -2157,12 +2151,12 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       ])
     })
 
-    assert.deepEqual(owed, [])
+    assert.deepEqual(returned, [])
     assert.equal((await paymentsOf(uma)).length, 1)
     assert.equal((await pkg(plan)).crossLocationPaidSgd, (Number(one.rateSgd) * 2).toFixed(2))
   })
 
-  test('PAY-102 a genuine second payment for an Add-On the plan already carries is reported as a refund owed', async () => {
+  test('PAY-102 a genuine second payment for an Add-On the plan already carries is given back by itself, once, and leaves the first standing', async () => {
     const val = await member(one)
     const plan = await holds(one, val, 'unlimited', { durationMonths: 2 })
     await expectStatus(await buyAddOn(val, plan), 200)
@@ -2170,14 +2164,26 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     await expectStatus(await buyAddOn(val, plan), 200)
     const secondIntent = `pi_${randomUUID()}`
 
-    const owed = await refundsOwedDuring(async () => {
+    const returned = await returnedDuring(async () => {
       await expectStatus(await deliver({ metadata: first }), 200)
       await expectStatus(await deliver({ intent: secondIntent }), 200)
+      await expectStatus(await deliver({ intent: secondIntent }), 200)
     })
+    assert.deepEqual(returned, [secondIntent], 'the second payment bought nothing')
 
-    assert.equal(owed.length, 1, 'the second payment bought nothing')
-    assert.ok(owed[0]!.includes(secondIntent), owed[0])
-    assert.equal((await paymentsOf(val)).length, 2, 'both payments are on record')
+    const price = (Number(one.rateSgd) * 2).toFixed(2)
+    const saleOf = async (intent: string) => {
+      const payment = (await paymentsOf(val)).find(p => p.paymentIntentId === intent)!
+      const purchase = (await purchasesOf(val)).find(p => p.id === payment.purchaseId)!
+      return [payment.status, purchase.status]
+    }
+    assert.deepEqual(await saleOf(secondIntent), ['succeeded', 'abandoned'], 'on record until Stripe confirms')
+    assert.equal((await pkg(plan)).crossLocationPaidSgd, price)
+
+    await expectStatus(await deliverRefund(secondIntent, Math.round(Number(price) * 100)), 200)
+    assert.deepEqual(await saleOf(secondIntent), ['refunded', 'abandoned'])
+    assert.equal((await pkg(plan)).crossLocationPaidSgd, price, 'the Add-On they did buy stays')
+    assert.deepEqual((await purchasesOf(val)).map(p => p.status).sort(), ['abandoned', 'paid'])
   })
 
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {

@@ -93,12 +93,13 @@ The query half — call it `getFinance(filter)` — unions the money-in sources 
 | Money Event | Read from |
 |---|---|
 | Package purchase (class pack, PT pack, Unlimited Plan, trial) | `client_packages` — `list_price_sgd`, `amount_paid_sgd`, `purchased_at`, `applied_promo_code_id`, `location_id` |
-| Cross-Location Add-On bought on its own | each settled Purchase of kind `cross_location_add_on`, one row each, at that Purchase's total; where the plan has had only one, at the amount on the plan, which staff can correct. Two bought for one plan are two rows, and a duplicate payment that bought nothing is one too: the studio holds its money until its Refund |
+| Cross-Location Add-On bought on its own | each settled Purchase of kind `cross_location_add_on`, one row each, at that Purchase's total; where the plan has had only one, at the amount on the plan, which staff can correct. Two bought for one plan are two rows. A duplicate payment that bought nothing is given back by itself and is no row; one from before it was (PAY-102) is a row until its Refund |
 | Cross-Location Add-On bought with its plan, or attached by staff | `client_packages.cross_location_paid_sgd`, as its own row. Not read while the column records an Add-On bought on its own, which would count it twice: that is so until every such Purchase is refunded and staff attach one afterwards |
 | Workshop ticket | the booking that paid for it, joined to `stripe_payments`; for a permanently deleted member, whose booking is gone, the Purchase the studio keeps (`docs/md/member-data-retention.md`) |
 | Corporate package | `stripe_payments` where kind is `corporate_package`, at status `succeeded` **or** `refunded` — the refund webhook flips the status, and filtering to succeeded would drop the sale out of Gross while its Refund row stayed. List Price equals amount paid |
 | Merch Order | `merch_orders` — the order row, not the payment row, so a free item still counts. List Price equals amount paid |
-| Refund | `stripe_payments.refunded_at` with the amount negated |
+| Refund | `stripe_payments.refunded_at` with the amount negated, less any Part Refund already listed; for a sale made before the studio came to the platform, `purchases.refunded_at` and the whole total |
+| Part Refund | each entry of `stripe_payments.part_refunds`, negated, on its own date, with the Variant "Part refund" |
 
 `promo_code_redemptions.discount_sgd` is **not** the source of the discount figure. List Price minus amount paid is, because it is correct for a stacked Promotion and Promo Code, for a comp grant with no payment intent, and for a $0 trial — all cases where a Redemption row is absent or tells only part of the story.
 

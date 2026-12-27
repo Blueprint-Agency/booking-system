@@ -222,6 +222,20 @@ export async function paymentsForPurchase(
 }
 
 /**
+ * One payment, read with its Purchase held, so a Refund, a Part Refund and a
+ * Dispute landing on it at the same moment take turns. The Purchase first, as
+ * every path that holds both does.
+ */
+export async function paymentWithPurchaseHeld(tenantId: string, paymentIntentId: string) {
+  const where = and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId))
+  const [found] = await db.select({ purchaseId: stripePayments.purchaseId }).from(stripePayments).where(where).limit(1)
+  if (!found) return null
+  await purchaseById(tenantId, found.purchaseId, { lock: true })
+  const [payment] = await db.select().from(stripePayments).where(where).limit(1)
+  return payment ?? null
+}
+
+/**
  * Stamp the Purchase refunded, once.
  *
  * `status <> 'refunded'` makes the write its own lock: two concurrent

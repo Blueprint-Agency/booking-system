@@ -589,12 +589,10 @@ tx start
 
    A standalone Cross-Location Add-On payment (metadata kind='cross_location_add_on') takes a different
    branch: it loads the named plan and writes cross_location_paid_sgd onto the EXISTING row rather than
-   inserting a new one. ponytail gap, left open by #26 and reviewed at #30: two concurrent standalone
-   Add-On sessions against the same plan can both reach this branch, since the check for "does it already
-   carry one" happens at checkout, before either payment lands. The loser's write is a no-op — the column
-   is already set — and it is logged as a refund owed rather than silently swallowed. Upgrade path: let the
-   webhook issue the provider refund itself; not built here because it is not this ticket's decision to make
-   (an admin issues refunds, per §14).
+   inserting a new one. Two concurrent standalone Add-On sessions against the same plan can both reach
+   this branch, since the check for "does it already carry one" happens at checkout, before either payment
+   lands. The loser bought nothing, so it is given back by itself: its Purchase closes Abandoned and the
+   provider is asked for the refund in the same delivery (`returnRefusedSale`), as for a second Trial Pass.
 3. Redemption row, if any, flips 'held' → 'consumed' (stamped time + payment intent) — the hold and the
    payment session share an expiry, so a member who has paid can never be told afterwards the code ran out.
 4. Update stripe_payments: status='succeeded', client_package_id, receipt_url (payment intent retrieved with

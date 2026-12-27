@@ -115,6 +115,7 @@ export function staffBookClass(
 export type PackageRefusal =
   | "not_accepted"
   | "package_refund_in_progress"
+  | "package_payment_disputed"
   | "location_not_covered"
   | "plan_expires_before_class"
   | "insufficient_credits";
@@ -172,6 +173,7 @@ export interface PackagePick {
 const REFUSAL_NOTE: Record<PackageRefusal, (p: StaffMemberPackage) => string> = {
   not_accepted: () => "Not accepted for this class",
   package_refund_in_progress: () => "Being refunded",
+  package_payment_disputed: () => "Payment disputed",
   location_not_covered: (p) => (p.location ? `Covers ${p.location.name} only` : "Doesn't cover this Location"),
   plan_expires_before_class: () => "Ends before this class",
   insufficient_credits: () => "Not enough credits",
@@ -261,6 +263,7 @@ const REFUSAL_COPY: Record<string, string> = {
   // The class's Package rule accepts none of the member's packages.
   not_accepted: NOT_ACCEPTED_COPY,
   package_refund_in_progress: "This member's package is being refunded, so it can't be used.",
+  package_payment_disputed: "This member's bank is disputing the payment for this package, so it can't be used until that's settled.",
   already_booked: "This member is already booked on this class.",
   class_already_started: "This class has already started.",
   class_not_found: "This class is no longer running.",

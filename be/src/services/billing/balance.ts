@@ -175,6 +175,21 @@ export const refundUnderwaySql = (p: { status: SQLWrapper; requestedAt: SQLWrapp
   return sql<boolean>`(${p.requestedAt} is not null and (${p.status} = 'refunded' or (${p.status} in ('succeeded', 'pending') and ${p.requestedAt} > ${inFlightSince})))`
 }
 
+/** The provider's words for a **Dispute** that is over. Any other status is one still open. */
+const CLOSED_DISPUTE = ['won', 'lost', 'warning_closed', 'prevented'] as const
+
+export const disputeOpen = (status: string | null): boolean =>
+  status != null && !(CLOSED_DISPUTE as readonly string[]).includes(status)
+
+/**
+ * Whether the member's bank has an open **Dispute** on a payment the studio
+ * still holds: `disputeOpen`, as SQL. One on the Purchase that bought a package
+ * stops the package paying for anything new, as a Refund on its way does,
+ * because the studio may be about to lose that money.
+ */
+export const disputeOpenSql = (p: { status: SQLWrapper; disputeStatus: SQLWrapper }): SQL<boolean> =>
+  sql<boolean>`(${p.status} in ('succeeded', 'pending') and ${p.disputeStatus} is not null and ${p.disputeStatus} not in (${sql.join(CLOSED_DISPUTE.map(s => sql`${s}`), sql`, `)}))`
+
 /** What is left to pay. Never negative — an overpayment owes nothing, not less than nothing. */
 export function outstandingCents(totalCents: number, paidCents: number): number {
   return Math.max(0, totalCents - paidCents)

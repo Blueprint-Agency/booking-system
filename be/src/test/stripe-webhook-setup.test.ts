@@ -12,7 +12,14 @@ const DOMAIN = `webhook-setup-${run}.test`
 const OPERATOR = `operator@${DOMAIN}`
 const SEALING_KEY = randomBytes(32).toString('base64')
 /** Every event the webhook handler acts on, sorted. */
-const HANDLED_EVENTS = ['charge.refunded', 'checkout.session.async_payment_succeeded', 'checkout.session.completed']
+const HANDLED_EVENTS = [
+  'charge.dispute.closed',
+  'charge.dispute.created',
+  'charge.dispute.updated',
+  'charge.refunded',
+  'checkout.session.async_payment_succeeded',
+  'checkout.session.completed',
+]
 
 /**
  * A studio pastes only its secret key; the platform creates its webhook

@@ -33,6 +33,13 @@ test("PKG-101 a gift is taken back, a free package with no sale behind it is rem
   assert.deepStrictEqual(labels(pkg({ complimentary: true, voided: true })), [], "one already taken back");
 });
 
+test("RFD-56 a package paid for before the studio came to the platform is marked as refunded, with or without its old sale", () => {
+  for (const purchase_id of ["p1", null]) {
+    const menu = labels(pkg({ refundable: true, paid_elsewhere: true, purchase_id }));
+    assert.deepStrictEqual(menu.slice(3), ["Mark as refunded…"]);
+  }
+});
+
 test("PKG-45 an expired or used-up package that was never refunded keeps its edits", () => {
   assert.deepStrictEqual(labels(pkg({ kind: "credit_bundle" })), [
     "Set credit balance",
