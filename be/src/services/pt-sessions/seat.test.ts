@@ -18,6 +18,7 @@ const pkg = (over: Partial<SeatPackage> = {}): SeatPackage => ({
   expiresAt: null,
   active: true,
   refundInProgress: false,
+  paymentDisputed: false,
   boundInstructorId: null,
   durationMonths: null,
   validityDays: 90,
@@ -73,6 +74,11 @@ assert.deepStrictEqual(
   mayPayForSeat({ pkg: pkg({ refundInProgress: true, sessionType: '2on1' }), session: oneOnOne, ...asAdmin }),
   { ok: false, refusal: 'package_refund_in_progress' },
   'a package being refunded is refused, never a warning staff can wave through',
+)
+assert.deepStrictEqual(
+  mayPayForSeat({ pkg: pkg({ paymentDisputed: true, sessionType: '2on1' }), session: oneOnOne, ...asAdmin }),
+  { ok: false, refusal: 'package_payment_disputed' },
+  'nor is one whose payment is disputed',
 )
 assert.deepStrictEqual(
   mayPayForSeat({ pkg: pkg({ boundInstructorId: COACH_Y }), session: oneOnOne, ...asInstructor }),

@@ -72,11 +72,14 @@ describe('the webhook URL a studio is shown', () => {
     )
   })
 
-  test('names the three events the handler acts on', () => {
+  test('names the events the handler acts on', () => {
     assert.deepEqual([...PROVIDER_WEBHOOK_EVENTS], [
       'checkout.session.completed',
       'checkout.session.async_payment_succeeded',
       'charge.refunded',
+      'charge.dispute.created',
+      'charge.dispute.updated',
+      'charge.dispute.closed',
     ])
   })
 })

@@ -659,9 +659,9 @@ r2://reservetoday/
 
 Stripe webhook signature verified via `stripe.webhooks.constructEvent` using the studio's own stored signing secret (sealed with `PAYMENT_CREDENTIALS_KEY`; there is no platform `STRIPE_WEBHOOK_SECRET` since #293). Reject all unsigned requests with 400.
 
-### 8.3 Refunds (out-of-app)
+### 8.3 Refunds
 
-No Stripe refund API calls in v1. Refunds are handled out-of-app via PayNow/WhatsApp. The `refund_requests` table tracks the admin inbox only.
+**Superseded.** An admin refunds a purchase from the portal, through Stripe or recorded by hand: `docs/md/backend-architecture.md` § Purchase Refunds. There is no `refund_requests` inbox.
 
 ---
 

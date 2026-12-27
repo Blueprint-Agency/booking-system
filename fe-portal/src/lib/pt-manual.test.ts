@@ -122,6 +122,15 @@ test("RFD-52 a PT package being refunded is greyed with that reason, and a refus
   assert.strictEqual(sessionActionErrorMessage(refused, "Couldn't change the type", SG), copy);
 });
 
+test("RFD-65 a PT package whose payment is disputed is greyed with that reason, and a refused seat says so", () => {
+  const choice = seatChoice({
+    default_client_package_id: "run",
+    packages: [cand({ id: "held", eligible: false, reason: "package_payment_disputed" }), cand({ id: "run" })],
+  }, SG);
+  assert.strictEqual(choice.options[0]!.note, "Payment disputed");
+  assert.match(manualSessionErrorMessage(new ApiError(409, { error: "package_payment_disputed" }), SG), /disputed/);
+});
+
 test("PT-105 a 1on1 seats one member and a 2on1 two", () => {
   assert.strictEqual(seatLimit("1on1"), 1);
   assert.strictEqual(seatLimit("2on1"), 2);

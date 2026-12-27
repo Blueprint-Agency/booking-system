@@ -18,12 +18,19 @@ type AppEnv = 'development' | 'staging' | 'production'
  *
  * `checkout.session.async_payment_succeeded` is how a checkout paid by a method
  * that settles after the session completes (PayNow among them) is delivered;
- * without it that payment is never granted.
+ * without it that payment is never granted. The `charge.dispute.*` events
+ * (`disputes.ts`) hold a package while the member's bank wants its money back.
+ *
+ * An endpoint made before the list last grew is brought up to it with
+ * `npm run billing:sync-webhook-events`.
  */
 export const PROVIDER_WEBHOOK_EVENTS = [
   'checkout.session.completed',
   'checkout.session.async_payment_succeeded',
   'charge.refunded',
+  'charge.dispute.created',
+  'charge.dispute.updated',
+  'charge.dispute.closed',
 ] as const
 
 /**

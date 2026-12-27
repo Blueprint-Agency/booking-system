@@ -9,6 +9,7 @@ import {
 import { emailBouncing } from './email-delivery'
 import { leaveRequestPending } from './leave-request-pending'
 import { partPaymentSilent } from './part-payment-silent'
+import { paymentDisputed } from './payment-disputed'
 import { paynowPending } from './paynow-pending'
 import { ptRequestPending } from './pt-request-pending'
 import { refundIncomplete, refundUnconfirmed, workshopCancelledUnrefunded } from './refunds'
@@ -42,6 +43,7 @@ export const providers: readonly AttentionProvider[] = [
   classpassOverbooked,
   paynowPending,
   partPaymentSilent,
+  paymentDisputed,
   refundIncomplete,
   refundUnconfirmed,
   workshopCancelledUnrefunded,
