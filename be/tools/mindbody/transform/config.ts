@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { instructorPermissionEnum, offlinePaymentMethodEnum, type InstructorPermission } from '../../../src/db/enums'
 import { DEFAULT_ENTITY_NAME, ENTITY_SLUG_MAX, slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
+import { cleanWhatsappNumber } from '../../../src/services/paynow/message'
 import { proposeCatalogue } from './catalogue'
 import type { MindbodyReports } from './mapper'
 import { proposeSchedule } from './schedule-proposal'
@@ -410,6 +411,13 @@ const studioConfigSchema = z.object({
     .strict()
     .nullable()
     .default(null),
+  /**
+   * Who a member messages on WhatsApp once they have paid by PayNow, with its
+   * country code. Read by a first import only, which leaves PayNow off: it needs
+   * the studio's QR, uploaded on the portal's PayNow page. A replace keeps the
+   * studio's PayNow settings, QR included.
+   */
+  paynow: z.object({ whatsappNumber: z.string().min(1) }).strict().nullable().default(null),
   policy: z
     .object({
       classWindowHours: z.number().int().min(0).default(24),
@@ -522,6 +530,7 @@ export type StudioConfig = {
   history: { from: string; purchases: boolean } | null
   waitlist: { enabled: boolean; capacity: number; classTypes: Record<string, number> }
   classpass: Parsed['classpass']
+  paynow: Parsed['paynow']
   policy: Parsed['policy']
   staff: (
     | {
@@ -685,6 +694,13 @@ export function validateConfig(raw: unknown): StudioConfig {
     if (!stored) problems.push('classpass.locations: a ClassPass name is blank')
     if (classpassNames.has(stored)) problems.push(`classpass.locations "${name}" is listed twice: ClassPass names are matched whatever their case, spacing or dashes`)
     classpassNames.add(stored)
+  }
+  if (c.paynow) {
+    try {
+      if (!cleanWhatsappNumber(c.paynow.whatsappNumber)) problems.push('paynow.whatsappNumber is blank')
+    } catch {
+      problems.push(`paynow.whatsappNumber "${c.paynow.whatsappNumber}" is not a full number with its country code, like +65 8000 0000`)
+    }
   }
 
   const roomNames = new Set<string>()
