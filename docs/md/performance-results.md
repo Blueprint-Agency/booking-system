@@ -101,7 +101,7 @@ Staff page and on the way from Schedule to Customers.
 
 | | Before | After |
 |---|---|---|
-| Checks on a pull request, median of 20 runs | 314 s | 206–225 s, projected |
+| Checks on a pull request (before: median of 20 runs; after: the first green run) | 314 s | 205 s |
 | What the server downloads for a deploy | 71.2 MB | 2.8 MB |
 | Backend image | 622 MB | 491 MB |
 | Backend container start | 19–21 s | 5–11 s |
