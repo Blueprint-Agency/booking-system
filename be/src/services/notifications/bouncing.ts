@@ -29,27 +29,40 @@ export interface BouncingPerson {
  * The query every reader runs: one row per recipient with an outcome in the
  * window (`latest`), then whatever `tail` selects from the bad ones, so who
  * counts as bouncing is written once.
+ *
+ * Only a recipient with a bad outcome in the window can have one as their
+ * latest, so those few are found first (`suspects`, by `email_log_outcome_idx`)
+ * and only their mail is read, not everything the studio sent in the window.
  */
 function latestOutcomes(tenantId: string, now: Date, tail: SQL): SQL {
   const since = new Date(now.getTime() - WINDOW_MS)
   return sql`
-    with people as (
-      select 'client'::email_recipient_kind as kind, id, name, email
-        from clients
-       where tenant_id = ${tenantId} and deleted_at is null
+    with suspects as materialized (
+      select distinct recipient_user_kind as kind, recipient_user_id as id
+        from email_log
+       where tenant_id = ${tenantId}
+         and status in ('bounced', 'complained', 'suppressed')
+         and outcome_at > ${since.toISOString()}::timestamptz
+         and outcome_at <= ${now.toISOString()}::timestamptz
+         and recipient_user_id is not null
+    ),
+    people as (
+      select s.kind, c.id, c.name, c.email
+        from suspects s join clients c on s.kind = 'client' and c.id = s.id
+       where c.tenant_id = ${tenantId} and c.deleted_at is null
       union all
-      select 'staff'::email_recipient_kind, id, name, email
-        from staff_users
-       where tenant_id = ${tenantId} and status <> 'archived'
+      select s.kind, u.id, u.name, u.email
+        from suspects s join staff_users u on s.kind = 'staff' and u.id = s.id
+       where u.tenant_id = ${tenantId} and u.status <> 'archived'
     ),
     latest as (
       select distinct on (l.recipient_user_kind, l.recipient_user_id)
              p.id, p.kind, p.name, p.email as address, l.status, l.outcome_at as at
-        from email_log l
-        join people p
-          on p.kind = l.recipient_user_kind
-         and p.id = l.recipient_user_id
-         and lower(btrim(p.email)) = lower(btrim(l.recipient_email))
+        from people p
+        join email_log l
+          on l.recipient_user_kind = p.kind
+         and l.recipient_user_id = p.id
+         and lower(btrim(l.recipient_email)) = lower(btrim(p.email))
        where l.tenant_id = ${tenantId}
          and l.status in ('delivered', 'bounced', 'complained', 'suppressed')
          and l.outcome_at > ${since.toISOString()}::timestamptz

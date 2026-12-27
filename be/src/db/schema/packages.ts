@@ -450,6 +450,10 @@ export const clientPackages = pgTable(
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),
     clientExpiryIdx: index('client_packages_client_expiry_idx').on(table.tenantId, table.clientId, table.expiresAt),
+    // What the studio sold in a period (Finance).
+    purchasedIdx: index('client_packages_purchased_idx').on(table.tenantId, table.purchasedAt),
+    // Who ever held a trial (the Customers page's Trials filter and its funnel).
+    trialIdx: index('client_packages_trial_idx').on(table.tenantId, table.clientId).where(sql`${table.isTrial}`),
     // One plan per Purchase — the index that decides a redelivery race.
     // Partial, because a comp grant has no
     // Purchase and any number of them may exist.

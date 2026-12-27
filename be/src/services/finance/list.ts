@@ -21,8 +21,9 @@
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, notExists, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { clientPackages, classPackages, ptPackages, promoCodes } from '../../db/schema/packages'
 import { bookings } from '../../db/schema/bookings'
 import { manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
@@ -179,8 +180,13 @@ const inWindow = (at: Date, f: FinanceFilter) => (!f.from || at >= f.from) && (!
 const refundOfRevenue = (tenantId: string) =>
   and(
     eq(stripePayments.tenantId, tenantId),
-    eq(stripePayments.status, 'refunded'),
-    notInArray(purchases.status, ['open', 'abandoned']),
+    // Written into the statement, not sent with it: `stripe_payments_refund_idx`
+    // holds only the refunded payments, and is used when the text says so.
+    sql`${stripePayments.status} = 'refunded'`,
+    // The settled statuses, not "neither `open` nor `abandoned`": behind Row-Level
+    // Security Postgres guesses that the second form leaves one row, and plans
+    // for it by looking up every Purchase the studio has.
+    inArray(purchases.status, ['paid', 'refunded']),
     or(
       isNull(purchases.settledAt),
       isNull(stripePayments.refundedAt),
@@ -579,7 +585,19 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   const purchaseRefunded = (purchaseId: string | null) =>
     purchaseId != null && refundedPurchases.has(purchaseId)
 
-  const paidWith = await paymentMethods(tenantId)
+  const paidWith = await paymentMethods(tenantId, {
+    // Every Purchase an event below is read off: a row's own, and an Add-On's.
+    purchaseIds: [
+      ...packageRows.flatMap(r => [r.purchaseId, ...(addOnSales.get(r.id) ?? []).map(s => s.purchaseId)]),
+      ...workshopRows.map(r => r.purchaseId),
+      ...keptTickets.map(r => r.purchaseId),
+      ...corporateRows.map(r => r.purchaseId),
+      ...refundRows.map(r => r.purchaseId),
+      ...migratedRefundRows.map(r => r.id),
+    ],
+    // A Merch Order names its payment, and no Purchase.
+    intents: merchRows.map(r => r.paymentIntentId),
+  })
   /** A free package's method: Gift where staff added it as a sale, none on one from before that, or imported. */
   const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
 
@@ -767,18 +785,28 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   return events
 }
 
+/** The most sales `paymentMethods` asks for by id. */
+const MOST_SALES_NAMED = 3_000
+
 /**
- * How every paid thing in the studio was paid, keyed every way a Money Event
+ * How the paid things a period lists were paid, keyed every way a Money Event
  * names its money: by Purchase, by payment, by intent.
  *
- * ponytail: read over the studio's whole history rather than the filtered
- * window, like the refund tags above — a Money Event's date and its payments'
- * dates are not the same date (a Part Payment finished a week later), and the
- * whole history of a studio this size is a few thousand small rows. Push the
- * events' own ids into the query if it ever shows up.
+ * Asked for by the events' own Purchases and intents, not by date: a Money
+ * Event's date and its payments' dates are not the same date (a Part Payment
+ * finished a week later).
  */
-async function paymentMethods(tenantId: string) {
-  const payments = await db
+async function paymentMethods(
+  tenantId: string,
+  paid: { purchaseIds: readonly (string | null)[]; intents: readonly (string | null)[] },
+) {
+  const known = (ids: readonly (string | null)[]) => [...new Set(ids.filter(id => id != null))]
+  const purchaseIds = known(paid.purchaseIds)
+  const intents = known(paid.intents)
+  // A year or more names most of the studio's sales, and then reading them all
+  // costs less than naming them.
+  const few = purchaseIds.length + intents.length <= MOST_SALES_NAMED
+  const paymentReads = db
     .select({
       id: stripePayments.id,
       purchaseId: stripePayments.purchaseId,
@@ -795,15 +823,23 @@ async function paymentMethods(tenantId: string) {
         // Money that was taken; a refunded payment was taken first.
         inArray(stripePayments.status, ['succeeded', 'refunded']),
         isNotNull(stripePayments.method),
+        few ? or(anyOf(stripePayments.purchaseId, purchaseIds), anyOf(stripePayments.paymentIntentId, intents)) : undefined,
       ),
     )
     // Oldest first, so a Part Payment lists its methods in the order they were paid.
     .orderBy(asc(stripePayments.createdAt))
 
-  const offline = await db
+  const offlineReads = db
     .select({ id: purchases.id, method: purchases.offlineMethod, label: purchases.offlineMethodLabel })
     .from(purchases)
-    .where(and(eq(purchases.tenantId, tenantId), isNotNull(purchases.offlineMethod)))
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        isNotNull(purchases.offlineMethod),
+        few ? anyOf(purchases.id, purchaseIds) : undefined,
+      ),
+    )
+  const [payments, offline] = await Promise.all([paymentReads, offlineReads])
 
   const byPurchase = new Map<string, PaymentMethod[]>()
   const byPayment = new Map<string, PaymentMethod>()

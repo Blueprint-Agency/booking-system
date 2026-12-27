@@ -1114,6 +1114,13 @@
       "when": 1798363661061,
       "tag": "0158_staff_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1798373929034,
+      "tag": "0159_ancient_amazoness",
+      "breakpoints": true
     }
   ]
 }

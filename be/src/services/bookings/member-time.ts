@@ -71,7 +71,7 @@ export async function heldWindows(
   // Narrows only: `firstClash` is the rule.
   const near = (starts: AnyColumn, ends: AnyColumn) => and(lt(starts, range.endsAt), gt(ends, range.startsAt))
 
-  const classRows = await reader
+  const classReads = reader
     .select({
       bookingId: bookings.id,
       eventId: classes.id,
@@ -86,7 +86,7 @@ export async function heldWindows(
     .leftJoin(locations, eq(locations.id, classes.locationId))
     .where(and(mine, eq(bookings.kind, 'class'), eq(classes.lifecycle, 'active'), near(classes.startsAt, classes.endsAt)))
 
-  const ptRows = await reader
+  const ptReads = reader
     .select({
       bookingId: bookings.id,
       eventId: ptSessions.id,
@@ -101,7 +101,7 @@ export async function heldWindows(
       and(mine, eq(bookings.kind, 'pt'), eq(ptSessions.lifecycle, 'active'), near(ptSessions.startsAt, ptSessions.endsAt)),
     )
 
-  const workshopRows = await reader
+  const workshopReads = reader
     .select({
       bookingId: bookings.id,
       eventId: workshops.id,
@@ -127,6 +127,7 @@ export async function heldWindows(
       ),
     )
 
+  const [classRows, ptRows, workshopRows] = await Promise.all([classReads, ptReads, workshopReads])
   return [
     ...classRows.map(r => ({ ...r, kind: 'class' as const })),
     ...ptRows.map(r => ({ ...r, kind: 'pt' as const, title: 'Private session' })),
