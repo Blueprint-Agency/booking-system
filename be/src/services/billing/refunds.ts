@@ -72,6 +72,7 @@ import {
   paymentsForPurchase,
   purchaseById,
   restateBalanceOnPartRefund,
+  takenByStudio,
   type PurchasePayment,
   type PurchaseRow,
 } from './purchases'
@@ -98,7 +99,7 @@ const holdsMoney = (amountPaidSgd: string | null): boolean =>
 export interface RefundState {
   /** The Purchase that paid for the package, which the bell links to. */
   purchaseId: string | null
-  /** There is money at the provider to give back. */
+  /** There is money to give back, or it is a gift staff added and can take back (`takeBackGift`). */
   refundable: boolean
   attendedCount: number
   /** Null when the purchase is **Untouched** — there is nothing to warn about. */
@@ -156,6 +157,8 @@ export async function refundStatesFor(
       id: clientPackages.id,
       purchaseId: clientPackages.purchaseId,
       amountPaidSgd: purchases.amountPaidSgd,
+      purchaseStatus: purchases.status,
+      complimentary: clientPackages.complimentary,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
       count: sql<number>`count(${bookings.id})::int`,
       since: sql<string | null>`min(coalesce(${classes.startsAt}, ${ptSessions.startsAt}))`,
@@ -176,7 +179,9 @@ export async function refundStatesFor(
       clientPackages.id,
       clientPackages.purchaseId,
       clientPackages.crossLocationPaidSgd,
+      clientPackages.complimentary,
       purchases.amountPaidSgd,
+      purchases.status,
     )
 
   const pkgIds = rows.map(r => r.id)
@@ -195,7 +200,7 @@ export async function refundStatesFor(
     const h = r.purchaseId ? held.get(r.purchaseId) : undefined
     out[r.id] = {
       purchaseId: r.purchaseId,
-      refundable: holdsMoney(r.amountPaidSgd),
+      refundable: holdsMoney(r.amountPaidSgd) || (r.complimentary && r.purchaseStatus === 'paid'),
       attendedCount: count,
       notice: attendedNotice(count, r.since ? new Date(r.since) : null, timezone),
       paymentCount: h?.count ?? 0,
@@ -216,9 +221,9 @@ export interface HeldPayments {
   count: number
   progress: RefundProgress
   /**
-   * Some of it was paid by PayNow, straight to the studio. No provider can
-   * return that, so the admin sends it back from the studio's own bank and the
-   * Refund only records it. The dialog says so before they press.
+   * The studio took some of it itself: a PayNow Payment, or a package staff
+   * added. No provider can return that, so the admin gives it back themselves
+   * and the Refund only records it. The dialog says so before they press.
    */
   byHand: boolean
 }
@@ -251,7 +256,7 @@ export async function heldPaymentsFor(
       held: sql<number>`count(*) filter (where ${held})::int`,
       heldRequested: sql<number>`count(*) filter (where ${held} and ${stripePayments.refundRequestedAt} > ${inFlightSince})::int`,
       refunded: sql<number>`count(*) filter (where ${stripePayments.status} = 'refunded')::int`,
-      byHand: sql<boolean>`coalesce(bool_or(${held} and ${stripePayments.provider} = 'paynow'), false)`,
+      byHand: sql<boolean>`coalesce(bool_or(${held} and ${stripePayments.provider} <> 'stripe'), false)`,
     })
     .from(stripePayments)
     .where(
@@ -490,6 +495,7 @@ export async function issueRefund(args: {
       id: clientPackages.id,
       clientId: clientPackages.clientId,
       purchaseId: clientPackages.purchaseId,
+      complimentary: clientPackages.complimentary,
     })
     .from(clientPackages)
     .where(
@@ -505,6 +511,10 @@ export async function issueRefund(args: {
   const count =
     (await refundStatesFor(args.tenantId, args.clientId))[args.clientPackageId]?.attendedCount ?? 0
 
+  if (pkg.complimentary && pkg.purchaseId) {
+    return takeBackGift({ ...args, purchaseId: pkg.purchaseId, attendedCount: count })
+  }
+
   return refundPurchaseAndAudit({
     tenantId: args.tenantId,
     purchaseId: pkg.purchaseId,
@@ -514,6 +524,49 @@ export async function issueRefund(args: {
     reason: args.reason,
     attendedCount: count,
   })
+}
+
+/**
+ * Take back a gift staff added (`packages/staff-sale.ts`): the Refund of a S$0
+ * sale. Nobody is asked for money because none was paid, and the rest is the
+ * Refund's own unwind: the package is Voided, what it had booked is cancelled,
+ * the sale and its Receipt read refunded. The audit row commits with it.
+ */
+async function takeBackGift(args: {
+  tenantId: string
+  clientPackageId: string
+  purchaseId: string
+  reason: string
+  actorStaffId: string
+  attendedCount: number
+}): Promise<IssuedPurchaseRefund> {
+  const { tenantId, purchaseId, attendedCount } = args
+  const override = !isUntouched(attendedCount)
+  await retryingTransaction('Refund unwind', async tx => {
+    // Held, so a second press waits here and then finds it done.
+    const purchase = await purchaseById(tenantId, purchaseId, { lock: true })
+    if (purchase?.status !== 'paid') throw new ConflictError('already_refunded')
+    await unwindPurchase(tx, tenantId, purchaseId, true)
+    await tx.insert(auditLog).values({
+      tenantId,
+      actorStaffId: args.actorStaffId,
+      actorType: 'staff',
+      action: 'purchase_refunded',
+      targetTable: 'client_packages',
+      targetId: args.clientPackageId,
+      payload: { reason: args.reason, override, attendedCount, purchaseId, paymentIntentIds: [], complete: true },
+    })
+  })
+  return {
+    purchaseId,
+    paymentIntentIds: [],
+    paymentCount: 0,
+    requestedCount: 0,
+    complete: true,
+    byHand: false,
+    attendedCount,
+    override,
+  }
 }
 
 /**
@@ -868,10 +921,10 @@ async function returnEveryPayment(
   const alreadyAsked = covered - toReturn.length
   const paymentIntentIds: string[] = []
   for (const payment of toReturn) {
-    // Paid straight to the studio by PayNow: there is no provider to ask, and
-    // no `charge.refunded` will come. The admin sends the money back from the
-    // studio's own bank, as the dialog tells them, and the unwind runs now.
-    if (payment.provider === 'paynow') {
+    // Paid straight to the studio: there is no provider to ask, and no
+    // `charge.refunded` will come. The admin gives the money back themselves,
+    // as the dialog tells them, and the unwind runs now.
+    if (takenByStudio(payment.provider)) {
       await unwindRefundForTenant(payment.paymentIntentId)
       paymentIntentIds.push(payment.paymentIntentId)
       continue
@@ -898,7 +951,7 @@ async function returnEveryPayment(
     paymentCount: covered,
     requestedCount,
     complete: requestedCount === covered,
-    byHand: toReturn.some(p => p.provider === 'paynow'),
+    byHand: toReturn.some(p => takenByStudio(p.provider)),
   }
 }
 
@@ -928,8 +981,8 @@ async function refundPurchaseAndAudit(args: {
   reason: string
   attendedCount: number
 }): Promise<IssuedPurchaseRefund> {
-  // A comp grant, a $0 trial, a free workshop place or a Promo Code that took
-  // the total to zero never reached the payment provider, so there is no money
+  // A free package no sale paid for, a $0 trial, a free workshop place or a
+  // Promo Code that took the total to zero never reached the payment provider, so there is no money
   // to give back. Corporate is out of scope for the same reason from the other
   // end — it creates no client-package row at all, so it cannot be named here.
   if (!args.purchaseId) throw new BadRequestError('purchase_not_refundable')

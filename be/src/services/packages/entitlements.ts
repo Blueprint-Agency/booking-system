@@ -15,6 +15,7 @@ import {
 } from './validity'
 import { withRefundInProgress } from './ledger'
 import { readCrossLocationRateSgd } from './purchase'
+import { staffSaleTakenBackUnused } from './trial-standing'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 
@@ -104,6 +105,7 @@ export async function getClientEntitlements(
       locationId: clientPackages.locationId,
       locationName: locations.name,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
+      addedByMistake: staffSaleTakenBackUnused('client_packages'),
     })
     .from(clientPackages)
     .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
@@ -134,7 +136,8 @@ export async function getClientEntitlements(
       if (familyOf(r.kind) === 'pt') ptFamilyRunning = true
       else classFamilyRunning = true
     }
-    if (r.isTrial) trialUsed = true // any trial ever (active or expired) counts as used
+    // Any trial ever (active or expired) counts as used, but for one staff added by mistake.
+    if (r.isTrial && !r.addedByMistake) trialUsed = true
     if (r.kind === 'unlimited') {
       if (consumable) {
         hasActiveUnlimited = true
@@ -167,7 +170,7 @@ export async function getClientEntitlements(
   }
 
   // Eligible only when the client owns nothing yet (any package kind disqualifies).
-  const trialEligible = rows.length === 0
+  const trialEligible = rows.every(r => r.addedByMistake)
 
   return {
     trialUsed,

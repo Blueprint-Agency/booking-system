@@ -65,7 +65,7 @@ export interface RefundReply {
   complete: boolean;
   requested_count: number;
   covered_payment_count: number;
-  /** Paid by PayNow: the studio sends the money back itself, and the Refund is already recorded. */
+  /** The studio took the money itself, so it gives it back itself, and the Refund is already recorded. */
   by_hand?: boolean;
 }
 
@@ -82,18 +82,26 @@ export function refundReplyToast(
     };
   }
   if (reply.by_hand) return { tone: "success", message: REFUND_RECORDED_BY_HAND };
+  // A gift: no payment to return, so the backend has already finished.
+  if (reply.covered_payment_count === 0) return { tone: "success", message: GIFT_TAKEN_BACK };
   const issued = refundIssuedMessage(kind);
   return { tone: "success", message: lead ? `${lead}. ${issued}` : issued };
 }
 
-/** The toast after a PayNow Refund: Stripe has no part in it, so nothing is left to wait for but the transfer. */
+/** The toast after refunding money the studio took itself: nothing is left to wait for but giving it back. */
 export const REFUND_RECORDED_BY_HAND =
-  "Refund recorded. Send the money back from your bank now if you haven't already.";
+  "Refund recorded. Give the money back now if you haven't already.";
+
+export const GIFT_TAKEN_BACK = "Gift taken back. The package has ended and its Receipt is marked refunded.";
+
+/** A gift staff added: the only package that can be taken back with nothing to return. */
+export const isGiftRefund = (f: RefundFacts): boolean => f.kind === "package" && Number(f.amountSgd) === 0;
 
 /** What the dialog says before anything else: when the money moves, and who moves it. */
-export function refundIntro(byHand: boolean): string {
+export function refundIntro(byHand: boolean, gift = false): string {
+  if (gift) return "Nothing was paid for this, so there is no money to give back.";
   return byHand
-    ? "This was paid to your own account by PayNow, so you send the full amount back yourself, from your bank. Refunding here records it and undoes what they bought."
+    ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or on your card machine. Refunding here records it and undoes what they bought."
     : "This is the full amount. It lands once Stripe confirms.";
 }
 
@@ -161,11 +169,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function refundEffects(f: RefundFacts): string[] {
   const addOnIncluded =
     f.kind === "package" && f.crossLocationPaidSgd !== null && f.includesAddOn === true;
-  const lines = [
-    addOnIncluded
-      ? `S$${f.amountSgd} goes back to the customer, including the Cross-Location Add-On (S$${f.crossLocationPaidSgd}).`
-      : `S$${f.amountSgd} goes back to the customer.`,
-  ];
+  const lines = isGiftRefund(f)
+    ? []
+    : [
+        addOnIncluded
+          ? `S$${f.amountSgd} goes back to the customer, including the Cross-Location Add-On (S$${f.crossLocationPaidSgd}).`
+          : `S$${f.amountSgd} goes back to the customer.`,
+      ];
   if (f.kind === "unfinished") {
     lines.push(
       "Nothing was ever issued on it, so there is no package to stop and no booking to cancel. The purchase is closed.",
