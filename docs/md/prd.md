@@ -34,7 +34,8 @@ A **2-app product for a yoga studio** — as originally written, one studio with
 - 3-tier admin model (Super-admin / Studio admin / Instructor) with hard permission boundaries
 - Full client-side surface set per `fe-client-features.md` §1–§9
 - Schedule + roster + check-in + private-session inbox + member ops on admin side
-- Refund-request inbox, cancellation/membership-pause inbox (admin acts out-of-app)
+- Refunds issued by an admin from the member's page, to the card through Stripe or recorded when the studio took the money itself
+- Cancellation/membership-pause inbox (admin acts out-of-app)
 - Email-only outbound notifications, each switchable on or off by the studio's admin unless it is one that must always go out
 - v1 report set: attendance, finance (money in and out, netted), membership, inbox throughput, referral attribution
 - Audit trail across credit adjustments, refunds, session cancellations, waiver resets, impersonation
@@ -45,7 +46,7 @@ A **2-app product for a yoga studio** — as originally written, one studio with
 | Area | Status |
 |---|---|
 | WhatsApp / SMS / web push channels | Deferred — email only in v1 |
-| In-app refund processing | Out-of-app permanently — admin settles via WhatsApp/PayNow |
+| Refund requests submitted by members, and part refunds issued from the app | Not built — a member asks the studio, and an admin refunds the whole purchase; a part refund is made in Stripe and only recorded here |
 | Instructor pay computation, statements, payouts | Out-of-app permanently — admin computes externally from teaching log |
 | Membership cancellation in-app | Out-of-app permanently — "Contact Sales Team" via WhatsApp |
 | Auto-renewing memberships | Deferred — manual re-buy in v1 |
@@ -56,11 +57,12 @@ A **2-app product for a yoga studio** — as originally written, one studio with
 
 ### 1.4 Out-of-app flows (named explicitly so they are not built in)
 
-Three flows where the system owns the **request inbox** but a human handles the actual resolution outside the app — typically via WhatsApp, with money movement on PayNow / bank transfer / cash:
+Two flows a human settles outside the app — typically via WhatsApp, with money movement on PayNow / bank transfer / cash:
 
-1. **Refund requests.** Member submits → admin notified → admin acts in WhatsApp → admin marks resolved/declined in app (with notes). No "Refund" button that calls a payment provider.
-2. **Membership cancellation / pause.** "Contact Sales Team" CTA on the client side → admin inbox → handled in WhatsApp → admin marks resolved.
-3. **Instructor pay.** The system records what each instructor is owed per session and totals it per period on the Finance report (§8); the admin hands the money over externally. No pay *rate* field and no payout run — the platform never records when an instructor was actually paid, which is why every figure it reports is accrual, not cash. See `be/docs/adr/0002-finance-replaces-payroll.md`.
+1. **Membership cancellation / pause.** "Contact Sales Team" CTA on the client side → admin inbox → handled in WhatsApp → admin marks resolved.
+2. **Instructor pay.** The system records what each instructor is owed per session and totals it per period on the Finance report (§8); the admin hands the money over externally. No pay *rate* field and no payout run — the platform never records when an instructor was actually paid, which is why every figure it reports is accrual, not cash. See `be/docs/adr/0002-finance-replaces-payroll.md`.
+
+**Refunds are not one of these.** They were first planned as an out-of-app inbox with no Refund button. What was built instead: an admin refunds a purchase from the member's page. Card money goes back through Stripe; money the studio took itself (PayNow, its own card machine, or before it came to the platform) the admin gives back, and the app records it. Either way the package ends and what was booked on it is cancelled. See `backend-architecture.md` § Purchase Refunds.
 
 Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a queue with state machine + admin notes + audit, **never** an in-app financial action.
 
@@ -73,7 +75,7 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | Role | Who | Default home | Authority shape |
 |---|---|---|---|
 | **Super-admin** | Teeko dev team / founder (platform operators) | `/super/health` | Platform/system ops + impersonation. **Does not touch business data directly** — when they need to act on a member or invoice, they impersonate a studio admin. |
-| **Studio admin** | A studio's staff (founder, manager, front-desk) | `/admin` | Full business authority within their own studio — schedule, packages, member profiles, refund inbox, settings, reports, email switches. Single tier; no sub-roles in v1. |
+| **Studio admin** | A studio's staff (founder, manager, front-desk) | `/admin` | Full business authority within their own studio — schedule, packages, member profiles, refunds, settings, reports, email switches. Single tier; no sub-roles in v1. |
 | **Instructor** | A studio's instructors | `/admin/today` | Row-level scope: own classes, own roster (no member profiles), own private-session inbox, own availability, own profile, own teaching log. **Never sees other instructors or aggregates.** |
 
 ### 2.2 Permission matrix
@@ -92,7 +94,7 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | Manually grant / adjust private sessions (mandatory reason) | ✗ | ✓ | ✗ |
 | Reset / re-request a waiver | ✗ | ✓ (per user) | ✗ |
 | Bulk-reset all waivers (legal text changed) | ✓ | ✗ | ✗ |
-| View refund-request inbox + mark resolved/declined | ✗ | ✓ | ✗ |
+| Refund a purchase (mandatory reason) | ✗ | ✓ | ✗ |
 | View membership-cancellation inbox + mark resolved | ✗ | ✓ | ✗ |
 | View any client profile (membership, invoices, credits, history) | ✗ | ✓ | ✗ |
 | View own roster on a class (name + check-in state only) | ✗ | ✓ | ✓ own classes only |
@@ -182,7 +184,7 @@ Defaults a studio starts with (admin-editable, per Tenant; written when the stud
 | Booking | Cancelled in time | Cancelled late |
 |---|---|---|
 | Class | Up to 24h before start: credit returned, within the cap | Inside 24h, until the class starts: a **late cancel** — allowed, credit forfeited (no fee), counts toward the cap. After the start: refused |
-| Workshop | 7 days before | Refund request (out-of-app); 50% policy retention |
+| Workshop | A member can't cancel a place themselves | They ask the studio, and an admin refunds the place in full |
 | Private (unconfirmed) | Always free | n/a |
 | Private (confirmed) | Up to 24h before: session returned, within the cap | Refused — contact the studio |
 
@@ -200,7 +202,7 @@ When admin attempts to issue a new package while user has an active one of the *
 
 - Issuance is **blocked with a warning modal**.
 - Admin chooses one of two paths:
-  - **Cancel current package and replace** — terminates current entitlement, optionally creates a refund-request inbox row for proportional refund.
+  - **Cancel current package and replace** — terminates current entitlement.
   - **Queue this package** — purchase recorded, entitlement starts when current expires.
 - No silent overwrite. No parallel run. No third-tier "merge."
 
@@ -231,7 +233,7 @@ A user with an expired waiver can browse but not confirm a class booking. Existi
 
 ### 3.9 Audit trail principles
 
-- Every credit adjustment, session adjustment, refund-inbox state change, schedule cancellation, waiver reset, and impersonation event writes a row to its respective audit log.
+- Every credit adjustment, session adjustment, refund, schedule cancellation, waiver reset, and impersonation event writes a row to its respective audit log.
 - Audit rows surface on the relevant client / invoice / session / class detail page as a timeline.
 - Required fields on every audit row: `actor_id`, `actor_role`, `impersonated_by` (nullable), `action`, `target_id`, `reason` (free-text where mandatory per matrix), `timestamp`.
 - Audit rows are append-only — no row edits, no row deletes, even by super-admin. Two acts that delete what an audit row is about keep the row (`docs/adr/0008-audit-rows-are-archived-not-deleted.md`):
@@ -265,8 +267,8 @@ Not a schema — disambiguates terms used throughout the PRD.
 - **Booking** — one client × one (class instance | workshop | private session). Has state per §3.4, credit/session source reference, per-booking QR, audit timeline.
 - **Private-session request** — `pending`/`confirmed`/`expired` precursor to a booking. See §5.1.
 - **Invoice** — payment record for a package or workshop purchase. Has amount, currency (SGD), method, paid timestamp, outstanding-balance flag.
-- **Refund request** — out-of-app inbox row. State ∈ {open, resolved, declined}; admin notes; original invoice reference.
-- **Membership-cancellation request** — out-of-app inbox row. Same shape as refund request, different category.
+- **Refund** — the whole of a purchase given back by an admin, with a reason. Ends what it bought (`be/CONTEXT.md` § Refunds).
+- **Membership-cancellation request** — out-of-app inbox row. State ∈ {open, resolved, declined}; admin notes; original invoice reference.
 
 ### 4.4 Operational
 
@@ -287,7 +289,7 @@ Listed as **surface name → 1-line purpose → role visibility**. UX detail in 
 
 | Surface | Purpose | Visibility |
 |---|---|---|
-| **Dashboard** | Today's classes + needs-attention feed (private-SLA escalations, pending refund/cancellation rows, lapsing memberships, expired waivers). | Studio admin |
+| **Dashboard** | Today's classes + needs-attention feed (private-SLA escalations, refunds that need finishing, disputed payments, pending cancellation rows, lapsing memberships, expired waivers). | Studio admin |
 | **Schedule** | Calendar view of class instances; create / edit / cancel instance; capacity + waitlist toggle; bulk-generate from template. Per-location filter chip. | Studio admin |
 | **Today** | Live "next class up" view: roster, check-in, manual attendance overrides. Mirrors the surface instructors see for their own classes. | Studio admin (all classes) + Instructor (own only) |
 | **Workshops** | CRUD + tier pricing + roster. | Studio admin |
@@ -296,8 +298,7 @@ Listed as **surface name → 1-line purpose → role visibility**. UX detail in 
 | **Clients** | List + detail. Detail shows: profile, membership state, balance, booking history, invoices, audit timeline, waiver state, manual-adjust controls, force-logout, password reset, referral graph view. | Studio admin |
 | **Instructors** | List + detail. Create / archive / set per-session rate (override). View teaching log for any instructor. | Studio admin |
 | **Private-session inbox** | All-instructors view, read-only by default; SLA chips; can take over any request (records "on behalf of"). | Studio admin |
-| **Refund-request inbox** | Open / resolved / declined queue; admin notes; out-of-app pattern (§1.4). | Studio admin |
-| **Membership-cancellation inbox** | Same shape as refund inbox; out-of-app. | Studio admin |
+| **Membership-cancellation inbox** | Open / resolved / declined queue; admin notes; out-of-app pattern (§1.4). | Studio admin |
 | **Emails** | Every email the studio sends, to members and to staff, each switched on or off for the whole studio; the always-on ones shown locked (§7.3). | Studio admin |
 | **Reports** | v1 set per §8. Filter conventions: date range, location, CSV export. | Studio admin |
 | **Marketing copy** | Landing page hero, pricing page, footer, branding (single editable record set). | Studio admin |
@@ -342,10 +343,10 @@ Super-admin does not see (without impersonating): a "Refund" button, a credit-ad
 
 1. Lands on `/admin` dashboard. Scans:
    - **Today's classes** card — sees next 4 hours of scheduled classes, capacity vs booked, instructor, location.
-   - **Needs attention** feed — private-session requests within 6h of SLA, refund inbox open count, cancellation inbox open count, lapsing memberships in the next 7 days, expired waivers awaiting next booking.
+   - **Needs attention** feed — private-session requests within 6h of SLA, refunds that need finishing, disputed payments, cancellation inbox open count, lapsing memberships in the next 7 days, expired waivers awaiting next booking.
 2. Walks to **Today** for the next class starting → confirms instructor is on site, scans incoming clients' QR codes, marks any walk-ins (added to roster on the spot, charged via the manual grant flow if needed).
-3. Triages **Refund inbox** new rows: opens each, reviews the booking + invoice context, replies to client on WhatsApp (out-of-app), then marks **Resolved** with notes citing the WhatsApp action and PayNow reference, or **Declined** with notes.
-4. Same flow for **Membership-cancellation inbox**.
+3. Refunds a client who asked for it on WhatsApp: opens their page, chooses **Refund purchase…** on the package, reads what it undoes and types the reason. Card money goes back through Stripe; for PayNow or the studio's own card machine the admin sends it back themselves.
+4. Triages **Membership-cancellation inbox** new rows: opens each, replies to the client on WhatsApp (out-of-app), then marks **Resolved** or **Declined** with notes.
 5. Triages **Private-session inbox** rows that have escalated (instructor unresponsive < 6h to SLA): takes over → confirms availability with instructor on WhatsApp → approves on behalf of instructor (audit records "on behalf of").
 
 #### 6.1.2 Weekly schedule build
@@ -438,7 +439,7 @@ Super-admin does not see (without impersonating): a "Refund" button, a credit-ad
 
 WhatsApp, SMS, web push are deferred. The per-event channel matrix in admin collapses to a single column ("Email"). Don't ship the WhatsApp/SMS/push columns.
 
-Admin-side **inbox surfaces** (refund / cancellation / private-session) are dashboard views in fe-portal and not "channels" — these remain regardless of outbound channel scope.
+Admin-side **inbox surfaces** (cancellation / private-session) are dashboard views in fe-portal and not "channels" — these remain regardless of outbound channel scope.
 
 ### 7.2 Event catalog (v1)
 
@@ -468,7 +469,6 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 | `package-lapsing-soon` | Package validity ≤ 7 days remaining | Client | ✓ |
 | `package-expired` | **Not built.** Package validity reached zero | Client | — |
 | `referral-earned` | Referral attribution confirmed | Referrer | ✓ |
-| `refund-request-received` | Client submits refund request | Studio admin | ✓ |
 | `cancellation-request-received` | Client submits membership cancellation/pause | Studio admin | ✓ |
 | `private-sla-escalation` | Private request 6h to SLA, instructor unresponsive | Studio admin | ✓ |
 
@@ -499,7 +499,7 @@ Admin-side **inbox surfaces** (refund / cancellation / private-session) are dash
 | **Attendance** | Class fill rate (booked / capacity), no-show rate, by class type / location / time-of-day / instructor. Trend over period. |
 | **Finance** | Every **Money Event** in the period, money in and money out, in one table: package sales, Cross-Location Add-Ons, workshop tickets, corporate packages, Merch Orders, Refunds (negative, on their own date), Instructor Pay and Manual Entries. Five figures over the whole filtered range: Gross, discounts given, Refunds, Instructor Pay, and **Net**. Replaces the separate Revenue and Teaching log reports — Net cannot be computed on either alone. See `docs/md/spec-finance.md`. |
 | **Membership** | Active / expired / lapsing-soon clients; bundle vs unlimited mix; signed-waiver vs lapsed-waiver counts; churn signals (no booking in 30/60/90d). |
-| **Inbox throughput** | Refund / cancellation / private-session request counts and time-to-resolution by state. |
+| **Inbox throughput** | Cancellation / private-session request counts and time-to-resolution by state. |
 | **Referral attribution** | Who referred whom, referral → first-purchase conversion rate. |
 
 ### 8.2 Standard filter set
@@ -533,7 +533,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 
 - WhatsApp / SMS / web push channels for outbound notifications. The channel matrix in admin collapses to a single Email column for v1.
 - WhatsApp Business API templates and approval flow. WhatsApp remains a manual ops channel.
-- In-app refund processing. Refunds stay out-of-app permanently.
+- Refund requests a member submits in the app, and part refunds issued from it. An admin refunds a whole purchase (§1.4).
 - In-app membership cancellation. Cancellation stays out-of-app permanently.
 - Auto-renewing memberships.
 - Native mobile app.
@@ -543,7 +543,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - Heatmap / capacity-planning suggestions.
 - Mandarin / Tamil localization. English only in v1.
 - Per-location-locked studio admin sub-role.
-- Approval ladder / dual-signoff for refunds. Refunds are out-of-app entirely.
+- Approval ladder / dual-signoff for refunds. Any admin can issue one, with a reason.
 - Tenant entity, slug routing, plan/billing layer, "For Business" surface — none of these exist in this single-studio product.
 
 ---
@@ -555,7 +555,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - **Credit** — currency for group classes only. 1 booking = 1 credit at confirmation.
 - **Session** — currency for private training only. Held by VIP packages. 1 session deducted at private-request confirmation, never on submission.
 - **Per-booking QR** — QR scoped to a single booking, format `RT-BOOKING-{bookingId}-{sessionId}`. Not a per-user QR.
-- **Inbox surface** — admin-side queue for an out-of-app flow (refund / cancellation / private-session). State machine + admin notes + audit, never an in-app financial action.
+- **Inbox surface** — admin-side queue for an out-of-app flow (cancellation / private-session). State machine + admin notes + audit, never an in-app financial action.
 - **Mutex resolution** — the modal that fires when admin tries to issue a Bundle while user has Unlimited active (or vice versa). Choices: replace, queue.
 - **Email switch** — a studio's on/off for one of its emails; locked emails (sign-in, money, a booking staff or the system changed) cannot be switched off (§7.3).
 - **Impersonation** — super-admin enters a studio admin's session to act on business data; persistent banner; every action audit-logged with `impersonated_by`.
@@ -568,7 +568,6 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - [`fe-client-features.md`](./fe-client-features.md) — canonical client-surface spec (sections §0–§12). The PRD inherits §0 cross-cutting concepts wholesale; §3 of this PRD locks the values that fe-client says are "set in admin."
 - Memory: `project_overview.md` — single-studio scope, NOT SaaS.
 - Memory: `project_multi_location.md` — 2 locations, cross-location packages.
-- Memory: `project_refunds_out_of_app.md` — refund pattern.
 - Memory: `project_instructor_pay_out_of_app.md` — pay pattern.
 - Memory: `project_email_only_v1.md` — channel scope.
 - Memory: the first studio's project notes — Mar 29 product decisions.

@@ -13,7 +13,7 @@ import {
   packageStanding,
   type PackageStanding,
 } from './validity'
-import { withRefundInProgress } from './ledger'
+import { withPackageHolds } from './ledger'
 import { readCrossLocationRateSgd } from './purchase'
 import { staffSaleTakenBackUnused } from './trial-standing'
 import { now as clockNow } from '../../lib/clock'
@@ -252,6 +252,8 @@ export interface ClientPackageWithSource {
   voided: boolean
   /** Staff pressed Refund on its Purchase and it has not finished: it pays for nothing new. */
   refundInProgress: boolean
+  /** The member's bank is disputing its payment: it pays for nothing new until that is decided. */
+  paymentDisputed: boolean
   /**
    * A Purchase paid for it through the payment provider. False for a comp, a
    * $0 trial pass and a package brought over from another system — none of
@@ -342,7 +344,7 @@ export async function listClientPackages(
     .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
     .where(and(...baseConds))
 
-  return (await withRefundInProgress(db, tenantId, rows)).map(r => ({
+  return (await withPackageHolds(db, tenantId, rows)).map(r => ({
     id: r.id,
     kind: r.kind as ClientPackageWithSource['kind'],
     isTrial: r.isTrial,
@@ -380,5 +382,6 @@ export async function listClientPackages(
     paidOnline: r.purchaseId !== null,
     voided: r.purchaseStatus === 'refunded',
     refundInProgress: r.refundInProgress,
+    paymentDisputed: r.paymentDisputed,
   }))
 }

@@ -32,3 +32,8 @@ export function notAcceptedCopy(): string {
 export function refundInProgressCopy(): string {
   return "This package is being refunded, so it can't be used.";
 }
+
+/** `package_payment_disputed`: their bank has asked for the payment back and not yet decided. */
+export function paymentDisputedCopy(): string {
+  return "The payment for this package is being disputed with your bank, so it can't be used until that's settled. Contact the studio if this is a mistake.";
+}

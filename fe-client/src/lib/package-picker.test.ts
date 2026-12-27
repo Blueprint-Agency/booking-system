@@ -92,6 +92,13 @@ test("RFD-52 a package being refunded is greyed with that reason, never pre-sele
   assert.equal(nothingEligibleCopy([going]), "This package is being refunded, so it can't be used.");
 });
 
+test("RFD-65 a package whose payment is disputed is greyed with that reason, never pre-selected, and says so when nothing else can pay", () => {
+  const disputed = pkg({ id: "d", eligible: false, reason: "package_payment_disputed" });
+  assert.equal(reasonText(disputed), "On hold: payment disputed");
+  assert.equal(initialPick({ default_client_package_id: "b", my_packages: [disputed, pkg({ id: "b" })] }), "b");
+  assert.match(nothingEligibleCopy([disputed])!, /disputed with your bank.*Contact the studio/);
+});
+
 test("PKR-24 a member with no package of the class's Entity is told which package they need", () => {
   // Packages of another Entity are not listed, so the sheet's list is empty.
   assert.equal(nothingEligibleCopy([], "Pilates"), "You need a Pilates package to book this class.");

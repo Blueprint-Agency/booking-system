@@ -1,4 +1,5 @@
 import type { Api } from "@/lib/api";
+import type { SaleSold } from "./refund-copy";
 
 /**
  * PayNow paid straight to the studio's own QR: the payments members say they
@@ -72,11 +73,15 @@ export function paymentParam(search: string): string | null {
 /**
  * Whether a confirmed payment is refunded from the PayNow page. A package and a
  * workshop place are refunded from the customer's own page, which shows what
- * was used first; the rest have no refund button anywhere else.
+ * was used first; the rest are refunded here or from that page's payments list.
  */
 export function refundedHere(p: Pick<PaynowPayment, "kind" | "status" | "refunded">): boolean {
-  if (p.status !== "confirmed" || p.refunded) return false;
-  return p.kind === "merch" || p.kind === "cross_location_add_on" || p.kind === "corporate_package";
+  return p.status === "confirmed" && !p.refunded && saleSold(p) !== undefined;
+}
+
+/** What the sale was of, for the Refund dialog; undefined for a package or a workshop place. */
+export function saleSold(p: Pick<PaynowPayment, "kind">): SaleSold | undefined {
+  return p.kind === "merch" || p.kind === "cross_location_add_on" || p.kind === "corporate_package" ? p.kind : undefined;
 }
 
 /**

@@ -184,6 +184,12 @@ test("RFD-52 a PT package being refunded is greyed with that reason, and the nex
   assert.equal(initialPtPick(rows), "next");
 });
 
+test("RFD-65 a PT package whose payment is disputed is greyed with that reason, and the next one starts ticked", () => {
+  const rows = ptPickRows([pt({ id: "held", paymentDisputed: true }), pt({ id: "next" })], "1on1", 1, SG);
+  assert.equal(rows[0]!.reason, "On hold: payment disputed");
+  assert.equal(initialPtPick(rows), "next");
+});
+
 test("the first package that can pay starts ticked; none when nothing can", () => {
   const rows = ptPickRows([pt({ id: "empty", creditsOrSessionsRemaining: 0 }), pt({ id: "full" })], "1on1", 1, SG);
   assert.equal(initialPtPick(rows), "full");

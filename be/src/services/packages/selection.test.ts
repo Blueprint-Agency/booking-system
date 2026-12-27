@@ -29,6 +29,7 @@ const plan = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   creditsOrSessionsRemaining: null,
   crossLocationPaidSgd: null,
   refundInProgress: false,
+  paymentDisputed: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -49,6 +50,7 @@ const bundle = (over: Partial<CandidatePackage> = {}): CandidatePackage => ({
   creditsOrSessionsRemaining: 10,
   crossLocationPaidSgd: null,
   refundInProgress: false,
+  paymentDisputed: false,
   purchasedAt: new Date(`2026-01-01T00:00:${String(seq).padStart(2, '0')}Z`),
   ...over,
 })
@@ -481,6 +483,14 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
   assert.deepStrictEqual(select([plan({ refundInProgress: true, locationId: OTHER })]), refused)
   const only = { mode: 'only', packageIds: [CATALOGUE_PLAN] } as const
   assert.deepStrictEqual(select([going], { rule: only }), { ok: false, refusal: 'not_accepted' })
+}
+
+// A package whose payment is disputed is passed over the same way, with its own reason.
+{
+  const disputed = bundle({ paymentDisputed: true, expiresAt: new Date('2026-07-01T00:00:00Z') })
+  const other = plan()
+  assert.strictEqual(ok(select([disputed, other])).clientPackageId, other.id)
+  assert.deepStrictEqual(select([disputed]), { ok: false, refusal: 'package_payment_disputed' })
 }
 
 console.log('packages/selection.test ok')

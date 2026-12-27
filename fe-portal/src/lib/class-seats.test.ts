@@ -158,6 +158,23 @@ test("RFD-52 a member's package being refunded is greyed with that reason in the
   );
 });
 
+test("RFD-65 a member's package whose payment is disputed is greyed with that reason, and one this tab has no words for still lists", () => {
+  const pick = packagePick({
+    default_client_package_id: "a",
+    packages: [
+      pkg({ id: "held", eligible: false, reason: "package_payment_disputed" }),
+      pkg({ id: "new", eligible: false, reason: "something_newer" as never }),
+      pkg({ id: "a" }),
+      pkg({ id: "b" }),
+    ],
+  }, SINGAPORE);
+  assert.deepStrictEqual(pick!.options.slice(0, 2).map((o) => [o.id, o.disabled, o.note]), [
+    ["held", true, "Payment disputed"],
+    ["new", true, "Can't pay for this class"],
+  ]);
+  assert.match(staffRefusalCopy("package_payment_disputed")!, /bank is disputing/);
+});
+
 test("SCH-04 the capacity fields read attendance capacity and the waitlist apart", () => {
   assert.strictEqual(capacityLine({ waitlist: 5, onlineBooking: 10, buffer: 2 }), "Attendance capacity: 12 · Waitlist: 5");
 });

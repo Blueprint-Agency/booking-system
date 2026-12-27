@@ -93,12 +93,13 @@ The query half — call it `getFinance(filter)` — unions the money-in sources 
 | Money Event | Read from |
 |---|---|
 | Package purchase (class pack, PT pack, Unlimited Plan, trial) | `client_packages` — `list_price_sgd`, `amount_paid_sgd`, `purchased_at`, `applied_promo_code_id`, `location_id` |
-| Cross-Location Add-On bought on its own | each settled Purchase of kind `cross_location_add_on`, one row each, at that Purchase's total; where the plan has had only one, at the amount on the plan, which staff can correct. Two bought for one plan are two rows, and a duplicate payment that bought nothing is one too: the studio holds its money until its Refund |
+| Cross-Location Add-On bought on its own | each settled Purchase of kind `cross_location_add_on`, one row each, at that Purchase's total; where the plan has had only one, at the amount on the plan, which staff can correct. Two bought for one plan are two rows. A duplicate payment that bought nothing is given back by itself and is no row; one from before it was (PAY-102) is a row until its Refund |
 | Cross-Location Add-On bought with its plan, or attached by staff | `client_packages.cross_location_paid_sgd`, as its own row. Not read while the column records an Add-On bought on its own, which would count it twice: that is so until every such Purchase is refunded and staff attach one afterwards |
 | Workshop ticket | the booking that paid for it, joined to `stripe_payments`; for a permanently deleted member, whose booking is gone, the Purchase the studio keeps (`docs/md/member-data-retention.md`) |
 | Corporate package | `stripe_payments` where kind is `corporate_package`, at status `succeeded` **or** `refunded` — the refund webhook flips the status, and filtering to succeeded would drop the sale out of Gross while its Refund row stayed. List Price equals amount paid |
 | Merch Order | `merch_orders` — the order row, not the payment row, so a free item still counts. List Price equals amount paid |
-| Refund | `stripe_payments.refunded_at` with the amount negated |
+| Refund | `stripe_payments.refunded_at` with the amount negated, less any Part Refund already listed; for a sale made before the studio came to the platform, `purchases.refunded_at` and the whole total |
+| Part Refund | each entry of `stripe_payments.part_refunds`, negated, on its own date, with the Variant "Part refund" |
 
 `promo_code_redemptions.discount_sgd` is **not** the source of the discount figure. List Price minus amount paid is, because it is correct for a stacked Promotion and Promo Code, for a comp grant with no payment intent, and for a $0 trial — all cases where a Redemption row is absent or tells only part of the story.
 
@@ -182,7 +183,7 @@ Not tested: the query layer, which has no arithmetic; the CSV serializer, which 
 - **Per-Location revenue attribution by consumption.** A package's revenue is never spread across the Locations where its credits were burned.
 - **Payout runs / cash basis.** The platform does not record when an instructor was actually paid.
 - ~~**Merch.**~~ Now in scope and implemented: a Merch Order is paid online and only collected in person, so it is money in. Read from `merch_orders` so free items (no payment row) still count. No Promo Code, no Location, discount always zero.
-- **Partial refunds.** A Refund is the whole amount, as it is everywhere else in the platform.
+- **Issuing a Part Refund.** A Refund from the portal is the whole amount. One made in Stripe is listed (§Money-in sources).
 - **Backfilling existing Unpriced sessions.**
 - ~~**The other four PRD reports** — attendance, membership, inbox throughput, referral attribution.~~ Partly in scope now: the Finance overview reports class attendance and Active Members. Inbox throughput and referral attribution remain unbuilt.
 - ~~**Charts and trends.** Five tiles and a table. No sparklines, no period-over-period comparison.~~ Check-ins by class carries a period-over-period delta against the equally-long window immediately before. Still no sparklines and no stored aggregate: a delta answers "is this class growing or dying" without a bucketing decision.

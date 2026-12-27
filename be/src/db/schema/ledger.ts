@@ -15,6 +15,7 @@ import {
   stripePaymentKindEnum,
   stripePaymentStatusEnum,
 } from '../enums'
+import type { PartRefund } from '../../services/billing/part-refunds'
 import type { PurchaseLine } from '../../services/billing/purchase-lines'
 import type { ReceiptPayment } from '../../services/receipts/snapshot'
 import type { BillingAddress } from '../../services/billing-details/address'
@@ -371,6 +372,20 @@ export const stripePayments = pgTable(
      * refund made on the provider's own dashboard never sets it.
      */
     refundRequestedAt: timestamp('refund_requested_at', { withTimezone: true }),
+    /**
+     * Money that went back without returning the whole payment: each **Part
+     * Refund** made on the provider's dashboard, and each Dispute lost for less
+     * than the payment. Oldest first, each dated the day it happened so Finance
+     * never restates a closed month. A Part Refund ends nothing the payment bought.
+     */
+    partRefunds: jsonb('part_refunds').$type<PartRefund[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The provider's id for the **Dispute** the member's bank opened on this payment. The latest, if it had several. */
+    disputeId: text('dispute_id'),
+    /** The provider's own word for where that Dispute stands (`needs_response`, `under_review`, `won`, `lost`). */
+    disputeStatus: text('dispute_status'),
+    disputedAt: timestamp('disputed_at', { withTimezone: true }),
+    /** When the provider stops taking the studio's answer to it. */
+    disputeDueAt: timestamp('dispute_due_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   table => ({
