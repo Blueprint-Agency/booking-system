@@ -1,0 +1,1068 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 617" font-family="monospace" font-size="11"><rect width="100%" height="100%" fill="#fff"/><text x="8" y="18" font-size="14">member: 11 endpoints, 8 callers: 4403 ms on CPU, 791 ms idle (waiting), 5978 ms in all</text><rect x="8" y="28" width="12" height="12" fill="#e8743b"/><text x="24" y="38">src</text><rect x="128" y="28" width="12" height="12" fill="#5b8ff9"/><text x="144" y="38">drizzle-orm</text><rect x="248" y="28" width="12" height="12" fill="#61c9a8"/><text x="264" y="38">postgres</text><rect x="368" y="28" width="12" height="12" fill="#b37feb"/><text x="384" y="38">better-auth</text><rect x="488" y="28" width="12" height="12" fill="#c9cdd4"/><text x="504" y="38">node</text><rect x="608" y="28" width="12" height="12" fill="#f0c05a"/><text x="624" y="38">other</text><g><title>all  
+100.0% (4403.1 ms), self 0.0%</title><rect x="0.0" y="48" width="1599.7" height="16" fill="#c9cdd4"/><text x="3.0" y="60">all</text></g><g><title>processTicksAndRejections  node:internal/process/task_queues:71
+73.9% (3255.4 ms), self 0.1%</title><rect x="0.0" y="65" width="1182.7" height="16" fill="#c9cdd4"/><text x="3.0" y="77">processTicksAndRejections</text></g><g><title>runMicrotasks  native:0
+72.3% (3182.4 ms), self 2.8%</title><rect x="0.0" y="82" width="1156.1" height="16" fill="#c9cdd4"/><text x="3.0" y="94">runMicrotasks</text></g><g><title>then  drizzle-orm/query-promise.cjs:43
+23.5% (1035.0 ms), self 0.1%</title><rect x="0.0" y="99" width="375.8" height="16" fill="#5b8ff9"/><text x="3.0" y="111">then</text></g><g><title>execute  drizzle-orm/pg-core/query-builders/select.cjs:821
+23.1% (1017.0 ms), self 0.0%</title><rect x="0.0" y="116" width="369.3" height="16" fill="#5b8ff9"/><text x="3.0" y="128">execute</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+23.1% (1015.0 ms), self 0.1%</title><rect x="0.0" y="133" width="368.5" height="16" fill="#5b8ff9"/><text x="3.0" y="145">startActiveSpan</text></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:822
+23.0% (1012.0 ms), self 0.0%</title><rect x="0.0" y="150" width="367.5" height="16" fill="#5b8ff9"/><text x="3.0" y="162">(anonymous)</text></g><g><title>_prepare  drizzle-orm/pg-core/query-builders/select.cjs:789
+19.8% (869.9 ms), self 0.0%</title><rect x="0.0" y="167" width="315.8" height="16" fill="#5b8ff9"/><text x="3.0" y="179">_prepare</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+19.7% (868.2 ms), self 0.2%</title><rect x="0.0" y="184" width="315.2" height="16" fill="#5b8ff9"/><text x="3.0" y="196">startActiveSpan</text></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:795
+19.5% (858.4 ms), self 0.3%</title><rect x="0.0" y="201" width="311.6" height="16" fill="#5b8ff9"/><text x="3.0" y="213">(anonymous)</text></g><g><title>sqlToQuery  drizzle-orm/pg-core/dialect.cjs:430
+13.3% (586.0 ms), self 0.0%</title><rect x="0.0" y="218" width="212.6" height="16" fill="#5b8ff9"/><text x="3.0" y="230">sqlToQuery</text></g><g><title>toQuery  drizzle-orm/sql/sql.cjs:101
+13.3% (585.4 ms), self 0.0%</title><rect x="0.0" y="235" width="212.4" height="16" fill="#5b8ff9"/><text x="3.0" y="247">toQuery</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+13.3% (585.4 ms), self 0.0%</title><rect x="0.0" y="252" width="212.4" height="16" fill="#5b8ff9"/><text x="3.0" y="264">startActiveSpan</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:102
+13.2% (583.4 ms), self 0.2%</title><rect x="0.0" y="269" width="211.7" height="16" fill="#5b8ff9"/><text x="3.0" y="281">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+13.1% (575.6 ms), self 0.7%</title><rect x="0.0" y="286" width="208.9" height="16" fill="#5b8ff9"/><text x="3.0" y="298">buildQueryFromSourceParams</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+12.4% (544.7 ms), self 0.6%</title><rect x="0.0" y="303" width="197.6" height="16" fill="#5b8ff9"/><text x="3.0" y="315">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+11.3% (497.4 ms), self 0.5%</title><rect x="0.0" y="320" width="180.5" height="16" fill="#5b8ff9"/><text x="3.0" y="332">buildQueryFromSourceParams</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+10.8% (474.2 ms), self 0.9%</title><rect x="0.0" y="337" width="172.0" height="16" fill="#5b8ff9"/><text x="3.0" y="349">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+8.7% (382.8 ms), self 0.5%</title><rect x="0.0" y="354" width="138.8" height="16" fill="#5b8ff9"/><text x="3.0" y="366">buildQueryFromSourcePa</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+8.2% (359.0 ms), self 0.4%</title><rect x="0.0" y="371" width="130.1" height="16" fill="#5b8ff9"/><text x="3.0" y="383">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+7.1% (314.0 ms), self 0.2%</title><rect x="0.0" y="388" width="113.8" height="16" fill="#5b8ff9"/><text x="3.0" y="400">buildQueryFromSour</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+7.0% (306.6 ms), self 0.2%</title><rect x="0.0" y="405" width="111.1" height="16" fill="#5b8ff9"/><text x="3.0" y="417">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+6.7% (294.2 ms), self 0.4%</title><rect x="0.0" y="422" width="106.6" height="16" fill="#5b8ff9"/><text x="3.0" y="434">buildQueryFromSou</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+6.2% (272.6 ms), self 0.4%</title><rect x="0.0" y="439" width="98.7" height="16" fill="#5b8ff9"/><text x="3.0" y="451">(anonymous)</text></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+3.4% (151.2 ms), self 0.0%</title><rect x="0.0" y="456" width="54.6" height="16" fill="#5b8ff9"/><text x="3.0" y="468">buildQue</text></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+3.4% (148.7 ms), self 0.4%</title><rect x="0.0" y="473" width="53.7" height="16" fill="#5b8ff9"/><text x="3.0" y="485">(anonymo</text></g><g><title>prepareTyping  drizzle-orm/pg-core/dialect.cjs:413
+1.7% (74.8 ms), self 0.2%</title><rect x="0.0" y="490" width="26.9" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/index.cjs:10
+0.8% (33.2 ms), self 0.6%</title><rect x="0.0" y="507" width="11.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/jsonb.cjs:14
+0.1% (3.4 ms), self 0.1%</title><rect x="0.0" y="524" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/date.cjs:14
+0.1% (2.3 ms), self 0.1%</title><rect x="1.2" y="524" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.7% (32.5 ms), self 0.7%</title><rect x="12.0" y="507" width="11.5" height="16" fill="#5b8ff9"/></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+0.8% (36.4 ms), self 0.0%</title><rect x="27.2" y="490" width="12.9" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+0.8% (33.8 ms), self 0.1%</title><rect x="27.2" y="507" width="12.0" height="16" fill="#5b8ff9"/></g><g><title>prepareTyping  drizzle-orm/pg-core/dialect.cjs:413
+0.2% (10.9 ms), self 0.1%</title><rect x="27.2" y="524" width="3.7" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (4.3 ms), self 0.1%</title><rect x="27.2" y="541" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/index.cjs:10
+0.0% (2.2 ms), self 0.0%</title><rect x="28.7" y="541" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/numeric.cjs:14
+0.0% (1.1 ms), self 0.0%</title><rect x="28.7" y="558" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>escapeName  drizzle-orm/pg-core/dialect.cjs:75
+0.2% (9.5 ms), self 0.2%</title><rect x="31.2" y="524" width="3.2" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (6.3 ms), self 0.1%</title><rect x="34.6" y="524" width="2.0" height="16" fill="#5b8ff9"/></g><g><title>mapToDriverValue  drizzle-orm/pg-core/columns/timestamp.cjs:61
+0.0% (1.2 ms), self 0.0%</title><rect x="36.9" y="524" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.4% (18.0 ms), self 0.4%</title><rect x="40.4" y="490" width="6.3" height="16" fill="#5b8ff9"/></g><g><title>prepareTyping  drizzle-orm/pg-core/dialect.cjs:413
+1.4% (63.8 ms), self 0.6%</title><rect x="54.9" y="456" width="22.9" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/index.cjs:10
+0.6% (26.3 ms), self 0.4%</title><rect x="54.9" y="473" width="9.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/uuid.cjs:14
+0.1% (3.9 ms), self 0.1%</title><rect x="54.9" y="490" width="1.1" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/timestamp.cjs:14
+0.1% (2.7 ms), self 0.0%</title><rect x="56.3" y="490" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.3% (11.2 ms), self 0.3%</title><rect x="64.5" y="473" width="3.8" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.7% (29.2 ms), self 0.7%</title><rect x="78.1" y="456" width="10.3" height="16" fill="#5b8ff9"/></g><g><title>mapToDriverValue  drizzle-orm/pg-core/columns/timestamp.cjs:61
+0.1% (4.7 ms), self 0.1%</title><rect x="88.7" y="456" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+0.1% (2.3 ms), self 0.1%</title><rect x="90.4" y="456" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>prepareTyping  drizzle-orm/pg-core/dialect.cjs:413
+0.3% (12.8 ms), self 0.1%</title><rect x="114.1" y="388" width="4.4" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/index.cjs:10
+0.1% (4.5 ms), self 0.0%</title><rect x="114.1" y="405" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/numeric.cjs:14
+0.0% (1.3 ms), self 0.0%</title><rect x="114.1" y="422" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (3.9 ms), self 0.1%</title><rect x="115.8" y="405" width="1.1" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.2% (8.0 ms), self 0.2%</title><rect x="118.8" y="388" width="2.6" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.1% (2.6 ms), self 0.0%</title><rect x="121.7" y="388" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/table.cjs:14
+0.0% (1.6 ms), self 0.0%</title><rect x="122.6" y="388" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>escapeName  drizzle-orm/pg-core/dialect.cjs:75
+0.0% (1.4 ms), self 0.0%</title><rect x="123.2" y="388" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.7% (31.8 ms), self 0.7%</title><rect x="139.1" y="354" width="11.2" height="16" fill="#5b8ff9"/></g><g><title>escapeName  drizzle-orm/pg-core/dialect.cjs:75
+0.2% (10.6 ms), self 0.2%</title><rect x="150.6" y="354" width="3.6" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.2% (7.1 ms), self 0.1%</title><rect x="154.5" y="354" width="2.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:23
+0.1% (2.8 ms), self 0.1%</title><rect x="154.5" y="371" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>getColumnCasing  drizzle-orm/casing.cjs:51
+0.0% (1.7 ms), self 0.0%</title><rect x="157.1" y="354" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.2% (9.3 ms), self 0.2%</title><rect x="180.8" y="320" width="3.1" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.2% (7.4 ms), self 0.1%</title><rect x="184.1" y="320" width="2.4" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:23
+0.1% (5.1 ms), self 0.1%</title><rect x="184.1" y="337" width="1.6" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+0.1% (4.3 ms), self 0.1%</title><rect x="186.8" y="320" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>getSQL  drizzle-orm/pg-core/query-builders/select.cjs:753
+5.4% (238.8 ms), self 0.4%</title><rect x="212.9" y="218" width="86.5" height="16" fill="#5b8ff9"/><text x="215.9" y="230">getSQL</text></g><g><title>buildSelectQuery  drizzle-orm/pg-core/dialect.cjs:242
+5.0% (221.8 ms), self 0.7%</title><rect x="212.9" y="235" width="80.3" height="16" fill="#5b8ff9"/><text x="215.9" y="247">buildSelectQ</text></g><g><title>buildSelection  drizzle-orm/pg-core/dialect.cjs:144
+2.2% (97.2 ms), self 0.6%</title><rect x="212.9" y="252" width="35.0" height="16" fill="#5b8ff9"/><text x="215.9" y="264">build</text></g><g><title>(anonymous)  drizzle-orm/pg-core/dialect.cjs:146
+1.4% (60.3 ms), self 0.4%</title><rect x="212.9" y="269" width="21.6" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.6% (27.9 ms), self 0.6%</title><rect x="212.9" y="286" width="9.8" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.1% (6.0 ms), self 0.0%</title><rect x="223.1" y="286" width="1.9" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.1% (4.4 ms), self 0.0%</title><rect x="223.1" y="303" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (3.4 ms), self 0.1%</title><rect x="223.1" y="320" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.1% (5.9 ms), self 0.1%</title><rect x="225.3" y="286" width="1.8" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/dialect.cjs:155
+0.0% (1.4 ms), self 0.0%</title><rect x="227.4" y="286" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/index.cjs:10
+0.0% (1.4 ms), self 0.0%</title><rect x="227.4" y="303" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/columns/common.cjs:14
+0.0% (1.4 ms), self 0.0%</title><rect x="227.4" y="320" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>join  drizzle-orm/sql/sql.cjs:347
+0.3% (11.7 ms), self 0.1%</title><rect x="234.9" y="269" width="4.0" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.1% (5.6 ms), self 0.0%</title><rect x="234.9" y="286" width="1.7" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (5.6 ms), self 0.1%</title><rect x="234.9" y="303" width="1.7" height="16" fill="#5b8ff9"/></g><g><title>buildJoins  drizzle-orm/pg-core/dialect.cjs:193
+0.9% (37.5 ms), self 0.2%</title><rect x="248.3" y="252" width="13.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.5% (23.8 ms), self 0.1%</title><rect x="248.3" y="269" width="8.4" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.4% (18.8 ms), self 0.0%</title><rect x="248.3" y="286" width="6.5" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.4% (18.8 ms), self 0.4%</title><rect x="248.3" y="303" width="6.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/table.cjs:14
+0.1% (3.2 ms), self 0.1%</title><rect x="256.9" y="269" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.6% (26.4 ms), self 0.1%</title><rect x="261.9" y="252" width="9.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.5% (19.9 ms), self 0.0%</title><rect x="261.9" y="269" width="6.9" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.4% (16.0 ms), self 0.4%</title><rect x="261.9" y="286" width="5.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.1% (2.8 ms), self 0.0%</title><rect x="267.7" y="286" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:23
+0.0% (1.6 ms), self 0.0%</title><rect x="267.7" y="303" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/table.cjs:14
+0.0% (1.1 ms), self 0.0%</title><rect x="268.7" y="286" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>Table  drizzle-orm/table.cjs:28
+0.0% (1.1 ms), self 0.0%</title><rect x="268.7" y="303" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.3% (14.1 ms), self 0.3%</title><rect x="271.5" y="252" width="4.8" height="16" fill="#5b8ff9"/></g><g><title>orderSelectedFields  drizzle-orm/utils.cjs:87
+0.1% (4.4 ms), self 0.1%</title><rect x="276.6" y="252" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/utils.cjs:88
+0.0% (1.2 ms), self 0.0%</title><rect x="276.6" y="269" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.0% (1.2 ms), self 0.0%</title><rect x="276.6" y="286" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:23
+0.0% (1.2 ms), self 0.0%</title><rect x="276.6" y="303" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.1% (3.1 ms), self 0.1%</title><rect x="278.2" y="252" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/dialect.cjs:260
+0.1% (2.6 ms), self 0.0%</title><rect x="279.4" y="252" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/dialect.cjs:261
+0.1% (2.6 ms), self 0.0%</title><rect x="279.4" y="269" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/sql.cjs:14
+0.1% (2.5 ms), self 0.0%</title><rect x="280.3" y="252" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:25
+0.1% (2.5 ms), self 0.1%</title><rect x="280.3" y="269" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>getTableName  drizzle-orm/table.cjs:93
+0.0% (1.4 ms), self 0.0%</title><rect x="281.2" y="252" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>buildFromTable  drizzle-orm/pg-core/dialect.cjs:232
+0.0% (1.3 ms), self 0.0%</title><rect x="281.7" y="252" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/table.cjs:14
+0.0% (1.3 ms), self 0.0%</title><rect x="281.7" y="269" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>orderSelectedFields  drizzle-orm/utils.cjs:87
+0.4% (16.0 ms), self 0.4%</title><rect x="299.7" y="218" width="5.5" height="16" fill="#5b8ff9"/></g><g><title>prepareQuery  drizzle-orm/postgres-js/session.cjs:112
+0.1% (2.4 ms), self 0.0%</title><rect x="305.5" y="218" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>PostgresJsPreparedQuery  drizzle-orm/postgres-js/session.cjs:35
+0.0% (1.6 ms), self 0.0%</title><rect x="305.5" y="235" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>execute  drizzle-orm/postgres-js/session.cjs:46
+3.2% (140.6 ms), self 0.2%</title><rect x="316.1" y="167" width="50.8" height="16" fill="#5b8ff9"/><text x="319.1" y="179">execute</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+3.0% (130.6 ms), self 0.2%</title><rect x="316.1" y="184" width="47.2" height="16" fill="#5b8ff9"/><text x="319.1" y="196">startAc</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:47
+2.8% (122.3 ms), self 0.1%</title><rect x="316.1" y="201" width="44.1" height="16" fill="#5b8ff9"/><text x="319.1" y="213">(anonym</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+2.5% (112.0 ms), self 0.0%</title><rect x="316.1" y="218" width="40.4" height="16" fill="#5b8ff9"/><text x="319.1" y="230">startA</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:62
+2.5% (110.2 ms), self 0.0%</title><rect x="316.1" y="235" width="39.8" height="16" fill="#5b8ff9"/><text x="319.1" y="247">(anony</text></g><g><title>queryWithCache  drizzle-orm/pg-core/session.cjs:61
+2.4% (106.8 ms), self 0.2%</title><rect x="316.1" y="252" width="38.5" height="16" fill="#5b8ff9"/><text x="319.1" y="264">queryW</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:67
+2.0% (87.1 ms), self 0.3%</title><rect x="316.1" y="269" width="31.3" height="16" fill="#5b8ff9"/><text x="319.1" y="281">(anon</text></g><g><title>sql.unsafe  src/db/prepared.ts:2
+1.6% (69.3 ms), self 0.2%</title><rect x="316.1" y="286" width="24.9" height="16" fill="#e8743b"/></g><g><title>unsafe  postgres/cjs/src/index.js:119
+0.9% (39.9 ms), self 0.5%</title><rect x="316.1" y="303" width="14.2" height="16" fill="#61c9a8"/></g><g><title>Query  postgres/cjs/src/query.js:7
+0.4% (16.0 ms), self 0.3%</title><rect x="316.1" y="320" width="5.5" height="16" fill="#61c9a8"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.8 ms), self 0.0%</title><rect x="316.1" y="337" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/db/prepared.ts:2
+0.5% (21.4 ms), self 0.5%</title><rect x="330.6" y="303" width="7.5" height="16" fill="#e8743b"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (4.5 ms), self 0.0%</title><rect x="341.3" y="286" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>emitInitScript  node:internal/async_hooks:503
+0.1% (4.0 ms), self 0.0%</title><rect x="341.3" y="303" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>emitInitNative  node:internal/async_hooks:192
+0.1% (4.0 ms), self 0.0%</title><rect x="341.3" y="320" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>init  node:internal/async_local_storage/async_hooks:20
+0.1% (4.0 ms), self 0.0%</title><rect x="341.3" y="337" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>_propagate  node:internal/async_local_storage/async_hooks:64
+0.1% (4.0 ms), self 0.1%</title><rect x="341.3" y="354" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.2% (7.6 ms), self 0.2%</title><rect x="347.7" y="269" width="2.4" height="16" fill="#5b8ff9"/></g><g><title>sql.unsafe  src/db/prepared.ts:2
+0.0% (1.4 ms), self 0.0%</title><rect x="350.5" y="269" width="0.3" height="16" fill="#e8743b"/></g><g><title>get  drizzle-orm/cache/core/cache.cjs:14
+0.0% (1.2 ms), self 0.0%</title><rect x="351.0" y="269" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:67
+0.0% (1.9 ms), self 0.0%</title><rect x="354.9" y="252" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>fillPlaceholders  drizzle-orm/sql/sql.cjs:402
+0.2% (6.7 ms), self 0.0%</title><rect x="356.8" y="218" width="2.1" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:403
+0.1% (6.1 ms), self 0.1%</title><rect x="356.8" y="235" width="1.9" height="16" fill="#5b8ff9"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (2.9 ms), self 0.0%</title><rect x="363.6" y="184" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>emitInitScript  node:internal/async_hooks:503
+0.0% (2.0 ms), self 0.0%</title><rect x="363.6" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>emitInitNative  node:internal/async_hooks:192
+0.0% (2.0 ms), self 0.0%</title><rect x="363.6" y="218" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>lookupPublicResource  node:internal/async_hooks:177
+0.0% (2.0 ms), self 0.0%</title><rect x="363.6" y="235" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  drizzle-orm/pg-core/db.cjs:301
+0.3% (12.7 ms), self 0.0%</title><rect x="369.6" y="116" width="4.3" height="16" fill="#5b8ff9"/></g><g><title>execute  drizzle-orm/postgres-js/session.cjs:46
+0.3% (12.7 ms), self 0.0%</title><rect x="369.6" y="133" width="4.3" height="16" fill="#5b8ff9"/></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+0.3% (12.7 ms), self 0.0%</title><rect x="369.6" y="150" width="4.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:47
+0.3% (12.7 ms), self 0.0%</title><rect x="369.6" y="167" width="4.3" height="16" fill="#5b8ff9"/></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+0.3% (11.7 ms), self 0.0%</title><rect x="369.6" y="184" width="3.9" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:56
+0.3% (11.7 ms), self 0.0%</title><rect x="369.6" y="201" width="3.9" height="16" fill="#5b8ff9"/></g><g><title>queryWithCache  drizzle-orm/pg-core/session.cjs:61
+0.2% (9.8 ms), self 0.0%</title><rect x="369.6" y="218" width="3.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:57
+0.2% (8.0 ms), self 0.1%</title><rect x="369.6" y="235" width="2.6" height="16" fill="#5b8ff9"/></g><g><title>sql.unsafe  src/db/prepared.ts:2
+0.1% (4.8 ms), self 0.0%</title><rect x="369.6" y="252" width="1.5" height="16" fill="#e8743b"/></g><g><title>unsafe  postgres/cjs/src/index.js:119
+0.1% (3.5 ms), self 0.0%</title><rect x="369.6" y="269" width="1.0" height="16" fill="#61c9a8"/></g><g><title>Query  postgres/cjs/src/query.js:7
+0.1% (3.0 ms), self 0.0%</title><rect x="369.6" y="286" width="0.8" height="16" fill="#61c9a8"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.4 ms), self 0.0%</title><rect x="369.6" y="303" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/db/prepared.ts:2
+0.0% (1.3 ms), self 0.0%</title><rect x="370.8" y="269" width="0.3" height="16" fill="#e8743b"/></g><g><title>handle  postgres/cjs/src/query.js:139
+5.6% (248.2 ms), self 0.1%</title><rect x="376.1" y="99" width="89.9" height="16" fill="#61c9a8"/><text x="379.1" y="111">handle</text></g><g><title>handler  postgres/cjs/src/index.js:291
+5.2% (229.8 ms), self 0.2%</title><rect x="376.1" y="116" width="83.2" height="16" fill="#61c9a8"/><text x="379.1" y="128">handler</text></g><g><title>execute  postgres/cjs/src/connection.js:156
+4.8% (212.6 ms), self 0.3%</title><rect x="376.1" y="133" width="77.0" height="16" fill="#61c9a8"/><text x="379.1" y="145">execute</text></g><g><title>toBuffer  postgres/cjs/src/connection.js:185
+2.3% (101.3 ms), self 0.1%</title><rect x="376.1" y="150" width="36.5" height="16" fill="#61c9a8"/><text x="379.1" y="162">toBuf</text></g><g><title>prepared  postgres/cjs/src/connection.js:207
+2.0% (86.9 ms), self 0.6%</title><rect x="376.1" y="167" width="31.3" height="16" fill="#61c9a8"/><text x="379.1" y="179">prepa</text></g><g><title>Bind  postgres/cjs/src/connection.js:948
+1.3% (55.7 ms), self 0.2%</title><rect x="376.1" y="184" width="19.9" height="16" fill="#61c9a8"/></g><g><title>str  postgres/cjs/src/bytes.js:21
+0.5% (20.5 ms), self 0.1%</title><rect x="376.1" y="201" width="7.2" height="16" fill="#61c9a8"/></g><g><title>write  node:buffer:1114
+0.3% (13.5 ms), self 0.0%</title><rect x="376.1" y="218" width="4.6" height="16" fill="#c9cdd4"/></g><g><title>utf8Write  node:internal/buffer:1054
+0.3% (13.5 ms), self 0.1%</title><rect x="376.1" y="235" width="4.6" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.2% (7.0 ms), self 0.2%</title><rect x="376.1" y="252" width="2.2" height="16" fill="#c9cdd4"/></g><g><title>byteLength  node:buffer:775
+0.1% (4.2 ms), self 0.0%</title><rect x="381.0" y="218" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.1% (4.2 ms), self 0.1%</title><rect x="381.0" y="235" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  postgres/cjs/src/connection.js:954
+0.4% (18.5 ms), self 0.0%</title><rect x="383.6" y="201" width="6.4" height="16" fill="#61c9a8"/></g><g><title>options.serializers.&lt;computed&gt;  postgres/cjs/src/connection.js:787
+0.3% (12.7 ms), self 0.0%</title><rect x="383.6" y="218" width="4.3" height="16" fill="#61c9a8"/></g><g><title>arraySerializer  postgres/cjs/src/types.js:241
+0.3% (11.4 ms), self 0.0%</title><rect x="383.6" y="235" width="3.8" height="16" fill="#61c9a8"/></g><g><title>(anonymous)  postgres/cjs/src/types.js:255
+0.2% (10.2 ms), self 0.0%</title><rect x="383.6" y="252" width="3.4" height="16" fill="#61c9a8"/></g><g><title>arrayEscape  postgres/cjs/src/types.js:235
+0.2% (9.2 ms), self 0.2%</title><rect x="383.6" y="269" width="3.0" height="16" fill="#61c9a8"/></g><g><title>str  postgres/cjs/src/bytes.js:21
+0.1% (3.8 ms), self 0.0%</title><rect x="388.2" y="218" width="1.1" height="16" fill="#61c9a8"/></g><g><title>fit  postgres/cjs/src/bytes.js:65
+0.0% (1.7 ms), self 0.0%</title><rect x="388.2" y="235" width="0.3" height="16" fill="#61c9a8"/></g><g><title>end  postgres/cjs/src/bytes.js:54
+0.2% (8.3 ms), self 0.0%</title><rect x="390.3" y="201" width="2.7" height="16" fill="#61c9a8"/></g><g><title>subarray  node:buffer:1181
+0.1% (5.6 ms), self 0.0%</title><rect x="390.3" y="218" width="1.7" height="16" fill="#c9cdd4"/></g><g><title>FastBuffer  node:internal/buffer:956
+0.1% (5.6 ms), self 0.1%</title><rect x="390.3" y="235" width="1.7" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/bootstrap/node:475
+0.0% (1.2 ms), self 0.0%</title><rect x="392.3" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>concat  node:buffer:582
+0.1% (5.6 ms), self 0.0%</title><rect x="396.3" y="184" width="1.7" height="16" fill="#c9cdd4"/></g><g><title>allocUnsafe  node:buffer:411
+0.1% (3.5 ms), self 0.0%</title><rect x="396.3" y="201" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>allocate  node:buffer:436
+0.1% (3.5 ms), self 0.0%</title><rect x="396.3" y="218" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>createUnsafeBuffer  node:internal/buffer:1082
+0.1% (2.5 ms), self 0.1%</title><rect x="396.3" y="235" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>_copyActual  node:buffer:243
+0.0% (2.2 ms), self 0.0%</title><rect x="397.6" y="201" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>describe  postgres/cjs/src/connection.js:200
+0.1% (5.3 ms), self 0.0%</title><rect x="407.7" y="167" width="1.6" height="16" fill="#61c9a8"/></g><g><title>Parse  postgres/cjs/src/connection.js:972
+0.0% (1.8 ms), self 0.0%</title><rect x="407.7" y="184" width="0.4" height="16" fill="#61c9a8"/></g><g><title>concat  node:buffer:582
+0.0% (1.3 ms), self 0.0%</title><rect x="408.3" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>allocUnsafe  node:buffer:411
+0.0% (1.3 ms), self 0.0%</title><rect x="408.3" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>allocate  node:buffer:436
+0.0% (1.3 ms), self 0.0%</title><rect x="408.3" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>createPool  node:buffer:155
+0.0% (1.3 ms), self 0.0%</title><rect x="408.3" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>createUnsafeBuffer  node:internal/buffer:1082
+0.0% (1.3 ms), self 0.0%</title><rect x="408.3" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>concat  node:buffer:582
+0.0% (1.6 ms), self 0.0%</title><rect x="409.6" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>str  postgres/cjs/src/bytes.js:21
+0.0% (1.3 ms), self 0.0%</title><rect x="410.2" y="167" width="0.3" height="16" fill="#61c9a8"/></g><g><title>i16  postgres/cjs/src/bytes.js:27
+0.0% (1.3 ms), self 0.0%</title><rect x="410.6" y="167" width="0.3" height="16" fill="#61c9a8"/></g><g><title>write  postgres/cjs/src/connection.js:246
+1.2% (51.5 ms), self 0.1%</title><rect x="412.9" y="150" width="18.4" height="16" fill="#61c9a8"/></g><g><title>nextWrite  postgres/cjs/src/connection.js:254
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="167" width="9.8" height="16" fill="#61c9a8"/></g><g><title>Writable.write  node:internal/streams/writable:504
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="184" width="9.8" height="16" fill="#c9cdd4"/></g><g><title>_write  node:internal/streams/writable:453
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="201" width="9.8" height="16" fill="#c9cdd4"/></g><g><title>writeOrBuffer  node:internal/streams/writable:548
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="218" width="9.8" height="16" fill="#c9cdd4"/></g><g><title>Socket._write  node:net:978
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="235" width="9.8" height="16" fill="#c9cdd4"/></g><g><title>Socket._writeGeneric  node:net:936
+0.6% (27.9 ms), self 0.0%</title><rect x="412.9" y="252" width="9.8" height="16" fill="#c9cdd4"/></g><g><title>writeGeneric  node:internal/stream_base_commons:146
+0.6% (26.6 ms), self 0.0%</title><rect x="412.9" y="269" width="9.4" height="16" fill="#c9cdd4"/></g><g><title>handleWriteReq  node:internal/stream_base_commons:46
+0.6% (25.8 ms), self 0.0%</title><rect x="412.9" y="286" width="9.1" height="16" fill="#c9cdd4"/></g><g><title>writeBuffer  native:0
+0.6% (25.8 ms), self 0.6%</title><rect x="412.9" y="303" width="9.1" height="16" fill="#c9cdd4"/></g><g><title>get  node:net:2447
+0.0% (1.3 ms), self 0.0%</title><rect x="422.6" y="269" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>from  node:buffer:301
+0.2% (10.5 ms), self 0.2%</title><rect x="423.1" y="167" width="3.5" height="16" fill="#c9cdd4"/></g><g><title>fromObject  node:buffer:541
+0.1% (3.1 ms), self 0.0%</title><rect x="423.1" y="184" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>setImmediate  node:timers:225
+0.2% (8.7 ms), self 0.0%</title><rect x="426.9" y="167" width="2.9" height="16" fill="#c9cdd4"/></g><g><title>Immediate  node:internal/timers:632
+0.1% (6.2 ms), self 0.1%</title><rect x="426.9" y="184" width="2.0" height="16" fill="#c9cdd4"/></g><g><title>ref  node:internal/timers:648
+0.0% (1.3 ms), self 0.0%</title><rect x="426.9" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>toggleImmediateRef  native:0
+0.0% (1.3 ms), self 0.0%</title><rect x="426.9" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>initAsyncResource  node:internal/timers:163
+0.0% (1.8 ms), self 0.0%</title><rect x="429.1" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>build  postgres/cjs/src/connection.js:224
+1.0% (42.4 ms), self 0.9%</title><rect x="431.6" y="150" width="15.1" height="16" fill="#61c9a8"/></g><g><title>get length  postgres/cjs/src/queue.js:8
+0.1% (3.4 ms), self 0.1%</title><rect x="447.1" y="150" width="0.9" height="16" fill="#61c9a8"/></g><g><title>catch  postgres/cjs/src/query.js:153
+0.1% (4.7 ms), self 0.0%</title><rect x="453.4" y="133" width="1.4" height="16" fill="#61c9a8"/></g><g><title>handle  postgres/cjs/src/query.js:139
+0.0% (1.9 ms), self 0.0%</title><rect x="453.4" y="150" width="0.4" height="16" fill="#61c9a8"/></g><g><title>then  postgres/cjs/src/query.js:148
+0.0% (1.3 ms), self 0.0%</title><rect x="454.1" y="150" width="0.3" height="16" fill="#61c9a8"/></g><g><title>handler  postgres/cjs/src/index.js:329
+0.3% (12.1 ms), self 0.0%</title><rect x="459.6" y="116" width="4.1" height="16" fill="#61c9a8"/></g><g><title>go  postgres/cjs/src/index.js:344
+0.3% (12.1 ms), self 0.0%</title><rect x="459.6" y="133" width="4.1" height="16" fill="#61c9a8"/></g><g><title>execute  postgres/cjs/src/connection.js:156
+0.3% (12.1 ms), self 0.0%</title><rect x="459.6" y="150" width="4.1" height="16" fill="#61c9a8"/></g><g><title>write  postgres/cjs/src/connection.js:246
+0.1% (3.1 ms), self 0.0%</title><rect x="459.6" y="167" width="0.8" height="16" fill="#61c9a8"/></g><g><title>from  node:buffer:301
+0.0% (1.5 ms), self 0.0%</title><rect x="459.6" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>fromObject  node:buffer:541
+0.0% (1.5 ms), self 0.0%</title><rect x="459.6" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>toBuffer  postgres/cjs/src/connection.js:185
+0.1% (3.1 ms), self 0.0%</title><rect x="460.8" y="167" width="0.8" height="16" fill="#61c9a8"/></g><g><title>str  postgres/cjs/src/bytes.js:21
+0.0% (1.2 ms), self 0.0%</title><rect x="460.8" y="184" width="0.3" height="16" fill="#61c9a8"/></g><g><title>fromObject  node:buffer:541
+0.1% (2.4 ms), self 0.1%</title><rect x="461.9" y="167" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>onexecute  postgres/cjs/src/index.js:299
+0.0% (1.8 ms), self 0.0%</title><rect x="462.8" y="167" width="0.4" height="16" fill="#61c9a8"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:47
+5.3% (231.9 ms), self 0.1%</title><rect x="466.3" y="99" width="84.0" height="16" fill="#5b8ff9"/><text x="469.3" y="111">(anonymous)</text></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+5.1% (225.8 ms), self 0.0%</title><rect x="466.3" y="116" width="81.8" height="16" fill="#5b8ff9"/><text x="469.3" y="128">startActiveSp</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:71
+5.1% (223.9 ms), self 0.7%</title><rect x="466.3" y="133" width="81.1" height="16" fill="#5b8ff9"/><text x="469.3" y="145">(anonymous)</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:72
+4.2% (186.6 ms), self 0.2%</title><rect x="466.3" y="150" width="67.5" height="16" fill="#5b8ff9"/><text x="469.3" y="162">(anonymous</text></g><g><title>mapResultRow  drizzle-orm/utils.cjs:40
+4.0% (177.5 ms), self 0.5%</title><rect x="466.3" y="167" width="64.2" height="16" fill="#5b8ff9"/><text x="469.3" y="179">mapResultR</text></g><g><title>(anonymous)  drizzle-orm/utils.cjs:43
+3.5% (155.6 ms), self 2.0%</title><rect x="466.3" y="184" width="56.3" height="16" fill="#5b8ff9"/><text x="469.3" y="196">(anonymou</text></g><g><title>mapFromDriverValue  drizzle-orm/pg-core/columns/timestamp.cjs:57
+0.8% (36.0 ms), self 0.8%</title><rect x="466.3" y="201" width="12.8" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/entity.cjs:14
+0.4% (18.6 ms), self 0.3%</title><rect x="479.4" y="201" width="6.4" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:23
+0.2% (7.5 ms), self 0.2%</title><rect x="479.4" y="218" width="2.4" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.3% (11.8 ms), self 0.3%</title><rect x="486.1" y="201" width="4.0" height="16" fill="#5b8ff9"/></g><g><title>mapFromDriverValue  drizzle-orm/pg-core/columns/jsonb.cjs:49
+0.0% (1.3 ms), self 0.0%</title><rect x="490.4" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>mapFromDriverValue  drizzle-orm/column.cjs:63
+0.0% (1.2 ms), self 0.0%</title><rect x="522.8" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/utils.cjs:43
+0.1% (5.0 ms), self 0.1%</title><rect x="534.1" y="150" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/middleware/client-auth.ts:2
+4.6% (202.0 ms), self 0.5%</title><rect x="550.5" y="99" width="73.1" height="16" fill="#e8743b"/><text x="553.5" y="111">(anonymous)</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.4% (107.7 ms), self 0.0%</title><rect x="550.5" y="116" width="38.8" height="16" fill="#f0c05a"/><text x="553.5" y="128">(anony</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.4% (107.7 ms), self 0.0%</title><rect x="550.5" y="133" width="38.8" height="16" fill="#f0c05a"/><text x="553.5" y="145">dispat</text></g><g><title>(anonymous)  src/middleware/client-auth.ts:2
+2.4% (106.6 ms), self 0.3%</title><rect x="550.5" y="150" width="38.4" height="16" fill="#e8743b"/><text x="553.5" y="162">(anony</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.1% (91.9 ms), self 0.0%</title><rect x="550.5" y="167" width="33.1" height="16" fill="#f0c05a"/><text x="553.5" y="179">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.1% (91.9 ms), self 0.0%</title><rect x="550.5" y="184" width="33.1" height="16" fill="#f0c05a"/><text x="553.5" y="196">dispa</text></g><g><title>(anonymous)  src/middleware/client-impersonation.ts:2
+2.1% (91.9 ms), self 0.0%</title><rect x="550.5" y="201" width="33.1" height="16" fill="#e8743b"/><text x="553.5" y="213">(anon</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.0% (89.4 ms), self 0.0%</title><rect x="550.5" y="218" width="32.2" height="16" fill="#f0c05a"/><text x="553.5" y="230">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.0% (89.4 ms), self 0.0%</title><rect x="550.5" y="235" width="32.2" height="16" fill="#f0c05a"/><text x="553.5" y="247">dispa</text></g><g><title>(anonymous)  src/middleware/audit.ts:2
+2.0% (89.4 ms), self 0.0%</title><rect x="550.5" y="252" width="32.2" height="16" fill="#e8743b"/><text x="553.5" y="264">(anon</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.0% (89.4 ms), self 0.0%</title><rect x="550.5" y="269" width="32.2" height="16" fill="#f0c05a"/><text x="553.5" y="281">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.0% (88.4 ms), self 0.0%</title><rect x="550.5" y="286" width="31.8" height="16" fill="#f0c05a"/><text x="553.5" y="298">dispa</text></g><g><title>(anonymous)  src/routes/client/me.ts:2
+0.9% (39.3 ms), self 0.1%</title><rect x="550.5" y="303" width="14.0" height="16" fill="#e8743b"/></g><g><title>getClientEntitlements  src/services/packages/entitlements.ts:2
+0.5% (20.1 ms), self 0.1%</title><rect x="550.5" y="320" width="7.0" height="16" fill="#e8743b"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.3% (11.2 ms), self 0.2%</title><rect x="550.5" y="337" width="3.8" height="16" fill="#5b8ff9"/></g><g><title>now  src/lib/clock.ts:2
+0.1% (2.8 ms), self 0.1%</title><rect x="554.6" y="337" width="0.7" height="16" fill="#e8743b"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.0% (1.6 ms), self 0.0%</title><rect x="555.6" y="337" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.0% (1.3 ms), self 0.0%</title><rect x="556.2" y="337" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.0% (1.3 ms), self 0.0%</title><rect x="556.2" y="354" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.0% (1.3 ms), self 0.0%</title><rect x="556.2" y="371" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>listClientPackages  src/services/packages/entitlements.ts:2
+0.2% (10.9 ms), self 0.0%</title><rect x="557.9" y="320" width="3.7" height="16" fill="#e8743b"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.1% (3.5 ms), self 0.0%</title><rect x="557.9" y="337" width="1.0" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.1% (3.1 ms), self 0.0%</title><rect x="557.9" y="354" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.1% (3.1 ms), self 0.0%</title><rect x="557.9" y="371" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (2.0 ms), self 0.0%</title><rect x="557.9" y="388" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (3.3 ms), self 0.0%</title><rect x="559.1" y="337" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (3.3 ms), self 0.1%</title><rect x="559.1" y="354" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>and  drizzle-orm/sql/expressions/conditions.cjs:64
+0.0% (1.8 ms), self 0.0%</title><rect x="560.3" y="337" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.0% (1.7 ms), self 0.0%</title><rect x="561.0" y="337" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+0.1% (2.8 ms), self 0.0%</title><rect x="561.8" y="320" width="0.7" height="16" fill="#e8743b"/></g><g><title>body  hono/dist/cjs/context.js:365
+0.0% (2.0 ms), self 0.0%</title><rect x="561.8" y="337" width="0.4" height="16" fill="#f0c05a"/></g><g><title>#newResponse  hono/dist/cjs/context.js:301
+0.0% (2.0 ms), self 0.0%</title><rect x="561.8" y="354" width="0.4" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/routes/client/bookings.ts:2
+0.5% (23.6 ms), self 0.0%</title><rect x="564.8" y="303" width="8.3" height="16" fill="#e8743b"/></g><g><title>listClassBookings  src/services/bookings/list.ts:2
+0.5% (22.2 ms), self 0.0%</title><rect x="564.8" y="320" width="7.8" height="16" fill="#e8743b"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.2% (10.9 ms), self 0.2%</title><rect x="564.8" y="337" width="3.6" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.0% (1.5 ms), self 0.0%</title><rect x="564.8" y="354" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.1% (4.1 ms), self 0.0%</title><rect x="568.8" y="337" width="1.2" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.0% (2.1 ms), self 0.0%</title><rect x="568.8" y="354" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (1.3 ms), self 0.0%</title><rect x="570.3" y="337" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.3 ms), self 0.0%</title><rect x="570.3" y="354" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/routes/client/waitlist.ts:2
+0.3% (11.6 ms), self 0.0%</title><rect x="573.4" y="303" width="3.9" height="16" fill="#e8743b"/></g><g><title>listForClient  src/services/waitlist/line.ts:2
+0.2% (8.9 ms), self 0.0%</title><rect x="573.4" y="320" width="2.9" height="16" fill="#e8743b"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.1% (5.1 ms), self 0.1%</title><rect x="573.4" y="337" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>now  src/lib/clock.ts:2
+0.0% (1.7 ms), self 0.0%</title><rect x="575.2" y="337" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/lib/clock.ts:2
+0.0% (1.7 ms), self 0.0%</title><rect x="575.2" y="354" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/routes/client/catalog.ts:2
+0.2% (7.3 ms), self 0.0%</title><rect x="577.6" y="303" width="2.4" height="16" fill="#e8743b"/></g><g><title>parseClassFilters  src/services/schedule/client-catalog.ts:2
+0.1% (5.8 ms), self 0.0%</title><rect x="577.6" y="320" width="1.8" height="16" fill="#e8743b"/></g><g><title>parse  zod/v3/types.cjs:116
+0.1% (5.8 ms), self 0.0%</title><rect x="577.6" y="337" width="1.8" height="16" fill="#f0c05a"/></g><g><title>safeParse  zod/v3/types.cjs:122
+0.1% (5.8 ms), self 0.0%</title><rect x="577.6" y="354" width="1.8" height="16" fill="#f0c05a"/></g><g><title>_parseSync  zod/v3/types.cjs:105
+0.1% (5.8 ms), self 0.1%</title><rect x="577.6" y="371" width="1.8" height="16" fill="#f0c05a"/></g><g><title>_parse  zod/v3/types.cjs:1956
+0.1% (3.3 ms), self 0.0%</title><rect x="577.6" y="388" width="0.9" height="16" fill="#f0c05a"/></g><g><title>_parse  zod/v3/types.cjs:3348
+0.1% (2.4 ms), self 0.0%</title><rect x="577.6" y="405" width="0.6" height="16" fill="#f0c05a"/></g><g><title>_parse  zod/v3/types.cjs:3208
+0.1% (2.4 ms), self 0.0%</title><rect x="577.6" y="422" width="0.6" height="16" fill="#f0c05a"/></g><g><title>executeRefinement  zod/v3/types.cjs:3264
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="439" width="0.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  zod/v3/types.cjs:214
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="456" width="0.3" height="16" fill="#f0c05a"/></g><g><title>isMoment  src/shared/date-time.ts:2
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="473" width="0.3" height="16" fill="#e8743b"/></g><g><title>safeParse  zod/v3/types.cjs:122
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="490" width="0.3" height="16" fill="#f0c05a"/></g><g><title>_parseSync  zod/v3/types.cjs:105
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="507" width="0.3" height="16" fill="#f0c05a"/></g><g><title>_parse  zod/v3/types.cjs:487
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="524" width="0.3" height="16" fill="#f0c05a"/></g><g><title>datetimeRegex  zod/v3/types.cjs:432
+0.0% (1.6 ms), self 0.0%</title><rect x="577.6" y="541" width="0.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono/dist/cjs/validator/validator.js:30
+0.1% (6.0 ms), self 0.0%</title><rect x="580.3" y="303" width="1.9" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  @hono/zod-validator/dist/index.cjs:30
+0.1% (4.0 ms), self 0.0%</title><rect x="580.3" y="320" width="1.2" height="16" fill="#f0c05a"/></g><g><title>safeParseAsync  zod/v3/types.cjs:185
+0.1% (3.4 ms), self 0.1%</title><rect x="580.3" y="337" width="0.9" height="16" fill="#f0c05a"/></g><g><title>header  hono/dist/cjs/request.js:95
+0.0% (1.8 ms), self 0.0%</title><rect x="583.0" y="218" width="0.4" height="16" fill="#f0c05a"/></g><g><title>get  node:internal/deps/undici/undici:9223
+0.0% (1.8 ms), self 0.0%</title><rect x="583.0" y="235" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>webidl.brandCheck  node:internal/deps/undici/undici:3785
+0.0% (1.1 ms), self 0.0%</title><rect x="583.0" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.1 ms), self 0.0%</title><rect x="589.3" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+1.0% (43.7 ms), self 0.1%</title><rect x="589.7" y="116" width="15.6" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.7% (30.7 ms), self 0.0%</title><rect x="589.7" y="133" width="10.8" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.7% (29.2 ms), self 0.5%</title><rect x="589.7" y="150" width="10.3" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.1% (4.2 ms), self 0.0%</title><rect x="589.7" y="167" width="1.2" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/sql.cjs:14
+0.0% (1.8 ms), self 0.0%</title><rect x="589.7" y="184" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>extractUsedTable  drizzle-orm/pg-core/utils.cjs:85
+0.0% (1.6 ms), self 0.0%</title><rect x="591.2" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.2% (9.4 ms), self 0.2%</title><rect x="600.8" y="133" width="3.1" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.1% (6.2 ms), self 0.0%</title><rect x="605.6" y="116" width="2.0" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.1% (5.3 ms), self 0.0%</title><rect x="605.6" y="133" width="1.6" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.1% (3.6 ms), self 0.0%</title><rect x="605.6" y="150" width="1.0" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (3.6 ms), self 0.1%</title><rect x="605.6" y="167" width="1.0" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.1% (4.8 ms), self 0.1%</title><rect x="607.8" y="116" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.0% (1.8 ms), self 0.0%</title><rect x="607.8" y="133" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/index.cjs:10
+0.0% (1.8 ms), self 0.0%</title><rect x="607.8" y="150" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/conditions.cjs:14
+0.0% (1.8 ms), self 0.0%</title><rect x="607.8" y="167" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>and  drizzle-orm/sql/expressions/conditions.cjs:64
+0.1% (4.2 ms), self 0.0%</title><rect x="609.6" y="116" width="1.2" height="16" fill="#5b8ff9"/></g><g><title>join  drizzle-orm/sql/sql.cjs:347
+0.1% (2.4 ms), self 0.1%</title><rect x="609.6" y="133" width="0.6" height="16" fill="#5b8ff9"/></g><g><title>select  drizzle-orm/pg-core/db.cjs:180
+0.1% (3.3 ms), self 0.1%</title><rect x="611.1" y="116" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>set  hono/dist/cjs/context.js:264
+0.1% (3.1 ms), self 0.1%</title><rect x="612.3" y="116" width="0.8" height="16" fill="#f0c05a"/></g><g><title>get  src/middleware/tenant.ts:2
+0.1% (2.2 ms), self 0.1%</title><rect x="613.4" y="116" width="0.5" height="16" fill="#e8743b"/></g><g><title>get  src/db/index.ts:2
+0.0% (1.8 ms), self 0.0%</title><rect x="614.2" y="116" width="0.4" height="16" fill="#e8743b"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.3 ms), self 0.0%</title><rect x="614.9" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>trackPromise  node:internal/async_hooks:314
+0.0% (1.3 ms), self 0.0%</title><rect x="614.9" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>getOrSetAsyncId  node:internal/async_hooks:429
+0.0% (1.3 ms), self 0.0%</title><rect x="614.9" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>responseViaResponseObject  @hono/node-server/dist/index.js:513
+4.5% (195.9 ms), self 0.2%</title><rect x="623.9" y="99" width="70.9" height="16" fill="#f0c05a"/><text x="626.9" y="111">responseVia</text></g><g><title>end  node:_http_outgoing:1087
+2.3% (101.4 ms), self 0.0%</title><rect x="623.9" y="116" width="36.5" height="16" fill="#c9cdd4"/><text x="626.9" y="128">end</text></g><g><title>Writable.uncork  node:internal/streams/writable:520
+2.2% (98.8 ms), self 0.0%</title><rect x="623.9" y="133" width="35.6" height="16" fill="#c9cdd4"/><text x="626.9" y="145">Writa</text></g><g><title>clearBuffer  node:internal/streams/writable:744
+2.2% (97.6 ms), self 0.1%</title><rect x="623.9" y="150" width="35.2" height="16" fill="#c9cdd4"/><text x="626.9" y="162">clear</text></g><g><title>doWrite  node:internal/streams/writable:587
+2.1% (92.0 ms), self 0.0%</title><rect x="623.9" y="167" width="33.1" height="16" fill="#c9cdd4"/><text x="626.9" y="179">doWri</text></g><g><title>Socket._writev  node:net:973
+2.1% (90.9 ms), self 0.0%</title><rect x="623.9" y="184" width="32.7" height="16" fill="#c9cdd4"/><text x="626.9" y="196">Socke</text></g><g><title>Socket._writeGeneric  node:net:936
+2.0% (89.2 ms), self 0.0%</title><rect x="623.9" y="201" width="32.1" height="16" fill="#c9cdd4"/><text x="626.9" y="213">Socke</text></g><g><title>writevGeneric  node:internal/stream_base_commons:121
+2.0% (88.2 ms), self 0.1%</title><rect x="623.9" y="218" width="31.8" height="16" fill="#c9cdd4"/><text x="626.9" y="230">write</text></g><g><title>writev  native:0
+1.8% (78.0 ms), self 1.8%</title><rect x="623.9" y="235" width="28.0" height="16" fill="#c9cdd4"/></g><g><title>afterWriteDispatched  node:internal/stream_base_commons:154
+0.1% (3.8 ms), self 0.0%</title><rect x="652.3" y="235" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>onwrite  node:internal/streams/writable:615
+0.1% (3.8 ms), self 0.0%</title><rect x="652.3" y="252" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>clearBuffer  node:internal/streams/writable:744
+0.0% (1.7 ms), self 0.0%</title><rect x="652.3" y="269" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>resetBuffer  node:internal/streams/writable:364
+0.0% (1.8 ms), self 0.0%</title><rect x="657.4" y="167" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>read  node:internal/webstreams/readablestream:855
+0.7% (31.1 ms), self 0.0%</title><rect x="660.8" y="116" width="11.0" height="16" fill="#c9cdd4"/></g><g><title>readableStreamDefaultReaderRead  node:internal/webstreams/readablestream:2255
+0.7% (29.5 ms), self 0.0%</title><rect x="660.8" y="133" width="10.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/webstreams/readablestream:1200
+0.7% (28.9 ms), self 0.0%</title><rect x="660.8" y="150" width="10.2" height="16" fill="#c9cdd4"/></g><g><title>readableByteStreamControllerPullSteps  node:internal/webstreams/readablestream:3213
+0.7% (28.9 ms), self 0.0%</title><rect x="660.8" y="167" width="10.2" height="16" fill="#c9cdd4"/></g><g><title>readableByteStreamControllerCallPullIfNeeded  node:internal/webstreams/readablestream:3135
+0.6% (28.3 ms), self 0.0%</title><rect x="660.8" y="184" width="10.0" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/webstreams/util:177
+0.6% (28.3 ms), self 0.0%</title><rect x="660.8" y="201" width="10.0" height="16" fill="#c9cdd4"/></g><g><title>invokePromiseCallback  node:internal/webstreams/util:171
+0.6% (27.1 ms), self 0.0%</title><rect x="660.8" y="218" width="9.6" height="16" fill="#c9cdd4"/></g><g><title>pull  node:internal/deps/undici/undici:5647
+0.6% (25.4 ms), self 0.0%</title><rect x="660.8" y="235" width="8.9" height="16" fill="#c9cdd4"/></g><g><title>enqueue  node:internal/webstreams/readablestream:1169
+0.4% (18.2 ms), self 0.2%</title><rect x="660.8" y="252" width="6.3" height="16" fill="#c9cdd4"/></g><g><title>readableByteStreamControllerEnqueue  node:internal/webstreams/readablestream:2792
+0.2% (6.7 ms), self 0.0%</title><rect x="660.8" y="269" width="2.2" height="16" fill="#c9cdd4"/></g><g><title>readableStreamFulfillReadRequest  node:internal/webstreams/readablestream:2105
+0.1% (2.7 ms), self 0.1%</title><rect x="660.8" y="286" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>readableByteStreamControllerCallPullIfNeeded  node:internal/webstreams/readablestream:3135
+0.0% (2.0 ms), self 0.0%</title><rect x="661.7" y="286" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/validators:404
+0.0% (1.4 ms), self 0.0%</title><rect x="663.2" y="269" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>queueMicrotask  node:internal/process/task_queues:158
+0.1% (3.2 ms), self 0.0%</title><rect x="667.4" y="252" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/webstreams/util:121
+0.0% (1.7 ms), self 0.0%</title><rect x="668.5" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>encode  node:internal/encoding:351
+0.0% (1.5 ms), self 0.0%</title><rect x="669.1" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>buildOutgoingHttpHeaders  @hono/node-server/dist/index.js:370
+0.3% (15.3 ms), self 0.3%</title><rect x="672.1" y="116" width="5.3" height="16" fill="#f0c05a"/></g><g><title>next  node:internal/deps/undici/undici:4647
+0.0% (1.2 ms), self 0.0%</title><rect x="672.1" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>Headers  node:internal/deps/undici/undici:9288
+0.0% (1.2 ms), self 0.0%</title><rect x="672.1" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  @hono/node-server/dist/index.js:568
+0.3% (11.7 ms), self 0.0%</title><rect x="677.6" y="116" width="4.0" height="16" fill="#f0c05a"/></g><g><title>write  node:_http_outgoing:901
+0.3% (11.7 ms), self 0.0%</title><rect x="677.6" y="133" width="4.0" height="16" fill="#c9cdd4"/></g><g><title>write_  node:_http_outgoing:945
+0.2% (10.2 ms), self 0.1%</title><rect x="677.6" y="150" width="3.4" height="16" fill="#c9cdd4"/></g><g><title>_send  node:_http_outgoing:399
+0.1% (4.7 ms), self 0.0%</title><rect x="677.6" y="167" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>_writeRaw  node:_http_outgoing:425
+0.1% (3.9 ms), self 0.0%</title><rect x="677.6" y="184" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>_flushOutput  node:_http_outgoing:1212
+0.0% (1.6 ms), self 0.0%</title><rect x="677.6" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>Writable.write  node:internal/streams/writable:504
+0.0% (1.6 ms), self 0.0%</title><rect x="677.6" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>_write  node:internal/streams/writable:453
+0.0% (1.6 ms), self 0.0%</title><rect x="677.6" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>writeHead  node:_http_server:351
+0.2% (9.7 ms), self 0.0%</title><rect x="681.9" y="116" width="3.2" height="16" fill="#c9cdd4"/></g><g><title>_storeHeader  node:_http_outgoing:455
+0.2% (8.1 ms), self 0.1%</title><rect x="681.9" y="133" width="2.6" height="16" fill="#c9cdd4"/></g><g><title>processHeader  node:_http_outgoing:591
+0.0% (1.5 ms), self 0.0%</title><rect x="681.9" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>checkInvalidHeaderChar  node:_http_common:264
+0.2% (8.6 ms), self 0.2%</title><rect x="685.4" y="116" width="2.8" height="16" fill="#c9cdd4"/></g><g><title>readWithoutBlocking  @hono/node-server/dist/index.js:325
+0.1% (3.9 ms), self 0.0%</title><rect x="688.5" y="116" width="1.1" height="16" fill="#f0c05a"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (2.3 ms), self 0.0%</title><rect x="688.5" y="133" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>emitInitScript  node:internal/async_hooks:503
+0.0% (1.3 ms), self 0.0%</title><rect x="688.5" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>emitInitNative  node:internal/async_hooks:192
+0.0% (1.3 ms), self 0.0%</title><rect x="688.5" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>lookupPublicResource  node:internal/async_hooks:177
+0.0% (1.3 ms), self 0.0%</title><rect x="688.5" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>getReader  node:internal/webstreams/readablestream:333
+0.1% (3.8 ms), self 0.0%</title><rect x="689.9" y="116" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>ReadableStreamDefaultReader  node:internal/webstreams/readablestream:834
+0.0% (1.8 ms), self 0.0%</title><rect x="689.9" y="133" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>setupReadableStreamDefaultReader  node:internal/webstreams/readablestream:2285
+0.0% (1.8 ms), self 0.0%</title><rect x="689.9" y="150" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>readableStreamReaderGenericInitialize  node:internal/webstreams/readablestream:2158
+0.0% (1.8 ms), self 0.0%</title><rect x="689.9" y="167" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/routes/client/catalog.ts:2
+3.9% (170.8 ms), self 0.1%</title><rect x="695.1" y="99" width="61.8" height="16" fill="#e8743b"/><text x="698.1" y="111">(anonymous</text></g><g><title>(anonymous)  src/middleware/compress.ts:2
+2.0% (87.1 ms), self 1.8%</title><rect x="695.1" y="116" width="31.4" height="16" fill="#e8743b"/><text x="698.1" y="128">(anon</text></g><g><title>body  hono/dist/cjs/context.js:365
+0.2% (8.5 ms), self 0.0%</title><rect x="695.1" y="133" width="2.8" height="16" fill="#f0c05a"/></g><g><title>#newResponse  hono/dist/cjs/context.js:301
+0.2% (8.5 ms), self 0.0%</title><rect x="695.1" y="150" width="2.8" height="16" fill="#f0c05a"/></g><g><title>_Headers  node:internal/deps/undici/undici:9180
+0.1% (5.3 ms), self 0.0%</title><rect x="695.1" y="167" width="1.6" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.1% (5.3 ms), self 0.0%</title><rect x="695.1" y="184" width="1.6" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.1% (5.3 ms), self 0.0%</title><rect x="695.1" y="201" width="1.6" height="16" fill="#c9cdd4"/></g><g><title>append  node:internal/deps/undici/undici:9040
+0.1% (5.3 ms), self 0.1%</title><rect x="695.1" y="218" width="1.6" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.1% (2.4 ms), self 0.1%</title><rect x="697.1" y="167" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>myClashes  src/services/schedule/client-catalog.ts:2
+1.0% (44.4 ms), self 0.0%</title><rect x="726.8" y="116" width="15.9" height="16" fill="#e8743b"/></g><g><title>heldWindows  src/services/bookings/member-time.ts:2
+0.6% (27.9 ms), self 0.1%</title><rect x="726.8" y="133" width="9.8" height="16" fill="#e8743b"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.2% (7.8 ms), self 0.0%</title><rect x="726.8" y="150" width="2.5" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.1% (5.8 ms), self 0.0%</title><rect x="726.8" y="167" width="1.8" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.1% (4.8 ms), self 0.0%</title><rect x="726.8" y="184" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (4.8 ms), self 0.1%</title><rect x="726.8" y="201" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>bindIfParam  drizzle-orm/sql/expressions/conditions.cjs:52
+0.0% (2.0 ms), self 0.0%</title><rect x="728.9" y="167" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/services/bookings/member-time.ts:2
+0.1% (5.9 ms), self 0.0%</title><rect x="729.7" y="150" width="1.9" height="16" fill="#e8743b"/></g><g><title>and  drizzle-orm/sql/expressions/conditions.cjs:64
+0.1% (2.9 ms), self 0.0%</title><rect x="729.7" y="167" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/sql.cjs:14
+0.0% (1.4 ms), self 0.0%</title><rect x="729.7" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>StringChunk  drizzle-orm/sql/sql.cjs:26
+0.0% (1.4 ms), self 0.0%</title><rect x="729.7" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.0% (1.4 ms), self 0.0%</title><rect x="730.7" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>lt  drizzle-orm/sql/expressions/conditions.cjs:105
+0.0% (1.1 ms), self 0.0%</title><rect x="731.2" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.1 ms), self 0.0%</title><rect x="731.2" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (4.9 ms), self 0.0%</title><rect x="731.8" y="150" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (4.2 ms), self 0.0%</title><rect x="731.8" y="167" width="1.2" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (4.2 ms), self 0.1%</title><rect x="731.8" y="184" width="1.2" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.1% (3.0 ms), self 0.1%</title><rect x="733.6" y="150" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/services/schedule/client-catalog.ts:2
+0.4% (16.3 ms), self 0.4%</title><rect x="736.9" y="133" width="5.6" height="16" fill="#e8743b"/></g><g><title>trialStandingsByEntity  src/services/packages/trial-standing.ts:35
+0.2% (10.6 ms), self 0.1%</title><rect x="743.0" y="116" width="3.6" height="16" fill="#e8743b"/></g><g><title>heldForTrial  src/services/packages/trial-standing.ts:35
+0.1% (5.0 ms), self 0.0%</title><rect x="743.0" y="133" width="1.5" height="16" fill="#e8743b"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (2.7 ms), self 0.1%</title><rect x="744.8" y="133" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>entityFieldsFor  src/services/catalog/entities.ts:7
+0.2% (8.5 ms), self 0.0%</title><rect x="746.8" y="116" width="2.8" height="16" fill="#e8743b"/></g><g><title>entityRefsFor  src/services/catalog/entities.ts:7
+0.2% (7.6 ms), self 0.0%</title><rect x="746.8" y="133" width="2.5" height="16" fill="#e8743b"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.1% (2.7 ms), self 0.0%</title><rect x="746.8" y="150" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.1% (2.7 ms), self 0.0%</title><rect x="746.8" y="167" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/index.cjs:10
+0.1% (2.7 ms), self 0.0%</title><rect x="746.8" y="184" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/conditions.cjs:14
+0.1% (2.7 ms), self 0.0%</title><rect x="746.8" y="201" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>inArray  drizzle-orm/sql/expressions/conditions.cjs:32
+0.1% (2.7 ms), self 0.1%</title><rect x="746.8" y="218" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>and  drizzle-orm/sql/expressions/conditions.cjs:64
+0.0% (1.7 ms), self 0.0%</title><rect x="747.8" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>join  drizzle-orm/sql/sql.cjs:347
+0.0% (1.7 ms), self 0.0%</title><rect x="747.8" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (1.7 ms), self 0.0%</title><rect x="747.8" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.7 ms), self 0.0%</title><rect x="747.8" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>memberPackagesForClass  src/services/bookings/book.ts:2
+0.1% (4.3 ms), self 0.0%</title><rect x="749.9" y="116" width="1.3" height="16" fill="#e8743b"/></g><g><title>readBookableClass  src/services/bookings/book.ts:2
+0.1% (4.3 ms), self 0.0%</title><rect x="749.9" y="133" width="1.3" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (4.3 ms), self 0.0%</title><rect x="749.9" y="150" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (4.3 ms), self 0.0%</title><rect x="749.9" y="167" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (4.3 ms), self 0.0%</title><rect x="749.9" y="184" width="1.3" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.0% (1.3 ms), self 0.0%</title><rect x="749.9" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.3 ms), self 0.0%</title><rect x="749.9" y="218" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>extractUsedTable  drizzle-orm/pg-core/utils.cjs:85
+0.0% (1.3 ms), self 0.0%</title><rect x="750.4" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/routes/client/catalog.ts:2
+0.1% (3.7 ms), self 0.0%</title><rect x="751.5" y="116" width="1.1" height="16" fill="#e8743b"/></g><g><title>serializeClassPackage  src/routes/client/catalog.ts:2
+0.1% (3.7 ms), self 0.1%</title><rect x="751.5" y="133" width="1.1" height="16" fill="#e8743b"/></g><g><title>myBookedClassIds  src/services/schedule/client-catalog.ts:2
+0.1% (3.4 ms), self 0.0%</title><rect x="752.8" y="116" width="0.9" height="16" fill="#e8743b"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.0% (1.2 ms), self 0.0%</title><rect x="752.8" y="133" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.0% (1.2 ms), self 0.0%</title><rect x="752.8" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/index.cjs:10
+0.0% (1.2 ms), self 0.0%</title><rect x="752.8" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  src/middleware/tenant.ts:2
+0.1% (2.7 ms), self 0.1%</title><rect x="754.1" y="116" width="0.7" height="16" fill="#e8743b"/></g><g><title>waitlistSummaries  src/services/waitlist/line.ts:2
+3.5% (156.0 ms), self 3.3%</title><rect x="757.2" y="99" width="56.4" height="16" fill="#e8743b"/><text x="760.2" y="111">waitlistS</text></g><g><title>liveWaiting  src/services/waitlist/line.ts:2
+0.2% (10.0 ms), self 0.1%</title><rect x="757.2" y="116" width="3.3" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (4.8 ms), self 0.0%</title><rect x="757.2" y="133" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (4.8 ms), self 0.0%</title><rect x="757.2" y="150" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (4.8 ms), self 0.1%</title><rect x="757.2" y="167" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.0% (1.2 ms), self 0.0%</title><rect x="757.2" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/sql.cjs:14
+0.0% (1.2 ms), self 0.0%</title><rect x="757.2" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>View  drizzle-orm/sql/sql.cjs:27
+0.0% (1.2 ms), self 0.0%</title><rect x="757.2" y="218" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>select  drizzle-orm/pg-core/db.cjs:180
+0.0% (1.4 ms), self 0.0%</title><rect x="759.0" y="133" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/pg-core/query-builders/index.cjs:10
+0.0% (1.4 ms), self 0.0%</title><rect x="759.0" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>begin  postgres/cjs/src/index.js:234
+2.4% (104.9 ms), self 0.0%</title><rect x="813.9" y="99" width="37.8" height="16" fill="#61c9a8"/><text x="816.9" y="111">begin</text></g><g><title>scope  postgres/cjs/src/index.js:251
+2.3% (102.7 ms), self 0.1%</title><rect x="813.9" y="116" width="37.0" height="16" fill="#61c9a8"/><text x="816.9" y="128">scope</text></g><g><title>result  postgres/cjs/src/index.js:260
+2.2% (98.5 ms), self 0.0%</title><rect x="813.9" y="133" width="35.5" height="16" fill="#61c9a8"/><text x="816.9" y="145">resul</text></g><g><title>(anonymous)  src/db/prepared.ts:2
+2.2% (98.5 ms), self 0.1%</title><rect x="813.9" y="150" width="35.5" height="16" fill="#e8743b"/><text x="816.9" y="162">(anon</text></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:134
+2.0% (88.9 ms), self 0.1%</title><rect x="813.9" y="167" width="32.0" height="16" fill="#5b8ff9"/><text x="816.9" y="179">(anon</text></g><g><title>PostgresJsTransaction  drizzle-orm/postgres-js/session.cjs:150
+1.7% (73.5 ms), self 0.1%</title><rect x="813.9" y="184" width="26.4" height="16" fill="#5b8ff9"/></g><g><title>PgTransaction  drizzle-orm/pg-core/session.cjs:163
+1.5% (67.5 ms), self 0.0%</title><rect x="813.9" y="201" width="24.2" height="16" fill="#5b8ff9"/></g><g><title>PgDatabase  drizzle-orm/pg-core/db.cjs:35
+1.5% (66.5 ms), self 0.8%</title><rect x="813.9" y="218" width="23.9" height="16" fill="#5b8ff9"/></g><g><title>get  src/db/index.ts:2
+0.8% (33.4 ms), self 0.3%</title><rect x="813.9" y="235" width="11.8" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/index.ts:2
+0.5% (21.6 ms), self 0.3%</title><rect x="813.9" y="252" width="7.5" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/auth.ts:2
+0.1% (3.4 ms), self 0.1%</title><rect x="813.9" y="269" width="0.9" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/tenancy.ts:2
+0.0% (1.5 ms), self 0.0%</title><rect x="815.1" y="269" width="0.3" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/attention.ts:2
+0.0% (1.5 ms), self 0.0%</title><rect x="815.7" y="269" width="0.3" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/content.ts:2
+0.0% (1.3 ms), self 0.0%</title><rect x="816.2" y="269" width="0.3" height="16" fill="#e8743b"/></g><g><title>emailLog  src/db/schema/content.ts:2
+0.0% (1.3 ms), self 0.0%</title><rect x="816.2" y="286" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/db/index.ts:2
+0.3% (11.2 ms), self 0.0%</title><rect x="840.6" y="184" width="3.8" height="16" fill="#e8743b"/></g><g><title>execute  drizzle-orm/pg-core/db.cjs:291
+0.2% (8.4 ms), self 0.0%</title><rect x="840.6" y="201" width="2.7" height="16" fill="#5b8ff9"/></g><g><title>sqlToQuery  drizzle-orm/pg-core/dialect.cjs:430
+0.1% (6.2 ms), self 0.0%</title><rect x="840.6" y="218" width="1.9" height="16" fill="#5b8ff9"/></g><g><title>toQuery  drizzle-orm/sql/sql.cjs:101
+0.1% (6.2 ms), self 0.0%</title><rect x="840.6" y="235" width="1.9" height="16" fill="#5b8ff9"/></g><g><title>startActiveSpan  drizzle-orm/tracing.cjs:29
+0.1% (6.2 ms), self 0.0%</title><rect x="840.6" y="252" width="1.9" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:102
+0.1% (5.2 ms), self 0.0%</title><rect x="840.6" y="269" width="1.6" height="16" fill="#5b8ff9"/></g><g><title>buildQueryFromSourceParams  drizzle-orm/sql/sql.cjs:111
+0.1% (4.6 ms), self 0.0%</title><rect x="840.6" y="286" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/sql.cjs:124
+0.1% (3.5 ms), self 0.1%</title><rect x="840.6" y="303" width="1.0" height="16" fill="#5b8ff9"/></g><g><title>PostgresJsSession  drizzle-orm/postgres-js/session.cjs:101
+0.0% (1.5 ms), self 0.0%</title><rect x="844.7" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>keepPrepared  src/db/prepared.ts:2
+0.2% (7.0 ms), self 0.0%</title><rect x="846.2" y="167" width="2.2" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/db/prepared.ts:2
+0.1% (3.5 ms), self 0.1%</title><rect x="846.2" y="184" width="1.0" height="16" fill="#e8743b"/></g><g><title>__name  src/db/prepared.ts:2
+0.1% (2.3 ms), self 0.0%</title><rect x="847.5" y="184" width="0.5" height="16" fill="#e8743b"/></g><g><title>Sql  postgres/cjs/src/index.js:86
+0.0% (1.4 ms), self 0.0%</title><rect x="849.7" y="133" width="0.3" height="16" fill="#61c9a8"/></g><g><title>listClassCards  src/services/schedule/client-catalog.ts:2
+2.3% (99.7 ms), self 1.7%</title><rect x="852.0" y="99" width="35.9" height="16" fill="#e8743b"/><text x="855.0" y="111">listC</text></g><g><title>waitlistSummaries  src/services/waitlist/line.ts:2
+0.1% (5.3 ms), self 0.0%</title><rect x="852.0" y="116" width="1.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/services/waitlist/line.ts:2
+0.1% (2.7 ms), self 0.0%</title><rect x="852.0" y="133" width="0.7" height="16" fill="#e8743b"/></g><g><title>isEnabled  src/services/feature-flags.ts:2
+0.0% (1.5 ms), self 0.0%</title><rect x="852.0" y="150" width="0.3" height="16" fill="#e8743b"/></g><g><title>classCancelWindow  src/services/policy/cancel-window.ts:2
+0.0% (1.8 ms), self 0.0%</title><rect x="853.0" y="133" width="0.4" height="16" fill="#e8743b"/></g><g><title>resolveWindow  src/services/schedule/client-catalog.ts:2
+0.1% (5.2 ms), self 0.0%</title><rect x="853.9" y="116" width="1.6" height="16" fill="#e8743b"/></g><g><title>zonedInstant  src/services/schedule/series-dates.ts:2
+0.1% (4.4 ms), self 0.0%</title><rect x="853.9" y="133" width="1.3" height="16" fill="#e8743b"/></g><g><title>instantAt  src/lib/studio-time.ts:2
+0.1% (4.4 ms), self 0.0%</title><rect x="853.9" y="150" width="1.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/lib/studio-time.ts:2
+0.1% (4.0 ms), self 0.0%</title><rect x="853.9" y="167" width="1.2" height="16" fill="#e8743b"/></g><g><title>wallClockAsUtc  src/lib/studio-time.ts:2
+0.1% (4.0 ms), self 0.1%</title><rect x="853.9" y="184" width="1.2" height="16" fill="#e8743b"/></g><g><title>supportingInstructorsByClass  src/services/schedule/roster.ts:2
+0.1% (2.4 ms), self 0.0%</title><rect x="855.8" y="116" width="0.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/db/any-of.ts:2
+0.0% (1.3 ms), self 0.0%</title><rect x="855.8" y="133" width="0.3" height="16" fill="#e8743b"/></g><g><title>seatsOf  src/services/bookings/seats.ts:2
+0.0% (2.2 ms), self 0.0%</title><rect x="856.7" y="116" width="0.5" height="16" fill="#e8743b"/></g><g><title>join  drizzle-orm/sql/sql.cjs:347
+0.0% (1.9 ms), self 0.0%</title><rect x="857.5" y="116" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>countSeatsByClass  src/services/bookings/seats.ts:2
+0.0% (1.8 ms), self 0.0%</title><rect x="858.2" y="116" width="0.4" height="16" fill="#e8743b"/></g><g><title>get  src/db/schema/catalog.ts:2
+0.0% (1.6 ms), self 0.0%</title><rect x="858.8" y="116" width="0.3" height="16" fill="#e8743b"/></g><g><title>readSessionInGoodStanding  src/services/auth/better-auth.ts:2
+2.0% (88.0 ms), self 0.1%</title><rect x="888.2" y="99" width="31.7" height="16" fill="#e8743b"/><text x="891.2" y="111">readS</text></g><g><title>signedToken  src/services/auth/better-auth.ts:2
+1.0% (45.0 ms), self 0.2%</title><rect x="888.2" y="116" width="16.1" height="16" fill="#e8743b"/></g><g><title>createHmac  node:crypto:162
+0.6% (26.2 ms), self 0.1%</title><rect x="888.2" y="133" width="9.2" height="16" fill="#c9cdd4"/></g><g><title>Hmac  node:internal/crypto/hash:161
+0.5% (22.5 ms), self 0.1%</title><rect x="888.2" y="150" width="7.9" height="16" fill="#c9cdd4"/></g><g><title>init  native:0
+0.2% (9.5 ms), self 0.2%</title><rect x="888.2" y="167" width="3.1" height="16" fill="#c9cdd4"/></g><g><title>prepareSecretKey  node:internal/crypto/keys:669
+0.1% (4.9 ms), self 0.1%</title><rect x="891.7" y="167" width="1.5" height="16" fill="#c9cdd4"/></g><g><title>Hmac  native:0
+0.1% (2.8 ms), self 0.1%</title><rect x="893.5" y="167" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>wrappedFn  node:internal/errors:535
+0.0% (1.2 ms), self 0.0%</title><rect x="896.4" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>digest  node:internal/crypto/hash:180
+0.2% (6.7 ms), self 0.0%</title><rect x="897.8" y="133" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>digest  native:0
+0.1% (4.6 ms), self 0.1%</title><rect x="897.8" y="150" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>from  node:buffer:301
+0.1% (2.7 ms), self 0.0%</title><rect x="900.2" y="133" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>fromString  node:buffer:484
+0.0% (2.1 ms), self 0.0%</title><rect x="900.2" y="150" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>fromStringFast  node:buffer:451
+0.0% (2.1 ms), self 0.0%</title><rect x="900.2" y="167" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>write  node:buffer:688
+0.0% (1.2 ms), self 0.0%</title><rect x="900.2" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>sessionRow  src/services/auth/better-auth.ts:2
+0.8% (37.0 ms), self 0.2%</title><rect x="904.6" y="116" width="13.1" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.3% (12.4 ms), self 0.0%</title><rect x="904.6" y="133" width="4.2" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.3% (11.3 ms), self 0.0%</title><rect x="904.6" y="150" width="3.8" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.3% (11.3 ms), self 0.1%</title><rect x="904.6" y="167" width="3.8" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.1% (5.4 ms), self 0.0%</title><rect x="904.6" y="184" width="1.6" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.1% (4.8 ms), self 0.1%</title><rect x="904.6" y="201" width="1.4" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.1% (5.2 ms), self 0.0%</title><rect x="909.1" y="133" width="1.6" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (2.0 ms), self 0.0%</title><rect x="909.1" y="150" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (2.0 ms), self 0.0%</title><rect x="909.1" y="167" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.1 ms), self 0.0%</title><rect x="909.1" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  src/db/index.ts:2
+0.1% (3.1 ms), self 0.1%</title><rect x="911.0" y="133" width="0.8" height="16" fill="#e8743b"/></g><g><title>select  drizzle-orm/pg-core/db.cjs:180
+0.1% (3.0 ms), self 0.0%</title><rect x="912.2" y="133" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBuilder  drizzle-orm/pg-core/query-builders/select.cjs:52
+0.0% (1.3 ms), self 0.0%</title><rect x="912.2" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBuilder  drizzle-orm/pg-core/query-builders/select.cjs:45
+0.0% (1.3 ms), self 0.0%</title><rect x="912.2" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/pg-core/query-builders/select.cjs:137
+0.0% (1.4 ms), self 0.0%</title><rect x="913.2" y="133" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>extractUsedTable  drizzle-orm/pg-core/utils.cjs:85
+0.0% (1.4 ms), self 0.0%</title><rect x="913.2" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>update  node:internal/crypto/hash:132
+0.0% (1.2 ms), self 0.0%</title><rect x="918.1" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+1.6% (68.6 ms), self 0.1%</title><rect x="920.2" y="99" width="24.6" height="16" fill="#f0c05a"/></g><g><title>set res  hono/dist/cjs/context.js:141
+1.5% (66.4 ms), self 0.0%</title><rect x="920.2" y="116" width="23.8" height="16" fill="#f0c05a"/></g><g><title>get  @hono/node-server/dist/index.js:298
+1.2% (52.3 ms), self 0.0%</title><rect x="920.2" y="133" width="18.7" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+1.2% (52.3 ms), self 0.0%</title><rect x="920.2" y="150" width="18.7" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+1.2% (50.7 ms), self 0.1%</title><rect x="920.2" y="167" width="18.1" height="16" fill="#c9cdd4"/></g><g><title>extractBody  node:internal/deps/undici/undici:5639
+0.6% (28.2 ms), self 0.2%</title><rect x="920.2" y="184" width="10.0" height="16" fill="#c9cdd4"/></g><g><title>ReadableStream  node:internal/webstreams/readablestream:250
+0.4% (19.4 ms), self 0.0%</title><rect x="920.2" y="201" width="6.8" height="16" fill="#c9cdd4"/></g><g><title>setupReadableByteStreamControllerFromSource  node:internal/webstreams/readablestream:3300
+0.2% (9.8 ms), self 0.0%</title><rect x="920.2" y="218" width="3.3" height="16" fill="#c9cdd4"/></g><g><title>setupReadableByteStreamController  node:internal/webstreams/readablestream:3257
+0.2% (8.9 ms), self 0.2%</title><rect x="920.2" y="235" width="2.9" height="16" fill="#c9cdd4"/></g><g><title>createReadableStreamState  node:internal/webstreams/readablestream:1298
+0.1% (4.7 ms), self 0.1%</title><rect x="923.8" y="218" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>ReadableStream  node:internal/webstreams/readablestream:243
+0.1% (2.7 ms), self 0.1%</title><rect x="925.5" y="218" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>byteLength  node:buffer:775
+0.0% (1.5 ms), self 0.0%</title><rect x="927.3" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.0% (1.5 ms), self 0.0%</title><rect x="927.3" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/deps/undici/undici:3984
+0.2% (7.5 ms), self 0.1%</title><rect x="930.5" y="184" width="2.4" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.unsigned short  node:internal/deps/undici/undici:4075
+0.1% (3.4 ms), self 0.0%</title><rect x="930.5" y="201" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>webidl.util.ConvertToInt  node:internal/deps/undici/undici:3839
+0.1% (3.4 ms), self 0.1%</title><rect x="930.5" y="218" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.BodyInit  node:internal/deps/undici/undici:9755
+0.1% (5.8 ms), self 0.0%</title><rect x="933.2" y="184" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.XMLHttpRequestBodyInit  node:internal/deps/undici/undici:9737
+0.1% (5.8 ms), self 0.1%</title><rect x="933.2" y="201" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>initializeResponse  node:internal/deps/undici/undici:9684
+0.1% (4.1 ms), self 0.0%</title><rect x="935.3" y="184" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.1% (4.1 ms), self 0.0%</title><rect x="935.3" y="201" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.1% (4.1 ms), self 0.0%</title><rect x="935.3" y="218" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>append  node:internal/deps/undici/undici:9040
+0.1% (3.0 ms), self 0.1%</title><rect x="935.3" y="235" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>set  node:internal/deps/undici/undici:9253
+0.1% (6.1 ms), self 0.1%</title><rect x="939.2" y="133" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.ByteString  node:internal/deps/undici/undici:4044
+0.0% (1.3 ms), self 0.0%</title><rect x="939.2" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>createResponseInstance  hono/dist/cjs/context.js:33
+0.1% (5.5 ms), self 0.0%</title><rect x="941.4" y="133" width="1.7" height="16" fill="#f0c05a"/></g><g><title>_Response  @hono/node-server/dist/index.js:255
+0.1% (5.5 ms), self 0.0%</title><rect x="941.4" y="150" width="1.7" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+0.1% (5.5 ms), self 0.0%</title><rect x="941.4" y="167" width="1.7" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+0.1% (5.5 ms), self 0.0%</title><rect x="941.4" y="184" width="1.7" height="16" fill="#c9cdd4"/></g><g><title>initializeResponse  node:internal/deps/undici/undici:9684
+0.0% (2.0 ms), self 0.0%</title><rect x="941.4" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.0% (2.0 ms), self 0.0%</title><rect x="941.4" y="218" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.0% (2.0 ms), self 0.0%</title><rect x="941.4" y="235" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/deps/undici/undici:3984
+0.0% (1.7 ms), self 0.0%</title><rect x="942.2" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>next  node:internal/deps/undici/undici:4647
+0.0% (1.3 ms), self 0.0%</title><rect x="943.4" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>cors2  hono/dist/cjs/middleware/cors/index.js:56
+1.3% (55.6 ms), self 0.0%</title><rect x="945.1" y="99" width="19.9" height="16" fill="#f0c05a"/></g><g><title>header  hono/dist/cjs/context.js:235
+0.5% (21.2 ms), self 0.1%</title><rect x="945.1" y="116" width="7.4" height="16" fill="#f0c05a"/></g><g><title>createResponseInstance  hono/dist/cjs/context.js:33
+0.4% (15.8 ms), self 0.0%</title><rect x="945.1" y="133" width="5.4" height="16" fill="#f0c05a"/></g><g><title>_Response  @hono/node-server/dist/index.js:255
+0.4% (15.8 ms), self 0.0%</title><rect x="945.1" y="150" width="5.4" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+0.4% (15.8 ms), self 0.0%</title><rect x="945.1" y="167" width="5.4" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+0.3% (15.2 ms), self 0.1%</title><rect x="945.1" y="184" width="5.2" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/deps/undici/undici:3984
+0.1% (6.6 ms), self 0.1%</title><rect x="945.1" y="201" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.unsigned short  node:internal/deps/undici/undici:4075
+0.0% (1.2 ms), self 0.0%</title><rect x="945.1" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>webidl.util.ConvertToInt  node:internal/deps/undici/undici:3839
+0.0% (1.2 ms), self 0.0%</title><rect x="945.1" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>_Headers  node:internal/deps/undici/undici:9180
+0.1% (2.4 ms), self 0.1%</title><rect x="947.5" y="201" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>extractBody  node:internal/deps/undici/undici:5639
+0.0% (2.2 ms), self 0.0%</title><rect x="948.4" y="201" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>get locked  node:internal/webstreams/readablestream:303
+0.0% (1.5 ms), self 0.0%</title><rect x="948.4" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>isReadableStreamLocked  node:internal/webstreams/readablestream:1995
+0.0% (1.5 ms), self 0.0%</title><rect x="948.4" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>initializeResponse  node:internal/deps/undici/undici:9684
+0.0% (1.4 ms), self 0.0%</title><rect x="949.2" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.0% (1.4 ms), self 0.0%</title><rect x="949.2" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.0% (1.4 ms), self 0.0%</title><rect x="949.2" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.4% (18.2 ms), self 0.0%</title><rect x="952.9" y="116" width="6.3" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.4% (18.2 ms), self 0.0%</title><rect x="952.9" y="133" width="6.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+0.4% (17.4 ms), self 0.1%</title><rect x="952.9" y="150" width="6.0" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.2% (9.5 ms), self 0.0%</title><rect x="952.9" y="167" width="3.2" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.2% (9.5 ms), self 0.0%</title><rect x="952.9" y="184" width="3.2" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/app.ts:2
+0.2% (9.5 ms), self 0.0%</title><rect x="952.9" y="201" width="3.2" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/maintenance.ts:2
+0.2% (8.1 ms), self 0.0%</title><rect x="952.9" y="218" width="2.6" height="16" fill="#e8743b"/></g><g><title>currentMaintenance  src/services/platform/maintenance.ts:2
+0.2% (7.1 ms), self 0.2%</title><rect x="952.9" y="235" width="2.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/app.ts:2
+0.0% (1.4 ms), self 0.0%</title><rect x="955.8" y="218" width="0.3" height="16" fill="#e8743b"/></g><g><title>__name  src/middleware/compress.ts:2
+0.1% (2.6 ms), self 0.0%</title><rect x="956.3" y="167" width="0.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+0.0% (1.7 ms), self 0.0%</title><rect x="957.2" y="167" width="0.3" height="16" fill="#e8743b"/></g><g><title>set  hono/dist/cjs/middleware/cors/index.js:57
+0.4% (15.5 ms), self 0.0%</title><rect x="959.5" y="116" width="5.3" height="16" fill="#f0c05a"/></g><g><title>get headers  @hono/node-server/dist/index.js:276
+0.3% (14.9 ms), self 0.0%</title><rect x="959.5" y="133" width="5.1" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+0.3% (13.4 ms), self 0.0%</title><rect x="959.5" y="150" width="4.6" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+0.3% (13.4 ms), self 0.1%</title><rect x="959.5" y="167" width="4.6" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/deps/undici/undici:3984
+0.2% (7.4 ms), self 0.1%</title><rect x="959.5" y="184" width="2.4" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.unsigned short  node:internal/deps/undici/undici:4075
+0.0% (1.1 ms), self 0.0%</title><rect x="959.5" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>webidl.util.ConvertToInt  node:internal/deps/undici/undici:3839
+0.0% (1.1 ms), self 0.0%</title><rect x="959.5" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+1.2% (50.9 ms), self 0.1%</title><rect x="965.4" y="99" width="18.2" height="16" fill="#e8743b"/></g><g><title>_Response  @hono/node-server/dist/index.js:255
+0.5% (21.5 ms), self 0.0%</title><rect x="965.4" y="116" width="7.5" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+0.5% (21.5 ms), self 0.0%</title><rect x="965.4" y="133" width="7.5" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+0.5% (21.5 ms), self 0.1%</title><rect x="965.4" y="150" width="7.5" height="16" fill="#c9cdd4"/></g><g><title>extractBody  node:internal/deps/undici/undici:5639
+0.2% (9.8 ms), self 0.1%</title><rect x="965.4" y="167" width="3.3" height="16" fill="#c9cdd4"/></g><g><title>ReadableStream  node:internal/webstreams/readablestream:250
+0.1% (4.6 ms), self 0.0%</title><rect x="965.4" y="184" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>createReadableStreamState  node:internal/webstreams/readablestream:1298
+0.1% (3.4 ms), self 0.1%</title><rect x="965.4" y="201" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>setupReadableByteStreamControllerFromSource  node:internal/webstreams/readablestream:3300
+0.0% (1.2 ms), self 0.0%</title><rect x="966.6" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>setupReadableByteStreamController  node:internal/webstreams/readablestream:3257
+0.0% (1.2 ms), self 0.0%</title><rect x="966.6" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.BodyInit  node:internal/deps/undici/undici:9755
+0.1% (3.4 ms), self 0.0%</title><rect x="968.9" y="167" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.XMLHttpRequestBodyInit  node:internal/deps/undici/undici:9737
+0.1% (3.4 ms), self 0.0%</title><rect x="968.9" y="184" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.BufferSource  node:internal/deps/undici/undici:4144
+0.0% (1.8 ms), self 0.0%</title><rect x="968.9" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>initializeResponse  node:internal/deps/undici/undici:9684
+0.1% (3.0 ms), self 0.0%</title><rect x="970.2" y="167" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.1% (3.0 ms), self 0.0%</title><rect x="970.2" y="184" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.1% (3.0 ms), self 0.1%</title><rect x="970.2" y="201" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>webidl.converters.HeadersInit  node:internal/deps/undici/undici:9348
+0.0% (1.2 ms), self 0.0%</title><rect x="971.3" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>fn  node:internal/util:476
+0.4% (18.6 ms), self 0.0%</title><rect x="973.2" y="116" width="6.5" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/util:477
+0.4% (18.6 ms), self 0.0%</title><rect x="973.2" y="133" width="6.5" height="16" fill="#c9cdd4"/></g><g><title>asyncBufferWrapper  node:zlib:793
+0.4% (17.6 ms), self 0.0%</title><rect x="973.2" y="150" width="6.1" height="16" fill="#c9cdd4"/></g><g><title>zlibBuffer  node:zlib:114
+0.2% (9.5 ms), self 0.0%</title><rect x="973.2" y="167" width="3.1" height="16" fill="#c9cdd4"/></g><g><title>Writable.end  node:internal/streams/writable:808
+0.2% (8.8 ms), self 0.0%</title><rect x="973.2" y="184" width="2.9" height="16" fill="#c9cdd4"/></g><g><title>_write  node:internal/streams/writable:453
+0.2% (8.8 ms), self 0.0%</title><rect x="973.2" y="201" width="2.9" height="16" fill="#c9cdd4"/></g><g><title>from  node:buffer:301
+0.1% (6.5 ms), self 0.0%</title><rect x="973.2" y="218" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>fromString  node:buffer:484
+0.1% (6.5 ms), self 0.0%</title><rect x="973.2" y="235" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>fromStringFast  node:buffer:451
+0.1% (6.5 ms), self 0.0%</title><rect x="973.2" y="252" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>createFromString  node:buffer:478
+0.1% (6.5 ms), self 0.0%</title><rect x="973.2" y="269" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>write  node:buffer:639
+0.1% (3.7 ms), self 0.0%</title><rect x="973.2" y="286" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>utf8Write  node:internal/buffer:1054
+0.1% (3.7 ms), self 0.0%</title><rect x="973.2" y="303" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.1% (3.7 ms), self 0.1%</title><rect x="973.2" y="320" width="1.1" height="16" fill="#c9cdd4"/></g><g><title>allocUnsafeSlow  node:buffer:421
+0.0% (1.8 ms), self 0.0%</title><rect x="974.5" y="286" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>createUnsafeBuffer  node:internal/buffer:1082
+0.0% (1.8 ms), self 0.0%</title><rect x="974.5" y="303" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>writeOrBuffer  node:internal/streams/writable:548
+0.1% (2.3 ms), self 0.0%</title><rect x="975.5" y="218" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>Transform._write  node:internal/streams/transform:166
+0.1% (2.3 ms), self 0.0%</title><rect x="975.5" y="235" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>ZlibBase._transform  node:zlib:385
+0.1% (2.3 ms), self 0.0%</title><rect x="975.5" y="252" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>processChunk  node:zlib:492
+0.1% (2.3 ms), self 0.0%</title><rect x="975.5" y="269" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>write  native:0
+0.0% (1.3 ms), self 0.0%</title><rect x="975.5" y="286" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>Gzip  node:zlib:746
+0.2% (8.2 ms), self 0.0%</title><rect x="976.6" y="167" width="2.7" height="16" fill="#c9cdd4"/></g><g><title>Zlib  node:zlib:628
+0.2% (7.3 ms), self 0.0%</title><rect x="976.6" y="184" width="2.4" height="16" fill="#c9cdd4"/></g><g><title>ZlibBase  node:zlib:208
+0.1% (4.7 ms), self 0.0%</title><rect x="976.6" y="201" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>Transform  node:internal/streams/transform:82
+0.1% (4.7 ms), self 0.0%</title><rect x="976.6" y="218" width="1.4" height="16" fill="#c9cdd4"/></g><g><title>Duplex  node:internal/streams/duplex:64
+0.1% (3.5 ms), self 0.0%</title><rect x="976.6" y="235" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>WritableState  node:internal/streams/writable:304
+0.1% (3.5 ms), self 0.0%</title><rect x="976.6" y="252" width="1.0" height="16" fill="#c9cdd4"/></g><g><title>getHighWaterMark  node:internal/streams/state:33
+0.1% (2.8 ms), self 0.1%</title><rect x="976.6" y="269" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>init  native:0
+0.0% (1.4 ms), self 0.0%</title><rect x="978.3" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>Zlib  native:0
+0.0% (1.2 ms), self 0.0%</title><rect x="978.8" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>set res  hono/dist/cjs/context.js:141
+0.1% (2.5 ms), self 0.0%</title><rect x="979.9" y="116" width="0.6" height="16" fill="#f0c05a"/></g><g><title>createResponseInstance  hono/dist/cjs/context.js:33
+0.1% (2.5 ms), self 0.0%</title><rect x="979.9" y="133" width="0.6" height="16" fill="#f0c05a"/></g><g><title>_Response  @hono/node-server/dist/index.js:255
+0.1% (2.5 ms), self 0.0%</title><rect x="979.9" y="150" width="0.6" height="16" fill="#f0c05a"/></g><g><title>Response2  @hono/node-server/dist/index.js:251
+0.1% (2.5 ms), self 0.0%</title><rect x="979.9" y="167" width="0.6" height="16" fill="#f0c05a"/></g><g><title>_Response  node:internal/deps/undici/undici:9457
+0.1% (2.5 ms), self 0.0%</title><rect x="979.9" y="184" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/middleware/tenant.ts:2
+0.9% (41.1 ms), self 0.0%</title><rect x="983.9" y="99" width="14.6" height="16" fill="#e8743b"/></g><g><title>withTenant  src/db/index.ts:2
+0.8% (35.1 ms), self 0.0%</title><rect x="983.9" y="116" width="12.5" height="16" fill="#e8743b"/></g><g><title>transaction  drizzle-orm/pg-core/db.cjs:307
+0.8% (35.1 ms), self 0.0%</title><rect x="983.9" y="133" width="12.5" height="16" fill="#5b8ff9"/></g><g><title>transaction  drizzle-orm/postgres-js/session.cjs:133
+0.8% (34.2 ms), self 0.0%</title><rect x="983.9" y="150" width="12.1" height="16" fill="#5b8ff9"/></g><g><title>Object.assign  src/db/prepared.ts:2
+0.8% (33.1 ms), self 0.0%</title><rect x="983.9" y="167" width="11.7" height="16" fill="#e8743b"/></g><g><title>begin  postgres/cjs/src/index.js:234
+0.7% (32.2 ms), self 0.1%</title><rect x="983.9" y="184" width="11.4" height="16" fill="#61c9a8"/></g><g><title>sql.unsafe  src/db/prepared.ts:2
+0.4% (16.1 ms), self 0.2%</title><rect x="983.9" y="201" width="5.6" height="16" fill="#e8743b"/></g><g><title>unsafe  postgres/cjs/src/index.js:119
+0.2% (8.0 ms), self 0.0%</title><rect x="983.9" y="218" width="2.6" height="16" fill="#61c9a8"/></g><g><title>Query  postgres/cjs/src/query.js:7
+0.2% (8.0 ms), self 0.2%</title><rect x="983.9" y="235" width="2.6" height="16" fill="#61c9a8"/></g><g><title>execute  postgres/cjs/src/query.js:143
+0.1% (5.5 ms), self 0.1%</title><rect x="989.7" y="201" width="1.7" height="16" fill="#61c9a8"/></g><g><title>handle  postgres/cjs/src/query.js:139
+0.0% (2.1 ms), self 0.0%</title><rect x="989.7" y="218" width="0.4" height="16" fill="#61c9a8"/></g><g><title>Queue  postgres/cjs/src/queue.js:3
+0.1% (4.0 ms), self 0.1%</title><rect x="991.7" y="201" width="1.1" height="16" fill="#61c9a8"/></g><g><title>handle  postgres/cjs/src/query.js:139
+0.1% (3.1 ms), self 0.1%</title><rect x="993.2" y="201" width="0.8" height="16" fill="#61c9a8"/></g><g><title>set  hono/dist/cjs/context.js:264
+0.0% (2.2 ms), self 0.0%</title><rect x="996.6" y="116" width="0.5" height="16" fill="#f0c05a"/></g><g><title>setLogContext  src/shared/logger.ts:2
+0.0% (2.0 ms), self 0.0%</title><rect x="997.4" y="116" width="0.4" height="16" fill="#e8743b"/></g><g><title>loadCommon  src/services/workshops/catalog.ts:2
+0.6% (28.3 ms), self 0.4%</title><rect x="998.8" y="99" width="10.0" height="16" fill="#e8743b"/></g><g><title>confirmedPlacesByDay  src/services/workshops/capacity.ts:2
+0.1% (5.2 ms), self 0.0%</title><rect x="998.8" y="116" width="1.6" height="16" fill="#e8743b"/></g><g><title>inArray  drizzle-orm/sql/expressions/conditions.cjs:111
+0.0% (1.9 ms), self 0.0%</title><rect x="998.8" y="133" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>get  src/services/packages/promotions.ts:2
+0.1% (3.4 ms), self 0.1%</title><rect x="1000.7" y="116" width="0.9" height="16" fill="#e8743b"/></g><g><title>tierHasRoom  src/services/workshops/capacity.ts:2
+0.0% (2.0 ms), self 0.0%</title><rect x="1001.9" y="116" width="0.4" height="16" fill="#e8743b"/></g><g><title>getClassDetail  src/services/schedule/client-catalog.ts:2
+0.6% (27.6 ms), self 0.1%</title><rect x="1009.1" y="99" width="9.7" height="16" fill="#e8743b"/></g><g><title>waitlistSummaries  src/services/waitlist/line.ts:2
+0.2% (8.4 ms), self 0.0%</title><rect x="1009.1" y="116" width="2.7" height="16" fill="#e8743b"/></g><g><title>classCancelWindow  src/services/policy/cancel-window.ts:2
+0.2% (8.4 ms), self 0.0%</title><rect x="1009.1" y="133" width="2.7" height="16" fill="#e8743b"/></g><g><title>readCancellationPolicy  src/services/policy/evaluate-cancellation.ts:2
+0.2% (8.4 ms), self 0.0%</title><rect x="1009.1" y="150" width="2.7" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.2% (7.2 ms), self 0.0%</title><rect x="1009.1" y="167" width="2.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.2% (7.2 ms), self 0.0%</title><rect x="1009.1" y="184" width="2.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.2% (7.2 ms), self 0.1%</title><rect x="1009.1" y="201" width="2.3" height="16" fill="#5b8ff9"/></g><g><title>extractUsedTable  drizzle-orm/pg-core/utils.cjs:85
+0.0% (1.2 ms), self 0.0%</title><rect x="1009.1" y="218" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.2 ms), self 0.0%</title><rect x="1009.1" y="235" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (1.2 ms), self 0.0%</title><rect x="1011.7" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.2 ms), self 0.0%</title><rect x="1011.7" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (1.2 ms), self 0.0%</title><rect x="1011.7" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.2 ms), self 0.0%</title><rect x="1011.7" y="218" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>countSeats  src/services/bookings/seats.ts:2
+0.2% (6.8 ms), self 0.0%</title><rect x="1012.1" y="116" width="2.2" height="16" fill="#e8743b"/></g><g><title>countSeatsByClass  src/services/bookings/seats.ts:2
+0.2% (6.8 ms), self 0.1%</title><rect x="1012.1" y="133" width="2.2" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.0% (1.9 ms), self 0.0%</title><rect x="1012.1" y="150" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.0% (1.9 ms), self 0.0%</title><rect x="1012.1" y="167" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.0% (1.9 ms), self 0.0%</title><rect x="1012.1" y="184" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>classCancelWindow  src/services/policy/cancel-window.ts:2
+0.1% (4.7 ms), self 0.0%</title><rect x="1014.6" y="116" width="1.4" height="16" fill="#e8743b"/></g><g><title>readCancellationPolicy  src/services/policy/evaluate-cancellation.ts:2
+0.1% (4.7 ms), self 0.0%</title><rect x="1014.6" y="133" width="1.4" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (3.1 ms), self 0.0%</title><rect x="1014.6" y="150" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (3.1 ms), self 0.0%</title><rect x="1014.6" y="167" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (3.1 ms), self 0.1%</title><rect x="1014.6" y="184" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>namedClassRule  src/services/schedule/package-rules.ts:2
+0.1% (2.4 ms), self 0.0%</title><rect x="1016.3" y="116" width="0.6" height="16" fill="#e8743b"/></g><g><title>readClassRule  src/services/schedule/package-rules.ts:2
+0.0% (1.7 ms), self 0.0%</title><rect x="1016.3" y="133" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/logger.ts:2
+0.6% (25.1 ms), self 0.1%</title><rect x="1019.1" y="99" width="8.8" height="16" fill="#e8743b"/></g><g><title>LOG  pino/lib/tools.js:47
+0.5% (20.6 ms), self 0.0%</title><rect x="1019.1" y="116" width="7.2" height="16" fill="#f0c05a"/></g><g><title>write  pino/lib/proto.js:206
+0.4% (18.7 ms), self 0.1%</title><rect x="1019.1" y="133" width="6.5" height="16" fill="#f0c05a"/></g><g><title>write  sonic-boom/index.js:306
+0.2% (6.8 ms), self 0.0%</title><rect x="1019.1" y="150" width="2.2" height="16" fill="#f0c05a"/></g><g><title>actualWrite  sonic-boom/index.js:636
+0.1% (4.8 ms), self 0.0%</title><rect x="1019.1" y="167" width="1.5" height="16" fill="#f0c05a"/></g><g><title>write  node:fs:806
+0.1% (4.8 ms), self 0.0%</title><rect x="1019.1" y="184" width="1.5" height="16" fill="#c9cdd4"/></g><g><title>FSReqCallback  native:0
+0.1% (2.7 ms), self 0.1%</title><rect x="1019.1" y="201" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>writeString  native:0
+0.0% (2.1 ms), self 0.0%</title><rect x="1020.1" y="201" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>byteLength  node:buffer:775
+0.0% (1.3 ms), self 0.0%</title><rect x="1020.9" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.0% (1.3 ms), self 0.0%</title><rect x="1020.9" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>asJson  pino/lib/tools.js:123
+0.1% (5.3 ms), self 0.1%</title><rect x="1021.6" y="150" width="1.6" height="16" fill="#f0c05a"/></g><g><title>_asJson  pino/lib/tools.js:144
+0.0% (1.4 ms), self 0.0%</title><rect x="1021.6" y="167" width="0.3" height="16" fill="#f0c05a"/></g><g><title>epochTime  pino/lib/time.js:5
+0.1% (3.4 ms), self 0.1%</title><rect x="1023.5" y="150" width="0.9" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono-rate-limiter/index.cjs.js:1
+0.4% (19.4 ms), self 0.1%</title><rect x="1028.2" y="99" width="6.7" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.2% (9.9 ms), self 0.0%</title><rect x="1028.2" y="116" width="3.3" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.2% (9.9 ms), self 0.0%</title><rect x="1028.2" y="133" width="3.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/app.ts:2
+0.2% (9.3 ms), self 0.0%</title><rect x="1028.2" y="150" width="3.1" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/tenant.ts:2
+0.1% (3.8 ms), self 0.0%</title><rect x="1028.2" y="167" width="1.1" height="16" fill="#e8743b"/></g><g><title>resolveTenantBySlug  src/services/tenants/tenants.ts:2
+0.0% (1.5 ms), self 0.0%</title><rect x="1028.2" y="184" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/app.ts:2
+0.1% (3.6 ms), self 0.1%</title><rect x="1029.6" y="167" width="1.0" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono-rate-limiter/index.cjs.js:1
+0.1% (2.6 ms), self 0.0%</title><rect x="1031.8" y="116" width="0.7" height="16" fill="#f0c05a"/></g><g><title>header  hono/dist/cjs/context.js:235
+0.0% (2.0 ms), self 0.0%</title><rect x="1031.8" y="133" width="0.4" height="16" fill="#f0c05a"/></g><g><title>set  node:internal/deps/undici/undici:9253
+0.0% (2.0 ms), self 0.0%</title><rect x="1031.8" y="150" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>r  hono-rate-limiter/index.cjs.js:1
+0.0% (1.1 ms), self 0.0%</title><rect x="1032.8" y="116" width="0.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/app.ts:2
+0.0% (1.1 ms), self 0.0%</title><rect x="1032.8" y="133" width="0.3" height="16" fill="#e8743b"/></g><g><title>header  hono/dist/cjs/request.js:95
+0.0% (1.1 ms), self 0.0%</title><rect x="1032.8" y="150" width="0.3" height="16" fill="#f0c05a"/></g><g><title>get  node:internal/deps/undici/undici:9223
+0.0% (1.1 ms), self 0.0%</title><rect x="1032.8" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/deps/undici/undici:9091
+0.0% (1.1 ms), self 0.0%</title><rect x="1032.8" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>listActiveWorkshopCards  src/services/workshops/catalog.ts:2
+0.4% (18.3 ms), self 0.0%</title><rect x="1035.3" y="99" width="6.3" height="16" fill="#e8743b"/></g><g><title>loadCommon  src/services/workshops/catalog.ts:2
+0.3% (11.6 ms), self 0.0%</title><rect x="1035.3" y="116" width="3.9" height="16" fill="#e8743b"/></g><g><title>listActivePromotionsFor  src/services/packages/promotions.ts:2
+0.1% (3.7 ms), self 0.0%</title><rect x="1035.3" y="133" width="1.1" height="16" fill="#e8743b"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.0% (2.1 ms), self 0.0%</title><rect x="1035.3" y="150" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.0% (2.1 ms), self 0.0%</title><rect x="1035.3" y="167" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/index.cjs:10
+0.0% (2.1 ms), self 0.0%</title><rect x="1035.3" y="184" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/conditions.cjs:14
+0.0% (2.1 ms), self 0.0%</title><rect x="1035.3" y="201" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>inArray  drizzle-orm/sql/expressions/conditions.cjs:111
+0.1% (3.3 ms), self 0.1%</title><rect x="1036.6" y="133" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (3.2 ms), self 0.0%</title><rect x="1037.8" y="133" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (3.2 ms), self 0.0%</title><rect x="1037.8" y="150" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (3.2 ms), self 0.1%</title><rect x="1037.8" y="167" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>loadInstructorRolesByWorkshop  src/services/workshops/catalog.ts:2
+0.1% (2.7 ms), self 0.0%</title><rect x="1039.5" y="116" width="0.7" height="16" fill="#e8743b"/></g><g><title>readRosters  src/services/schedule/roster.ts:2
+0.0% (1.9 ms), self 0.0%</title><rect x="1039.5" y="133" width="0.4" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.0% (1.4 ms), self 0.0%</title><rect x="1040.5" y="116" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>listClientPackages  src/services/packages/entitlements.ts:2
+0.4% (18.1 ms), self 0.0%</title><rect x="1041.9" y="99" width="6.3" height="16" fill="#e8743b"/></g><g><title>withRefundInProgress  src/services/packages/ledger.ts:2
+0.4% (17.2 ms), self 0.0%</title><rect x="1041.9" y="116" width="5.9" height="16" fill="#e8743b"/></g><g><title>packagesBeingRefunded  src/services/packages/ledger.ts:2
+0.4% (17.2 ms), self 0.0%</title><rect x="1041.9" y="133" width="5.9" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/services/billing/balance.ts:2
+0.3% (11.9 ms), self 0.0%</title><rect x="1041.9" y="150" width="4.0" height="16" fill="#e8743b"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.2% (10.3 ms), self 0.2%</title><rect x="1041.9" y="167" width="3.4" height="16" fill="#5b8ff9"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (2.3 ms), self 0.0%</title><rect x="1046.2" y="150" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (2.3 ms), self 0.0%</title><rect x="1046.2" y="167" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (2.3 ms), self 0.0%</title><rect x="1046.2" y="184" width="0.5" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (1.3 ms), self 0.0%</title><rect x="1047.1" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>promiseBeforeHook  node:internal/async_hooks:346
+0.3% (14.0 ms), self 0.3%</title><rect x="1048.5" y="99" width="4.8" height="16" fill="#c9cdd4"/></g><g><title>listClassBookings  src/services/bookings/list.ts:2
+0.3% (13.5 ms), self 0.0%</title><rect x="1053.6" y="99" width="4.6" height="16" fill="#e8743b"/></g><g><title>classCancelWindow  src/services/policy/cancel-window.ts:2
+0.2% (10.6 ms), self 0.0%</title><rect x="1053.6" y="116" width="3.6" height="16" fill="#e8743b"/></g><g><title>readCancellationPolicy  src/services/policy/evaluate-cancellation.ts:2
+0.2% (10.6 ms), self 0.1%</title><rect x="1053.6" y="133" width="3.6" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (5.0 ms), self 0.0%</title><rect x="1053.6" y="150" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (5.0 ms), self 0.0%</title><rect x="1053.6" y="167" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (5.0 ms), self 0.1%</title><rect x="1053.6" y="184" width="1.5" height="16" fill="#5b8ff9"/></g><g><title>getTableLikeName  drizzle-orm/utils.cjs:147
+0.0% (1.6 ms), self 0.0%</title><rect x="1053.6" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.6 ms), self 0.0%</title><rect x="1053.6" y="218" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (1.6 ms), self 0.0%</title><rect x="1055.4" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.6 ms), self 0.0%</title><rect x="1055.4" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (1.6 ms), self 0.0%</title><rect x="1055.4" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.6 ms), self 0.0%</title><rect x="1055.4" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>then  postgres/cjs/src/query.js:148
+0.3% (13.3 ms), self 0.2%</title><rect x="1058.4" y="99" width="4.5" height="16" fill="#61c9a8"/></g><g><title>handle  postgres/cjs/src/query.js:139
+0.2% (6.7 ms), self 0.0%</title><rect x="1058.4" y="116" width="2.1" height="16" fill="#61c9a8"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.2% (6.7 ms), self 0.0%</title><rect x="1058.4" y="133" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>emitInitScript  node:internal/async_hooks:503
+0.1% (6.2 ms), self 0.0%</title><rect x="1058.4" y="150" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>emitInitNative  node:internal/async_hooks:192
+0.1% (6.2 ms), self 0.0%</title><rect x="1058.4" y="167" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>init  node:internal/async_local_storage/async_hooks:20
+0.1% (6.2 ms), self 0.0%</title><rect x="1058.4" y="184" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>_propagate  node:internal/async_local_storage/async_hooks:64
+0.1% (6.2 ms), self 0.1%</title><rect x="1058.4" y="201" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/routes/client/bookings.ts:2
+0.2% (10.0 ms), self 0.0%</title><rect x="1063.3" y="99" width="3.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+0.2% (6.8 ms), self 0.1%</title><rect x="1063.3" y="116" width="2.2" height="16" fill="#e8743b"/></g><g><title>body  hono/dist/cjs/context.js:365
+0.0% (1.9 ms), self 0.0%</title><rect x="1063.3" y="133" width="0.4" height="16" fill="#f0c05a"/></g><g><title>#newResponse  hono/dist/cjs/context.js:301
+0.0% (1.9 ms), self 0.0%</title><rect x="1063.3" y="150" width="0.4" height="16" fill="#f0c05a"/></g><g><title>bookingRow  src/routes/client/bookings.ts:2
+0.1% (3.2 ms), self 0.1%</title><rect x="1065.7" y="116" width="0.9" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/db/index.ts:2
+0.2% (9.2 ms), self 0.0%</title><rect x="1066.9" y="99" width="3.1" height="16" fill="#e8743b"/></g><g><title>run  node:internal/async_local_storage/async_hooks:77
+0.2% (7.9 ms), self 0.0%</title><rect x="1066.9" y="116" width="2.6" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/middleware/tenant.ts:2
+0.2% (7.9 ms), self 0.0%</title><rect x="1066.9" y="133" width="2.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.2% (7.9 ms), self 0.0%</title><rect x="1066.9" y="150" width="2.6" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.2% (7.0 ms), self 0.0%</title><rect x="1066.9" y="167" width="2.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/middleware/require-active-tenant.ts:2
+0.1% (5.4 ms), self 0.1%</title><rect x="1066.9" y="184" width="1.6" height="16" fill="#e8743b"/></g><g><title>loadTenantById  src/services/tenants/tenants.ts:2
+0.0% (1.6 ms), self 0.0%</title><rect x="1066.9" y="201" width="0.3" height="16" fill="#e8743b"/></g><g><title>memoisedTenant  src/services/tenants/tenants.ts:2
+0.0% (1.6 ms), self 0.0%</title><rect x="1066.9" y="218" width="0.3" height="16" fill="#e8743b"/></g><g><title>scope  postgres/cjs/src/index.js:251
+0.2% (7.7 ms), self 0.1%</title><rect x="1070.3" y="99" width="2.5" height="16" fill="#61c9a8"/></g><g><title>sql  postgres/cjs/src/index.js:110
+0.0% (1.7 ms), self 0.0%</title><rect x="1070.3" y="116" width="0.3" height="16" fill="#61c9a8"/></g><g><title>Query  postgres/cjs/src/query.js:7
+0.0% (1.7 ms), self 0.0%</title><rect x="1070.3" y="133" width="0.3" height="16" fill="#61c9a8"/></g><g><title>(anonymous)  hono/dist/cjs/validator/validator.js:30
+0.2% (7.4 ms), self 0.0%</title><rect x="1073.1" y="99" width="2.4" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.2% (7.4 ms), self 0.0%</title><rect x="1073.1" y="116" width="2.4" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.2% (7.4 ms), self 0.0%</title><rect x="1073.1" y="133" width="2.4" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/routes/client/catalog.ts:2
+0.1% (4.6 ms), self 0.0%</title><rect x="1073.1" y="150" width="1.4" height="16" fill="#e8743b"/></g><g><title>getClassDetail  src/services/schedule/client-catalog.ts:2
+0.1% (2.9 ms), self 0.1%</title><rect x="1073.1" y="167" width="0.8" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/routes/client/receipts.ts:2
+0.1% (2.8 ms), self 0.0%</title><rect x="1074.8" y="150" width="0.7" height="16" fill="#e8743b"/></g><g><title>listMemberReceipts  src/services/receipts/read.ts:2
+0.1% (2.8 ms), self 0.0%</title><rect x="1074.8" y="167" width="0.7" height="16" fill="#e8743b"/></g><g><title>receiptsWhere  src/services/receipts/read.ts:2
+0.1% (2.8 ms), self 0.0%</title><rect x="1074.8" y="184" width="0.7" height="16" fill="#e8743b"/></g><g><title>getClientEntitlements  src/services/packages/entitlements.ts:2
+0.2% (7.2 ms), self 0.0%</title><rect x="1075.8" y="99" width="2.3" height="16" fill="#e8743b"/></g><g><title>readCrossLocationRateSgd  src/services/packages/purchase.ts:2
+0.1% (6.6 ms), self 0.1%</title><rect x="1075.8" y="116" width="2.1" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.0% (1.2 ms), self 0.0%</title><rect x="1075.8" y="133" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.0% (1.2 ms), self 0.0%</title><rect x="1075.8" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.0% (1.2 ms), self 0.0%</title><rect x="1075.8" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>extractUsedTable  drizzle-orm/pg-core/utils.cjs:85
+0.0% (1.2 ms), self 0.0%</title><rect x="1075.8" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  src/middleware/require-active-tenant.ts:2
+0.2% (7.1 ms), self 0.0%</title><rect x="1078.4" y="99" width="2.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.1% (5.1 ms), self 0.0%</title><rect x="1078.4" y="116" width="1.5" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.1% (5.1 ms), self 0.0%</title><rect x="1078.4" y="133" width="1.5" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  src/middleware/client-auth.ts:2
+0.1% (4.3 ms), self 0.1%</title><rect x="1078.4" y="150" width="1.3" height="16" fill="#e8743b"/></g><g><title>candidatePackages  src/services/bookings/book.ts:2
+0.2% (6.6 ms), self 0.0%</title><rect x="1080.9" y="99" width="2.1" height="16" fill="#e8743b"/></g><g><title>withRefundInProgress  src/services/packages/ledger.ts:2
+0.2% (6.6 ms), self 0.0%</title><rect x="1080.9" y="116" width="2.1" height="16" fill="#e8743b"/></g><g><title>packagesBeingRefunded  src/services/packages/ledger.ts:2
+0.2% (6.6 ms), self 0.0%</title><rect x="1080.9" y="133" width="2.1" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (3.9 ms), self 0.0%</title><rect x="1080.9" y="150" width="1.1" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (3.9 ms), self 0.0%</title><rect x="1080.9" y="167" width="1.1" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (3.9 ms), self 0.1%</title><rect x="1080.9" y="184" width="1.1" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/index.cjs:10
+0.0% (1.3 ms), self 0.0%</title><rect x="1082.4" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/index.cjs:10
+0.0% (1.3 ms), self 0.0%</title><rect x="1082.4" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/index.cjs:10
+0.0% (1.3 ms), self 0.0%</title><rect x="1082.4" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>get  drizzle-orm/sql/expressions/conditions.cjs:14
+0.0% (1.3 ms), self 0.0%</title><rect x="1082.4" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>r  hono-rate-limiter/index.cjs.js:1
+0.1% (6.4 ms), self 0.1%</title><rect x="1083.3" y="99" width="2.0" height="16" fill="#f0c05a"/></g><g><title>increment  hono-rate-limiter/index.cjs.js:1
+0.1% (2.4 ms), self 0.0%</title><rect x="1083.3" y="116" width="0.6" height="16" fill="#f0c05a"/></g><g><title>getClient  hono-rate-limiter/index.cjs.js:1
+0.1% (2.4 ms), self 0.1%</title><rect x="1083.3" y="133" width="0.6" height="16" fill="#f0c05a"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.2 ms), self 0.0%</title><rect x="1084.2" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>memberPackagesForClass  src/services/bookings/book.ts:2
+0.1% (6.0 ms), self 0.0%</title><rect x="1085.7" y="99" width="1.9" height="16" fill="#e8743b"/></g><g><title>classifyForClass  src/services/bookings/book.ts:2
+0.1% (6.0 ms), self 0.0%</title><rect x="1085.7" y="116" width="1.9" height="16" fill="#e8743b"/></g><g><title>candidatePackages  src/services/bookings/book.ts:2
+0.1% (6.0 ms), self 0.0%</title><rect x="1085.7" y="133" width="1.9" height="16" fill="#e8743b"/></g><g><title>and  drizzle-orm/sql/expressions/conditions.cjs:64
+0.1% (2.9 ms), self 0.0%</title><rect x="1085.7" y="150" width="0.8" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/sql/expressions/conditions.cjs:66
+0.0% (1.8 ms), self 0.0%</title><rect x="1085.7" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (2.1 ms), self 0.0%</title><rect x="1086.7" y="150" width="0.4" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.1 ms), self 0.0%</title><rect x="1086.7" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (1.1 ms), self 0.0%</title><rect x="1086.7" y="184" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.1 ms), self 0.0%</title><rect x="1086.7" y="201" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>promiseAfterHook  node:internal/async_hooks:353
+0.1% (5.0 ms), self 0.1%</title><rect x="1087.9" y="99" width="1.5" height="16" fill="#c9cdd4"/></g><g><title>secureHeaders2  hono/dist/cjs/middleware/secure-headers/secure-headers.js:105
+0.1% (4.3 ms), self 0.0%</title><rect x="1089.7" y="99" width="1.3" height="16" fill="#f0c05a"/></g><g><title>setHeaders  hono/dist/cjs/middleware/secure-headers/secure-headers.js:189
+0.1% (2.6 ms), self 0.0%</title><rect x="1089.7" y="116" width="0.6" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono/dist/cjs/middleware/secure-headers/secure-headers.js:190
+0.0% (1.9 ms), self 0.0%</title><rect x="1089.7" y="133" width="0.4" height="16" fill="#f0c05a"/></g><g><title>listMemberReceipts  src/services/receipts/read.ts:2
+0.1% (3.7 ms), self 0.0%</title><rect x="1091.2" y="99" width="1.1" height="16" fill="#e8743b"/></g><g><title>receiptsPage  src/services/receipts/read.ts:2
+0.1% (3.2 ms), self 0.0%</title><rect x="1091.2" y="116" width="0.9" height="16" fill="#e8743b"/></g><g><title>from  drizzle-orm/pg-core/query-builders/select.cjs:73
+0.1% (2.8 ms), self 0.0%</title><rect x="1091.2" y="133" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>PgSelectBase  drizzle-orm/pg-core/query-builders/select.cjs:786
+0.1% (2.8 ms), self 0.0%</title><rect x="1091.2" y="150" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>PgSelectQueryBuilderBase  drizzle-orm/pg-core/query-builders/select.cjs:112
+0.1% (2.8 ms), self 0.0%</title><rect x="1091.2" y="167" width="0.7" height="16" fill="#5b8ff9"/></g><g><title>sessionRow  src/services/auth/better-auth.ts:2
+0.1% (3.5 ms), self 0.1%</title><rect x="1092.6" y="99" width="1.0" height="16" fill="#e8743b"/></g><g><title>listClassPackages  src/services/packages/class-packages.ts:2
+0.1% (3.3 ms), self 0.0%</title><rect x="1093.9" y="99" width="0.9" height="16" fill="#e8743b"/></g><g><title>eq  drizzle-orm/sql/expressions/conditions.cjs:58
+0.0% (1.4 ms), self 0.0%</title><rect x="1093.9" y="116" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>sql  drizzle-orm/sql/sql.cjs:324
+0.0% (1.4 ms), self 0.0%</title><rect x="1093.9" y="133" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>SQL  drizzle-orm/sql/sql.cjs:80
+0.0% (1.4 ms), self 0.0%</title><rect x="1093.9" y="150" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>is  drizzle-orm/entity.cjs:28
+0.0% (1.4 ms), self 0.0%</title><rect x="1093.9" y="167" width="0.3" height="16" fill="#5b8ff9"/></g><g><title>(anonymous)  drizzle-orm/postgres-js/session.cjs:67
+0.1% (3.3 ms), self 0.1%</title><rect x="1095.1" y="99" width="0.9" height="16" fill="#5b8ff9"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (2.9 ms), self 0.0%</title><rect x="1096.3" y="99" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>trackPromise  node:internal/async_hooks:314
+0.0% (2.0 ms), self 0.0%</title><rect x="1096.3" y="116" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>getOrSetAsyncId  node:internal/async_hooks:429
+0.0% (2.0 ms), self 0.0%</title><rect x="1096.3" y="133" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>countSeatsByClass  src/services/bookings/seats.ts:2
+0.1% (2.9 ms), self 0.1%</title><rect x="1097.3" y="99" width="0.7" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/maintenance.ts:2
+0.1% (2.8 ms), self 0.0%</title><rect x="1098.4" y="99" width="0.7" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+0.0% (1.2 ms), self 0.0%</title><rect x="1098.4" y="116" width="0.3" height="16" fill="#f0c05a"/></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+0.0% (1.2 ms), self 0.0%</title><rect x="1098.4" y="133" width="0.3" height="16" fill="#f0c05a"/></g><g><title>(anonymous)  hono-rate-limiter/index.cjs.js:1
+0.0% (1.2 ms), self 0.0%</title><rect x="1098.4" y="150" width="0.3" height="16" fill="#f0c05a"/></g><g><title>set  hono/dist/cjs/context.js:264
+0.1% (2.7 ms), self 0.1%</title><rect x="1099.4" y="99" width="0.7" height="16" fill="#f0c05a"/></g><g><title>classifyForClass  src/services/bookings/book.ts:2
+0.1% (2.4 ms), self 0.0%</title><rect x="1100.4" y="99" width="0.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/routes/client/receipts.ts:2
+0.1% (2.4 ms), self 0.0%</title><rect x="1101.3" y="99" width="0.6" height="16" fill="#e8743b"/></g><g><title>(anonymous)  src/middleware/compress.ts:2
+0.0% (1.2 ms), self 0.0%</title><rect x="1101.3" y="116" width="0.3" height="16" fill="#e8743b"/></g><g><title>withTenant  src/db/index.ts:2
+0.0% (1.9 ms), self 0.0%</title><rect x="1102.1" y="99" width="0.4" height="16" fill="#e8743b"/></g><g><title>loadInstructorRolesByWorkshop  src/services/workshops/catalog.ts:2
+0.0% (1.8 ms), self 0.0%</title><rect x="1102.8" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>lineupsOf  src/services/schedule/lineup.ts:2
+0.0% (1.8 ms), self 0.0%</title><rect x="1102.8" y="116" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  hono/dist/cjs/hono-base.js:327
+0.0% (1.8 ms), self 0.0%</title><rect x="1103.5" y="99" width="0.3" height="16" fill="#f0c05a"/></g><g><title>receiptsPage  src/services/receipts/read.ts:2
+0.0% (1.7 ms), self 0.0%</title><rect x="1104.1" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>(anonymous)  node:internal/webstreams/readablestream:3291
+0.0% (1.6 ms), self 0.0%</title><rect x="1104.7" y="99" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>readableByteStreamControllerCallPullIfNeeded  node:internal/webstreams/readablestream:3135
+0.0% (1.6 ms), self 0.0%</title><rect x="1104.7" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  src/middleware/audit.ts:2
+0.0% (1.6 ms), self 0.0%</title><rect x="1105.3" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>supportingInstructorsByClass  src/services/schedule/roster.ts:2
+0.0% (1.5 ms), self 0.0%</title><rect x="1105.9" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>listForClient  src/services/waitlist/line.ts:2
+0.0% (1.4 ms), self 0.0%</title><rect x="1106.4" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>readRosters  src/services/schedule/roster.ts:2
+0.0% (1.3 ms), self 0.0%</title><rect x="1106.9" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>runMicrotask  node:internal/process/task_queues:145
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.4" y="99" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>runInAsyncScope  node:async_hooks:207
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.4" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/process/task_queues:146
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.4" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/deps/undici/undici:5652
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.4" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>readableStreamClose  node:internal/deps/undici/undici:4778
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.4" y="167" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>readBookableClass  src/services/bookings/book.ts:2
+0.0% (1.2 ms), self 0.0%</title><rect x="1107.8" y="99" width="0.3" height="16" fill="#e8743b"/></g><g><title>processPromiseRejections  node:internal/process/promises:439
+0.6% (26.1 ms), self 0.5%</title><rect x="1156.4" y="82" width="9.2" height="16" fill="#c9cdd4"/></g><g><title>SafeMap  node:internal/per_context/primordials:408
+0.0% (2.1 ms), self 0.0%</title><rect x="1156.4" y="99" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>afterWriteTick  node:internal/streams/writable:693
+0.5% (22.4 ms), self 0.0%</title><rect x="1165.9" y="82" width="7.9" height="16" fill="#c9cdd4"/></g><g><title>afterWrite  node:internal/streams/writable:699
+0.5% (21.7 ms), self 0.0%</title><rect x="1165.9" y="99" width="7.6" height="16" fill="#c9cdd4"/></g><g><title>callback  node:internal/streams/writable:764
+0.5% (21.7 ms), self 0.0%</title><rect x="1165.9" y="116" width="7.6" height="16" fill="#c9cdd4"/></g><g><title>onFinish  node:_http_outgoing:1082
+0.5% (21.7 ms), self 0.0%</title><rect x="1165.9" y="133" width="7.6" height="16" fill="#c9cdd4"/></g><g><title>emit  node:events:466
+0.5% (21.7 ms), self 0.0%</title><rect x="1165.9" y="150" width="7.6" height="16" fill="#c9cdd4"/></g><g><title>resOnFinish  node:_http_server:1007
+0.5% (21.7 ms), self 0.1%</title><rect x="1165.9" y="167" width="7.6" height="16" fill="#c9cdd4"/></g><g><title>detachSocket  node:_http_server:300
+0.1% (5.1 ms), self 0.0%</title><rect x="1165.9" y="184" width="1.6" height="16" fill="#c9cdd4"/></g><g><title>Readable.removeListener  node:internal/streams/readable:1159
+0.1% (3.2 ms), self 0.0%</title><rect x="1165.9" y="201" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>removeListener  node:events:681
+0.0% (1.5 ms), self 0.0%</title><rect x="1165.9" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>_dump  node:_http_incoming:429
+0.1% (4.5 ms), self 0.0%</title><rect x="1167.8" y="184" width="1.3" height="16" fill="#c9cdd4"/></g><g><title>Readable.resume  node:internal/streams/readable:1227
+0.0% (1.8 ms), self 0.0%</title><rect x="1167.8" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>setStreamTimeout  node:internal/stream_base_commons:236
+0.1% (4.4 ms), self 0.0%</title><rect x="1169.4" y="184" width="1.3" height="16" fill="#c9cdd4"/></g><g><title>setUnrefTimeout  node:internal/timers:390
+0.0% (1.9 ms), self 0.0%</title><rect x="1169.4" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>insert  node:internal/timers:367
+0.0% (1.4 ms), self 0.0%</title><rect x="1169.4" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>getLibuvNow  native:0
+0.0% (1.4 ms), self 0.0%</title><rect x="1169.4" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/streams/readable:132
+0.1% (2.5 ms), self 0.1%</title><rect x="1171.0" y="184" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>maybeReadMore_  node:internal/streams/readable:864
+0.3% (11.7 ms), self 0.0%</title><rect x="1174.1" y="82" width="4.0" height="16" fill="#c9cdd4"/></g><g><title>Socket.read  node:net:781
+0.3% (11.3 ms), self 0.1%</title><rect x="1174.1" y="99" width="3.8" height="16" fill="#c9cdd4"/></g><g><title>Readable.read  node:internal/streams/readable:647
+0.2% (7.2 ms), self 0.0%</title><rect x="1174.1" y="116" width="2.3" height="16" fill="#c9cdd4"/></g><g><title>Socket._read  node:net:721
+0.1% (5.8 ms), self 0.0%</title><rect x="1174.1" y="133" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>get  node:net:2447
+0.1% (5.8 ms), self 0.1%</title><rect x="1174.1" y="150" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>endReadableNT  node:internal/streams/readable:1692
+0.1% (3.2 ms), self 0.0%</title><rect x="1178.3" y="82" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>emit  node:events:466
+0.1% (3.2 ms), self 0.0%</title><rect x="1178.3" y="99" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>zlibBufferOnEnd  node:zlib:151
+0.1% (3.2 ms), self 0.0%</title><rect x="1178.3" y="116" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>ZlibBase.close  node:zlib:375
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="133" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>Writable.destroy  node:internal/streams/writable:1114
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="150" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>destroy  node:internal/streams/destroy:49
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="167" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>_destroy  node:internal/streams/destroy:90
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="184" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>ZlibBase._destroy  node:zlib:380
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="201" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>_close  node:zlib:615
+0.1% (2.6 ms), self 0.0%</title><rect x="1178.3" y="218" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>close  native:0
+0.0% (1.9 ms), self 0.0%</title><rect x="1178.3" y="235" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.0% (1.9 ms), self 0.0%</title><rect x="1179.5" y="82" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>runMicrotasks  native:0
+0.0% (1.9 ms), self 0.0%</title><rect x="1179.5" y="99" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>callbackTrampoline  node:internal/async_hooks:118
+17.6% (775.9 ms), self 0.2%</title><rect x="1183.0" y="65" width="281.6" height="16" fill="#c9cdd4"/><text x="1186.0" y="77">callbackTrampoline</text></g><g><title>onStreamRead  node:internal/stream_base_commons:166
+10.5% (462.7 ms), self 0.3%</title><rect x="1183.0" y="82" width="167.8" height="16" fill="#c9cdd4"/><text x="1186.0" y="94">onStreamRead</text></g><g><title>Readable.push  node:internal/streams/readable:387
+10.1% (446.9 ms), self 0.0%</title><rect x="1183.0" y="99" width="162.1" height="16" fill="#c9cdd4"/><text x="1186.0" y="111">Readable.push</text></g><g><title>readableAddChunkPushByteMode  node:internal/streams/readable:463
+10.1% (446.9 ms), self 0.0%</title><rect x="1183.0" y="116" width="162.1" height="16" fill="#c9cdd4"/><text x="1186.0" y="128">readableAddChunkPushByteMo</text></g><g><title>addChunk  node:internal/streams/readable:550
+10.1% (446.9 ms), self 0.4%</title><rect x="1183.0" y="133" width="162.1" height="16" fill="#c9cdd4"/><text x="1186.0" y="145">addChunk</text></g><g><title>emit  node:events:466
+9.4% (412.8 ms), self 0.7%</title><rect x="1183.0" y="150" width="149.7" height="16" fill="#c9cdd4"/><text x="1186.0" y="162">emit</text></g><g><title>data  postgres/cjs/src/connection.js:301
+8.5% (375.9 ms), self 0.2%</title><rect x="1183.0" y="167" width="136.3" height="16" fill="#61c9a8"/><text x="1186.0" y="179">data</text></g><g><title>handle  postgres/cjs/src/connection.js:461
+7.9% (349.1 ms), self 0.9%</title><rect x="1183.0" y="184" width="126.5" height="16" fill="#61c9a8"/><text x="1186.0" y="196">handle</text></g><g><title>ReadyForQuery  postgres/cjs/src/connection.js:535
+3.1% (136.4 ms), self 0.5%</title><rect x="1183.0" y="201" width="49.3" height="16" fill="#61c9a8"/><text x="1186.0" y="213">ReadyFo</text></g><g><title>Result  postgres/cjs/src/result.js:2
+1.7% (73.4 ms), self 1.7%</title><rect x="1183.0" y="218" width="26.4" height="16" fill="#61c9a8"/></g><g><title>onopen  postgres/cjs/src/index.js:401
+0.6% (27.5 ms), self 0.0%</title><rect x="1209.7" y="218" width="9.7" height="16" fill="#61c9a8"/></g><g><title>move  postgres/cjs/src/index.js:308
+0.6% (26.9 ms), self 0.0%</title><rect x="1209.7" y="235" width="9.5" height="16" fill="#61c9a8"/></g><g><title>push  postgres/cjs/src/queue.js:17
+0.6% (26.9 ms), self 0.6%</title><rect x="1209.7" y="252" width="9.5" height="16" fill="#61c9a8"/></g><g><title>Query.resolve  postgres/cjs/src/query.js:26
+0.2% (6.9 ms), self 0.2%</title><rect x="1219.7" y="218" width="2.2" height="16" fill="#61c9a8"/></g><g><title>c.reserved  postgres/cjs/src/index.js:302
+0.1% (6.4 ms), self 0.1%</title><rect x="1222.2" y="218" width="2.0" height="16" fill="#61c9a8"/></g><g><title>move  postgres/cjs/src/index.js:308
+0.0% (1.9 ms), self 0.0%</title><rect x="1222.2" y="235" width="0.4" height="16" fill="#61c9a8"/></g><g><title>push  postgres/cjs/src/queue.js:17
+0.0% (1.1 ms), self 0.0%</title><rect x="1222.2" y="252" width="0.3" height="16" fill="#61c9a8"/></g><g><title>get length  postgres/cjs/src/queue.js:8
+0.0% (1.2 ms), self 0.0%</title><rect x="1224.5" y="218" width="0.3" height="16" fill="#61c9a8"/></g><g><title>DataRow  postgres/cjs/src/connection.js:492
+2.8% (124.0 ms), self 0.7%</title><rect x="1232.5" y="201" width="44.8" height="16" fill="#61c9a8"/><text x="1235.5" y="213">DataRow</text></g><g><title>toString  node:buffer:839
+2.1% (93.3 ms), self 0.0%</title><rect x="1232.5" y="218" width="33.6" height="16" fill="#c9cdd4"/><text x="1235.5" y="230">toStr</text></g><g><title>slice  node:buffer:640
+2.1% (92.2 ms), self 1.4%</title><rect x="1232.5" y="235" width="33.2" height="16" fill="#c9cdd4"/><text x="1235.5" y="247">slice</text></g><g><title>utf8Slice  native:0
+0.7% (30.2 ms), self 0.7%</title><rect x="1232.5" y="252" width="10.7" height="16" fill="#c9cdd4"/></g><g><title>parse  postgres/cjs/src/types.js:14
+0.0% (1.8 ms), self 0.0%</title><rect x="1266.4" y="218" width="0.4" height="16" fill="#61c9a8"/></g><g><title>ParameterDescription  postgres/cjs/src/connection.js:626
+0.6% (27.3 ms), self 0.0%</title><rect x="1277.6" y="201" width="9.6" height="16" fill="#61c9a8"/></g><g><title>write  postgres/cjs/src/connection.js:246
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="218" width="7.0" height="16" fill="#61c9a8"/></g><g><title>nextWrite  postgres/cjs/src/connection.js:254
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="235" width="7.0" height="16" fill="#61c9a8"/></g><g><title>Writable.write  node:internal/streams/writable:504
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="252" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>_write  node:internal/streams/writable:453
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="269" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>writeOrBuffer  node:internal/streams/writable:548
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="286" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>Socket._write  node:net:978
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="303" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>Socket._writeGeneric  node:net:936
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="320" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>writeGeneric  node:internal/stream_base_commons:146
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="337" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>handleWriteReq  node:internal/stream_base_commons:46
+0.5% (20.2 ms), self 0.0%</title><rect x="1277.6" y="354" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>writeBuffer  native:0
+0.5% (20.2 ms), self 0.5%</title><rect x="1277.6" y="371" width="7.0" height="16" fill="#c9cdd4"/></g><g><title>prepared  postgres/cjs/src/connection.js:207
+0.1% (6.3 ms), self 0.0%</title><rect x="1284.9" y="218" width="2.0" height="16" fill="#61c9a8"/></g><g><title>Bind  postgres/cjs/src/connection.js:948
+0.1% (6.3 ms), self 0.0%</title><rect x="1284.9" y="235" width="2.0" height="16" fill="#61c9a8"/></g><g><title>(anonymous)  postgres/cjs/src/connection.js:954
+0.1% (6.3 ms), self 0.0%</title><rect x="1284.9" y="252" width="2.0" height="16" fill="#61c9a8"/></g><g><title>str  postgres/cjs/src/bytes.js:21
+0.1% (4.8 ms), self 0.0%</title><rect x="1284.9" y="269" width="1.5" height="16" fill="#61c9a8"/></g><g><title>fit  postgres/cjs/src/bytes.js:65
+0.1% (4.8 ms), self 0.0%</title><rect x="1284.9" y="286" width="1.5" height="16" fill="#61c9a8"/></g><g><title>allocUnsafe  node:buffer:411
+0.1% (4.8 ms), self 0.1%</title><rect x="1284.9" y="303" width="1.5" height="16" fill="#c9cdd4"/></g><g><title>allocate  node:buffer:436
+0.0% (2.1 ms), self 0.0%</title><rect x="1284.9" y="320" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>createPool  node:buffer:155
+0.0% (2.1 ms), self 0.0%</title><rect x="1284.9" y="337" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>CommandComplete  postgres/cjs/src/connection.js:590
+0.3% (12.9 ms), self 0.2%</title><rect x="1287.5" y="201" width="4.4" height="16" fill="#61c9a8"/></g><g><title>toString  node:buffer:839
+0.0% (2.1 ms), self 0.0%</title><rect x="1287.5" y="218" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>slice  node:buffer:640
+0.0% (2.1 ms), self 0.0%</title><rect x="1287.5" y="235" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>utf8Slice  native:0
+0.0% (1.2 ms), self 0.0%</title><rect x="1287.5" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>BindComplete  postgres/cjs/src/connection.js:621
+0.1% (4.2 ms), self 0.1%</title><rect x="1292.2" y="201" width="1.2" height="16" fill="#61c9a8"/></g><g><title>slice  node:buffer:640
+0.0% (2.0 ms), self 0.0%</title><rect x="1293.7" y="201" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>getEncodingOps  node:buffer:725
+0.0% (1.6 ms), self 0.0%</title><rect x="1294.5" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>subarray  node:buffer:1181
+0.5% (20.2 ms), self 0.2%</title><rect x="1309.8" y="184" width="7.1" height="16" fill="#c9cdd4"/></g><g><title>FastBuffer  node:internal/buffer:956
+0.3% (11.5 ms), self 0.3%</title><rect x="1309.8" y="201" width="3.9" height="16" fill="#c9cdd4"/></g><g><title>DataRow  postgres/cjs/src/connection.js:492
+0.0% (2.1 ms), self 0.0%</title><rect x="1319.6" y="167" width="0.5" height="16" fill="#61c9a8"/></g><g><title>ReadyForQuery  postgres/cjs/src/connection.js:535
+0.0% (1.3 ms), self 0.0%</title><rect x="1320.3" y="167" width="0.3" height="16" fill="#61c9a8"/></g><g><title>maybeReadMore  node:internal/streams/readable:857
+0.3% (13.1 ms), self 0.1%</title><rect x="1333.0" y="150" width="4.5" height="16" fill="#c9cdd4"/></g><g><title>nextTick  node:internal/process/task_queues:111
+0.2% (8.5 ms), self 0.0%</title><rect x="1333.0" y="167" width="2.8" height="16" fill="#c9cdd4"/></g><g><title>emitInitScript  node:internal/async_hooks:503
+0.1% (5.7 ms), self 0.1%</title><rect x="1333.0" y="184" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>emitInitNative  node:internal/async_hooks:192
+0.1% (2.4 ms), self 0.0%</title><rect x="1333.0" y="201" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>lookupPublicResource  node:internal/async_hooks:177
+0.0% (1.4 ms), self 0.0%</title><rect x="1333.0" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>data  postgres/cjs/src/connection.js:301
+0.0% (1.3 ms), self 0.0%</title><rect x="1337.7" y="150" width="0.3" height="16" fill="#61c9a8"/></g><g><title>nextTick  node:internal/process/task_queues:111
+0.0% (2.0 ms), self 0.0%</title><rect x="1345.4" y="99" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>processImmediate  node:internal/timers:436
+6.3% (278.3 ms), self 0.2%</title><rect x="1351.1" y="82" width="100.8" height="16" fill="#c9cdd4"/><text x="1354.1" y="94">processImmediate</text></g><g><title>nextWrite  postgres/cjs/src/connection.js:254
+6.1% (270.7 ms), self 0.0%</title><rect x="1351.1" y="99" width="98.1" height="16" fill="#61c9a8"/><text x="1354.1" y="111">nextWrite</text></g><g><title>Writable.write  node:internal/streams/writable:504
+6.1% (269.1 ms), self 0.0%</title><rect x="1351.1" y="116" width="97.5" height="16" fill="#c9cdd4"/><text x="1354.1" y="128">Writable.write</text></g><g><title>_write  node:internal/streams/writable:453
+6.1% (267.3 ms), self 0.2%</title><rect x="1351.1" y="133" width="96.8" height="16" fill="#c9cdd4"/><text x="1354.1" y="145">_write</text></g><g><title>writeOrBuffer  node:internal/streams/writable:548
+5.9% (258.1 ms), self 0.0%</title><rect x="1351.1" y="150" width="93.5" height="16" fill="#c9cdd4"/><text x="1354.1" y="162">writeOrBuffer</text></g><g><title>Socket._write  node:net:978
+5.9% (258.1 ms), self 0.0%</title><rect x="1351.1" y="167" width="93.5" height="16" fill="#c9cdd4"/><text x="1354.1" y="179">Socket._write</text></g><g><title>Socket._writeGeneric  node:net:936
+5.9% (258.1 ms), self 0.1%</title><rect x="1351.1" y="184" width="93.5" height="16" fill="#c9cdd4"/><text x="1354.1" y="196">Socket._writeGe</text></g><g><title>writeGeneric  node:internal/stream_base_commons:146
+5.8% (253.3 ms), self 0.1%</title><rect x="1351.1" y="201" width="91.7" height="16" fill="#c9cdd4"/><text x="1354.1" y="213">writeGeneric</text></g><g><title>handleWriteReq  node:internal/stream_base_commons:46
+5.2% (229.5 ms), self 0.0%</title><rect x="1351.1" y="218" width="83.1" height="16" fill="#c9cdd4"/><text x="1354.1" y="230">handleWriteRe</text></g><g><title>writeBuffer  native:0
+5.2% (229.5 ms), self 5.2%</title><rect x="1351.1" y="235" width="83.1" height="16" fill="#c9cdd4"/><text x="1354.1" y="247">writeBuffer</text></g><g><title>afterWriteDispatched  node:internal/stream_base_commons:154
+0.2% (10.7 ms), self 0.0%</title><rect x="1434.5" y="218" width="3.6" height="16" fill="#c9cdd4"/></g><g><title>onwrite  node:internal/streams/writable:615
+0.2% (10.7 ms), self 0.2%</title><rect x="1434.5" y="235" width="3.6" height="16" fill="#c9cdd4"/></g><g><title>createWriteWrap  node:internal/stream_base_commons:108
+0.2% (6.7 ms), self 0.1%</title><rect x="1438.4" y="218" width="2.1" height="16" fill="#c9cdd4"/></g><g><title>WriteWrap  native:0
+0.0% (1.7 ms), self 0.0%</title><rect x="1438.4" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>wrapper  node:fs:807
+0.3% (15.4 ms), self 0.1%</title><rect x="1452.3" y="82" width="5.3" height="16" fill="#c9cdd4"/></g><g><title>SonicBoom.release  sonic-boom/index.js:175
+0.3% (12.4 ms), self 0.1%</title><rect x="1452.3" y="99" width="4.2" height="16" fill="#f0c05a"/></g><g><title>releaseWritingBuf  sonic-boom/index.js:275
+0.1% (4.9 ms), self 0.0%</title><rect x="1452.3" y="116" width="1.5" height="16" fill="#f0c05a"/></g><g><title>from  node:buffer:301
+0.1% (2.8 ms), self 0.0%</title><rect x="1452.3" y="133" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>fromString  node:buffer:484
+0.0% (2.1 ms), self 0.0%</title><rect x="1452.3" y="150" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>fromStringFast  node:buffer:451
+0.0% (2.1 ms), self 0.0%</title><rect x="1452.3" y="167" width="0.5" height="16" fill="#c9cdd4"/></g><g><title>write  node:buffer:639
+0.0% (1.5 ms), self 0.0%</title><rect x="1452.3" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>utf8Write  node:internal/buffer:1054
+0.0% (1.5 ms), self 0.0%</title><rect x="1452.3" y="201" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  native:0
+0.0% (1.5 ms), self 0.0%</title><rect x="1452.3" y="218" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>actualWrite  sonic-boom/index.js:636
+0.1% (4.4 ms), self 0.0%</title><rect x="1454.1" y="116" width="1.3" height="16" fill="#f0c05a"/></g><g><title>write  node:fs:806
+0.1% (4.4 ms), self 0.0%</title><rect x="1454.1" y="133" width="1.3" height="16" fill="#c9cdd4"/></g><g><title>writeString  native:0
+0.1% (2.9 ms), self 0.1%</title><rect x="1454.1" y="150" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>FSReqCallback  native:0
+0.0% (1.4 ms), self 0.0%</title><rect x="1455.1" y="150" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>processCallback  node:zlib:512
+0.2% (8.5 ms), self 0.0%</title><rect x="1457.9" y="82" width="2.8" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/streams/transform:171
+0.1% (6.0 ms), self 0.0%</title><rect x="1457.9" y="99" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>onwrite  node:internal/streams/writable:615
+0.1% (6.0 ms), self 0.0%</title><rect x="1457.9" y="116" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>afterWrite  node:internal/streams/writable:699
+0.1% (6.0 ms), self 0.0%</title><rect x="1457.9" y="133" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>finishMaybe  node:internal/streams/writable:928
+0.1% (6.0 ms), self 0.0%</title><rect x="1457.9" y="150" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>prefinish  node:internal/streams/writable:906
+0.1% (6.0 ms), self 0.0%</title><rect x="1457.9" y="167" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>ZlibBase._final  node:zlib:320
+0.1% (6.0 ms), self 0.1%</title><rect x="1457.9" y="184" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/streams/writable:916
+0.1% (2.5 ms), self 0.0%</title><rect x="1457.9" y="201" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>(anonymous)  node:internal/streams/transform:128
+0.1% (2.5 ms), self 0.0%</title><rect x="1460.0" y="99" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>Readable.push  node:internal/streams/readable:387
+0.1% (2.5 ms), self 0.0%</title><rect x="1460.0" y="116" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>readableAddChunkPushByteMode  node:internal/streams/readable:463
+0.1% (2.5 ms), self 0.0%</title><rect x="1460.0" y="133" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>onEofChunk  node:internal/streams/readable:788
+0.1% (2.5 ms), self 0.1%</title><rect x="1460.0" y="150" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>parserOnHeadersComplete  node:_http_common:77
+4.6% (201.5 ms), self 0.1%</title><rect x="1464.9" y="65" width="72.9" height="16" fill="#c9cdd4"/><text x="1467.9" y="77">parserOnHea</text></g><g><title>parserOnIncoming  node:_http_server:1073
+4.3% (189.9 ms), self 0.0%</title><rect x="1464.9" y="82" width="68.7" height="16" fill="#c9cdd4"/><text x="1467.9" y="94">parserOnInc</text></g><g><title>emit  node:events:466
+3.9% (170.4 ms), self 0.3%</title><rect x="1464.9" y="99" width="61.6" height="16" fill="#c9cdd4"/><text x="1467.9" y="111">emit</text></g><g><title>(anonymous)  @hono/node-server/dist/index.js:598
+3.6% (157.1 ms), self 0.0%</title><rect x="1464.9" y="116" width="56.8" height="16" fill="#f0c05a"/><text x="1467.9" y="128">(anonymou</text></g><g><title>fetch  hono/dist/cjs/hono-base.js:352
+3.3% (143.2 ms), self 0.2%</title><rect x="1464.9" y="133" width="51.7" height="16" fill="#f0c05a"/><text x="1467.9" y="145">fetch</text></g><g><title>#dispatch  hono/dist/cjs/hono-base.js:300
+3.1% (135.0 ms), self 0.2%</title><rect x="1464.9" y="150" width="48.7" height="16" fill="#f0c05a"/><text x="1467.9" y="162">#dispat</text></g><g><title>(anonymous)  hono/dist/cjs/hono-base.js:327
+2.6% (115.0 ms), self 0.0%</title><rect x="1464.9" y="167" width="41.5" height="16" fill="#f0c05a"/><text x="1467.9" y="179">(anony</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:24
+2.6% (113.7 ms), self 0.0%</title><rect x="1464.9" y="184" width="41.0" height="16" fill="#f0c05a"/><text x="1467.9" y="196">(anony</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.6% (112.7 ms), self 0.0%</title><rect x="1464.9" y="201" width="40.6" height="16" fill="#f0c05a"/><text x="1467.9" y="213">dispat</text></g><g><title>(anonymous)  src/middleware/request-id.ts:2
+2.5% (111.7 ms), self 0.0%</title><rect x="1464.9" y="218" width="40.3" height="16" fill="#e8743b"/><text x="1467.9" y="230">(anony</text></g><g><title>runWithLogContext  src/shared/logger.ts:2
+2.2% (98.6 ms), self 0.0%</title><rect x="1464.9" y="235" width="35.5" height="16" fill="#e8743b"/><text x="1467.9" y="247">runWi</text></g><g><title>run  node:internal/async_local_storage/async_hooks:77
+2.2% (98.6 ms), self 0.0%</title><rect x="1464.9" y="252" width="35.5" height="16" fill="#c9cdd4"/><text x="1467.9" y="264">run</text></g><g><title>(anonymous)  src/middleware/request-id.ts:2
+2.2% (98.6 ms), self 0.0%</title><rect x="1464.9" y="269" width="35.5" height="16" fill="#e8743b"/><text x="1467.9" y="281">(anon</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.2% (98.6 ms), self 0.0%</title><rect x="1464.9" y="286" width="35.5" height="16" fill="#f0c05a"/><text x="1467.9" y="298">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.2% (98.6 ms), self 0.0%</title><rect x="1464.9" y="303" width="35.5" height="16" fill="#f0c05a"/><text x="1467.9" y="315">dispa</text></g><g><title>(anonymous)  src/middleware/logger.ts:2
+2.2% (95.5 ms), self 0.0%</title><rect x="1464.9" y="320" width="34.4" height="16" fill="#e8743b"/><text x="1467.9" y="332">(anon</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.1% (91.5 ms), self 0.0%</title><rect x="1464.9" y="337" width="32.9" height="16" fill="#f0c05a"/><text x="1467.9" y="349">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.1% (90.9 ms), self 0.0%</title><rect x="1464.9" y="354" width="32.7" height="16" fill="#f0c05a"/><text x="1467.9" y="366">dispa</text></g><g><title>(anonymous)  src/middleware/error.ts:2
+2.0% (89.3 ms), self 0.0%</title><rect x="1464.9" y="371" width="32.1" height="16" fill="#e8743b"/><text x="1467.9" y="383">(anon</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+2.0% (88.4 ms), self 0.0%</title><rect x="1464.9" y="388" width="31.8" height="16" fill="#f0c05a"/><text x="1467.9" y="400">(anon</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+2.0% (88.4 ms), self 0.0%</title><rect x="1464.9" y="405" width="31.8" height="16" fill="#f0c05a"/><text x="1467.9" y="417">dispa</text></g><g><title>secureHeaders2  hono/dist/cjs/middleware/secure-headers/secure-headers.js:105
+2.0% (88.4 ms), self 0.0%</title><rect x="1464.9" y="422" width="31.8" height="16" fill="#f0c05a"/><text x="1467.9" y="434">secur</text></g><g><title>(anonymous)  hono/dist/cjs/compose.js:43
+1.9% (84.9 ms), self 0.0%</title><rect x="1464.9" y="439" width="30.6" height="16" fill="#f0c05a"/><text x="1467.9" y="451">(ano</text></g><g><title>dispatch  hono/dist/cjs/compose.js:27
+1.9% (84.9 ms), self 0.0%</title><rect x="1464.9" y="456" width="30.6" height="16" fill="#f0c05a"/><text x="1467.9" y="468">disp</text></g><g><title>cors2  hono/dist/cjs/middleware/cors/index.js:56
+1.9% (84.9 ms), self 0.0%</title><rect x="1464.9" y="473" width="30.6" height="16" fill="#f0c05a"/><text x="1467.9" y="485">cors</text></g><g><title>(anonymous)  src/app.ts:2
+1.9% (83.7 ms), self 0.0%</title><rect x="1464.9" y="490" width="30.1" height="16" fill="#e8743b"/><text x="1467.9" y="502">(ano</text></g><g><title>originAllowed  src/lib/allowed-origins.ts:2
+1.9% (83.7 ms), self 0.0%</title><rect x="1464.9" y="507" width="30.1" height="16" fill="#e8743b"/><text x="1467.9" y="519">orig</text></g><g><title>isAllowedOrigin  src/lib/origin.ts:2
+1.9% (83.7 ms), self 0.0%</title><rect x="1464.9" y="524" width="30.1" height="16" fill="#e8743b"/><text x="1467.9" y="536">isAl</text></g><g><title>(anonymous)  src/lib/origin.ts:2
+1.9% (82.0 ms), self 0.1%</title><rect x="1464.9" y="541" width="29.5" height="16" fill="#e8743b"/></g><g><title>matchOriginPattern  src/lib/origin.ts:2
+1.8% (78.5 ms), self 0.0%</title><rect x="1464.9" y="558" width="28.2" height="16" fill="#e8743b"/></g><g><title>URL  node:internal/url:802
+1.7% (77.0 ms), self 1.7%</title><rect x="1464.9" y="575" width="27.7" height="16" fill="#c9cdd4"/></g><g><title>parse  native:0
+0.0% (1.7 ms), self 0.0%</title><rect x="1464.9" y="592" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.1% (3.4 ms), self 0.1%</title><rect x="1495.8" y="439" width="0.9" height="16" fill="#c9cdd4"/></g><g><title>now  node:internal/perf/performance:137
+0.1% (2.3 ms), self 0.0%</title><rect x="1498.2" y="337" width="0.6" height="16" fill="#c9cdd4"/></g><g><title>now  native:0
+0.0% (1.8 ms), self 0.0%</title><rect x="1498.2" y="354" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>header  hono/dist/cjs/request.js:95
+0.2% (7.5 ms), self 0.0%</title><rect x="1500.8" y="235" width="2.4" height="16" fill="#f0c05a"/></g><g><title>get headers  @hono/node-server/dist/index.js:148
+0.1% (6.4 ms), self 0.0%</title><rect x="1500.8" y="252" width="2.0" height="16" fill="#f0c05a"/></g><g><title>newHeadersFromIncoming  @hono/node-server/dist/index.js:74
+0.1% (6.4 ms), self 0.0%</title><rect x="1500.8" y="269" width="2.0" height="16" fill="#f0c05a"/></g><g><title>_Headers  node:internal/deps/undici/undici:9180
+0.1% (4.3 ms), self 0.0%</title><rect x="1500.8" y="286" width="1.2" height="16" fill="#c9cdd4"/></g><g><title>fill  node:internal/deps/undici/undici:8954
+0.1% (2.9 ms), self 0.0%</title><rect x="1500.8" y="303" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>appendHeader  node:internal/deps/undici/undici:8980
+0.1% (2.9 ms), self 0.1%</title><rect x="1500.8" y="320" width="0.8" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/deps/undici/undici:9223
+0.0% (1.1 ms), self 0.0%</title><rect x="1503.1" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>randomUUID  node:internal/crypto/random:404
+0.0% (1.6 ms), self 0.0%</title><rect x="1503.5" y="235" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>getBufferedUUID  node:internal/crypto/random:386
+0.0% (1.6 ms), self 0.0%</title><rect x="1503.5" y="252" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.3 ms), self 0.0%</title><rect x="1506.2" y="184" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>match  hono/dist/cjs/router/trie-router/router.js:33
+0.2% (9.3 ms), self 0.1%</title><rect x="1506.7" y="167" width="3.1" height="16" fill="#f0c05a"/></g><g><title>search  hono/dist/cjs/router/trie-router/node.js:76
+0.2% (7.0 ms), self 0.1%</title><rect x="1506.7" y="184" width="2.2" height="16" fill="#f0c05a"/></g><g><title>Context  hono/dist/cjs/context.js:84
+0.1% (2.4 ms), self 0.0%</title><rect x="1510.1" y="167" width="0.6" height="16" fill="#f0c05a"/></g><g><title>getPath  hono/dist/cjs/utils/url.js:102
+0.0% (1.2 ms), self 0.0%</title><rect x="1514.0" y="150" width="0.3" height="16" fill="#f0c05a"/></g><g><title>newRequest  @hono/node-server/dist/index.js:205
+0.2% (9.1 ms), self 0.1%</title><rect x="1517.0" y="133" width="3.0" height="16" fill="#f0c05a"/></g><g><title>URL  node:internal/url:802
+0.1% (5.8 ms), self 0.0%</title><rect x="1517.0" y="150" width="1.8" height="16" fill="#c9cdd4"/></g><g><title>parse  native:0
+0.1% (4.9 ms), self 0.1%</title><rect x="1517.0" y="167" width="1.5" height="16" fill="#c9cdd4"/></g><g><title>#dispatch  hono/dist/cjs/hono-base.js:300
+0.0% (2.0 ms), self 0.0%</title><rect x="1520.3" y="133" width="0.4" height="16" fill="#f0c05a"/></g><g><title>promiseInitHook  node:internal/async_hooks:328
+0.0% (1.4 ms), self 0.0%</title><rect x="1521.0" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>get  node:_http_incoming:109
+0.2% (8.2 ms), self 0.0%</title><rect x="1526.8" y="99" width="2.7" height="16" fill="#c9cdd4"/></g><g><title>_addHeaderLine  node:_http_incoming:382
+0.2% (7.2 ms), self 0.1%</title><rect x="1526.8" y="116" width="2.3" height="16" fill="#c9cdd4"/></g><g><title>matchKnownFields  node:_http_incoming:276
+0.1% (2.7 ms), self 0.1%</title><rect x="1526.8" y="133" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>assignSocket  node:_http_server:289
+0.1% (6.1 ms), self 0.0%</title><rect x="1529.8" y="99" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>_flush  node:_http_outgoing:1195
+0.1% (2.9 ms), self 0.1%</title><rect x="1529.8" y="116" width="0.7" height="16" fill="#c9cdd4"/></g><g><title>socketListenerWrap  node:_http_server:1236
+0.0% (1.6 ms), self 0.0%</title><rect x="1530.8" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>resetSocketTimeout  node:_http_server:1192
+0.0% (1.9 ms), self 0.0%</title><rect x="1532.0" y="99" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>setStreamTimeout  node:internal/stream_base_commons:236
+0.0% (1.9 ms), self 0.0%</title><rect x="1532.0" y="116" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>clearTimeout  node:timers:154
+0.0% (1.9 ms), self 0.0%</title><rect x="1532.0" y="133" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>IncomingMessage  node:_http_incoming:50
+0.1% (6.0 ms), self 0.0%</title><rect x="1533.9" y="82" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>Readable  node:internal/streams/readable:320
+0.1% (4.5 ms), self 0.0%</title><rect x="1533.9" y="99" width="1.3" height="16" fill="#c9cdd4"/></g><g><title>ReadableState  node:internal/streams/readable:262
+0.0% (1.6 ms), self 0.0%</title><rect x="1533.9" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>Stream  node:internal/streams/legacy:11
+0.0% (1.4 ms), self 0.0%</title><rect x="1534.5" y="116" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>EventEmitter  node:events:220
+0.0% (1.4 ms), self 0.0%</title><rect x="1534.5" y="133" width="0.3" height="16" fill="#c9cdd4"/></g><g><title>(garbage collector)  native:0
+3.6% (157.9 ms), self 3.6%</title><rect x="1538.1" y="65" width="57.1" height="16" fill="#c9cdd4"/><text x="1541.1" y="77">(garbage </text></g><g><title>parserOnMessageComplete  node:_http_common:143
+0.2% (10.5 ms), self 0.0%</title><rect x="1595.5" y="65" width="3.5" height="16" fill="#c9cdd4"/></g><g><title>readStart  node:_http_incoming:39
+0.2% (8.6 ms), self 0.1%</title><rect x="1595.5" y="82" width="2.8" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/streams/readable:1415
+0.1% (6.2 ms), self 0.0%</title><rect x="1595.5" y="99" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>get  node:internal/streams/readable:132
+0.1% (6.2 ms), self 0.1%</title><rect x="1595.5" y="116" width="1.9" height="16" fill="#c9cdd4"/></g><g><title>Readable.push  node:internal/streams/readable:387
+0.0% (1.8 ms), self 0.0%</title><rect x="1598.7" y="82" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>readableAddChunkPushByteMode  node:internal/streams/readable:463
+0.0% (1.8 ms), self 0.0%</title><rect x="1598.7" y="99" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>onEofChunk  node:internal/streams/readable:788
+0.0% (1.8 ms), self 0.0%</title><rect x="1598.7" y="116" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>emitReadable  node:internal/streams/readable:819
+0.0% (1.8 ms), self 0.0%</title><rect x="1598.7" y="133" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>nextTick  node:internal/process/task_queues:111
+0.0% (1.8 ms), self 0.0%</title><rect x="1598.7" y="150" width="0.4" height="16" fill="#c9cdd4"/></g><g><title>processPromiseRejections  node:internal/process/promises:439
+0.0% (1.5 ms), self 0.0%</title><rect x="1599.3" y="65" width="0.3" height="16" fill="#c9cdd4"/></g></svg>
