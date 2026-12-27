@@ -59,7 +59,7 @@ Browser ─► request ─► requestId ─► logger ─► secureHeaders ─�
 
 - Overhead before the handler: 3 round trips for a public request, 6 for a member or admin, 7 for an instructor, one more on a staff write for the audit row (PIPE-04).
 - One pooled connection is held from `BEGIN` to `COMMIT`. After-commit mail then takes a connection again, one email at a time, behind a gate that starts at most 8 sends a second and retries up to 5 times with backoff up to 30 s (`lib/send-gate.ts:41-49`).
-- The pool is `postgres(url)` with no options: 10 connections, no acquire timeout, no statement, lock or idle-in-transaction timeout. The three Better Auth pools, the cron jobs and both webhooks use the same 10.
+- The pool is 20 connections (10 when the audits ran), with no acquire timeout and no statement, lock or idle-in-transaction timeout. The three Better Auth pools, the cron jobs and both webhooks use the same 20.
 
 ### 3.2 What 100 members generate
 

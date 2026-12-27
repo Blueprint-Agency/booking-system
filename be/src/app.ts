@@ -140,9 +140,9 @@ app.use('/api/v1/platform/*', authedLimiter)
 //     wrapping it would buy a transaction per page view for nothing.
 //   - the payment provider's webhook resolves its OWN tenant, off the signed
 //     body's payment intent (services/billing/webhook-handler.ts). Opening a
-//     context here would wrap the real one in an unrelated transaction and hold
-//     two pooled connections for the length of a call to the provider — and,
-//     worse, would give an event that names no tenant a tenant anyway. The mail
+//     context here would hold a pooled connection while the event is still
+//     being checked, refuse the real context as another studio's — and, worse,
+//     would give an event that names no tenant a tenant anyway. The mail
 //     provider's webhook is exempt for the same reason: it reads its tenant off
 //     the event's signed tag (services/notifications/delivery-outcomes.ts).
 //   - the super portal's own branch is cross-tenant by definition: it lists
