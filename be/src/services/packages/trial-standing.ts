@@ -3,7 +3,7 @@ import { db } from '../../db'
 import { bookings } from '../../db/schema/bookings'
 import { entities } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
-import { purchases, stripePayments } from '../../db/schema/ledger'
+import { creditMovements, purchases, stripePayments } from '../../db/schema/ledger'
 import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { paynowPayments } from '../../db/schema/paynow'
 import { ConflictError } from '../../shared/errors'
@@ -113,23 +113,40 @@ const confirmationUndone = sql`(
 /**
  * Whether this is a package staff added (`packages/staff-sale.ts`) and took back
  * before any of it was used: a slip, such as the wrong member or the wrong
- * price, which must not stand in the way of adding the trial properly.
+ * price, which is not the member's trial. The one-trial rule, the member's
+ * entitlements and the Trial Funnel all read it here, so they agree.
+ *
+ * Used is a class they came to or missed, one that ran with nobody marking it
+ * (taking a package back cancels only what is still to come, so a booking left
+ * standing is one of these), or a credit a late cancel kept.
+ *
+ * `cp` is the name `client_packages` goes by in the query, never user input.
  */
-const staffSaleTakenBackUnused = sql`(
-  exists (
-    select 1 from ${purchases}
-    where ${purchases.tenantId} = ${clientPackages.tenantId}
-      and ${purchases.id} = ${clientPackages.purchaseId}
-      and ${purchases.status} = 'refunded'
-      and ${purchases.metadata}->>'sold_by' = 'staff'
-  )
-  and not exists (
-    select 1 from ${bookings}
-    where ${bookings.tenantId} = ${clientPackages.tenantId}
-      and ${bookings.clientPackageId} = ${clientPackages.id}
-      and ${bookings.checkInState} in ('attended', 'no_show')
-  )
-)`
+export const staffSaleTakenBackUnused = (cp: string) => {
+  const alias = sql.raw(cp)
+  return sql<boolean>`(
+    exists (
+      select 1 from ${purchases} sale
+      where sale.tenant_id = ${alias}.tenant_id
+        and sale.id = ${alias}.purchase_id
+        and sale.status = 'refunded'
+        and sale.metadata->>'sold_by' = 'staff'
+    )
+    and not exists (
+      select 1 from ${bookings} used
+      where used.tenant_id = ${alias}.tenant_id
+        and used.client_id = ${alias}.client_id
+        and used.client_package_id = ${alias}.id
+        and used.state <> 'cancelled'
+    )
+    and not exists (
+      select 1 from ${creditMovements} spent
+      where spent.tenant_id = ${alias}.tenant_id
+        and spent.client_package_id = ${alias}.id
+        and spent.cause in ('kept', 'no_show')
+    )
+  )`
+}
 
 /**
  * Every package the client holds, ended ones too, with the Entity and session
@@ -158,7 +175,7 @@ export async function heldForTrial(tenantId: string, clientId: string): Promise<
         eq(clientPackages.tenantId, tenantId),
         eq(clientPackages.clientId, clientId),
         not(confirmationUndone),
-        not(staffSaleTakenBackUnused),
+        not(staffSaleTakenBackUnused('client_packages')),
       ),
     )
   return rows.map(r => ({

@@ -39,6 +39,7 @@ test("PKG-100 the catalogue price paid by card or PayNow needs no note", () => {
     package_kind: "class",
     package_id: "b1",
     price_sgd: "180.00",
+    total_sgd: "180.00",
     payment_method: "paynow",
     note: null,
     location_id: null,
@@ -73,6 +74,8 @@ test("PKG-100 the Add-On is charged on top for the plan's months, and is free wi
     [addPackageSummary(withAddOn).addOnSgd, addPackageSummary(withAddOn).totalSgd],
     ["60.00", "360.00"],
   );
+  const sent = addPackagePayload(withAddOn);
+  assert.deepEqual([sent?.price_sgd, sent?.total_sgd], ["300.00", "360.00"], "the total shown is sent to be checked");
   assert.equal(addPackageSummary({ ...withAddOn, method: "gift" }).totalSgd, "0.00");
   // Still something to pay, so not a gift.
   assert.equal(addPackagePayload({ ...withAddOn, price: "0", note: "Free plan" })?.payment_method, "card");

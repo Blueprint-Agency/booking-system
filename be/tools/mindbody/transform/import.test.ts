@@ -510,6 +510,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
         packageKind: 'class',
         packageId: trial!.id,
         priceSgd: '0',
+        totalSgd: '0',
         method: 'gift',
         note: 'a second trial',
         actedByStaffId: studio.ownerId,

@@ -25,6 +25,8 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
   let fixtures!: ReturnType<typeof memberFixtures>
   let fake!: StripeFake
   let finance!: typeof import('../services/finance/list')
+  let directory!: typeof import('../services/clients/manage')
+  let entitlements!: typeof import('../services/packages/entitlements')
   let one!: Tenant
   let two!: Tenant
   let admin!: Staff
@@ -61,6 +63,8 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
       package_kind: 'class',
       package_id: bundleId,
       price_sgd: '180.00',
+      // What the form shows: the price, unless a test adds an Add-On on top.
+      total_sgd: over.price_sgd ?? '180.00',
       payment_method: 'card',
       ...over,
     })
@@ -102,11 +106,19 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     })
     return rows.find(r => r.id === id && r.kind === 'purchase')
   }
+  /** Whether the Trials filter lists the member, and whether a trial is used, or open, to them. */
+  const trialFacts = async (clientId: string) => {
+    const { rows } = await directory.listClientsPage(one.id, { filter: 'trials', page: 1, pageSize: 1000 })
+    const { trialUsed, trialEligible } = await entitlements.getClientEntitlements(one.id, clientId)
+    return [rows.some(r => r.id === clientId), trialUsed, trialEligible]
+  }
 
   before(async () => {
     harness = await startTestApp()
     schema = await import('../db/schema')
     finance = inTenantContext(await import('../services/finance/list'))
+    directory = inTenantContext(await import('../services/clients/manage'))
+    entitlements = inTenantContext(await import('../services/packages/entitlements'))
     fixtures = memberFixtures(harness, schema, `${NAME}.test`)
     fake = (await import('./stripe-fake')).installStripeFake()
     one = harness.tenants.one
@@ -280,6 +292,25 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     }
   })
 
+  test('PKG-102 a request sent again after the form was changed is refused, saying what was added', async () => {
+    const clientId = await member()
+    const request_id = randomUUID()
+    const id = await added(add(clientId, { request_id }))
+    for (const change of [
+      { price_sgd: '150', note: 'Loyal customer' },
+      { note: 'Paid at the desk' },
+      { payment_method: 'paynow' },
+      { package_id: unlimitedId, price_sgd: '300', location_id: locationId },
+    ]) {
+      const again = await add(clientId, { request_id, ...change })
+      assert.deepEqual([again.status, again.body.error], [409, 'conflict'], again.text)
+      assert.match(again.body.message, /already added, at S\$180\.00/)
+    }
+    assert.deepEqual((await packagesOf(clientId)).map(p => [p.id, p.amountPaidSgd]), [[id, '180.00']])
+    assert.equal((await purchasesOf(clientId)).length, 1)
+    assert.equal(await added(add(clientId, { request_id })), id, 'the same request is still answered')
+  })
+
   test('PKG-95 the rules a checkout applies hold: on sale, a home studio of this studio, a bound instructor, one trial', async () => {
     const clientId = await member()
     await refused(add(clientId, { package_id: archivedId, price_sgd: '90' }), 400, 'class_package_not_active')
@@ -308,11 +339,18 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     const [policy] = await harness.db.select().from(schema.globalPolicy).where(eq(schema.globalPolicy.tenantId, one.id))
     const addOnCents = Math.round(Number(policy!.crossLocationRateSgd) * 100) * 2
     const plan = { package_id: unlimitedId, location_id: locationId, cross_location: true }
+    const total = ((30000 + addOnCents) / 100).toFixed(2)
 
     const buyer = await member()
-    const sold = await row(await added(add(buyer, { ...plan, price_sgd: '300' })))
+    // The form was opened before the rate changed, so what staff took is not what this comes to.
+    const stale = await add(buyer, { ...plan, price_sgd: '300', total_sgd: '301.00' })
+    assert.deepEqual([stale.status, stale.body.error], [409, 'conflict'], stale.text)
+    assert.ok(stale.body.message.includes(`S$${total}`), stale.body.message)
+    assert.deepEqual(await purchasesOf(buyer), [], 'a refused sale records nothing')
+
+    const sold = await row(await added(add(buyer, { ...plan, price_sgd: '300', total_sgd: total })))
     assert.deepEqual([sold.amountPaidSgd, sold.crossLocationPaidSgd], ['300.00', (addOnCents / 100).toFixed(2)])
-    assert.equal((await purchasesOf(buyer))[0]!.totalSgd, ((30000 + addOnCents) / 100).toFixed(2))
+    assert.equal((await purchasesOf(buyer))[0]!.totalSgd, total)
 
     const winner = await member()
     const given = await row(await added(gift(winner, plan)))
@@ -373,8 +411,41 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
       const clientId = await member()
       const id = await added(make(clientId))
       assert.equal((await refund(clientId, id)).status, 200)
+      assert.deepEqual(await trialFacts(clientId), [false, false, true], 'it is nobody’s trial')
       await added(make(clientId))
+      assert.deepEqual(await trialFacts(clientId), [true, true, false])
       await refused(make(clientId), 409, 'trial_already_used')
+    }
+  })
+
+  test('PKG-103 a trial staff took back after it was used is still the member’s one trial', async () => {
+    const hour = 3_600_000
+    const past = { starts_at: new Date(Date.now() - 2 * hour).toISOString(), ends_at: new Date(Date.now() - hour).toISOString() }
+    const booking = async (clientId: string, id: string, over: Record<string, unknown>) =>
+      fixtures.insertRow('bookings', one.id, {
+        class_id: (await fixtures.insertRow('classes', one.id, past)).id,
+        client_id: clientId,
+        client_package_id: id,
+        ...over,
+      })
+    const uses: Record<string, (clientId: string, id: string) => Promise<unknown>> = {
+      'came to a class': (clientId, id) => booking(clientId, id, { state: 'confirmed', check_in_state: 'attended' }),
+      'missed a class': (clientId, id) => booking(clientId, id, { state: 'no_show', check_in_state: 'no_show' }),
+      'a class ran and nobody marked it': (clientId, id) =>
+        booking(clientId, id, { state: 'confirmed', check_in_state: 'pending' }),
+      'a late cancel kept the credit': (clientId, id) =>
+        harness.db
+          .insert(schema.creditMovements)
+          .values({ tenantId: one.id, clientId, clientPackageId: id, cause: 'kept', actor: 'member', delta: 0, balanceAfter: 0 }),
+    }
+    for (const [how, use] of Object.entries(uses)) {
+      const clientId = await member()
+      const id = await added(gift(clientId, { package_id: trialId }))
+      await use(clientId, id)
+      const back = await refund(clientId, id)
+      assert.equal(back.status, 200, back.text)
+      assert.deepEqual(await trialFacts(clientId), [true, true, false], how)
+      await refused(gift(clientId, { package_id: trialId }), 409, 'trial_already_used')
     }
   })
 

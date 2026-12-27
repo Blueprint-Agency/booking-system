@@ -496,6 +496,7 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
         package_kind: 'class',
         package_id: one.bundleId,
         price_sgd: '0',
+        total_sgd: '0',
         payment_method: 'gift',
         note: 'test: goodwill',
       }),

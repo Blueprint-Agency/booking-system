@@ -45,6 +45,8 @@ export interface AddPackagePayload {
   package_kind: "class" | "pt";
   package_id: string;
   price_sgd: string;
+  /** What the form showed and staff took, Add-On included: the backend refuses a sale that no longer comes to it. */
+  total_sgd: string;
   payment_method: StaffSaleMethod;
   note: string | null;
   location_id: string | null;
@@ -95,6 +97,7 @@ export function addPackagePayload(f: AddPackageForm): AddPackagePayload | null {
     package_kind: f.chosen.kind,
     package_id: f.chosen.id,
     price_sgd: gift ? "0.00" : sgd(priceCents(f.price)!),
+    total_sgd: totalSgd,
     payment_method: method,
     note: note || null,
     location_id: f.chosen.unlimited ? f.locationId : null,

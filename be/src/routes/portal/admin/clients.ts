@@ -177,6 +177,8 @@ const addPackageSchema = z.object({
   package_id: z.string().uuid(),
   // Any whole number of cents: no card is charged here, so Stripe's least does not apply.
   price_sgd: editedPriceField,
+  /** The total the form showed, Add-On included: refused when the sale no longer comes to it. */
+  total_sgd: editedPriceField,
   payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow or gift.' }),
   note: z.string({ message: 'A note must be text.' }).max(2000, 'A note can be at most 2000 characters.').nullish(),
   location_id: z.string().uuid().nullish(),
@@ -717,6 +719,7 @@ const app = new Hono()
       packageKind: body.package_kind,
       packageId: body.package_id,
       priceSgd: body.price_sgd,
+      totalSgd: body.total_sgd,
       method: body.payment_method,
       note: body.note ?? null,
       locationId: body.location_id ?? null,

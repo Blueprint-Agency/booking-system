@@ -16,6 +16,7 @@
  * are new to a trial's type: staff may sell a trial to somebody who has held
  * other packages, never a second trial.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { and, eq, isNull } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { locations } from '../../db/schema/catalog'
@@ -57,6 +58,8 @@ export interface StaffSaleInput {
   /** What the package is sold at. The Add-On is charged on top, at the studio's rate. */
   priceSgd: string
   method: StaffSaleMethod
+  /** What the form showed for the whole sale, Add-On included: the money the studio took. */
+  totalSgd: string
   /** Required for a gift and for any price that is not the catalogue's: the only record of why. */
   note?: string | null
   /** Home Location for an Unlimited Plan; refused on every other kind. */
@@ -79,6 +82,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       const clientPackageId =
         before.clientId === input.clientId ? await packageForPurchase(tenantId, before.id) : undefined
       if (!clientPackageId) throw new ConflictError('conflict')
+      await assertSameRequest(tenantId, clientPackageId, input, before.totalSgd)
       return { clientPackageId }
     }
 
@@ -132,6 +136,14 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
     const totalCents = linesTotalCents(lines)
     if (!gift && totalCents === 0) {
       throw new BadRequestError('invalid_price', { message: 'Nothing is being paid, so choose Gift as the payment method.' })
+    }
+
+    // The Add-On is priced here, at the rate as it stands now. Staff have already
+    // taken what the form showed, so any other total would record money nobody has.
+    if (totalCents !== toCents(input.totalSgd)) {
+      throw new ConflictError('conflict', {
+        message: `This now comes to ${sgdText(totalCents)}, not ${sgdText(toCents(input.totalSgd))}, because the plan or the Add-On’s price has changed. Close this form and open it again.`,
+      })
     }
 
     const crossLocationSgd = addOn ? (gift ? '0.00' : addOn.priceSgd) : null
@@ -207,18 +219,59 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       targetTable: 'client_packages',
       targetId: clientPackageId,
       payload: {
+        ...requested(input),
         clientId: input.clientId,
         purchaseId: sale.id,
-        packageKind: input.packageKind,
-        packageId: input.packageId,
-        method: input.method,
         catalogueSgd: pkg.terms.listPriceSgd,
-        priceSgd: toSgd(priceCents),
         totalSgd: toSgd(totalCents),
-        note,
       },
     })
     return { clientPackageId }
+  })
+}
+
+/** What staff asked for, as the audit log keeps it. */
+const requested = (input: StaffSaleInput) => ({
+  packageKind: input.packageKind,
+  packageId: input.packageId,
+  priceSgd: toSgd(toCents(input.priceSgd)),
+  method: input.method,
+  note: input.note?.trim() ?? '',
+  locationId: input.locationId ?? null,
+  crossLocation: input.crossLocation ?? false,
+  instructorId: input.instructorId ?? null,
+})
+
+/**
+ * A request already answered gets the same answer only when it asks for the
+ * same thing. The form can be changed after a reply that never arrived, and
+ * "added" would then be said of a price or a package that was not.
+ */
+async function assertSameRequest(
+  tenantId: string,
+  clientPackageId: string,
+  input: StaffSaleInput,
+  soldAtSgd: string,
+): Promise<void> {
+  const [entry] = await db
+    .select({ payload: auditLog.payload })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.tenantId, tenantId),
+        eq(auditLog.targetTable, 'client_packages'),
+        eq(auditLog.targetId, clientPackageId),
+        eq(auditLog.action, 'package_added'),
+      ),
+    )
+    .limit(1)
+  // Invariant: the sale and this entry commit together.
+  if (!entry) throw new Error(`staff sale of ${clientPackageId} has no audit entry`)
+  const first = entry.payload as Record<string, unknown>
+  const again = requested(input)
+  if (isDeepStrictEqual(Object.fromEntries(Object.keys(again).map(key => [key, first[key]])), again)) return
+  throw new ConflictError('conflict', {
+    message: `This was already added, at ${sgdText(toCents(soldAtSgd))}, before your last change. Close this form and check the customer’s packages.`,
   })
 }
 
