@@ -28,21 +28,15 @@ export function PaymentWayPicker({
   if (offered.length === 0) return null;
 
   const options = [
-    { way: "card" as const, title: "Card", detail: "Pay now with Stripe", icon: CreditCard, off: false },
-    {
-      way: "paynow" as const,
-      title: "PayNow",
-      detail: cardOnly ? "Full payment only" : "Scan the studio's QR",
-      icon: QrCode,
-      off: cardOnly,
-    },
+    { way: "card" as const, title: "Card", icon: CreditCard, off: false },
+    { way: "paynow" as const, title: "PayNow", icon: QrCode, off: cardOnly },
   ].filter((o) => offered.includes(o.way));
 
   return (
     <fieldset className={className}>
       <legend className="mb-2 text-sm font-medium text-ink">How to pay</legend>
       <div className={cn("grid gap-2", options.length > 1 && "grid-cols-2")}>
-        {options.map(({ way, title, detail, icon: Icon, off }) => (
+        {options.map(({ way, title, icon: Icon, off }) => (
           <label
             key={way}
             className={cn(
@@ -64,7 +58,8 @@ export function PaymentWayPicker({
                 <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
                 {title}
               </span>
-              <span className="block text-xs text-muted">{detail}</span>
+              {/* Only why it can't be picked: a part payment is by card. */}
+              {off && <span className="block text-xs text-muted">Full payment only</span>}
             </span>
           </label>
         ))}

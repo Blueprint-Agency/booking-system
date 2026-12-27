@@ -93,11 +93,11 @@ export function BillingDetailsPicker({
         </div>
       ) : (
         <>
-          <p className="text-xs text-muted mb-3">
-            {sets.length === 0
-              ? "Add the name and address your receipt is made out to. You only need to do this once."
-              : "The name and address your receipt is made out to."}
-          </p>
+          {sets.length === 0 && (
+            <p className="text-xs text-muted mb-3">
+              Add the name and address your receipt is made out to. You only need to do this once.
+            </p>
+          )}
           <div className="space-y-2">
             {sets.map((set) => (
               <div

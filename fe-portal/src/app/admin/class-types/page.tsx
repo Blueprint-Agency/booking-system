@@ -255,7 +255,7 @@ export default function ClassTypesPage() {
           onArchive={(ct) => toggleArchive(ct)}
         />
       ) : archived.length === 0 ? (
-        <EmptyState title="No archived class types" description="Archived class types will appear here." />
+        <EmptyState title="No archived class types" />
       ) : (
         <Tree
           all={archived}
