@@ -62,6 +62,10 @@ app.use(
     // cross-origin page cannot read a header CORS does not expose. The
     // second-factor challenge travels the same way (`two-factor-challenge.ts`).
     exposeHeaders: ['set-auth-token', 'set-two-factor-challenge'],
+    // Every call carries headers a browser must ask about first. Letting it
+    // remember the answer saves a round trip on each repeat of a call, and
+    // saves this server the request. Two hours is the longest Chrome keeps one.
+    maxAge: 2 * 60 * 60,
   }),
 )
 

@@ -125,6 +125,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - `/health` races its `SELECT 1` against a 2 s timer and answers 503 `db: busy`.
 - New env var: update `.github/workflows/deploy-be.yml`, `be/.env.example` and `be/src/env.ts` together.
 - Closes: DB-01, DB-06, DB-22, DB-23, PIPE-01, S-03. Partly O-01, and the missing `lock_timeout` half of API-F05.
+- **Partly done:** `max` is 20 and `idle_in_transaction_session_timeout` is five minutes, both constants in `db/index.ts`. Left: the other timeouts, a bounded wait for a connection, the logging and `/health`.
 
 **PR-02 Move mail off the request path with an outbox.** `be/src/db/index.ts`, `services/notifications/send.ts`, `lib/send-gate.ts`, `lib/mailer.ts`
 - A send becomes an `email_log` row written `queued` inside the request's own transaction. No Resend call, no second transaction, no awaited after-commit send.
@@ -152,6 +153,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 **PR-05 Cache CORS preflights.** `be/src/app.ts:46-66`
 - Add `maxAge` (for example 600 s; browsers cap it). Drop `credentials: true` if no cookie is used, which the pipeline audit suspects.
 - Closes: FEC-F1, PIPE-03, PIPE-20.
+- **Partly done:** `maxAge` is two hours. Left: `credentials: true`.
 
 **PR-06 Roll back the request transaction when the handler failed.** `be/src/middleware/tenant.ts`
 - Hono catches a thrown error at the layer that threw it, so `next()` resolves and `withTenant` commits. Writes made outside a service's own savepoint before the throw are kept, and their after-commit work runs.
@@ -203,7 +205,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 **PR-14 Stripe calls outside the transaction and outside row locks.** `services/billing/*`, `services/packages/promo-redemption.ts`, `routes/client/purchases.ts`
 - Checkout creation, `sync-session`, card listing and removal, refunds and `resumePurchaseCheckout`: read what is needed, commit, call Stripe, then write the result in a second short transaction.
 - The promo code's `FOR UPDATE` lock must not span a Stripe call; reserve the redemption, release the lock, then call.
-- `sync-session` currently holds two connections; it should hold none while calling Stripe.
+- `sync-session` holds one connection (PR-21); it should hold none while calling Stripe.
 - Move the Stripe logic out of `routes/client/purchases.ts` into `services/billing/`, per the repo convention.
 - Route the Stripe key probe through the same `outbound` wrapper as every other vendor call.
 - Closes: DB-03 (Stripe), API-F02, API-F03, API-F10, API-F25, C-05, W-03, O-06. Partly O-01.
@@ -253,8 +255,9 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - Closes: S-02, S-08, DB-20, PIPE-07.
 
 **PR-21 Guard nested Tenant contexts.** `be/src/db/index.ts`
-- `withTenant` inside an open scope for the same Tenant reuses it; for a different Tenant it throws. No call site does this today; the guard prevents a future pool self-deadlock.
+- `withTenant` inside an open scope for the same Tenant reuses it; for a different Tenant it throws.
 - Closes: DB-19.
+- **Done** (2026-12-27). One call site did this: `sync-session` runs the webhook handler, which opened its own context, so ten confirmation pages at once stopped the API for good. A load test on the production host showed it.
 
 ### 5.2 Phase 2 — the request pipeline
 
