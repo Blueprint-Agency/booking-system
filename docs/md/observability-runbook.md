@@ -135,6 +135,8 @@ regression. The rewriting lives in each app's `src/lib/telemetry-redaction.ts`;
 does not hold the page up. Errors before that are held and sent when it starts,
 and an error starts it at once; an error the app caught itself keeps the time
 it happened. A visit that ends within those seconds with no error sends nothing.
+In `fe-portal`, someone who moves to another page in the first 5 seconds has the
+first page's load timings sent under the page they are on when Faro starts.
 
 **How Faro data is actually labelled in Loki**, which is not how the rest of this
 page's queries work and is the thing that wastes ten minutes at 2am. The stream

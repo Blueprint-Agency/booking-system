@@ -14,8 +14,8 @@
  * **The SDK arrives after the page.** It is a large script, and starting it
  * before the page held every page up, so it is fetched once the page has loaded
  * and settled (`telemetry-faro.ts`). Nothing before then is lost: uncaught
- * errors and what `reportError` pushes are held here and handed over when it
- * starts, an error fetches it at once, and the browser keeps the timings Web
+ * errors and what `reportError` pushes are held (`telemetry-hold.ts`) and handed
+ * over when it starts, an error fetches it at once, and the browser keeps the timings Web
  * Vitals are read from.
  *
  * **Who, but not who by name.** The user is the auth user id and nothing else —
@@ -31,6 +31,7 @@
  * `telemetry-redaction.ts`.
  */
 import type { Faro } from "@grafana/faro-web-sdk";
+import { telemetryHold } from "./telemetry-hold";
 
 const COLLECTOR_URL = process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL;
 
@@ -40,11 +41,27 @@ const FETCH_AFTER_LOAD_MS = 5_000;
 const MOST_HELD = 50;
 
 let started = false;
-let faro: Faro | null = null;
-let fetching = false;
-let user: { userId: string; tenantId: string | null } | null = null;
-/** What happened before the SDK was there, in order, each to be done with it. */
-const held: ((sdk: Faro) => void)[] = [];
+
+const hold = telemetryHold<Faro, { userId: string; tenantId: string | null }>({
+  start: async () => {
+    if (!COLLECTOR_URL) throw new Error("No collector is configured");
+    const { startFaro } = await import("./telemetry-faro");
+    return startFaro(COLLECTOR_URL);
+  },
+  onStarted: () => {
+    // Faro's own handlers have taken over. Not before: a start that throws must
+    // leave these hearing the errors that follow.
+    window.removeEventListener("error", holdError);
+    window.removeEventListener("unhandledrejection", holdRejection);
+  },
+  // Telemetry that cannot start must not take the portal down with it.
+  onFailed: (err) => console.error("[telemetry] Faro failed to start", err),
+  tag: ({ api }, user) => {
+    if (!user) return api.resetUser();
+    api.setUser({ id: user.userId, ...(user.tenantId ? { attributes: { tenantId: user.tenantId } } : {}) });
+  },
+  most: MOST_HELD,
+});
 
 export function startTelemetry(): void {
   if (started || !COLLECTOR_URL || typeof window === "undefined") return;
@@ -58,38 +75,8 @@ export function startTelemetry(): void {
 
 function whenIdle(): void {
   // Safari has no `requestIdleCallback`.
-  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(fetchFaro, { timeout: 2_000 });
-  else fetchFaro();
-}
-
-function fetchFaro(): void {
-  if (faro || fetching || !COLLECTOR_URL) return;
-  fetching = true;
-  const url = COLLECTOR_URL;
-  import("./telemetry-faro")
-    .then(({ startFaro }) => {
-      // Faro's own handlers take over from here.
-      window.removeEventListener("error", holdError);
-      window.removeEventListener("unhandledrejection", holdRejection);
-      const sdk = startFaro(url);
-      faro = sdk;
-      setUser(sdk);
-      for (const hand of held.splice(0)) hand(sdk);
-    })
-    .catch((err: unknown) => {
-      // Telemetry that cannot start must not take the portal down with it. The
-      // next error tries again.
-      fetching = false;
-      console.error("[telemetry] Faro failed to start", err);
-    });
-}
-
-/** Do it now if the SDK is there; otherwise hold it and fetch the SDK. */
-function withFaro(hand: (sdk: Faro) => void): void {
-  if (!started) return;
-  if (faro) return hand(faro);
-  if (held.length < MOST_HELD) held.push(hand);
-  fetchFaro();
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(hold.fetch, { timeout: 2_000 });
+  else hold.fetch();
 }
 
 function holdError(event: ErrorEvent): void {
@@ -97,7 +84,7 @@ function holdError(event: ErrorEvent): void {
   if (event.target !== window) return;
   // Through the handler Faro has put on the window by then, so an early error is
   // described exactly as a later one is.
-  withFaro(() => {
+  hold.send(() => {
     window.onerror?.(event.message, event.filename, event.lineno, event.colno, event.error as Error | undefined);
   });
 }
@@ -105,7 +92,7 @@ function holdError(event: ErrorEvent): void {
 function holdRejection(event: PromiseRejectionEvent): void {
   const reason: unknown = event.reason;
   const timestampOverwriteMs = Date.now();
-  withFaro((sdk) => {
+  hold.send((sdk) => {
     if (reason instanceof Error) sdk.api.pushError(reason, { timestampOverwriteMs });
     else {
       sdk.api.pushError(new Error(`Non-Error promise rejection captured with value: ${String(reason)}`), {
@@ -126,22 +113,14 @@ export function pushTelemetryError(error: unknown, context?: Record<string, unkn
   }
   const pushed = error instanceof Error ? error : new Error(String(error));
   const timestampOverwriteMs = Date.now();
-  withFaro((sdk) => sdk.api.pushError(pushed, { context: strings, timestampOverwriteMs }));
-}
-
-function setUser(sdk: Faro): void {
-  if (!user) return sdk.api.resetUser();
-  const { userId, tenantId } = user;
-  sdk.api.setUser({ id: userId, ...(tenantId ? { attributes: { tenantId } } : {}) });
+  hold.send((sdk) => sdk.api.pushError(pushed, { context: strings, timestampOverwriteMs }));
 }
 
 /** Tag what follows with the signed-in auth user, and their studio when the session names one. */
 export function setTelemetryUser(userId: string, tenantId: string | null): void {
-  user = { userId, tenantId };
-  if (faro) setUser(faro);
+  hold.setUser({ userId, tenantId });
 }
 
 export function clearTelemetryUser(): void {
-  user = null;
-  if (faro) setUser(faro);
+  hold.setUser(null);
 }

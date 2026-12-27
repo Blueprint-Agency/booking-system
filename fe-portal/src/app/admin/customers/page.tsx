@@ -1,6 +1,5 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
-import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, Plus, Loader2, KeyRound } from "lucide-react";
@@ -31,10 +30,13 @@ import {
   trialFunnelCopy,
   type CustomerFilter,
 } from "@/lib/customer-filter";
+import { reportError } from "@/lib/report-error";
+import { useBusy } from "@/lib/use-busy";
 import { useEntities } from "@/lib/use-entities";
 
-const loadAddClientDialog = () => import("@/components/clients/add-client-dialog");
-const AddClientDialog = dynamic(() => loadAddClientDialog().then((m) => m.AddClientDialog), { ssr: false });
+const loadAddClientDialog = () => import("@/components/clients/add-client-dialog").then((m) => m.AddClientDialog);
+/** Ahead of the press. One that fails is nobody's business yet: the press asks again, and says so. */
+const fetchAddClientDialog = () => void loadAddClientDialog().catch(() => {});
 
 type StatusFilter = CustomerFilter;
 type SortKey = "joined" | "name";
@@ -164,7 +166,11 @@ function CustomersList() {
   const [result, setResult] = useState<ApiClientPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The Add customer dialog, once its script is here, and whether it is open.
+  const [AddClientDialog, setAddClientDialog] = useState<Awaited<ReturnType<typeof loadAddClientDialog>> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [openingAdd, openAdd] = useBusy();
+  const addButton = useRef<HTMLButtonElement>(null);
   // Only the newest request may paint: a slow page-3 response must not land on
   // top of the page-4 one the admin has already moved to.
   const requestSeq = useRef(0);
@@ -237,6 +243,30 @@ function CustomersList() {
     }
   }
 
+  // Opened only once its script has arrived, so a failure costs a toast and not
+  // the page. The next press fetches it afresh.
+  const openAddClientDialog = () =>
+    openAdd(async () => {
+      try {
+        const dialog = await loadAddClientDialog();
+        setAddClientDialog(() => dialog);
+        setAddOpen(true);
+      } catch (err) {
+        reportError(err, { scope: "add-customer-dialog" });
+        // The toast lies over the button, so it carries the next try itself. The
+        // button takes the focus first, for the dialog to give back on closing.
+        toast.error("The form didn’t open. Check your connection and try again.", {
+          action: {
+            label: "Try again",
+            onClick: () => {
+              addButton.current?.focus();
+              void openAddClientDialog();
+            },
+          },
+        });
+      }
+    });
+
   const { status, page, pageSize } = state;
   const showTrials = status === "trials";
   const rows = result?.clients ?? [];
@@ -248,12 +278,16 @@ function CustomersList() {
         title="Customers"
         actions={
           <Button
-            onClick={() => setAddOpen(true)}
+            ref={addButton}
+            onClick={() => void openAddClientDialog()}
+            // Not `disabled`, which would take the focus the dialog gives back
+            // on closing; `useBusy` ignores a second press.
+            aria-busy={openingAdd}
             // About to be pressed: have the dialog here by the time it is.
-            onPointerEnter={() => void loadAddClientDialog()}
-            onFocus={() => void loadAddClientDialog()}
+            onPointerEnter={fetchAddClientDialog}
+            onFocus={fetchAddClientDialog}
           >
-            <Plus className="h-4 w-4" /> Customer
+            {openingAdd ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Customer
           </Button>
         }
       />
@@ -497,7 +531,7 @@ function CustomersList() {
         )}
       </div>
 
-      {addOpen && (
+      {addOpen && AddClientDialog && (
         <AddClientDialog
           open
           onOpenChange={setAddOpen}

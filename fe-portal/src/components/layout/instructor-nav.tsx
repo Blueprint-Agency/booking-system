@@ -71,6 +71,7 @@ export function InstructorTabBar() {
           <li key={href} className="min-w-0 flex-1">
             <Link
               href={href}
+              onSight
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex h-14 flex-col items-center justify-center gap-1 px-0.5 text-[11px] -outline-offset-2",

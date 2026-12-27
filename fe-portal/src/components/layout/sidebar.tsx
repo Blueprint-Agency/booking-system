@@ -102,6 +102,7 @@ export function SidebarLink({
   return (
     <Link
       href={href}
+      onSight
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       {...tip}
@@ -260,6 +261,7 @@ export function SidebarBrand({ href, children }: { href: string; children: React
   return (
     <Link
       href={href}
+      onSight
       className={cn(
         "group flex items-center gap-2.5 py-4 text-sm font-semibold tracking-tight text-ink",
         // StudioMark renders the mark then the name; the rail keeps the mark, no wider than itself.
