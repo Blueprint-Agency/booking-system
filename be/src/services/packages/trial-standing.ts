@@ -1,8 +1,9 @@
 import { and, asc, eq, isNull, not, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { bookings } from '../../db/schema/bookings'
 import { entities } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
-import { stripePayments } from '../../db/schema/ledger'
+import { creditMovements, purchases, stripePayments } from '../../db/schema/ledger'
 import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { paynowPayments } from '../../db/schema/paynow'
 import { ConflictError } from '../../shared/errors'
@@ -110,9 +111,48 @@ const confirmationUndone = sql`(
 )`
 
 /**
+ * Whether this is a package staff added (`packages/staff-sale.ts`) and took back
+ * before any of it was used: a slip, such as the wrong member or the wrong
+ * price, which is not the member's trial. The one-trial rule, the member's
+ * entitlements and the Trial Funnel all read it here, so they agree.
+ *
+ * Used is a class they came to or missed, one that ran with nobody marking it
+ * (taking a package back cancels only what is still to come, so a booking left
+ * standing is one of these), or a credit a late cancel kept.
+ *
+ * `cp` is the name `client_packages` goes by in the query, never user input.
+ */
+export const staffSaleTakenBackUnused = (cp: string) => {
+  const alias = sql.raw(cp)
+  return sql<boolean>`(
+    exists (
+      select 1 from ${purchases} sale
+      where sale.tenant_id = ${alias}.tenant_id
+        and sale.id = ${alias}.purchase_id
+        and sale.status = 'refunded'
+        and sale.metadata->>'sold_by' = 'staff'
+    )
+    and not exists (
+      select 1 from ${bookings} used
+      where used.tenant_id = ${alias}.tenant_id
+        and used.client_id = ${alias}.client_id
+        and used.client_package_id = ${alias}.id
+        and used.state <> 'cancelled'
+    )
+    and not exists (
+      select 1 from ${creditMovements} spent
+      where spent.tenant_id = ${alias}.tenant_id
+        and spent.client_package_id = ${alias}.id
+        and spent.cause in ('kept', 'no_show')
+    )
+  )`
+}
+
+/**
  * Every package the client holds, ended ones too, with the Entity and session
  * type of its source. Not one granted by a slip and undone unused: a trial paid
- * by PayNow could otherwise never be confirmed once its money did arrive.
+ * by PayNow could otherwise never be confirmed once its money did arrive, nor
+ * one staff added by mistake be added again.
  */
 export async function heldForTrial(tenantId: string, clientId: string): Promise<HeldForTrial[]> {
   const rows = await db
@@ -130,7 +170,14 @@ export async function heldForTrial(tenantId: string, clientId: string): Promise<
       and(eq(classPackages.id, clientPackages.sourceClassPackageId), eq(classPackages.tenantId, tenantId)),
     )
     .leftJoin(ptPackages, and(eq(ptPackages.id, clientPackages.sourcePtPackageId), eq(ptPackages.tenantId, tenantId)))
-    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.clientId, clientId), not(confirmationUndone)))
+    .where(
+      and(
+        eq(clientPackages.tenantId, tenantId),
+        eq(clientPackages.clientId, clientId),
+        not(confirmationUndone),
+        not(staffSaleTakenBackUnused('client_packages')),
+      ),
+    )
   return rows.map(r => ({
     kind: r.kind,
     isTrial: r.isTrial,
@@ -163,7 +210,7 @@ export async function assertTrialEligible(
  * through (a paid sale, a free or fully discounted one, a Complimentary
  * Package): `409 trial_already_used` when the member already holds a trial of
  * its type in its Entity. Only that rule: being new to the type is a condition
- * of buying, and an Admin may comp a trial to a member who has held other
+ * of buying, and an Admin may add a trial for a member who has held other
  * packages.
  *
  * It takes the member's row lock first. Nothing else serialises two grants for

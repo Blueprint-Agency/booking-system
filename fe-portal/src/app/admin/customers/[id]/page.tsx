@@ -17,7 +17,7 @@ import {
   CalendarX,
   Download,
   Trash2,
-  Gift,
+  Plus,
   ChevronDown,
   ChevronRight,
   type LucideIcon,
@@ -48,7 +48,7 @@ import type { PaynowPayment } from "@/lib/paynow";
 import { REFUND_REFUSALS } from "@/lib/refund-refusals";
 import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
-import { GivePackageDialog, type GivePackagePayload } from "@/components/clients/give-package-dialog";
+import { AddPackageDialog } from "@/components/clients/add-package-dialog";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
 import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog";
@@ -112,11 +112,11 @@ interface ApiPackage {
    * an admin rebinds it.
    */
   bound_instructor: { id: string; name: string } | null;
-  /** There is money at the payment provider to give back (§14). */
+  /** There is money to give back, or it is a gift that can be taken back (§14). */
   refundable: boolean;
   /**
-   * Given by an admin at no charge. What "Remove" is offered on, and why
-   * S$0 against a real list price is not a discount somebody granted.
+   * A gift, or a free package from before gifts were sales. Why S$0 against a
+   * real list price is not a discount on a sale.
    */
   complimentary: boolean;
   /**
@@ -137,7 +137,7 @@ interface ApiPackage {
   refund_upcoming_booking_count: number;
   /** The Promo Code the Refund frees, or null. */
   refund_promo_code: string | null;
-  /** Paid by PayNow: the admin sends the money back themselves. */
+  /** The studio took the money itself: the admin gives it back themselves. */
   refund_by_hand?: boolean;
   /** Backend-derived; decides which list the package is in and its badge. */
   standing: PackageStanding;
@@ -329,9 +329,8 @@ const REFUSALS: Record<string, string> = {
   package_has_live_bookings:
     "This package still has a booking on it. Cancel that booking, then remove the package.",
   not_complimentary:
-    "Only a package given for free can be removed. A purchase is refunded instead.",
-  trial_already_used:
-    "This member has already had a trial, and the one-trial rule holds for free ones too.",
+    "Only a free package with no sale behind it can be removed. Refund this one instead.",
+  trial_already_used: "This member has already had this kind of trial, so another can't be added.",
   unlimited_requires_location: "An unlimited plan needs a home studio.",
   pt_bound_requires_instructor:
     "This PT package's sessions go to one instructor — pick who.",
@@ -395,7 +394,7 @@ export default function ClientProfilePage({
   const [homeLocationFor, setHomeLocationFor] = useState<ApiPackage | null>(null);
   const [boundInstructorFor, setBoundInstructorFor] = useState<ApiPackage | null>(null);
   const [refundFor, setRefundFor] = useState<ApiPackage | null>(null);
-  const [giveOpen, setGiveOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [removeFor, setRemoveFor] = useState<ApiPackage | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -482,7 +481,7 @@ export default function ClientProfilePage({
       setRefundFor(null);
       setWorkshopRefundFor(null);
       setCancelBookingFor(null);
-      setGiveOpen(false);
+      setAddOpen(false);
       setRemoveFor(null);
       setEmailOpen(false);
       setProfileOpen(false);
@@ -720,11 +719,10 @@ export default function ClientProfilePage({
                 title="Packages & memberships"
                 count={profile.packages.length}
                 aside={
-                  // A **Complimentary Package** — beside the wallet it
-                  // lands in, not among the account actions.
+                  // Beside the wallet it lands in, not among the account actions.
                   canEdit && !blocked ? (
-                    <Button size="sm" variant="secondary" onClick={() => setGiveOpen(true)}>
-                      <Gift className="h-3.5 w-3.5" /> Give package
+                    <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                      <Plus className="h-3.5 w-3.5" /> Add package
                     </Button>
                   ) : null
                 }
@@ -1036,16 +1034,16 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && giveOpen && profile && (
-        <GivePackageDialog
+      {canEdit && addOpen && profile && (
+        <AddPackageDialog
           memberName={profile.name}
-          onGive={(payload: GivePackagePayload) =>
+          onAdd={(payload) =>
             runEdit(
-              () => api!.post(`/portal/admin/clients/${id}/packages/issue`, payload),
-              "Package given. It waits until their first booking.",
+              () => api!.post(`/portal/admin/clients/${id}/packages`, payload),
+              "Package added. The customer has been emailed a receipt.",
             )
           }
-          onClose={() => setGiveOpen(false)}
+          onClose={() => setAddOpen(false)}
         />
       )}
 
@@ -1443,7 +1441,7 @@ function PackageCard({
             {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
             {/* Said on the card, because "paid S$0" below reads as a full
                 discount otherwise, and this one was a gift. */}
-            {p.complimentary && <Badge tone="neutral">Free</Badge>}
+            {p.complimentary && <Badge tone="neutral">Gift</Badge>}
             {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
             {refundProgressBadge(p.refund_progress)}
           </div>
@@ -2183,18 +2181,18 @@ const PAYMENT_STATUS: Record<ApiPayment["status"], { label: string; tone: "sage"
 };
 
 /**
- * Money that went through the payment provider. Packages that carry no online
- * payment — given free, or brought over from another system — show what was
+ * Money paid here, online or taken by the studio itself. Packages that carry no
+ * payment — a gift, or one brought over from another system — show what was
  * paid on their own card above, so this list being empty is not "never paid".
  */
 function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
   const timezone = useStudioZone();
   const { visible, pagination } = usePaged(payments);
   return (
-    <Section title="Online payments" count={payments.length}>
+    <Section title="Payments" count={payments.length}>
       {payments.length === 0 ? (
         <EmptyLine>
-          No online payments. Imported and free packages show what was paid on their own card.
+          No payments. Imported packages and gifts show what was paid on their own card.
         </EmptyLine>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">

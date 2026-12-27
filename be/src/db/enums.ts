@@ -276,10 +276,13 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
 /**
  * Who took a payment. `stripe` is the studio's own Stripe account. `paynow` is
  * the studio itself: the member paid its PayNow QR, and staff confirmed the
- * money arrived. No provider holds a `paynow` payment, so nothing may ask one
+ * money arrived. `manual` is the studio too: staff took the money themselves (the
+ * studio's own card machine, a PayNow transfer they saw) and added the package
+ * from the member's page, saying how it was paid (`services/packages/staff-sale.ts`).
+ * No provider holds a `paynow` or `manual` payment, so nothing may ask one
  * about it, a Refund included.
  */
-export const paymentProviderEnum = pgEnum('payment_provider', ['stripe', 'paynow'])
+export const paymentProviderEnum = pgEnum('payment_provider', ['stripe', 'paynow', 'manual'])
 
 /**
  * Where a PayNow Payment has got to.

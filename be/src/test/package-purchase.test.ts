@@ -1835,9 +1835,17 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     )
   })
 
-  test('PKG-74 a Complimentary trial follows the same rule: refused where the member already holds one, granted in another Entity, and a sale then follows the comp', async () => {
+  test('PKG-74 a trial staff give follows the same rule: refused where the member already holds one, granted in another Entity, and a sale then follows the gift', async () => {
     const comp = (who: Member, packageId: string) =>
-      asAdmin('POST', `/clients/${who.clientId}/packages/issue`, { package_kind: 'class', package_id: packageId, reason: 'welcome gift' })
+      asAdmin('POST', `/clients/${who.clientId}/packages`, {
+        request_id: randomUUID(),
+        package_kind: 'class',
+        package_id: packageId,
+        price_sgd: '0',
+        total_sgd: '0',
+        payment_method: 'gift',
+        note: 'welcome gift',
+      })
 
     const dee = await member(one)
     await holds(one, dee, 'credit_bundle', { trial: true, source: { class: one.yoga.trialId } })
