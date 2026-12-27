@@ -33,19 +33,7 @@ if (!url) throw new Error('DATABASE_APP_URL is required')
  */
 const POOL_SIZE = 20
 
-/**
- * Postgres ends a transaction whose client has asked it nothing for this long.
- * A backstop: a transaction nobody will ever finish gives its connection and
- * its locks back, instead of holding them until the process restarts. Longer
- * than the slowest honest wait, which is the mail gate retrying one email
- * through its backoff (`lib/send-gate.ts`).
- */
-const IDLE_TRANSACTION_MS = 5 * 60_000
-
-const client = postgres(url, {
-  max: POOL_SIZE,
-  connection: { idle_in_transaction_session_timeout: IDLE_TRANSACTION_MS },
-})
+const client = postgres(url, { max: POOL_SIZE })
 const pool = drizzle(client, { schema })
 
 type Db = PostgresJsDatabase<typeof schema>
@@ -81,7 +69,10 @@ const scope = new AsyncLocalStorage<TenantScope>()
  * ever given back and the whole API stops. `fn` failing takes back what `fn`
  * wrote and nothing else, and its `afterCommit` work waits for the outermost
  * commit. A context for another Tenant, or on an isolation level of its own,
- * cannot be a savepoint, so asking for one there throws.
+ * cannot be a savepoint, so asking for one there throws. Await it where it is
+ * opened: a savepoint left running beside the code around it takes that code's
+ * writes back with its own. Work that must run beside it goes through
+ * `outsideTenant`.
  *
  * The cost is that a request holds a pooled connection for its whole life,
  * including any Stripe or mail call inside it. That is the price of a database
@@ -133,6 +124,20 @@ export async function withTenant<T>(
   // dropped with it.
   await runAfterCommit(tenantId, work)
   return result
+}
+
+/**
+ * Run `fn` as if no Tenant context were open, so a `withTenant` inside it takes
+ * a connection of its own and commits at once, whatever the transaction around
+ * it goes on to do.
+ *
+ * For background work started inside a context that nobody in it waits for: an
+ * import's progress, which the page must read before the import commits. Never
+ * for work the open context awaits. That would hold one connection while
+ * waiting for another, which is how the pool runs dry for good.
+ */
+export function outsideTenant<T>(fn: () => T): T {
+  return scope.exit(fn)
 }
 
 /**

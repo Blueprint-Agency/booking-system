@@ -2385,6 +2385,7 @@ Spec #476 (slice 1 is #477: the spine and `pt_request_pending`), reworded and cu
 | TEN-151 | TEN | system | **Given** a studio's context opened inside an open one for the same studio **When** the inner one succeeds, fails, or the outer one rolls back **Then** it is on the outer one's connection and sees its writes; a failure takes back only the inner writes and after-commit work; and the rest commits, or rolls back, with the outer one | tenancy | integration | `be/src/test/nested-tenant.test.ts` | covered |
 | TEN-152 | TEN | system | **Given** an open studio context **When** code inside it asks for another studio's, or for an isolation level of its own **Then** it is refused; and work left running after a context ended opens one of its own | tenancy | integration | `be/src/test/nested-tenant.test.ts` | covered |
 | TEN-153 | TEN | system | **Given** a browser about to call the API from a studio's hostname **When** it sends its preflight **Then** it may keep the answer for two hours, and an origin that is not the platform's is given no permission | tenancy | integration | `be/src/test/tenant-resolution.test.ts` | covered |
+| TEN-154 | TEN | super | **Given** a studio archive being imported, its transaction open and nothing committed **When** the super portal reads the import **Then** it shows the phase the import has reached and how much there is to do | tenancy | integration | `be/src/test/tenant-import-jobs.test.ts` | covered |
 
 ## ADM — Staff portal screens: failed reads, dialogs, unsaved work, legibility
 

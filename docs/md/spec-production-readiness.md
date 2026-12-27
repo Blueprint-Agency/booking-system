@@ -125,7 +125,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - `/health` races its `SELECT 1` against a 2 s timer and answers 503 `db: busy`.
 - New env var: update `.github/workflows/deploy-be.yml`, `be/.env.example` and `be/src/env.ts` together.
 - Closes: DB-01, DB-06, DB-22, DB-23, PIPE-01, S-03. Partly O-01, and the missing `lock_timeout` half of API-F05.
-- **Partly done:** `max` is 20 and `idle_in_transaction_session_timeout` is five minutes, both constants in `db/index.ts`. Left: the other timeouts, a bounded wait for a connection, the logging and `/health`.
+- **Partly done:** `max` is 20, a constant in `db/index.ts`. Left: the timeouts, a bounded wait for a connection, the logging and `/health`. An `idle_in_transaction_session_timeout` needs work first: postgres.js leaves the callback of a transaction Postgres ended running on that connection, which the pool may already have given to another request, and the mail gate's `retry-after` wait has no cap.
 
 **PR-02 Move mail off the request path with an outbox.** `be/src/db/index.ts`, `services/notifications/send.ts`, `lib/send-gate.ts`, `lib/mailer.ts`
 - A send becomes an `email_log` row written `queued` inside the request's own transaction. No Resend call, no second transaction, no awaited after-commit send.
@@ -257,7 +257,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 **PR-21 Guard nested Tenant contexts.** `be/src/db/index.ts`
 - `withTenant` inside an open scope for the same Tenant reuses it; for a different Tenant it throws.
 - Closes: DB-19.
-- **Done** (2026-12-27). One call site did this: `sync-session` runs the webhook handler, which opened its own context, so ten confirmation pages at once stopped the API for good. A load test on the production host showed it.
+- **Done** (2026-12-27). Two call sites did this. `sync-session` runs the webhook handler, which opened its own context, so ten confirmation pages at once stopped the API for good; a load test on the production host showed it. An import's progress writes did it on purpose, and now say so (`outsideTenant`).
 
 ### 5.2 Phase 2 — the request pipeline
 
