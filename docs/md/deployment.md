@@ -355,8 +355,8 @@ later Receipts.
 
 A studio's webhook endpoint is made with the events the handler acts on that day
 (`PROVIDER_WEBHOOK_EVENTS`). When a deploy adds to the list — the `charge.dispute.*` events, with
-migration 0159 — run this **once per environment**, staging first, **after its backend deploy has
-finished**. Until then Stripe does not send those events, and a disputed payment changes nothing here:
+migration 0159 — run this **once per environment**, staging first, **after its backend deploy and
+both Vercel builds have finished**, so every screen has words for what the new events do. Until then Stripe does not send those events, and a disputed payment changes nothing here:
 
 ```bash
 ssh bp-bpvps2

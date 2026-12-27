@@ -16,9 +16,10 @@ import { db, withTenant } from '../../db'
 import { tenantForPaymentIntent } from '../../db/routing'
 import { clients } from '../../db/schema/identity'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
+import { reportError } from '../../shared/logger'
 import { toSgd } from '../../shared/money'
 import { disputeOpen } from './balance'
-import { addPartRefund, remainingCents } from './part-refunds'
+import { remainingCents, setPartRefunds } from './part-refunds'
 import { paymentWithPurchaseHeld } from './purchases'
 import { unwindRefundForTenant } from './refunds'
 
@@ -31,11 +32,22 @@ export const disputedIntent = (dispute: Stripe.Dispute): string | null =>
   typeof dispute.payment_intent === 'string' ? dispute.payment_intent : (dispute.payment_intent?.id ?? null)
 
 /**
+ * Whether a lost Dispute took the whole of what was left of a payment. Not a
+ * plain comparison: the provider converts a foreign card's dispute back at the
+ * day's rate, so one over the whole charge can come a few percent short of it. A
+ * member disputing part of a purchase asks for a good deal less than nine tenths.
+ */
+const tookItAll = (disputedCents: number, leftCents: number): boolean => disputedCents >= leftCents * 0.9
+
+/**
  * Record what the provider says about a Dispute. Safe to run again: the
  * provider retries, and does not promise its events arrive in order.
  *
- * ponytail: a payment remembers its latest Dispute only. Two at once on one
- * payment needs two part disputes; if that shows up, make them rows of their own.
+ * ponytail: two limits, both rare. A payment remembers its latest Dispute only:
+ * two at once on one payment needs two part disputes, and winning one lifts the
+ * hold of both; if that shows up, make them rows of their own. And a loss counts
+ * for no more than what was left of the payment, so a studio that had returned
+ * part of it and then lost a dispute over all of it is out by more than Finance says.
  */
 export async function recordDispute(
   type: DisputeEventType,
@@ -52,9 +64,12 @@ export async function recordDispute(
   await withTenant(tenantId, async () => {
     const payment = await paymentWithPurchaseHeld(tenantId, intent)
     if (!payment) return
+    // Stripe can turn a loss into a win afterwards, and pays the money back.
+    const wonLate =
+      payment.disputeId === dispute.id && payment.disputeStatus === 'lost' && dispute.status === 'won'
     if (payment.disputeId === dispute.id) {
       // Decided already: this is a redelivery, or an earlier event arriving late.
-      if (!disputeOpen(payment.disputeStatus)) return
+      if (!disputeOpen(payment.disputeStatus) && !wonLate) return
       // Opened already, and it may have moved on since.
       if (type === 'charge.dispute.created') return
     }
@@ -70,7 +85,21 @@ export async function recordDispute(
       })
       .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.id, payment.id)))
 
-    if (dispute.status !== 'lost' || payment.status === 'refunded') return
+    const taken = payment.partRefunds.some(p => p.dispute_id === dispute.id)
+    if (wonLate && taken) {
+      return setPartRefunds(tenantId, payment, payment.partRefunds.filter(p => p.dispute_id !== dispute.id))
+    }
+    if (wonLate && payment.status === 'refunded') {
+      // The package was Voided and its bookings cancelled when the money went. That
+      // cannot be put back by itself, so a person has to settle it with the member.
+      reportError(new Error(`dispute ${dispute.id} was lost, then won`), 'a package ended by a lost dispute was paid for after all', {
+        scope: 'disputes',
+        tenantId,
+        purchaseId: payment.purchaseId,
+      })
+      return
+    }
+    if (dispute.status !== 'lost' || payment.status === 'refunded' || taken) return
 
     // The one record of why a package ended with nobody pressing Refund.
     await db.insert(auditLog).values({
@@ -81,12 +110,11 @@ export async function recordDispute(
       targetId: payment.id,
       payload: { purchaseId: payment.purchaseId, disputeId: dispute.id, amountSgd: toSgd(dispute.amount) },
     })
-    if (dispute.amount >= remainingCents(payment)) return unwindRefundForTenant(intent)
-    await addPartRefund(tenantId, payment, {
-      amount_sgd: toSgd(dispute.amount),
-      at: at.toISOString(),
-      dispute_id: dispute.id,
-    })
+    if (tookItAll(dispute.amount, remainingCents(payment))) return unwindRefundForTenant(intent, { at })
+    await setPartRefunds(tenantId, payment, [
+      ...payment.partRefunds,
+      { amount_sgd: toSgd(dispute.amount), at: at.toISOString(), dispute_id: dispute.id },
+    ])
   })
 }
 

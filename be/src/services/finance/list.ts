@@ -198,8 +198,9 @@ const refundOfRevenue = (tenantId: string) =>
  * Refund row then carries only what was left.
  *
  * A Purchase still `open` or closed `abandoned` was never revenue, as in
- * `refundOfRevenue`. A part returned before the sale settled does count: unlike a
- * payment returned whole it was not asked for again, so the sale closed short by it.
+ * `refundOfRevenue`, and nor was a payment that had all gone back before the sale
+ * settled. A part of one that stayed does count, whenever it went: the member was
+ * never asked for it again, so the sale closed short by it.
  *
  * Filtered to the window here: the dates are inside the JSON, and these are few.
  */
@@ -220,6 +221,7 @@ async function partRefundRows(tenantId: string, filter: FinanceFilter) {
         eq(stripePayments.tenantId, tenantId),
         ne(stripePayments.partRefunds, []),
         notInArray(purchases.status, ['open', 'abandoned']),
+        or(ne(stripePayments.status, 'refunded'), refundOfRevenue(tenantId)),
       ),
     )
   return rows

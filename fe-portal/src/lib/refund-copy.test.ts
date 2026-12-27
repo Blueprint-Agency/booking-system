@@ -14,7 +14,13 @@ import {
 } from "./refund-copy";
 
 test("RFD-13 every refund refusal has a staff-facing message and none shows an HTTP status", () => {
-  const codes = ["already_refunded", "purchase_not_refundable", "purchase_not_open", "refund_processing"];
+  const codes = [
+    "already_refunded",
+    "purchase_not_refundable",
+    "purchase_not_open",
+    "refund_processing",
+    "package_payment_disputed",
+  ];
   for (const code of codes) {
     const msg = refundFailureMessage({ error: code });
     assert.ok(msg.length > 0, code);

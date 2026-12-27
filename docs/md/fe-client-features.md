@@ -254,6 +254,7 @@ _As built:_ there is no separate pricing page: `/pricing` redirects (308) to `/p
   |---|---|
   | `not_accepted` | "Not accepted for this class" — the class's **Package rule** does not take it (be/CONTEXT.md § Package rule) |
   | `package_refund_in_progress` | "Being refunded" — the studio pressed Refund on it (be/CONTEXT.md § Refund) |
+  | `package_payment_disputed` | "On hold: payment disputed" — the member's bank wants its payment back (be/CONTEXT.md § Dispute) |
   | `location_not_covered` | "Covers {Location} only", with the Cross-Location Add-On link beside it (§7) |
   | `plan_expires_before_class` | "Ends before this class" |
   | `insufficient_credits` | "Not enough credits" |
@@ -289,7 +290,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 | `class_not_full` | "A spot just opened in this class — you can book it now." (the row is re-read and offers Book Now) |
 | `already_waitlisted` / `already_booked` | Nothing to explain: the row is re-read and shows the member's place or "Booked" |
 | `insufficient_credits` | The "You need a package" popup, as for booking |
-| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` | The booking's own copy for the same refusal |
+| `location_not_covered` / `plan_expires_before_class` / `not_accepted` / `package_refund_in_progress` / `package_payment_disputed` | The booking's own copy for the same refusal |
 | anything else | The generic "Something went wrong. Please try again." dialog |
 
 **My Bookings** (`/account/classes`) lists the member's places in line in a **Waitlisted** group above Upcoming — class, instructor, location, time, "#N in line" and "Leave waitlist" (confirm dialog, then the banner *"Left the waitlist."*). Read from `GET /me/waitlist` in the same load as the bookings. When a seat opens the member is booked automatically and the class moves to Upcoming (`spec-waitlist.md` §5).

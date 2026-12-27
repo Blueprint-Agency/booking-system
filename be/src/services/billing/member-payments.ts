@@ -1,10 +1,10 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray, notInArray, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
 import { purchases, receipts, stripePayments } from '../../db/schema/ledger'
 import { toSgd } from '../../shared/money'
 import { disputeOpen, refundInFlight } from './balance'
 import { partRefundedCents } from './part-refunds'
-import { heldPaymentsFor, isSaleKind, lessParts } from './refunds'
+import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS } from './refunds'
 
 /**
  * A member's payments through the payment provider, newest first — the
@@ -59,12 +59,8 @@ export interface SaleRefund {
 
 const MEMBER_PAYMENTS_LIMIT = 50
 
-export async function listMemberPayments(
-  tenantId: string,
-  clientId: string,
-  limit = MEMBER_PAYMENTS_LIMIT,
-): Promise<MemberPaymentView[]> {
-  const rows = await db
+const paymentRows = (where: SQL | undefined) =>
+  db
     .select({
       id: stripePayments.id,
       kind: stripePayments.kind,
@@ -86,10 +82,29 @@ export async function listMemberPayments(
     .from(stripePayments)
     .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
     .leftJoin(receipts, and(eq(receipts.tenantId, stripePayments.tenantId), eq(receipts.purchaseId, purchases.id)))
-    .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.clientId, clientId)))
+    .where(where)
     .orderBy(desc(stripePayments.createdAt))
-    .limit(limit)
 
+export async function listMemberPayments(
+  tenantId: string,
+  clientId: string,
+  limit = MEMBER_PAYMENTS_LIMIT,
+): Promise<MemberPaymentView[]> {
+  const mine = and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.clientId, clientId))
+  const newest = await paymentRows(mine).limit(limit)
+  // A sale refunded only from this list is always on it, however long ago it was.
+  const older =
+    newest.length < limit
+      ? []
+      : await paymentRows(
+          and(
+            mine,
+            inArray(purchases.kind, [...SALE_KINDS]),
+            eq(purchases.status, 'paid'),
+            notInArray(stripePayments.id, newest.map(r => r.id)),
+          ),
+        )
+  const rows = [...newest, ...older]
   const sales = rows.filter(r => isSaleKind(r.purchaseKind) && r.purchaseStatus === 'paid')
   const held = await heldPaymentsFor(tenantId, sales.map(r => r.purchaseId))
   // One Refund returns the whole Purchase, so a sale paid two ways offers it once.

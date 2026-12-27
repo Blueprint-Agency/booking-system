@@ -25,6 +25,10 @@ export interface PartRefund {
 export const partRefundedCents = (parts: readonly PartRefund[]): number =>
   parts.reduce((total, p) => total + toCents(p.amount_sgd), 0)
 
+/** What had already gone back in parts across a Purchase's payments: not in the money a Refund of it returns. */
+export const partsReturnedCents = (payments: readonly { partRefunds: readonly PartRefund[] }[]): number =>
+  payments.reduce((total, p) => total + partRefundedCents(p.partRefunds), 0)
+
 /** What is left of a payment once its parts are off it: what a Refund of the rest returns. */
 export const remainingCents = (p: { amountSgd: string; partRefunds: readonly PartRefund[] }): number =>
   Math.max(0, toCents(p.amountSgd) - partRefundedCents(p.partRefunds))
@@ -40,14 +44,14 @@ export function newPartRefund(parts: readonly PartRefund[], returnedCents: numbe
   return cents > 0 ? { amount_sgd: toSgd(cents), at: at.toISOString() } : null
 }
 
-/** Write one more part on a payment the caller holds (`purchaseById` with `lock`). */
-export async function addPartRefund(
+/** Write a payment's parts. The caller holds it (`purchaseById` with `lock`). */
+export async function setPartRefunds(
   tenantId: string,
-  payment: { paymentIntentId: string; partRefunds: PartRefund[] },
-  part: PartRefund,
+  payment: { paymentIntentId: string },
+  partRefunds: PartRefund[],
 ): Promise<void> {
   await db
     .update(stripePayments)
-    .set({ partRefunds: [...payment.partRefunds, part] })
+    .set({ partRefunds })
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, payment.paymentIntentId)))
 }

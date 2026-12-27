@@ -120,6 +120,12 @@ test("RFD-52 a join refused because the package is being refunded says so", () =
   });
 });
 
+test("RFD-65 a join refused because the package's payment is disputed says so", () => {
+  const refusal = waitlistRefusal("package_payment_disputed", {});
+  assert.ok(refusal?.kind === "message");
+  assert.match(refusal.msg, /disputed with your bank/);
+});
+
 test("a join the class's package rule refuses says so and stops the row offering the line", () => {
   assert.deepEqual(waitlistRefusal("not_accepted", {}), {
     kind: "message",

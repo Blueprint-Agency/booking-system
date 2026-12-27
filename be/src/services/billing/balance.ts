@@ -182,13 +182,19 @@ export const disputeOpen = (status: string | null): boolean =>
   status != null && !(CLOSED_DISPUTE as readonly string[]).includes(status)
 
 /**
- * Whether the member's bank has an open **Dispute** on a payment the studio
- * still holds: `disputeOpen`, as SQL. One on the Purchase that bought a package
- * stops the package paying for anything new, as a Refund on its way does,
- * because the studio may be about to lose that money.
+ * Whether a **Dispute** on a payment puts the package its Purchase bought on
+ * hold, as a Refund on its way does: the member's bank has one open on money the
+ * studio still holds (`disputeOpen`, as SQL), and may be about to take it; or the
+ * bank has taken the whole payment. The second is only ever read on a Purchase
+ * with another payment still held, since losing its last one Voids the package:
+ * like a Refund that stopped part-way, it goes on blocking until staff finish it.
  */
-export const disputeOpenSql = (p: { status: SQLWrapper; disputeStatus: SQLWrapper }): SQL<boolean> =>
-  sql<boolean>`(${p.status} in ('succeeded', 'pending') and ${p.disputeStatus} is not null and ${p.disputeStatus} not in (${sql.join(CLOSED_DISPUTE.map(s => sql`${s}`), sql`, `)}))`
+export const disputeHoldsSql = (p: { status: SQLWrapper; disputeStatus: SQLWrapper }): SQL<boolean> =>
+  sql<boolean>`(
+    (${p.status} in ('succeeded', 'pending') and ${p.disputeStatus} is not null
+      and ${p.disputeStatus} not in (${sql.join(CLOSED_DISPUTE.map(s => sql`${s}`), sql`, `)}))
+    or (${p.status} = 'refunded' and ${p.disputeStatus} = 'lost')
+  )`
 
 /** What is left to pay. Never negative — an overpayment owes nothing, not less than nothing. */
 export function outstandingCents(totalCents: number, paidCents: number): number {

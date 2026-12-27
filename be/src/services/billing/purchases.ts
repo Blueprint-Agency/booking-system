@@ -17,6 +17,7 @@ import { toCents, toSgd } from '../../shared/money'
 import type { BillingAddress } from '../billing-details/billing-details'
 import { issueReceipt, stampReceiptRefunded } from '../receipts/issue'
 import { amountPaidCents, isSettled, outstandingCents, type PaymentEvidence } from './balance'
+import type { PartRefund } from './part-refunds'
 import { linesTotalCents, type PurchaseLine } from './purchase-lines'
 
 export type PurchaseRow = typeof purchases.$inferSelect
@@ -194,6 +195,10 @@ export interface PurchasePayment {
    * payment, it means that Refund is on its way and not to be asked for again.
    */
   refundRequestedAt: Date | null
+  /** What has gone back on it in parts, on the provider's dashboard or to a Dispute. */
+  partRefunds: PartRefund[]
+  /** Where its latest Dispute stands, in the provider's words; null when it never had one. */
+  disputeStatus: string | null
 }
 
 /**
@@ -216,6 +221,8 @@ export async function paymentsForPurchase(
       provider: stripePayments.provider,
       providerAccountId: stripePayments.providerAccountId,
       refundRequestedAt: stripePayments.refundRequestedAt,
+      partRefunds: stripePayments.partRefunds,
+      disputeStatus: stripePayments.disputeStatus,
     })
     .from(stripePayments)
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.purchaseId, purchaseId)))

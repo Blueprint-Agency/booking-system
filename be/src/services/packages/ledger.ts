@@ -40,7 +40,7 @@ import { clientPackages } from '../../db/schema/packages'
 import { creditMovements, manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import type { CancellationSource, creditMovementActorEnum, creditMovementCauseEnum } from '../../db/enums'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
-import { disputeOpenSql, refundUnderwaySql } from '../billing/balance'
+import { disputeHoldsSql, refundUnderwaySql } from '../billing/balance'
 import { applyMovement } from './validity'
 
 /** The handle `db.transaction(async tx => …)` hands its callback. */
@@ -233,8 +233,8 @@ export type PackageHold = 'package_refund_in_progress' | 'package_payment_disput
  * its way back, or may be. Such a package pays for nothing new.
  *  - **being refunded**: staff pressed Refund on its Purchase and it has not
  *    finished (`refundUnderwaySql`). A finished Refund is Void, not this;
- *  - **disputed**: the member's bank has asked for the payment back and not yet
- *    decided (`disputeOpenSql`).
+ *  - **disputed**: the member's bank has asked for a payment back and not yet
+ *    decided, or has taken one of several back (`disputeHoldsSql`).
  * A standalone Cross-Location Add-On's own Purchase is not read.
  *
  * About to spend one, ask in a statement of its own once the row is held: a
@@ -248,7 +248,7 @@ async function packageHolds(
 ): Promise<Map<string, PackageHold>> {
   if (clientPackageIds.length === 0) return new Map()
   const refunding = refundUnderwaySql({ status: stripePayments.status, requestedAt: stripePayments.refundRequestedAt })
-  const disputed = disputeOpenSql({ status: stripePayments.status, disputeStatus: stripePayments.disputeStatus })
+  const disputed = disputeHoldsSql({ status: stripePayments.status, disputeStatus: stripePayments.disputeStatus })
   const rows = await reader
     .select({ id: clientPackages.id, refunding: sql<boolean>`bool_or(${refunding})` })
     .from(clientPackages)

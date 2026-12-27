@@ -25,6 +25,8 @@ const REFUND_REFUSALS: Record<string, string> = {
     "This purchase has been paid in full, so refund it from the package or booking it bought instead.",
   refund_processing:
     "A refund for this purchase is already on its way. It lands once Stripe confirms — there is no need to issue it again.",
+  package_payment_disputed:
+    "The customer's bank is disputing this payment, so Stripe won't refund it. Answer the dispute in Stripe. If the bank takes the money back, this ends by itself.",
   // The member has a payment page open on it, or has just paid on one that has
   // not reached the studio yet (RFD-22): the Refund waits so it can return it too.
   checkout_session_busy:
@@ -102,7 +104,7 @@ export function refundIntro(byHand: boolean, gift = false): string {
   if (gift) return "Nothing was paid for this, so there is no money to give back.";
   return byHand
     ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or on your card machine. Refunding here records it and undoes what they bought."
-    : "This is the full amount. It lands once Stripe confirms.";
+    : "This is everything you still hold for it. It lands once Stripe confirms.";
 }
 
 export type RefundKind = "package" | "workshop" | "unfinished" | "sale";
@@ -205,7 +207,7 @@ const SALE_EFFECT: Partial<Record<SaleSold, string>> = {
   corporate_package:
     "A session request that isn't scheduled yet is closed. One already on the schedule stays, so cancel it yourself.",
   cross_location_add_on:
-    "Their plan covers its home studio only again. Bookings already made at other studios stay.",
+    "Their plan covers its home studio only again, unless they paid for another Add-On on it. Bookings already made at other studios stay.",
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

@@ -180,7 +180,8 @@ const REFUSAL_NOTE: Record<PackageRefusal, (p: StaffMemberPackage) => string> = 
 };
 
 function refusalNote(p: StaffMemberPackage): string {
-  return p.reason ? REFUSAL_NOTE[p.reason](p) : "Can't pay for this class";
+  // `?.`: a backend newer than this tab can send a reason it has no words for.
+  return (p.reason && REFUSAL_NOTE[p.reason]?.(p)) || "Can't pay for this class";
 }
 
 function optionLabel(p: StaffMemberPackage): string {

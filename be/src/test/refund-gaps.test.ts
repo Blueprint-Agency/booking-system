@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
@@ -32,6 +32,7 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
   let instructor!: Staff
   let place!: { locationId: string; roomId: string }
   let classTypeId!: string
+  let entityId!: string
   let bundleId!: string
 
   type Member = Awaited<ReturnType<typeof fixtures.memberAt>>
@@ -184,8 +185,7 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
   }
 
   let slots = 0
-  /** Book a class of its own, three days out or later, on this package. */
-  const book = async (who: Member, packageId: string) => {
+  const addClass = async () => {
     const startsAt = new Date(Date.now() + 3 * DAY + slots++ * 2 * HOUR)
     const row = await fixtures.insertRow('classes', one.id, {
       class_type_id: classTypeId,
@@ -198,8 +198,11 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
       credit_cost: 1,
       lifecycle: 'active',
     })
-    return call('POST', who.headers, '/me/bookings/class', { class_id: row.id, client_package_id: packageId })
+    return row.id as string
   }
+  /** Book a class of its own, three days out or later, on this package. */
+  const book = async (who: Member, packageId: string) =>
+    call('POST', who.headers, '/me/bookings/class', { class_id: await addClass(), client_package_id: packageId })
 
   before(async () => {
     harness = await startTestApp()
@@ -222,6 +225,7 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     const room = await fixtures.insertRow('rooms', one.id, { location_id: location.id, name: `Gaps room ${run}` })
     place = { locationId: location.id as string, roomId: room.id as string }
     const [entity] = await harness.db.select().from(schema.entities).where(eq(schema.entities.tenantId, one.id)).limit(1)
+    entityId = entity!.id
     classTypeId = (await fixtures.insertRow('class_types', one.id, { name: `Gaps type ${run}`, entity_id: entity!.id })).id as string
     bundleId = (await fixtures.insertRow('class_packages', one.id, { name: `Gaps bundle ${run}`, entity_id: entity!.id })).id as string
   })
@@ -229,6 +233,10 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
   after(async () => {
     stripe?.restore()
     if (!harness) return
+    // A request and its session point at each other; the cleanup below cannot untie that.
+    await harness.db.execute(sql`
+      UPDATE pt_requests SET scheduled_pt_session_id = NULL
+      WHERE client_id IN (SELECT id FROM clients WHERE email LIKE ${`%@refund-gaps-${run}.test`})`)
     await fixtures.cleanup()
     await harness.close()
   })
@@ -283,6 +291,26 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     const freeCard = await card(who, free)
     assert.deepEqual([freeCard.refundable, freeCard.paid_elsewhere], [false, false])
     expect(await refundPackage(who, free), 400, 'purchase_not_refundable')
+    // A trial got here for nothing, that staff put a paid Add-On on: it was not paid for elsewhere.
+    const trial = await plan(who, { amount_paid_sgd: '0.00', is_trial: true, cross_location_paid_sgd: '60.00' })
+    assert.equal((await card(who, trial)).paid_elsewhere, false)
+    // What goes back is what the old sale came to, not an Add-On staff have put on since.
+    const older = (await sale(who, 'class_package', { amount_paid_sgd: '0.00', source_sale_id: 'old-78' })).id
+    const topped = await plan(who, { purchase_id: older, cross_location_paid_sgd: '60.00' })
+    const toppedCard = await card(who, topped)
+    assert.deepEqual([toppedCard.refund_amount_sgd, toppedCard.refund_includes_add_on], ['100.00', false])
+    // A past one, and a private-session one: marked the same way.
+    const past = await held(who, {
+      kind: 'pt',
+      source_class_package_id: null,
+      active: false,
+      credits_or_sessions_remaining: 0,
+      expires_at: new Date(Date.now() - 30 * DAY).toISOString(),
+    })
+    assert.equal((await card(who, past)).paid_elsewhere, true)
+    expect(await refundPackage(who, past), 200)
+    assert.equal((await card(who, past)).voided, true)
+    assert.equal((await purchase((await pkg(past)).purchaseId!)).kind, 'pt_package')
     assert.equal((await card(who, (await bought(who)).id)).paid_elsewhere, false, 'one bought here is refunded through Stripe')
   })
 
@@ -348,6 +376,30 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(withOne)).crossLocationPaidSgd, '40.00')
   })
 
+  test('RFD-71 a corporate package is refunded from the payments list, closing its unscheduled request, however many payments the member has made since', async () => {
+    const who = await member()
+    const long = new Date(Date.now() - 500 * DAY).toISOString()
+    const purchaseId = (await sale(who, 'corporate_package', { metadata: JSON.stringify({ item_name: 'Team day' }) })).id as string
+    const intent = await payment(who, purchaseId, 'corporate_package', { created_at: long })
+    const request = await fixtures.insertRow('corporate_requests', one.id, {
+      client_id: who.clientId,
+      purchase_id: purchaseId,
+      status: 'pending',
+    })
+    const busy = (await sale(who, 'class_package')).id
+    for (let i = 0; i < 50; i++) await payment(who, busy, 'class_package', { amount_sgd: '2.00' })
+
+    const listed = (await profile(who)).payments.find((p: any) => p.item_name === 'Team day')
+    assert.equal(listed.sale_refund.purchase_kind, 'corporate_package')
+    expect(await refundSale(who, purchaseId), 200)
+    assert.equal(await refunded(intent, 10_000), 200)
+    const [closed] = await harness.db
+      .select()
+      .from(schema.corporateRequests)
+      .where(eq(schema.corporateRequests.id, request.id as string))
+    assert.equal(closed!.status, 'cancelled')
+  })
+
   /* ── a part returned from Stripe's dashboard ────────────────────────── */
 
   test('FIN-84 each Part Refund is money out on its own day and ends nothing; a Refund of the rest carries only what was left', async () => {
@@ -374,6 +426,20 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal(await refunded(intent, 10_000), 200)
     assert.equal((await pkg(id)).active, false)
     assert.deepEqual(await moneyOut(rowId), [[-30, 'Part refund'], [-15, 'Part refund'], [-55, null]])
+  })
+
+  test('FIN-85 a card given back in two parts before the sale settled on another is no money out: it was never part of the sale', async () => {
+    const who = await member()
+    const purchaseId = (await sale(who, 'merch', { status: 'open', settled_at: null, amount_paid_sgd: '100.00' })).id as string
+    const early = await payment(who, purchaseId, 'merch')
+    await payment(who, purchaseId, 'merch')
+    assert.equal(await refunded(early, 3_000), 200)
+    assert.equal(await refunded(early, 10_000), 200)
+    await harness.db
+      .update(schema.purchases)
+      .set({ status: 'paid', settledAt: new Date(Date.now() + 1000) })
+      .where(eq(schema.purchases.id, purchaseId))
+    assert.deepEqual(await moneyOut((await paymentRow(early)).id), [])
   })
 
   /* ── the member's bank wants it back ────────────────────────────────── */
@@ -444,6 +510,116 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(id)).active, false, 'nothing of it is left')
   })
 
+  test('RFD-70 a disputed package is refused on every other path that spends: staff booking, a private-session request, scheduling one, a manual session and an Add-On', async () => {
+    const who = await member()
+    const hold = async (intent: string) =>
+      assert.equal(await dispute('created', { id: `dp_${randomUUID()}`, intent, status: 'needs_response' }), 200)
+    const REFUSED = 'package_payment_disputed'
+
+    // Private sessions first, while it is the only package they hold.
+    const ptSource = await fixtures.insertRow('pt_packages', one.id, {
+      name: `Gaps PT ${randomUUID().slice(0, 8)}`,
+      session_type: '1on1',
+      num_sessions: 10,
+      validity_days: 90,
+      entity_id: entityId,
+    })
+    const ptSale = (await sale(who, 'pt_package')).id as string
+    const ptIntent = await payment(who, ptSale, 'pt_package')
+    const pt = await held(who, { kind: 'pt', source_class_package_id: null, source_pt_package_id: ptSource.id, purchase_id: ptSale })
+    const request = () =>
+      call('POST', who.headers, '/me/pt-sessions/request', {
+        classTypeId,
+        locationId: place.locationId,
+        sessionType: '1on1',
+        clientPackageId: pt,
+        slots: [{ proposedDate: new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10), startTime: '09:00' }],
+      })
+    const session = () => {
+      const startsAt = new Date(Date.now() + 20 * DAY + slots++ * 2 * HOUR)
+      return {
+        location_id: place.locationId,
+        room_id: place.roomId,
+        instructor_id: coach.row.id,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        instructor_pay_sgd: 60,
+      }
+    }
+    const waiting = expect(await request(), 201).pt_request_id
+    await hold(ptIntent)
+    expect(await request(), 409, REFUSED)
+    expect(await call('POST', admin.headers, `/portal/admin/pt-sessions/${waiting}/schedule`, session()), 409, REFUSED)
+    expect(
+      await call('POST', admin.headers, '/portal/admin/pt-sessions/manual', {
+        ...session(),
+        session_type: '1on1',
+        members: [{ client_id: who.clientId, client_package_id: pt }],
+      }),
+      409,
+      REFUSED,
+    )
+
+    const mine = await bought(who)
+    await hold(mine.intent)
+    const open = await addClass()
+    expect(await call('POST', admin.headers, `/portal/admin/schedule/classes/${open}/bookings`, { client_id: who.clientId }), 409, REFUSED)
+
+    const planSale = (await sale(who, 'class_package')).id as string
+    const planIntent = await payment(who, planSale, 'class_package')
+    const planId = await plan(who, { purchase_id: planSale })
+    await hold(planIntent)
+    expect(await call('POST', who.headers, '/me/checkout/cross-location/quote', { client_package_id: planId }), 409, REFUSED)
+  })
+
+  test('RFD-66 losing a dispute over one of two cards keeps the package on hold until the other is refunded', async () => {
+    const who = await member()
+    const purchaseId = (await sale(who, 'class_package', { total_sgd: '200.00', amount_paid_sgd: '200.00' })).id
+    const [a, b] = [await payment(who, purchaseId, 'class_package'), await payment(who, purchaseId, 'class_package')]
+    const id = await held(who, { purchase_id: purchaseId })
+    const d = { id: `dp_${randomUUID()}`, intent: a! }
+
+    assert.equal(await dispute('created', { ...d, status: 'needs_response' }), 200)
+    expect(await refundPackage(who, id), 409, 'package_payment_disputed')
+    assert.equal((await paymentRow(b!)).refundRequestedAt, null, 'the other card is not returned behind a refusal')
+
+    assert.equal(await dispute('closed', { ...d, status: 'lost' }), 200)
+    assert.equal((await pkg(id)).active, true, 'the studio still holds half')
+    expect(await book(who, id), 409, 'package_payment_disputed')
+
+    expect(await refundPackage(who, id), 200)
+    assert.equal(await refunded(b!, 10_000), 200)
+    assert.equal((await pkg(id)).active, false)
+  })
+
+  test('RFD-67 an inquiry is not yet a dispute: the package is on hold, and the studio can settle it with a Refund', async () => {
+    const who = await member()
+    const { id, intent } = await bought(who)
+    assert.equal(await dispute('created', { id: `dp_${randomUUID()}`, intent, status: 'warning_needs_response' }), 200)
+    expect(await book(who, id), 409, 'package_payment_disputed')
+    expect(await refundPackage(who, id), 200)
+  })
+
+  test('RFD-68 a dispute over a whole foreign-card payment that converts back a little short still ends the package', async () => {
+    const who = await member()
+    const { id, intent } = await bought(who)
+    assert.equal(await dispute('closed', { id: `dp_${randomUUID()}`, intent, status: 'lost', cents: 9_500 }), 200)
+    assert.equal((await pkg(id)).active, false)
+    assert.deepEqual(await moneyOut((await paymentRow(intent)).id), [[-100, null]])
+  })
+
+  test('RFD-69 a part lost to a dispute that Stripe later turns into a win comes back into Finance', async () => {
+    const who = await member()
+    const { intent } = await bought(who)
+    const d = { id: `dp_${randomUUID()}`, intent, cents: 2_500 }
+    const rowId = (await paymentRow(intent)).id
+    assert.equal(await dispute('closed', { ...d, status: 'lost' }), 200)
+    assert.deepEqual(await moneyOut(rowId), [[-25, 'Part refund']])
+    assert.equal(await dispute('closed', { ...d, status: 'won' }), 200)
+    assert.equal(await dispute('closed', { ...d, status: 'lost' }), 200)
+    assert.deepEqual(await moneyOut(rowId), [])
+  })
+
   test("RFD-63 a dispute another studio's endpoint delivers, or one over a charge never taken here, changes nothing", async () => {
     const who = await member()
     const { id, intent } = await bought(who)
@@ -458,8 +634,9 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     const { intent } = await bought(who)
     const d = { id: `dp_${randomUUID()}`, intent }
     const { id: paymentId } = await paymentRow(intent)
+    // The whole list: the scenarios above leave disputes of their own waiting, and a group shows five.
     const itemsOf = async (staff: Staff) =>
-      (expect(await call('GET', staff.headers, '/portal/attention'), 200).needs_action.groups as any[])
+      (expect(await call('GET', staff.headers, '/portal/attention?limit_per_group=50'), 200).needs_action.groups as any[])
         .flatMap(g => g.items)
         .filter(i => i.id === `payment_disputed:${paymentId}`)
 

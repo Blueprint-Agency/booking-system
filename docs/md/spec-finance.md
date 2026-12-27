@@ -183,7 +183,7 @@ Not tested: the query layer, which has no arithmetic; the CSV serializer, which 
 - **Per-Location revenue attribution by consumption.** A package's revenue is never spread across the Locations where its credits were burned.
 - **Payout runs / cash basis.** The platform does not record when an instructor was actually paid.
 - ~~**Merch.**~~ Now in scope and implemented: a Merch Order is paid online and only collected in person, so it is money in. Read from `merch_orders` so free items (no payment row) still count. No Promo Code, no Location, discount always zero.
-- **Partial refunds.** A Refund is the whole amount, as it is everywhere else in the platform.
+- **Issuing a Part Refund.** A Refund from the portal is the whole amount. One made in Stripe is listed (§Money-in sources).
 - **Backfilling existing Unpriced sessions.**
 - ~~**The other four PRD reports** — attendance, membership, inbox throughput, referral attribution.~~ Partly in scope now: the Finance overview reports class attendance and Active Members. Inbox throughput and referral attribution remain unbuilt.
 - ~~**Charts and trends.** Five tiles and a table. No sparklines, no period-over-period comparison.~~ Check-ins by class carries a period-over-period delta against the equally-long window immediately before. Still no sparklines and no stored aggregate: a delta answers "is this class growing or dying" without a bucketing decision.
