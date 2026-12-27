@@ -54,8 +54,8 @@ export function PartPaymentBlock({
           too, and a member should see both before picking. */}
       <div className="grid grid-cols-2 gap-2">
         {[
-          { split: false, title: "Full payment", detail: formatSgd(totalSgd) },
-          { split: true, title: "Partial payment", detail: "Pay the rest later" },
+          { split: false, title: "Full payment" },
+          { split: true, title: "Partial payment" },
         ].map(option => (
           <label
             key={option.title}
@@ -73,19 +73,10 @@ export function PartPaymentBlock({
               onChange={() => onCheckedChange(option.split)}
               className="mt-0.5 h-4 w-4 border-ink/30 text-accent focus:ring-accent"
             />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-ink">{option.title}</span>
-              <span className="block text-xs text-muted">{option.detail}</span>
-            </span>
+            <span className="min-w-0 text-sm font-medium text-ink">{option.title}</span>
           </label>
         ))}
       </div>
-      {!checked && (
-        <p className="mt-2 text-xs text-muted">
-          If your card has a daily limit below {formatSgd(totalSgd)}, make a
-          partial payment now and pay the rest with another card.
-        </p>
-      )}
 
       {checked && (
         <div className="mt-3 space-y-2">
