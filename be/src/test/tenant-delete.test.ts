@@ -571,6 +571,9 @@ describe('deleting a studio', { skip: integrationTestsEnabled ? false : SKIP_REA
       FROM (SELECT id, row_number() OVER () AS n FROM clients WHERE tenant_id = ${big}) c,
            generate_series(1, ${Math.ceil(SIZE.packages / SIZE.clients)}) g
       LIMIT ${SIZE.packages}`)
+    // Postgres still plans for these tables as small as the last file left them,
+    // which makes the bookings below, joined and checked against them, take 40 s.
+    await harness.db.execute(sql`ANALYZE clients, classes, client_packages`)
     await harness.db.execute(sql`
       WITH c AS (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM clients WHERE tenant_id = ${big}),
            k AS (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM classes WHERE tenant_id = ${big}),
