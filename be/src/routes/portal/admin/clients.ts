@@ -43,6 +43,7 @@ import {
 } from '../../../services/packages/adjust'
 import {
   issueRefund,
+  issueSaleRefund,
   issueWorkshopRefund,
   listWorkshopPurchases,
   refundStatesFor,
@@ -277,8 +278,13 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     refund_includes_add_on: refund?.addOnIncluded ?? null,
     refund_upcoming_booking_count: refund?.upcomingBookingCount ?? 0,
     refund_promo_code: refund?.promoCode ?? null,
-    // Paid by PayNow: the admin sends the money back, and this only records it.
+    // The studio took the money itself, here or before it came to the platform:
+    // the admin sends it back, and this only records it.
     refund_by_hand: refund?.byHand ?? false,
+    // Paid for before the studio came to the platform.
+    paid_elsewhere: refund?.paidElsewhere ?? false,
+    // The member's bank is disputing its payment: it pays for nothing new meanwhile.
+    payment_disputed: p.paymentDisputed,
     id: p.id,
     kind: p.kind,
     is_trial: p.isTrial,
@@ -374,6 +380,17 @@ function paymentView(p: MemberPaymentView) {
     receipt_url: p.receiptUrl,
     refunded_at: p.refundedAt,
     refund_processing: p.refundProcessing,
+    part_refunded_sgd: p.partRefundedSgd,
+    // `open` while the member's bank decides, `lost` once it took the money.
+    dispute: p.dispute,
+    // The Refund button for what has no package or booking to hang one on.
+    sale_refund: p.saleRefund && {
+      purchase_id: p.saleRefund.purchaseId,
+      purchase_kind: p.saleRefund.purchaseKind,
+      amount_sgd: p.saleRefund.amountSgd,
+      payment_count: p.saleRefund.paymentCount,
+      by_hand: p.saleRefund.byHand,
+    },
     created_at: p.createdAt,
   }
 }
@@ -708,6 +725,20 @@ const app = new Hono()
       })
     },
   )
+  // A Refund on what has neither: Merch, a corporate package, or a
+  // Cross-Location Add-On bought on its own. Aimed at the Purchase.
+  .post('/:id/purchases/:pid/refund', zValidator('param', idPkgParam), zValidator('json', refundSchema), async c => {
+    const { id, pid } = c.req.valid('param')
+    const result = await issueSaleRefund({
+      tenantId: tenantId(c),
+      clientId: id,
+      purchaseId: pid,
+      reason: c.req.valid('json').reason,
+      actorStaffId: c.get('staffUserId'),
+    })
+    c.set('auditTarget', { table: 'purchases', id: pid })
+    return c.json({ refunded: true, ...issuedRefundView(result) })
+  })
   // A **Staff Sale**: a catalogue package an admin adds, at the price they type
   // and paid the way they say. A sale like any other, Receipt and email included.
   .post('/:id/packages', zValidator('param', idParam), zValidator('json', addPackageSchema, explainInvalid('That package could not be added.')), async c => {

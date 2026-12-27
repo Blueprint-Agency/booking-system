@@ -21,6 +21,9 @@ import type { RefundOutcome } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
+import { toCents, toSgd } from '../../shared/money'
+import { partsReturnedCents } from '../billing/part-refunds'
+import { paymentsForPurchase } from '../billing/purchases'
 import { CLASSPASS_CANCEL_LINE, studioCancelLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
 import { clientUrl, sessionTimeFormat } from './send-booking-email'
@@ -400,7 +403,10 @@ export async function sendPurchaseRefundedEmail(tenantId: string, purchaseId: st
       variables: {
         client_name: row.clientName,
         package_name: itemNameOf(row.metadata) || 'Your purchase',
-        amount_refunded: amountPaid(row.totalSgd),
+        // Less what had already gone back in parts, which this is not about.
+        amount_refunded: amountPaid(
+          toSgd(toCents(row.totalSgd) - partsReturnedCents(await paymentsForPurchase(tenantId, purchaseId))),
+        ),
         refund_line: 'Your payment has been refunded in full.',
         cancelled_line: ended,
       },

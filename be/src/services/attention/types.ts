@@ -47,6 +47,7 @@ export type AttentionKind =
   | 'classpass_overbooked'
   | 'paynow_pending'
   | 'part_payment_silent'
+  | 'payment_disputed'
   | 'refund_incomplete'
   | 'refund_unconfirmed'
   | 'workshop_cancelled_unrefunded'

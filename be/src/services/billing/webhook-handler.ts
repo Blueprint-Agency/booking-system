@@ -1,5 +1,5 @@
 /**
- * Stripe webhook entry. Routes checkout-paid and charge.refunded events.
+ * Stripe webhook entry. Routes checkout-paid, charge.refunded and charge.dispute.* events.
  *
  * checkout.session.completed (paid at once) / checkout.session.async_payment_succeeded
  * (paid later, by a method that settles after the session completes):
@@ -7,8 +7,12 @@
  *   - grant client_package (class or pt) OR insert workshop booking
  *   - trigger referral conversion check if applicable
  *
- * charge.refunded (full refunds only — see §14 on partials):
- *   - the entire unwind, in ./refunds.ts
+ * charge.refunded:
+ *   - in full: the entire unwind, in ./refunds.ts
+ *   - in part: the amount recorded for Finance, and nothing else (§14)
+ *
+ * charge.dispute.created / .updated / .closed:
+ *   - the hold on the package while it is open, and what losing it does, in ./disputes.ts
  */
 import Stripe from 'stripe'
 import { afterCommit, db, withTenant } from '../../db'
@@ -21,7 +25,8 @@ import { latestCharge, methodPatch } from './payment-methods'
 import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
 import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
 import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
-import { returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
+import { disputedIntent, isDisputeEvent, recordDispute } from './disputes'
+import { recordPartRefund, returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
 import {
   markPurchaseAbandoned,
   openPurchase,
@@ -365,8 +370,8 @@ function reportCorruptTerms(err: unknown, context: Record<string, string>): void
 }
 
 /**
- * Has the provider given this charge back in full? Partials do not count
- * (§14): a part-refund touches no entitlement, so there is nothing to unwind.
+ * Has the provider given this charge back in full? A **Part Refund** does not
+ * count (§14): it touches no entitlement, so there is nothing to unwind.
  */
 function isRefundedInFull(charge: Stripe.Charge): boolean {
   const captured = charge.amount_captured ?? charge.amount ?? 0
@@ -374,12 +379,14 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
 }
 
 /**
- * Give back a sale whose money arrived and whose grant was then refused. Two
+ * Give back a sale whose money arrived and whose grant was then refused. Three
  * grants are refused this way:
  *  - a Trial Pass paid for on a second checkout the member opened before the
  *    first one granted (PKG-43). Eligibility is asked when checkout starts, so
  *    two can be open at once, and the one-trial index refuses the second grant;
- *  - a workshop place whose tier was removed before the payment landed (WSP-27).
+ *  - a workshop place whose tier was removed before the payment landed (WSP-27);
+ *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
+ *    second checkout opened before the first one granted (PAY-102).
  *
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
  * the Promo Code is handed back here rather than there.
@@ -489,7 +496,7 @@ async function existingPayment(tenantId: string, paymentIntentId: string) {
  * questions go through the owner-owned resolvers (migrations 0034 and 0043),
  * because a webhook has no Tenant context to read across.
  */
-async function tenantNamedByEvent(event: Stripe.Event): Promise<string | null> {
+async function tenantNamedByEvent(event: Stripe.Event, expectedTenantId: string): Promise<string | null> {
   if (isCheckoutPaidEvent(event)) {
     const clientId = (event.data.object as Stripe.Checkout.Session).metadata?.client_id
     return clientId ? routeToTenant(clientId) : null
@@ -498,6 +505,12 @@ async function tenantNamedByEvent(event: Stripe.Event): Promise<string | null> {
     const charge = event.data.object as Stripe.Charge
     const intentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : null
     return intentId ? tenantForPaymentIntent(intentId, charge.metadata?.tenant_id ?? null) : null
+  }
+  if (isDisputeEvent(event.type)) {
+    // A Dispute carries no metadata of ours, so the studio whose endpoint it
+    // arrived on is what picks between two holding the one intent.
+    const intentId = disputedIntent(event.data.object as Stripe.Dispute)
+    return intentId ? tenantForPaymentIntent(intentId, expectedTenantId) : null
   }
   return null
 }
@@ -599,11 +612,17 @@ export async function handleStripeEvent(
   // Every event type, not merely the one that grants: a refund unwinds a
   // purchase, and a studio able to unwind its neighbour's is the same breach
   // read backwards.
-  const named = await tenantNamedByEvent(event)
+  const named = await tenantNamedByEvent(event, expectedTenantId)
   refuseWrongTenant(named, expectedTenantId, { eventId: event.id, eventType: event.type })
 
+  // When it happened, not when it reached us: a delivery retried for days must
+  // not move the money into another month.
+  const at = event.created ? new Date(event.created * 1000) : new Date()
   if (event.type === 'charge.refunded') {
-    return deliver({ refunded: event.data.object as Stripe.Charge }, expectedTenantId, retry)
+    return deliver({ refunded: event.data.object as Stripe.Charge, at }, expectedTenantId, retry)
+  }
+  if (isDisputeEvent(event.type)) {
+    return recordDispute(event.type, event.data.object as Stripe.Dispute, expectedTenantId, at)
   }
   if (!isCheckoutPaidEvent(event)) return
 
@@ -688,7 +707,7 @@ export function deliverStaffSale(
 }
 
 /** What a delivery is about: a checkout whose money is in, or a charge the provider gave back. */
-type Delivery = { paid: PaidCheckout } | { refunded: Stripe.Charge }
+type Delivery = { paid: PaidCheckout } | { refunded: Stripe.Charge; at: Date }
 
 async function deliver(
   delivery: Delivery,
@@ -855,28 +874,23 @@ async function deliver(
       // column, so finding it filled is not a second payment.
       if (await bankedByConcurrentDelivery(tenantId, paymentIntentId)) return
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
-
-      const applied = await applyCrossLocationAddOn(
-        tenantId,
-        clientId,
-        clientPackageId,
-        amountSgd,
-      )
-      if (!applied && takenByStudio(source.provider)) throw new ConflictError('cross_location_already_added')
-      if (!applied) {
-        // The plan already carried an Add-On by the time this payment landed —
-        // two sessions were open at once and this one lost. The money was taken
-        // and nothing was delivered, so it is named here rather than swallowed.
-        // ponytail: still a log line. §14's refunds are admin-issued — the
-        // button calls the provider and the webhook only unwinds — so an
-        // automatic refund from inside this handler is a different decision
-        // from the one that ticket made, and it is not one of its acceptance
-        // criteria. Upgrade path: a follow-up that lets the webhook issue the
-        // provider call for a payment that delivered nothing.
-        console.error(
-          `[billing] duplicate cross-location add-on payment ${paymentIntentId} on plan ${clientPackageId} — refund owed`,
-        )
+      // In one savepoint with the grant, as a plan's is: an Add-On refused
+      // because the plan already carries one (two sessions were open at once and
+      // this one lost) leaves the Purchase as the settle found it, to be given back.
+      try {
+        const granted = await db.transaction(async () => {
+          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return false
+          if (!(await applyCrossLocationAddOn(tenantId, clientId, clientPackageId, amountSgd))) {
+            throw new ConflictError('cross_location_already_added')
+          }
+          return true
+        })
+        if (!granted) return
+      } catch (err) {
+        if (takenByStudio(source.provider)) throw err
+        if (!(err instanceof ConflictError && err.code === 'cross_location_already_added')) throw err
+        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        return
       }
 
       await bankPayment(tenantId, paymentIntentId, {
@@ -1141,13 +1155,6 @@ async function deliver(
       : null
     if (!paymentIntentId) return
 
-    // Partials are ignored, and that is **settled, not deferred** (§14). There is
-    // no partial refund as a concept: a part-refund issued from the dashboard is
-    // a pure money event that touches no entitlement — the member's plan keeps
-    // running and their bookings stand — so there is nothing here to unwind and
-    // no amount to record. Only a full refund voids anything.
-    if (!isRefundedInFull(charge)) return
-
     if (
       charge.metadata?.tenant_id === expectedTenantId &&
       !(await tenantForPaymentIntent(paymentIntentId, expectedTenantId))
@@ -1174,6 +1181,14 @@ async function deliver(
     // tiebreaker — and, like the metadata, it can only ever choose among the
     // tenants the database already named, so it cannot route money into a
     // studio that holds no row for the intent.
-    await unwindRefund(paymentIntentId, expectedTenantId ?? charge.metadata?.tenant_id ?? null)
+    const claimed = expectedTenantId ?? charge.metadata?.tenant_id ?? null
+
+    // A **Part Refund**, which only the provider's dashboard can make (§14): a
+    // pure money event. It is recorded for Finance and touches no entitlement —
+    // the member's plan keeps running and their bookings stand.
+    if (!isRefundedInFull(charge)) {
+      return recordPartRefund(paymentIntentId, claimed, charge.amount_refunded ?? 0, delivery.at)
+    }
+    await unwindRefund(paymentIntentId, claimed)
   }
 }

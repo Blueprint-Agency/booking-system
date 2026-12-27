@@ -8,7 +8,7 @@ import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
-import { isBeingRefunded, type Tx } from './ledger'
+import { refuseIfOnHold, type Tx } from './ledger'
 import { computeActive, crossLocationMonths, crossLocationPriceSgd } from './validity'
 import { classPackageTerms, ptPackageTerms, soldTermsForKind, type SoldTerms } from './sold-terms'
 import { logger } from '../../shared/logger'
@@ -336,12 +336,11 @@ export async function quoteCrossLocationAddOn(
     throw new ConflictError('cross_location_already_added')
   }
   // The plan is on its way out, and an Add-On is a Purchase of its own: the
-  // plan's Refund would not give its money back.
-  if (await isBeingRefunded(db, tenantId, plan.id)) {
-    throw new ConflictError('package_refund_in_progress', {
-      message: "That package is being refunded, so an add-on can't be bought for it.",
-    })
-  }
+  // plan's Refund would not give its money back. A disputed one may be.
+  await refuseIfOnHold(db, tenantId, plan.id, {
+    package_refund_in_progress: "That package is being refunded, so an add-on can't be bought for it.",
+    package_payment_disputed: "The payment for that package is being disputed, so an add-on can't be bought for it.",
+  })
   const rateSgd = await readCrossLocationRateSgd(tenantId)
   // A Dormant plan prices at its full stored Duration; an Activated one at the
   // whole months it has left, part months rounded up.

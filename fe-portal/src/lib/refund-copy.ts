@@ -25,6 +25,8 @@ const REFUND_REFUSALS: Record<string, string> = {
     "This purchase has been paid in full, so refund it from the package or booking it bought instead.",
   refund_processing:
     "A refund for this purchase is already on its way. It lands once Stripe confirms — there is no need to issue it again.",
+  package_payment_disputed:
+    "The customer's bank is disputing this payment, so Stripe won't refund it. Answer the dispute in Stripe. If the bank takes the money back, this ends by itself.",
   // The member has a payment page open on it, or has just paid on one that has
   // not reached the studio yet (RFD-22): the Refund waits so it can return it too.
   checkout_session_busy:
@@ -102,10 +104,10 @@ export function refundIntro(byHand: boolean, gift = false): string {
   if (gift) return "Nothing was paid for this, so there is no money to give back.";
   return byHand
     ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or on your card machine. Refunding here records it and undoes what they bought."
-    : "This is the full amount. It lands once Stripe confirms.";
+    : "This is everything you still hold for it. It lands once Stripe confirms.";
 }
 
-export type RefundKind = "package" | "workshop" | "unfinished";
+export type RefundKind = "package" | "workshop" | "unfinished" | "sale";
 
 /** The toast after a Refund is issued: it lands when Stripe confirms, not now. */
 export function refundIssuedMessage(kind: RefundKind): string {
@@ -116,6 +118,8 @@ export function refundIssuedMessage(kind: RefundKind): string {
       return "Refund issued. The booking is cancelled once Stripe confirms.";
     case "unfinished":
       return "Refund issued. The purchase closes once Stripe confirms.";
+    case "sale":
+      return "Refund issued. The sale is marked refunded once Stripe confirms.";
   }
 }
 
@@ -124,8 +128,8 @@ export const REFUND_PROCESSING_LABEL = "Refund processing";
 
 /**
  * The badge for a Refund in flight, or null when none is. `incomplete` is one
- * Refund of the whole that Stripe stopped part-way — not a partial refund, which
- * the studio does not do.
+ * Refund of the whole that Stripe stopped part-way — not a Part Refund, which is
+ * only ever made in Stripe (`paymentBadge`).
  */
 export function refundProgressTag(
   progress: RefundProgress,
@@ -134,6 +138,39 @@ export function refundProgressTag(
   if (progress === "incomplete") return { label: "Refund incomplete", tone: "error" };
   return null;
 }
+
+/** A payment as its badge reads it. */
+export interface PaymentStanding {
+  status: "pending" | "succeeded" | "refunded" | "failed";
+  refund_processing: boolean;
+  /** What went back in Part Refunds; absent from a server not yet redeployed. */
+  part_refunded_sgd?: string | null;
+  dispute?: "open" | "lost" | null;
+}
+
+const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
+  succeeded: { label: "Paid", tone: "sage" },
+  pending: { label: "Pending", tone: "warning" },
+  refunded: { label: "Refunded", tone: "neutral" },
+  failed: { label: "Failed", tone: "error" },
+};
+
+/**
+ * The badge on one payment. It is still "succeeded" until Stripe's confirmation
+ * lands, and "Paid" beside a Refund just issued reads as though it failed. A
+ * payment the bank took back is "refunded" to the backend, and staff who never
+ * refunded it need to know why it says so.
+ */
+export function paymentBadge(p: PaymentStanding): { label: string; tone: "sage" | "warning" | "error" | "neutral" } {
+  if (p.refund_processing) return { label: REFUND_PROCESSING_LABEL, tone: "warning" };
+  if (p.dispute === "open") return { label: PAYMENT_DISPUTED_LABEL, tone: "warning" };
+  if (p.dispute === "lost" && p.status === "refunded") return { label: "Lost to dispute", tone: "error" };
+  if (p.part_refunded_sgd && p.status === "succeeded") return { label: "Part refunded", tone: "neutral" };
+  return PAYMENT_STATUS[p.status];
+}
+
+/** The badge a payment, and the package it bought, wears while the member's bank wants it back. */
+export const PAYMENT_DISPUTED_LABEL = "Payment disputed";
 
 /**
  * A purchase settled in more than one payment gets one refund per payment on
@@ -161,7 +198,17 @@ export type RefundFacts =
   | { kind: "workshop"; amountSgd: string; promoCode: string | null }
   | { kind: "unfinished"; amountSgd: string; promoCode?: null }
   /** Anything else sold: Merch, a Cross-Location Add-On, a corporate package. */
-  | { kind: "sale"; amountSgd: string; promoCode?: null };
+  | { kind: "sale"; amountSgd: string; promoCode?: null; sold?: SaleSold };
+
+/** What a `sale` was of, where refunding it undoes more than the sale. */
+export type SaleSold = "merch" | "corporate_package" | "cross_location_add_on";
+
+const SALE_EFFECT: Partial<Record<SaleSold, string>> = {
+  corporate_package:
+    "A session request that isn't scheduled yet is closed. One already on the schedule stays, so cancel it yourself.",
+  cross_location_add_on:
+    "Their plan covers its home studio only again, unless they paid for another Add-On on it. Bookings already made at other studios stay.",
+};
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -183,6 +230,8 @@ export function refundEffects(f: RefundFacts): string[] {
     return lines;
   }
   if (f.kind === "sale") {
+    const undone = f.sold && SALE_EFFECT[f.sold];
+    if (undone) lines.push(undone);
     lines.push("The sale and its Receipt are marked refunded.");
     return lines;
   }

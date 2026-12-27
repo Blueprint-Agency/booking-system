@@ -77,6 +77,8 @@ export interface CandidatePackage {
   crossLocationPaidSgd: string | null
   /** Staff pressed Refund on its Purchase: it pays for nothing new (be/CONTEXT.md § Refund). */
   refundInProgress: boolean
+  /** The member's bank is disputing its payment: it pays for nothing new until that is decided. */
+  paymentDisputed: boolean
   /** Dormant packages are offered in the order they were bought. */
   purchasedAt: Date
 }
@@ -116,11 +118,13 @@ export interface SelectionInput extends ClassifyInput {
  *
  * `not_accepted` comes first: no Add-On, top-up or renewal of that package can
  * make the class take it. `package_refund_in_progress` is next, for the same
- * reason: nobody should be sold an Add-On for a package on its way out.
+ * reason: nobody should be sold an Add-On for a package on its way out. So is
+ * `package_payment_disputed`, whose package may be.
  */
 export type SelectionRefusal =
   | 'not_accepted'
   | 'package_refund_in_progress'
+  | 'package_payment_disputed'
   | 'location_not_covered'
   | 'plan_expires_before_class'
   | 'insufficient_credits'
@@ -227,6 +231,7 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
     let reason: SelectionRefusal | null = null
     if (!acceptsPackage(rule, p.sourceClassPackageId)) reason = 'not_accepted'
     else if (p.refundInProgress) reason = 'package_refund_in_progress'
+    else if (p.paymentDisputed) reason = 'package_payment_disputed'
     else if (p.kind === 'unlimited' && !covers(p, classLocationId)) reason = 'location_not_covered'
     else if (!coverEnd || coverEnd < classStartsAt) reason = 'plan_expires_before_class'
     else if (credit && (p.creditsOrSessionsRemaining ?? 0) < creditCost) reason = 'insufficient_credits'

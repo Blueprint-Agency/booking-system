@@ -1,5 +1,5 @@
 {
-  "id": "c25062ec-302e-47d2-ac82-7b9e3a93864d",
+  "id": "8751e03d-bbb2-410a-9769-d631352fa826",
   "prevId": "6275cf38-3ab4-4e93-a877-e16978cecfba",
   "version": "7",
   "dialect": "postgresql",
@@ -3680,49 +3680,6 @@
           "method": "btree",
           "with": {}
         },
-        "client_packages_purchased_idx": {
-          "name": "client_packages_purchased_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "purchased_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "client_packages_trial_idx": {
-          "name": "client_packages_trial_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"client_packages\".\"is_trial\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "client_packages_purchase_unique": {
           "name": "client_packages_purchase_unique",
           "columns": [
@@ -6160,8 +6117,8 @@
           "method": "btree",
           "with": {}
         },
-        "classes_ends_at_idx": {
-          "name": "classes_ends_at_idx",
+        "classes_lifecycle_starts_idx": {
+          "name": "classes_lifecycle_starts_idx",
           "columns": [
             {
               "expression": "tenant_id",
@@ -6170,7 +6127,13 @@
               "nulls": "last"
             },
             {
-              "expression": "ends_at",
+              "expression": "lifecycle",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "starts_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -8432,8 +8395,8 @@
           "method": "btree",
           "with": {}
         },
-        "pt_sessions_ends_at_idx": {
-          "name": "pt_sessions_ends_at_idx",
+        "pt_sessions_lifecycle_starts_idx": {
+          "name": "pt_sessions_lifecycle_starts_idx",
           "columns": [
             {
               "expression": "tenant_id",
@@ -8442,7 +8405,13 @@
               "nulls": "last"
             },
             {
-              "expression": "ends_at",
+              "expression": "lifecycle",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "starts_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -9797,7 +9766,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"applied_promo_code_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9813,7 +9781,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"applied_promotion_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9844,7 +9811,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"classpass_confirmed_by_staff_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9890,7 +9856,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"pt_session_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9906,7 +9871,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"purchase_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9922,7 +9886,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"workshop_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9938,7 +9901,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"workshop_tier_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9997,6 +9959,54 @@
           "method": "btree",
           "with": {}
         },
+        "bookings_tier_state_idx": {
+          "name": "bookings_tier_state_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "workshop_tier_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "bookings_pt_session_idx": {
+          "name": "bookings_pt_session_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pt_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "bookings_qr_token_unique": {
           "name": "bookings_qr_token_unique",
           "columns": [
@@ -10039,8 +10049,8 @@
           "method": "btree",
           "with": {}
         },
-        "bookings_check_in_pending_idx": {
-          "name": "bookings_check_in_pending_idx",
+        "bookings_check_in_state_idx": {
+          "name": "bookings_check_in_state_idx",
           "columns": [
             {
               "expression": "tenant_id",
@@ -10049,14 +10059,13 @@
               "nulls": "last"
             },
             {
-              "expression": "class_id",
+              "expression": "check_in_state",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"bookings\".\"check_in_state\" = 'pending'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -11963,24 +11972,8 @@
           "method": "btree",
           "with": {}
         },
-        "purchases_open_idx": {
-          "name": "purchases_open_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"purchases\".\"status\" = 'open'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "purchases_refunded_idx": {
-          "name": "purchases_refunded_idx",
+        "purchases_status_idx": {
+          "name": "purchases_status_idx",
           "columns": [
             {
               "expression": "tenant_id",
@@ -11989,14 +11982,13 @@
               "nulls": "last"
             },
             {
-              "expression": "refunded_at",
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"purchases\".\"status\" = 'refunded'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -12364,33 +12356,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "receipts_issued_idx": {
-          "name": "receipts_issued_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "issued_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -12564,6 +12529,37 @@
           "primaryKey": false,
           "notNull": false
         },
+        "part_refunds": {
+          "name": "part_refunds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "dispute_id": {
+          "name": "dispute_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dispute_status": {
+          "name": "dispute_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disputed_at": {
+          "name": "disputed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dispute_due_at": {
+          "name": "dispute_due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -12698,28 +12694,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "stripe_payments_refund_idx": {
-          "name": "stripe_payments_refund_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "purchase_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"stripe_payments\".\"status\" = 'refunded' OR \"stripe_payments\".\"refund_requested_at\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -12926,17 +12900,11 @@
           "method": "btree",
           "with": {}
         },
-        "email_log_outcome_idx": {
-          "name": "email_log_outcome_idx",
+        "email_log_status_idx": {
+          "name": "email_log_status_idx",
           "columns": [
             {
               "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "outcome_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -12946,60 +12914,9 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "recipient_user_kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "recipient_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"email_log\".\"outcome_at\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "email_log_sent_at_idx": {
-          "name": "email_log_sent_at_idx",
-          "columns": [
-            {
-              "expression": "sent_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"email_log\".\"sent_at\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "email_log_message_idx": {
-          "name": "email_log_message_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "smtp_message_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"email_log\".\"smtp_message_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

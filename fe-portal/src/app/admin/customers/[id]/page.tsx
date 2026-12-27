@@ -66,13 +66,16 @@ import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
-  REFUND_PROCESSING_LABEL,
+  PAYMENT_DISPUTED_LABEL,
+  paymentBadge,
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
+  type PaymentStanding,
   type RefundKind,
   type RefundProgress,
   type RefundReply,
+  type SaleSold,
 } from "@/lib/refund-copy";
 import { downloadFile } from "@/lib/download";
 import { getPortalToken } from "@/lib/portal-auth";
@@ -139,6 +142,10 @@ interface ApiPackage {
   refund_promo_code: string | null;
   /** The studio took the money itself: the admin gives it back themselves. */
   refund_by_hand?: boolean;
+  /** Paid for before the studio came to the platform. Optional, as the next: a server not yet redeployed sends neither. */
+  paid_elsewhere?: boolean;
+  /** The member's bank wants its payment back, so it pays for nothing new. */
+  payment_disputed?: boolean;
   /** Backend-derived; decides which list the package is in and its badge. */
   standing: PackageStanding;
   /**
@@ -210,21 +217,28 @@ interface ApiAttendance {
   last_attended_at: string | null;
 }
 
-interface ApiPayment {
+interface ApiPayment extends PaymentStanding {
   id: string;
   item_name: string;
   kind: string;
   amount_sgd: string;
-  status: "pending" | "succeeded" | "refunded" | "failed";
   purchase_status: "open" | "paid" | "refunded" | "abandoned";
   /** The studio's Receipt for the sale; null while it is part-paid. */
   receipt_id: string | null;
   /** The provider's own receipt for this charge: shown only where there is no Receipt. */
   receipt_url: string | null;
   refunded_at: string | null;
-  /** A Refund has been issued and Stripe has not yet confirmed it. */
-  refund_processing: boolean;
+  /** Its Refund, where no package or booking on this page offers one. Optional: a server not yet redeployed does not send it. */
+  sale_refund?: ApiSaleRefund | null;
   created_at: string;
+}
+
+interface ApiSaleRefund {
+  purchase_id: string;
+  purchase_kind: SaleSold;
+  amount_sgd: string;
+  payment_count: number;
+  by_hand: boolean;
 }
 
 interface ApiWorkshopPurchase {
@@ -401,6 +415,7 @@ export default function ClientProfilePage({
   const [workshopRefundFor, setWorkshopRefundFor] = useState<ApiWorkshopPurchase | null>(null);
   const [cancelBookingFor, setCancelBookingFor] = useState<ApiBooking | null>(null);
   const [openPurchaseRefundFor, setOpenPurchaseRefundFor] = useState<ApiOpenPurchase | null>(null);
+  const [saleRefundFor, setSaleRefundFor] = useState<(ApiSaleRefund & { item_name: string }) | null>(null);
   const [banOpen, setBanOpen] = useState(false);
   const [liftingBan, liftBan] = useBusy();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -518,6 +533,7 @@ export default function ClientProfilePage({
       setRefundFor(null);
       setWorkshopRefundFor(null);
       setOpenPurchaseRefundFor(null);
+      setSaleRefundFor(null);
     } catch (err) {
       toast.error(refundFailureMessage(err instanceof ApiError ? err.body : null));
     }
@@ -771,7 +787,12 @@ export default function ClientProfilePage({
                 onCancel={canEdit ? setCancelBookingFor : undefined}
               />
 
-              <PaymentsSection payments={profile.payments} />
+              <PaymentsSection
+                payments={profile.payments}
+                onRefund={
+                  canEdit ? (p) => p.sale_refund && setSaleRefundFor({ ...p.sale_refund, item_name: p.item_name }) : null
+                }
+              />
 
               {profile.workshop_purchases.length > 0 && (
                 <Section title="Workshop purchases" count={profile.workshop_purchases.length}>
@@ -1130,6 +1151,27 @@ export default function ClientProfilePage({
         />
       )}
 
+      {/* Merch, a corporate package or an Add-On bought on its own: nothing on
+          this page stands for it but its payment. */}
+      {canEdit && saleRefundFor && (
+        <RefundDialog
+          packageName={saleRefundFor.item_name}
+          facts={{ kind: "sale", amountSgd: saleRefundFor.amount_sgd, sold: saleRefundFor.purchase_kind }}
+          notice={null}
+          paymentCount={saleRefundFor.payment_count}
+          byHand={saleRefundFor.by_hand}
+          onConfirm={(reason) =>
+            runRefund("sale", () =>
+              api!.post<ApiRefundReply>(
+                `/portal/admin/clients/${id}/purchases/${saleRefundFor.purchase_id}/refund`,
+                { reason },
+              ),
+            )
+          }
+          onClose={() => setSaleRefundFor(null)}
+        />
+      )}
+
       {canEdit && deleteOpen && profile && (
         <BlockClientDialog
           email={profile.email}
@@ -1444,6 +1486,7 @@ function PackageCard({
             {p.complimentary && <Badge tone="neutral">Gift</Badge>}
             {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
             {refundProgressBadge(p.refund_progress)}
+            {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
           </div>
         </div>
         {actions.length > 0 && (
@@ -2173,19 +2216,19 @@ function BookingsSection({
   );
 }
 
-const PAYMENT_STATUS: Record<ApiPayment["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
-  succeeded: { label: "Paid", tone: "sage" },
-  pending: { label: "Pending", tone: "warning" },
-  refunded: { label: "Refunded", tone: "neutral" },
-  failed: { label: "Failed", tone: "error" },
-};
-
 /**
  * Money paid here, online or taken by the studio itself. Packages that carry no
  * payment — a gift, or one brought over from another system — show what was
  * paid on their own card above, so this list being empty is not "never paid".
  */
-function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
+function PaymentsSection({
+  payments,
+  onRefund,
+}: {
+  payments: ApiPayment[];
+  /** Null for staff who may not refund. */
+  onRefund: ((p: ApiPayment) => void) | null;
+}) {
   const timezone = useStudioZone();
   const { visible, pagination } = usePaged(payments);
   return (
@@ -2198,11 +2241,7 @@ function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           <ul className="divide-y divide-border">
             {visible.map((p) => {
-              // Still "succeeded" until Stripe's confirmation lands, and
-              // "Paid" beside a Refund just issued reads as though it failed.
-              const s = p.refund_processing
-                ? { label: REFUND_PROCESSING_LABEL, tone: "warning" as const }
-                : PAYMENT_STATUS[p.status];
+              const s = paymentBadge(p);
               return (
                 <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
                   <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-auto">
@@ -2218,11 +2257,24 @@ function PaymentsSection({ payments }: { payments: ApiPayment[] }) {
                           Refunded {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
                         </div>
                       )}
+                      {!p.refunded_at && p.part_refunded_sgd && (
+                        <div className="text-xs text-muted">S${p.part_refunded_sgd} went back to them</div>
+                      )}
                     </div>
                   </div>
                   <div className="flex w-full items-center justify-end gap-3 pl-[5.75rem] sm:w-auto sm:shrink-0 sm:pl-0">
                     <span className="text-sm font-medium tabular-nums text-ink">S${p.amount_sgd}</span>
                     <Badge tone={s.tone}>{s.label}</Badge>
+                    {onRefund && p.sale_refund && (
+                      <button
+                        type="button"
+                        onClick={() => onRefund(p)}
+                        aria-label={`Refund ${p.item_name}`}
+                        className="inline-flex min-h-8 items-center text-xs text-error underline underline-offset-2 hover:text-ink"
+                      >
+                        Refund…
+                      </button>
+                    )}
                     {p.receipt_id ? (
                       <Link
                         href={`/admin/receipts/${p.receipt_id}`}
