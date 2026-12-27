@@ -9,7 +9,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Select } from "@/components/ui/select";
 import { Portal } from "@/components/ui/portal";
 import { ApiError, apiErrorCode as errCode, useApi } from "@/lib/api";
-import { notAcceptedCopy, notCoveredCopy, planRunsOutCopy, refundInProgressCopy } from "@/lib/booking-copy";
+import { notAcceptedCopy, notCoveredCopy, paymentDisputedCopy, planRunsOutCopy, refundInProgressCopy } from "@/lib/booking-copy";
 import { RESTRICTED_HINT } from "@/lib/package-rule";
 import { bookSignInPath } from "@/lib/book-return";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -254,6 +254,9 @@ export function ClassRow({
       } else if (code === ERROR_CODES.package_refund_in_progress) {
         // Staff pressed Refund since the sheet read it.
         setBookError({ msg: refundInProgressCopy() });
+      } else if (code === ERROR_CODES.package_payment_disputed) {
+        // Their bank opened a dispute since the sheet read it.
+        setBookError({ msg: paymentDisputedCopy() });
       } else if (code === ERROR_CODES.client_package_not_found) {
         // The picked package ended or was used up since the sheet read it.
         setBookError({ msg: "That package can't pay for this class any more. Open the class again to pick another." });

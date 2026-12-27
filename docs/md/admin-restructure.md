@@ -822,7 +822,8 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 - **Money line.** A package paid online reads "List S$x · paid S$y · S$z off". A package with **no online payment and not given free** — every package a migration brings over from another system arrives like this, with `purchase_id` null — reads "paid S$y · no online payment on record" with **no discount derived**: the figure is what the old system recorded, and a list-minus-paid there would invent a discount nobody gave.
 - Multiple packages of the same type are listed separately (e.g. two overlapping credit bundles).
 - **Add package** records a sale the studio has already been paid for (`be/CONTEXT.md` § Staff Sale). The admin picks any package on sale, with its Home Location, Add-On or Bound Instructor where it needs one; the price fills in with the catalogue's and can be changed, up, down or to S$0; and they pick **Card**, **PayNow** or **Gift**. No method is picked for them, and no card is charged. Gift sets the price to S$0, and S$0 is recorded as a gift whichever was picked. A note is required for a gift or a changed price, and only staff see it. The customer is emailed a Receipt, and the sale is in Finance under its method; a gift is listed there but counted in no total.
-- **Taking one back.** A card or PayNow one offers **Refund purchase…**, whose dialog says to give the money back by hand; a gift offers **Take back gift…**. Either ends the package, cancels what was booked on it, and marks the Receipt refunded. **Remove free package…** is only on a free package with no sale behind it.
+- **Taking one back.** A card or PayNow one offers **Refund purchase…**, whose dialog says to give the money back by hand; a gift offers **Take back gift…**. Either ends the package, cancels what was booked on it, and marks the Receipt refunded. **Remove free package…** is only on a free package with no sale behind it. A package brought over from another system offers **Mark as refunded…**, which does the same: the admin gives the money back themselves.
+- **Payment disputed** badges a package whose payment the customer's bank wants back. It can't book anything new until the bank decides; the bell gives the deadline to answer in Stripe.
 
 **Bookings** — one card, three tabs with counts, matching the member's own (#352):
 - **Upcoming** — everything still booked from now on, soonest first: classes, private sessions and workshops. Each confirmed, not-attended row offers **Cancel…** (the staff cancel dialog, §12).
@@ -832,7 +833,8 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 - Imported history (a migrated studio's past classes, check-ins and late cancels) is ordinary bookings and reads the same.
 
 **Payments:**
-- Every payment recorded here, online or taken by the studio, newest first: date, what it was for, amount, status (Paid / Pending / Refunded / Failed), receipt link.
+- Every payment recorded here, online or taken by the studio, newest first: date, what it was for, amount, status (Paid / Pending / Refunded / Failed, or Refund processing / Payment disputed / Lost to dispute / Part refunded, with how much went back), receipt link.
+- **Refund…** is on the line of a sale with no card of its own above: Merch, a corporate package, or an Add-On bought on its own. Refunding an Add-On puts the plan back to its home studio only.
 - Empty for a member whose packages were all imported or given free — what was paid for those is on the package card, and the empty state says so.
 
 **Notes:** there is no notes field on a member (`clients` has none). Adding one is a schema change, not built.
