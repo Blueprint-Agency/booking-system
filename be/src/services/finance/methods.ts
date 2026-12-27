@@ -11,7 +11,7 @@
 import type { offlinePaymentMethodEnum } from '../../db/enums'
 
 /** The categories the Method filter offers. */
-export const METHOD_CATEGORIES = ['card', 'paynow', 'wallet', 'bank_transfer', 'cash', 'other'] as const
+export const METHOD_CATEGORIES = ['card', 'paynow', 'wallet', 'bank_transfer', 'cash', 'gift', 'other'] as const
 export type MethodCategory = (typeof METHOD_CATEGORIES)[number]
 
 /** One way a Money Event was paid. A Part Payment paid two ways carries two. */
@@ -86,8 +86,19 @@ export function offlineMethod(method: OfflineMethod | null, label: string | null
   return { category: method, method, cardBrand: null, cardLast4: null, wallet: null, label }
 }
 
+/** How a package staff gave free was "paid" (`packages/staff-sale.ts`): there is no payment to read it off. */
+export const GIFT: PaymentMethod = {
+  category: 'gift',
+  method: 'gift',
+  cardBrand: null,
+  cardLast4: null,
+  wallet: null,
+  label: null,
+}
+
 const NAMES: Record<string, string> = {
   card: 'Card',
+  gift: 'Gift',
   paynow: 'PayNow',
   cash: 'Cash',
   bank_transfer: 'Bank transfer',

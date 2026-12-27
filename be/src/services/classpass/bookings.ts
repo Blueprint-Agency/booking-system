@@ -5,6 +5,7 @@ import { bookings, classes, classTypes, clients, locations, staffUsers, waitlist
 import type { BookingSeat, BookingState, checkinStateEnum, WaitlistStatus } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
 import { listForClasses } from '../waitlist/line'
+import { isClassPassBooking } from './classpass-booking'
 
 type CheckinState = (typeof checkinStateEnum.enumValues)[number]
 
@@ -63,7 +64,7 @@ function unconfirmedWhere(tenantId: string, locationId: string | undefined) {
   return and(
     eq(bookings.tenantId, tenantId),
     classAt(locationId),
-    eq(bookings.source, 'classpass'),
+    isClassPassBooking,
     eq(bookings.state, 'confirmed'),
     isNull(bookings.classpassConfirmedAt),
     gt(classes.endsAt, clockNow()),
@@ -133,7 +134,7 @@ async function listBookingRows(tenantId: string, when: SQL | undefined, upcoming
     .innerJoin(clients, eq(clients.id, bookings.clientId))
     .leftJoin(locations, eq(locations.id, classes.locationId))
     .leftJoin(confirmer, eq(confirmer.id, bookings.classpassConfirmedByStaffId))
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.source, 'classpass'), when))
+    .where(and(eq(bookings.tenantId, tenantId), isClassPassBooking, when))
     .orderBy(upcoming ? asc(classes.startsAt) : desc(classes.startsAt), asc(clients.name))
     .limit(LIMIT)
   return rows.map(r => ({

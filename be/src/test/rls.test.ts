@@ -222,6 +222,38 @@ describe('row-level security', { skip: integrationTestsEnabled ? false : SKIP_RE
     )
   })
 
+  test('TEN-156 a statement kept prepared on a connection reads the studio it runs for, not the one it was prepared for', async () => {
+    const { keepPrepared } = await import('../db/prepared')
+    // One connection, so both studios run the very same prepared statement.
+    const shared = keepPrepared(postgres(appRoleUrl(TEST_DATABASE_URL!), { max: 1 }))
+    // Has a parameter, so it is prepared, and forgets the tenant filter.
+    const forgetful = 'select tenant_id, id from clients where status <> $1'
+    const readFor = (tenantId: string) =>
+      shared.begin(async tx => {
+        await tx.unsafe(`select set_config('app.tenant_id', $1, true)`, [tenantId])
+        const rows = await tx.unsafe(forgetful, ['suspended'])
+        // A savepoint gives its work another handle; it is held to the same rule.
+        const nested = await tx.savepoint(sp => sp.unsafe(forgetful, ['suspended']))
+        assert.deepEqual([...nested], [...rows])
+        return rows as unknown as Array<{ tenant_id: string; id: string }>
+      })
+    try {
+      // Often enough that Postgres may settle on one plan for every caller.
+      for (let round = 0; round < 8; round++) {
+        for (const tenantId of [oneId, twoId]) {
+          const rows = await readFor(tenantId)
+          assert.ok(rows.some(r => r.id === clientOf[tenantId]), 'a studio must still see its own members')
+          assert.ok(rows.every(r => r.tenant_id === tenantId), "a prepared read returned another tenant's rows")
+        }
+      }
+      assert.equal((await shared.unsafe(forgetful, ['suspended'])).length, 0, 'with no context it reads nothing')
+      const [kept] = await shared`select count(*)::int as n from pg_prepared_statements where statement = ${forgetful}`
+      assert.equal(kept!.n, 1, 'the statement was prepared once and reused, or this proves nothing')
+    } finally {
+      await shared.end()
+    }
+  })
+
   test("a write cannot file a row under another tenant", async () => {
     const { withTenant, db } = await import('../db')
     const { classTypes } = await import('../db/schema/catalog')

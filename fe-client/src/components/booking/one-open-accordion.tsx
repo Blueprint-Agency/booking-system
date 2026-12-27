@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +15,17 @@ export interface AccordionSection {
   label: string;
   /** Right-hand note on the header, such as "3 classes". */
   summary: string;
+}
+
+/**
+ * A section's contents, from the first time they are drawn on. Never taken away
+ * again: a section can close before the others have been drawn, and a row in it
+ * may be holding a dialog open (the class a member signed in to book).
+ */
+function Contents({ draw, children }: { draw: boolean; children: () => ReactNode }) {
+  const [drawn, setDrawn] = useState(draw);
+  if (draw && !drawn) setDrawn(true);
+  return draw || drawn ? children() : null;
 }
 
 /**
@@ -54,6 +65,10 @@ export function OneOpenAccordion({
         : has(initialKey)
           ? initialKey!
           : (sections[0]?.key ?? null);
+
+  // The open section draws first; the closed ones follow straight after, in
+  // time the browser has spare. They have no height, so nothing moves.
+  const drawClosed = useDeferredValue(true, false);
 
   // Opening a section moves everything around it: the one closing above it
   // pulls it up, and its own contents grow below. Once the slide has settled,
@@ -147,7 +162,9 @@ export function OneOpenAccordion({
               )}
             >
               <div className="min-h-0 overflow-hidden">
-                <div className="pb-3">{children(key)}</div>
+                <div className="pb-3">
+                  <Contents draw={isOpen || drawClosed}>{() => children(key)}</Contents>
+                </div>
               </div>
             </div>
           </section>

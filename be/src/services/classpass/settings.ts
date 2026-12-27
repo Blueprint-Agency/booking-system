@@ -13,6 +13,7 @@ import {
 import { now as clockNow } from '../../lib/clock'
 import { classpassEmailOutcomeEnum, type ClassPassEmailKind, type ClassPassEmailOutcome } from '../../db/enums'
 import { currentEnv } from '../../env'
+import { isClassPassBooking } from './classpass-booking'
 import { isOpen } from './review-items'
 import { checkClassPassRosters, type RosterCheck } from './roster'
 
@@ -166,7 +167,7 @@ async function classPassSetup(tenantId: string, settings: ClassPassSettingsRow):
   const [booked] = await db
     .select({ first: min(bookings.bookedAt) })
     .from(bookings)
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.source, 'classpass')))
+    .where(and(eq(bookings.tenantId, tenantId), isClassPassBooking))
 
   return {
     enabled: settings.enabled,
@@ -192,7 +193,7 @@ export async function readClassPassPage(tenantId: string): Promise<ClassPassPage
 function overbookedWhere(tenantId: string) {
   return and(
     eq(bookings.tenantId, tenantId),
-    eq(bookings.source, 'classpass'),
+    isClassPassBooking,
     eq(bookings.state, 'confirmed'),
     eq(bookings.seat, 'overbook'),
     eq(classes.lifecycle, 'active'),

@@ -5,6 +5,7 @@ import { rateLimiter } from 'hono-rate-limiter'
 import { sql } from 'drizzle-orm'
 import { db } from './db'
 import { originAllowed } from './lib/allowed-origins'
+import { compressLargeReads } from './middleware/compress'
 import { errorBoundary, onAppError } from './middleware/error'
 import { requestId } from './middleware/request-id'
 import { requestLogger } from './middleware/logger'
@@ -62,8 +63,14 @@ app.use(
     // cross-origin page cannot read a header CORS does not expose. The
     // second-factor challenge travels the same way (`two-factor-challenge.ts`).
     exposeHeaders: ['set-auth-token', 'set-two-factor-challenge'],
+    // Every call carries headers a browser must ask about first. Letting it
+    // remember the answer saves a round trip on each repeat of a call, and
+    // saves this server the request. Two hours is the longest Chrome keeps one.
+    maxAge: 2 * 60 * 60,
   }),
 )
+// Inside CORS, so a preflight never reaches it and `Vary` keeps CORS's `Origin`.
+app.use('/api/v1/*', compressLargeReads)
 
 // Maintenance mode (services/platform/maintenance.ts): while the super portal
 // has it on, every tenant-facing request — member, staff, public, a studio
@@ -136,9 +143,9 @@ app.use('/api/v1/platform/*', authedLimiter)
 //     wrapping it would buy a transaction per page view for nothing.
 //   - the payment provider's webhook resolves its OWN tenant, off the signed
 //     body's payment intent (services/billing/webhook-handler.ts). Opening a
-//     context here would wrap the real one in an unrelated transaction and hold
-//     two pooled connections for the length of a call to the provider — and,
-//     worse, would give an event that names no tenant a tenant anyway. The mail
+//     context here would hold a pooled connection while the event is still
+//     being checked, refuse the real context as another studio's — and, worse,
+//     would give an event that names no tenant a tenant anyway. The mail
 //     provider's webhook is exempt for the same reason: it reads its tenant off
 //     the event's signed tag (services/notifications/delivery-outcomes.ts).
 //   - the super portal's own branch is cross-tenant by definition: it lists

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { currentTenantId, db } from '../../db'
-import { clients } from '../../db/schema/identity'
+import { clients, staffUsers } from '../../db/schema/identity'
 import { sendMail } from '../../lib/mailer'
 import { sendTemplatedEmail } from '../notifications/send'
 import { platformPasswordResetEmail, platformTwoFactorEmail, type PlatformEmail } from './platform-mail'
@@ -85,11 +85,34 @@ export async function mailStaffTwoFactorCode(user: MailUser, code: string): Prom
   })
 }
 
-export async function mailStaffPasswordReset(user: MailUser, resetUrl: string): Promise<void> {
+/**
+ * A staff member's set-password link, whoever asked for it: "Forgot password",
+ * the sign-in form's email step, or an admin's resend.
+ *
+ * **Only current staff of this studio get one**, as only a member does above: a
+ * login outlives the job. Someone archived, deleted, or with no `staff_users`
+ * row here is mailed nothing, and the caller's answer is the same either way.
+ * An address with no login at all never gets this far.
+ */
+export async function mailStaffPasswordReset(user: MailUser & { id: string }, resetUrl: string): Promise<void> {
+  const tenantId = tenantInContext('staff')
+  const [staff] = await db
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(
+      and(
+        eq(staffUsers.tenantId, tenantId),
+        eq(staffUsers.authUserId, user.id),
+        ne(staffUsers.status, 'archived'),
+        isNull(staffUsers.deletedAt),
+      ),
+    )
+    .limit(1)
+  if (!staff) return
   await sendTemplatedEmail({
-    tenantId: tenantInContext('staff'),
+    tenantId,
     slug: 'staff_password_reset',
-    recipient: { email: user.email, userKind: 'staff' },
+    recipient: { email: user.email, userId: staff.id, userKind: 'staff' },
     variables: { name: user.name, reset_url: resetUrl },
     secretVariables: ['reset_url'],
   })

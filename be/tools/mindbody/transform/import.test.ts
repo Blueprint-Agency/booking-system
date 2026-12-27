@@ -1,5 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -492,7 +493,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
 
   test('a member who had a trial in Mindbody cannot have another', async () => {
     const studio = await importedStudio()
-    const comp = inTenantContext(await import('../../../src/services/packages/complimentary'))
+    const staffSale = inTenantContext(await import('../../../src/services/packages/staff-sale'))
     const [jane] = await harness.db
       .select({ id: schema.clients.id })
       .from(schema.clients)
@@ -503,11 +504,15 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
       .where(and(eq(schema.classPackages.tenantId, studio.tenantId), eq(schema.classPackages.isTrial, true)))
 
     await assert.rejects(
-      comp.giveComplimentaryPackage(studio.tenantId, {
+      staffSale.addPackageByStaff(studio.tenantId, {
+        requestId: randomUUID(),
         clientId: jane!.id,
         packageKind: 'class',
         packageId: trial!.id,
-        reason: 'a second trial',
+        priceSgd: '0',
+        totalSgd: '0',
+        method: 'gift',
+        note: 'a second trial',
         actedByStaffId: studio.ownerId,
       }),
       (err: { code?: string }) => err.code === 'trial_already_used',

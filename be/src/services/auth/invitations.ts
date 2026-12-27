@@ -255,16 +255,25 @@ export interface InvitationLookup {
  * Tenant-scoped by the request's context: tokens are unique per Tenant, and the
  * link was mailed on the inviting studio's own hostname, so a token presented at
  * any other studio finds nothing.
+ *
+ * An invitee an admin has since archived reads as `revoked`: the archive is the
+ * studio's later decision, and only an admin undoes it. The row itself stays
+ * `pending`, so unarchiving them opens the link again.
  */
 async function findInvitation(tenantId: string, token: string) {
-  const [inv] = await db
-    .select()
+  const [found] = await db
+    .select({ inv: staffInvitations, staffStatus: staffUsers.status })
     .from(staffInvitations)
+    .leftJoin(
+      staffUsers,
+      and(eq(staffUsers.tenantId, staffInvitations.tenantId), eq(staffUsers.id, staffInvitations.staffUserId)),
+    )
     .where(and(eq(staffInvitations.tenantId, tenantId), eq(staffInvitations.token, token)))
     .limit(1)
-  if (!inv) return { inv: null, status: 'not_found' as const }
+  if (!found) return { inv: null, status: 'not_found' as const }
+  const { inv } = found
   if (inv.status === 'accepted') return { inv, status: 'used' as const }
-  if (inv.status === 'revoked') return { inv, status: 'revoked' as const }
+  if (inv.status === 'revoked' || found.staffStatus === 'archived') return { inv, status: 'revoked' as const }
   // pending (or a legacy 'expired' status) — treat a past-due invite as expired
   // by comparison, without mutating the row.
   if (inv.status === 'expired' || inv.expiresAt.getTime() < clockNow().getTime()) {
@@ -328,6 +337,10 @@ export async function acceptInvitation(input: {
     if (!inv) throw new NotFoundError('invitation_not_found')
     if (status !== 'valid') throw new ConflictError(ACCEPT_REFUSALS[status])
 
+    // Locked, and its status read again: an archive committing between the
+    // lookup above and the activation below would otherwise be overwritten.
+    // The staff row before the invitation, here and in the two functions below
+    // that write both, so no two of them can deadlock.
     const [staff] = inv.staffUserId
       ? await tx
           .select()
@@ -336,8 +349,10 @@ export async function acceptInvitation(input: {
             and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, inv.staffUserId), isNull(staffUsers.deletedAt)),
           )
           .limit(1)
+          .for('update')
       : []
     if (!staff) throw new NotFoundError('invitation_not_found')
+    if (staff.status === 'archived') throw new ConflictError(ACCEPT_REFUSALS.revoked)
 
     const now = new Date()
     const [claimed] = await tx
@@ -410,6 +425,8 @@ export async function acceptInvitationOnPasswordReset(tenantId: string, authUser
         ),
       )
       .limit(1)
+      // An archive in flight is waited for, and then no longer matches `pending`.
+      .for('update')
     if (!staff) return false
 
     // The expiry is a rule and reads the clock; the acceptance stamps are
@@ -574,13 +591,24 @@ export async function revokeInvitation(
   _actorStaffId: string,
 ): Promise<StaffInvitationRow> {
   return db.transaction(async tx => {
-    const [inv] = await tx
-      .select()
-      .from(staffInvitations)
-      .where(
-        and(eq(staffInvitations.tenantId, tenantId), eq(staffInvitations.id, invitationId)),
-      )
-      .limit(1)
+    const read = () =>
+      tx
+        .select()
+        .from(staffInvitations)
+        .where(
+          and(eq(staffInvitations.tenantId, tenantId), eq(staffInvitations.id, invitationId)),
+        )
+        .limit(1)
+    const [found] = await read()
+    if (found?.staffUserId) {
+      await tx
+        .select({ id: staffUsers.id })
+        .from(staffUsers)
+        .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, found.staffUserId)))
+        .for('update')
+    }
+    // Read again under the lock: an acceptance it waited for has now committed.
+    const [inv] = await read()
     if (!inv) throw new NotFoundError('invitation_not_found')
     if (inv.status === 'accepted') throw new ConflictError('already_accepted')
     if (inv.status !== 'pending') {
@@ -636,6 +664,20 @@ export async function resendInvitation(
     throw new ConflictError('invitation_not_pending', { status: inv.status })
   }
 
+  const [invitee] = inv.staffUserId
+    ? await db
+        .select({ name: staffUsers.name, role: staffUsers.role, status: staffUsers.status })
+        .from(staffUsers)
+        .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, inv.staffUserId)))
+        .limit(1)
+    : []
+  // The link would open as revoked (`findInvitation`), so none is mailed.
+  if (invitee?.status === 'archived') {
+    throw new ConflictError('staff_archived', {
+      message: 'This person is archived. Unarchive them before resending their invitation.',
+    })
+  }
+
   const now = new Date()
   // The clock's: the expiry is a deadline `findInvitation` reads against the
   // clock. `createdAt` is a record stamp and stays on real time.
@@ -653,14 +695,6 @@ export async function resendInvitation(
     .returning()
   // Found above, in another statement — so deleted since, by someone else.
   if (!updated) throw new NotFoundError('invitation_not_found')
-
-  const [invitee] = inv.staffUserId
-    ? await db
-        .select({ name: staffUsers.name, role: staffUsers.role })
-        .from(staffUsers)
-        .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, inv.staffUserId)))
-        .limit(1)
-    : []
 
   await mailInvitation({
     tenantId,

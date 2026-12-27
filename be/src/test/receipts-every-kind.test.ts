@@ -638,21 +638,28 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
     )
   })
 
-  /* ── never a Receipt ────────────────────────────────────────────────── */
-
-  test('INV-33 a Complimentary Package given by an admin issues no Receipt', async () => {
+  test('INV-33 a package an admin gives as a gift issues a S$0 Receipt with no payments, the whole price taken off as a gift', async () => {
     const ten = await classPackage({ kind: 'credit_bundle', priceSgd: '150.00' })
     const gus = await member()
     await expectStatus(
-      await post(studio.admin.headers, `/api/v1/portal/admin/clients/${gus.clientId}/packages/issue`, {
+      await post(studio.admin.headers, `/api/v1/portal/admin/clients/${gus.clientId}/packages`, {
+        request_id: randomUUID(),
         package_kind: 'class',
         package_id: ten.id,
-        reason: 'Class cancelled by the studio',
+        price_sgd: '0',
+        total_sgd: '0',
+        payment_method: 'gift',
+        note: 'Class cancelled by the studio',
       }),
       201,
     )
-    assert.deepEqual(await receiptsOf(gus), [])
+    const receipt = await onlyReceipt(gus)
+    assert.deepEqual(totalsOf(receipt), ['150.00', '150.00', '0.00'])
+    assert.deepEqual(paymentsOf(receipt), [])
+    assert.deepEqual(receipt.lines[0]!.discounts.map((d: { label: string }) => d.label), ['Gift'])
   })
+
+  /* ── never a Receipt ────────────────────────────────────────────────── */
 
   test('INV-34 an Open Purchase refunded and Abandoned never gets a Receipt', async () => {
     const ten = await classPackage({ kind: 'credit_bundle', priceSgd: '200.00' })

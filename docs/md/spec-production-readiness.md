@@ -20,7 +20,7 @@ Seven read-only audits ran in parallel, one per slice. Each read the code and wr
 
 Limits of the evidence:
 
-- **Nothing was run.** No load test, no `EXPLAIN`, no bundle analysis. Query counts are read off the code. Latency and plan claims are marked SUSPECTED in the reports and need the measurements in §7.
+- **Nothing was run for the audits.** No load test, no `EXPLAIN`, no bundle analysis. Query counts are read off the code. Latency and plan claims are marked SUSPECTED in the reports and need the measurements in §7. The member half of the load test has been run since (2026-12-27, [`load-test-results.md`](./load-test-results.md)), and it corrects §2.
 - **The infra repo was not read.** Postgres `max_connections`, the container memory limit, Traefik compression and timeouts, Docker log rotation and the Resend plan are not in this repository (§8).
 - **The portal API audit was only spot-checked by its own author.** It verified C-01 and the super-portal findings; the other portal findings came from sub-passes it did not re-read line by line.
 - **The frontend audits did not read every file.** They read every data-fetching path; the staff app's ~370 files were not all read line by line.
@@ -29,6 +29,8 @@ Limits of the evidence:
 Severity, as used throughout: **P0** breaks or blocks at the target load; **P1** a real cost or risk at the target load; **P2** waste or a best-practice gap; **P3** a nit.
 
 ## 2. Verdict
+
+> **Measured 2026-12-27: this first paragraph was wrong about the current host.** CPU is the limit. On its one core, about 50 members active at once is the ceiling, half the target; at 100 nothing fails, but pages take several seconds. Numbers and method: [`load-test-results.md`](./load-test-results.md).
 
 For ordinary browsing and booking, one backend process and one Postgres can carry 100 members and 10 staff. Query volume and CPU are not the limit: the per-request overhead is about six cheap indexed statements, and the pipeline audit estimates roughly 55 requests a second at this load.
 
@@ -59,7 +61,7 @@ Browser ─► request ─► requestId ─► logger ─► secureHeaders ─�
 
 - Overhead before the handler: 3 round trips for a public request, 6 for a member or admin, 7 for an instructor, one more on a staff write for the audit row (PIPE-04).
 - One pooled connection is held from `BEGIN` to `COMMIT`. After-commit mail then takes a connection again, one email at a time, behind a gate that starts at most 8 sends a second and retries up to 5 times with backoff up to 30 s (`lib/send-gate.ts:41-49`).
-- The pool is `postgres(url)` with no options: 10 connections, no acquire timeout, no statement, lock or idle-in-transaction timeout. The three Better Auth pools, the cron jobs and both webhooks use the same 10.
+- The pool is 20 connections (10 when the audits ran), with no acquire timeout and no statement, lock or idle-in-transaction timeout. The three Better Auth pools, the cron jobs and both webhooks use the same 20.
 
 ### 3.2 What 100 members generate
 
@@ -125,6 +127,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - `/health` races its `SELECT 1` against a 2 s timer and answers 503 `db: busy`.
 - New env var: update `.github/workflows/deploy-be.yml`, `be/.env.example` and `be/src/env.ts` together.
 - Closes: DB-01, DB-06, DB-22, DB-23, PIPE-01, S-03. Partly O-01, and the missing `lock_timeout` half of API-F05.
+- **Partly done:** `max` is 20, a constant in `db/index.ts`. Left: the timeouts, a bounded wait for a connection, the logging and `/health`. An `idle_in_transaction_session_timeout` needs work first: postgres.js leaves the callback of a transaction Postgres ended running on that connection, which the pool may already have given to another request, and the mail gate's `retry-after` wait has no cap.
 
 **PR-02 Move mail off the request path with an outbox.** `be/src/db/index.ts`, `services/notifications/send.ts`, `lib/send-gate.ts`, `lib/mailer.ts`
 - A send becomes an `email_log` row written `queued` inside the request's own transaction. No Resend call, no second transaction, no awaited after-commit send.
@@ -152,6 +155,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 **PR-05 Cache CORS preflights.** `be/src/app.ts:46-66`
 - Add `maxAge` (for example 600 s; browsers cap it). Drop `credentials: true` if no cookie is used, which the pipeline audit suspects.
 - Closes: FEC-F1, PIPE-03, PIPE-20.
+- **Partly done:** `maxAge` is two hours. Left: `credentials: true`.
 
 **PR-06 Roll back the request transaction when the handler failed.** `be/src/middleware/tenant.ts`
 - Hono catches a thrown error at the layer that threw it, so `next()` resolves and `withTenant` commits. Writes made outside a service's own savepoint before the throw are kept, and their after-commit work runs.
@@ -203,7 +207,7 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 **PR-14 Stripe calls outside the transaction and outside row locks.** `services/billing/*`, `services/packages/promo-redemption.ts`, `routes/client/purchases.ts`
 - Checkout creation, `sync-session`, card listing and removal, refunds and `resumePurchaseCheckout`: read what is needed, commit, call Stripe, then write the result in a second short transaction.
 - The promo code's `FOR UPDATE` lock must not span a Stripe call; reserve the redemption, release the lock, then call.
-- `sync-session` currently holds two connections; it should hold none while calling Stripe.
+- `sync-session` holds one connection (PR-21); it should hold none while calling Stripe.
 - Move the Stripe logic out of `routes/client/purchases.ts` into `services/billing/`, per the repo convention.
 - Route the Stripe key probe through the same `outbound` wrapper as every other vendor call.
 - Closes: DB-03 (Stripe), API-F02, API-F03, API-F10, API-F25, C-05, W-03, O-06. Partly O-01.
@@ -253,8 +257,9 @@ Phase 0 is what must land before the target load. Phases 1–4 are ordered by ri
 - Closes: S-02, S-08, DB-20, PIPE-07.
 
 **PR-21 Guard nested Tenant contexts.** `be/src/db/index.ts`
-- `withTenant` inside an open scope for the same Tenant reuses it; for a different Tenant it throws. No call site does this today; the guard prevents a future pool self-deadlock.
+- `withTenant` inside an open scope for the same Tenant reuses it; for a different Tenant it throws.
 - Closes: DB-19.
+- **Done** (2026-12-27). Two call sites did this. `sync-session` runs the webhook handler, which opened its own context, so ten confirmation pages at once stopped the API for good; a load test on the production host showed it. An import's progress writes did it on purpose, and now say so (`outsideTenant`).
 
 ### 5.2 Phase 2 — the request pipeline
 
@@ -633,6 +638,7 @@ Every finding in the seven reports, and the work item that closes it.
 The audits read code. These turn SUSPECTED into known, and prove each phase worked.
 
 1. **A load test at the target shape**, against staging with production-sized seed data: 100 virtual members (browse the schedule, open a class, book, cancel, view bookings; 30 of them booking one class in the same second) and 10 staff (calendar week-stepping, class detail, check-in desk open, finance, one Class Series create, one class cancel). Record p50/p95/p99 latency, error rate, pool in-use and waiting, and Postgres `pg_stat_activity`. Run it before Phase 0 for a baseline and after each phase.
+   - **Members: done** (2026-12-27), on a throwaway stack on the production host rather than staging: [`load-test-results.md`](./load-test-results.md). **Still owed:** the 10 staff, cancelling a booking, and pool in-use and waiting.
 2. **The same test with Resend made slow**, to prove PR-02 took mail off the request path.
 3. **`EXPLAIN (ANALYZE, BUFFERS)` as `booking_app`** for the timetable, finance list, receipts list, member search, attention summary and the Resend webhook lookup. Plans read as the owner are not evidence: the owner bypasses RLS.
 4. **`pg_stat_user_indexes` after two weeks of production traffic**, for PR-35.

@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isGiftRefund,
+  paymentBadge,
   REFUND_PROCESSING_LABEL,
   refundEffects,
   refundFailureMessage,
+  refundIntro,
   refundIssuedMessage,
   refundProgressTag,
   refundReplyToast,
@@ -11,7 +14,13 @@ import {
 } from "./refund-copy";
 
 test("RFD-13 every refund refusal has a staff-facing message and none shows an HTTP status", () => {
-  const codes = ["already_refunded", "purchase_not_refundable", "purchase_not_open", "refund_processing"];
+  const codes = [
+    "already_refunded",
+    "purchase_not_refundable",
+    "purchase_not_open",
+    "refund_processing",
+    "package_payment_disputed",
+  ];
   for (const code of codes) {
     const msg = refundFailureMessage({ error: code });
     assert.ok(msg.length > 0, code);
@@ -59,8 +68,27 @@ test("a finished Refund is a success, led by the backend's own line when it send
   );
 });
 
+test("RFD-55 taking back a gift promises no money and never waits for Stripe", () => {
+  const facts = {
+    kind: "package",
+    amountSgd: "0.00",
+    crossLocationPaidSgd: "0.00",
+    includesAddOn: true,
+    upcomingBookingCount: 1,
+    promoCode: null,
+  } as const;
+  const said = [
+    refundIntro(false, isGiftRefund(facts)),
+    ...refundEffects(facts),
+    refundReplyToast("package", { complete: true, requested_count: 0, covered_payment_count: 0, by_hand: false }).message,
+  ];
+  assert.equal(said.length, 4);
+  assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$/);
+  assert.equal(isGiftRefund({ ...facts, amountSgd: "10.00" }), false);
+});
+
 test("the toast after issuing a Refund names Stripe, not 'the provider'", () => {
-  for (const kind of ["package", "workshop", "unfinished"] as const) {
+  for (const kind of ["package", "workshop", "unfinished", "sale"] as const) {
     const msg = refundIssuedMessage(kind);
     assert.match(msg, /Stripe/);
     assert.doesNotMatch(msg, /provider/i);
@@ -125,6 +153,26 @@ test("a workshop Refund cancels the place; an unfinished purchase cancels nothin
   const unfinished = refundEffects({ kind: "unfinished", amountSgd: "50.00", promoCode: null });
   assert.equal(unfinished[0], "S$50.00 goes back to the customer.");
   assert.match(unfinished[1]!, /Nothing was ever issued on it/);
+});
+
+test("RFD-58 refunding an Add-On or a corporate package says what else it undoes; Merch has nothing else", () => {
+  const lines = (sold: "merch" | "corporate_package" | "cross_location_add_on") =>
+    refundEffects({ kind: "sale", amountSgd: "60.00", sold });
+  assert.deepEqual(lines("merch"), ["S$60.00 goes back to the customer.", "The sale and its Receipt are marked refunded."]);
+  assert.match(lines("cross_location_add_on")[1]!, /covers its home studio only again/);
+  assert.match(lines("corporate_package")[1]!, /cancel it yourself/);
+});
+
+test("RFD-64 a payment's badge says it is disputed, lost to a dispute, or part refunded, and a Refund on its way comes first", () => {
+  const paid = { status: "succeeded", refund_processing: false } as const;
+  assert.equal(paymentBadge(paid).label, "Paid");
+  assert.equal(paymentBadge({ ...paid, dispute: "open" }).label, "Payment disputed");
+  assert.equal(paymentBadge({ ...paid, dispute: "open", refund_processing: true }).label, "Refund processing");
+  assert.equal(paymentBadge({ ...paid, part_refunded_sgd: "25.00" }).label, "Part refunded");
+  // Lost for part of it: the payment still stands, less that part.
+  assert.equal(paymentBadge({ ...paid, dispute: "lost", part_refunded_sgd: "25.00" }).label, "Part refunded");
+  assert.equal(paymentBadge({ ...paid, status: "refunded", dispute: "lost" }).label, "Lost to dispute");
+  assert.equal(paymentBadge({ ...paid, status: "refunded", part_refunded_sgd: "25.00" }).label, "Refunded");
 });
 
 test("a pending Refund has one label everywhere, and nothing in flight has none", () => {

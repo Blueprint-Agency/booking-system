@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { ChevronRight } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";

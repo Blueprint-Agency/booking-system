@@ -1,6 +1,6 @@
 "use client";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
 import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";

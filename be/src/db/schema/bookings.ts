@@ -98,23 +98,36 @@ export const bookings = pgTable(
   table => ({
     // Each foreign key's own index, for the lookup deleting its parent makes
     // (test/foreign-key-indexes.test.ts); the query indexes below lead with
-    // tenant_id and cannot serve it.
-    appliedPromoCodeIdFkIdx: index('bookings_applied_promo_code_id_fk_idx').on(table.appliedPromoCodeId),
-    appliedPromotionIdFkIdx: index('bookings_applied_promotion_id_fk_idx').on(table.appliedPromotionId),
+    // tenant_id and cannot serve it. Those a class booking leaves null, nearly
+    // every row, hold only the rows that have one: a class booking then writes
+    // seven index entries fewer, and a read by workshop or private session
+    // does not walk past the nulls.
+    appliedPromoCodeIdFkIdx: index('bookings_applied_promo_code_id_fk_idx')
+      .on(table.appliedPromoCodeId)
+      .where(sql`${table.appliedPromoCodeId} IS NOT NULL`),
+    appliedPromotionIdFkIdx: index('bookings_applied_promotion_id_fk_idx')
+      .on(table.appliedPromotionId)
+      .where(sql`${table.appliedPromotionId} IS NOT NULL`),
     classIdFkIdx: index('bookings_class_id_fk_idx').on(table.classId),
-    classpassConfirmedByStaffIdFkIdx: index('bookings_classpass_confirmed_by_staff_id_fk_idx').on(
-      table.classpassConfirmedByStaffId,
-    ),
+    classpassConfirmedByStaffIdFkIdx: index('bookings_classpass_confirmed_by_staff_id_fk_idx')
+      .on(table.classpassConfirmedByStaffId)
+      .where(sql`${table.classpassConfirmedByStaffId} IS NOT NULL`),
     clientIdFkIdx: index('bookings_client_id_fk_idx').on(table.clientId),
     clientPackageIdFkIdx: index('bookings_client_package_id_fk_idx').on(table.clientPackageId),
-    ptSessionIdFkIdx: index('bookings_pt_session_id_fk_idx').on(table.ptSessionId),
-    purchaseIdFkIdx: index('bookings_purchase_id_fk_idx').on(table.purchaseId),
-    workshopIdFkIdx: index('bookings_workshop_id_fk_idx').on(table.workshopId),
-    workshopTierIdFkIdx: index('bookings_workshop_tier_id_fk_idx').on(table.workshopTierId),
+    ptSessionIdFkIdx: index('bookings_pt_session_id_fk_idx')
+      .on(table.ptSessionId)
+      .where(sql`${table.ptSessionId} IS NOT NULL`),
+    purchaseIdFkIdx: index('bookings_purchase_id_fk_idx')
+      .on(table.purchaseId)
+      .where(sql`${table.purchaseId} IS NOT NULL`),
+    workshopIdFkIdx: index('bookings_workshop_id_fk_idx')
+      .on(table.workshopId)
+      .where(sql`${table.workshopId} IS NOT NULL`),
+    workshopTierIdFkIdx: index('bookings_workshop_tier_id_fk_idx')
+      .on(table.workshopTierId)
+      .where(sql`${table.workshopTierId} IS NOT NULL`),
     clientBookedIdx: index('bookings_client_booked_idx').on(table.tenantId, table.clientId, table.bookedAt),
     classStateIdx: index('bookings_class_state_idx').on(table.tenantId, table.classId, table.state),
-    tierStateIdx: index('bookings_tier_state_idx').on(table.tenantId, table.workshopTierId, table.state),
-    ptSessionIdx: index('bookings_pt_session_idx').on(table.tenantId, table.ptSessionId),
     // Scoped to the Tenant, like every other index here. A booking reference and
     // a QR token identify a booking *within a studio* — they are shown to that
     // studio's members and scanned at that studio's door, and every query for
@@ -124,7 +137,13 @@ export const bookings = pgTable(
     // never be restored beside the studio it came from.
     qrTokenUnique: uniqueIndex('bookings_qr_token_unique').on(table.tenantId, table.qrToken),
     codeUnique: uniqueIndex('bookings_code_unique').on(table.tenantId, table.code),
-    checkInStateIdx: index('bookings_check_in_state_idx').on(table.tenantId, table.checkInState),
+    // The rows check-in is still waiting for, by class. An enum goes in the
+    // index's `where`, never among its columns: Postgres does not trust an enum
+    // comparison to run ahead of a Row-Level Security policy, so for the app's
+    // role such a column never narrows a lookup.
+    checkInPendingIdx: index('bookings_check_in_pending_idx')
+      .on(table.tenantId, table.classId)
+      .where(sql`${table.checkInState} = 'pending'`),
     // One booking per Purchase — the index that decides a redelivery race.
     // Partial: only a workshop booking
     // is a purchase of its own, so every other booking leaves it null.

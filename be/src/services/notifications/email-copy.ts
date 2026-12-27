@@ -420,17 +420,23 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     ],
     button: { label: 'View your receipt', url: v.receipt_url! },
   }),
-  purchase_refunded: (v, { clientUrl }) => ({
-    subject: 'Your purchase has been refunded',
-    heading: 'Your purchase has been refunded',
-    name: v.client_name,
-    details: [
-      ['Purchase', v.package_name!],
-      ['Refunded', v.amount_refunded!],
-    ],
-    outcome: [v.refund_line, v.cancelled_line].filter(Boolean).join(' '),
-    button: { label: 'View your account', url: `${clientUrl}/account` },
-  }),
+  // A gift taken back returns no money, so it never says "refunded".
+  purchase_refunded: (v, { studio, clientUrl }) => {
+    const free = v.amount_refunded === 'S$0.00'
+    const subject = free ? `${v.package_name} has been removed from your account` : 'Your purchase has been refunded'
+    return {
+      subject,
+      heading: subject,
+      name: v.client_name,
+      line: free ? `${studio} has taken back this free package.` : undefined,
+      details: [
+        [free ? 'Package' : 'Purchase', v.package_name!],
+        ...(free ? [] : [['Refunded', v.amount_refunded!] as [string, string]]),
+      ],
+      outcome: [v.refund_line, v.cancelled_line].filter(Boolean).join(' '),
+      button: { label: 'View your account', url: `${clientUrl}/account` },
+    }
+  },
   paynow_payment_rejected: (v, { studio }) => ({
     subject: `Your PayNow payment for ${v.item_name} was not found`,
     heading: 'Your PayNow payment was not found',

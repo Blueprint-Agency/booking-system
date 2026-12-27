@@ -26,7 +26,7 @@ import type { BookingSeat } from '../../db/enums'
 import { generateBookingCodes } from './qr'
 import { countSeats, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
-import { debitCredits, withRefundInProgress } from '../packages/ledger'
+import { debitCredits, withPackageHolds } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
 import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
 import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
@@ -506,7 +506,7 @@ export async function candidatePackages(
     )
   // Postgres refuses to lock the nullable side of the outer join.
   const rows = opts.lock ? await query.for('update', { of: clientPackages }) : await query
-  return withRefundInProgress(reader, tenantId, rows)
+  return withPackageHolds(reader, tenantId, rows)
 }
 
 export type PayAndBookResult =

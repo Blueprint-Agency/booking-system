@@ -67,8 +67,10 @@ export function r2Bucket(): string | undefined {
  *  configured public host. Every read path that serialises an R2 key to a
  *  client goes through this. */
 export function publicObjectUrl(key: string | null | undefined): string | null {
+  // Asked first: most rows of a list have no picture, and reading the setting validates it.
+  if (!key) return null
   const publicUrl = currentEnv('R2_PUBLIC_URL')
-  if (!key || !publicUrl) return null
+  if (!publicUrl) return null
   return `${publicUrl.replace(/\/$/, '')}/${key.replace(/^\//, '')}`
 }
 

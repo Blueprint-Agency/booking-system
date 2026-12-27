@@ -21,6 +21,7 @@
 import { createAuthClient } from "better-auth/react";
 import { emailOTPClient } from "better-auth/client/plugins";
 import { getApiBaseUrl } from "@/lib/api-url";
+import { TOKEN_KEY, dropEarlyReads, fetchFromApi } from "@/lib/early-reads";
 import { onSessionExpired } from "@/lib/session-expiry";
 import { noteMaintenance } from "@/lib/maintenance";
 import { noteStudioRefusal } from "@/lib/studio-refusal";
@@ -29,8 +30,6 @@ import { tenantRequestHeaders } from "@/lib/tenant-host";
 import { memberSessionReadError, memberSessionView, type MemberSessionView } from "@/lib/member-session-view";
 import { useHydrated } from "@/lib/use-hydrated";
 
-/** Where this hostname keeps its session token. */
-const TOKEN_KEY = "rt.client.session";
 const TOKEN_HEADER = "set-auth-token";
 
 function storage(): Storage | null {
@@ -53,6 +52,8 @@ export function readMemberToken(): string | null {
 
 function storeMemberToken(token: string | null) {
   memoryToken = token;
+  openingSignedOut = false;
+  dropEarlyReads();
   const store = storage();
   if (!store) return;
   if (token) store.setItem(TOKEN_KEY, token);
@@ -64,9 +65,41 @@ export async function getMemberToken(): Promise<string | null> {
   return readMemberToken();
 }
 
+const AUTH_BASE_URL = `${getApiBaseUrl()}/auth/client`;
+
+/**
+ * True while the page is opening and this browser has held no token on it. The
+ * session store may ask more than once then (it lets go and asks again when a
+ * slow phone takes over a second to hydrate). Coming back to the tab or back
+ * online is a new look at the backend, which may be in maintenance by then.
+ */
+let openingSignedOut = true;
+if (typeof window !== "undefined") {
+  const opened = () => {
+    openingSignedOut = false;
+  };
+  document.addEventListener("visibilitychange", opened, { capture: true, once: true });
+  window.addEventListener("online", opened, { capture: true, once: true });
+}
+
+/**
+ * The auth client's `fetch`. A session read with no token to send, as the page
+ * opens, is answered here as the backend would answer it: nobody is signed in,
+ * and what waits on that (the schedule's class list) need not wait a round trip
+ * for it. Every other call is sent.
+ */
+const authFetch: typeof fetch = (input, init) => {
+  const url = String(input);
+  if (openingSignedOut && url === `${AUTH_BASE_URL}/get-session` && !new Headers(init?.headers).has("authorization")) {
+    return Promise.resolve(new Response("null", { headers: { "Content-Type": "application/json" } }));
+  }
+  return fetchFromApi(url, init);
+};
+
 export const memberAuth = createAuthClient({
-  baseURL: `${getApiBaseUrl()}/auth/client`,
+  baseURL: AUTH_BASE_URL,
   fetchOptions: {
+    customFetchImpl: authFetch,
     credentials: "omit",
     auth: { type: "Bearer", token: () => readMemberToken() ?? undefined },
     onRequest: (context) => {

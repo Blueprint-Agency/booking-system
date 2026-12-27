@@ -97,8 +97,11 @@ host and keys, the statement descriptor prefix and the payment-credentials key. 
 The whole suite in one process took about seven and a half minutes in CI, and the advisory lock
 means the files cannot run side by side on one database. So CI's `test-shard` job (`deploy-be.yml`)
 is a matrix: six jobs, each with a Postgres service of its own, each running `npm run check` with
-`SHARD=i/6`. `check.mjs` lists every file the default patterns match, sorts it, and shard `i` runs
-every sixth file from the `i`-th — deterministic, so a file always lands in the same slice, and
+`SHARD=i/6`. `check.mjs` lists every file the default patterns match and cuts the list so the slices
+take about the same time, by the durations recorded in `be/scripts/test-durations.json`: longest
+file first, each to the slice with the least to do. Dealing the files out alphabetically instead left
+one slice 60–110 s behind the others, which every run waited for. The cut is deterministic, so a
+file always lands in the same slice for a given checkout, and
 checked: it refuses a shard outside `1..n`, and it asserts that the `n` slices together are the whole
 list with no file in two of them, so a file cannot drop out of CI without a red run. A slice is still
 serial, in one process, on its own empty database: the same run as `npm run check` on fewer files,
@@ -111,6 +114,19 @@ wait on, under the name `test` as before. Each slice fails on its own `# skipped
 skipped across the shards together. The count of shards is the one matrix list in `deploy-be.yml`;
 `strategy.job-total` hands it to `check.mjs` as the denominator, so the list and the denominator
 cannot disagree.
+
+**The durations only balance the slices.** The file names what takes three seconds or more; anything
+else, a new file included, counts as short, and a deleted one is ignored, so nobody has to touch it
+when adding a test. Refresh it when one slice is regularly the last by half a minute or more: a whole
+run writes it, to a new file first, because the run itself reads the recorded one.
+
+```sh
+cd be
+npm run check -- --test-reporter=dot --test-reporter-destination=stdout \
+  --test-reporter=./scripts/durations-reporter.mjs \
+  --test-reporter-destination=test-durations.new.json \
+  && mv test-durations.new.json scripts/test-durations.json
+```
 
 Locally, `SHARD=2/6 npm run check` runs one slice the way CI does, against the checkout's test
 database (a full-run reset first, as any run of no named files). It is for reproducing a red shard;

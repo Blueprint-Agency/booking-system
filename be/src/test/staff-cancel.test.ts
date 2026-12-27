@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { giveFreePackage } from './free-package'
 
 const run = Date.now().toString(36)
 const DOMAIN = `${run}.staff-cancel.test`
@@ -549,18 +550,11 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const max = await member(one, 'max-comp')
-    const given = await expectStatus(
-      await harness.app.request(`/api/v1/portal/admin/clients/${max.clientId}/packages/issue`, {
-        method: 'POST',
-        headers: { ...one.admin.headers, ...json },
-        body: JSON.stringify({ package_kind: 'class', package_id: one.classPackageId, reason: 'Given by mistake' }),
-      }),
-      201,
-    )
+    const given = await issueComp(max)
     const bookingId = await book(max, await addClass(one, shifted(t0, 3 * DAY)))
 
     await expectStatus(
-      await harness.app.request(`/api/v1/portal/admin/clients/${max.clientId}/packages/${given.client_package_id}/remove`, {
+      await harness.app.request(`/api/v1/portal/admin/clients/${max.clientId}/packages/${given}/remove`, {
         method: 'POST',
         headers: { ...one.admin.headers, ...json },
         body: JSON.stringify({ reason: 'Given to the wrong member' }),
@@ -580,17 +574,9 @@ describe('staff cancel of a member booking over HTTP', { skip: integrationTestsE
       200,
     )
 
-  const issueComp = async (who: Member) =>
-    (
-      await expectStatus(
-        await harness.app.request(`/api/v1/portal/admin/clients/${who.clientId}/packages/issue`, {
-          method: 'POST',
-          headers: { ...one.admin.headers, ...json },
-          body: JSON.stringify({ package_kind: 'class', package_id: one.classPackageId, reason: 'Given by mistake' }),
-        }),
-        201,
-      )
-    ).client_package_id as string
+  /** A free package with no sale behind it: the kind an Admin Removes. */
+  const issueComp = (who: Member) =>
+    giveFreePackage(one.id, { clientId: who.clientId, packageKind: 'class', packageId: one.classPackageId })
 
   const cancelWholeClass = (classId: string, role: Role) =>
     harness.app.request(`/api/v1/portal/${role}/schedule/classes/${classId}/cancel`, {

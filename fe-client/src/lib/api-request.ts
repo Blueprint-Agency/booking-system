@@ -14,6 +14,7 @@
  *
  * No `@/` imports and the reporter passed in, so `node --test` can load it.
  */
+import { fetchFromApi } from "./early-reads.ts";
 
 /** How long a request may take before it is abandoned, when the caller sets no signal. */
 export const DEFAULT_API_TIMEOUT_MS = 15_000;
@@ -55,7 +56,7 @@ export async function sendApiRequest(
   const method = init.method ?? "GET";
   let res: Response;
   try {
-    res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });
+    res = await fetchFromApi(url, init, timeoutMs);
   } catch (err) {
     const callerAborted = init.signal?.aborted === true && err === init.signal.reason;
     if (!callerAborted) {

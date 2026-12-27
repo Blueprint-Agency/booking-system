@@ -16,6 +16,10 @@ export interface PackageMenuInput {
   refundable: boolean;
   refund_progress: RefundProgress;
   complimentary: boolean;
+  /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
+  paid_elsewhere?: boolean;
+  /** The sale behind it; null on a free package from before gifts were sales, or imported. */
+  purchase_id: string | null;
   /** Its Purchase was Refunded: the backend refuses every edit (`package_voided`). */
   voided: boolean;
 }
@@ -54,10 +58,14 @@ export function packageActions(p: PackageMenuInput): { action: PackageAction; la
   // while a Refund is already on its way and there is nothing left to ask
   // Stripe for; a part-issued one is offered again to return the rest.
   if (p.refundable && p.refund_progress !== "processing") {
-    out.push({ action: "refund", label: "Refund purchase…" });
+    // Nothing here ever held an imported package's money, so all this does is mark it.
+    const label = p.complimentary ? "Take back gift…" : p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
+    out.push({ action: "refund", label });
   }
-  // A comp has no money behind it, so it is removed rather than refunded. The
-  // backend is what knows whether a class it paid for has been held.
-  if (p.complimentary) out.push({ action: "remove", label: "Remove free package…" });
+  // A free package with no sale behind it has nothing to refund, so it is
+  // removed. The backend is what knows whether a class it paid for has been held.
+  if (p.complimentary && p.purchase_id === null) {
+    out.push({ action: "remove", label: "Remove free package…" });
+  }
   return out;
 }

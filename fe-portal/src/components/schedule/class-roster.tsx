@@ -9,7 +9,7 @@
 // overbooked.
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { Check, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import { Avatar, Badge, Button, Input, LoadFailure } from "@/components/ui";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";

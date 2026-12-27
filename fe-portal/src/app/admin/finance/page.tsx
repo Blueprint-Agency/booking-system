@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import {
@@ -100,6 +100,48 @@ export default function FinancePage() {
   );
 }
 
+/** Wait this long after the last keystroke before reading the period's ledger again. */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/**
+ * The User box. It holds what is being typed and hands it on once the typing
+ * stops or the box is left, so a name is one read of the period's whole ledger,
+ * not one a letter. Until then `onWaiting` says the ledger is not yet what the
+ * box says, and the page keeps Export shut.
+ */
+function UserSearch({
+  id,
+  q,
+  onSearch,
+  onWaiting,
+}: {
+  id: string;
+  q: string;
+  onSearch: (q: string) => void;
+  onWaiting: (waiting: boolean) => void;
+}) {
+  const [typed, setTyped] = useState(q);
+  useEffect(() => {
+    if (typed === q) return;
+    const t = setTimeout(() => onSearch(typed), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [typed, q, onSearch]);
+  return (
+    <input
+      id={id}
+      type="search"
+      value={typed}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        onWaiting(e.target.value !== q);
+      }}
+      onBlur={() => onSearch(typed)}
+      placeholder="Customer or instructor…"
+      className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[14rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    />
+  );
+}
+
 function FinanceScreen() {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
@@ -115,6 +157,12 @@ function FinanceScreen() {
   const [range, setRange] = useState<DateRange>(initial.range);
   const [type, setType] = useState("");
   const [q, setQ] = useState("");
+  // Whether the User box says something the ledger has not been asked for yet.
+  const [searchWaiting, setSearchWaiting] = useState(false);
+  const searchUser = useCallback((typed: string) => {
+    setQ(typed);
+    setSearchWaiting(false);
+  }, []);
   const [location, setLocation] = useState("");
   const [needsPay, setNeedsPay] = useState(initial.needsPay);
   const [method, setMethod] = useState("");
@@ -178,14 +226,19 @@ function FinanceScreen() {
   // The overview reloads on the period and the Entity alone. Kept separate from
   // the ledger's effect so typing in the search box doesn't re-run four
   // analytics queries.
+  // Only the newest read may land, here and in the ledger's below: a slow answer
+  // for the filters just left must not be drawn under the ones now shown.
+  const latestOverview = useRef(0);
   const loadOverview = useCallback(async () => {
     if (!api) return;
+    const seq = ++latestOverview.current;
     setOverview(null);
     setOverviewFailed(false);
     try {
-      setOverview(await fetchFinanceOverview(api, timezone, range, entity));
+      const answer = await fetchFinanceOverview(api, timezone, range, entity);
+      if (seq === latestOverview.current) setOverview(answer);
     } catch (err) {
-      if (!answeredElsewhere(err)) setOverviewFailed(true);
+      if (seq === latestOverview.current && !answeredElsewhere(err)) setOverviewFailed(true);
     }
   }, [api, timezone, range, entity]);
 
@@ -193,20 +246,25 @@ function FinanceScreen() {
     void loadOverview();
   }, [loadOverview]);
 
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
     if (!api) return;
+    const seq = ++latestLoad.current;
     setLoading(true);
     setError(null);
     // Drop the old period's rows before asking for the new one's.
     setData(null);
     try {
-      setData(await fetchFinance(api, timezone, filters));
+      const answer = await fetchFinance(api, timezone, filters);
+      if (seq !== latestLoad.current) return;
+      setData(answer);
       setDrafts({});
     } catch (err) {
+      if (seq !== latestLoad.current) return;
       // A `401` or maintenance is answered by the sign-in and the maintenance screen.
       if (!answeredElsewhere(err)) setError(loadError(err));
     } finally {
-      setLoading(false);
+      if (seq === latestLoad.current) setLoading(false);
     }
   }, [api, timezone, filters]);
 
@@ -214,10 +272,17 @@ function FinanceScreen() {
     void load();
   }, [load]);
 
+  // The reads for the filters now shown. A save or a delete reloads once it is
+  // answered, by when the filters may have moved on from the ones it began under.
+  const reads = useRef({ load, loadOverview });
+  useEffect(() => {
+    reads.current = { load, loadOverview };
+  }, [load, loadOverview]);
+
   /** Both halves read the same period, so a write has to refresh both. */
   const reload = useCallback(async () => {
-    await Promise.all([load(), loadOverview()]);
-  }, [load, loadOverview]);
+    await Promise.all([reads.current.load(), reads.current.loadOverview()]);
+  }, []);
 
   // Paged here rather than with `usePaged`: a write reloads the ledger (which
   // empties it first), and saving a pay cell on page three must not bounce the
@@ -365,7 +430,7 @@ function FinanceScreen() {
             <Button
               type="button"
               variant="secondary"
-              disabled={exporting || rows.length === 0}
+              disabled={exporting || searchWaiting || rows.length === 0}
               onClick={() => void handleExport()}
             >
               {exporting ? (
@@ -442,14 +507,7 @@ function FinanceScreen() {
               a name is on is what the Type column says, and needing to know it
               before you can search is the instructor-shaped assumption this
               screen is getting rid of. */}
-          <input
-            id="fin-user"
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Customer or instructor…"
-            className="h-10 w-full rounded-lg border sm:h-9 sm:w-auto sm:min-w-[14rem] border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          />
+          <UserSearch id="fin-user" q={q} onSearch={searchUser} onWaiting={setSearchWaiting} />
         </div>
         <FilterSelect
           label="Type"

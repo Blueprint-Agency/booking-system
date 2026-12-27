@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { ChevronDown, Repeat } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { StatusBadge } from "@/components/ui";

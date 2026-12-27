@@ -17,18 +17,22 @@
  *   - stripe_payments (corporate)      → corporate
  *   - merch_orders                     → merch
  *   - stripe_payments (refunded)       → refund
+ *   - stripe_payments (part_refunds)   → refund of part of a payment
  *   - purchases (refunded, unpaid here) → refund of a migrated sale
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, notExists, notInArray, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { clientPackages, classPackages, ptPackages, promoCodes } from '../../db/schema/packages'
 import { bookings } from '../../db/schema/bookings'
 import { manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import { locations, merchOrders } from '../../db/schema/catalog'
 import { workshops } from '../../db/schema/schedule'
 import { clients } from '../../db/schema/identity'
+import { toSgd } from '../../shared/money'
+import { remainingCents } from '../billing/part-refunds'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
 import { heldPackageEntityId } from '../catalog/entities'
@@ -37,7 +41,7 @@ import type { KeptWorkshopTicket } from '../clients/kept-workshop-ticket'
 import { NO_ENTITY, nameEntities, purchaseEntities } from './entity'
 import type { MoneyEvent, MoneyEventType } from './events'
 import { saleLocations } from './location'
-import { offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
+import { GIFT, offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
 
 /**
  * The Location filter. A Location id narrows to that studio; the literal
@@ -179,14 +183,59 @@ const inWindow = (at: Date, f: FinanceFilter) => (!f.from || at >= f.from) && (!
 const refundOfRevenue = (tenantId: string) =>
   and(
     eq(stripePayments.tenantId, tenantId),
-    eq(stripePayments.status, 'refunded'),
-    notInArray(purchases.status, ['open', 'abandoned']),
+    // Written into the statement, not sent with it: `stripe_payments_refund_idx`
+    // holds only the refunded payments, and is used when the text says so.
+    sql`${stripePayments.status} = 'refunded'`,
+    // The settled statuses, not "neither `open` nor `abandoned`": behind Row-Level
+    // Security Postgres guesses that the second form leaves one row, and plans
+    // for it by looking up every Purchase the studio has.
+    inArray(purchases.status, ['paid', 'refunded']),
     or(
       isNull(purchases.settledAt),
       isNull(stripePayments.refundedAt),
       gte(stripePayments.refundedAt, purchases.settledAt),
     ),
   )
+
+/**
+ * Every **Part Refund** of revenue in the window, one row per time money went
+ * back: made on the provider's dashboard, or lost to a Dispute for less than the
+ * payment. Each stays on its own date when the rest is refunded later, and the
+ * Refund row then carries only what was left.
+ *
+ * A Purchase still `open` or closed `abandoned` was never revenue, as in
+ * `refundOfRevenue`, and nor was a payment that had all gone back before the sale
+ * settled. A part of one that stayed does count, whenever it went: the member was
+ * never asked for it again, so the sale closed short by it.
+ *
+ * Filtered to the window here: the dates are inside the JSON, and these are few.
+ */
+async function partRefundRows(tenantId: string, filter: FinanceFilter) {
+  const rows = await db
+    .select({
+      paymentId: stripePayments.id,
+      partRefunds: stripePayments.partRefunds,
+      clientName: clients.name,
+      purchaseId: stripePayments.purchaseId,
+      clientPackageId: stripePayments.clientPackageId,
+    })
+    .from(stripePayments)
+    .leftJoin(clients, eq(clients.id, stripePayments.clientId))
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        ne(stripePayments.partRefunds, []),
+        notInArray(purchases.status, ['open', 'abandoned']),
+        or(ne(stripePayments.status, 'refunded'), refundOfRevenue(tenantId)),
+      ),
+    )
+  return rows
+    .flatMap(({ partRefunds, ...r }) =>
+      partRefunds.map((p, i) => ({ ...r, id: `${r.paymentId}:${i + 1}`, at: new Date(p.at), amountSgd: p.amount_sgd })),
+    )
+    .filter(r => inWindow(r.at, filter))
+}
 
 interface AddOnSale {
   purchaseId: string
@@ -496,6 +545,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paymentIntentId: stripePayments.paymentIntentId,
       refundedAt: stripePayments.refundedAt,
       amountSgd: stripePayments.amountSgd,
+      partRefunds: stripePayments.partRefunds,
       kind: stripePayments.kind,
       clientName: clients.name,
       purchaseId: stripePayments.purchaseId,
@@ -516,9 +566,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ),
     )
 
+  const partRows = await partRefundRows(tenantId, filter)
+
   // A Refund of a sale that reached no payment provider: one made before the
-  // studio came to the platform, migrated with its return. There is no
-  // payment row to date it, so the Purchase carries the date itself. A
+  // studio came to the platform, migrated with its return or refunded here
+  // since. There is no payment row to date it, so the Purchase carries the date itself. A
   // Purchase with a payment behind it is refunded through that payment and
   // read above — never here as well, or the month would lose it twice.
   const migratedRefunded = and(
@@ -563,16 +615,38 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     .from(stripePayments)
     .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
     .where(refundOfRevenue(tenantId))
+  // A gift staff took back: no payment to read it off, and no Refund row,
+  // because no money moved. The tag is all it gets.
+  const giftsTakenBack = await db
+    .select({ id: purchases.id })
+    .from(purchases)
+    .where(and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'refunded'), eq(purchases.totalSgd, '0.00')))
   const refundedIntents = new Set(refundedPayments.map(r => r.intent))
   const refundedPurchases = new Set([
     ...refundedPayments.map(r => r.purchaseId),
     ...migratedRefundedIds.map(r => r.id),
+    ...giftsTakenBack.map(r => r.id),
   ])
   const isRefunded = (intent: string | null) => intent != null && refundedIntents.has(intent)
   const purchaseRefunded = (purchaseId: string | null) =>
     purchaseId != null && refundedPurchases.has(purchaseId)
 
-  const paidWith = await paymentMethods(tenantId)
+  const paidWith = await paymentMethods(tenantId, {
+    // Every Purchase an event below is read off: a row's own, and an Add-On's.
+    purchaseIds: [
+      ...packageRows.flatMap(r => [r.purchaseId, ...(addOnSales.get(r.id) ?? []).map(s => s.purchaseId)]),
+      ...workshopRows.map(r => r.purchaseId),
+      ...keptTickets.map(r => r.purchaseId),
+      ...corporateRows.map(r => r.purchaseId),
+      ...refundRows.map(r => r.purchaseId),
+      ...partRows.map(r => r.purchaseId),
+      ...migratedRefundRows.map(r => r.id),
+    ],
+    // A Merch Order names its payment, and no Purchase.
+    intents: merchRows.map(r => r.paymentIntentId),
+  })
+  /** A free package's method: Gift where staff added it as a sale, none on one from before that, or imported. */
+  const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
 
   // Which Entity each corporate sale and each Refund belongs to: neither row has
   // a column for it, so it is read off what the Purchase bought.
@@ -581,13 +655,14 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     [
       ...corporateRows.map(r => r.purchaseId),
       ...refundRows.map(r => r.purchaseId),
+      ...partRows.map(r => r.purchaseId),
       ...migratedRefundRows.map(r => r.id),
     ],
-    refundRows.flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
+    [...refundRows, ...partRows].flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
   )
   // Each Refund sits under its sale's Location, so filtering to one shows both.
   const soldAt = await saleLocations(tenantId, [
-    ...refundRows.map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
+    ...[...refundRows, ...partRows].map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
     ...migratedRefundRows.map(r => ({ purchaseId: r.id, planId: null })),
   ])
 
@@ -614,9 +689,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       promoCode: r.promoCode,
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.complimentary,
-      // A comp has no Purchase, so this is empty for it anyway; said outright
-      // because nobody paid for one, whatever a row might claim.
-      methods: r.complimentary ? [] : paidWith.forPurchase(r.purchaseId),
+      methods: r.complimentary ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
     })
     // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
     // so each is its own Money Event with no discount — never a discount on the
@@ -661,7 +734,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         paidSgd: a.amountSgd,
         refunded: purchaseRefunded(a.purchaseId),
         complimentary: a.complimentary,
-        methods: a.complimentary ? [] : paidWith.forPurchase(a.purchaseId),
+        methods: a.complimentary ? givenWith(a.purchaseId) : paidWith.forPurchase(a.purchaseId),
       })
     }
   }
@@ -722,6 +795,9 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   }
 
   for (const r of refundRows) {
+    // What went back in parts is on rows of its own, below.
+    const left = toSgd(remainingCents(r))
+    if (left === '0.00') continue
     events.push({
       ...base,
       kind: 'refund',
@@ -733,10 +809,29 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       // Guarded by isNotNull above; the cast is the query's shape, not a guess.
       occurredAt: r.refundedAt as Date,
       party: r.clientName,
-      paidSgd: `-${r.amountSgd}`,
+      paidSgd: `-${left}`,
       refunded: true,
       // Where the money went back: the payment it returned.
       methods: paidWith.forPayment(r.id),
+    })
+  }
+
+  for (const r of partRows) {
+    events.push({
+      ...base,
+      kind: 'refund',
+      type: 'refund',
+      id: r.id,
+      entityId: filedUnder.ofPurchase(r.purchaseId, r.clientPackageId),
+      ...soldAt(r.purchaseId, r.clientPackageId),
+      occurredAt: r.at,
+      // The one Refund row that names itself: without it, a smaller figure than
+      // the sale's reads as a mistake.
+      variant: 'Part refund',
+      party: r.clientName,
+      paidSgd: `-${r.amountSgd}`,
+      refunded: true,
+      methods: paidWith.forPayment(r.paymentId),
     })
   }
 
@@ -760,18 +855,28 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   return events
 }
 
+/** The most sales `paymentMethods` asks for by id. */
+const MOST_SALES_NAMED = 3_000
+
 /**
- * How every paid thing in the studio was paid, keyed every way a Money Event
+ * How the paid things a period lists were paid, keyed every way a Money Event
  * names its money: by Purchase, by payment, by intent.
  *
- * ponytail: read over the studio's whole history rather than the filtered
- * window, like the refund tags above — a Money Event's date and its payments'
- * dates are not the same date (a Part Payment finished a week later), and the
- * whole history of a studio this size is a few thousand small rows. Push the
- * events' own ids into the query if it ever shows up.
+ * Asked for by the events' own Purchases and intents, not by date: a Money
+ * Event's date and its payments' dates are not the same date (a Part Payment
+ * finished a week later).
  */
-async function paymentMethods(tenantId: string) {
-  const payments = await db
+async function paymentMethods(
+  tenantId: string,
+  paid: { purchaseIds: readonly (string | null)[]; intents: readonly (string | null)[] },
+) {
+  const known = (ids: readonly (string | null)[]) => [...new Set(ids.filter(id => id != null))]
+  const purchaseIds = known(paid.purchaseIds)
+  const intents = known(paid.intents)
+  // A year or more names most of the studio's sales, and then reading them all
+  // costs less than naming them.
+  const few = purchaseIds.length + intents.length <= MOST_SALES_NAMED
+  const paymentReads = db
     .select({
       id: stripePayments.id,
       purchaseId: stripePayments.purchaseId,
@@ -788,15 +893,23 @@ async function paymentMethods(tenantId: string) {
         // Money that was taken; a refunded payment was taken first.
         inArray(stripePayments.status, ['succeeded', 'refunded']),
         isNotNull(stripePayments.method),
+        few ? or(anyOf(stripePayments.purchaseId, purchaseIds), anyOf(stripePayments.paymentIntentId, intents)) : undefined,
       ),
     )
     // Oldest first, so a Part Payment lists its methods in the order they were paid.
     .orderBy(asc(stripePayments.createdAt))
 
-  const offline = await db
+  const offlineReads = db
     .select({ id: purchases.id, method: purchases.offlineMethod, label: purchases.offlineMethodLabel })
     .from(purchases)
-    .where(and(eq(purchases.tenantId, tenantId), isNotNull(purchases.offlineMethod)))
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        isNotNull(purchases.offlineMethod),
+        few ? anyOf(purchases.id, purchaseIds) : undefined,
+      ),
+    )
+  const [payments, offline] = await Promise.all([paymentReads, offlineReads])
 
   const byPurchase = new Map<string, PaymentMethod[]>()
   const byPayment = new Map<string, PaymentMethod>()

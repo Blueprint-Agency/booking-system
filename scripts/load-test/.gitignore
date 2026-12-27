@@ -1,0 +1,5 @@
+# Made by stack.sh and run.sh; the first three hold generated secrets.
+env
+studio.txt
+studio.json
+results/

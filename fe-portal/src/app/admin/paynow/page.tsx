@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { BadgeCheck, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { useAttention } from "@/components/attention/attention-provider";
@@ -16,6 +16,7 @@ import {
   paymentParam,
   refundedHere,
   refundPaynowPayment,
+  saleSold,
   undoable,
   undoPaynowConfirmation,
   type PaynowPayment,
@@ -185,7 +186,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
       {refunding && (
         <RefundDialog
           packageName={refunding.item_name}
-          facts={{ kind: "sale", amountSgd: refunding.amount_sgd }}
+          facts={{ kind: "sale", amountSgd: refunding.amount_sgd, sold: saleSold(refunding) }}
           notice={null}
           byHand
           onConfirm={async (reason) => {

@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import Link from "next/link";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDown, Plus, Repeat } from "lucide-react";
+import { Link } from "@/components/ui/link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { cn } from "@/lib/utils";
 import { formatPlainDay, formatTime } from "@/lib/formatters";
@@ -65,8 +65,12 @@ const HEADER_HEIGHT = 44;
  *
  * The day and week grids open on the part of the day that matters
  * (`lib/schedule-opening.ts`), scrolling `scrollBox` and never the page.
+ *
+ * Memoised: a busy week is a few thousand elements, so it is drawn again only
+ * for a change of its own. Its callers keep `entries`, `resolver` and the
+ * callbacks the same between renders.
  */
-export function ScheduleCalendar({
+export const ScheduleCalendar = memo(function ScheduleCalendar({
   view,
   cursor,
   weekStart,
@@ -127,7 +131,7 @@ export function ScheduleCalendar({
       )}
     </>
   );
-}
+});
 
 /** Where `grid`'s top sits inside the scrolled content (a notice may be above it). */
 function gridTop(box: HTMLElement, grid: HTMLElement): number {

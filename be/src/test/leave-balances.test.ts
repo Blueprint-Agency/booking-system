@@ -521,6 +521,78 @@ describe('leave balances and pools over HTTP', { skip: integrationTestsEnabled ?
     assert.equal(office.study_remaining_days, 7, 'the admin has taken nothing')
   })
 
+  test('LEV-148 one staff list gives each person their own figures, whether their year is stored, part stored or never read, and stores what was missing', async () => {
+    const stored = await instructor('Uma Stored')
+    const partly = await instructor('Vik Partly')
+    const never = await instructor('Wen Never')
+    // An adjusted Pool, which is not Assigned plus Carried and must be read, not recomputed.
+    await storePool(one, stored, Y, { annual: 11.5, medical: 14, study: 7 }, 3)
+    await storeRequest(one, stored, { type: 'annual', start: `${Y}-03-04`, days: 2, status: 'approved' })
+    await storeRequest(one, stored, { type: 'annual', start: `${Y}-03-09`, days: 1.5, status: 'pending' })
+    await storeRequest(one, stored, { type: 'annual', start: `${Y - 1}-03-04`, days: 5, status: 'approved' })
+    await harness.db.insert(schema.leavePools).values({
+      tenantId: one.id,
+      staffUserId: partly.staffId,
+      type: 'annual',
+      leaveYear: Y,
+      days: '9.0',
+      carriedDays: '0.0',
+    })
+    await storeRequest(one, never, { type: 'annual', start: `${Y}-03-04`, days: 1, status: 'approved' })
+
+    const annualOf = (list: any[], who: Staff) => {
+      const row = list.find(s => s.id === who.staffId)
+      return [row.annual_pool_days, row.annual_carried_days, row.annual_remaining_days]
+    }
+    const first = await staffList(adminAtOne)
+    assert.deepEqual(annualOf(first, stored), [11.5, 3, 8])
+    assert.deepEqual(annualOf(first, partly), [9, 0, 9])
+    assert.equal(first.find(s => s.id === partly.staffId).medical_pool_days, 14)
+    assert.deepEqual(annualOf(first, never), [14, 0, 13])
+    assert.equal((await poolRows(partly, Y)).length, 3)
+    assert.equal((await poolRows(never, Y)).length, 3)
+
+    // The next read finds every year stored and says the same.
+    const second = await staffList(adminAtOne)
+    for (const who of [stored, partly, never]) assert.deepEqual(annualOf(second, who), annualOf(first, who))
+    // And it is what each of them reads on their own page.
+    assert.equal(balanceOf(await ownLeave(stored), 'annual').remaining_days, 8)
+  })
+
+  test('LEV-149 the staff list answers while someone’s leave is being filed: it waits only for a person whose year it has yet to store', async () => {
+    const filing = await instructor('Xan Filing')
+    await storePool(one, filing, Y, { annual: 14, medical: 14, study: 7 })
+    await staffList(adminAtOne) // whoever is left over from other tests is stored too
+    const isWaiting = (list: Promise<unknown>) =>
+      Promise.race([list.then(() => false), new Promise<boolean>(resolve => setTimeout(resolve, 1_500, true))])
+
+    await harness.db.transaction(async tx => {
+      // The lock a submission and an adjustment hold until they commit.
+      await tx
+        .select({ id: schema.staffUsers.id })
+        .from(schema.staffUsers)
+        .where(eq(schema.staffUsers.id, filing.staffId))
+        .for('no key update')
+      const list = staffList(adminAtOne)
+      assert.equal(await isWaiting(list), false, 'the list waited for a lock it does not need')
+      assert.ok((await list).some(s => s.id === filing.staffId))
+    })
+
+    // The same lock on a person never read is waited for, which proves the lock above was the real one.
+    const unread = await instructor('Yas Unread')
+    let list!: Promise<any[]>
+    await harness.db.transaction(async tx => {
+      await tx
+        .select({ id: schema.staffUsers.id })
+        .from(schema.staffUsers)
+        .where(eq(schema.staffUsers.id, unread.staffId))
+        .for('no key update')
+      list = staffList(adminAtOne)
+      assert.equal(await isWaiting(list), true)
+    })
+    assert.equal((await list).find(s => s.id === unread.staffId).annual_pool_days, 14)
+  })
+
   test('LEV-02 an Assigned Days figure below 0 or above 365 is refused and nothing changes; 0 and 365 are accepted', async () => {
     const uma = await instructor('Uma Bounds')
 

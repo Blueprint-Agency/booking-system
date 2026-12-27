@@ -1,6 +1,6 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
-import Link from "next/link";
+import { Link } from "@/components/ui/link";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Loader2 } from "lucide-react";
 import {

@@ -319,6 +319,9 @@ export const promoCodeRedemptions = pgTable(
   table => ({
     clientIdFkIdx: index('promo_code_redemptions_client_id_fk_idx').on(table.clientId),
     tenantIdFkIdx: index('promo_code_redemptions_tenant_id_fk_idx').on(table.tenantId),
+    // The unique index below leaves refunded Redemptions out, so it cannot find
+    // every one a Promo Code has.
+    promoCodeIdFkIdx: index('promo_code_redemptions_promo_code_id_fk_idx').on(table.promoCodeId),
     // The one-use-per-member rule. It also makes the Hold idempotent: a member
     // who abandons and retries updates their own row. It is **partial** (§14):
     // a refunded Redemption is not deleted — the ledger is the only evidence of
@@ -428,9 +431,10 @@ export const clientPackages = pgTable(
      * pointer here rather than one per card — which is exactly what the payment
      * intent it replaces could not express.
      *
-     * Nullable for the same rows the intent was nullable for, and no others:
-     * an admin-issued grant (§16) and a $0 trial pass are grants no sale paid
-     * for. Everything the payment provider ever touched carries one.
+     * Nullable for the same rows the intent was nullable for, and no others: a
+     * $0 trial pass, and a free package from before staff's gifts were sales
+     * (or imported), are grants no sale paid for. Everything the payment
+     * provider ever touched carries one, and so does every package staff add.
      */
     purchaseId: uuid('purchase_id').references((): AnyPgColumn => purchases.id, {
       onDelete: 'restrict',
@@ -449,6 +453,10 @@ export const clientPackages = pgTable(
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),
     clientExpiryIdx: index('client_packages_client_expiry_idx').on(table.tenantId, table.clientId, table.expiresAt),
+    // What the studio sold in a period (Finance).
+    purchasedIdx: index('client_packages_purchased_idx').on(table.tenantId, table.purchasedAt),
+    // Who ever held a trial (the Customers page's Trials filter and its funnel).
+    trialIdx: index('client_packages_trial_idx').on(table.tenantId, table.clientId).where(sql`${table.isTrial}`),
     // One plan per Purchase — the index that decides a redelivery race.
     // Partial, because a comp grant has no
     // Purchase and any number of them may exist.
@@ -462,11 +470,11 @@ export const clientPackages = pgTable(
     // No "one Activated package per Family" index: any number of packages may
     // run at once in either Family, and the member picks the payer
     // (be/docs/adr/0010; migration 0093 dropped the two partial unique indexes).
-    // A comp took no money and never reached the payment provider — so no
-    // Purchase bought it. The check is against `purchase_id` (migration 0065).
+    // A comp took no money. It may name a Purchase: a gift staff add is a S$0
+    // sale with a Receipt. One from before that, or imported, names none.
     complimentaryFree: check(
       'client_packages_complimentary_free',
-      sql`NOT ${table.complimentary} OR (${table.amountPaidSgd} = 0 AND ${table.purchaseId} IS NULL)`,
+      sql`NOT ${table.complimentary} OR ${table.amountPaidSgd} = 0`,
     ),
     nonNegBalance: check(
       'client_packages_non_negative_balance',

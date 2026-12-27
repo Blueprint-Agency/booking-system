@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm'
+import { and, eq, gte, isNull, lt } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import { bookings } from '../../db/schema/bookings'
@@ -11,9 +12,8 @@ import { classDifficultyEnum } from '../../db/enums'
 import { NotFoundError } from '../../shared/errors'
 import { liveEntityWithSlug, type EntityRef } from '../catalog/entities'
 import { ENTITY_SLUG_MAX } from '../catalog/entity-rules'
-import { readRosters, type Tx } from './roster'
+import { supportingInstructorsByClass, type Tx } from './roster'
 import { countSeats, countSeatsByClass, seatsOf, spotsLeft, type SeatCounts } from '../bookings/seats'
-import { lineupsOf } from './lineup'
 import { waitlistSummaries, type WaitlistSummary } from '../waitlist/line'
 import { clashJson, firstClash, heldWindows } from '../bookings/member-time'
 import { namedClassRule, namedRuleJson } from './package-rules'
@@ -203,31 +203,23 @@ export async function listClassCards(
     .innerJoin(locations, eq(classes.locationId, locations.id))
     .where(and(...conds))
     .orderBy(classes.startsAt)
-  const waitlists = await waitlistSummaries(tenantId, rows, clientId)
 
+  const ids = rows.map(r => r.id)
   const roomIds = Array.from(new Set(rows.map(r => r.roomId).filter((v): v is string => !!v)))
-  const roomById = new Map<string, { id: string; name: string }>()
-  if (roomIds.length) {
-    const roomRows = await db
-      .select({ id: rooms.id, name: rooms.name })
-      .from(rooms)
-      .where(
-        and(eq(rooms.tenantId, tenantId), inArray(rooms.id, roomIds), isNull(rooms.deletedAt)),
-      )
-    for (const r of roomRows) roomById.set(r.id, { id: r.id, name: r.name })
-  }
-
-  const seats = await countSeatsByClass(
-    db,
-    tenantId,
-    rows.map(r => r.id),
-  )
-  const supportingByClass = await loadSupportingByClass(
-    tenantId,
-    rows.map(r => r.id),
-  )
-
-  const windowHours = await classCancelWindow(tenantId)
+  // None of these reads needs another's answer, so they go to the database together.
+  const [waitlists, roomRows, seats, supportingByClass, windowHours] = await Promise.all([
+    waitlistSummaries(tenantId, rows, clientId),
+    roomIds.length
+      ? db
+          .select({ id: rooms.id, name: rooms.name })
+          .from(rooms)
+          .where(and(eq(rooms.tenantId, tenantId), anyOf(rooms.id, roomIds), isNull(rooms.deletedAt)))
+      : [],
+    countSeatsByClass(db, tenantId, ids),
+    supportingInstructorsByClass(tenantId, ids),
+    classCancelWindow(tenantId),
+  ])
+  const roomById = new Map(roomRows.map(r => [r.id, { id: r.id, name: r.name }]))
 
   return rows.map(r => {
     const supporting = supportingByClass.get(r.id) ?? []
@@ -255,20 +247,6 @@ export async function listClassCards(
       effective_cancel_window_hours: windowHours,
     }
   })
-}
-
-async function loadSupportingByClass(
-  tenantId: string,
-  classIds: string[],
-): Promise<Map<string, string[]>> {
-  // Classes with nobody supporting now get an empty entry rather than none —
-  // every caller reads through `?? []`, so the result is the same.
-  return new Map(
-    [...lineupsOf(await readRosters(tenantId, 'class', classIds))].map(([id, l]) => [
-      id,
-      l.supportingInstructorIds,
-    ]),
-  )
 }
 
 export async function getClassDetail(
@@ -397,7 +375,7 @@ export async function myBookedClassIds(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.state, 'confirmed'),
-        inArray(bookings.classId, classIds),
+        anyOf(bookings.classId, classIds),
       ),
     )
   const out = new Set<string>()

@@ -28,6 +28,7 @@
  * business.
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { anyOf } from '../../db/any-of'
 import { db } from '../../db'
 import {
   classes,
@@ -113,6 +114,35 @@ export async function ensureInstructors(
     .insert(instructors)
     .values(unique.map(staffUserId => ({ tenantId, staffUserId })))
     .onConflictDoNothing({ target: instructors.staffUserId })
+}
+
+/**
+ * Who supports each class, by class id, in instructor id order. For a screen
+ * that already holds the classes and shows no pay: `readRosters` would read
+ * every one of them again to answer with both. A class with nobody supporting
+ * is absent.
+ */
+export async function supportingInstructorsByClass(
+  tenantId: string,
+  classIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (classIds.length === 0) return out
+  const rows = await db
+    .select({
+      classId: classSupportingInstructors.classId,
+      instructorId: classSupportingInstructors.instructorId,
+    })
+    .from(classSupportingInstructors)
+    .where(
+      and(
+        eq(classSupportingInstructors.tenantId, tenantId),
+        anyOf(classSupportingInstructors.classId, classIds),
+      ),
+    )
+    .orderBy(classSupportingInstructors.instructorId)
+  for (const r of rows) out.set(r.classId, [...(out.get(r.classId) ?? []), r.instructorId])
+  return out
 }
 
 /**

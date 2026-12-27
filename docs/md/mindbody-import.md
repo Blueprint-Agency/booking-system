@@ -559,8 +559,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   `refunded`, as above), dated on its sale date, linked from the package it bought
   (`client_packages.purchase_id`), with `total_sgd` the sale line's total and `source_sale_id`
   Mindbody's full sale number. Its `amount_paid_sgd` is `0.00`: the column is what the
-  Purchase's payment rows add up to, it has none, and the portal's Refund button offers only money
-  the platform holds. A $0 sale (a comp, a ClassPass visit) gets no Purchase and no method.
+  Purchase's payment rows add up to, and it has none. The portal offers **Mark as refunded…** on
+  the package, live or past, and the studio gives that money back itself. A $0 sale (a comp, a ClassPass visit) gets no Purchase and no method.
   **Finance still counts each sale once, from the package**: a paid Purchase with no payment is no
   Money Event of its own, and only lends its package the method. Live packages (still held at the
   download) get no Purchase, so no method; nor does anything when `history.purchases` is off
