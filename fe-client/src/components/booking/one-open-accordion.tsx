@@ -18,6 +18,17 @@ export interface AccordionSection {
 }
 
 /**
+ * A section's contents, from the first time they are drawn on. Never taken away
+ * again: a section can close before the others have been drawn, and a row in it
+ * may be holding a dialog open (the class a member signed in to book).
+ */
+function Contents({ draw, children }: { draw: boolean; children: () => ReactNode }) {
+  const [drawn, setDrawn] = useState(draw);
+  if (draw && !drawn) setDrawn(true);
+  return draw || drawn ? children() : null;
+}
+
+/**
  * A list of sections with at most one open: the schedule's days, the
  * workshops' months. The first section is open until the member picks another,
  * or again when a filter removes the one they picked. Opening a section closes
@@ -151,7 +162,9 @@ export function OneOpenAccordion({
               )}
             >
               <div className="min-h-0 overflow-hidden">
-                <div className="pb-3">{(isOpen || drawClosed) && children(key)}</div>
+                <div className="pb-3">
+                  <Contents draw={isOpen || drawClosed}>{() => children(key)}</Contents>
+                </div>
               </div>
             </div>
           </section>
