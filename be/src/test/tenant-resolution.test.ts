@@ -158,6 +158,23 @@ describe('tenant resolution', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(res.status, 404)
   })
 
+  test('TEN-153 a browser may keep the answer to its preflight, and an origin that is not ours is given none', async () => {
+    const preflight = (origin: string) =>
+      harness.app.request('/api/v1/me/packages', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: origin,
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'authorization,x-tenant-slug',
+        },
+      })
+    const ours = await preflight('http://whoever.localhost:3000')
+    assert.equal(ours.headers.get('access-control-allow-origin'), 'http://whoever.localhost:3000')
+    assert.equal(ours.headers.get('access-control-max-age'), '7200')
+    const other = await preflight('https://example.com')
+    assert.equal(other.headers.get('access-control-allow-origin'), null)
+  })
+
   test('a header nobody corroborated may not provision a membership', async () => {
     // The hole this closes: reads are fenced by the policies, so a forged header
     // finds nothing — and the middleware would then have treated "no row" as "a

@@ -116,6 +116,35 @@ export async function ensureInstructors(
 }
 
 /**
+ * Who supports each class, by class id, in instructor id order. For a screen
+ * that already holds the classes and shows no pay: `readRosters` would read
+ * every one of them again to answer with both. A class with nobody supporting
+ * is absent.
+ */
+export async function supportingInstructorsByClass(
+  tenantId: string,
+  classIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (classIds.length === 0) return out
+  const rows = await db
+    .select({
+      classId: classSupportingInstructors.classId,
+      instructorId: classSupportingInstructors.instructorId,
+    })
+    .from(classSupportingInstructors)
+    .where(
+      and(
+        eq(classSupportingInstructors.tenantId, tenantId),
+        inArray(classSupportingInstructors.classId, classIds),
+      ),
+    )
+    .orderBy(classSupportingInstructors.instructorId)
+  for (const r of rows) out.set(r.classId, [...(out.get(r.classId) ?? []), r.instructorId])
+  return out
+}
+
+/**
  * Rosters for many events at once, keyed by event id. Events that don't exist
  * are absent from the map (rather than mapping to an empty roster, which is a
  * real state for the kinds where every assignment is a row).
