@@ -49,10 +49,8 @@ import {
   type RefundState,
   type WorkshopPurchase,
 } from '../../../services/billing/refunds'
-import {
-  giveComplimentaryPackage,
-  removeComplimentaryPackage,
-} from '../../../services/packages/complimentary'
+import { removeComplimentaryPackage } from '../../../services/packages/complimentary'
+import { addPackageByStaff, STAFF_SALE_METHODS } from '../../../services/packages/staff-sale'
 import { creditHistory, serializeCreditHistory } from '../../../services/packages/credit-history'
 import { changeClientEmail } from '../../../services/clients/change-email'
 import { editClientProfile } from '../../../services/clients/edit-profile'
@@ -65,6 +63,7 @@ import {
 import { now } from '../../../lib/clock'
 import { explainInvalid } from '../../explain-invalid'
 import { dateTime } from '../../../shared/date-time'
+import { editedPriceField } from '../../../shared/sale-price'
 import { clientGenderEnum } from '../../../db/enums'
 import {
   listMemberSessions,
@@ -167,17 +166,21 @@ const boundInstructorSchema = z.object({
   instructor_id: z.string().uuid().nullable(),
   reason: z.string().min(1).max(2000),
 })
-// Giving a **Complimentary Package**. The reason is mandatory — a free
-// package with no record of why it was free is the thing this route exists to
-// prevent. Home Location, the Add-On and the Bound Instructor are the same
-// three choices a checkout makes; the grant service refuses the combinations
-// that make no sense, so nothing is conditioned here.
-const issueSchema = z.object({
+// Adding a package as a **Staff Sale**. Home Location, the Add-On and the Bound
+// Instructor are the same three choices a checkout makes, and the service
+// refuses the combinations that make no sense, as it does a gift with a price or
+// a price with no note, so nothing is conditioned here.
+const addPackageSchema = z.object({
+  /** Made by the form when it opens: sent twice, it is one sale. */
+  request_id: z.string().uuid(),
   package_kind: z.enum(['class', 'pt']),
   package_id: z.string().uuid(),
-  reason: z.string().min(1).max(2000),
+  // Any whole number of cents: no card is charged here, so Stripe's least does not apply.
+  price_sgd: editedPriceField,
+  payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow or gift.' }),
+  note: z.string({ message: 'A note must be text.' }).max(2000, 'A note can be at most 2000 characters.').nullish(),
   location_id: z.string().uuid().nullish(),
-  /** Give the Cross-Location Add-On with an Unlimited Plan, also at $0. */
+  /** Sell the Cross-Location Add-On with an Unlimited Plan, at the studio's rate on top; free with a gift. */
   cross_location: z.boolean().optional(),
   instructor_id: z.string().uuid().nullish(),
 })
@@ -703,17 +706,19 @@ const app = new Hono()
       })
     },
   )
-  // A **Complimentary Package**: the catalogue package an admin gives at
-  // no charge, through the same grant a purchase uses. No money, no email — the
-  // reason is what the member is owed, and the admin delivers that themselves.
-  .post('/:id/packages/issue', zValidator('param', idParam), zValidator('json', issueSchema), async c => {
+  // A **Staff Sale**: a catalogue package an admin adds, at the price they type
+  // and paid the way they say. A sale like any other, Receipt and email included.
+  .post('/:id/packages', zValidator('param', idParam), zValidator('json', addPackageSchema, explainInvalid('That package could not be added.')), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
-    const { clientPackageId } = await giveComplimentaryPackage(tenantId(c), {
+    const { clientPackageId } = await addPackageByStaff(tenantId(c), {
+      requestId: body.request_id,
       clientId: id,
       packageKind: body.package_kind,
       packageId: body.package_id,
-      reason: body.reason,
+      priceSgd: body.price_sgd,
+      method: body.payment_method,
+      note: body.note ?? null,
       locationId: body.location_id ?? null,
       crossLocation: body.cross_location ?? false,
       instructorId: body.instructor_id ?? null,
@@ -722,9 +727,9 @@ const app = new Hono()
     c.set('auditTarget', { table: 'client_packages', id: clientPackageId })
     return c.json({ client_package_id: clientPackageId }, 201)
   })
-  // Removing a Complimentary Package given by mistake, while it is Untouched.
-  // Deliberately not the Refund route: no money moved, so there is nothing to
-  // give back — the row goes and its not-yet-held bookings are cancelled.
+  // Removing a Complimentary Package no sale stands behind (given before gifts
+  // were sales, or imported), while it is Untouched. Not the Refund route: there
+  // is no sale to refund. The row goes and its not-yet-held bookings are cancelled.
   .post('/:id/packages/:pid/remove', zValidator('param', idPkgParam), zValidator('json', removeSchema), async c => {
     const { id, pid } = c.req.valid('param')
     const body = c.req.valid('json')

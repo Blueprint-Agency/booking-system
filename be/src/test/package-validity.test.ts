@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
@@ -490,10 +491,13 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
     assert.equal(before.creditsOrSessionsRemaining, 1)
 
     const given = await expectStatus(
-      await post(one.admin.headers, `/api/v1/portal/admin/clients/${lea.clientId}/packages/issue`, {
+      await post(one.admin.headers, `/api/v1/portal/admin/clients/${lea.clientId}/packages`, {
+        request_id: randomUUID(),
         package_kind: 'class',
         package_id: one.bundleId,
-        reason: 'test: goodwill',
+        price_sgd: '0',
+        payment_method: 'gift',
+        note: 'test: goodwill',
       }),
       201,
     )

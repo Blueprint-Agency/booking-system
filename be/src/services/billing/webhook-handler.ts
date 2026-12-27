@@ -28,6 +28,7 @@ import {
   paymentsForPurchase,
   purchaseById,
   recomputeBalance,
+  takenByStudio,
   type PurchaseRow,
 } from './purchases'
 import { purchaseKindFor } from './checkout-session'
@@ -70,15 +71,19 @@ export async function receiptUrlPatch(
 
 /**
  * Who took a payment. For `stripe`, the account it is on. For `paynow` there is
- * none: the member paid the studio's own QR and staff confirmed the money.
+ * none: the member paid the studio's own QR and staff confirmed the money. For
+ * `manual` there is none either: staff took it, and say how.
  */
-type PaymentSource = { provider: 'stripe'; accountId: string } | { provider: 'paynow' }
+type PaymentSource =
+  | { provider: 'stripe'; accountId: string }
+  | { provider: 'paynow' }
+  | { provider: 'manual'; method: 'card' | 'paynow' }
 
-/** A checkout whose money is in: a paid Stripe session, or a PayNow Payment staff confirmed. */
+/** A checkout whose money is in: a paid Stripe session, a PayNow Payment staff confirmed, or a sale staff added. */
 export interface PaidCheckout {
   /** What was bought, as checkout wrote it. */
   metadata: Record<string, string>
-  /** The provider's intent, or for PayNow an id of this platform's own. */
+  /** The provider's intent, or for money the studio took itself an id of this platform's own. */
   paymentIntentId: string
   /**
    * What **this payment** actually captured, which is not always the price of
@@ -93,13 +98,17 @@ export interface PaidCheckout {
   source: PaymentSource
 }
 
-/** The payment row's columns that say who took it. Nothing else will say how a PayNow Payment was paid. */
+/** The payment row's columns that say who took it. Nothing else will say how money the studio took was paid. */
 const takenBy = (source: PaymentSource) =>
   source.provider === 'stripe'
-    ? { provider: 'stripe' as const, providerAccountId: source.accountId }
-    : { provider: 'paynow' as const, providerAccountId: null, method: 'paynow' }
+    ? { provider: source.provider, providerAccountId: source.accountId }
+    : {
+        provider: source.provider,
+        providerAccountId: null,
+        method: source.provider === 'manual' ? source.method : 'paynow',
+      }
 
-/** The payment's charge at the provider. None for PayNow, which no provider holds. */
+/** The payment's charge at the provider. None for money the studio took itself, which no provider holds. */
 const chargeOf = async (
   tenantId: string,
   paymentIntentId: string,
@@ -375,8 +384,9 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
  * the Promo Code is handed back here rather than there.
  *
- * Never for PayNow: nothing here can send that money back, so the refusal goes
- * up to the staff member confirming the payment, and nothing is recorded.
+ * Never for money the studio took itself (`takenByStudio`): nothing here can
+ * send that back, so the refusal goes up to the staff member confirming the
+ * payment or adding the package, and nothing is recorded.
  */
 async function returnRefusedSale(
   tenantId: string,
@@ -664,6 +674,19 @@ export function deliverPaynowPayment(
   return deliver({ paid: { ...paid, source: { provider: 'paynow' } } }, tenantId, undefined)
 }
 
+/**
+ * The same, for a package staff add from the member's page having taken the
+ * money themselves (`packages/staff-sale.ts`): `method` is how they say it was
+ * paid. Runs in the caller's transaction, and a refused grant throws, as above.
+ */
+export function deliverStaffSale(
+  tenantId: string,
+  paid: Omit<PaidCheckout, 'source'>,
+  method: 'card' | 'paynow',
+): Promise<void> {
+  return deliver({ paid: { ...paid, source: { provider: 'manual', method } } }, tenantId, undefined)
+}
+
 /** What a delivery is about: a checkout whose money is in, or a charge the provider gave back. */
 type Delivery = { paid: PaidCheckout } | { refunded: Stripe.Charge }
 
@@ -755,7 +778,7 @@ async function deliver(
         })
       } catch (err) {
         reportCorruptTerms(err, { purchaseId: purchase.id, packageId })
-        if (source.provider === 'paynow') throw err
+        if (takenByStudio(source.provider)) throw err
         if (!(err instanceof ConflictError && err.code === 'trial_already_used')) throw err
         await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
         return
@@ -840,7 +863,7 @@ async function deliver(
         clientPackageId,
         amountSgd,
       )
-      if (!applied && source.provider === 'paynow') throw new ConflictError('cross_location_already_added')
+      if (!applied && takenByStudio(source.provider)) throw new ConflictError('cross_location_already_added')
       if (!applied) {
         // The plan already carried an Add-On by the time this payment landed —
         // two sessions were open at once and this one lost. The money was taken
@@ -1063,7 +1086,7 @@ async function deliver(
         })
       } catch (err) {
         reportCorruptTerms(err, { purchaseId: purchase.id, workshopTierId })
-        if (source.provider === 'paynow') throw err
+        if (takenByStudio(source.provider)) throw err
         if (!(err instanceof NotFoundError && err.code === 'workshop_tier_not_found')) throw err
         await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
         return
