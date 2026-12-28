@@ -531,7 +531,7 @@ jobs:
             exit 1
           fi
           migrates=true
-          git diff --quiet "$production" "${{ github.sha }}" -- be/src/db/migrations be/src/db/roles.ts && migrates=false
+          git diff --quiet "$production" "${{ github.sha }}" -- 'be/src/db/migrations/*.sql' be/src/db/roles.ts && migrates=false
           # A deliberate break, with its reason in the migration (rule 0,
           # be/src/db/migrations/README.md).
           waived=false
