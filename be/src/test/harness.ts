@@ -2,7 +2,7 @@
 // environment has to be in place when they are evaluated. See ./environment.
 import { APP_ROLE_NAME, APP_ROLE_TEST_PASSWORD, TEST_DATABASE_URL, SKIP_REASON } from './environment'
 import { randomUUID } from 'node:crypto'
-import { after } from 'node:test'
+import { after, beforeEach } from 'node:test'
 import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -283,6 +283,7 @@ type Shared = {
   setClock: (next: (() => Date) | null) => void
   useLogDestination: (destination: { write: (line: string) => void }) => void
   /** Put back the in-process memos, seams and kept mail a fresh process would start with. */
+  forgetSignedInCalls: () => void
   forgetCaches: () => void
 }
 
@@ -383,6 +384,7 @@ async function setUpOn(client: Shared['client']): Promise<Shared> {
   const { forgetCachedTenants } = await import('../services/tenants/tenants')
   const { forgetCachedMailIdentity } = await import('../services/tenants/mail-identity')
   const { forgetAnonymousBudgets } = await import('../services/auth/anonymous-gate')
+  const { forgetSignedInCalls } = await import('../middleware/rate-limit')
   const { setProviderCredentialsLoader } = await import('../services/billing/provider-credentials')
   const { setStripeFactory } = await import('../lib/stripe')
   const { discardedMail } = await import('../lib/mailer')
@@ -396,6 +398,7 @@ async function setUpOn(client: Shared['client']): Promise<Shared> {
     now,
     setClock,
     useLogDestination,
+    forgetSignedInCalls,
     forgetCaches: () => {
       forgetCachedTenants()
       forgetCachedMailIdentity()
@@ -441,6 +444,15 @@ async function tearDown(): Promise<void> {
 after(async () => {
   runOver = true
   if (openFiles === 0) await tearDown()
+})
+
+/**
+ * Each test starts with every signed-in person's calls uncounted: a file's one
+ * admin makes in a minute what a person does in an hour, and more of it the
+ * faster the machine. Within a test the limits hold as they do live.
+ */
+beforeEach(async () => {
+  if (shared) (await shared).forgetSignedInCalls()
 })
 
 /**

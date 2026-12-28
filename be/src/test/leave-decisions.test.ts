@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { withEnv } from './with-env'
@@ -271,9 +271,6 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     })
     return Promise.all(responses)
   }
-
-  // One person uploads more documents here in a minute than a person may.
-  beforeEach(async () => (await import('../middleware/rate-limit')).forgetSignedInCalls())
 
   before(async () => {
     // A bucket name and signing credentials, for a machine whose `.env` has
