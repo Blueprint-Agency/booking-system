@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiErrorCode, useApi } from "@/lib/api";
 import { afterFailedRead } from "@/lib/failed-read";
+import { refusalSentence } from "@/lib/refusal-sentence";
 import { reportError } from "@/lib/report-error";
 import { cardsAfterRemoval, cardStillSaved, type CardsRead, type SavedCard } from "@/lib/saved-cards";
 
@@ -77,7 +78,7 @@ export function useSavedCards() {
           const stillSaved = cardStillSaved(await load({ quiet: true }), cardId);
           // The card is not there after all: the member's wish is met.
           if (stillSaved === false) return { ok: true };
-          return { ok: false, stillSaved, reason: serverSentence(err) };
+          return { ok: false, stillSaved, reason: refusalSentence(err) ?? undefined };
         }
       }
       setRead((current) => cardsAfterRemoval(current, cardId));
@@ -91,10 +92,3 @@ export function useSavedCards() {
 }
 
 export type RemoveResult = { ok: true } | { ok: false; stillSaved: boolean | null; reason?: string };
-
-/** The sentence a refusal (a 4xx) carries in its `message`, if it has one; a server fault never speaks to the member. */
-function serverSentence(err: unknown): string | undefined {
-  if (!(err instanceof ApiError) || err.status < 400 || err.status >= 500) return undefined;
-  const message = (err.body as { message?: unknown } | null)?.message;
-  return typeof message === "string" && message.trim() !== "" ? message : undefined;
-}

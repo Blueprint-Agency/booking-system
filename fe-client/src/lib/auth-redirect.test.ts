@@ -67,6 +67,43 @@ test("the top bar's links carry no next from home or from an auth page", () => {
   assert.deepEqual(authLinksFor("/register"), { login: "/login", register: "/register" });
 });
 
+/** What the browser would open for a `next` this app agreed to follow. */
+const opened = (next: string) => {
+  const path = safeNextPath(new URLSearchParams({ next }));
+  return path === null ? null : new URL(path, "http://acme.localhost:3000").href;
+};
+
+test("a next never leaves this origin, however its slashes are written", () => {
+  for (const next of [
+    "/\\elsewhere.test",
+    "/\t/elsewhere.test",
+    "/\n/elsewhere.test",
+    "/\r\\elsewhere.test",
+    "\t//elsewhere.test",
+    "/.//elsewhere.test",
+    "/account/..//elsewhere.test",
+    "javascript:alert(1)",
+    "account",
+  ]) {
+    assert.equal(opened(next), null, JSON.stringify(next));
+  }
+});
+
+test("an auth page is refused as a next however it is spelled", () => {
+  for (const next of ["/./login", "/account/../login?x=1", "/%6cogin", "/lo\tgin", "/register/#x", "/%"]) {
+    assert.equal(opened(next), null, JSON.stringify(next));
+  }
+});
+
+test("a next keeps its query and its fragment", () => {
+  assert.equal(
+    safeNextPath(new URLSearchParams({ next: "/account/classes?tab=past&q=a%26b#today" })),
+    "/account/classes?tab=past&q=a%26b#today",
+  );
+  // An address inside the query is data, not a destination.
+  assert.equal(safeNextPath(new URLSearchParams({ next: "/checkout?from=//x.test" })), "/checkout?from=//x.test");
+});
+
 test("the shared next sanitiser", () => {
   assert.equal(safeNextPath(new URLSearchParams("next=/account")), "/account");
   assert.equal(safeNextPath(new URLSearchParams("next=https://evil.com")), null);

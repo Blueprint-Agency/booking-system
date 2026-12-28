@@ -1,5 +1,6 @@
-import type { MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
 import { readPoolSession } from '../services/auth/better-auth'
+import { operatorStep } from '../services/auth/operator-two-factor'
 import { currentEnv } from '../env'
 import { isPlatformAdmin, parsePlatformAdmins } from '../services/tenants/platform-admin'
 import { ERROR_CODES } from '../shared/error-codes'
@@ -8,6 +9,7 @@ import { logger, setLogContext } from '../shared/logger'
 declare module 'hono' {
   interface ContextVariableMap {
     platformAdminEmail: string
+    platformOperator: { sessionId: string; userId: string; email: string }
   }
 }
 
@@ -42,7 +44,7 @@ if (platformAdmins().length === 0) {
 }
 
 /**
- * The gate on the super portal: two locks, in order.
+ * The gate on the super portal: three locks, in order.
  *
  *  1. **A `platform` pool session.** The super portal signs in through its own
  *     Better Auth instance, whose users are rows no studio can write. A studio
@@ -51,15 +53,36 @@ if (platformAdmins().length === 0) {
  *  2. **The session's email on `PLATFORM_ADMIN_EMAIL`.** Read from the session
  *     on every request and remembered nowhere, so an address taken off the list
  *     is refused on its next request.
+ *  3. **An authenticator, proved by this very session.** Also read on every
+ *     request. An operator without one is not turned away but told, with
+ *     `two_factor_setup_required`, what to do `next`
+ *     (`services/auth/operator-two-factor.ts`).
  *
  * No `staff_users` row is read and no tenant is resolved. Being an admin
  * of a studio is a role inside that studio; it says nothing about the platform.
  *
- * The refusal body is `not_found`, not `forbidden`: a signed-in staff member
+ * The first two refuse with `not_found`, not `forbidden`: a signed-in staff member
  * poking at `/api/v1/platform/*` should learn nothing about whether the super
  * portal exists.
  */
 export const requirePlatformAdmin: MiddlewareHandler = async (c, next) => {
+  const refused = await admitOperator(c)
+  if (refused) return refused
+  const { sessionId, userId } = c.get('platformOperator')
+  const step = await operatorStep(sessionId, userId)
+  if (step !== 'ready') return c.json({ error: ERROR_CODES.two_factor_setup_required, next: step }, 403)
+  await next()
+}
+
+/** The first two locks alone, for the routes that set up the third. */
+export const requirePlatformOperator: MiddlewareHandler = async (c, next) => {
+  const refused = await admitOperator(c)
+  if (refused) return refused
+  await next()
+}
+
+/** Name the operator on the context, or answer why not. */
+async function admitOperator(c: Context): Promise<Response | null> {
   const header = c.req.header('authorization')
   if (!header?.startsWith('Bearer ')) return c.json({ error: ERROR_CODES.not_found }, 404)
   const token = header.slice(7).trim()
@@ -74,6 +97,8 @@ export const requirePlatformAdmin: MiddlewareHandler = async (c, next) => {
     return c.json({ error: ERROR_CODES.not_found }, 404)
   }
 
-  c.set('platformAdminEmail', session.email.trim().toLowerCase())
-  await next()
+  const email = session.email.trim().toLowerCase()
+  c.set('platformAdminEmail', email)
+  c.set('platformOperator', { sessionId: session.sessionId, userId: session.userId, email })
+  return null
 }

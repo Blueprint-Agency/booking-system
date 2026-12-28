@@ -165,6 +165,73 @@ test("the before-send hook redacts the item and passes it on", () => {
   assert.equal(out.payload.value, "boom");
 });
 
+/** What the hook sends for one string on an event. */
+const sent = (url: string) =>
+  (tenantUrlRedactor(PROD)({ payload: { url } } as never) as unknown as { payload: { url: string } }).payload.url;
+
+test("a credential in a query or a fragment never leaves the browser", () => {
+  const cases: [string, string][] = [
+    ["https://api.reservetoday.app/set-password?token=S3cret", "https://api.reservetoday.app/set-password?token=_redacted"],
+    ["/signup?a=1&invite_token=S3cret&b=2", "/signup?a=1&invite_token=_redacted&b=2"],
+    ["/impersonate#token=S3cret&grant=S3cret.S3cret-S_3cret", "/impersonate#token=_redacted&grant=_redacted"],
+    ["/x?code=S3cret#top", "/x?code=_redacted#top"],
+    ["/x?access_token=S3cret&clientSecret=S3cret&otp=S3cret", "/x?access_token=_redacted&clientSecret=_redacted&otp=_redacted"],
+    // A value with escapes of its own goes whole.
+    ["/x?TOKEN=S3cret%2FS3cret%26S3cret%3D&b=2", "/x?TOKEN=_redacted&b=2"],
+    ["?token=S3cret", "?token=_redacted"],
+    ['failed to load "https://api.reservetoday.app/x?token=S3cret" twice', 'failed to load "https://api.reservetoday.app/x?token=_redacted" twice'],
+  ];
+  for (const [url, expected] of cases) assert.equal(sent(url), expected);
+});
+
+test("a credential nested in another parameter is found however often it is encoded", () => {
+  const inner = "/set-password?token=S3cret%2F1&tab=2";
+  let url = inner;
+  for (let depth = 0; depth < 4; depth++) {
+    url = `/login?next=${encodeURIComponent(url)}&z=1`;
+    const out = sent(url);
+    assert.doesNotMatch(out, /S3cret/, url);
+    assert.match(out, /&z=1$/);
+    // Everything around the credential is still there to read.
+    let read = out;
+    for (let i = 0; i <= depth; i++) read = new URLSearchParams(read.slice(read.indexOf("?"))).get("next")!;
+    assert.equal(read, "/set-password?token=_redacted&tab=2");
+  }
+});
+
+test("a reset link's token in the path never leaves the browser", () => {
+  assert.equal(
+    sent("https://api.reservetoday.app/api/v1/auth/client/reset-password/S3cret?callbackURL=%2Fset-password"),
+    "https://api.reservetoday.app/api/v1/auth/client/reset-password/_redacted?callbackURL=%2Fset-password",
+  );
+  assert.equal(sent("/x?to=%2Freset-password%2FS3cret%3Fa%3D1"), "/x?to=%2Freset-password%2F_redacted%3Fa%3D1");
+  // The call that spends one carries it in the body.
+  assert.equal(sent("/api/v1/auth/client/reset-password"), "/api/v1/auth/client/reset-password");
+});
+
+test("what is not a credential is left readable", () => {
+  for (const text of [
+    "/account/classes?tab=past&token=",
+    "/checkout?package=3f2b1c0e-0000-4000-8000-000000000000&kind=class",
+    "Client API returned 500, error code=7",
+    "/tokens?page=2",
+  ]) {
+    assert.equal(sent(text), text);
+  }
+});
+
+test("the page URL, the referrer and a captured fetch are all covered", () => {
+  const url = "https://acme.reservetoday.app/set-password?token=S3cret";
+  const item = {
+    meta: { page: { url, attributes: { referrer: url } }, session: { attributes: { entryUrl: url } } },
+    payload: { name: "faro.performance.resource", attributes: { name: url } },
+  };
+  const out = JSON.stringify(tenantUrlRedactor(PROD)(item as never));
+  assert.doesNotMatch(out, /S3cret|acme/);
+  // And sending it again changes nothing.
+  assert.equal(JSON.stringify(tenantUrlRedactor(PROD)(JSON.parse(out) as never)), out);
+});
+
 test("the placeholder can never be a real slug", () => {
   // If it could, a redacted host would be indistinguishable from a real one.
   assert.equal(isTenantLabel(TENANT_URL_PLACEHOLDER), false);

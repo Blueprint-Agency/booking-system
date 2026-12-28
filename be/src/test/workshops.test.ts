@@ -208,13 +208,19 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       .from(schema.purchases)
       .where(and(eq(schema.purchases.clientId, who.clientId), eq(schema.purchases.kind, 'workshop')))
 
-  async function untilQueued(answered: () => boolean, what: string): Promise<void> {
+  async function untilQueued(
+    answered: () => boolean,
+    what: string,
+    { waiting = 1, on = harness.db }: { waiting?: number; on?: Pick<TestApp['db'], 'execute'> } = {},
+  ): Promise<void> {
     const deadline = Date.now() + 10_000
     for (;;) {
-      const [row] = await harness.db.execute<{ n: number }>(sql`
+      // Inside a transaction Postgres shows the activity it first saw until told to look again.
+      await on.execute(sql`SELECT pg_stat_clear_snapshot()`)
+      const [row] = await on.execute<{ n: number }>(sql`
         SELECT count(*)::int AS n FROM pg_stat_activity
         WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)
-      if (row!.n > 0) return
+      if (row!.n >= waiting) return
       assert.equal(answered(), false, `${what} answered before it queued`)
       assert.ok(Date.now() < deadline, `${what} never queued`)
       await new Promise(resolve => setTimeout(resolve, 10))
@@ -262,6 +268,9 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     await harness.db.execute(sql`DELETE FROM stripe_payments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM bookings WHERE workshop_id IN (${workshops}) OR client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM receipts WHERE client_id IN (${clients})`)
+    const codes = sql`SELECT id FROM promo_codes WHERE created_by_staff_id IN (${staffIds})`
+    await harness.db.execute(sql`DELETE FROM promo_code_redemptions WHERE promo_code_id IN (${codes})`)
+    await harness.db.execute(sql`DELETE FROM promo_codes WHERE id IN (${codes})`)
     await harness.db.execute(sql`DELETE FROM purchases WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM payment_customers WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
@@ -764,6 +773,327 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(confirmation.status, 200, confirmation.text)
     assert.equal(confirmation.body.status, 'abandoned')
     assert.equal(stripe.callsTo('refunds.create').length, asked + 1, 'the replay asked for it twice')
+  })
+
+  /** The intents asked back from the provider since its `from`th refund. */
+  const givenBack = (from: number) =>
+    stripe.callsTo('refunds.create').slice(from).map(c => (c.args[0] as { payment_intent: string }).payment_intent)
+
+  test('WSP-42 members registering for the last free place at the same moment: one gets it and the rest are told it is full, a day shared with another tier included', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Last free place',
+      days: [{ capacity: 1 }, { capacity: 5 }],
+      tiers: [
+        { name: 'Both days', price: '0.00', days: [1, 0] },
+        { name: 'Day one', price: '0.00', days: [0] },
+      ],
+    })
+    const members: Member[] = []
+    for (const name of ['Ona', 'Oto', 'Ori', 'Oki']) members.push(await member(one, `${name} Last Place`))
+
+    // No booking can be written until every one of them is waiting, so none sees another's.
+    const registering = await harness.db.transaction(async tx => {
+      await tx.execute(sql`LOCK TABLE bookings IN SHARE MODE`)
+      let answered = false
+      const all = Promise.all(members.map((who, i) => checkout(who, w, i % 2))).finally(() => (answered = true))
+      await untilQueued(() => answered, 'the registrations', { waiting: members.length, on: tx })
+      return { all }
+    })
+    const answers = await registering.all
+    assert.deepEqual(answers.map(a => a.status).sort(), [201, 409, 409, 409], answers.map(a => a.text).join(' / '))
+    for (const a of answers) if (a.status === 409) assert.equal(a.body.error, 'workshop_full')
+
+    const places = await Promise.all(members.map(who => bookingsOf(who, w)))
+    assert.equal(places.flat().length, 1)
+    const sales = await Promise.all(members.map(who => workshopSalesOf(who)))
+    assert.equal(sales.flat().length, 1, 'a refused registration opens no Purchase')
+  })
+
+  test('WSP-43 two members who paid for the last place at once: one is booked, and the other is given their money back once with their Purchase closed Abandoned', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Last paid place',
+      days: [{ capacity: 1 }],
+      tiers: [{ name: 'Full', price: '150.00', days: [0] }],
+    })
+    const buyers = []
+    for (const name of ['Pia Last Paid', 'Poe Last Paid']) {
+      const who = await member(one, name)
+      assert.equal((await checkout(who, w)).status, 200)
+      const intent = `pi_${randomUUID()}`
+      buyers.push({ who, intent, session: paidSession(lastSession(), intent) })
+    }
+    const asked = stripe.callsTo('refunds.create').length
+    const delivered = await Promise.all(buyers.map(b => deliverPaid(b.session)))
+    for (const res of delivered) assert.equal(res.status, 200, await res.text())
+
+    const places = await Promise.all(buyers.map(b => bookingsOf(b.who, w)))
+    assert.deepEqual(places.map(p => p.length).sort(), [0, 1], 'one place, one booking')
+    const loser = buyers[places[0]!.length === 0 ? 0 : 1]!
+    const winner = buyers.find(b => b !== loser)!
+    assert.equal((await workshopSalesOf(winner.who))[0]!.status, 'paid')
+    assert.equal((await workshopSalesOf(loser.who))[0]!.status, 'abandoned')
+    assert.deepEqual(givenBack(asked), [loser.intent])
+
+    // The provider delivering both again changes nothing.
+    for (const b of buyers) assert.equal((await deliverPaid(b.session)).status, 200)
+    assert.deepEqual(givenBack(asked), [loser.intent])
+    assert.equal((await bookingsOf(winner.who, w)).length, 1)
+    assert.equal((await bookingsOf(loser.who, w)).length, 0)
+  })
+
+  test('WSP-43 a payment that lands after the workshop filled books no place, is recorded and given back, and the confirmation page says nothing was granted', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Filled while paying',
+      days: [{ capacity: 1 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Free', price: '0.00', days: [0] },
+      ],
+    })
+    const late = await member(one, 'Quin Late Payer')
+    assert.equal((await checkout(late, w)).status, 200)
+    const intent = `pi_${randomUUID()}`
+    const session = paidSession(lastSession(), intent)
+    assert.equal((await checkout(await member(one, 'Quy Took It'), w, 1)).status, 201)
+
+    const asked = stripe.callsTo('refunds.create').length
+    const delivered = await deliverPaid(session)
+    assert.equal(delivered.status, 200, await delivered.text())
+    assert.equal((await bookingsOf(late, w)).length, 0)
+    assert.deepEqual(givenBack(asked), [intent])
+    const [payment] = await harness.db
+      .select()
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.paymentIntentId, intent))
+    assert.ok(payment?.refundRequestedAt, 'the payment is recorded and its return is on its way')
+
+    stripe.reply('checkout.sessions.retrieve', () => session)
+    const confirmation = await call('/api/v1/me/checkout/sync-session', late.headers, {
+      method: 'POST',
+      body: { session_id: session.id },
+    })
+    assert.equal(confirmation.body.status, 'abandoned', confirmation.text)
+    assert.deepEqual(givenBack(asked), [intent], 'the replay did not ask again')
+  })
+
+  test('WSP-46 a member whose paid place was gone is emailed once that their money is back, however often the provider delivers the payment or its refund', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Filled and told',
+      days: [{ capacity: 1 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Free', price: '0.00', days: [0] },
+      ],
+    })
+    const late = await member(one, 'Rae Told')
+    assert.equal((await checkout(late, w)).status, 200)
+    const intent = `pi_${randomUUID()}`
+    const session = paidSession(lastSession(), intent)
+    assert.equal((await checkout(await member(one, 'Roy Took It'), w, 1)).status, 201)
+
+    const mailed = () =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(eq(schema.emailLog.recipientEmail, emailFor(`Rae Told-${one.slug}`)))
+
+    // The provider refusing the refund fails the delivery, which leaves nothing behind and mails nobody.
+    stripe.reply('refunds.create', () => {
+      throw new Error('the provider is down')
+    })
+    assert.equal((await deliverPaid(session)).status, 500)
+    assert.deepEqual(await mailed(), [])
+    stripe.reply('refunds.create', () => ({ id: `re_${randomUUID()}` }))
+
+    const both = await Promise.all([deliverPaid(session), deliverPaid(session)])
+    assert.deepEqual(both.map(r => r.status), [200, 200])
+    const [told, ...more] = await mailed()
+    assert.deepEqual(more, [], 'one email')
+    assert.equal(told!.templateSlug, 'purchase_refunded')
+    assert.match(told!.bodyRendered, /S\$150\.00/)
+    assert.match(told!.bodyRendered, /Filled and told/)
+
+    assert.equal((await deliverPaid(session)).status, 200)
+    const refunded = await harness.app.request(stripeWebhookPath(one.slug), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'stripe-signature': GOOD_SIGNATURE },
+      body: JSON.stringify({
+        id: `evt_${randomUUID()}`,
+        type: 'charge.refunded',
+        data: {
+          object: { id: `ch_${intent}`, payment_intent: intent, amount: 15000, amount_captured: 15000, amount_refunded: 15000, metadata: { tenant_id: one.id } },
+        },
+      }),
+    })
+    assert.equal(refunded.status, 200, await refunded.text())
+    assert.equal((await mailed()).length, 1, 'still one email')
+  })
+
+  test('WSP-47 a free place and a paid place bought with one promo code at the same moment are both booked', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'One code two places',
+      days: [{ capacity: 5 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Short', price: '50.00', days: [0] },
+      ],
+    })
+    const made = await call('/api/v1/portal/admin/promo-codes', adminAtOne.headers, {
+      method: 'POST',
+      body: { code: `W${run}`.toUpperCase(), label: `S$50 off ${run}`, kind: 'amount', amount_off_sgd: '50.00', applies_to_all: true, max_redemptions: 5 },
+    })
+    assert.equal(made.status, 201, made.text)
+    const buy = async (who: Member, tier: number) =>
+      call('/api/v1/me/checkout/workshop', who.headers, {
+        method: 'POST',
+        body: await billed(harness.app, who.headers, {
+          workshop_id: w.id,
+          workshop_tier_id: w.tierIds[tier],
+          promo_code: made.body.code,
+        }),
+      })
+    const payer = await member(one, 'Sam Pays')
+    const free = await member(one, 'Sia Free')
+    assert.equal((await buy(payer, 0)).status, 200)
+    const session = paidSession(lastSession(), `pi_${randomUUID()}`)
+
+    // The paid place holds the day and is stopped short of writing its booking, until
+    // the free one has the code and waits for the day.
+    const racing = await harness.db.transaction(async tx => {
+      await tx.execute(sql`LOCK TABLE bookings IN SHARE MODE`)
+      let answered = false
+      const done = () => (answered = true)
+      const paid = Promise.resolve(deliverPaid(session)).finally(done)
+      await untilQueued(() => answered, 'the paid place', { on: tx })
+      const registered = buy(free, 1).finally(done)
+      await untilQueued(() => answered, 'the free place', { waiting: 2, on: tx })
+      return { paid, registered }
+    })
+    const [paid, registered] = await Promise.all([racing.paid, racing.registered])
+    assert.deepEqual([paid.status, registered.status], [200, 201], `${await paid.text()} / ${registered.text}`)
+    assert.equal((await bookingsOf(payer, w)).length, 1)
+    assert.equal((await bookingsOf(free, w)).length, 1)
+  })
+
+  test('PRM-29 of members after the last place on a promo code at the same moment, one gets it and the rest are told it is fully claimed', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Last use of a code',
+      days: [{ capacity: 10 }],
+      tiers: [{ name: 'Full', price: '150.00', days: [0] }],
+    })
+    const made = await call('/api/v1/portal/admin/promo-codes', adminAtOne.headers, {
+      method: 'POST',
+      body: { code: `L${run}`.toUpperCase(), label: `Last one ${run}`, kind: 'amount', amount_off_sgd: '50.00', applies_to_all: true, max_redemptions: 1 },
+    })
+    assert.equal(made.status, 201, made.text)
+    const members: Member[] = []
+    for (const name of ['Una', 'Uri', 'Ugo']) members.push(await member(one, `${name} Last Code`))
+
+    // Nobody is let at the code until all of them wait for it.
+    const racing = await harness.db.transaction(async tx => {
+      await tx.execute(sql`SELECT id FROM promo_codes WHERE id = ${made.body.id} FOR UPDATE`)
+      let answered = false
+      const all = Promise.all(
+        members.map(async who =>
+          call('/api/v1/me/checkout/workshop', who.headers, {
+            method: 'POST',
+            body: await billed(harness.app, who.headers, { workshop_id: w.id, workshop_tier_id: w.tierIds[0], promo_code: made.body.code }),
+          }),
+        ),
+      ).finally(() => (answered = true))
+      await untilQueued(() => answered, 'the checkouts', { waiting: members.length, on: tx })
+      return { all }
+    })
+    const answers = await racing.all
+    assert.deepEqual(answers.map(a => a.status).sort(), [200, 400, 400], answers.map(a => a.text).join(' / '))
+    for (const a of answers) if (a.status === 400) assert.equal(a.body.reason, 'fully_claimed', a.text)
+    const held = await harness.db
+      .select()
+      .from(schema.promoCodeRedemptions)
+      .where(eq(schema.promoCodeRedemptions.promoCodeId, made.body.id))
+    assert.equal(held.length, 1)
+  })
+
+  test('WSP-48 the provider is never asked anything while a paid place holds its workshop day', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Slow provider',
+      days: [{ capacity: 5 }],
+      tiers: [{ name: 'Full', price: '150.00', days: [0] }],
+    })
+    const who = await member(one, 'Tam Waits')
+    assert.equal((await checkout(who, w)).status, 200)
+    const intent = `pi_${randomUUID()}`
+    const charge = (id: unknown) => ({
+      id,
+      latest_charge: { id: `ch_${String(id)}`, receipt_url: `https://pay.stripe.test/${String(id)}`, payment_method_details: { type: 'paynow' } },
+    })
+    let asked = 0
+    let held = 0
+    stripe.reply('paymentIntents.retrieve', async (id: unknown) => {
+      asked++
+      // Another booking on the day takes this lock first: is it free while the provider answers?
+      await harness.db
+        .transaction(tx => tx.execute(sql`SELECT id FROM workshop_days WHERE id = ${w.dayIds[0]} FOR NO KEY UPDATE NOWAIT`))
+        .catch(() => held++)
+      return charge(id)
+    })
+    try {
+      const delivered = await deliverPaid(paidSession(lastSession(), intent))
+      assert.equal(delivered.status, 200, await delivered.text())
+    } finally {
+      stripe.reply('paymentIntents.retrieve', (id: unknown) => ({ id, latest_charge: { id: `ch_${String(id)}`, receipt_url: null } }))
+    }
+    assert.ok(asked > 0, 'the charge was read')
+    assert.equal(held, 0, 'the day was held while the provider was asked')
+
+    assert.equal((await bookingsOf(who, w)).length, 1)
+    const [payment] = await harness.db
+      .select()
+      .from(schema.stripePayments)
+      .where(eq(schema.stripePayments.paymentIntentId, intent))
+    assert.equal(payment!.receiptUrl, `https://pay.stripe.test/${intent}`)
+    assert.equal(payment!.method, 'paynow')
+  })
+
+  test('WSP-44 a workshop description is cleaned when it is saved, and one stored before is cleaned wherever it is read', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Described retreat',
+      days: [{ capacity: 5 }],
+      tiers: [{ name: 'Full', price: '20.00', days: [0] }],
+    })
+    const path = `/api/v1/portal/admin/workshops/${w.id}`
+    const stored = async () => {
+      const [row] = await harness.db.select().from(schema.workshops).where(eq(schema.workshops.id, w.id))
+      return row!.descriptionHtml
+    }
+    const typed = '<p onclick="x()">Breathe <strong>deep</strong></p><script>x()</script>'
+    const clean = '<p>Breathe <strong>deep</strong></p>'
+
+    const saved = await call(path, adminAtOne.headers, { method: 'PATCH', body: { description_html: typed } })
+    assert.equal(saved.status, 200, saved.text)
+    assert.equal(saved.body.description_html, clean)
+    assert.equal(await stored(), clean)
+    const made = await call('/api/v1/portal/admin/workshops', adminAtOne.headers, {
+      method: 'POST',
+      body: { name: `Described anew ${run}`, location_id: one.locationId, main_instructor_id: teacherAtOne.staffId, description_html: typed },
+    })
+    assert.equal(made.status, 201, made.text)
+    assert.equal(made.body.description_html, clean)
+
+    // A row from before the rule, or from an archive.
+    await harness.db.update(schema.workshops).set({ descriptionHtml: typed }).where(eq(schema.workshops.id, w.id))
+    const ana = await member(one, 'Ana Reader')
+    const inList = (body: { workshops: { id: string }[] }) => body.workshops.find(x => x.id === w.id)
+    const reads = {
+      'the member page': (await call(`/api/v1/me/workshops/${w.id}`, ana.headers)).body,
+      'the member list': inList((await call('/api/v1/me/workshops', ana.headers)).body),
+      'the admin page': (await call(path, adminAtOne.headers)).body,
+      'the admin list': inList((await call('/api/v1/portal/admin/workshops', adminAtOne.headers)).body),
+    }
+    for (const [where, body] of Object.entries(reads)) {
+      const html = body.description_html ?? body.workshop?.description_html
+      assert.equal(html, clean, where)
+    }
   })
 
   test('WSP-28 a tier removal and a checkout for that tier at the same moment take turns: a removal mid-checkout waits and is refused for the new sale, and a checkout mid-removal waits and finds no tier', async () => {

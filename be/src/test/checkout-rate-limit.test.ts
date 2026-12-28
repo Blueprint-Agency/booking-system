@@ -4,6 +4,9 @@ import { eq, inArray } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { CHECKOUT_RATE_LIMIT } from '../middleware/checkout-rate-limit'
 
+/** What a member may ask about their saved cards in a minute (`routes/client/me.ts`). */
+const CARD_CALLS_PER_MINUTE = 30
+
 const run = Date.now().toString(36)
 
 /**
@@ -75,6 +78,33 @@ describe('checkout rate limit', { skip: integrationTestsEnabled ? false : SKIP_R
 
     const profile = await harness.app.request('/api/v1/me', { headers: { ...first, ...SHARED_ADDRESS } })
     assert.equal(profile.status, 200, 'non-checkout /me routes stay on the general budget')
+  })
+
+  test('PAY-114 resuming a purchase spends the checkout budget, and saved cards have a looser one of their own', async () => {
+    const email = `fourth-${run}@checkout-limit.test`
+    const fourth = await member(email)
+    EMAILS.push(email)
+    const someId = '00000000-0000-4000-8000-000000000000'
+    const call = (method: string, path: string, body?: object) =>
+      harness.app.request(`/api/v1/me${path}`, {
+        method,
+        headers: { ...fourth, ...SHARED_ADDRESS, 'Content-Type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+
+    for (let i = 0; i < CHECKOUT_RATE_LIMIT.limit; i++) {
+      assert.equal((await call('POST', `/purchases/${someId}/resume`, {})).status, 404, `resume ${i + 1}`)
+    }
+    assert.equal((await call('POST', `/purchases/${someId}/resume`, {})).status, 429)
+    assert.equal((await checkoutCall(fourth)).status, 429, 'one budget for both')
+
+    for (let i = 0; i < CARD_CALLS_PER_MINUTE; i++) assert.equal((await call('GET', '/cards')).status, 200, `read ${i + 1}`)
+    const refused = await call('GET', '/cards')
+    assert.equal(refused.status, 429)
+    assert.deepEqual(await refused.json(), { error: 'rate_limited' })
+    assert.ok(Number(refused.headers.get('retry-after')) > 0)
+    assert.equal((await call('DELETE', '/cards/pm_none')).status, 429, 'removing one spends the same budget')
+    assert.equal((await call('GET', '/purchases/open')).status, 200, 'the rest of /me stays open')
   })
 
   // The budget is for calls that reach the payment provider. The review page

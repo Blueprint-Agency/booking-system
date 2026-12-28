@@ -29,6 +29,7 @@ import type { TenantStatus } from '../../db/enums'
 import { now as clockNow } from '../../lib/clock'
 import { ConflictError } from '../../shared/errors'
 import { normaliseSlug } from './slug'
+import { neverFormerSlugs } from './unknown-slugs'
 
 /** How long an old address keeps redirecting, and stays out of anyone else's reach. */
 export const REDIRECT_WINDOW_DAYS = 90
@@ -125,19 +126,21 @@ export async function redirectForFormerSlug(slug: string): Promise<string | null
   const normalised = normaliseSlug(slug)
   if (!normalised) return null
 
-  const [row] = await db
-    .select({ slug: tenants.slug })
-    .from(formerSlugs)
-    .innerJoin(tenants, eq(tenants.id, formerSlugs.renamedTenantId))
-    .where(
-      and(
-        eq(formerSlugs.slug, normalised),
-        gt(formerSlugs.redirectUntil, clockNow()),
-        inArray(tenants.status, REDIRECTABLE),
-      ),
-    )
-    .limit(1)
-  return row?.slug ?? null
+  return neverFormerSlugs.find(normalised, async () => {
+    const [row] = await db
+      .select({ slug: tenants.slug })
+      .from(formerSlugs)
+      .innerJoin(tenants, eq(tenants.id, formerSlugs.renamedTenantId))
+      .where(
+        and(
+          eq(formerSlugs.slug, normalised),
+          gt(formerSlugs.redirectUntil, clockNow()),
+          inArray(tenants.status, REDIRECTABLE),
+        ),
+      )
+      .limit(1)
+    return row?.slug ?? null
+  })
 }
 
 /**

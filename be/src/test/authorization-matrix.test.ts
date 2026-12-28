@@ -275,6 +275,11 @@ const EXPECTATIONS: Record<string, Expectation> = {
   // through to changes a real studio: every write is refused by its validator,
   // or lands on this file's own throwaway studio (`param` below).
   'POST /api/v1/platform/sign-in/step': { gate: PLATFORM_SIGN_IN },
+  'POST /api/v1/platform/two-factor/setup/email-code': { gate: PLATFORM_ADMIN_ONLY },
+  'POST /api/v1/platform/two-factor/setup/email-code/confirm': { gate: PLATFORM_ADMIN_ONLY },
+  'POST /api/v1/platform/two-factor/setup/authenticator': { gate: PLATFORM_ADMIN_ONLY },
+  'POST /api/v1/platform/two-factor/setup/authenticator/confirm': { gate: PLATFORM_ADMIN_ONLY },
+  'POST /api/v1/platform/two-factor/backup-codes': { gate: PLATFORM_ADMIN_ONLY },
   'GET /api/v1/platform/maintenance': { gate: PLATFORM_ADMIN_ONLY },
   'PUT /api/v1/platform/maintenance': { gate: PLATFORM_ADMIN_ONLY },
   'GET /api/v1/platform/imports': { gate: PLATFORM_ADMIN_ONLY },

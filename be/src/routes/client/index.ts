@@ -3,6 +3,7 @@ import { clientAuth, requireActiveClient } from '../../middleware/client-auth'
 import { clientImpersonation } from '../../middleware/client-impersonation'
 import { audit } from '../../middleware/audit'
 import { checkoutRateLimit } from '../../middleware/checkout-rate-limit'
+import { signedInRateLimit } from '../../middleware/rate-limit'
 
 import me from './me'
 import catalog from './catalog'
@@ -16,7 +17,7 @@ import waitlist from './waitlist'
 import approvals from './approvals'
 
 const app = new Hono()
-  .use('*', clientAuth, requireActiveClient)
+  .use('*', clientAuth, requireActiveClient, signedInRateLimit)
   .use('*', clientImpersonation, audit)
   .use('/checkout/*', checkoutRateLimit)
   .route('/', me)

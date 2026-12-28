@@ -1,12 +1,13 @@
 import { and, asc, eq, gte, isNull, lt, ne } from 'drizzle-orm'
 import { db } from '../../db'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
+import { locations } from '../../db/schema/catalog'
 import { corporatePackages } from '../../db/schema/packages'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
 import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedule/occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, readRoster, replaceRoster } from '../schedule/roster'
-import { NotFoundError } from '../../shared/errors'
+import { BadRequestError, NotFoundError } from '../../shared/errors'
 
 export type CorporateSessionRow = typeof corporateSessions.$inferSelect
 
@@ -55,6 +56,20 @@ export interface CorporateSessionHydrated extends CorporateSessionRow {
   supportingInstructorIds: string[]
 }
 
+/**
+ * A Location the session names is this studio's own: another studio's is
+ * `invalid_location_id`, the same answer as one that does not exist. It must be
+ * open too, unless the session is already `heldAt` it.
+ */
+async function assertOwnLocation(tenantId: string, locationId: string, heldAt?: string | null): Promise<void> {
+  const [row] = await db
+    .select({ archivedAt: locations.archivedAt })
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), eq(locations.id, locationId), isNull(locations.deletedAt)))
+    .limit(1)
+  if (!row || (row.archivedAt && locationId !== heldAt)) throw new BadRequestError('invalid_location_id')
+}
+
 // Instructor conflicts are checked against the roster, not the main-instructor
 // COLUMN of each kind: a column scan lets a supporting instructor be
 // double-booked, and matches workshops on role='main' only. See
@@ -89,6 +104,7 @@ export async function createCorporateSession(
   if (!input.locationId && !locationText) {
     return { ok: false, error: 'location_required' }
   }
+  if (input.locationId) await assertOwnLocation(tenantId, input.locationId)
 
   // 4. Room (optional). A room only makes sense inside a studio location; validate
   //    it belongs to that location. Off-site venues carry no room.
@@ -303,6 +319,7 @@ export async function rescheduleCorporateSession(
   if (!nextLocationId && !nextLocationText) {
     return { ok: false, error: 'location_required' }
   }
+  if (patch.locationId) await assertOwnLocation(tenantId, patch.locationId, existing.locationId)
 
   if (nextRoomId) {
     if (!nextLocationId) return { ok: false, error: 'location_required' }

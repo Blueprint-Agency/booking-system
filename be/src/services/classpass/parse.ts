@@ -54,19 +54,47 @@ function decode(s: string): string {
   })
 }
 
+/** How much of an email's body is read: many times the longest ClassPass sends. */
+export const MAX_BODY_CHARS = 1_000_000
+
+/** Elements whose contents are not text the reader sees. */
+const UNSEEN = /(script|style|head)(?=[\s/>])/iy
+
+/**
+ * An email's html with a line break in place of each tag, and of each script,
+ * style and head whole. One pass over at most `MAX_BODY_CHARS`: a search that
+ * found no closing bracket or tag is not made again.
+ */
+export function withoutTags(html: string): string {
+  const source = html.slice(0, MAX_BODY_CHARS)
+  const closings = new Map<string, RegExp | null>()
+  let out = ''
+  let at = 0
+  for (;;) {
+    const open = source.indexOf('<', at)
+    const close = open < 0 ? -1 : source.indexOf('>', open)
+    if (close < 0) return out + source.slice(at)
+    out += `${source.slice(at, open)}\n`
+    at = close + 1
+
+    UNSEEN.lastIndex = open + 1
+    const name = UNSEEN.exec(source)?.[1]?.toLowerCase()
+    const closing = name && (closings.has(name) ? closings.get(name) : new RegExp(`</${name}>`, 'gi'))
+    if (!name || !closing) continue
+    closing.lastIndex = at
+    const ended = closing.test(source)
+    if (ended) at = closing.lastIndex
+    closings.set(name, ended ? closing : null)
+  }
+}
+
 /**
  * The email's visible text as a list of pieces: every run of text between two
  * tags, line breaks, or a gap of two spaces or a tab (as a plain-text table
  * lays out a label and its value), trimmed, with empties dropped.
  */
 export function textPieces(message: { html: string | null; text: string | null }): string[] {
-  const visible = message.html
-    ? decode(
-        message.html
-          .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '\n')
-          .replace(/<[^>]*>/g, '\n'),
-      )
-    : (message.text ?? '')
+  const visible = message.html ? decode(withoutTags(message.html)) : (message.text ?? '').slice(0, MAX_BODY_CHARS)
   return visible
     .split(/\n|\t| {2,}/)
     .map(piece => piece.replace(/\s+/g, ' ').trim())
@@ -93,7 +121,8 @@ function after(pieces: string[], name: string): string | null {
   return value === undefined || LABELS.has(label(value)) ? null : value
 }
 
-const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/
+/** An address, and no longer than one may be (RFC 5321). */
+const EMAIL = /^(?=.{3,320}$)[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/
 const RESERVATION_ID = /^[0-9a-f]{32}$/i
 /* ── dates and times as ClassPass writes them (the roster reads them too) ── */
 

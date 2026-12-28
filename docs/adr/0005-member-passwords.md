@@ -101,6 +101,12 @@ code or link from one studio is not found at another.
   pool's adapter. Now that the pool has passwords, an impersonated session is refused
   `/change-password` (`impersonation_forbidden`). Without that refusal, an admin acting as a member
   could take the account over.
+  > **Amended 2026-12-28.** An impersonated session is now refused every endpoint of the pool but
+  > reading itself and signing out, so nothing on the member's account is reachable from it, and no
+  > read extends it past its hour.
+- **A reset signs every device out** (amended 2026-12-28, on all three pools). Setting a password
+  through the mailed link is what someone does who has lost control of the account. A member who
+  changes their password from their profile stays signed in on their other devices, on purpose.
 - **Email change by code stays off.** Enabling passwords brings in the email-OTP plugin's own
   email-change endpoints, which are disabled. A member's email is changed by an admin (#171), not
   by the member.

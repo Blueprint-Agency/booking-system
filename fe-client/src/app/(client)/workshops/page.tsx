@@ -20,6 +20,7 @@ import {
   useWorkshops,
 } from "@/lib/workshops";
 import { groupWorkshops, isEnded } from "@/lib/workshop-groups";
+import { workshopSummary } from "@/lib/workshop-summary";
 import { OneOpenAccordion } from "@/components/booking/one-open-accordion";
 import { StickyFilters } from "@/components/ui/sticky-filters";
 import { MembersOnly } from "@/components/auth/members-only";
@@ -146,17 +147,9 @@ export default function WorkshopsPage() {
 
 // ── Components ───────────────────────────────────────────────────────────────
 
-function firstLine(text: string | null): string {
-  if (!text) return "";
-  // BE returns HTML; strip tags to get a one-liner summary.
-  const stripped = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  const line = stripped.split(/[\.!?]/).find(Boolean) ?? stripped;
-  return line.length > 160 ? line.slice(0, 157).trimEnd() + "…" : line;
-}
-
 function WorkshopCard({ workshop }: { workshop: ApiWorkshopCard }) {
   const tz = useStudioZone();
-  const summary = firstLine(workshop.description_html);
+  const summary = workshopSummary(workshop.description_html);
   const dateRange = formatWorkshopDates(workshop.starts_at, workshop.ends_at, tz);
   const minPrice = workshop.min_price_sgd;
   const priceLabel =

@@ -34,7 +34,7 @@ PowerShell: replace `$S/` with the full path, e.g. `node .claude/skills/verify-b
 | Member app | `next dev` on `:3000` | Hot-reloads. A page compiles on its first visit (10–60 s). |
 | Staff + super portal | `next dev` on `:3001` | Same. |
 | Studio | `e2e-<random>`, made by `npm run e2e:studio -- setup` (`be/src/e2e/studio.ts`) | Staff, ten members, a package, classes, a workshop, PT, corporate and merch. Its JSON is `studio.json`. |
-| Super portal operator | `delivered+verify-super@resend.dev` | Given a password by `scripts/super-admin.ts` (scaffolding: the real first sign-in mails a link nobody can read under the null transport). The password is in `state.json`. |
+| Super portal operators | `delivered+verify-super@resend.dev`, `delivered+verify-new-super@resend.dev` | Given a password by `scripts/super-admin.ts` (scaffolding: the real first sign-in mails a link nobody can read under the null transport). The first has also set up an authenticator, by really signing in; the second has none, for drives of the setup. `state.json` holds the password and the authenticator's key. |
 
 `up` takes 2–4 minutes. Ready means `[verify] READY`. Before printing it, `up` checks every port is held by its own process, the backend serves the studio from `reservetoday-verify`, the admin can sign in, and all three hostnames answer. If it fails, read the log it names, run `down`, fix the cause and run `up` again.
 
@@ -43,7 +43,7 @@ PowerShell: replace `$S/` with the full path, e.g. `node .claude/skills/verify-b
 The run folder is `<os tmp>/verify-booking-system/<run-id>/` (`stack.mjs where` prints it):
 
 ```
-state.json      pids, listeners, ports, the super operator's password, source fingerprint
+state.json      pids, listeners, ports, the super operator's password and authenticator key, source fingerprint
 studio.json     the studio: slug, urls, staff, members (with session tokens), catalogue, classes
 studio-2.json   from `stack.mjs studio`
 logs/           migrate, seed, studio, stub, backend, client, portal
@@ -91,7 +91,9 @@ Exit 0 is pass, exit 1 is fail. Either way the evidence is written.
 |---|---|
 | `signInMember(page, m)` | Puts `m.token` in `localStorage['rt.client.session']`, as the member app keeps a session. Members: `studio.members.{buyer, canceller, lateCanceller, arriver, waiter, newcomer, shopper, merchBuyer, returner, holder}`; see `be/src/e2e/studio.ts` for what each holds. For the real `/login` form use the email and `studio.memberPassword`. |
 | `signInStaff(page, p)` | The portal's own form at `/login`: Email, **Continue**, Password, **Sign in**. `p` is `studio.staff.admin` or `studio.staff.instructor`; the admin lands on `/admin`, the instructor on `/instructor/schedule`. |
-| `signInSuper(page)` | The same form at `http://admin.portal.localhost:3001/login`; lands on the Studios page. |
+| `signInSuper(page)` | The same form at `http://admin.portal.localhost:3001/login`, then the authenticator's code; lands on the Studios page. |
+| `superPassword(page, email)` | An operator's email and password alone. With `state.super.newcomer` it lands on the two-factor setup. |
+| `typeCode(page, code)`, `totp(key)`, `operatorMailedCode()` | Fill the six boxes; the code an app shows for a setup key; the code last mailed to an operator, found from its hash. |
 | `visitSignedOut(page)` | An anonymous visitor with its own address. |
 | `newPage()` | A second person on a second device, in a fresh context (e.g. admin and instructor side by side). |
 | `loadStudio(2)` | The studio from `stack.mjs studio`. |
@@ -144,7 +146,7 @@ Old run folders under `<os tmp>/verify-booking-system/` are kept until someone d
 - **`NODE_ENV=test` makes the backend skip `be/.env`** (`be/src/db/url.ts`), so `NODE_ENV=test npm run start` in `be/` fails with "Environment validation failed". `stack.mjs` parses `be/.env` itself and passes it in. Don't start the backend by hand.
 - **The `booking_app` role's password is shared by every database on the cluster**, and every migration rewrites it. Test runs set it to `booking_app_test`, `make init` to `booking_app_dev`. `up` probes which one works now and keeps it, so it won't lock out another checkout's tests or a `make dev` backend.
 - **e2e studios are hidden from the super portal's studio list**, so super portal journeys act on a studio they create themselves (`features/super-portal-studios.md`).
-- **The super operator's 2FA** is not enrolled. A drive that enrols it locks later drives out until the next `up`.
+- **An operator sets up two-factor once.** After a drive has done it for `state.super.newcomer`, that operator signs in with the key the drive saw, until the next `up`. To do it again in the same run, use the reset command in `docs/md/deployment.md`.
 - **First compile.** The first visit to each Next page can take a minute in dev mode. Give the first `expect` on a new page a timeout of 60 s.
 - **Receipts frame console noise.** "Blocked script execution in 'about:srcdoc'" in `console.log` comes from the sandboxed receipt frame. It is expected.
 - **Receipt numbers start at `R-000002`** for the buyer: the studio's setup already issued `R-000001` (the holder's free workshop place).

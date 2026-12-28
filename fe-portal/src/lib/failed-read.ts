@@ -8,13 +8,16 @@
  * A failure that something else answers draws no failure of its own: a `401`
  * on a call that sent a token ends the session (`session-expiry.ts`, wired in
  * `api.ts`), and both shells then send the person to sign in; a `503`
- * maintenance answer puts up the maintenance screen (`maintenance-gate.tsx`).
+ * maintenance answer puts up the maintenance screen (`maintenance-gate.tsx`);
+ * and on the super portal a two-factor refusal puts up its setup
+ * (`two-factor-setup.ts`).
  *
  * Pure, so `node --test` loads it. fe-client has its own copy of the idea; the
  * apps share no code.
  */
 import { permissionRefusal } from "./access-refusal";
 import { maintenanceMessage } from "./maintenance";
+import { setupStepIn } from "./two-factor-setup";
 
 export type ReadState<T> =
   | { status: "loading" }
@@ -33,11 +36,15 @@ function statusOf(err: unknown): { status: number; body: unknown } | null {
   return typeof status === "number" ? { status, body } : null;
 }
 
-/** Whether something else already answers this failure: a `401`, or maintenance. */
+/** Whether something else already answers this failure: a `401`, maintenance, or two-factor to set up. */
 export function answeredElsewhere(err: unknown): boolean {
   const answer = statusOf(err);
   if (!answer) return false;
-  return answer.status === 401 || maintenanceMessage(answer.status, answer.body) !== null;
+  return (
+    answer.status === 401 ||
+    maintenanceMessage(answer.status, answer.body) !== null ||
+    setupStepIn(answer.status, answer.body) !== null
+  );
 }
 
 /**

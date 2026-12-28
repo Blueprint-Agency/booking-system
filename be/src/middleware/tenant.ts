@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler, Next } from 'hono'
 import { withTenant } from '../db'
 import { originTenantSlug } from '../lib/allowed-origins'
 import { normaliseSlug } from '../services/tenants/slug'
@@ -6,6 +6,8 @@ import { resolveTenantBySlug } from '../services/tenants/tenants'
 import { sessionClaimVerdict } from '../services/tenants/session-claim'
 import { ERROR_CODES } from '../shared/error-codes'
 import { logger, setLogContext } from '../shared/logger'
+import { ADMISSION, createAdmission } from './admission'
+import { AppError } from './error'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -99,8 +101,50 @@ export const resolveTenant: MiddlewareHandler = async (c, next) => {
   c.set('tenantId', resolved.tenant.id)
   c.set('tenantCorroborated', originSlug !== null)
   setLogContext({ tenantId: resolved.tenant.id })
-  await withTenant(resolved.tenant.id, () => next())
+
+  const ran = await admission.run(resolved.tenant.id, () => inOneTransaction(c, resolved.tenant.id, next), () => c.req.raw.signal)
+  if (!ran) {
+    // No line of its own: there may be thousands a minute (shared/flood-log.ts).
+    setLogContext({ refused: 'busy' })
+    c.header('Retry-After', String(ADMISSION.retryAfterSeconds))
+    return c.json({ error: ERROR_CODES.too_many_requests, message: 'The system is busy. Try again in a moment.' }, 503)
+  }
 }
+
+/** Every studio request takes its turn for a connection here (admission.ts). */
+const admission = createAdmission(ADMISSION)
+
+/** Thrown to roll a request back once it has been answered with an error. Never reaches anyone. */
+const ROLL_BACK = new Error('the request ended in an error')
+
+/**
+ * The rest of the request, as the one transaction it is: committed when it was
+ * answered, rolled back when it ended in an error, along with the after-commit
+ * work it registered. The answer stands either way.
+ *
+ * Hono turns a thrown error into a response where it was thrown, so `next()`
+ * resolves for a request that failed; `c.error` is what says it did.
+ */
+async function inOneTransaction(c: Context, tenantId: string, next: Next): Promise<void> {
+  try {
+    await withTenant(tenantId, async () => {
+      await next()
+      if (c.error && !keepsItsWrites(c)) throw ROLL_BACK
+    })
+  } catch (err) {
+    if (err !== ROLL_BACK) throw err
+  }
+}
+
+/**
+ * The one refusal that must be remembered: a sign-up code guessed wrong counts
+ * against the code (services/clients/register.ts), and a count taken back with
+ * the request would let it be guessed for ever. An unexpected error there still
+ * rolls back. The auth pools' own endpoints count attempts too, and answer a
+ * refusal rather than throwing it, so theirs commits like any other answer.
+ */
+const COUNTS_ATTEMPTS = '/api/v1/public/members/register'
+const keepsItsWrites = (c: Context): boolean => c.req.path === COUNTS_ATTEMPTS && c.error instanceof AppError
 
 /**
  * Has anything other than the header itself vouched for this tenant?

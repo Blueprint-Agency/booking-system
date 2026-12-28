@@ -33,13 +33,22 @@ export function currentImpersonationGrant(): string | null {
 /** The grant's own life (`be/src/lib/impersonation-grant.ts`). */
 const GRANT_TTL_SECONDS = 60 * 60;
 
-export function readImpersonationHandoff(hash: string): { token: string; grant: string } | null {
+export interface ImpersonationHandoff {
+  token: string;
+  grant: string;
+}
+
+/** Both halves of the link, or null. A blank half is a missing one: `fetch` trims it to no header at all. */
+export function readImpersonationHandoff(hash: string): ImpersonationHandoff | null {
   const params = new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
-  const token = params.get("token");
-  const grant = params.get("grant");
+  const token = params.get("token")?.trim();
+  const grant = params.get("grant")?.trim();
   if (!token || !grant) return null;
   return { token, grant };
 }
+
+/** The `document.cookie` assignment that forgets the grant. */
+export const DROP_GRANT_COOKIE = `${IMPERSONATION_GRANT_COOKIE}=; path=/; max-age=0; samesite=lax`;
 
 /**
  * The `document.cookie` assignment that keeps the grant. Readable by script on

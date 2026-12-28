@@ -47,6 +47,7 @@ import { reportError } from '../../shared/logger'
 import { sendTemplatedEmail } from '../notifications/send'
 import { requireTenantUrl } from '../tenants/urls'
 import { isPlaceholderEmail } from './account-access'
+import { spendInboxOrThrow } from './anonymous-gate'
 import type { StaffRole } from '../../db/enums'
 import { STAFF_EDIT_REFUSAL_MESSAGE, isTopRank, staffEditRefusal } from './staff-rank'
 
@@ -304,6 +305,8 @@ export async function startStaffEmailChange(input: StartStaffEmailChangeInput): 
       message: `A link was sent a moment ago. Wait ${EMAIL_CHANGE_RESEND_AFTER_MS / 1000} seconds before sending another.`,
     })
   }
+
+  spendInboxOrThrow(email)
 
   const secret = randomBytes(32).toString('base64url')
   const sent = now()

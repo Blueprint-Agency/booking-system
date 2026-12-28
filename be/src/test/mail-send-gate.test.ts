@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
@@ -153,6 +154,29 @@ describe('mail through the send gate', { skip: integrationTestsEnabled ? false :
     assert.equal(row?.status, 'failed')
     assert.match(row!.error ?? '', /daily_quota_exceeded/)
     assert.deepEqual(alerts, ['mail_quota_exhausted'])
+  })
+
+  test('NTF-82 a failed send is reported by its email_log row and the recipient’s id, never by their address', async () => {
+    const { one } = harness.tenants
+    const email = at('unlogged')
+    const userId = randomUUID()
+    script.push({ data: null, error: { name: 'validation_error', message: 'Refused.', statusCode: 422 }, headers: {} })
+    harness.logs.clear()
+    await withTenant(one.id, () =>
+      send.sendTemplatedEmail({
+        tenantId: one.id,
+        slug: 'class_rule_cancelled',
+        recipient: { email, userId, userKind: 'client' },
+        variables: { name: 'Probe' },
+      }),
+    )
+
+    const lines = harness.logs.lines()
+    const reported = lines.find(l => l.msg === 'email send failed')
+    assert.ok(reported, 'the failure is reported')
+    assert.equal(reported.recipientId, userId)
+    assert.equal(reported.emailLogId, (await logRow(one.id, email))?.id)
+    assert.ok(!JSON.stringify(lines).includes(email), 'no line carries the address')
   })
 
   test("today's count reads every tenant's sent mail", async () => {

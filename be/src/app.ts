@@ -1,12 +1,13 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
-import { rateLimiter } from 'hono-rate-limiter'
 import { sql } from 'drizzle-orm'
 import { db } from './db'
 import { originAllowed } from './lib/allowed-origins'
 import { compressLargeReads } from './middleware/compress'
 import { errorBoundary, onAppError } from './middleware/error'
+import { limitPerAddress, RATE_LIMITS, sayWhenToRetry } from './middleware/rate-limit'
+import { readRequestBody } from './middleware/request-body'
 import { requestId } from './middleware/request-id'
 import { requestLogger } from './middleware/logger'
 import { resolveTenant } from './middleware/tenant'
@@ -21,6 +22,7 @@ import {
   type AuthPoolHandler,
 } from './services/auth/better-auth'
 import { resetLinkRedirect } from './services/auth/reset-link'
+import { isKnownSlug } from './services/tenants/tenants'
 
 import publicRoutes from './routes/public'
 import clientRoutes from './routes/client'
@@ -35,6 +37,7 @@ app.use('*', requestLogger)
 app.use('*', errorBoundary)
 app.onError(onAppError)
 app.use('*', secureHeaders())
+app.use('*', sayWhenToRetry)
 
 // CORS — every tenant subdomain in this environment, plus the single-valued
 // origins that predate tenancy. A tenant is created by inserting a row, so its
@@ -61,8 +64,9 @@ app.use(
     ],
     // Better Auth hands a new session's bearer token back in this header, and a
     // cross-origin page cannot read a header CORS does not expose. The
-    // second-factor challenge travels the same way (`two-factor-challenge.ts`).
-    exposeHeaders: ['set-auth-token', 'set-two-factor-challenge'],
+    // second-factor challenge travels the same way (`two-factor-challenge.ts`),
+    // and `Retry-After` says when a refused call is worth making again.
+    exposeHeaders: ['set-auth-token', 'set-two-factor-challenge', 'Retry-After'],
     // Every call carries headers a browser must ask about first. Letting it
     // remember the answer saves a round trip on each repeat of a call, and
     // saves this server the request. Two hours is the longest Chrome keeps one.
@@ -96,37 +100,43 @@ const MAINTENANCE_EXEMPT = (path: string) =>
 
 app.use('/api/v1/*', (c, next) => (MAINTENANCE_EXEMPT(c.req.path) ? next() : maintenanceGate(c, next)))
 
-const publicLimiter = rateLimiter({
-  windowMs: 60_000,
-  limit: 100,
-  keyGenerator: c => c.req.header('x-forwarded-for') ?? 'global',
-})
-const authedLimiter = rateLimiter({
-  windowMs: 60_000,
-  limit: 300,
-  keyGenerator: c =>
-    c.get('clientId') ?? c.get('staffUserId') ?? c.req.header('x-forwarded-for') ?? 'global',
-})
-
-// Tenant slug resolution is the one public route on *every* request path — the
-// frontend proxies call it per incoming Host header, server-side, so those calls
-// carry no `x-forwarded-for` and would all collapse into the single 'global'
-// bucket and 429 the whole platform under ordinary traffic. It gets its own,
-// much larger budget instead of an exemption.
+// Tenant slug resolution is the one public route on *every* request path: the
+// frontend proxies call it per incoming Host header, server-side, so one
+// address asks for every studio's visitors. It gets budgets of its own instead
+// of an exemption.
 const TENANT_LOOKUP_PREFIX = '/api/v1/public/tenants/by-slug/'
 const isTenantLookup = (path: string) => path.startsWith(TENANT_LOOKUP_PREFIX)
-const tenantLookupLimiter = rateLimiter({
-  windowMs: 60_000,
-  limit: 6_000,
-  keyGenerator: c => c.req.header('x-forwarded-for') ?? 'global',
-})
 
-app.use('/api/v1/public/*', (c, next) =>
-  isTenantLookup(c.req.path) ? tenantLookupLimiter(c, next) : publicLimiter(c, next),
-)
-app.use('/api/v1/me/*', authedLimiter)
-app.use('/api/v1/portal/*', authedLimiter)
-app.use('/api/v1/platform/*', authedLimiter)
+// What one address may ask for, before anything is read or a connection taken
+// (middleware/rate-limit.ts, where the numbers are explained). Each kind of
+// path has a budget of its own, so a busy timetable cannot use up the webhooks'.
+// Every path has one: whatever is not named here is counted as public. The
+// signed-in person's own budget comes after the auth middlewares, in the routes.
+const ADDRESS_LIMITS: ReadonlyArray<{ covers: (path: string) => boolean; limiter: MiddlewareHandler }> = [
+  {
+    covers: path => isTenantLookup(path) && isKnownSlug(path.slice(TENANT_LOOKUP_PREFIX.length)),
+    limiter: limitPerAddress(RATE_LIMITS.knownSlugPerAddress),
+  },
+  { covers: isTenantLookup, limiter: limitPerAddress(RATE_LIMITS.otherSlugPerAddress) },
+  { covers: path => path.startsWith('/api/v1/webhooks/'), limiter: limitPerAddress(RATE_LIMITS.webhookPerAddress) },
+  {
+    covers: path => Object.values(AUTH_BASE_PATH).some(base => path.startsWith(`${base}/`)),
+    limiter: limitPerAddress(RATE_LIMITS.authPerAddress),
+  },
+  {
+    covers: path => /^\/api\/v1\/(me|portal|platform)(\/|$)/.test(path),
+    limiter: limitPerAddress(RATE_LIMITS.signedInPerAddress),
+  },
+  // The host's own checks, which must be answered whatever else its address asked.
+  { covers: path => path === '/health' || path === '/api/v1/healthz', limiter: limitPerAddress(RATE_LIMITS.publicPerAddress) },
+  { covers: () => true, limiter: limitPerAddress(RATE_LIMITS.publicPerAddress) },
+]
+app.use('*', (c, next) => ADDRESS_LIMITS.find(kind => kind.covers(c.req.path))!.limiter(c, next))
+app.on('POST', '/api/v1/public/members/register', limitPerAddress(RATE_LIMITS.registrationPerAddress))
+
+// The whole body, before `resolveTenant` below takes a database connection for
+// the rest of the request: a connection never waits on a caller still sending.
+app.use('*', readRequestBody)
 
 // Which tenant is this request about? After the rate limiters, so a flood of
 // forged slugs is throttled before it reaches the lookup, and before the routes,
@@ -139,7 +149,7 @@ app.use('/api/v1/platform/*', authedLimiter)
 //     database is a liveness probe that fails a deploy for the wrong reason.
 //     (`/health` is the one that deliberately checks the database.)
 //   - the slug lookup reads only `tenants`, which carries no policy — and it
-//     sits on every request the frontends make, at a budget of 6,000/min, so
+//     sits on every request the frontends make, mostly answered from memory, so
 //     wrapping it would buy a transaction per page view for nothing.
 //   - the payment provider's webhook resolves its OWN tenant, off the signed
 //     body's payment intent (services/billing/webhook-handler.ts). Opening a

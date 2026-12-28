@@ -2,7 +2,7 @@ import './url'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { sql } from 'drizzle-orm'
-import postgres from 'postgres'
+import postgres, { type Sql, type TransactionSql } from 'postgres'
 import * as schema from './schema'
 import { keepPrepared } from './prepared'
 import { isRetryableAbort } from './retryable-abort'
@@ -34,8 +34,109 @@ if (!url) throw new Error('DATABASE_APP_URL is required')
  */
 const POOL_SIZE = 20
 
-const client = keepPrepared(postgres(url, { max: POOL_SIZE }))
+/**
+ * How long a connection may sit in an open transaction with nothing to do
+ * before Postgres ends it and takes back its locks. A backstop: the longest
+ * wait inside one is a call to a payment provider, 8 seconds a try and three
+ * tries at most (lib/outbound.ts), and an import works through its transaction
+ * without a pause.
+ */
+export const IDLE_IN_TRANSACTION_MS = 5 * 60_000
+
+const client = keepPrepared(
+  endedWithItsConnection(
+    postgres(url, { max: POOL_SIZE, connection: { idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS } }),
+  ),
+)
 const pool = drizzle(client, { schema })
+
+/**
+ * A transaction whose connection is lost is over, and so is everything its
+ * code still does with it.
+ *
+ * The driver fails the transaction at once, but the code inside it runs on, and
+ * the driver would send that code's next statement, and in the end its COMMIT
+ * or ROLLBACK, down the same connection once it is reopened: by then another
+ * transaction's, perhaps another studio's. So once the transaction has failed,
+ * its handle refuses statements, and its code never reports back to the driver.
+ */
+function endedWithItsConnection(sql: Sql): Sql {
+  type Work = (handle: TransactionSql) => unknown
+  type Opens = (...args: unknown[]) => Promise<unknown>
+  type State = { over: boolean }
+  const begin = sql.begin as unknown as Opens
+  const never = () => new Promise<never>(() => {})
+
+  /** `work`, whose outcome reaches the driver only while the transaction is still its own. */
+  const inside = (work: Work, state: State) => async (handle: TransactionSql) => {
+    try {
+      const result = await work(guarded(handle, state))
+      return state.over ? await never() : result
+    } catch (err) {
+      if (state.over) return never()
+      throw err
+    }
+  }
+
+  const guarded = (handle: TransactionSql, state: State): TransactionSql => {
+    const { unsafe } = handle
+    const savepoint = handle.savepoint as unknown as Opens
+    const refuseWhenOver = () => {
+      // Invariant: only code left running after its transaction failed gets here.
+      if (state.over) throw new Error('this transaction has already ended')
+    }
+    handle.unsafe = ((...args: Parameters<typeof unsafe>) => {
+      refuseWhenOver()
+      return unsafe(...args)
+    }) as typeof unsafe
+    handle.savepoint = (async (...args: unknown[]) => {
+      refuseWhenOver()
+      const work = inside(args.pop() as Work, state)
+      return savepoint(...args, work)
+    }) as unknown as TransactionSql['savepoint']
+    return handle
+  }
+
+  sql.begin = (async (...args: unknown[]) => {
+    const state = { over: false }
+    const work = inside(args.pop() as Work, state)
+    try {
+      return await begin(...args, work)
+    } catch (err) {
+      state.over = true
+      throw err
+    }
+  }) as unknown as Sql['begin']
+  return sql
+}
+
+/**
+ * Why the server must not run as the role it connected as, or null when it may.
+ *
+ * Row-Level Security does not apply to a superuser, to a role with BYPASSRLS,
+ * or to a table's owner (or a member of the owner's role) unless the table is
+ * forced. Every query would still succeed, so nothing else would say so.
+ */
+export async function appRoleProblem(sql: Sql = client): Promise<string | null> {
+  const [role] = await sql<{ name: string; superuser: boolean; bypasses: boolean; owns: string | null }[]>`
+    select r.rolname as name, r.rolsuper as superuser, r.rolbypassrls as bypasses,
+           (select min(c.relname) from pg_class c
+             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+               and pg_has_role(r.oid, c.relowner, 'USAGE')) as owns
+      from pg_roles r where r.rolname = current_user`
+  const wrong = role?.superuser
+    ? 'is a superuser'
+    : role?.bypasses
+      ? 'has BYPASSRLS'
+      : role?.owns
+        ? `owns tables (${role.owns})`
+        : null
+  if (!role || !wrong) return null
+  return (
+    `the server is connected to Postgres as ${role.name}, which ${wrong}: Row-Level Security would not apply to it. ` +
+    'DATABASE_APP_URL must name the booking_app role that `npm run db:migrate` provisions (src/db/roles.ts).'
+  )
+}
 
 type Db = PostgresJsDatabase<typeof schema>
 /** Work to run once the transaction a scope opened has committed. */

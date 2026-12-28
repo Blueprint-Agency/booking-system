@@ -15,8 +15,9 @@
  *
  * After the DB flip the target's Better Auth sessions at this studio are
  * deleted, in the same transaction, so they're booted from the portal
- * immediately. requireActiveStaff also blocks archived rows on the next request,
- * so that is defense-in-depth, not load-bearing.
+ * immediately, and so are the member sessions they opened by impersonating.
+ * requireActiveStaff and clientImpersonation also refuse archived rows on the
+ * next request, so that is defense-in-depth, not load-bearing.
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
@@ -36,7 +37,7 @@ import {
 } from '../leave/requests'
 import { ALL_INSTRUCTOR_PERMISSIONS, type InstructorPermission } from '../../db/enums'
 import { recordUpdate } from '../attention/updates'
-import { endStaffSessionsAt } from './auth-users'
+import { endImpersonationsBy, endStaffSessionsAt } from './auth-users'
 import {
   assertPermissionsTargetInstructor,
   ensureInstructorProfile,
@@ -165,6 +166,7 @@ export async function archiveStaff(input: ArchiveStaffInput): Promise<StaffUserR
   // with the flip. Only this studio's: their login at another studio is another
   // account (ADR 0006), untouched.
   await endStaffSessionsAt(db, tenantId, target.authUserId)
+  await endImpersonationsBy(db, tenantId, target.authUserId)
   // Archiving is how a staff member is blocked, so it is logged as one.
   await recordStaffAct({ tenantId, actorStaffId, kind: 'user_blocked', subjectUserId: target.authUserId, from: input.from })
 
@@ -431,6 +433,8 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
     if (!updated) throw new ConflictError('staff_update_failed')
     row = updated
   }
+  // Only an admin acts as a member, so the role takes those sessions with it.
+  if (changingRole && !isTopRank(row.role)) await endImpersonationsBy(db, tenantId, target.authUserId)
   // An Instructor's profile row is where their permissions live. A staff member
   // made an Instructor here gets one with the default, all three, unless they
   // already have one from before a promotion — that one is kept as it is. A

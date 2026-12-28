@@ -39,10 +39,28 @@ Range requests and conditional validators (`if-none-match`, `if-modified-since`)
 206 and 304 still work. Origin errors return a bare 404 or 502 with `no-store` — the origin's own
 body is dropped because it names the `r2.dev` host.
 
+**What it refuses.** Nothing below reaches the bucket.
+
+- **Staff documents: 404**, the answer for a key that holds nothing
+  (`docs/md/backend-architecture.md` § 6c).
+- **A key that could be read two ways: 400.** One with `..`, `//` or a leading slash, or that still
+  holds a percent sign, a question mark, a hash, a backslash or a control character once decoded.
+- **A query of the caller's own: 400.** An asset has one address, so one cached copy answers for it.
+  Nothing the apps build adds a query to a CDN address.
+
+Every answer carries `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; sandbox`, so a file opened on its own runs and loads
+nothing. Pictures and PDFs opened directly still display.
+
+`scripts/cdn-asset.test.mjs` tests it: `node --test scripts/cdn-asset.test.mjs`.
+
 ## Vercel setup
 
 Vercel project `booking-cdn`, Root Directory `cdn/`, serving `cdn.reservetoday.app` from the
 Production scope. `R2_ORIGIN` is the bucket's `pub-<hash>.r2.dev` URL.
+
+Deploy to a preview first and open a picture there: the function refuses any query but the one
+`vercel.json` writes, so a change in how the rewrite passes `key` would refuse every asset.
 
 No DNS record is needed: the zone's `*` ALIAS already resolves the name to Vercel, and attaching
 the domain to this project is what claims it. Vercel issues the certificate.

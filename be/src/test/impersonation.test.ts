@@ -253,6 +253,129 @@ describe('member impersonation', { skip: integrationTestsEnabled ? false : SKIP_
     )
   })
 
+  /** Every way the client pool is handed a session: the bearer header, however it is written, and the cookie. */
+  const presentations = (tenant: { slug: string }, token: string): Record<string, Record<string, string>> => {
+    const { Authorization: _, ...from } = memberApp(tenant, token)
+    return {
+      'signed bearer': { ...from, Authorization: `Bearer ${token}` },
+      'percent-encoded bearer': { ...from, Authorization: `Bearer ${encodeURIComponent(token)}` },
+      'lower-case bearer': { ...from, authorization: `bearer ${token}` },
+      'upper-case bearer, extra space': { ...from, AUTHORIZATION: `BEARER  ${token}` },
+      'unsigned bearer': { ...from, Authorization: `Bearer ${token.split('.')[0]}` },
+      cookie: { ...from, Cookie: `rt-client.session_token=${encodeURIComponent(token)}` },
+      'cookie beside a broken bearer': {
+        ...from,
+        Authorization: 'Bearer junk.junk',
+        Cookie: `rt-client.session_token=${encodeURIComponent(token)}`,
+      },
+    }
+  }
+
+  const clientSessions = (userId: string) =>
+    harness.db.select().from(schema.clientAuthSessions).where(eq(schema.clientAuthSessions.userId, userId))
+
+  test('AUTH-23 an impersonation session may read itself and sign out, and nothing else on the pool', async () => {
+    const member = await memberAt(one, admin.headers, at('fenced'))
+    const own = await harness.signInAs('client', member.email, one)
+    const { token } = await impersonate(admin.headers, member.id)
+
+    const refused: Array<[string, unknown?]> = [
+      ['/revoke-sessions', {}],
+      ['/revoke-other-sessions', {}],
+      ['/revoke-session', { token: 'any' }],
+      ['/update-user', { name: 'Someone Else' }],
+      ['/update-session', { userAgent: 'x' }],
+      ['/change-password', { currentPassword: 'x'.repeat(8), newPassword: 'y'.repeat(8) }],
+      ['/list-accounts'],
+      ['/sign-in/email', { email: member.email, password: 'whatever it is' }],
+    ]
+    for (const [how, headers] of Object.entries(presentations(one, token))) {
+      for (const [path, body] of refused) {
+        const res = await send(`/api/v1/auth/client${path}`, { body, headers: { ...headers, 'X-Forwarded-For': harnessAddress() } })
+        const text = await res.text()
+        assert.equal(res.status, 403, `${path} by ${how}: ${res.status} ${text}`)
+        assert.match(text, /impersonation_forbidden/, `${path} by ${how}`)
+      }
+    }
+    await expectStatus(await send('/api/v1/me', { headers: own }), 200)
+    const [user] = await harness.db.select().from(schema.clientAuthUsers).where(eq(schema.clientAuthUsers.id, member.authUserId!))
+    assert.equal(user!.name, 'Ada Lovelace', 'the member is as they were')
+
+    const read = await expectStatus(await send('/api/v1/auth/client/get-session', { headers: memberApp(one, token) }), 200)
+    assert.equal((read.user as { email: string }).email, member.email)
+    await expectStatus(await send('/api/v1/auth/client/sign-out', { body: {}, headers: memberApp(one, token) }), 200)
+  })
+
+  test("AUTH-23 a member's own session keeps the pool's endpoints", async () => {
+    const member = await memberAt(one, admin.headers, at('unfenced'))
+    const own = await harness.signInAs('client', member.email, one)
+    await expectStatus(await send('/api/v1/auth/client/revoke-other-sessions', { body: {}, headers: own }), 200)
+  })
+
+  test('AUTH-24 no read moves the end of an impersonation session, and past it the session is nobody', async () => {
+    const member = await memberAt(one, admin.headers, at('hour'))
+    const { token, grant } = await impersonate(admin.headers, member.id)
+    const [opened] = await clientSessions(member.authUserId!)
+    assert.ok(opened!.expiresAt.getTime() <= Date.now() + 60 * 60 * 1000, 'an hour at most')
+
+    await expectStatus(await send('/api/v1/me', { headers: memberApp(one, token, grant) }), 200)
+    for (const [how, headers] of Object.entries(presentations(one, token))) {
+      for (const query of ['', '?disableRefresh=false', '?disableRefresh=']) {
+        await expectStatus(await send(`/api/v1/auth/client/get-session${query}`, { headers }), 200)
+        const [now] = await clientSessions(member.authUserId!)
+        assert.deepEqual(now!.expiresAt, opened!.expiresAt, `${how}${query} moved it`)
+      }
+    }
+
+    await harness.db
+      .update(schema.clientAuthSessions)
+      .set({ expiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(schema.clientAuthSessions.id, opened!.id))
+    await expectStatus(await send('/api/v1/me', { headers: memberApp(one, token, grant) }), 401, 'invalid_token')
+  })
+
+  for (const [how, body, method, path] of [
+    ['archived', {}, 'POST', '/archive'],
+    ['made an instructor', { role: 'instructor' }, 'PATCH', ''],
+  ] as const) {
+    test(`AUTH-26 an admin who is ${how} is out of every member they were acting as; another admin is not`, async () => {
+      const leaving = await staffAt(one, at(`leaving-${method.toLowerCase()}`), 'admin')
+      const member = await memberAt(one, admin.headers, at(`left-${method.toLowerCase()}`))
+      const theirs = await impersonate(leaving.headers, member.id)
+      const others = await impersonate(admin.headers, member.id)
+      await expectStatus(await send('/api/v1/me', { headers: memberApp(one, theirs.token, theirs.grant) }), 200)
+
+      await expectStatus(
+        await send(`/api/v1/portal/admin/staff/${leaving.row.id}${path}`, { method, body, headers: admin.headers }),
+        200,
+      )
+      await expectStatus(await send('/api/v1/me', { headers: memberApp(one, theirs.token, theirs.grant) }), 401)
+      const left = await clientSessions(member.authUserId!)
+      assert.deepEqual(left.map(s => s.impersonatedBy), [admin.authUserId], 'only the other admin is still in')
+      await expectStatus(await send('/api/v1/me', { headers: memberApp(one, others.token, others.grant) }), 200)
+    })
+  }
+
+  test('AUTH-26 a grant is good only while its admin is an active admin of the studio, whatever became of the session', async () => {
+    const acting = await staffAt(one, at('acting'), 'admin')
+    const member = await memberAt(one, admin.headers, at('acted-on'))
+    const { token, grant } = await impersonate(acting.headers, member.id)
+    const set = (values: Partial<typeof schema.staffUsers.$inferInsert>) =>
+      harness.db.update(schema.staffUsers).set(values).where(eq(schema.staffUsers.id, acting.row.id))
+    const call = async () => send('/api/v1/me', { headers: memberApp(one, token, grant) })
+
+    for (const [out, back] of [
+      [{ status: 'archived' }, { status: 'active' }],
+      [{ role: 'instructor' }, { role: 'admin' }],
+      [{ deletedAt: new Date() }, { deletedAt: null }],
+    ] as const) {
+      await set(out)
+      await expectStatus(await call(), 401, 'impersonation_grant_mismatch')
+      await set(back)
+      await expectStatus(await call(), 200)
+    }
+  })
+
   test('an instructor may not impersonate', async () => {
     const member = await memberAt(one, admin.headers, at('instructor-tries'))
     await expectStatus(

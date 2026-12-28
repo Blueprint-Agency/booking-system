@@ -181,6 +181,9 @@ describe('impossible dates and times are refused', { skip: integrationTestsEnabl
   }
 
   async function send(who: Who, req: Req): Promise<{ status: number; body: any }> {
+    // One admin sends every surface every bad date, hundreds a minute, and a
+    // signed-in person's calls are counted whatever address they come from.
+    ;(await import('../middleware/rate-limit')).forgetSignedInCalls()
     const res = await harness.app.request(req.path, {
       method: req.method,
       headers: { ...headersOf(who), ...(req.body === undefined ? {} : { 'Content-Type': 'application/json' }) },

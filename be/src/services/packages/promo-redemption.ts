@@ -37,6 +37,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { reportError } from '../../shared/logger'
 import { toCents } from '../../shared/money'
 import { bestPrice, listActivePromotionsFor } from './promotions'
+import { countingWrongCodes } from './promo-attempts'
 import { tierEffectivePrice } from '../workshops/book'
 import {
   evaluatePromoCode,
@@ -91,6 +92,15 @@ function refuse(refusal: Parameters<typeof refusalMessage>[0], productName: stri
   })
 }
 
+/**
+ * How a code's row is held while its places are counted and claimed. It waits
+ * for itself and for an Admin's edit of the row, so claims take turns. It does
+ * not wait for a booking that only names the code: a paid workshop place writes
+ * one while holding the workshop's day, which a free place holding the code is
+ * waiting for (WSP-47).
+ */
+const CODE_LOCK = 'no key update'
+
 async function readCode(
   tx: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
   tenantId: string,
@@ -103,7 +113,7 @@ async function readCode(
     .where(
       and(eq(promoCodes.tenantId, tenantId), eq(promoCodes.code, normaliseCode(codeText))),
     )
-  const [code] = lock ? await q.for('update').limit(1) : await q.limit(1)
+  const [code] = lock ? await q.for(CODE_LOCK).limit(1) : await q.limit(1)
   if (!code) return null
   const [scope, redemptions] = await Promise.all([
     tx
@@ -199,7 +209,10 @@ export async function describeProduct(
  * contradicted by a refusal seconds later. It takes no Hold: a place is claimed
  * when checkout starts, not when a member types.
  */
-export async function previewPromoCode(input: RedemptionInput): Promise<AppliedPromoCode> {
+export const previewPromoCode = (input: RedemptionInput): Promise<AppliedPromoCode> =>
+  countingWrongCodes(input, () => readPreview(input))
+
+async function readPreview(input: RedemptionInput): Promise<AppliedPromoCode> {
   const found = await readCode(db, input.tenantId, input.codeText, false)
   const evaluated = evaluatePromoCode({
     code: found?.code ?? null,
@@ -231,11 +244,12 @@ export async function previewPromoCode(input: RedemptionInput): Promise<AppliedP
  * Which of the two it is, is read off the price rather than chosen by the
  * caller: choosing it twice is how the two checkout paths would come to disagree.
  */
-export async function applyPromoCode(input: RedemptionInput): Promise<AppliedPromoCode | null> {
-  if (toCents(input.basePriceSgd) > 0) return holdPromoCode(input)
-  await previewPromoCode(input)
-  return null
-}
+export const applyPromoCode = (input: RedemptionInput): Promise<AppliedPromoCode | null> =>
+  countingWrongCodes(input, async () => {
+    if (toCents(input.basePriceSgd) > 0) return holdPromoCode(input)
+    await readPreview(input)
+    return null
+  })
 
 /**
  * Claim a place. Run at the start of checkout, before the payment session
@@ -481,7 +495,7 @@ export async function reclaimPromoCodeHold(args: {
       .select({ id: promoCodes.id })
       .from(promoCodes)
       .where(and(eq(promoCodes.tenantId, tenantId), eq(promoCodes.id, promoCodeId)))
-      .for('update')
+      .for(CODE_LOCK)
     const [held] = await tx
       .select({ id: promoCodeRedemptions.id })
       .from(promoCodeRedemptions)

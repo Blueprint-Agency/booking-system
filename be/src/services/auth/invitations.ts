@@ -38,6 +38,7 @@ import { splitName, joinName } from '../../lib/name'
 import { emailWhen } from '../notifications/email-dates'
 import { tenantTimezone } from '../tenants/tenants'
 import { withLeaveFigures } from '../leave/requests'
+import { spendInboxOrThrow } from './anonymous-gate'
 import {
   ensureAuthUser,
   hasStaffPassword,
@@ -506,6 +507,9 @@ export async function inviteAdmin(input: InviteAdminInput): Promise<StaffInvitat
       invitedByStaffId: input.invitedByStaffId,
       ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
     })
+    // Last, so a refused invitation costs the inbox nothing, and inside the
+    // transaction, so one its inbox has no room for is not left behind unmailed.
+    spendInboxOrThrow(email)
     return invitation
   })
 
@@ -687,6 +691,7 @@ export async function resendInvitation(
   // whose expiry was pushed out but whose email could not be built is a link
   // that silently did not arrive.
   const portalUrl = await requireTenantUrl('portal', tenantId)
+  spendInboxOrThrow(inv.email)
 
   const [updated] = await db
     .update(staffInvitations)

@@ -107,6 +107,27 @@ describe('the ClassPass address', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal(after.counts.ignored, before.counts.ignored)
   })
 
+  test('CPS-166 a signed email counts as ClassPass’s, or Gmail’s, only when the one address its From holds is theirs, in the message’s own header too', async () => {
+    const { one } = harness.tenants
+    const receiveFrom = (from: string) => receive.receiveClassPassEmail(one.id, classPassEmail({ from }))
+    for (const from of [
+      '"<noreply@info.classpass.com>" <someone@example.test>',
+      'noreply@info.classpass.com <someone@example.test>',
+      'someone@example.test, ClassPass <noreply@info.classpass.com>',
+    ]) {
+      const kept = await receiveFrom(from)
+      assert.deepEqual([kept.outcome, kept.kind], ['refused', 'other'], from)
+    }
+    const gmail = gmailForwardingConfirmation({ from: '"<forwarding-noreply@google.com>" <someone@example.test>' })
+    assert.equal((await receive.receiveClassPassEmail(one.id, gmail)).outcome, 'refused')
+
+    const disagreeing = classPassEmail()
+    disagreeing.headers = { ...disagreeing.headers, from: 'Someone <someone@example.test>' }
+    assert.equal((await receive.receiveClassPassEmail(one.id, disagreeing)).outcome, 'refused')
+
+    assert.notEqual((await receiveFrom('"ClassPass, Inc." <noreply@info.classpass.com>')).outcome, 'refused')
+  })
+
   test('CPS-12 the same Message-ID twice is kept once', async () => {
     const { one } = harness.tenants
     const before = await settings.readClassPass(one.id)

@@ -215,6 +215,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     classTypeId?: string
     partner?: { kind: 'existing'; coClientId: string } | { kind: 'new'; name: string; email: string }
     slots?: { proposedDate: string; startTime: string; endTime: string }[]
+    message?: string
   }
 
   const submit = (at: Studio, who: Member, body: RequestBody) =>
@@ -228,6 +229,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
         clientPackageId: body.clientPackageId,
         slots: body.slots ?? [{ proposedDate, startTime: '09:00', endTime: '10:00' }],
         ...(body.partner ? { partner: body.partner } : {}),
+        ...(body.message ? { message: body.message } : {}),
       }),
     })
 
@@ -581,6 +583,33 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal(await sessionsLeft(solo), 10)
     assert.equal(await sessionsLeft(pair), 1)
     assert.equal(await sessionsLeft(classPass.id), 10)
+  })
+
+  test('PT-197 a request suggests at most ten times', async () => {
+    const wen = await member(one, 'Wen Many Times')
+    const packageId = await givePt(one, wen, '1on1')
+    const times = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ proposedDate, startTime: `${String(8 + i).padStart(2, '0')}:00`, endTime: `${String(9 + i).padStart(2, '0')}:00` }))
+    await expectStatus(await submit(one, wen, { sessionType: '1on1', clientPackageId: packageId, slots: times(11) }), 400)
+    assert.equal((await requestsOf(wen)).length, 0)
+    await expectStatus(await submit(one, wen, { sessionType: '1on1', clientPackageId: packageId, slots: times(10) }), 201)
+  })
+
+  test('PT-198 a member who has asked for and withdrawn ten private sessions in a day asks for no more that day; what the studio cancels counts for nothing', async () => {
+    const xan = await member(one, 'Xan Undecided')
+    const packageId = await givePt(one, xan, '1on1')
+    const ask = () => submit(one, xan, { sessionType: '1on1', clientPackageId: packageId })
+    await expectStatus(await adminCancel(adminAtOne, await requestOk(one, xan, { sessionType: '1on1', clientPackageId: packageId })), 200)
+    const standing = await requestOk(one, xan, { sessionType: '1on1', clientPackageId: packageId })
+    for (let i = 0; i < 10; i++) {
+      const { pt_request_id } = await expectStatus(await ask(), 201)
+      await expectStatus(await memberCancel(xan, pt_request_id), 200)
+    }
+    const left = await sessionsLeft(packageId)
+    const refused = await expectStatus(await ask(), 429)
+    assert.equal(refused.error, 'too_many_requests')
+    assert.equal(await sessionsLeft(packageId), left, 'nothing is spent')
+    await expectStatus(await memberCancel(xan, standing), 200)
   })
 
   test('PT-17 a 2on1 with no partner is refused', async () => {
@@ -1233,6 +1262,53 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal((await requestRow(theirs)).status, 'cancelled_after_scheduled')
     assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
     assert.equal(await sessionsLeft(packageId), left! + 1)
+  })
+
+  test('PT-195 an instructor who cancels a request that is not theirs is refused whatever has become of it, and one cancelling their own again changes nothing', async () => {
+    const uma = await member(one, 'Uma Coached')
+    const packageId = await givePt(one, uma, '1on1')
+    const ask = () => requestOk(one, uma, { sessionType: '1on1', clientPackageId: packageId, message: 'My knee is sore' })
+    const cancelled = await ask()
+    await scheduled(cancelled, { instructor: coachB })
+    await expectStatus(await adminCancel(adminAtOne, cancelled), 200)
+    const withdrawn = await ask()
+    await expectStatus(await adminCancel(adminAtOne, withdrawn), 200)
+    const attended = await ask()
+    await scheduled(attended, { instructor: coachB })
+    await harness.db.update(schema.ptRequests).set({ status: 'attended' }).where(eq(schema.ptRequests.id, attended))
+
+    for (const [what, requestId] of Object.entries({ cancelled, withdrawn, attended })) {
+      const refused = await expectStatus(await instructorCancel(coachA, requestId), 403)
+      assert.equal(refused.error, 'not_your_session', what)
+      assert.ok(!JSON.stringify(refused).includes('knee'), what)
+    }
+    const again = await expectStatus(await instructorCancel(coachB, cancelled), 200)
+    assert.equal(again.result.status, 'noop')
+  })
+
+  test('PT-196 a request’s message is read back by the member who wrote it, never by the partner, nor by one who has since left the session', async () => {
+    const vic = await member(one, 'Vic Writer')
+    const val = await member(one, 'Val Partner')
+    const packageId = await givePt(one, vic, '1on1')
+    const requestId = await requestOk(one, vic, { sessionType: '1on1', clientPackageId: packageId, message: 'My knee is sore' })
+    const sessionId = await scheduled(requestId)
+    const retype = async (body: object) =>
+      expectStatus(
+        await harness.app.request(`/api/v1/portal/admin/pt-sessions/sessions/${sessionId}`, {
+          method: 'PATCH',
+          headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        200,
+      )
+    const messageFor = async (who: Member) => (await myRequests(who)).find(r => r.id === requestId)?.message
+
+    await retype({ session_type: '2on1', co_client_id: val.clientId })
+    assert.equal(await messageFor(vic), 'My knee is sore')
+    assert.equal(await messageFor(val), null, 'the partner')
+    await retype({ session_type: '1on1' })
+    assert.equal(await messageFor(val), null, 'one who left still lists the session, without the message')
+    assert.equal(await messageFor(vic), 'My knee is sore')
   })
 
   test('PT-125 a staff cancel of a member’s scheduled session is recorded as the instructor’s or the admin’s, naming them', async () => {

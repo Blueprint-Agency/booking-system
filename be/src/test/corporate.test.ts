@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
@@ -454,6 +455,45 @@ describe('corporate packages, requests and sessions over HTTP', { skip: integrat
 
       assert.equal((await requestRow(requestId)).status, 'pending')
       assert.equal((await sessionsFrom(requestId)).length, 0)
+    })
+
+    test('CORP-22 a corporate session is held only at a Location of its own studio that is open, with or without a room, when scheduled and when moved', async () => {
+      const requestId = await request(memberAtOne)
+      const inNoRoom = (locationId: string): ScheduleBody => {
+        const { room_id: _, ...body } = at(hereAtOne, teacherC, slot())
+        return { ...body, location_id: locationId }
+      }
+      for (const locationId of [placeAtTwo.locationId, randomUUID()]) {
+        const res = await schedule(adminAtOne, requestId, inNoRoom(locationId))
+        assert.equal(res.status, 400, JSON.stringify(res.body))
+        assert.equal(res.body.error, 'invalid_location_id', 'another studio’s reads as one that does not exist')
+      }
+      assert.equal((await requestRow(requestId)).status, 'pending')
+      assert.equal((await sessionsFrom(requestId)).length, 0)
+
+      const booked = await schedule(adminAtOne, requestId, inNoRoom(elsewhereAtOne.locationId))
+      assert.equal(booked.status, 201, JSON.stringify(booked.body))
+      const [session] = await sessionsFrom(requestId)
+      const move = async (location_id: string) =>
+        json(await admin(`/corporate-sessions/${session!.id}`, adminAtOne, 'PATCH', { location_id }))
+      const moved = await move(placeAtTwo.locationId)
+      assert.equal(moved.status, 400, JSON.stringify(moved.body))
+      assert.equal(moved.body.error, 'invalid_location_id')
+      assert.equal((await sessionRow(session!.id)).locationId, elsewhereAtOne.locationId)
+
+      // Closed since: the session stays where it is, and no other is put there.
+      const close = (archivedAt: Date | null) =>
+        harness.db.update(schema.locations).set({ archivedAt }).where(eq(schema.locations.id, elsewhereAtOne.locationId))
+      await close(new Date())
+      try {
+        const kept = await move(elsewhereAtOne.locationId)
+        assert.equal(kept.status, 200, JSON.stringify(kept.body))
+        const another = await schedule(adminAtOne, await request(memberAtOne), inNoRoom(elsewhereAtOne.locationId))
+        assert.equal(another.body.error, 'invalid_location_id')
+      } finally {
+        await close(null)
+      }
+      assert.equal((await move(hereAtOne.locationId)).status, 200)
     })
 
     test('scheduling with the end before the start is refused', async () => {

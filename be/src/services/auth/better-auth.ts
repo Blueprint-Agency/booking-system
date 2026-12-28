@@ -2,9 +2,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, getIP } from 'better-auth/api'
-import { hashPassword } from 'better-auth/crypto'
+import { generateRandomString } from 'better-auth/crypto'
 import { bearer, emailOTP, twoFactor } from 'better-auth/plugins'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { currentTenantId, db } from '../../db'
 import * as schema from '../../db/schema/auth'
 import { clients } from '../../db/schema/identity'
@@ -16,8 +16,17 @@ import { PLATFORM_MAIL_FROM_NAME } from '../../lib/mailer'
 import { authAudit, recordAuthEvent } from './auth-events'
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './auth-users'
 import { acceptInvitationOnPasswordReset } from './invitations'
-import { verifyPoolPassword } from './password-hash'
-import { authRateLimit, emailRateLimit } from './rate-limit'
+import { anonymousGate, refusalError, spendInbox } from './anonymous-gate'
+import { hashPoolPassword, verifyPoolPassword } from './password-hash'
+import { authenticatorOnly, operatorSessionHooks, platformPoolDoor } from './operator-two-factor'
+import { poolLog } from './pool-log'
+import {
+  authRateLimit,
+  BUDGET_SPENT,
+  emailRateLimit,
+  PASSWORD_POOL_ADDRESS_SHARES,
+  PASSWORD_POOL_EMAIL_BUDGETS,
+} from './rate-limit'
 import { twoFactorChallengeHeader } from './two-factor-challenge'
 import {
   mailClientCode,
@@ -48,7 +57,8 @@ import {
  *                  TOTP, backup codes or an emailed code as the second factor.
  *                  No self sign-up: accounts are seeded or invited.
  *   - `platform` — the super portal, `/api/v1/auth/platform`. As staff, but on
- *                  a pool no studio can write to, and with no Tenant at all.
+ *                  a pool no studio can write to, with no Tenant at all, and
+ *                  with an authenticator app required (`operator-two-factor.ts`).
  *
  * **A studio-pool session carries its Tenant.** `client` and `staff` sign in on a
  * studio's hostname, inside the Tenant context `resolveTenant` opened, and the
@@ -85,6 +95,11 @@ export const AUTH_BASE_PATH: Record<AuthPool, string> = {
  */
 const tenantClaimField = {
   claimedTenantId: { type: 'string', required: false, input: false },
+} as const
+
+/** What a super portal session proved beyond the password, which no caller can set either. */
+const secondFactorField = {
+  secondFactor: { type: 'string', required: false, input: false },
 } as const
 
 /**
@@ -145,33 +160,63 @@ const CODE_DIGITS = 6
 /** How long a member's set-password link works: short, and once. */
 const MEMBER_LINK_TTL_SECONDS = 30 * 60
 
+/** All an impersonation session may call on the pool: what the member app needs to show it and to stop it. */
+const IMPERSONATION_PATHS = new Set(['/get-session', '/sign-out'])
+
 /**
- * Impersonation opens a real member session, so without this the admin
- * holding it could change the member's password — taking over the account
- * they were only meant to act in. A session with `impersonatedBy` is refused
- * the one endpoint that replaces a password; the reset link is not a session
- * act, and goes to the member's inbox.
+ * Impersonation opens a real member session, to act in the studio's app as the
+ * member, where every call carries a grant and every write is audited. The
+ * pool's own endpoints have neither: they are the member's account — their
+ * password, name and other sessions. So a session with `impersonatedBy` may
+ * read itself and sign out, and is refused every other path, whatever Better
+ * Auth adds later.
+ *
+ * A read never extends it: it ends with the grant it was opened with.
  */
-function impersonationKeepsPassword() {
+function impersonationFence() {
   return {
-    id: 'impersonation-keeps-password',
+    id: 'impersonation-fence',
     hooks: {
       before: [
         {
-          matcher: (ctx: { path?: string }) => ctx.path === '/change-password',
+          matcher: () => true,
           handler: createAuthMiddleware(async ctx => {
-            // Read through `readPoolSession`, not `getSessionFromCtx`: the bearer
-            // plugin's before-hook has not yet turned the token into a session
-            // cookie for the hooks that run beside it, so from here the request
-            // would look signed out.
-            const token = ctx.headers?.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]
-            const session = token ? await readPoolSession('client', token) : null
-            if (session?.impersonatedBy) throw new APIError('FORBIDDEN', { message: 'impersonation_forbidden' })
+            if (!(await namesImpersonation(ctx))) return
+            if (!IMPERSONATION_PATHS.has(ctx.path)) {
+              throw new APIError('FORBIDDEN', { message: 'impersonation_forbidden' })
+            }
+            if (ctx.path === '/get-session') return { context: { query: { ...ctx.query, disableRefresh: true } } }
           }),
         },
       ],
     },
   } satisfies BetterAuthPlugin
+}
+
+/**
+ * Does this request name a live impersonation session, in any place the pool
+ * reads a session from?
+ *
+ * Asked of the raw request, since the bearer plugin's before-hook has not yet
+ * turned the token into a cookie for the hooks that run beside it. Wider than
+ * what the pool accepts on purpose: the header's token is looked up whether or
+ * not its signature is good, and a cookie counts even beside a bearer token, so
+ * this never has to agree with the pool about which one wins.
+ */
+async function namesImpersonation(ctx: Parameters<Parameters<typeof createAuthMiddleware>[0]>[0]): Promise<boolean> {
+  const headers = ctx.request?.headers ?? ctx.headers
+  if (!headers) return false
+  const bearerToken = headers.get('authorization')?.match(/^bearer\s+(.+)$/i)?.[1]?.trim()
+  const cookieToken = headers.has('cookie')
+    ? await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret)
+    : null
+  const tokens = new Set([bearerToken && unescaped(bearerToken)?.split('.')[0], cookieToken])
+  for (const token of tokens) {
+    if (!token) continue
+    const session = await sessionRow('client', token)
+    if (session?.impersonatedBy && session.expiresAt.getTime() > Date.now()) return true
+  }
+  return false
 }
 
 /**
@@ -207,6 +252,16 @@ async function trustedOrigins(request?: Request): Promise<string[]> {
   return [...origins]
 }
 
+/**
+ * Endpoints no pool serves. `/list-sessions` answers with the tokens of a
+ * person's other sessions, and a token stays with the browser it was issued to:
+ * the portal lists sessions by id (`listSessionsAt`).
+ */
+const NO_POOL_ANSWERS = ['/list-sessions']
+
+/** A token is taken only as it was issued, with this server's signature. */
+const signedBearer = () => bearer({ requireSignature: true })
+
 /** What every pool shares: the secret, the host, the origins, bearer tokens. */
 function shared(pool: AuthPool) {
   return {
@@ -216,12 +271,25 @@ function shared(pool: AuthPool) {
     basePath: AUTH_BASE_PATH[pool],
     trustedOrigins,
     telemetry: { enabled: false },
+    logger: { log: poolLog(pool) },
+    // An error nobody expected comes out to the app's own handler, which logs it
+    // and answers 500. Kept in, the router prints it whole to the console. A
+    // refusal is answered as it always is.
+    onAPIError: { throw: true },
     // Code requests and sign-in attempts, per address per window.
     rateLimit: authRateLimit(),
     // Distinct cookie names per pool, so a browser that does hold a cookie from
     // one never presents it to another under the same name.
     advanced: {
       cookiePrefix: `rt-${pool}`,
+      // An IPv6 subscriber holds a whole /64, so that is what every limit and
+      // audit row counts as one address. Better Auth's default, said out loud.
+      ipAddress: { ipv6Subnet: 64 },
+      // Random, as Better Auth's own default is, but as a function: left to the
+      // default it derives an emailed code's row id from the address alone, and
+      // logins are per studio, so one person asking for a code at two studios
+      // would be two rows with one primary key.
+      database: { generateId: () => generateRandomString(32, 'a-z', 'A-Z', '0-9') },
       // Said out loud because Better Auth's default is `NODE_ENV === 'test'`:
       // left alone, the origin and redirect checks are on in production and off
       // under every test, so the suite would prove nothing about them.
@@ -260,14 +328,22 @@ const clientAuth = betterAuth({
     disableSignUp: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
-    password: { hash: hashPassword, verify: verifyPoolPassword },
+    password: { hash: hashPoolPassword, verify: verifyPoolPassword },
     resetPasswordTokenExpiresIn: MEMBER_LINK_TTL_SECONDS,
+    // A reset signs every device out, on every pool: it is what someone does
+    // who thinks another person is in. A member changing their password from
+    // their profile is not that, and stays signed in elsewhere.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => mailClientPasswordReset(user, url),
   },
   // The emailed code only proves an address at registration now: it no
   // longer signs anyone in, and the plugin's own password reset and email
   // change by code are not ours — a member's password is set through the link.
+  // Registering is also the one place a code is checked (`checkMemberCode`),
+  // which is where its attempts are counted one at a time.
   disabledPaths: [
+    ...NO_POOL_ANSWERS,
+    '/email-otp/check-verification-otp',
     '/sign-in/email-otp',
     '/email-otp/verify-email',
     '/email-otp/request-password-reset',
@@ -277,7 +353,9 @@ const clientAuth = betterAuth({
     '/email-otp/change-email',
   ],
   plugins: [
-    bearer(),
+    // First: a session it refuses has nothing else asked or spent for it.
+    impersonationFence(),
+    signedBearer(),
     emailOTP({
       otpLength: CODE_DIGITS,
       expiresIn: CODE_TTL_SECONDS,
@@ -289,14 +367,14 @@ const clientAuth = betterAuth({
       sendVerificationOTP: async ({ email, otp }) => mailClientCode(email, otp),
     }),
     emailRateLimit(currentTenantId),
-    impersonationKeepsPassword(),
+    anonymousGate(currentTenantId),
     authAudit('client'),
   ],
 })
 
 /**
- * The staff and platform pools differ only in their tables and in who words
- * their mail, so they are built by one function.
+ * The staff and platform pools differ in their tables, in who words their mail,
+ * and in the platform's required authenticator, so they are built by one function.
  */
 function passwordPool(
   pool: 'staff' | 'platform',
@@ -326,9 +404,9 @@ function passwordPool(
     user: { modelName: model('users') },
     session: {
       modelName: model('sessions'),
-      ...(studioPool ? { additionalFields: tenantClaimField } : {}),
+      additionalFields: studioPool ? tenantClaimField : secondFactorField,
     },
-    ...(studioPool ? { databaseHooks: stampTenantClaim } : {}),
+    databaseHooks: studioPool ? stampTenantClaim : operatorSessionHooks,
     account: { modelName: model('accounts') },
     verification: { modelName: model('verifications') },
     emailAndPassword: {
@@ -338,8 +416,9 @@ function passwordPool(
       disableSignUp: true,
       // Better Auth's hash for every new password; a bcrypt digest carried over
       // by the user import still verifies, so migrated staff keep theirs.
-      password: { hash: hashPassword, verify: verifyPoolPassword },
+      password: { hash: hashPoolPassword, verify: verifyPoolPassword },
       sendResetPassword: async ({ user, url }) => mail.passwordReset(user, url),
+      revokeSessionsOnPasswordReset: true,
       // A reset on a studio's portal where this person is still pending accepts
       // their invitation there — the link proved the inbox the invitation went to.
       ...(studioPool
@@ -351,8 +430,12 @@ function passwordPool(
           }
         : {}),
     },
+    disabledPaths: NO_POOL_ANSWERS,
     plugins: [
-      bearer(),
+      signedBearer(),
+      // Per email at this studio; the platform pool has no Tenant, so per operator.
+      emailRateLimit(currentTenantId, PASSWORD_POOL_EMAIL_BUDGETS, PASSWORD_POOL_ADDRESS_SHARES),
+      anonymousGate(currentTenantId),
       withTwoFactorTable(
         twoFactor({
           issuer: PLATFORM_MAIL_FROM_NAME,
@@ -360,7 +443,13 @@ function passwordPool(
             digits: CODE_DIGITS,
             period: CODE_TTL_SECONDS / 60,
             storeOTP: 'hashed',
-            sendOTP: async ({ user, otp }) => mail.twoFactorCode(user, otp),
+            // Not async: the plugin swallows a send that rejects, and a code that
+            // was never mailed must not be answered as one that was.
+            sendOTP: ({ user, otp }) => {
+              const refused = spendInbox(user.email)
+              if (refused) throw refusalError(refused)
+              return mail.twoFactorCode(user, otp)
+            },
           },
         }),
         model('twoFactors'),
@@ -368,6 +457,7 @@ function passwordPool(
       // The portals send no cookies, so the second-factor challenge rides a header
       // too. After the two-factor plugin, whose after-hook is what sets the cookie.
       twoFactorChallengeHeader(),
+      ...(studioPool ? [] : [authenticatorOnly()]),
       // Last: it has to see the session the two-factor plugin leaves, not the one it deletes.
       authAudit(pool),
     ],
@@ -425,7 +515,23 @@ export type AuthPoolHandler = { handler: (request: Request) => Promise<Response>
 export const authPools: Record<AuthPool, AuthPoolHandler> = {
   client: clientAuth,
   staff: staffAuth,
-  platform: platformAuth,
+  platform: platformPoolDoor(platformAuth, AUTH_BASE_PATH.platform),
+}
+
+type CodeCheck = (input: { headers: Headers; body: { code: string } }) => Promise<unknown>
+
+/**
+ * The platform pool's codes, for a signed-in operator setting up or using their
+ * authenticator (`operator-two-factor-setup.ts`). `headers` carry their session.
+ * Called in-process, so no limit applies here but the caller's; a refusal is
+ * thrown as Better Auth's `APIError`, and filed in the sign-in log.
+ */
+export const operatorCodes = {
+  mail: platformAuth.api.sendTwoFactorOTP as unknown as (input: { headers: Headers }) => Promise<unknown>,
+  checkMailed: platformAuth.api.verifyTwoFactorOTP as unknown as CodeCheck,
+  checkAuthenticator: platformAuth.api.verifyTOTP as unknown as CodeCheck,
+  /** What the pool encrypts a stored authenticator and its backup codes with. */
+  secret: async () => (await platformAuth.$context).secretConfig,
 }
 
 /** A signed-in session, as a middleware needs it. */
@@ -458,19 +564,25 @@ const poolContexts: Record<AuthPool, PoolContext> = {
   platform: platformAuth.$context as unknown as PoolContext,
 }
 
-/** `<token>.<signature>`, as `set-auth-token` hands it out: the token, if the signature is this server's. */
-function signedToken(bearerToken: string, secret: string): string | null {
-  let value: string
+/** `value` percent-decoded, or null when it cannot be. */
+function unescaped(value: string): string | null {
   try {
-    value = decodeURIComponent(bearerToken)
+    return decodeURIComponent(value)
   } catch {
     return null
   }
-  const [token, signature, ...rest] = value.split('.')
+}
+
+/** This server's signature of a session token, as Better Auth writes one. */
+const signatureOf = (token: string, secret: string) => createHmac('sha256', secret).update(token).digest('base64')
+
+/** `<token>.<signature>`, as `set-auth-token` hands it out: the token, if the signature is this server's. */
+function signedToken(bearerToken: string, secret: string): string | null {
+  const [token, signature, ...rest] = unescaped(bearerToken)?.split('.') ?? []
   if (!token || !signature || rest.length > 0) return null
   // The written forms are compared, not the bytes they decode to: a decoder
   // forgives missing padding and stray characters, and Better Auth does not.
-  const expected = Buffer.from(createHmac('sha256', secret).update(token).digest('base64'))
+  const expected = Buffer.from(signatureOf(token, secret))
   const given = Buffer.from(signature)
   return given.length === expected.length && timingSafeEqual(given, expected) ? token : null
 }
@@ -513,6 +625,8 @@ async function sessionRow(pool: AuthPool, token: string): Promise<(PoolSession &
  * to what Better Auth would say yes to without writing anything: this server's
  * signature, a row in this pool, not expired and not yet due its daily
  * extension. Everything else, every refusal included, stays Better Auth's.
+ *
+ * An impersonation session is never due one: it lives as long as its grant.
  */
 async function readSessionInGoodStanding(pool: AuthPool, bearerToken: string): Promise<PoolSession | null> {
   const { secret, sessionConfig } = await poolContexts[pool]
@@ -522,8 +636,10 @@ async function readSessionInGoodStanding(pool: AuthPool, bearerToken: string): P
   if (!row) return null
   const { expiresAt, ...session } = row
   const now = Date.now()
+  if (expiresAt.getTime() <= now) return null
+  if (session.impersonatedBy) return session
   const extendFrom = expiresAt.getTime() - (sessionConfig.expiresIn - sessionConfig.updateAge) * 1000
-  return expiresAt.getTime() > now && extendFrom > now ? session : null
+  return extendFrom > now ? session : null
 }
 
 /**
@@ -603,7 +719,8 @@ export async function openImpersonationSession(input: {
     ip: getIP(input.from, context.options),
     userAgent: input.from.get('user-agent'),
   })
-  return { token: session.token }
+  // Signed as `set-auth-token` would hand it out, since no endpoint ran to do it.
+  return { token: `${session.token}.${signatureOf(session.token, context.secret)}` }
 }
 
 /**
@@ -625,8 +742,15 @@ export async function requestAddress(from: Headers): Promise<{ ip: string | null
  * request is made as from the studio's own portal (`portalUrl`), which is where
  * the link lands, inside the caller's Tenant context, which is whose copy words
  * the mail. The admin's address and user agent go with it.
+ *
+ * `email_budget_spent` when this email has been mailed its share of links
+ * already; every other refusal throws.
  */
-export async function mailStaffSetPasswordLink(from: Headers, email: string, portalUrl: string): Promise<void> {
+export async function mailStaffSetPasswordLink(
+  from: Headers,
+  email: string,
+  portalUrl: string,
+): Promise<'requested' | 'email_budget_spent'> {
   const origin = new URL(portalUrl).origin
   const headers = new Headers({ 'content-type': 'application/json', origin })
   // The admin's address and agent; not their Origin or Tenant header, which the portal URL stands in for.
@@ -641,7 +765,9 @@ export async function mailStaffSetPasswordLink(from: Headers, email: string, por
       body: JSON.stringify({ email, redirectTo: `${origin}/login` }),
     }),
   )
-  if (!res.ok) await refusePasswordLink('staff', res)
+  if (res.ok) return 'requested'
+  if (res.status === 429 && (await res.clone().text()).includes(BUDGET_SPENT)) return 'email_budget_spent'
+  return refusePasswordLink('staff', res)
 }
 
 /**
@@ -693,8 +819,14 @@ type MemberCodeRefusal = 'INVALID_OTP' | 'OTP_EXPIRED' | 'TOO_MANY_ATTEMPTS'
  * "User not found" is a yes. Better Auth checks the code first and the user
  * second, and a code for an address with no account yet is exactly what
  * registration holds.
+ *
+ * One check at a time per email and studio. Better Auth reads the attempts and
+ * writes them back separately, so the lock is what makes each wrong guess
+ * count; it is held until the request commits, when the next one can read it.
  */
 export async function checkMemberCode(email: string, otp: string): Promise<MemberCodeRefusal | null> {
+  const lock = `member-code|${currentTenantId() ?? ''}|${email.trim().toLowerCase()}`
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`)
   try {
     await clientAuth.api.checkVerificationOTP({ body: { email, otp, type: 'sign-in' } })
     return null

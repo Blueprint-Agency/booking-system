@@ -74,6 +74,8 @@ out["billing"] = ids("select b.id from client_billing_details b join clients c o
                      " where c.auth_user_id like 'bench-user-%' order by substring(c.auth_user_id from 12)::int")
 out["locationId"] = ids("select location_id from classes limit 1")[0]
 out["classes"] = ids("select id from classes where capacity_online=5000 order by starts_at limit 40")
+# seed.sql writes the sessions; the API takes a session's token only with its signature.
+out["authSecret"] = next(l.strip().split("=", 1)[1] for l in open("env") if l.startswith("BETTER_AUTH_SECRET="))
 json.dump(out, open("studio.json", "w"))
 print(len(out["billing"]), "members who can sign in and buy,", len(out["classes"]), "classes to rush")
 PY

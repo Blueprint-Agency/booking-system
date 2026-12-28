@@ -1,16 +1,18 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Link } from "@/components/ui/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { TwoFactorSetup } from "@/components/platform/two-factor-setup";
 import { Button } from "@/components/ui";
 import { signOutPortal, usePortalSession } from "@/lib/portal-auth";
+import { currentSetupStep, goToSetupStep, onSetupStep } from "@/lib/two-factor-setup";
 
 /**
  * Chrome for the super portal, and its sign-in gate.
  *
- * One bar, with links to its two pages: the studio list, and the platform-wide
- * Maintenance switch. It looks deliberately unlike a studio's portal — this is
+ * One bar, with links to its pages: the studio list, the platform-wide
+ * Maintenance switch, and the operator's own two-factor. It looks deliberately unlike a studio's portal — this is
  * the surface where a studio can be suspended, and the operator should never be
  * a moment's confusion away from thinking they are inside one.
  *
@@ -19,10 +21,14 @@ import { signOutPortal, usePortalSession } from "@/lib/portal-auth";
  * visitor with none is sent to `/login` from here, remembering where they were
  * going. Whether a session may *use* the super portal is the backend's call
  * (`PLATFORM_ADMIN_EMAIL`), and the page renders its refusal.
+ *
+ * One refusal is the shell's: an operator with no authenticator app yet is
+ * shown how to set one up, in place of whichever page heard it.
  */
 const NAV = [
   { href: "/platform", label: "Studios" },
   { href: "/platform/maintenance", label: "Maintenance" },
+  { href: "/platform/two-factor", label: "Two-factor" },
 ];
 
 export function PlatformShell({ children }: { children: React.ReactNode }) {
@@ -30,9 +36,17 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const isSignedIn = session !== null;
+  const setupStep = useSyncExternalStore(onSetupStep, currentSetupStep, () => null);
+
+  // This session cannot be set up, only replaced. Signing out sends them to `/login` below.
+  useEffect(() => {
+    if (isSignedIn && setupStep === "sign_in") void signOutPortal();
+  }, [isSignedIn, setupStep]);
 
   useEffect(() => {
     if (!isLoaded || isSignedIn) return;
+    // The next session has its own place in the setup, if any.
+    goToSetupStep(null);
     const next = `${pathname ?? ""}${window.location.search}`;
     router.replace(`/login?next=${encodeURIComponent(next)}`);
     // `pathname` is read, not watched: this runs when the session changes.
@@ -42,13 +56,13 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-paper">
       <header className="flex items-center justify-between gap-4 border-b border-border bg-ink px-4 py-3 text-paper sm:px-6">
-        <div className="flex min-w-0 items-center gap-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
           <div className="min-w-0">
             <p className="text-sm font-semibold tracking-tight">ReserveToday</p>
             <p className="text-xs text-paper/70">Super portal — platform administration</p>
           </div>
-          {session && (
-            <nav className="flex items-center gap-1 text-sm" aria-label="Super portal">
+          {session && !setupStep && (
+            <nav className="flex items-center gap-1 whitespace-nowrap text-sm" aria-label="Super portal">
               {NAV.map(item => {
                 const active = item.href === "/platform" ? pathname === item.href : pathname?.startsWith(item.href);
                 return (
@@ -83,8 +97,10 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
         )}
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        {session ? (
+        {session && !setupStep ? (
           children
+        ) : session && setupStep !== null && setupStep !== "sign_in" ? (
+          <TwoFactorSetup step={setupStep} email={session.email} />
         ) : (
           <div className="flex justify-center py-16">
             <Loader2 className="h-5 w-5 animate-spin text-muted" />

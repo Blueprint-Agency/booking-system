@@ -1789,8 +1789,16 @@ async function abandonPurchase(
   // restated to the last card alone.
   const returnedSgd = toSgd(amountReturnedCents(payments) - partsReturnedCents(payments))
 
-  if (!(await markPurchaseAbandoned(tenantId, purchase.id))) return
+  if (await markPurchaseAbandoned(tenantId, purchase.id)) await mailMoneyReturned(tenantId, purchase, returnedSgd)
+}
 
+/**
+ * Tell the member a Purchase that granted nothing is closed and `returnedSgd`
+ * is theirs again. For the caller whose `markPurchaseAbandoned` closed it, and
+ * nobody else: that write is what makes this one email. It leaves once the
+ * transaction has committed.
+ */
+export async function mailMoneyReturned(tenantId: string, purchase: PurchaseRow, returnedSgd: string): Promise<void> {
   // The money has gone back and the Purchase is closed; the only thing left is
   // telling the member, and a member permanently deleted is not there to
   // be told. The sale survives them with their identity removed, so there is no

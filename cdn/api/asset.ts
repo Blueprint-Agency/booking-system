@@ -24,7 +24,28 @@ const CACHE_CONTROL = 'public, max-age=31536000, immutable'
 const AVATAR = /^t\/[^/]+\/avatars\//
 const AVATAR_CACHE_CONTROL = 'public, max-age=86400'
 
+// Staff documents are not public: the portal reads them through signed URLs,
+// never through here. Matched as a whole path segment, wherever it is.
+const PRIVATE_FOLDERS = new Set(['supporting-documents', 'medical-certificates'])
+
+// `searchParams` has decoded the key once. One that still holds a percent sign,
+// a question mark, a hash, a backslash or a control character is a key the
+// bucket's URL would read differently from the checks below, and none the
+// backend writes has any.
+const AMBIGUOUS = /[%?#\\\u0000-\u001f\u007f]/
+
+/** On every answer: an asset is the type it says it is, and opened on its own it runs and loads nothing. */
+function harden(res: Response): Response {
+  res.headers.set('x-content-type-options', 'nosniff')
+  res.headers.set('content-security-policy', "default-src 'none'; sandbox")
+  return res
+}
+
 export default async function handler(req: Request): Promise<Response> {
+  return harden(await serve(req))
+}
+
+async function serve(req: Request): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
   }
@@ -35,14 +56,26 @@ export default async function handler(req: Request): Promise<Response> {
     return new Response('Asset origin not configured', { status: 503 })
   }
 
-  const key = new URL(req.url).searchParams.get('key')
+  const params = new URL(req.url).searchParams
+  const key = params.get('key')
   if (!key) return new Response('Not Found', { status: 404 })
+
+  // An asset has one address, so that one cached copy answers for it. `key` is
+  // the rewrite's own (`vercel.json`); a query a caller adds would make another
+  // address for the same object, each fetched from the bucket anew.
+  let count = 0
+  params.forEach(() => count++)
+  if (count > 1) return new Response('Bad Request', { status: 400 })
 
   // The key lands in a URL path, so anything that could climb out of the
   // bucket prefix or re-target the origin is refused rather than normalised —
   // there is no legitimate key containing these.
-  if (key.startsWith('/') || key.includes('..') || key.includes('//')) {
+  if (key.startsWith('/') || key.includes('..') || key.includes('//') || AMBIGUOUS.test(key)) {
     return new Response('Bad Request', { status: 400 })
+  }
+  // The same answer as a key that holds nothing.
+  if (key.split('/').some(segment => PRIVATE_FOLDERS.has(segment.toLowerCase()))) {
+    return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } })
   }
 
   const upstream = await fetch(`${ORIGIN.replace(/\/$/, '')}/${key}`, {

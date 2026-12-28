@@ -2,7 +2,7 @@
 // environment has to be in place when they are evaluated. See ./environment.
 import { APP_ROLE_NAME, APP_ROLE_TEST_PASSWORD, TEST_DATABASE_URL, SKIP_REASON } from './environment'
 import { randomUUID } from 'node:crypto'
-import { after } from 'node:test'
+import { after, beforeEach } from 'node:test'
 import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -13,6 +13,7 @@ import * as schema from '../db/schema'
 import { APP_ROLE, ensureAppRole, ensureTenantIsolation } from '../db/roles'
 import { TENANT_ONE_ID, SECOND_TENANT_ID } from '../db/schema/tenancy'
 import { TENANT_ONE_SLUG, SECOND_TENANT_SLUG } from '../db/seed/provisioning'
+import { signInOperator } from './operator-sign-in'
 // Type-only: loading the auth module itself before `stubEnvironment` would fail.
 import type { AuthPool } from '../services/auth/better-auth'
 
@@ -120,7 +121,8 @@ export const frontendOrigin = (pool: AuthPool, tenant: { slug: string } | null):
  * to prove), then signs in with it over HTTP.
  *
  * Every step goes through the app, so the session is stamped by the same hook a
- * real sign-in is. What it does not do is link the auth user to a `clients` or
+ * real sign-in is. An operator's first sign-in is therefore a real enrolment
+ * (`operator-sign-in.ts`), and the ones after it use the authenticator. What it does not do is link the auth user to a `clients` or
  * `staff_users` row: which rows a person has is the test's fixture to state.
  */
 async function signInAs(
@@ -140,15 +142,27 @@ async function signInAs(
     pool === 'platform'
       ? { Origin: origin, 'X-Forwarded-For': forwardedFor }
       : { Origin: origin, 'X-Tenant-Slug': tenant!.slug, 'X-Forwarded-For': forwardedFor }
-  const post = (path: string, body: unknown) =>
-    app.request(`/api/v1/auth/${pool}${path}`, {
+  const post = async (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    app.request(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...fromFrontend },
+      headers: { 'Content-Type': 'application/json', ...fromFrontend, ...headers },
       body: JSON.stringify(body),
     })
 
   await ensureCredential(db, pool, email, tenant)
-  const signedIn = await post('/sign-in/email', { email, password: HARNESS_PASSWORD })
+  if (pool === 'platform') {
+    const { discardedMail } = await import('../lib/mailer')
+    const operator = await signInOperator({
+      post,
+      mail: discardedMail,
+      email,
+      password: HARNESS_PASSWORD,
+      key: operatorKeys.get(email),
+    })
+    operatorKeys.set(email, operator.key)
+    return { ...fromFrontend, Authorization: `Bearer ${operator.token}` }
+  }
+  const signedIn = await post(`/api/v1/auth/${pool}/sign-in/email`, { email, password: HARNESS_PASSWORD })
 
   const token = signedIn.headers.get('set-auth-token')
   if (signedIn.status !== 200 || !token) {
@@ -156,6 +170,9 @@ async function signInAs(
   }
   return { ...fromFrontend, Authorization: `Bearer ${token}` }
 }
+
+/** The authenticator each operator set up at their first sign-in here, as their phone would keep it. */
+const operatorKeys = new Map<string, string | null>()
 
 /**
  * A client address no other request in this process has used: one from the
@@ -266,6 +283,7 @@ type Shared = {
   setClock: (next: (() => Date) | null) => void
   useLogDestination: (destination: { write: (line: string) => void }) => void
   /** Put back the in-process memos, seams and kept mail a fresh process would start with. */
+  forgetSignedInCalls: () => void
   forgetCaches: () => void
 }
 
@@ -365,6 +383,8 @@ async function setUpOn(client: Shared['client']): Promise<Shared> {
   const { now, setClock } = await import('../lib/clock')
   const { forgetCachedTenants } = await import('../services/tenants/tenants')
   const { forgetCachedMailIdentity } = await import('../services/tenants/mail-identity')
+  const { forgetAnonymousBudgets } = await import('../services/auth/anonymous-gate')
+  const { forgetSignedInCalls } = await import('../middleware/rate-limit')
   const { setProviderCredentialsLoader } = await import('../services/billing/provider-credentials')
   const { setStripeFactory } = await import('../lib/stripe')
   const { discardedMail } = await import('../lib/mailer')
@@ -378,9 +398,12 @@ async function setUpOn(client: Shared['client']): Promise<Shared> {
     now,
     setClock,
     useLogDestination,
+    forgetSignedInCalls,
     forgetCaches: () => {
       forgetCachedTenants()
       forgetCachedMailIdentity()
+      // The day's sign-up and mail limits, which are per process.
+      forgetAnonymousBudgets()
       // Both put the real one back and clear their memo.
       setProviderCredentialsLoader(null)
       setStripeFactory(null)
@@ -421,6 +444,15 @@ async function tearDown(): Promise<void> {
 after(async () => {
   runOver = true
   if (openFiles === 0) await tearDown()
+})
+
+/**
+ * Each test starts with every signed-in person's calls uncounted: a file's one
+ * admin makes in a minute what a person does in an hour, and more of it the
+ * faster the machine. Within a test the limits hold as they do live.
+ */
+beforeEach(async () => {
+  if (shared) (await shared).forgetSignedInCalls()
 })
 
 /**
