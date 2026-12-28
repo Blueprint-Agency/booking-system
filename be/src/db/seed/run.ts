@@ -1,6 +1,7 @@
 import '../url'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
+import { serializeError } from '../../shared/log-error'
 import * as schema from '../schema'
 import { seedPlatformAdmins } from './platform-admin'
 
@@ -45,6 +46,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('[seed] failed:', err)
+  console.error('[seed] failed:', serializeError(err))
   process.exit(1)
 })

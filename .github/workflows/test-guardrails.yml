@@ -32,6 +32,12 @@ jobs:
       - name: Scenario Inventory traces to tests
         run: node scripts/check-scenarios.mjs
 
+      # A new migration only adds, or says why it may take something away
+      # (be/src/db/migrations/README.md, rule 0). Reads the files, so it takes no
+      # time and needs no database.
+      - name: Migrations only add
+        run: node scripts/check-migrations.mjs
+
   # The journeys themselves run in e2e-local.yml. Listing
   # them needs nothing, and is enough to see what a PR did to them.
   e2e:

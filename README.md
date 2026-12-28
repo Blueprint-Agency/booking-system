@@ -46,6 +46,7 @@ make dev
 | `make dev` | Start all 3 apps in dev mode (parallel) |
 | `make install` | Install dependencies for all 3 apps (parallel) |
 | `make build` | Build all 3 apps (parallel) |
+| `make preflight` | Run CI's checks for the apps you changed (optional; needs Docker) |
 
 ### Database
 

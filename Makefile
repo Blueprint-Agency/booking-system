@@ -1,4 +1,10 @@
-.PHONY: dev start urls install build studio init reset generate up down migrate ensure-db seed
+.PHONY: dev start urls install build studio init reset generate up down migrate ensure-db seed preflight
+
+# What CI will say about this checkout, without a push: optional, and needs only
+# Docker. Checks the apps changed since origin/staging. ALL=1 checks every app;
+# JOURNEYS=1 runs the browser journeys too. See scripts/preflight.mjs.
+preflight:
+	node scripts/preflight.mjs $(if $(ALL),--all) $(if $(JOURNEYS),--journeys)
 
 dev: urls
 	(cd fe-client && npm run dev) & \

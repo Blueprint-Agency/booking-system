@@ -49,4 +49,13 @@ describe('auth bootstrap seeds', { skip: integrationTestsEnabled ? false : SKIP_
       .where(eq(schema.staffAuthUsers.email, OPERATOR))
     assert.equal(inStaffPool.length, 0, 'an operator is never provisioned into a studio pool')
   })
+
+  test('what the seed prints, in a deploy’s public log, holds no address', async t => {
+    const { seedPlatformAdmins } = await import('../db/seed/platform-admin')
+    const log = t.mock.method(console, 'log', () => {})
+    await seedPlatformAdmins(harness.db)
+    const printed = log.mock.calls.map(call => call.arguments.join(' ')).join('\n')
+    assert.match(printed, /platform admin 1 of 1 present/)
+    assert.doesNotMatch(printed, /@/)
+  })
 })

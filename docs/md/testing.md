@@ -26,6 +26,14 @@ seven minutes of tests on one machine (18 on a Windows laptop; CI slices it acro
 CI). That is the run that predicts CI's (below). CI runs the whole suite on every PR, in the merge
 queue and on every push.
 
+**Or everything CI checks, in one command: `make preflight`** (`scripts/preflight.mjs`). It checks the
+apps changed since `origin/staging`: types, tests, the schema against the migrations, the repo
+scripts, and the frontends' production builds. `ALL=1` checks every app, and `JOURNEYS=1` runs the
+browser journeys too. It needs Docker and nothing else set up: it runs the backend suite in slices
+side by side, each on a throwaway Postgres in memory, as CI does, and finds nvm's Node 22 by itself
+when the shell is on another. It is optional. CI runs all of it again, so skip it when a pull
+request's own answer is soon enough.
+
 **One test database per checkout.** In a new checkout or worktree, run `npm run test:db` in `be/`
 once. It creates `reservetoday-test-<checkout folder>` on the local Postgres named by `be/.env`,
 and fills in `TEST_DATABASE_URL` there if it is blank. The harness migrates and seeds that database
