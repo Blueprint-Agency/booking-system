@@ -97,3 +97,14 @@ export async function liveProblems(input: LiveCheckOptions): Promise<{ checked: 
   }
   return { checked: all.length, problems }
 }
+
+/**
+ * Of the problems found `now`, the ones that what this check printed `before`
+ * does not already have. A studio whose setup lacks something is no fault of
+ * the deploy, and going back would not mend it.
+ */
+export function newProblems(before: string, now: string[]): string[] {
+  const about = (line: string) => line.replace(/^live-check: /, '').replace(/: (answered \d|no answer).*$/, '')
+  const already = new Set(before.split('\n').map(line => about(line.trim())))
+  return now.filter(why => !already.has(about(why)))
+}

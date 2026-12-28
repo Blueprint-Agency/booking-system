@@ -1054,6 +1054,13 @@ jobs:
               echo "Aborting deploy — existing container left running."
               exit 1
             fi
+            # What is wrong with the live API already, asked from the new image while
+            # the old server still answers. The check after going live is not failed
+            # for it: a studio not set up yet is no reason to go back.
+            wrong_before=
+            if [ "${{ env.ENV_NAME }}" = prod ]; then
+              wrong_before=$(timeout -k 5 60 docker exec "$SMOKE" npm run -s live-check 2>&1) || echo "Wrong before this deploy: $wrong_before"
+            fi
             docker rm -f "$SMOKE" >/dev/null 2>&1 || true
             echo "Smoke test passed."
 
@@ -1087,7 +1094,7 @@ jobs:
               docker compose up -d --remove-orphans --wait --wait-timeout 90 || return 1
               [ "${{ env.ENV_NAME }}" = prod ] || return 0
               # A server that hangs must not outlast this job: killed with it, nothing would roll back.
-              timeout -k 5 120 docker exec booking-be-prod npm run -s live-check
+              timeout -k 5 120 docker exec -e LIVE_CHECK_BEFORE="$wrong_before" booking-be-prod npm run -s live-check
             }
             if ! went_live; then
               # Back to the build before it, which has run on this schema: in its

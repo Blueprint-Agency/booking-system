@@ -80,4 +80,17 @@ describe('the check after going live', { skip: integrationTestsEnabled ? false :
     )
     assert.deepEqual(problems, [])
   })
+
+  test('what was already wrong before the deploy is not held against it, and anything else is', async () => {
+    const { newProblems } = await import('../live-check/check')
+    const before = 'live-check: studio 1: classes: answered 404, not 200\nlive-check: health: answered 200 without `db`\nlive-check: 2 wrong\n'
+    const now = [
+      'health: no answer (TimeoutError)',
+      'studio 1: classes: answered 500, not 200',
+      'studio 1: class-types: answered 500, not 200',
+      'studio 2: classes: answered 404, not 200',
+    ]
+    assert.deepEqual(newProblems(before, now), now.slice(2))
+    assert.deepEqual(newProblems('', now), now)
+  })
 })

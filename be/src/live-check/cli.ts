@@ -2,7 +2,7 @@ import { closeDb } from '../db'
 import { env } from '../env'
 import { effectiveStatus } from '../services/tenants/term-dates'
 import { listTenants } from '../services/tenants/tenants'
-import { liveProblems } from './check'
+import { liveProblems, newProblems } from './check'
 
 /**
  * `npm run -s live-check`, inside the running server's container: checks the
@@ -18,8 +18,13 @@ async function main(): Promise<number> {
   const open = (await listTenants()).filter(t => effectiveStatus(t) === 'active').slice(0, MOST_STUDIOS)
   const { problems } = await liveProblems({ api: env.BETTER_AUTH_URL, slugs: open.map(t => t.slug) })
   for (const why of problems) console.error(`live-check: ${why}`)
-  console.log(problems.length ? `live-check: ${problems.length} wrong` : 'live-check: all as it should be')
-  return problems.length ? 1 : 0
+  // What this printed before the deploy (deploy-be.yml), which is not held against it.
+  const fresh = newProblems(process.env.LIVE_CHECK_BEFORE ?? '', problems)
+  const old = problems.length - fresh.length
+  console.log(
+    problems.length ? `live-check: ${problems.length} wrong${old ? `, ${old} of them already before the deploy` : ''}` : 'live-check: all as it should be',
+  )
+  return fresh.length ? 1 : 0
 }
 
 main()
