@@ -35,7 +35,31 @@ was collapsed into it because no deployed database needed that history preserved
       deploy**, once no running build and no `PREVIOUS_IMAGE_TAG` reads it.
 
    Never expand and contract in the same migration or the same deploy. The CI `drift` job
-   checks that the schema and the migrations agree; it cannot check this — review does.
+   checks that the schema and the migrations agree. Two others check this:
+
+   - **On every pull request, `scripts/check-migrations.mjs`** refuses a new migration that
+     drops (an index or a constraint too), renames, deletes, revokes, changes a type or makes a
+     column required. A contract step says above the statement why nothing running needs it any
+     more, and review judges the reason:
+
+     ```sql
+     -- approved-breaking: nothing has read this column since 0170, live since May
+     ALTER TABLE "clients" DROP COLUMN "nickname";
+     ```
+
+   - **Before a production deploy that migrates**, the build now in production passes its own
+     tests on the new schema, and the migration is run on a restored backup
+     (`docs/md/deployment.md` § What only a production deploy checks). A contract step whose
+     column that build still reads fails there, whatever that comment says.
+
+     Sometimes the break is the point: a rule changes, and the old build's tests say it did. Then
+     say so on a line of its own in the migration, and that run is skipped for the deploy that
+     ships it. Until the next deploy a rollback lands on a build that has not been tried on this
+     schema, so the reason says why that is acceptable:
+
+     ```sql
+     -- breaks-previous-release: trials are no longer unique; the old build only shows one fewer
+     ```
 
    **Changing a column's type, or remaking an enum, is felt by the build still serving.** It
    holds statements prepared for the old type, and the first request to use one on it fails;
