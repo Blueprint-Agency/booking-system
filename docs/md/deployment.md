@@ -182,7 +182,9 @@ production deploy**, so none of them slows development down. The figures are fro
 the job fails, which is what tells whoever pushed. The database stays migrated: the previous release
 has already passed its tests on that schema, unless a migration said it would not
 (`breaks-previous-release`, `be/src/db/migrations/README.md`). So does a deploy, to either stack, whose new server never
-becomes healthy. Every call is tried four times before it counts as failed. To run the check by hand,
+becomes healthy. Every call is tried four times before it counts as failed. The check also runs
+just before the switch, against the old server, and what is wrong already is not held against the
+deploy: a studio created with no admin has no policy yet, so its classes answer 404. To run the check by hand,
 at any time:
 
 ```bash
