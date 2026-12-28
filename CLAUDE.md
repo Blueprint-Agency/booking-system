@@ -46,7 +46,9 @@ BE layout: routes split by audience (`routes/portal/{admin,instructor}/`, `route
 
 CI backs this up (`docs/md/test-guardrails.md`): it runs every suite on each PR, in the merge queue and on each push, and fails on a skipped test. A deleted test is caught in review, as any other diff.
 
-**While working, run only what the change touches:** the test files for the code you changed, a typecheck (`npx tsc --noEmit`), and the frontend `npm run check` where a frontend changed. **Before a direct push to `staging` or `main`, run the full backend suite** (`npm run check` in `be/`: ~6 minutes in CI, longer on a laptop): on Node 22 with the checkout's own test database, a green full run predicts CI's `test` job (`docs/md/testing.md` § Matching CI locally).
+**While working, run only what the change touches:** the test files for the code you changed, a typecheck (`npx tsc --noEmit`), and the frontend `npm run check` where a frontend changed. **Before a direct push to `staging` or `main`, run the full backend suite** (`npm run check` in `be/`: ~6 minutes in CI, longer on a laptop): on Node 22 with the checkout's own test database, a green full run predicts CI's `test` job (`docs/md/testing.md` § Matching CI locally). `make preflight` runs that and the rest of CI's checks for the apps you changed.
+
+**Migrations only add.** A new migration that drops, renames or deletes fails CI unless it says why nothing running needs what it takes away (`be/src/db/migrations/README.md`, rule 0).
 
 ## Agent skills
 

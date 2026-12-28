@@ -152,7 +152,7 @@ and neither stack is touched.
   (and its unit test): the backend's `ERROR_CODES` (`be/src/shared/error-codes.ts`) and the copy in
   each frontend (`src/lib/error-codes.ts`) must list the same codes, or it names what is missing or
   extra and fails. The `fe-client` / `fe-portal` jobs run the same check, so a frontend-only change
-  to its copy is caught too — there as a signal, since Vercel does not wait for it.
+  to its copy is caught too.
 - **Schema drift gates it too.** A `drift` job, which `deploy` also needs, migrates an empty
   `postgres:16` from nothing and then runs `npm run db:generate`, which must answer *"No schema
   changes, nothing to migrate"* and leave `be/src/db/migrations/` untouched. A schema edit committed
@@ -160,11 +160,53 @@ and neither stack is touched.
   exits 0 both when it writes a migration and when it crashes wanting to ask about a rename. Fix
   it on the branch with `npm run db:generate` in `be/` — `be/src/db/migrations/README.md`.
 
-**Frontend checks are advisory.** The same workflow runs `npm run check` in `fe-client/` and
-`fe-portal/` when their paths change, so a broken frontend test shows a red check on the commit or
-PR. But Vercel deploys the frontends itself and **does not wait for GitHub checks** — a red frontend
-check does not stop a Vercel deploy. That is a deliberate launch decision; look at the check before
-merging.
+**Frontend checks gate production, and only production.** The same workflow runs `npm run check` in
+`fe-client/` and `fe-portal/` when their paths change. Vercel builds the frontends itself. Previews
+and staging go live as soon as they are built, whatever the checks say, so look at them before
+merging. A production build waits for `production-ready` (next section).
+
+### What only a production deploy checks
+
+Everything above runs for a pull request, for staging and for production. These run **once, at the
+production deploy**, so none of them slows development down. The figures are from when they were built.
+
+| Check | When | What it stops | Adds |
+|---|---|---|---|
+| **The previous release on the new schema** (`previous-release`) | the deploy migrates | A migration that breaks the build it replaces, which serves on the new schema until the new server takes over, and again after a rollback | Nothing: it runs beside the journeys, which take longer |
+| **Migration rehearsal** (a step of `deploy`) | the deploy migrates | A migration that fails on real rows, or takes over 3 minutes over them. It runs on the snapshot the deploy has just taken, restored into a throwaway Postgres on the host with no network, so it proves the backup restores too | About 30 seconds |
+| **Check after going live** (`be/src/live-check/`) | always | An API that is up but not answering: health, what each open studio's first page reads, and that what must be refused is. It only reads. It names no studio, as the log is public | About 5 seconds |
+| **`production-ready`** | every push to `main` | A frontend going live with red checks, or before the backend it calls | A production frontend goes live when the backend has deployed, about 6 minutes after the push. A frontend-only push waits for the journeys, about 4 |
+
+**A deploy that fails the check after going live rolls itself back**, to `PREVIOUS_IMAGE_TAG`, and
+the job fails, which is what tells whoever pushed. The database stays migrated: the previous release
+has already passed its tests on that schema. So does a deploy, to either stack, whose new server never
+becomes healthy. Every call is tried four times before it counts as failed. To run the check by hand,
+at any time:
+
+```bash
+ssh bp-bpvps2 docker exec booking-be-prod npm run -s live-check
+```
+
+The websites are not part of it: they are Vercel's, and Grafana checks them all the time
+([`observability-runbook.md`](./observability-runbook.md)).
+
+**A failed rehearsal** changes nothing in production. What the migration printed can quote a member's
+row, so it stays on the host, in `/root/stacks/booking-prod/rehearsal.log`. Delete it once read.
+
+**How Vercel waits.** Both projects have `production-ready` as a Deployment Check (Project Settings →
+Deployment Checks, targets: production). The build starts at the push as before, and is held back from
+the production domains until the check is green.
+
+- **Red or cancelled:** the site stays on the build before it. Fix it, or re-run the failed jobs.
+- **A newer push cancelled it:** if that push did not touch the frontend, nothing newer was built, and
+  the waiting build stays waiting. Re-run the cancelled run, or promote the build as below.
+- **It cannot wait:** open the deployment in Vercel and choose **Force Promote**.
+- **Renaming the `production-ready` job** means changing the check in both projects too, or no
+  frontend goes live.
+
+**Migrations are also read on every pull request.** `scripts/check-migrations.mjs`, in the
+`guardrails / scripts` job, refuses a new migration that drops, renames or deletes something, unless
+it says why that is safe (`be/src/db/migrations/README.md`, rule 0). It reads files, so it takes no time.
 
 > **The two backend deploys cannot run at the same time, and the workflow now enforces it.**
 > Both stacks live on bpvps2 and share one Docker daemon, therefore one containerd content store.
@@ -244,8 +286,8 @@ staging and for production.
   ```
 
   `E2E_KEEP_STUDIO=1` leaves the studio in place to look at afterwards.
-- **Vercel is not gated.** The frontends still deploy on their own (see above); the journeys gate the
-  backend image only.
+- **Vercel waits for them in production only**, through `production-ready` (§ What only a production
+  deploy checks). A staging frontend goes live as soon as it is built.
 
 **Production additionally waits for staging.** On a `main` push (or dispatch) `deploy` also needs
 the `on-staging` job: it waits for any staging deploy still in flight, then reads the staging
@@ -289,7 +331,7 @@ row either matches or says why it deliberately does not.
 | `APP_ENV` | `staging` | `production` | Deliberate — it is the environment's name. |
 | `FRONTEND_URLS`, `BETTER_AUTH_URL`, API host | `*.dev.` / `*.portal.dev.`, `api.dev.reservetoday.app` | `*.` / `*.portal.`, `api.reservetoday.app` | Deliberate — separate hostnames per environment. |
 | Database contents | real studios and members until cutover, plus the Mindbody dry-run import as realistic data | real | Deliberate. No generated data goes into staging; the journeys' `e2e-` studios are removed after every run. The Mindbody dry run lands with #130. |
-| Backend deploy gates | tests, drift, browser journeys (in the runner) | the same, plus **`on-staging`**: staging must already run this commit's backend | Deliberate — production is the second stack to get a commit, never the first. |
+| Backend deploy gates | tests, drift, browser journeys (in the runner) | the same, plus **`on-staging`** (staging must already run this commit's backend) and § What only a production deploy checks | Deliberate — production is the second stack to get a commit, never the first. |
 
 ### Every deploy snapshots the database before it migrates
 
@@ -388,6 +430,9 @@ It prints one line per studio: `updated`, `unchanged`, or `none` for a studio wi
 Each endpoint and its signing secret are kept, and only its event list grows. Safe to run again.
 
 ### Rolling back the backend
+
+A deploy that is not well when it goes live rolls itself back (§ What only a production deploy
+checks). This is for what shows up later.
 
 > Rolling back at 2am because something alerted? Start at
 > [`observability-runbook.md`](./observability-runbook.md) — which channel the

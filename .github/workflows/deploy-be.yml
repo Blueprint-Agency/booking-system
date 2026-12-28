@@ -11,12 +11,21 @@ name: BE Deploy
 # journeys green on a stack inside the runner (e2e-local.yml) — so a red one
 # never reaches either stack. The suite runs as `test-shard`, a matrix of slices
 # each on its own Postgres, and `test` is the one check that sums them up (see
-# `test` below). A `main` (production) deploy also needs `on-staging`: proof
-# that the staging stack is already running this commit's backend. The same
-# workflow runs both frontends' `check` scripts when their paths change — but
-# Vercel deploys the frontends on its own and does not wait for GitHub checks,
-# so for them a red check is a signal, not a gate. Pull requests into
-# `staging`/`main` run every check and never deploy.
+# `test` below). The same workflow runs both frontends' `check` scripts when
+# their paths change. Pull requests into `staging`/`main` run every check and
+# never deploy.
+#
+# Production alone gets more, once, at its own deploy, so nothing slows a pull
+# request or a staging deploy down (docs/md/deployment.md § What only a
+# production deploy checks):
+#
+#   - `on-staging`: the staging stack already runs this commit's backend.
+#   - `previous-release`: when the deploy migrates, the build now in production
+#     passes its own tests on the migrated schema, so a rollback is safe.
+#   - in `deploy`: the migration is rehearsed on a restored backup first, and
+#     the live API is checked after, and rolled back if it is not well.
+#   - `production-ready`: all of the above in one check. Vercel builds the
+#     frontends at once, and waits for it before it puts them live.
 #
 # It is also the one workflow a pull request runs. On top of the checks above,
 # a pull request gets the test guardrails (test-guardrails.yml) and the browser
@@ -445,6 +454,10 @@ jobs:
       contents: read
       # To see whether a staging deploy is still running.
       actions: read
+    outputs:
+      # The build now in production, and whether this deploy changes its schema.
+      production: ${{ steps.production.outputs.sha }}
+      migrates: ${{ steps.production.outputs.migrates }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -504,8 +517,96 @@ jobs:
             exit 1
           fi
 
+      # `roles.ts` too: every migrate applies its grants and policies.
+      - name: Does this deploy change production's schema?
+        id: production
+        shell: bash
+        run: |
+          production=$(ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=accept-new "deploy@${{ vars.BPVPS2_TAILSCALE_HOST }}" \
+            "sed -n 's/^IMAGE_TAG=//p' /root/stacks/booking-prod/.env | tail -n1")
+          if ! [[ "$production" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${production}^{commit}" 2>/dev/null; then
+            echo "::error::Production runs '${production:-nothing}', which is not a commit in this repository, so what this deploy changes cannot be told."
+            exit 1
+          fi
+          migrates=true
+          git diff --quiet "$production" "${{ github.sha }}" -- be/src/db/migrations be/src/db/roles.ts && migrates=false
+          echo "Production runs: $production   This deploy migrates: $migrates"
+          echo "sha=$production" >> "$GITHUB_OUTPUT"
+          echo "migrates=$migrates" >> "$GITHUB_OUTPUT"
+
+  # Before a PRODUCTION deploy that migrates, and no other: the build now in
+  # production passes its own tests on the schema this deploy leaves. That build
+  # serves on it for the minute between migrating and the new server taking over,
+  # and for as long as a rollback lasts, since a rollback moves the code and
+  # never the data. scripts/check-migrations.mjs catches a migration that says
+  # DROP; this catches one that breaks the old build some other way.
+  #
+  # It runs beside the journeys, which take longer, so it makes the deploy no
+  # slower. Six slices, as `test-shard` has: with those and the rest, 18 of the
+  # organization's 20 jobs at once.
+  previous-release:
+    name: previous release on the new schema (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: on-staging
+    if: needs.on-staging.outputs.migrates == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        command: -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: booking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d booking_test"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 50
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/booking_test
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.on-staging.outputs.production }}
+          path: previous
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: previous/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            new/be/package-lock.json
+            previous/be/package-lock.json
+      - name: Install both
+        shell: bash
+        run: |
+          (cd new/be && npm ci --no-audit --no-fund) & a=$!
+          (cd previous/be && npm ci --no-audit --no-fund) & b=$!
+          wait $a && wait $b
+      - name: Migrate with this commit
+        working-directory: new/be
+        env:
+          DB_APP_PASSWORD: only-in-this-runner
+        run: DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
+      # The harness migrates too, and finds nothing left to apply.
+      - name: The previous release's tests
+        working-directory: previous/be
+        run: npm run -s check -- --test-reporter=tap --test-reporter-destination=stdout
+
   deploy:
-    needs: [changes, test, drift, journeys-pr, on-staging]
+    needs: [changes, test, drift, journeys-pr, on-staging, previous-release]
     # Push or manual dispatch only — a pull request runs the tests and stops.
     #
     # The gate: `test`, `drift` and the in-runner journeys (`journeys-pr`) must
@@ -513,13 +614,16 @@ jobs:
     # spelled out because it is *skipped* on `staging`, and a skipped need would
     # otherwise skip this job too; `!cancelled()` is what lets the condition be
     # read at all once a need was skipped. A failed or skipped `on-staging` on
-    # `main` still skips the production deploy.
+    # `main` still skips the production deploy. `previous-release` is skipped when
+    # the deploy does not migrate, and only then may it be.
     if: >-
       !cancelled() &&
       needs.test.result == 'success' &&
       needs.drift.result == 'success' &&
       needs.journeys-pr.result == 'success' &&
       (needs.on-staging.result == 'success' || (github.ref_name != 'main' && needs.on-staging.result == 'skipped')) &&
+      (needs.previous-release.result == 'success' ||
+      (needs.previous-release.result == 'skipped' && needs.on-staging.outputs.migrates != 'true')) &&
       github.event_name != 'pull_request' &&
       (github.ref_name == 'staging' || github.ref_name == 'main') &&
       (github.event_name == 'workflow_dispatch' || needs.changes.outputs.be == 'true')
@@ -803,6 +907,57 @@ jobs:
               exit 1
             fi
 
+            # ── Production, when this deploy migrates: rehearse it on the snapshot
+            # just taken, restored into a throwaway Postgres. CI migrates an empty
+            # database, which cannot show a migration that fails on real rows, or
+            # takes minutes over them with the live tables locked. It also proves,
+            # on every such deploy, that the backup restores.
+            #
+            # Neither container has a network: the copy holds every member's
+            # details, and nothing in it can be reached or can send. What a failed
+            # migration prints can quote a row, and this log is public, so its
+            # output stays on the host.
+            if [ "${{ needs.on-staging.outputs.migrates }}" = true ]; then
+              echo "Rehearsing the migration on the snapshot ..."
+              REHEARSAL=rehearsal-${{ env.STACK_DIR }}
+              rehearsal_log="$STACK/rehearsal.log"
+              trap 'docker rm -fv "$REHEARSAL-migrate" "$REHEARSAL" >/dev/null 2>&1 || true' EXIT
+              docker rm -fv "$REHEARSAL-migrate" "$REHEARSAL" >/dev/null 2>&1 || true
+              db_user=$(sed -n 's/^POSTGRES_USER=//p' .env.booking-db)
+              db_name=$(sed -n 's/^POSTGRES_DB=//p' .env.booking-db)
+              rehearse() {
+                local snapshot=/scratch/booking-${{ env.ENV_NAME }} host ready=0 started=$SECONDS
+                host=$(docker exec backup printenv BACKUP_HOST) || return 1
+                docker run -d --name "$REHEARSAL" --network none --memory 768m \
+                  -e POSTGRES_USER="$db_user" -e POSTGRES_DB="$db_name" -e POSTGRES_HOST_AUTH_METHOD=trust \
+                  "$(docker inspect -f '{{.Config.Image}}' booking-db-${{ env.ENV_NAME }})" -c fsync=off || return 1
+                # Over TCP: the server the image runs while it sets itself up answers on the socket alone.
+                for _ in $(seq 1 60); do
+                  docker exec "$REHEARSAL" pg_isready -h 127.0.0.1 -q -U "$db_user" -d "$db_name" && { ready=1; break; }
+                  sleep 1
+                done
+                [ "$ready" = 1 ] || return 1
+                restored() { docker exec backup restic dump --host "$host" --tag "booking-${{ env.ENV_NAME }}" latest "$snapshot/$1"; }
+                # "role postgres already exists" is expected. A role that is truly
+                # missing fails the restore below, at the first GRANT that names it.
+                restored globals.sql | docker exec -i "$REHEARSAL" psql -q -U "$db_user" -d postgres || true
+                restored "$db_name.dump" | docker exec -i "$REHEARSAL" pg_restore -U "$db_user" -d "$db_name" --exit-on-error || return 1
+                echo "restored in $((SECONDS - started))s" >&3
+                started=$SECONDS
+                timeout 180 docker run --rm --name "$REHEARSAL-migrate" --network "container:$REHEARSAL" \
+                  --env-file .env.booking-be -e DATABASE_URL="postgres://$db_user@127.0.0.1:5432/$db_name" \
+                  "blueprintagency/booking-be:$NEW_TAG" sh -c "npm run db:migrate && npm run db:seed" || return 1
+                echo "migrated in $((SECONDS - started))s" >&3
+              }
+              if ! rehearse 3>&1 >"$rehearsal_log" 2>&1; then
+                echo "::error::The migration failed, or took over 3 minutes, on a copy of production. Production is untouched. Read $rehearsal_log on the host."
+                exit 1
+              fi
+              docker rm -fv "$REHEARSAL" >/dev/null
+              rm -f "$rehearsal_log"
+              echo "Rehearsal passed."
+            fi
+
             # Run DB migrations + seed in a SHORT-LIVED one-off container, BEFORE
             # the API server starts. Previously these ran via `docker compose exec`
             # INTO the already-running server container, so a second tsx/esbuild
@@ -880,7 +1035,58 @@ jobs:
             # schema is up to date. --wait blocks until the container is HEALTHY
             # (per the compose healthcheck) so a crash-loop fails the job loudly
             # instead of silently leaving Traefik with no route (404).
-            docker compose up -d --remove-orphans --wait --wait-timeout 90
+            #
+            # Then, in production, ask the live API what a visitor's browser asks
+            # it, at its public address and for every open studio. It only reads
+            # (be/src/live-check/check.ts), and names no studio in this public log.
+            went_live() {
+              docker compose up -d --remove-orphans --wait --wait-timeout 90 || return 1
+              [ "${{ env.ENV_NAME }}" = prod ] || return 0
+              docker exec booking-be-prod npm run -s live-check
+            }
+            if ! went_live; then
+              # Back to the build before it, which has run on this schema: in its
+              # own tests if the deploy migrated, and as it was if it did not. The
+              # same swap as by hand (docs/md/deployment.md § Rolling back). The
+              # job still fails, which is what tells whoever pushed.
+              previous=$(sed -n 's/^PREVIOUS_IMAGE_TAG=//p' .env | tail -n1)
+              if ! [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::$NEW_TAG is live and not well, and there is no previous build to go back to."
+                exit 1
+              fi
+              echo "$NEW_TAG is not well: going back to $previous ..."
+              sed -i -e '/^IMAGE_TAG=/d' -e '/^PREVIOUS_IMAGE_TAG=/d' .env
+              { echo "IMAGE_TAG=$previous"; echo "PREVIOUS_IMAGE_TAG=$NEW_TAG"; } >> .env
+              if docker compose up -d --remove-orphans --wait --wait-timeout 90; then
+                echo "::error::$NEW_TAG did not pass the check after going live, and was rolled back to $previous. The database stays migrated. Its logs are in Grafana."
+              else
+                echo "::error::$NEW_TAG did not pass the check after going live, and the rollback to $previous is not healthy either. Look now: docs/md/observability-runbook.md"
+              fi
+              exit 1
+            fi
 
             docker image prune -f
           REMOTE
+
+  # Everything a production release needs, as one check. Vercel holds each
+  # frontend's production build back until this is green (Project Settings →
+  # Deployment Checks; docs/md/deployment.md § What only a production deploy
+  # checks), so a frontend goes live only with its tests green and after the
+  # backend it calls. A frontend-only push skips the backend's jobs, and a
+  # skipped job is fine here. A failed or cancelled one is not.
+  #
+  # `main` only, and named otherwise anywhere else, so that a skipped run of it
+  # on a pull request or on `staging` cannot be taken for a green one.
+  production-ready:
+    name: ${{ github.ref == 'refs/heads/main' && 'production-ready' || 'production-ready (main only)' }}
+    needs: [changes, test, drift, fe-client, fe-portal, journeys-pr, on-staging, previous-release, deploy]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Nothing failed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
