@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, beforeEach, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { withEnv } from './with-env'
@@ -271,6 +271,9 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
     })
     return Promise.all(responses)
   }
+
+  // One person uploads more documents here in a minute than a person may.
+  beforeEach(async () => (await import('../middleware/rate-limit')).forgetSignedInCalls())
 
   before(async () => {
     // A bucket name and signing credentials, for a machine whose `.env` has
@@ -1207,7 +1210,15 @@ describe('leave decisions over HTTP', { skip: integrationTestsEnabled ? false : 
       assert.ok(line, `the ${slug} failure is logged: ${JSON.stringify(logged)}`)
       const err = line.err as { stack?: string }
       assert.ok(err.stack?.includes(failure.message), `${slug}: the error object, stack and all`)
-      assert.equal(line.to, ben.email)
+      // Who it was for is on the email's own row, which the line names by id.
+      const [email] = await harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(eq(schema.emailLog.id, line.emailLogId as string))
+      assert.equal(email?.recipientEmail, ben.email)
+      assert.ok(line.recipientId, `${slug}: and the recipient by id`)
+      assert.equal(line.recipientId, email.recipientUserId)
+      assert.ok(!JSON.stringify(line).includes(ben.email), `${slug}: no address on the line`)
     }
   })
 

@@ -40,6 +40,8 @@ const STUB_API = `http://127.0.0.1:${PORTS.stubApi}`
 const PAYMENT_CREDENTIALS_KEY = Buffer.from('e2e-local-stack-throwaway-key-32').toString('base64')
 const STUB_SECRET_KEY = 'sk_test_stripe_stub'
 export const SUPER_EMAIL = 'delivered+verify-super@resend.dev'
+/** An operator with a password and no authenticator yet, for driving the setup. */
+const NEW_SUPER_EMAIL = 'delivered+verify-new-super@resend.dev'
 
 const tsx = path.join(be, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const nextBin = app => path.join(repo, app, 'node_modules', 'next', 'dist', 'bin', 'next')
@@ -85,7 +87,7 @@ function backendEnv(state) {
     STRIPE_API_URL: STUB_API,
     PAYMENT_CREDENTIALS_KEY,
     E2E_STRIPE_SECRET_KEY: STUB_SECRET_KEY,
-    PLATFORM_ADMIN_EMAIL: SUPER_EMAIL,
+    PLATFORM_ADMIN_EMAIL: `${SUPER_EMAIL},${NEW_SUPER_EMAIL}`,
   }
 }
 
@@ -280,14 +282,17 @@ async function up() {
   psqlAdmin(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`)
   psqlAdmin(`CREATE DATABASE "${DB_NAME}"`)
   state.appRolePassword = await probeAppRolePassword()
-  state.super = { email: SUPER_EMAIL, password: `verify-${randomBytes(9).toString('base64url')}` }
+  state.super = { email: SUPER_EMAIL, newcomer: NEW_SUPER_EMAIL, password: `verify-${randomBytes(9).toString('base64url')}` }
   writeState(state)
   const env = backendEnv(state)
 
-  say('migrate, seed, super portal password…')
+  say('migrate, seed, super portal operators…')
   runStep(state, 'migrate', [tsx, 'src/db/migrate.ts'], env)
   runStep(state, 'seed', [tsx, 'src/db/seed/run.ts'], env)
-  runStep(state, 'super-admin', [tsx, path.join(here, 'super-admin.ts')], { ...env, VERIFY_SUPER_PASSWORD: state.super.password })
+  const enrolled = runStep(state, 'super-admin', [tsx, path.join(here, 'super-admin.ts')], { ...env, VERIFY_SUPER_PASSWORD: state.super.password })
+  state.super.key = enrolled.match(/^VERIFY_SUPER_KEY=(\w+)/m)?.[1]
+  if (!state.super.key) throw new Error(`the operator got no authenticator — see ${path.join(dir, 'logs', 'super-admin.log')}`)
+  writeState(state)
 
   say('Stripe stub…')
   const stubLog = startProcess(state, 'stub', [tsx, path.join(here, 'stripe-stub.ts')], { cwd: be, env })

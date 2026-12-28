@@ -17,6 +17,10 @@ const createSchema = z.object({
     .string({ message: MAPS_MESSAGE })
     .url(MAPS_MESSAGE)
     .max(500, 'A Maps link can be at most 500 characters.')
+    .refine(link => /^https?:\/\//i.test(link), MAPS_MESSAGE)
+    // Kept as https. The editor sends the stored link back with every edit, so
+    // an http one saved before is put right rather than refused.
+    .transform(link => link.replace(/^http:/i, 'https:'))
     .nullish(),
   phone: z.string({ message: 'A phone number must be text.' }).max(40, 'A phone number can be at most 40 characters.').nullish(),
 })

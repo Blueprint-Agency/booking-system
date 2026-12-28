@@ -8,6 +8,7 @@ import {
   tenantSlugFromHost,
   withoutTenantHeaders,
 } from "@/lib/tenant-host";
+import { REPORT_ONLY_HEADER, requestPolicy } from "@/lib/security-headers";
 import { portalRouting } from "@/lib/super-portal";
 import {
   resolveTenant,
@@ -99,7 +100,12 @@ export default async function proxy(req: NextRequest) {
     return NextResponse.redirect(new URL(routing.to, req.url));
   }
 
-  return NextResponse.next({ request: { headers } });
+  // Every page the portal renders goes out with a policy naming its own nonce. A
+  // path the matcher below skips gets the enforced policy alone.
+  const policy = requestPolicy(headers);
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set(REPORT_ONLY_HEADER, policy);
+  return res;
 }
 
 export const config = {

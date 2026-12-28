@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { pino, type DestinationStream } from 'pino'
+import { pino, type DestinationStream, type LogFn, type Logger as PinoLogger } from 'pino'
 import { env } from '../env'
+import { createFloodLog, type Refusal } from './flood-log'
+import { maskAddress, serializeError } from './log-error'
 
 /**
  * Centralized structured logger (Pino).
@@ -28,6 +30,7 @@ import { env } from '../env'
  *                     grant is present (middleware/client-impersonation.ts)
  *   job             — the cron job's name, set by the wrappers in jobs/index.ts
  *   webhook         — the vendor a webhook came from: stripe | resend
+ *   refused         — why a request was turned away unread: rate_limited | busy
  */
 type LogContext = {
   requestId?: string
@@ -37,9 +40,25 @@ type LogContext = {
   impersonatedBy?: string
   job?: string
   webhook?: 'stripe' | 'resend'
+  refused?: Refusal
 }
 
 const store = new AsyncLocalStorage<LogContext>()
+
+// Outside any request's context: its lines are about all of them.
+const floods = createFloodLog((level, fields, message) => store.exit(() => logger[level](fields, message)))
+
+/**
+ * Should this line be left out? Only the access line of a refused request
+ * (middleware/logger.ts writes it), and only once there are many (flood-log.ts).
+ */
+function leftOut(args: readonly unknown[]): boolean {
+  const [fields, message] = args as [{ status?: unknown } | undefined, unknown]
+  if (message !== 'request') return false
+  const { refused, tenantId } = store.getStore() ?? {}
+  if (!refused && fields?.status !== 429) return false
+  return !floods.note(refused ?? 'rate_limited', tenantId)
+}
 
 /** Run `fn` with a log context of its own; everything it awaits sees it. */
 export function runWithLogContext<T>(context: LogContext, fn: () => T): T {
@@ -79,6 +98,14 @@ function createLogger(destination?: DestinationStream) {
       level: (label: string) => ({ level: label }),
     },
     mixin: () => store.getStore() ?? {},
+    // No query parameters and no recipient's address, whoever wrote the line
+    // (shared/log-error.ts).
+    serializers: { err: serializeError, to: maskAddress, admin: maskAddress },
+    hooks: {
+      logMethod(this: PinoLogger, args: Parameters<LogFn>, method: LogFn) {
+        if (!leftOut(args)) method.apply(this, args)
+      },
+    },
   }
   if (destination) return pino(options, destination)
   if (isProd) return pino(options)

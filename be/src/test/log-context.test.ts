@@ -110,6 +110,38 @@ describe('log context', { skip: integrationTestsEnabled ? false : SKIP_REASON },
     assert.equal(serviceLines[0]!.actorId, member.authUserId)
   })
 
+  test('a caller may name its request with a UUID, and with nothing else', async () => {
+    const idFor = async (named: string) =>
+      (await harness.app.request('/api/v1/healthz', { headers: { 'X-Request-Id': named } })).headers.get('x-request-id')!
+    const own = randomUUID()
+    assert.equal(await idFor(own), own)
+    for (const named of ['someone-elses-line', `${own} and more`, 'x'.repeat(4_000)]) {
+      const given = await idFor(named)
+      assert.notEqual(given, named)
+      assert.match(given, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+    }
+  })
+
+  test('a failed query is logged with its SQL and code, and without the values it was given', async () => {
+    const { db } = await import('../db')
+    const { logger } = await import('../shared/logger')
+    const value = `private-${randomUUID()}@${DOMAIN}`
+    const err = await db
+      .insert(schema.clientAuthUsers)
+      .values({ id: randomUUID(), tenantId: one.id, email: value, name: value })
+      .then(
+        () => assert.fail('Row-Level Security refuses a write outside a Tenant context'),
+        (e: unknown) => e,
+      )
+    logger.error({ err, to: value }, 'harness: a failed query')
+    const [line] = lines('error')
+    assert.ok(!JSON.stringify(line).includes(value), JSON.stringify(line))
+    const logged = line!.err as { message: string; stack: string; code: string }
+    assert.match(logged.message, /insert into "client_auth_users"/)
+    assert.equal(logged.code, '42501')
+    assert.match(logged.stack, /\n\s+at /)
+  })
+
   // On the studio's own endpoint, the only one there is. The fake
   // provider plays the signature check: one signature verifies, any other fails.
   describe('the Stripe webhook', () => {

@@ -14,6 +14,14 @@ test("a link missing either half hands nothing over", () => {
   assert.equal(readImpersonationHandoff(""), null);
 });
 
+test("a blank half is a missing half", () => {
+  // A header value is trimmed on its way out, so a blank grant would arrive as none.
+  for (const blank of ["%20", "+", "%09", "%0A", "%C2%A0"]) {
+    assert.equal(readImpersonationHandoff(`#token=abc123&grant=${blank}`), null);
+    assert.equal(readImpersonationHandoff(`#token=${blank}&grant=eyJ.payload.sig`), null);
+  }
+});
+
 test("the grant cookie lives as long as the grant, and is Secure only over https", () => {
   const overHttps = grantCookie("g", "https:");
   assert.match(overHttps, new RegExp(`^${IMPERSONATION_GRANT_COOKIE}=g;`));

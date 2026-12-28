@@ -1,7 +1,8 @@
 // fe-client/src/app/stop-impersonating/route.ts
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { IMPERSONATION_GRANT_COOKIE } from "@/lib/impersonation-handoff";
+import { NONCE_HEADER } from "@/lib/security-headers";
 
 /**
  * The last step of stopping an impersonation: clears the grant cookie and
@@ -16,7 +17,8 @@ export async function POST() {
   const jar = await cookies();
   jar.set(IMPERSONATION_GRANT_COOKIE, "", { maxAge: 0, path: "/" });
 
-  const html = `<!doctype html><html><body><script>
+  const nonce = (await headers()).get(NONCE_HEADER) ?? "";
+  const html = `<!doctype html><html><body><script nonce="${nonce}">
     try { window.close(); } catch (e) {}
     setTimeout(function () { location.replace('about:blank'); }, 50);
   </script>Closing…</body></html>`;

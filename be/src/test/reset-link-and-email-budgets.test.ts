@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, mock, test } from 'node:test'
 import { eq, inArray, like } from 'drizzle-orm'
-import { AUTH_EMAIL_RATE_LIMITS } from '../services/auth/rate-limit'
+import {
+  admitAnonymous,
+  forgetAnonymousBudgets,
+  INBOX_LIMITS,
+  PLATFORM_MAIL_LIMITS,
+  SIGN_UP_LIMITS,
+} from '../services/auth/anonymous-gate'
+import { AUTH_EMAIL_RATE_LIMITS, AUTH_RATE_LIMITS } from '../services/auth/rate-limit'
 import {
   frontendOrigin,
+  HARNESS_PASSWORD,
   harnessAddress,
   integrationTestsEnabled,
   SKIP_REASON,
@@ -97,6 +105,7 @@ describe('reset link from the inbox, and per-studio email budgets', { skip: inte
       )
     }
     await harness.db.delete(schema.clientAuthUsers).where(like(schema.clientAuthUsers.email, `%@${DOMAIN}`))
+    await harness.db.delete(schema.platformAuthUsers).where(like(schema.platformAuthUsers.email, `%@${DOMAIN}`))
     await harness.close()
   })
 
@@ -186,7 +195,209 @@ describe('reset link from the inbox, and per-studio email budgets', { skip: inte
     assert.equal(signedIn.status, 200, await signedIn.clone().text())
   })
 
-  const { linkRequest, signInAttempt, signInStep } = AUTH_EMAIL_RATE_LIMITS
+  const { linkRequest, signInAttempt, signInStep, staffSignInAttempt, codeRequest } = AUTH_EMAIL_RATE_LIMITS
+
+  /** A call to a pool from a fresh address, with no studio on the platform pool. */
+  const onPool = (pool: 'client' | 'staff' | 'platform', path: string, body: unknown, address = harnessAddress()) =>
+    harness.app.request(`/api/v1/auth/${pool}${path}`, {
+      method: 'POST',
+      headers:
+        pool === 'platform'
+          ? { 'Content-Type': 'application/json', Origin: frontendOrigin('platform', null), 'X-Forwarded-For': address }
+          : { ...headersAt(pool, one), 'X-Forwarded-For': address },
+      body: JSON.stringify(body),
+    })
+
+  for (const [pool, page] of [
+    ['client', '/set-password'],
+    ['staff', '/login'],
+    ['platform', '/login'],
+  ] as const) {
+    test(`AUTH-27 a ${pool} password reset signs every device out, and the new password signs in`, async () => {
+      const email = at(`reset-${pool}`)
+      const tenant = pool === 'platform' ? null : one
+      const devices = [await harness.signInAs(pool, email, tenant), await harness.signInAs(pool, email, tenant)]
+      const signedIn = async (headers: Record<string, string>) => {
+        const res = await harness.app.request(`/api/v1/auth/${pool}/get-session`, { headers })
+        return ((await res.json()) as { user?: { email: string } } | null)?.user?.email ?? null
+      }
+      for (const device of devices) assert.equal(await signedIn(device), email)
+
+      // The link is mailed only to a member or staff member of the studio, so they are one.
+      if (pool === 'client') {
+        const [user] = await harness.db.select().from(schema.clientAuthUsers).where(eq(schema.clientAuthUsers.email, email))
+        await harness.db
+          .insert(schema.clients)
+          .values({ tenantId: one.id, authUserId: user!.id, email, name: 'Reset', phone: '+6590000000', status: 'active' })
+      }
+      if (pool === 'staff') {
+        const [user] = await harness.db.select().from(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.email, email))
+        await harness.db
+          .insert(schema.staffUsers)
+          .values({ tenantId: one.id, authUserId: user!.id, email, name: 'Reset', role: 'admin', status: 'active' })
+      }
+      const asked = await onPool(pool, '/request-password-reset', { email, redirectTo: `${frontendOrigin(pool, tenant)}${page}` })
+      assert.equal(asked.status, 200, await asked.clone().text())
+      const token = mailsTo(email).at(-1)!.html.match(/\/reset-password\/([^?"'\s<]+)/)![1]!
+      const reset = await onPool(pool, '/reset-password', { token, newPassword: PASSWORD })
+      assert.equal(reset.status, 200, await reset.clone().text())
+
+      for (const device of devices) assert.equal(await signedIn(device), null, 'a device outlived the reset')
+      const again = await onPool(pool, '/sign-in/email', { email, password: PASSWORD })
+      assert.equal(again.status, 200, await again.clone().text())
+      const { Authorization: _, ...from } = devices[0]!
+      assert.equal(await signedIn({ ...from, Authorization: `Bearer ${again.headers.get('set-auth-token')}` }), email)
+    })
+  }
+
+  for (const pool of ['staff', 'platform'] as const) {
+    test(`AUTH-28 guesses at one ${pool} password are limited per email, from however many addresses`, async () => {
+      const email = at(`guessed-${pool}`)
+      await harness.signInAs(pool, email, pool === 'platform' ? null : one)
+      const attempt = (password: string) => onPool(pool, '/sign-in/email', { email, password })
+
+      for (let i = 0; i < staffSignInAttempt.max; i++) assert.equal((await attempt('not the password')).status, 401, `guess ${i + 1}`)
+      const refused = await attempt(HARNESS_PASSWORD)
+      assert.equal(refused.status, 429, 'the right password is refused too, once the guesses are spent')
+      assert.equal(refused.headers.get('set-auth-token'), null)
+
+      // Throws unless it signs in: another email is not held back.
+      await harness.signInAs(pool, at(`not-guessed-${pool}`), pool === 'platform' ? null : one)
+      if (pool === 'staff') {
+        const elsewhere = await post('staff', '/api/v1/auth/staff/sign-in/email', two, { email, password: 'not it' })
+        assert.equal(elsewhere.status, 401, 'the budget at the other studio is untouched')
+      }
+    })
+
+    test(`AUTH-28 a ${pool} sign-in that succeeds gives the attempts back`, async () => {
+      const email = at(`often-${pool}`)
+      await harness.signInAs(pool, email, pool === 'platform' ? null : one)
+      for (let i = 0; i < staffSignInAttempt.max + 5; i++) {
+        const res = await onPool(pool, '/sign-in/email', { email, password: HARNESS_PASSWORD })
+        assert.equal(res.status, 200, `sign-in ${i + 1}: ${await res.clone().text()}`)
+      }
+    })
+  }
+
+  const askForCode = (tenant: { slug: string }, email: string, address = harnessAddress()) =>
+    harness.app.request('/api/v1/auth/client/email-otp/send-verification-otp', {
+      method: 'POST',
+      headers: { ...headersAt('client', tenant), 'X-Forwarded-For': address },
+      body: JSON.stringify({ email, type: 'sign-in' }),
+    })
+
+  test('AUTH-29 sign-up codes are limited per email, from however many addresses', async () => {
+    const email = at('coded')
+    for (let i = 0; i < codeRequest.max; i++) assert.equal((await askForCode(one, email)).status, 200, `code ${i + 1}`)
+    assert.equal((await askForCode(one, email)).status, 429)
+    assert.equal(mailsTo(email).length, codeRequest.max, 'a refused request mails nothing')
+    assert.equal((await askForCode(two, email)).status, 200, 'the budget at two is untouched')
+  })
+
+  test('AUTH-29 one address is mailed only so many codes a day, whoever they are for', async () => {
+    const address = harnessAddress()
+    const perDay = SIGN_UP_LIMITS.codes.address.max
+    forgetAnonymousBudgets()
+    // Paced to the per-minute limit, as a front desk signing a queue of people up is.
+    mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    try {
+      for (let i = 0; i < perDay; i++) {
+        if (i > 0 && i % AUTH_RATE_LIMITS.codeRequest.max === 0) mock.timers.tick(AUTH_RATE_LIMITS.codeRequest.window * 1000)
+        const res = await askForCode(two, at(`queue-${i}`), address)
+        assert.equal(res.status, 200, `code ${i + 1}: ${await res.clone().text()}`)
+      }
+      mock.timers.tick(AUTH_RATE_LIMITS.codeRequest.window * 1000)
+      const refused = await askForCode(two, at('queue-last'), address)
+      assert.equal(refused.status, 429)
+      assert.equal(mailsTo(at('queue-last')).length, 0)
+      assert.equal((await askForCode(one, at('queue-elsewhere'), address)).status, 429, 'at any studio')
+      assert.equal((await askForCode(two, at('queue-last'))).status, 200, 'another address is not held back')
+    } finally {
+      mock.timers.reset()
+      forgetAnonymousBudgets()
+    }
+  })
+
+  test("AUTH-33 when the platform's anonymous mail is spent, codes stop with one log line, and existing users still get in", async () => {
+    forgetAnonymousBudgets()
+    const member = at('already-in')
+    await harness.signInAs('client', member, one)
+    try {
+      for (let i = 0; i < PLATFORM_MAIL_LIMITS.codes.hour; i++) {
+        const refused = await admitAnonymous('send_code', { tenantId: `t-${i}`, address: harnessAddress(), email: at(`spent-${i}`) })
+        assert.equal(refused, null)
+      }
+      harness.logs.clear()
+      for (let i = 0; i < 3; i++) assert.equal((await askForCode(one, at(`late-${i}`))).status, 429)
+      assert.equal(mailsTo(at('late-0')).length, 0)
+      const reached = harness.logs.lines().filter(l => l.level === 'warn' && l.code === 'anonymous_limit_reached')
+      assert.equal(reached.length, 1, JSON.stringify(reached))
+      assert.equal(reached[0]!.limit, 'codes|hour')
+
+      const signedIn = await onPool('client', '/sign-in/email', { email: member, password: HARNESS_PASSWORD })
+      assert.equal(signedIn.status, 200)
+      const link = await onPool('client', '/request-password-reset', {
+        email: member,
+        redirectTo: `${frontendOrigin('client', one)}/set-password`,
+      })
+      assert.equal(link.status, 200, await link.clone().text())
+    } finally {
+      forgetAnonymousBudgets()
+    }
+  })
+
+  test('AUTH-32 one inbox is mailed only so much an hour by codes, links and invitations together', async () => {
+    forgetAnonymousBudgets()
+    const { inviteAdmin, resendInvitation } = await import('../services/auth/invitations')
+    const { withTenant } = await import('../db')
+    const email = at('flooded')
+    const adminEmail = at('inviter')
+    await harness.signInAs('staff', adminEmail, one)
+    const [login] = await harness.db.select().from(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.email, adminEmail))
+    const [inviter] = await harness.db
+      .insert(schema.staffUsers)
+      .values({ tenantId: one.id, email: adminEmail, name: 'Inviter', role: 'admin', status: 'active', authUserId: login!.id })
+      .returning()
+
+    // Codes at both studios, and links on both pools: every one counts against the one inbox.
+    const answers: number[] = []
+    for (let i = 0; i < INBOX_LIMITS.anonymous + 4; i++) {
+      const tenant = i % 2 ? one : two
+      const res =
+        i % 4 < 2
+          ? await askForCode(tenant, email)
+          : await post('staff', '/api/v1/auth/staff/request-password-reset', tenant, {
+              email,
+              redirectTo: `${frontendOrigin('staff', tenant)}/login`,
+            })
+      answers.push(res.status)
+    }
+    assert.equal(answers.filter(s => s === 200).length, INBOX_LIMITS.anonymous, `${answers}`)
+
+    // An admin's invitation still goes, and resending it ends at the inbox's own limit.
+    const invitation = await withTenant(one.id, () => inviteAdmin({ tenantId: one.id, email, invitedByStaffId: inviter!.id }))
+    const resend = () => withTenant(one.id, () => resendInvitation(one.id, invitation.id, inviter!.id))
+    for (let i = INBOX_LIMITS.anonymous + 1; i < INBOX_LIMITS.all; i++) await resend()
+    await assert.rejects(resend(), { message: 'too_many_requests' })
+    const invitations = mailsTo(email).filter(m => /invite_token=/.test(m.html))
+    assert.equal(invitations.length, INBOX_LIMITS.all - INBOX_LIMITS.anonymous)
+    await harness.db.delete(schema.staffInvitations).where(eq(schema.staffInvitations.email, email))
+    forgetAnonymousBudgets()
+  })
+
+  test('AUTH-31 the access log names the reset route and never the token in it', async () => {
+    const token = randomUUID()
+    harness.logs.clear()
+    await openFromInbox('client', token, `${frontendOrigin('client', one)}/set-password`)
+    await openFromInbox('staff', token, null)
+    await harness.app.request(`/api/v1/auth/platform/reset-password/${token}?callbackURL=x`)
+    const lines = harness.logs.lines()
+    assert.deepEqual(
+      lines.filter(l => l.msg === 'request').map(l => l.path),
+      ['client', 'staff', 'platform'].map(pool => `/api/v1/auth/${pool}/reset-password/[redacted]`),
+    )
+    assert.ok(!JSON.stringify(lines).includes(token))
+  })
 
   test("AUTH-18 spending an email's password attempts at one studio leaves its budget at another", async () => {
     const email = at('guessed')

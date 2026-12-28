@@ -17,8 +17,9 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../../db'
 import { clients, staffInvitations, staffUsers } from '../../db/schema/identity'
-import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { requireTenantUrl } from '../tenants/urls'
+import { byStaff } from './anonymous-gate'
 import { endClientSessionsAt, endStaffSessionsAt, listSessionsAt, type SessionAtStudio } from './auth-users'
 import { mailStaffSetPasswordLink } from './better-auth'
 import { mailLinkOrThrow } from './member-passwords'
@@ -86,7 +87,7 @@ export async function sendMemberSetPasswordLink(input: {
   if (target.deletedAt) throw new ConflictError('client_blocked')
   if (!target.authUserId) throw new BadRequestError('client_not_provisioned')
 
-  await mailLinkOrThrow(input.from, target.email, input.tenantId)
+  await byStaff(() => mailLinkOrThrow(input.from, target.email, input.tenantId))
   await recordStaffAct({
     tenantId: input.tenantId,
     actorStaffId: input.actorStaffId,
@@ -213,7 +214,10 @@ export async function resendStaffSetPassword(input: {
   // a placeholder — staff imported with no email of their own — and nothing
   // sent there reaches anyone.
   if (!target.authUserId || isPlaceholderEmail(target.email)) throw new BadRequestError('staff_not_provisioned')
-  await mailStaffSetPasswordLink(input.from, target.email, await requireTenantUrl('portal', input.tenantId))
+  const portalUrl = await requireTenantUrl('portal', input.tenantId)
+  const asked = await byStaff(() => mailStaffSetPasswordLink(input.from, target.email, portalUrl))
+  // The admin is told nothing went out, as at the pool's per-address limit.
+  if (asked === 'email_budget_spent') throw new ForbiddenError('password_link_refused', { status: 429 })
   await recordStaffAct({
     tenantId: input.tenantId,
     actorStaffId: input.actorStaffId,

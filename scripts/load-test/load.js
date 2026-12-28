@@ -8,6 +8,7 @@
 // a second. Sign-up is not here: it needs a code sent by email.
 import http from 'k6/http'
 import { check, sleep } from 'k6'
+import { hmac } from 'k6/crypto'
 import { Trend, Counter } from 'k6/metrics'
 import exec from 'k6/execution'
 
@@ -44,8 +45,9 @@ const headers = (n, auth = true) => ({
   'X-Tenant-Slug': S.slug,
   Origin: S.urls.client,
   'X-Forwarded-For': ip(n),
-  ...(auth ? { Authorization: `Bearer benchtoken${String(n).padStart(22, '0')}` } : {}),
+  ...(auth ? { Authorization: `Bearer ${signed(`benchtoken${String(n).padStart(22, '0')}`)}` } : {}),
 })
+const signed = token => encodeURIComponent(`${token}.${hmac('sha256', S.authSecret, token, 'base64')}`)
 
 // What the member app asks for. Its schedule is ten days, one Location, one Entity.
 const DAY = 864e5

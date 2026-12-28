@@ -62,7 +62,7 @@ export async function setStudioLogo(
   // Refused here, where the admin can pick another, rather than left off every Receipt without a word.
   if (!drawableLogo(Buffer.from(file.bytes))) {
     throw new BadRequestError('image_type_not_allowed', {
-      message: 'That picture can’t be read. Save it again as a PNG or JPG, no larger than 4096 × 4096, and retry.',
+      message: 'That picture can’t be read. Save it again as a PNG of at most 2 million pixels (2000 × 1000, say) or a JPG no larger than 4096 × 4096, and retry.',
     })
   }
   const key = tenantKey(tenantId, `branding/logo-${randomUUID()}.${IMAGE_EXTENSIONS[file.contentType]}`)

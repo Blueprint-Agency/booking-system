@@ -13,6 +13,7 @@ import { assertOwnObjectKeys } from '../../lib/object-key'
 import { readRoster, readRosters, replaceRoster, type RosterAssignment } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { readInstructors, recordSessionChanged, workshopFacts } from '../attention/session-updates'
+import { workshopDescription } from './description'
 import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopRow = typeof workshops.$inferSelect
@@ -81,7 +82,7 @@ export async function createWorkshop(
         tenantId,
         name: input.name,
         locationId: input.locationId,
-        descriptionHtml: input.descriptionHtml ?? null,
+        descriptionHtml: workshopDescription(input.descriptionHtml),
         coverR2Key: input.coverR2Key ?? null,
         createdByStaffId: input.createdByStaffId,
         lifecycle: 'active',
@@ -191,7 +192,7 @@ async function writeWorkshop(
     const set: Partial<typeof workshops.$inferInsert> = {}
     if (patch.name !== undefined) set.name = patch.name
     if (patch.locationId !== undefined) set.locationId = patch.locationId
-    if (patch.descriptionHtml !== undefined) set.descriptionHtml = patch.descriptionHtml
+    if (patch.descriptionHtml !== undefined) set.descriptionHtml = workshopDescription(patch.descriptionHtml)
     if (patch.coverR2Key !== undefined) set.coverR2Key = patch.coverR2Key
     if (Object.keys(set).length) {
       await tx

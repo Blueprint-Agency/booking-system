@@ -109,6 +109,33 @@ describe('reading a session', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.ok(left > 7 * DAY - 60_000, 'it lasts the full seven days again')
   })
 
+  test('AUTH-25 no pool takes a session token without its signature, or lists the sessions a person holds', async () => {
+    const email = `signed-${Date.now().toString(36)}@session.test`
+    const [client, staff, platform] = [
+      await harness.signInAs('client', email, harness.tenants.one),
+      await harness.signInAs('staff', email, harness.tenants.one),
+      await harness.signInAs('platform', email, null),
+    ]
+    try {
+      for (const [pool, as] of Object.entries({ client, staff, platform })) {
+        const read = (Authorization: string) =>
+          harness.app.request(`/api/v1/auth/${pool}/get-session`, { headers: { ...as, Authorization } })
+        const issued = as.Authorization!
+        const signed = (await (await read(issued)).json()) as { user?: { email: string } } | null
+        assert.equal(signed?.user?.email, email, `${pool}: the token as issued works`)
+        const unsigned = await read(decodeURIComponent(issued).split('.')[0]!)
+        assert.equal(await unsigned.json(), null, `${pool} took an unsigned token`)
+
+        const list = await harness.app.request(`/api/v1/auth/${pool}/list-sessions`, { headers: as })
+        assert.equal(list.status, 404, `${pool}: ${await list.text()}`)
+      }
+    } finally {
+      await harness.db.delete(schema.clientAuthUsers).where(eq(schema.clientAuthUsers.email, email))
+      await harness.db.delete(schema.staffAuthUsers).where(eq(schema.staffAuthUsers.email, email))
+      await harness.db.delete(schema.platformAuthUsers).where(eq(schema.platformAuthUsers.email, email))
+    }
+  })
+
   test('AUTH-22 a session of one studio is nobody at another', async () => {
     const { slug } = harness.tenants.two
     const res = await me({ ...headers, 'X-Tenant-Slug': slug, Origin: `http://${slug}.portal.localhost:3001` })

@@ -13,8 +13,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ApiError, publicApi } from "@/lib/api";
 import { memberAuthMessage } from "@/lib/auth-messages";
+import { forgetLinkToken } from "@/lib/link-token";
 import { adoptMemberSession } from "@/lib/member-auth";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password";
+import { useLinkToken } from "@/lib/use-link-token";
 import { AuthSplitShell } from "@/components/auth/auth-split-shell";
 
 const inputClass =
@@ -32,7 +34,7 @@ const MIN_LENGTH = MIN_PASSWORD_LENGTH;
 function SetPasswordContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const token = searchParams.get("token");
+  const { token, ready } = useLinkToken("token");
   const linkError = searchParams.get("error");
 
   const [password, setPassword] = useState("");
@@ -61,6 +63,7 @@ function SetPasswordContent() {
         // A link is its studio's own: another studio's is refused as
         // `invalid_token` before anything is set, so a success is a member here.
         adoptMemberSession(signedIn.token);
+        forgetLinkToken("token");
         router.replace("/");
       } catch (err) {
         if (err instanceof ApiError) {
@@ -79,15 +82,18 @@ function SetPasswordContent() {
     })();
   }
 
+  if (!ready) return null;
+
   if (!token || linkError) {
     return (
       <AuthSplitShell imageKey={IMAGE_KEY} quote={QUOTE}>
         <h1 className={titleClass}>
-          This link has expired
+          {linkError ? "This link has expired" : "Open the link from your email"}
         </h1>
         <p className="text-sm text-muted mb-6">
-          A set-password link works once, for 30 minutes. Enter your email again and
-          we&apos;ll send you a new one.
+          {linkError
+            ? "A set-password link works once, for 30 minutes. Enter your email again and we'll send you a new one."
+            : "This page works only from the link we emailed you. Open that link again, or enter your email and we'll send you a new one."}
         </p>
         <Link href="/login" className={primaryBtnClass}>
           Back to sign in

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { staffAuth } from '../../middleware/staff-auth'
 import { requireActiveStaff } from '../../middleware/require-active'
+import { signedInRateLimit } from '../../middleware/rate-limit'
 import { impersonate } from '../../middleware/impersonate'
 import { audit } from '../../middleware/audit'
 
@@ -28,7 +29,7 @@ import instructor from './instructor'
  * don't need an audit row).
  */
 const app = new Hono()
-  .use('*', staffAuth, requireActiveStaff)
+  .use('*', staffAuth, requireActiveStaff, signedInRateLimit)
   .route('/auth', auth)
   .route('/leave-calendar', leaveCalendar)
   .use('/leave/*', impersonate, audit)

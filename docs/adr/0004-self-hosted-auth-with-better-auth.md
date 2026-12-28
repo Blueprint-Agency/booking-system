@@ -36,7 +36,7 @@ Organization, no `clerk_user_id`.
 |---|---|---|---|
 | `client` | members | `/api/v1/auth/client` | emailed one-time code; the first code creates the account — **superseded by [ADR 0005](0005-member-passwords.md)**: email + password, first password through a mailed link |
 | `staff` | studio portals | `/api/v1/auth/staff` | email + password, TOTP / backup / emailed second factor; invitation-only |
-| `platform` | the super portal | `/api/v1/auth/platform` | as staff, on a pool no studio can write |
+| `platform` | the super portal | `/api/v1/auth/platform` | email + password, then an authenticator app or a backup code, required of every operator (`be-portal.md` § Super portal two-factor); on a pool no studio can write |
 
 Separate pools are the property the three Clerk applications gave us, kept by table: a member can
 never sign into a portal, and a studio superadmin's credentials do not exist in the pool the super
@@ -50,6 +50,10 @@ travels as `Authorization: Bearer <token>`, returned in the `set-auth-token` hea
 origin by the browser. So each hostname holds its own session — a staff member of two studios is
 signed in separately at each — and signing out of one leaves the others. `readPoolSession` hands
 Better Auth the `Authorization` header only, so a stray cookie can never sign anyone in.
+
+Every token handed out is signed, the one an impersonation opens with included, and all three pools
+take a token only with its signature (amended 2026-12-28). No pool lists a person's sessions, since
+that answer would carry their tokens; the portal lists them by id.
 
 ### The Tenant is on the session
 

@@ -197,8 +197,10 @@ merging.
 
 ### The backend image
 
-`be/Dockerfile`, built and pushed by the `deploy` job. Three things keep a deploy short, most of
-which is spent on the VPS:
+`be/Dockerfile`, built and pushed by the `deploy` job. Everything in it runs as the image's
+unprivileged `node` user: the server, the migrate and seed step and the one-off commands. The app's
+files belong to root, and nothing writes outside `/tmp` and that user's home. Three things keep a
+deploy short, most of which is spent on the VPS:
 
 - **Layers are reused from the last deploy.** Runners start with no Docker cache, so the build reads
   the `:staging` and `:latest` images' (`cache-from`, with `cache-to: type=inline` storing what a
@@ -517,6 +519,24 @@ Notes:
 
 **The super portal signs in through the `platform` pool.** fe-portal picks the pool by hostname (`fe-portal/src/lib/auth-pool.ts`): `admin.portal.…` signs in on `/api/v1/auth/platform`, every `{slug}.portal.…` on `/api/v1/auth/staff`. The two pools are separate user tables, so a studio staff member's email and password are refused at the super portal with no session issued, and `PLATFORM_ADMIN_EMAIL` stays the second gate on the session's email. Sessions are bearer tokens kept in each hostname's own `localStorage`, so the super portal and every studio portal hold separate sessions in one browser, and signing out of one leaves the others. There is nothing to configure on fe-portal for it; `npm run db:seed` creates each `PLATFORM_ADMIN_EMAIL` address in the platform pool without a password. The super portal's sign-in asks for the email first (`POST /api/v1/platform/sign-in/step`); an operator with no password yet is mailed the set-password link right there, and signs in once it is set.
 
+**Every super portal operator has an authenticator app.** Nobody is refused for lacking one: a sign-in without it opens the setup and nothing else, and every other platform route answers `403 two_factor_setup_required` until it is done (`be-portal.md` § Super portal two-factor). There is nothing to configure. To add an operator:
+
+1. Add their address to `PLATFORM_ADMIN_EMAIL` in that environment's settings and deploy the backend. The deploy's seed creates their account.
+2. They open the super portal, enter their email, and set a password from the link mailed to them.
+3. They sign in, and the page leads on by itself: a code to their email, a QR code to scan with their authenticator app (or a key to type), one code from the app, then ten backup codes, shown once. They should keep those somewhere other than the phone.
+
+Staging and production are separate accounts, so each is set up once. From then on they sign in with the password and the app's code, or a backup code. New backup codes are under **Two-factor** in the super portal, for a code from the app. A password reset leaves two-factor as it is.
+
+**An operator who lost their phone** signs in with a backup code. With no backup code left, clear their two-factor on the server, once you are sure the request is theirs (ask them in person or on a call, not by email):
+
+```bash
+ssh bp-bpvps2
+cd /root/stacks/booking-staging          # booking-prod for production
+docker compose run --rm -T booking-be node --import tsx src/services/auth/operator-two-factor-reset-cli.ts <operator-email>
+```
+
+It removes that operator's authenticator, backup codes and open sessions, writes a `two_factor_reset` row to `auth_events`, and prints how many sessions ended. Their password stays. At their next sign-in they set up again as in step 3, which needs their email inbox too. It runs as the application role, so it needs no `DATABASE_URL`, and is safe to run twice.
+
 > **Retiring Clerk (#121) — once per environment, staging first.**
 >
 > 1. **No user import is needed.** #120 settled on a fresh database per environment, so there are
@@ -566,14 +586,25 @@ Notes:
 
 **GitHub repo settings driving `deploy-be.yml`** (see the comment block at the top of the workflow for the canonical list). The workflow job runs in the GitHub Environment named by the branch (`staging` / `Production`), so repo/environment settings can override organization-level settings with the same name. Shared deploy settings should live under the **Blueprint-Agency organization** and grant access to `booking-system`.
 - `org vars`: `BPVPS2_TAILSCALE_HOST`, `DOCKERHUB_USERNAME`
-- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `PLATFORM_ADMIN_EMAIL` (optional), `LOG_LEVEL` (optional; blank = `info`), `CLASSPASS_INBOUND_DOMAIN` (optional; the domain Resend receives studios' forwarded ClassPass email on, #409 — it needs Resend's MX record, the Resend webhook subscribed to `email.received`, and a `RESEND_API_KEY` allowed to read received email; blank = no studio is shown a ClassPass address), `CLASSPASS_TEST_SENDERS` (optional, **staging only**; testers' addresses whose DKIM-signed mail the ClassPass import reads as ClassPass's, so it can be tried by mailing a copied ClassPass email to a studio's address — the backend ignores it in production)
+- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `PLATFORM_ADMIN_EMAIL` (optional), `LOG_LEVEL` (optional; blank = `info`), `TRUST_CF_CONNECTING_IP` (optional; blank = off; see [What the backend refuses under load](#what-the-backend-refuses-under-load) before setting it), `CLASSPASS_INBOUND_DOMAIN` (optional; the domain Resend receives studios' forwarded ClassPass email on, #409 — it needs Resend's MX record, the Resend webhook subscribed to `email.received`, and a `RESEND_API_KEY` allowed to read received email; blank = no studio is shown a ClassPass address), `CLASSPASS_TEST_SENDERS` (optional, **staging only**; testers' addresses whose DKIM-signed mail the ClassPass import reads as ClassPass's, so it can be tried by mailing a copied ClassPass email to a studio's address — the backend ignores it in production)
 - `org secrets`: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`
 - `repo/env secrets`: `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_APP_PASSWORD`, `DOCKERHUB_TOKEN`, `SSH_PRIVATE_KEY`, `IMPERSONATION_SECRET` (≥32 chars), `BETTER_AUTH_SECRET` (≥32 chars — required in **both** Environments; the backend fails Zod validation at boot without it), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` (the `whsec_…` signing secret of the Resend webhook pointed at `/api/v1/webhooks/resend`; unset, that route answers "not configured"), `R2_*` (×5 — required in **both** Environments; see the `R2_PUBLIC_URL` note above), `PAYMENT_CREDENTIALS_KEY` (required — see below). There is no platform Stripe key: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` are gone (#293).
 - `NODE_ENV` (always `production`), `APP_ENV`, `ENV_NAME`, `STACK_DIR`, `BOOKING_FQDN` and `IMAGE_TAG` are derived from the branch in the workflow's `env:` block, not from repo settings. `BETTER_AUTH_URL` is derived too, as `https://$BOOKING_FQDN`. The workflow's `IMAGE_TAG` is the floating tag it pushes (`staging` / `latest`); the stack's own `.env` on the host gets the commit sha instead — see [Rolling back the backend](#rolling-back-the-backend).
 - The background cron jobs (`be/src/jobs/index.ts`) start with the server. Without them, pending PT requests never expire and members' session credits are never auto-refunded. Every server process runs them, so run one backend instance per database. The one exception is the deploy's smoke-test container, which runs beside the live server on the live database: the workflow starts it with `RUN_JOBS=false`. Never put `RUN_JOBS` in a stack's `.env.booking-be`.
 - **Staging sends no scheduled mail.** It holds a copy of the real studios, so no email a job sets off leaves it: not the expiry reminder, the check-in nag, nor the notice that a private session request lapsed (`services/notifications/scheduled-mail.ts`, on `APP_ENV=staging`). The jobs still run. Mail set off by what someone does on staging still goes out.
 
-**Two database connections, and why.** `DATABASE_URL` is the owner role (`DB_USER`) and is used for migrations and seeds only. The running server connects with `DATABASE_APP_URL`, built from `DB_APP_PASSWORD` for the `booking_app` role that `npm run db:migrate` provisions (`be/src/db/roles.ts`). This is not cosmetic: Postgres exempts superusers and table owners from Row-Level Security, so pointing the server at `DATABASE_URL` would leave the tenant policies (migration 0033) enforcing nothing while every request still succeeded. **`DB_APP_PASSWORD` must be set as an environment secret in BOTH `staging` and `Production` before the first deploy carrying this change** — without it the backend fails Zod validation at boot, which is the intended failure for a missing security control. The reasoning is recorded in `docs/adr/0002-shared-schema-row-level-security.md`.
+**Two database connections, and why.** `DATABASE_URL` is the owner role (`DB_USER`) and is used for migrations and seeds only. The running server connects with `DATABASE_APP_URL`, built from `DB_APP_PASSWORD` for the `booking_app` role that `npm run db:migrate` provisions (`be/src/db/roles.ts`). This is not cosmetic: Postgres exempts superusers and table owners from Row-Level Security, so pointing the server at `DATABASE_URL` would leave the tenant policies (migration 0033) enforcing nothing while every request still succeeded. The server asks Postgres which role it is before it listens, and exits if that role is a superuser, has `BYPASSRLS`, or owns a table; the deploy's smoke test therefore stops such a deploy before the live container is touched. **`DB_APP_PASSWORD` must be set as an environment secret in BOTH `staging` and `Production` before the first deploy carrying this change** — without it the backend fails Zod validation at boot, which is the intended failure for a missing security control. The reasoning is recorded in `docs/adr/0002-shared-schema-row-level-security.md`.
+
+**The owner's login is not the server's to hold.** `.env.booking-be`, which every backend container reads, has a placeholder for `DATABASE_URL` that names no database. The deploy hands the real one to the migrate and seed container alone, from its own shell (`docker compose run -e DATABASE_URL …`). The one-off commands on this page that run as the application role (`receipts:backfill`, `billing:sync-webhook-events`, `billing:backfill-methods`) need nothing extra. One that runs as the owner (`db:migrate`, `db:seed`, `e2e:studio`) is given the login for that run:
+
+```bash
+cd /root/stacks/booking-staging
+( . ./.env.booking-db
+  export DATABASE_URL="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@db-booking:5432/$POSTGRES_DB"
+  docker compose run --rm -T -e DATABASE_URL booking-be npm run -s e2e:studio -- sweep )
+```
+
+The placeholder line, rather than no line, is for rolling back: an image from before the server stopped asking for `DATABASE_URL` refuses to boot without one. It can go once no such image is anyone's `PREVIOUS_IMAGE_TAG`.
 
 **Outbound mail leaves on the platform's domain, and it must be one Resend has verified.** Every tenant's transactional mail is sent through Resend as `reservetoday.app`, wearing that tenant's display name and its own `Reply-To` — a tenant's *own* domain on the `From` line would fail that domain's SPF and DKIM, because Resend is not authorised there. One envelope address for members and staff alike, `noreply@reservetoday.app`, and the platform name `ReserveToday` — both constants in `be/src/lib/mailer.ts`, not env, so there is no mail identity to set per Environment. Every send goes through one paced queue that puts sign-in codes first and alerts on quota (`mail_quota_exhausted`, `mail_quota_daily_high`, `mail_quota_monthly_high` in the logs). The decision, the send gate and the upgrade path are in `docs/md/mail-identity.md`. **After deploying #153, delete the `MAIL_FROM_EMAIL`, `MAIL_FROM_PORTAL_EMAIL` and `MAIL_FROM_NAME` variables from both GitHub Environments** — nothing reads them.
 
@@ -618,9 +649,9 @@ revoke the old one. Both keys work in between, so nothing breaks. The rows that 
 
 | Variable | Used by | Lives in | Rotated by | How often | What breaks while it rotates |
 |---|---|---|---|---|---|
-| `BETTER_AUTH_SECRET` | be | GH env → host `.env` | Backend dev | On suspected leak only | It signs every session and encrypts staff/platform authenticator-app (TOTP) secrets. **No overlap:** every member, staff and super-portal session is signed out, and authenticator apps enrolled under the old secret stop verifying — those users fall back to the emailed code and re-enrol. Rehearse on `staging` first. |
+| `BETTER_AUTH_SECRET` | be | GH env → host `.env` | Backend dev | On suspected leak only | It signs every session and encrypts staff/platform authenticator-app (TOTP) secrets. **No overlap:** every member, staff and super-portal session is signed out, and authenticator apps enrolled under the old secret stop verifying. Studio staff fall back to the emailed code and re-enrol. **Super portal operators have no such fallback, and their backup codes stop too:** clear each operator's two-factor with the lost-phone command (§ the `platform` pool, above) right after the deploy, and they set up again at their next sign-in. Rehearse on `staging` first. |
 | `IMPERSONATION_SECRET` | be | GH env → host `.env` | Backend dev | On suspected leak only | Signs impersonation grants (`be/src/lib/impersonation-grant.ts`). No overlap: an impersonation in progress ends; start it again. |
-| `DB_PASSWORD` (+ `DB_USER`, `DB_NAME`) | be (`DATABASE_URL`, migrations and seeds), Postgres container | GH env → host `.env` | Backend dev | Yearly, and on leak | The deploy also writes it as the container's `POSTGRES_PASSWORD`, but Postgres reads that only when its data volume is first created — so changing the secret alone breaks the next deploy's migrate step. `ALTER ROLE … PASSWORD` in the running database first, then update the secret and deploy. |
+| `DB_PASSWORD` (+ `DB_USER`, `DB_NAME`) | the deploy's migrate and seed step (`DATABASE_URL`), Postgres container | GH env → host `.env` | Backend dev | Yearly, and on leak | The deploy also writes it as the container's `POSTGRES_PASSWORD`, but Postgres reads that only when its data volume is first created — so changing the secret alone breaks the next deploy's migrate step. `ALTER ROLE … PASSWORD` in the running database first, then update the secret and deploy. |
 | `DB_APP_PASSWORD` | be (`DATABASE_APP_URL`, the `booking_app` role) | GH env → host `.env` | Backend dev | Yearly, and on leak | The deploy's migrate step re-sets the role's password (`be/src/db/roles.ts`) just before the new container starts, so the old container loses new connections for the seconds in between. |
 | `PAYMENT_CREDENTIALS_KEY` | be | GH env → host `.env` | Backend dev | Never, short of a leak | **No overlap and no second key:** rotating it orphans every studio's stored payment credentials, so every studio stops taking online payments until its credentials are entered again in the super portal. A studio's own Stripe keys are rotated by entering new ones there, not here. |
 | `RESEND_API_KEY` | be | GH env → host `.env` | Backend dev | Yearly, and on leak | New key first. If the old one is revoked before the deploy, every mail — sign-in codes included — fails, so nobody can sign in. |
@@ -637,12 +668,46 @@ revoke the old one. Both keys work in between, so nothing breaks. The rows that 
 **Configuration, not secrets** — not rotated, listed so the table covers the whole env schema
 (`be/src/env.ts`) and both frontends' public values:
 
-- be, GH env vars: `PORT`, `PLATFORM_ADMIN_EMAIL`, `FRONTEND_URLS`, `LOG_LEVEL`, `CLASSPASS_INBOUND_DOMAIN`, `CLASSPASS_TEST_SENDERS` (staging only).
-- be, derived in the workflow: `NODE_ENV`, `APP_ENV`, `BETTER_AUTH_URL`, `DATABASE_URL` and `DATABASE_APP_URL` (built from the DB secrets above).
+- be, GH env vars: `PORT`, `PLATFORM_ADMIN_EMAIL`, `FRONTEND_URLS`, `LOG_LEVEL`, `TRUST_CF_CONNECTING_IP`, `CLASSPASS_INBOUND_DOMAIN`, `CLASSPASS_TEST_SENDERS` (staging only).
+- be, derived in the workflow: `NODE_ENV`, `APP_ENV`, `BETTER_AUTH_URL`, and `DATABASE_APP_URL` (built from the DB secrets above). `DATABASE_URL` is built from them too, for the migrate and seed step only; the server's env file holds a placeholder.
 - be, smoke-test container only: `RUN_JOBS=false` (see the background cron jobs above); a stack's env file never holds it.
 - be, never deployed: `STRIPE_API_URL` — deliberately not written by the deploy. It points the pull-request journeys at a Stripe stub (`docs/md/e2e-journeys.md`); a deployment reaches Stripe itself, and production refuses it at boot.
 - fe-client and fe-portal, Vercel: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_FARO_COLLECTOR_URL` (optional). `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_FARO_COLLECTOR_URL` also feed the CSP — see below.
 - Deploy, GH org vars: `BPVPS2_TAILSCALE_HOST`, `DOCKERHUB_USERNAME`.
+
+### What the backend refuses under load
+
+Limits are per process, in memory, and a restart forgives everyone; one backend process serves
+every studio. The numbers, each with its reason, are constants in the files named.
+
+- **Bodies** (`be/src/middleware/request-body.ts`). Read whole before the request takes a database
+  connection. Ordinary bodies and webhooks: 1 MB, 20 seconds. A photo or a document: its route's own
+  limit, two minutes. Too large is `413`, too slow `408`. Only the studio archive import may take
+  longer: an hour, behind the super portal's gate. What all of them hold in memory is limited too,
+  together and per address, with uploads counted apart from the rest: past it, `429`. A small
+  ordinary body is refused only for its own address's part.
+- **Rates** (`be/src/middleware/rate-limit.ts`). Every path has a loose budget per address, spent
+  before any sign-in is read, and each signed-in person has one after it, with smaller ones for PDFs,
+  exports, searches, uploads and partner lookups. Refused with `429 rate_limited`. The slug lookup,
+  which the frontends' servers make from a few shared addresses, has a budget for names that are
+  studios' and a smaller one for any other, and answers repeats of both from memory.
+- **Connections** (`be/src/middleware/admission.ts`). Of the pool's 20, studio requests run on at most
+  16 and one studio's on at most 12. The rest wait up to 5 seconds, then get a `503`. The health
+  check, the webhooks, the super portal and the jobs do not queue there.
+
+Every `429` and `503` carries `Retry-After`.
+
+**Whose address.** `be/src/lib/client-address.ts` decides, for every limiter: the last entry of
+`X-Forwarded-For`, the one Traefik adds. So the API must stay behind a proxy that writes that header
+itself. Behind a CDN proxy that entry would be the CDN's own address, the same for everybody. For
+Cloudflare, set the GitHub environment variable `TRUST_CF_CONNECTING_IP` to `true` and callers are
+counted by `CF-Connecting-IP`, **but only after the host's firewall admits nobody except Cloudflare**:
+anyone who can connect directly can write that header.
+
+**In the logs** (`be/src/shared/flood-log.ts`). The first 10 refusals of a minute are ordinary access
+lines, the rest are counted, and the minute ends with one `requests_refused` line of totals. The 100th
+refusal in a minute writes one `warn` line, `code: "request_flood"`, repeated each minute the flood
+lasts. That code is the one to alert on; `mostRefusedTenantId` on it names the studio, when one is.
 
 ### Security headers
 
@@ -660,7 +725,30 @@ Stripe needs no entry: checkout is a full-page redirect to Stripe's hosted page,
 Stripe.js. Nothing frames the apps and they frame nothing. When `NEXT_PUBLIC_FARO_COLLECTOR_URL` is
 set, its origin is admitted to `connect-src` too, also at build time.
 
-Known gap: `script-src` still allows `'unsafe-inline'`. The App Router streams its payload in inline
-scripts, and removing it means a per-request nonce set in `proxy.ts`, which renders every page
-dynamically. That is the next step if the policy is to stop injected inline script, not only
-off-origin script.
+**A second, stricter policy is sent beside it, reported and not enforced.** The two are alike but for
+inline script: the enforced one allows `'unsafe-inline'`, and `Content-Security-Policy-Report-Only`
+allows only a script carrying the request's nonce. `proxy.ts` makes the nonce (`requestPolicy` in
+`src/lib/security-headers.ts`) and puts the policy on the request, where Next reads the nonce for its
+own scripts, and on the response. The rules that keep it working:
+
+- An inline script we write takes the nonce. In fe-client that is the `x-nonce` request header
+  (`app/layout.tsx`, `app/stop-impersonating/route.ts`); the portal writes none.
+- A nonce needs a page rendered per request. Every page is: both root layouts read `headers()`. A
+  page made static, or cached with its HTML, would carry a stale nonce or none.
+- The `matcher` in `proxy.ts` skips `_next` and any path ending in a file extension, so those answers
+  carry the enforced policy alone. That includes the 404 page for a missing file, whose inline
+  scripts have no nonce. Enforcing the nonce policy therefore means sending it from `proxy.ts` and
+  keeping the one in `next.config.ts` off the paths the proxy covers: a browser applies every policy
+  it is sent, and a skipped path must still get one.
+- No report endpoint is set. A violation shows in the browser's console and, where
+  `NEXT_PUBLIC_FARO_COLLECTOR_URL` is set, reaches Faro as a `securitypolicyviolation` event. A
+  browser extension's own inline script causes one too.
+
+**A credential in a link does not stay in the address bar or reach telemetry.** The pages a mailed
+link opens keep its token in the tab's `sessionStorage` (`src/lib/link-token.ts`), and
+`src/lib/telemetry-redaction.ts` removes token, grant, code and similar values from every URL on an
+event.
+
+The member app's image optimizer (`/_next/image`) fetches only from the hosts in
+`fe-client/src/lib/image-hosts.ts`: the platform's CDN and the stock photos. A studio photo hosted
+elsewhere is loaded by the browser from its own address, not through the optimizer.

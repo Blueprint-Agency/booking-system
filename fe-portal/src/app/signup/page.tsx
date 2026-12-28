@@ -14,7 +14,7 @@
  * activates them, and they sign in with it. A password at another studio is
  * that studio's login and plays no part here.
  */
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
@@ -23,7 +23,9 @@ import { AuthShell, ErrorNote } from "@/components/auth/auth-card";
 import { PasswordInput } from "@/components/auth/password-input";
 import { refusalCode } from "@/lib/access-refusal";
 import { fetchApi } from "@/lib/api-url";
+import { forgetLinkToken } from "@/lib/link-token";
 import { portalAuth } from "@/lib/portal-auth";
+import { useLinkToken } from "@/lib/use-link-token";
 
 type InviteStatus = "valid" | "expired" | "used" | "revoked" | "not_found";
 interface InviteLookup {
@@ -91,7 +93,10 @@ async function postAccept(body: Record<string, string>): Promise<string | null> 
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (res.ok) return null;
+  if (res.ok) {
+    forgetLinkToken("invite_token");
+    return null;
+  }
   const parsed: unknown = await res.json().catch(() => null);
   return acceptError(res.status, parsed);
 }
@@ -255,8 +260,7 @@ function ExistingAccountForm({ token, email }: { token: string; email: string })
 }
 
 function SignupInner() {
-  const params = useSearchParams();
-  const inviteToken = params?.get("invite_token") ?? null;
+  const { token: inviteToken, ready } = useLinkToken("invite_token");
 
   const [lookup, setLookup] = useState<InviteLookup | null>(null);
   const [failed, setFailed] = useState(false);
@@ -283,7 +287,7 @@ function SignupInner() {
   }, [inviteToken]);
 
   // No token: there is no account to set up without an invitation.
-  if (!inviteToken) {
+  if (ready && !inviteToken) {
     return (
       <InviteNotice
         title="Staff accounts are invite-only"
@@ -302,7 +306,7 @@ function SignupInner() {
     );
   }
 
-  if (!lookup) {
+  if (!inviteToken || !lookup) {
     return <div className="py-2 text-center text-sm text-muted">Checking your invitation...</div>;
   }
 

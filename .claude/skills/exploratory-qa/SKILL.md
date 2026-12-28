@@ -67,7 +67,7 @@ Type passwords with `fill`: `run-code` echoes its code. End only your own sessio
 | member | `urls.client` | Open the page, set localStorage `rt.client.session` to a member's `token`, reload. `buyer` holds no package; `canceller` and `arriver` hold the Credit Bundle. |
 | instructor | `urls.portal` | `/login` with `staff.instructor.email` and `staff.password`. |
 | admin | `urls.portal` | `/login` with `staff.admin.email` and `staff.password`. |
-| super | `http://admin.portal.localhost:3001` (staging: `admin.portal.` + the portal's root domain) | A Platform administrator account (an address on `PLATFORM_ADMIN_EMAIL`). Take it from `QA_SUPER_EMAIL` / `QA_SUPER_PASSWORD`; when either is unset, ask the human for it and wait. |
+| super | `http://admin.portal.localhost:3001` (staging: `admin.portal.` + the portal's root domain) | A Platform administrator account (an address on `PLATFORM_ADMIN_EMAIL`). Take it from `QA_SUPER_EMAIL` / `QA_SUPER_PASSWORD`, and its authenticator's setup key from `QA_SUPER_TOTP_KEY`; when one is unset, ask the human for it and wait. The code to enter, from `be/`: `npx tsx -e "import { totp } from './src/test/totp'; console.log(totp(process.env.QA_SUPER_TOTP_KEY))"`. |
 
 On Stripe's hosted checkout page, stop and go back: paying is the buy-and-book journey's job, and a
 local stack's Stripe key may be a real one.

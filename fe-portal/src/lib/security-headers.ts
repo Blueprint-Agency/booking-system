@@ -15,9 +15,10 @@
  *    so no fixed list is exact.
  *  - Stripe: nothing. The portal never loads Stripe.js and frames nothing.
  *
- * `script-src` keeps `'unsafe-inline'`: the App Router streams its payload in
- * inline scripts, and the only way to drop it is a per-request nonce, which
- * turns every static page dynamic. `docs/md/deployment.md` § Security headers.
+ * Two policies go out, alike but for inline scripts. The enforced one, from
+ * `next.config.ts`, allows them. The stricter one allows only those carrying the
+ * request's nonce, is made per request in `proxy.ts` (`requestPolicy`), and is
+ * reported, not enforced. `docs/md/deployment.md` § Security headers.
  *
  * The camera is this origin's only: the check-in desk scans members' QR
  * codes with it. Nothing framed or third-party may ask for it.
@@ -28,6 +29,8 @@ export type SecurityHeaderInput = {
   /** The Faro collector, when telemetry is on (`lib/telemetry.ts`). */
   faroUrl?: string;
   dev: boolean;
+  /** When given, an inline script runs only if it carries this. */
+  nonce?: string;
 };
 
 const LOCAL_API = "http://localhost:4000";
@@ -41,12 +44,12 @@ function originOf(url: string | undefined): string | null {
   }
 }
 
-export function contentSecurityPolicy({ apiUrl, faroUrl, dev }: SecurityHeaderInput): string {
+export function contentSecurityPolicy({ apiUrl, faroUrl, dev, nonce }: SecurityHeaderInput): string {
   const faroOrigin = originOf(faroUrl);
   const connect = ["'self'", originOf(apiUrl) ?? LOCAL_API, ...(faroOrigin ? [faroOrigin] : [])];
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
-    "script-src": ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
+    "script-src": ["'self'", nonce ? `'nonce-${nonce}'` : "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "data:", "blob:", "https:"],
     "font-src": ["'self'", "data:"],
@@ -62,6 +65,29 @@ export function contentSecurityPolicy({ apiUrl, faroUrl, dev }: SecurityHeaderIn
   return Object.entries(directives)
     .map(([name, sources]) => `${name} ${sources.join(" ")}`)
     .join("; ");
+}
+
+export const REPORT_ONLY_HEADER = "Content-Security-Policy-Report-Only";
+
+/**
+ * Give a request its nonce, and return the policy naming it for the response.
+ *
+ * The policy goes on the request too, over anything the caller sent: that is
+ * where Next reads the nonce it puts on its own scripts. The portal writes no
+ * inline script itself; one it adds takes the nonce from there. `'self'` stays
+ * beside the nonce, without `'strict-dynamic'`: a page keeps the policy it was
+ * opened with, so the chunks a later navigation loads are allowed by origin.
+ */
+export function requestPolicy(headers: Headers): string {
+  const policy = contentSecurityPolicy({
+    apiUrl: process.env.NEXT_PUBLIC_API_URL,
+    faroUrl: process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL,
+    dev: process.env.NODE_ENV !== "production",
+    nonce: btoa(crypto.randomUUID()),
+  });
+  headers.delete("content-security-policy");
+  headers.set(REPORT_ONLY_HEADER, policy);
+  return policy;
 }
 
 export function securityHeaders(input: SecurityHeaderInput): { key: string; value: string }[] {

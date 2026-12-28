@@ -661,8 +661,8 @@ jobs:
             # The image this deploy ships, by commit — the floating tag moves.
             NEW_TAG=${{ github.sha }}
 
-            # Backend env. DATABASE_URL is assembled from the same DB_* secrets that
-            # configure the Postgres container — single source of truth.
+            # Backend env. Both database URLs are assembled from the same DB_*
+            # secrets that configure the Postgres container — single source of truth.
             # db-booking is only reachable inside this instance's network.
             #
             # Required GitHub settings:
@@ -670,7 +670,7 @@ jobs:
             #   org secrets: TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET, SSH_PRIVATE_KEY, DOCKERHUB_TOKEN
             #   env vars:    PORT, FRONTEND_URLS,
             #            PLATFORM_ADMIN_EMAIL,
-            #            (optional) LOG_LEVEL, CLASSPASS_INBOUND_DOMAIN, CLASSPASS_TEST_SENDERS
+            #            (optional) LOG_LEVEL, TRUST_CF_CONNECTING_IP, CLASSPASS_INBOUND_DOMAIN, CLASSPASS_TEST_SENDERS
             #   env secrets: DB_USER, DB_PASSWORD, DB_NAME, DB_APP_PASSWORD,
             #            IMPERSONATION_SECRET, BETTER_AUTH_SECRET, RESEND_API_KEY, RESEND_WEBHOOK_SECRET,
             #            PAYMENT_CREDENTIALS_KEY,
@@ -692,14 +692,21 @@ jobs:
               echo "PORT=${{ vars.PORT }}"
               # Pino level; optional, blank means `info` (src/shared/logger.ts).
               echo "LOG_LEVEL=${{ vars.LOG_LEVEL }}"
+              # `true` only once Cloudflare is the only way to reach this API
+              # (docs/md/deployment.md § What the backend refuses under load).
+              echo "TRUST_CF_CONNECTING_IP=${{ vars.TRUST_CF_CONNECTING_IP }}"
               echo "TZ=Asia/Kuala_Lumpur"
-              echo "DATABASE_URL=postgres://${{ secrets.DB_USER }}:${{ secrets.DB_PASSWORD }}@db-booking:5432/${{ secrets.DB_NAME }}"
-              # Same database, reached as the `booking_app` role instead of the
-              # owner. DATABASE_URL above is the owner and runs migrations + seeds;
-              # the server runs as this one. Postgres exempts superusers and table
-              # owners from Row-Level Security, so pointing the server at
-              # DATABASE_URL would leave the tenant policies (migration 0033)
-              # enforcing nothing while every request still succeeded.
+              # Not a login. The owner's is handed to the migrate and seed step
+              # alone, below, and never to the server. The line stays, naming no
+              # database, because an image from before the server stopped asking
+              # for it will not boot without one, and rolling back may start such
+              # an image (docs/md/deployment.md § Rolling back the backend).
+              echo "DATABASE_URL=postgres://owner-login-not-given.invalid/unset"
+              # The database as the server reaches it: the `booking_app` role,
+              # which owns nothing. Postgres exempts superusers and table owners
+              # from Row-Level Security, so a server connected as the owner would
+              # leave the tenant policies (migration 0033) enforcing nothing while
+              # every request still succeeded; it refuses to start as one.
               # `npm run db:migrate` creates the role with DB_APP_PASSWORD.
               echo "DATABASE_APP_URL=postgres://booking_app:${{ secrets.DB_APP_PASSWORD }}@db-booking:5432/${{ secrets.DB_NAME }}"
               echo "DB_APP_PASSWORD=${{ secrets.DB_APP_PASSWORD }}"
@@ -766,7 +773,7 @@ jobs:
               echo "R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL }}"
             } > .env.booking-be
             chmod 600 .env.booking-be
-            # Postgres creds — same source as DATABASE_URL above
+            # Postgres creds — same source as the database URLs
             {
               echo "POSTGRES_USER=${{ secrets.DB_USER }}"
               echo "POSTGRES_PASSWORD=${{ secrets.DB_PASSWORD }}"
@@ -806,7 +813,12 @@ jobs:
             # Both steps are idempotent — they run on every deploy.
             # IMAGE_TAG from the shell, which compose prefers over .env: the new
             # image's migrations, while .env still names the image serving now.
-            IMAGE_TAG="$NEW_TAG" docker compose run --rm -T booking-be sh -c "npm run db:migrate && npm run db:seed"
+            # DATABASE_URL, the owner's login, for this container only: `-e` with
+            # no value passes on the shell's, so the login is on no command line,
+            # and it overrides the placeholder in .env.booking-be.
+            DATABASE_URL="postgres://${{ secrets.DB_USER }}:${{ secrets.DB_PASSWORD }}@db-booking:5432/${{ secrets.DB_NAME }}" \
+              IMAGE_TAG="$NEW_TAG" \
+              docker compose run --rm -T -e DATABASE_URL booking-be sh -c "npm run db:migrate && npm run db:seed"
 
             # ── Smoke-test the freshly pulled image BEFORE recreating the live
             # container. Boot it as a throwaway on this instance's network with the

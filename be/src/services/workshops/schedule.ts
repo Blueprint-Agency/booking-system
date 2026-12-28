@@ -64,9 +64,7 @@ export interface WorkshopScheduleInput {
  * The editor's one save of an existing workshop: its basics and roster,
  * days, tiers and, when sent, promotions, together or not at all. The
  * counterpart of `createWorkshopWithSchedule`, and like it one savepoint of its
- * own: the request's transaction commits even when the answer is a 4xx, so the
- * savepoint is what takes back the parts already written, the Updates among
- * them.
+ * own, which takes back the parts already written, the Updates among them.
  *
  * Without `schedule` and `promotions` it is `updateWorkshop` under the workshop
  * row's lock; the route keeps a basics-only save off this path.

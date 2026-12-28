@@ -38,6 +38,7 @@ import { describeProduct, previewPromoCode } from '../../services/packages/promo
 import { checkoutOutcome } from '../../services/billing/checkout-outcome'
 import { billToFor } from '../../services/billing-details/billing-details'
 import { requireTenantUrl } from '../../services/tenants/urls'
+import { checkoutRateLimit } from '../../middleware/checkout-rate-limit'
 import { tenantId } from '../../middleware/tenant'
 
 /**
@@ -423,6 +424,8 @@ const app = new Hono()
   // and nothing else. The predecessor session dies before this one exists.
   .post(
     '/purchases/:id/resume',
+    // Opens a payment page as a checkout does, so it spends the same budget.
+    checkoutRateLimit,
     zValidator('param', purchaseParam),
     zValidator('json', resumeSchema),
     async c => {

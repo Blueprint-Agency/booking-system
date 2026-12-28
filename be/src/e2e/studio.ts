@@ -9,6 +9,7 @@ import { seedEntities } from '../db/seed/entities'
 import { seedPolicy } from '../db/seed/policy'
 import { tenantOrigin } from '../lib/allowed-origins'
 import { discardedMail, transport } from '../lib/mailer'
+import { forgetAnonymousBudgets } from '../services/auth/anonymous-gate'
 import { ensureAuthUser, setFirstStaffPassword } from '../services/auth/auth-users'
 import { configureProviderAccount } from '../services/billing/provider-onboarding'
 import { saleLine } from '../services/billing/purchase-lines'
@@ -426,6 +427,9 @@ export async function createE2eStudio({
   }
 
   const register = async (who: string, lastName: string) => {
+    // Every fixture address is a `+tag` on one inbox, which the sign-up limits
+    // count as one person. They are kept in this process, which is not the API's.
+    forgetAnonymousBudgets()
     const email = addressFor(slug, who)
     const headers = {
       'Content-Type': 'application/json',

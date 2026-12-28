@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { signOutMember } from "@/lib/member-auth";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { currentImpersonationGrant } from "@/lib/impersonation-handoff";
+import { signOutMember, useMemberSessionQuiet } from "@/lib/member-auth";
 
 /**
  * The banner's Stop button. Signs the impersonation session out against the
@@ -15,6 +17,16 @@ import { signOutMember } from "@/lib/member-auth";
  */
 export function StopImpersonatingButton() {
   const [stopping, setStopping] = useState(false);
+  const router = useRouter();
+  const { isLoaded, session } = useMemberSessionQuiet();
+  const userId = session?.userId ?? null;
+
+  // The server drew the banner from the grant cookie, which goes when the
+  // session changes (`lib/member-auth.ts`). Ask it again then, so the banner
+  // never stands over a member's own session.
+  useEffect(() => {
+    if (isLoaded && !stopping && currentImpersonationGrant() === null) router.refresh();
+  }, [isLoaded, userId, stopping, router]);
 
   async function stop(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

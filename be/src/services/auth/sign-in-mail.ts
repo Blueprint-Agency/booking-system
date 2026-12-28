@@ -4,6 +4,7 @@ import { currentTenantId, db } from '../../db'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { sendMail } from '../../lib/mailer'
 import { sendTemplatedEmail } from '../notifications/send'
+import { countAnonymousLink } from './anonymous-gate'
 import { platformPasswordResetEmail, platformTwoFactorEmail, type PlatformEmail } from './platform-mail'
 
 /**
@@ -66,6 +67,7 @@ export async function mailClientPasswordReset(user: MailUser & { id: string }, r
     .where(and(eq(clients.tenantId, tenantId), eq(clients.authUserId, user.id)))
     .limit(1)
   if (!member || member.deletedAt) return
+  countAnonymousLink()
   await sendTemplatedEmail({
     tenantId,
     slug: 'password_reset',
@@ -109,6 +111,7 @@ export async function mailStaffPasswordReset(user: MailUser & { id: string }, re
     )
     .limit(1)
   if (!staff) return
+  countAnonymousLink()
   await sendTemplatedEmail({
     tenantId,
     slug: 'staff_password_reset',
@@ -137,5 +140,6 @@ export async function mailPlatformTwoFactorCode(user: MailUser, code: string): P
 }
 
 export async function mailPlatformPasswordReset(user: MailUser, resetUrl: string): Promise<void> {
+  countAnonymousLink()
   await mailPlatform(user.email, platformPasswordResetEmail(user.name, resetUrl))
 }

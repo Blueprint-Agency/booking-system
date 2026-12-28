@@ -46,9 +46,19 @@ export const authEventKindEnum = pgEnum('auth_event_kind', [
   'invitation_resent',
   'member_data_exported',
   'member_deleted',
+  // A super portal operator's own two-factor (services/auth/operator-two-factor.ts).
+  'two_factor_enrolled',
+  'backup_code_used',
+  'backup_codes_regenerated',
+  // Run on the server for a lost phone, so its row names no actor.
+  'two_factor_reset',
 ])
 export type AuthPool = (typeof authPoolEnum.enumValues)[number]
 export type AuthEventKind =(typeof authEventKindEnum.enumValues)[number]
+
+/** What a super portal session proved beyond the password. A session with neither has none. */
+export const operatorSecondFactorEnum = pgEnum('operator_second_factor', ['email', 'authenticator'])
+export type OperatorSecondFactor = (typeof operatorSecondFactorEnum.enumValues)[number]
 
 // Packages
 // A trial is no kind: it is the `is_trial` box on a package of one of these (be/CONTEXT.md § Trial).

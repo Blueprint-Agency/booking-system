@@ -70,6 +70,33 @@ const PAYMENT = {
 }
 
 /**
+ * How many payments a member may have waiting on staff at once. Each keeps its
+ * Promo Code's place for up to 14 days on the member's word alone, so there are
+ * few; five is a plan, a private package, a workshop and two of merch, all paid
+ * before the studio next looks.
+ */
+export const MOST_WAITING_ON_STAFF = 5
+
+/**
+ * 429 when the member already has that many. Holds the member's claims until the
+ * caller's transaction ends, so two made at once are counted one after the other.
+ * Asked before the QR is shown and again at "I've paid", since several can be
+ * opened before any is claimed. One refused there stays open to claim later.
+ */
+async function assertMayClaimPayment(tenantId: string, clientId: string): Promise<void> {
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`paynow-claims:${tenantId}:${clientId}`}, 0))`)
+  const [waiting] = await db
+    .select({ n: count() })
+    .from(paynowPayments)
+    .innerJoin(purchases, eq(purchases.id, paynowPayments.purchaseId))
+    .where(and(pendingPaynowWhere(tenantId), eq(purchases.clientId, clientId)))
+  if (Number(waiting?.n ?? 0) < MOST_WAITING_ON_STAFF) return
+  throw new AppError(429, 'too_many_requests', {
+    message: `The studio is still checking ${MOST_WAITING_ON_STAFF} PayNow payments of yours. Once it has dealt with one, try again.`,
+  })
+}
+
+/**
  * Open the Purchase and the PayNow Payment for it. The studio needs no Stripe
  * account of its own: no money goes through one.
  */
@@ -77,6 +104,7 @@ export async function beginPaynowPayment(sale: CheckoutSale): Promise<string> {
   if (!(await paynowOffered(sale.tenantId))) {
     throw new ConflictError('paynow_not_available', { message: "This studio isn't taking PayNow right now." })
   }
+  await assertMayClaimPayment(sale.tenantId, sale.metadata.client_id!)
   const purchase = await openCheckoutPurchase(sale)
   const [row] = await db
     .insert(paynowPayments)
@@ -159,6 +187,7 @@ export async function submitPaynowPayment(tenantId: string, clientId: string, id
       message: "This payment isn't open any more. If you've already paid, please contact the studio.",
     })
   }
+  await assertMayClaimPayment(tenantId, clientId)
   await db
     .update(paynowPayments)
     .set({ status: 'submitted', submittedAt: new Date() })

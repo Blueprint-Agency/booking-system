@@ -6,6 +6,7 @@ import {
   ptWindowNotice,
   ptWindowPhrase,
   ptWindowRefusal,
+  withAnotherTime,
 } from "./pt-booking-window.ts";
 import { datePlus } from "./studio-time.ts";
 
@@ -27,6 +28,12 @@ test("PT-122 the window counts the studio's calendar days from today", () => {
   assert.deepEqual(ptWindowDates(window, SINGAPORE, NOW), { earliest: "2031-10-01", latest: "2031-10-05" });
   assert.equal(datePlus(SINGAPORE, 0, LATE), "2031-09-28");
   assert.equal(datePlus(SINGAPORE, 0, PAST_MIDNIGHT_SG), "2031-09-29");
+});
+
+test("PT-199 the form takes up to ten times and then no more", () => {
+  let times: number[] = [];
+  for (let i = 1; i <= 12; i++) times = withAnotherTime(times, i);
+  assert.deepEqual(times, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
 
 test("TEN-89 a Sydney studio's window starts from Sydney's today, a day on from Singapore's and UTC's at that instant", () => {

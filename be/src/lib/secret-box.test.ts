@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createCipheriv, randomBytes } from 'node:crypto'
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import { withEnv } from '../test/with-env'
 
@@ -64,6 +64,24 @@ describe('sealing a secret the platform holds for somebody else', () => {
     body[0] = body[0]! ^ 0xff
     parts[3] = body.toString('base64')
     assert.throws(() => open(parts.join('.')))
+  })
+
+  test('a tag cut short is refused, even one that begins as the true tag does', () => {
+    const parts = seal('sk_live_1').split('.')
+    const tag = Buffer.from(parts[2]!, 'base64')
+    for (const length of [15, 12, 8, 4]) {
+      const cut = [parts[0], parts[1], tag.subarray(0, length).toString('base64'), parts[3]].join('.')
+      assert.throws(() => open(cut), `a ${length}-byte tag`)
+    }
+  })
+
+  test('a value sealed before the tag length was stated still opens', () => {
+    // As `seal` wrote it then: AES-256-GCM with Node's default tag, 16 bytes.
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', Buffer.from(KEY, 'base64'), iv)
+    const body = Buffer.concat([cipher.update('sk_live_older', 'utf8'), cipher.final()])
+    const stored = ['v1', ...[iv, cipher.getAuthTag(), body].map(b => b.toString('base64'))].join('.')
+    assert.equal(open(stored), 'sk_live_older')
   })
 
   test('a value of an unknown shape is refused, not guessed at', () => {

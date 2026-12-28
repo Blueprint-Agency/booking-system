@@ -12,7 +12,9 @@ import { assertMayRunE2eStudio } from './guard'
  * never reached its teardown — then prints the new studio as one line,
  * `E2E_STUDIO={…}`, among whatever the app logs. The e2e package reads that line.
  *
- * Runs as the owner (`DATABASE_URL`), like a seed. Refuses production.
+ * Runs as the owner (`DATABASE_URL`), like a seed, and a deployed container is
+ * not given that login: pass it with `-e DATABASE_URL`, as docs/md/deployment.md
+ * § The owner's login shows. Refuses production.
  *
  * The studio sells on its own payment account when `E2E_STRIPE_SECRET_KEY` is
  * set — a test-mode key, set up exactly as the super portal would: its webhook
@@ -39,6 +41,8 @@ async function main() {
   const { closeDb } = await import('../db')
   const studio = await import('./studio')
 
+  // Invariant: an operator's own configuration, never a request.
+  if (!env.DATABASE_URL) throw new Error('DATABASE_URL (the owner) is required')
   const owner = postgres(env.DATABASE_URL, { max: 1 })
   const db = drizzle(owner, { schema })
   try {

@@ -376,6 +376,29 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.deepEqual(after.body.orders.map((o: { refunded: boolean }) => o.refunded), [true], 'nothing left to collect')
   })
 
+  test('PAY-113 a member may have five payments waiting on staff: a sixth is neither claimed nor opened until one of them is dealt with, and stays open to claim', async () => {
+    const mia = await member()
+    const ids: string[] = []
+    for (let i = 0; i < 6; i++) ids.push(await buyBundle(mia))
+    const answers = await Promise.all(ids.map(id => submit(mia, id)))
+    assert.deepEqual(answers.map(a => a.status).sort(), [200, 200, 200, 200, 200, 429], 'however close together')
+    const sixth = ids[answers.findIndex(a => a.status === 429)]!
+    const claimed = ids.find(id => id !== sixth)!
+    const refused = await submit(mia, sixth)
+    assert.equal(refused.body.error, 'too_many_requests', refused.text)
+    assert.match(refused.body.message, /still checking 5/)
+    assert.equal((await submit(mia, claimed)).status, 200, 'a second tap on one of the five still finds it done')
+
+    const opened = (await purchasesOf(mia)).length
+    const another = await checkout(mia, 'package', { package_kind: 'class', package_id: bundleId })
+    assert.equal(another.status, 429, another.text)
+    assert.equal((await purchasesOf(mia)).length, opened, 'nothing is opened')
+    assert.equal((await submit(await member(), sixth)).status, 404, 'another member learns nothing of it')
+
+    assert.equal((await confirm(claimed)).status, 200)
+    assert.equal((await submit(mia, sixth)).status, 200)
+  })
+
   test('PAY-94 a workshop that filled up while the payment waited is refused with what to do, and nothing is recorded', async () => {
     const mia = await member()
     const workshop = await fixtures.insertRow('workshops', one.id, { name: `Retreat day ${run}`, lifecycle: 'active' })

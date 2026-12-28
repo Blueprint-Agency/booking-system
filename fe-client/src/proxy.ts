@@ -9,6 +9,7 @@ import {
   renamedTenantUrl,
   tenantSlugFromHost,
 } from "@/lib/tenant-host";
+import { REPORT_ONLY_HEADER, requestPolicy } from "@/lib/security-headers";
 import {
   resolveTenant,
   tenantNotFoundResponse,
@@ -95,14 +96,20 @@ export default async function proxy(req: NextRequest) {
   if (blocked) return blocked;
 
   const route = platformSiteRoute(req.headers.get("host"), req.nextUrl.pathname);
-  if (route === "site") {
-    return NextResponse.rewrite(new URL(PLATFORM_SITE_PATH, req.url), { request: { headers } });
-  }
   if (route === "home") {
     const { protocol, host } = visitorOrigin(req);
     return NextResponse.redirect(`${protocol}//${host}/`);
   }
-  return NextResponse.next({ request: { headers } });
+
+  // Every page the app renders goes out with a policy naming its own nonce. A
+  // path the matcher below skips gets the enforced policy alone.
+  const policy = requestPolicy(headers);
+  const res =
+    route === "site"
+      ? NextResponse.rewrite(new URL(PLATFORM_SITE_PATH, req.url), { request: { headers } })
+      : NextResponse.next({ request: { headers } });
+  res.headers.set(REPORT_ONLY_HEADER, policy);
+  return res;
 }
 
 export const config = {

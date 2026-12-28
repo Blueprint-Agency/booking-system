@@ -120,8 +120,7 @@ export async function createClassPackage(
 
 /**
  * A new package and its Promotions, saved together or not at all: one savepoint,
- * so a Promotion the database refuses takes the package row with it. The request
- * around it commits whatever is left when the route answers an error.
+ * so a Promotion the database refuses takes the package row with it.
  */
 export async function createClassPackageWithPromotions(
   tenantId: string,

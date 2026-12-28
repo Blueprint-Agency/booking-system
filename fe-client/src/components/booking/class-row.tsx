@@ -18,6 +18,7 @@ import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { type ApiClassCard, type ClassEntitlements } from "@/lib/classes";
 import { clashButton, clashFromBody, clashNote, clashRefusal, type ApiClash } from "@/lib/clash";
 import { bookingBanRefusal } from "@/lib/booking-ban";
+import { refusalSentence } from "@/lib/refusal-sentence";
 import { credits, planCoverage } from "@/lib/package-picker";
 import {
   BOOK_FILL,
@@ -261,7 +262,8 @@ export function ClassRow({
         // The picked package ended or was used up since the sheet read it.
         setBookError({ msg: "That package can't pay for this class any more. Open the class again to pick another." });
       } else {
-        setBookError({ msg: "Couldn't book this class. Please try again." });
+        // A limit the member has met, for one: the server says which and what to do.
+        setBookError({ msg: refusalSentence(err) ?? "Couldn't book this class. Please try again." });
       }
     } finally {
       setBooking(false);
@@ -284,7 +286,7 @@ export function ClassRow({
     }
     const out = waitlistRefusal(errCode(err), body, planLocationName);
     if (!out) {
-      setBookError({ title, msg: "Something went wrong. Please try again." });
+      setBookError({ title, msg: refusalSentence(err) ?? "Something went wrong. Please try again." });
     } else if (out.kind === "no_package") {
       setShowNoPackage(true);
     } else if (out.kind === "refresh") {

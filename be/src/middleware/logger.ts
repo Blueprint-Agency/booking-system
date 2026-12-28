@@ -39,5 +39,15 @@ export const requestLogger: MiddlewareHandler = async (c, next) => {
 
   const ms = Math.round(performance.now() - start)
 
-  log.info({ method: c.req.method, path: c.req.path, status: c.res.status, ms }, 'request')
+  log.info({ method: c.req.method, path: loggedPath(c.req.path), status: c.res.status, ms }, 'request')
+}
+
+/**
+ * A request path as a log line may hold it: a set-password link carries its
+ * token in the path, and everything after that segment is redacted. It is the
+ * one route here with a secret in its path; the others take theirs in a query
+ * string, which `c.req.path` leaves out, or in the body.
+ */
+export function loggedPath(path: string): string {
+  return path.replace(/(\/reset-password\/).+$/is, '$1[redacted]')
 }

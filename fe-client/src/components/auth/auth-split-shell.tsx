@@ -4,6 +4,7 @@ import Image from "next/image";
 import { img } from "@/data/images";
 import { useBrand } from "@/components/brand/brand-provider";
 import { PAGE_FILL } from "@/components/ui/styles";
+import { imageIsOptimized } from "@/lib/image-hosts";
 import { cn } from "@/lib/utils";
 
 type AuthSplitShellProps = {
@@ -23,6 +24,9 @@ export function AuthSplitShell({
   // image otherwise. Never another studio's premises.
   const src = brand.ogImageUrl ?? image.unsplash;
   const alt = brand.ogImageUrl ? brand.name : image.alt;
+  // A photo on the studio's own site comes from there, at its full size: not
+  // preloaded, so a phone, which never shows this column, does not fetch it.
+  const optimized = imageIsOptimized(src);
 
   return (
     <div className={cn("grid grid-cols-1 lg:grid-cols-2", PAGE_FILL)}>
@@ -31,7 +35,8 @@ export function AuthSplitShell({
           src={src}
           alt={alt}
           fill
-          priority
+          priority={optimized}
+          unoptimized={!optimized}
           sizes="(min-width: 1024px) 50vw, 0vw"
           className="object-cover photo-warm"
         />

@@ -228,5 +228,5 @@ check.
 It finds bugs and leaves the code alone. Its findings arrive as `needs-triage` GitHub issues, and
 the promises it exercised that no Inventory row states arrive as proposed rows for a human to add.
 How a run goes, and each role's charter, is in `.claude/skills/exploratory-qa/`. A `super` run needs
-a Platform administrator account in `QA_SUPER_EMAIL` and `QA_SUPER_PASSWORD` in the environment of
-the session that runs it, or it asks for one.
+a Platform administrator account in `QA_SUPER_EMAIL` and `QA_SUPER_PASSWORD`, and its authenticator's
+setup key in `QA_SUPER_TOTP_KEY`, in the environment of the session that runs it, or it asks for them.
