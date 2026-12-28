@@ -2,6 +2,7 @@ import './url'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
+import { serializeError } from '../shared/log-error'
 import { appRolePassword } from './url'
 import { APP_ROLE, ensureAppRole, ensureTenantIsolation } from './roles'
 
@@ -32,6 +33,7 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('Migration failed:', err)
+  // Printed in the deploy's public log, and Postgres quotes the row it failed on.
+  console.error('Migration failed:', serializeError(err))
   process.exit(1)
 })

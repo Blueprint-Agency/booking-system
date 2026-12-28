@@ -172,14 +172,16 @@ production deploy**, so none of them slows development down. The figures are fro
 
 | Check | When | What it stops | Adds |
 |---|---|---|---|
-| **The previous release on the new schema** (`previous-release`) | the deploy migrates | A migration that breaks the build it replaces, which serves on the new schema until the new server takes over, and again after a rollback | Nothing: it runs beside the journeys, which take longer |
+| **The previous release on the new schema** (`previous-release`) | the deploy migrates | A migration that breaks the build it replaces, which serves on the new schema until the new server takes over, and again after a rollback | A few minutes, to that deploy alone: three of its six slices run at a time, so that pull requests are not left waiting for a runner |
 | **Migration rehearsal** (a step of `deploy`) | the deploy migrates | A migration that fails on real rows, or takes over 3 minutes over them. It runs on the snapshot the deploy has just taken, restored into a throwaway Postgres on the host with no network, so it proves the backup restores too | About 30 seconds |
-| **Check after going live** (`be/src/live-check/`) | always | An API that is up but not answering: health, what each open studio's first page reads, and that what must be refused is. It only reads. It names no studio, as the log is public | About 5 seconds |
-| **`production-ready`** | every push to `main` | A frontend going live with red checks, or before the backend it calls | A production frontend goes live when the backend has deployed, about 6 minutes after the push. A frontend-only push waits for the journeys, about 4 |
+| **Check after going live** (`be/src/live-check/`) | always | An API that is up but not answering: health, what the open studios' first pages read (20 studios at most), and that what must be refused is. It only reads. It names no studio, as the log is public | About 5 seconds, 2 minutes at most |
+| **Never an older build** (a step of `deploy`) | always | A run that finishes late, or a re-run of an old one, putting its older backend over a newer one | A few seconds |
+| **`production-ready`** | every push to `main` that runs the workflow (one that touches only docs does not) | A frontend going live with red checks, or before the backend it calls. A push that does not deploy the backend is held until production runs that commit's: if the push before it failed or was rolled back, this one's frontend waits too | A production frontend goes live when the backend has deployed, about 6 minutes after the push. A frontend-only push waits for the journeys, about 4 |
 
 **A deploy that fails the check after going live rolls itself back**, to `PREVIOUS_IMAGE_TAG`, and
 the job fails, which is what tells whoever pushed. The database stays migrated: the previous release
-has already passed its tests on that schema. So does a deploy, to either stack, whose new server never
+has already passed its tests on that schema, unless a migration said it would not
+(`breaks-previous-release`, `be/src/db/migrations/README.md`). So does a deploy, to either stack, whose new server never
 becomes healthy. Every call is tried four times before it counts as failed. To run the check by hand,
 at any time:
 
@@ -190,16 +192,18 @@ ssh bp-bpvps2 docker exec booking-be-prod npm run -s live-check
 The websites are not part of it: they are Vercel's, and Grafana checks them all the time
 ([`observability-runbook.md`](./observability-runbook.md)).
 
-**A failed rehearsal** changes nothing in production. What the migration printed can quote a member's
+**A failed rehearsal** changes nothing in production. What it printed can quote a member's
 row, so it stays on the host, in `/root/stacks/booking-prod/rehearsal.log`. Delete it once read.
 
 **How Vercel waits.** Both projects have `production-ready` as a Deployment Check (Project Settings →
 Deployment Checks, targets: production). The build starts at the push as before, and is held back from
 the production domains until the check is green.
 
-- **Red or cancelled:** the site stays on the build before it. Fix it, or re-run the failed jobs.
-- **A newer push cancelled it:** if that push did not touch the frontend, nothing newer was built, and
-  the waiting build stays waiting. Re-run the cancelled run, or promote the build as below.
+- **Red or cancelled:** the site stays on the build before it. Fix it, or re-run the failed jobs. While
+  it is red, later pushes that touch only a frontend are red too, as they include it.
+- **A newer push went live first:** a re-run of the older one is refused, as it would go backwards. If
+  the newer push did not touch the frontend, the older push's build is the newest there is and still
+  waiting: promote it as below.
 - **It cannot wait:** open the deployment in Vercel and choose **Force Promote**.
 - **Renaming the `production-ready` job** means changing the check in both projects too, or no
   frontend goes live.
@@ -228,7 +232,8 @@ it says why that is safe (`be/src/db/migrations/README.md`, rule 0). It reads fi
 > if a third deploy queues while one runs and one waits, the waiting one is **cancelled** and the
 > newest takes its place, whatever branch either is on. So a `staging` push can cancel a waiting
 > `main` deploy, and production quietly stays on the old build. A cancelled deploy does not come
-> back by itself — **re-run it** (Actions → the cancelled run → *Re-run all jobs*). After a burst of
+> back by itself — **re-run it** (Actions → the cancelled run → *Re-run all jobs*), unless a newer one
+> has gone to production since, which already includes it. After a burst of
 > pushes, check that the latest `main` run's `deploy` job actually finished.
 >
 > If you ever see that error anyway: re-run the failed job once the other one has finished, and
@@ -566,7 +571,7 @@ Notes:
 
 **Every super portal operator has an authenticator app.** Nobody is refused for lacking one: a sign-in without it opens the setup and nothing else, and every other platform route answers `403 two_factor_setup_required` until it is done (`be-portal.md` § Super portal two-factor). There is nothing to configure. To add an operator:
 
-1. Add their address to `PLATFORM_ADMIN_EMAIL` in that environment's settings and deploy the backend. The deploy's seed creates their account.
+1. Set the `PLATFORM_ADMIN_EMAIL` secret in that environment's settings to every operator's address, theirs included, and deploy the backend. GitHub does not show a secret's old value; the current list is in the stack's `.env.booking-be` on the host. The deploy's seed creates their account.
 2. They open the super portal, enter their email, and set a password from the link mailed to them.
 3. They sign in, and the page leads on by itself: a code to their email, a QR code to scan with their authenticator app (or a key to type), one code from the app, then ten backup codes, shown once. They should keep those somewhere other than the phone.
 
@@ -631,9 +636,9 @@ It removes that operator's authenticator, backup codes and open sessions, writes
 
 **GitHub repo settings driving `deploy-be.yml`** (see the comment block at the top of the workflow for the canonical list). The workflow job runs in the GitHub Environment named by the branch (`staging` / `Production`), so repo/environment settings can override organization-level settings with the same name. Shared deploy settings should live under the **Blueprint-Agency organization** and grant access to `booking-system`.
 - `org vars`: `BPVPS2_TAILSCALE_HOST`, `DOCKERHUB_USERNAME`
-- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `PLATFORM_ADMIN_EMAIL` (optional), `LOG_LEVEL` (optional; blank = `info`), `TRUST_CF_CONNECTING_IP` (optional; blank = off; see [What the backend refuses under load](#what-the-backend-refuses-under-load) before setting it), `CLASSPASS_INBOUND_DOMAIN` (optional; the domain Resend receives studios' forwarded ClassPass email on, #409 — it needs Resend's MX record, the Resend webhook subscribed to `email.received`, and a `RESEND_API_KEY` allowed to read received email; blank = no studio is shown a ClassPass address), `CLASSPASS_TEST_SENDERS` (optional, **staging only**; testers' addresses whose DKIM-signed mail the ClassPass import reads as ClassPass's, so it can be tried by mailing a copied ClassPass email to a studio's address — the backend ignores it in production)
+- `env vars` (set in **both** Environments): `PORT`, `FRONTEND_URLS`, `LOG_LEVEL` (optional; blank = `info`), `TRUST_CF_CONNECTING_IP` (optional; blank = off; see [What the backend refuses under load](#what-the-backend-refuses-under-load) before setting it), `CLASSPASS_INBOUND_DOMAIN` (optional; the domain Resend receives studios' forwarded ClassPass email on, #409 — it needs Resend's MX record, the Resend webhook subscribed to `email.received`, and a `RESEND_API_KEY` allowed to read received email; blank = no studio is shown a ClassPass address)
 - `org secrets`: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`
-- `repo/env secrets`: `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_APP_PASSWORD`, `DOCKERHUB_TOKEN`, `SSH_PRIVATE_KEY`, `IMPERSONATION_SECRET` (≥32 chars), `BETTER_AUTH_SECRET` (≥32 chars — required in **both** Environments; the backend fails Zod validation at boot without it), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` (the `whsec_…` signing secret of the Resend webhook pointed at `/api/v1/webhooks/resend`; unset, that route answers "not configured"), `R2_*` (×5 — required in **both** Environments; see the `R2_PUBLIC_URL` note above), `PAYMENT_CREDENTIALS_KEY` (required — see below). There is no platform Stripe key: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` are gone (#293).
+- `repo/env secrets`: `PLATFORM_ADMIN_EMAIL` and `CLASSPASS_TEST_SENDERS` (secrets because they are people's addresses, and a variable's value is printed in the public deploy log; the second is optional, **staging only**: testers' addresses whose DKIM-signed mail the ClassPass import reads as ClassPass's, so it can be tried by mailing a copied ClassPass email to a studio's address — the backend ignores it in production), `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_APP_PASSWORD`, `DOCKERHUB_TOKEN`, `SSH_PRIVATE_KEY`, `IMPERSONATION_SECRET` (≥32 chars), `BETTER_AUTH_SECRET` (≥32 chars — required in **both** Environments; the backend fails Zod validation at boot without it), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` (the `whsec_…` signing secret of the Resend webhook pointed at `/api/v1/webhooks/resend`; unset, that route answers "not configured"), `R2_*` (×5 — required in **both** Environments; see the `R2_PUBLIC_URL` note above), `PAYMENT_CREDENTIALS_KEY` (required — see below). There is no platform Stripe key: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` are gone (#293).
 - `NODE_ENV` (always `production`), `APP_ENV`, `ENV_NAME`, `STACK_DIR`, `BOOKING_FQDN` and `IMAGE_TAG` are derived from the branch in the workflow's `env:` block, not from repo settings. `BETTER_AUTH_URL` is derived too, as `https://$BOOKING_FQDN`. The workflow's `IMAGE_TAG` is the floating tag it pushes (`staging` / `latest`); the stack's own `.env` on the host gets the commit sha instead — see [Rolling back the backend](#rolling-back-the-backend).
 - The background cron jobs (`be/src/jobs/index.ts`) start with the server. Without them, pending PT requests never expire and members' session credits are never auto-refunded. Every server process runs them, so run one backend instance per database. The one exception is the deploy's smoke-test container, which runs beside the live server on the live database: the workflow starts it with `RUN_JOBS=false`. Never put `RUN_JOBS` in a stack's `.env.booking-be`.
 - **Staging sends no scheduled mail.** It holds a copy of the real studios, so no email a job sets off leaves it: not the expiry reminder, the check-in nag, nor the notice that a private session request lapsed (`services/notifications/scheduled-mail.ts`, on `APP_ENV=staging`). The jobs still run. Mail set off by what someone does on staging still goes out.
@@ -713,7 +718,7 @@ revoke the old one. Both keys work in between, so nothing breaks. The rows that 
 **Configuration, not secrets** — not rotated, listed so the table covers the whole env schema
 (`be/src/env.ts`) and both frontends' public values:
 
-- be, GH env vars: `PORT`, `PLATFORM_ADMIN_EMAIL`, `FRONTEND_URLS`, `LOG_LEVEL`, `TRUST_CF_CONNECTING_IP`, `CLASSPASS_INBOUND_DOMAIN`, `CLASSPASS_TEST_SENDERS` (staging only).
+- be, GH env vars: `PORT`, `FRONTEND_URLS`, `LOG_LEVEL`, `TRUST_CF_CONNECTING_IP`, `CLASSPASS_INBOUND_DOMAIN`.
 - be, derived in the workflow: `NODE_ENV`, `APP_ENV`, `BETTER_AUTH_URL`, and `DATABASE_APP_URL` (built from the DB secrets above). `DATABASE_URL` is built from them too, for the migrate and seed step only; the server's env file holds a placeholder.
 - be, smoke-test container only: `RUN_JOBS=false` (see the background cron jobs above); a stack's env file never holds it.
 - be, never deployed: `STRIPE_API_URL` — deliberately not written by the deploy. It points the pull-request journeys at a Stripe stub (`docs/md/e2e-journeys.md`); a deployment reaches Stripe itself, and production refuses it at boot.

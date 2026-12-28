@@ -14,10 +14,8 @@ test('what only adds passes', () => {
       ALTER TABLE "clients" ADD COLUMN "vip" boolean DEFAULT false NOT NULL, ADD COLUMN "score" numeric(10, 2);
       ALTER TABLE "clients" ALTER COLUMN "phone" DROP NOT NULL;
       ALTER TABLE "clients" ALTER COLUMN "vip" SET DEFAULT true;
-      ALTER TABLE "clients" DROP CONSTRAINT "clients_phone_check";
       ALTER TYPE "status" ADD VALUE 'paused';
       CREATE INDEX "clients_nickname_idx" ON "clients" ("nickname");
-      DROP INDEX "clients_old_idx";
       UPDATE "clients" SET "nickname" = "name";
     `),
     [],
@@ -27,6 +25,15 @@ test('what only adds passes', () => {
 for (const [sql, what] of [
   ['DROP TABLE "clients" CASCADE;', 'drops a table'],
   ['drop table if exists public.clients;', 'drops a table'],
+  ['CREATE TABLE "notes" ("id" uuid);\nDROP TABLE "notes", "clients";', 'drops a table'],
+  ['DROP INDEX "clients_email_unique";', 'drops an index'],
+  ['ALTER TABLE "clients" DROP CONSTRAINT "clients_phone_check";', 'drops a constraint'],
+  ['DROP POLICY tenant_isolation ON clients;', 'drops a policy or trigger'],
+  ['DROP TRIGGER IF EXISTS touch ON clients;', 'drops a policy or trigger'],
+  ['REVOKE SELECT ON clients FROM booking_app;', 'takes a permission away'],
+  ['ALTER TABLE "clients" SET SCHEMA old;', 'moves a table to another schema'],
+  ["DO $$ BEGIN EXECUTE 'DROP TABLE clients'; END $$;", 'drops a table'],
+  ["DO $$ BEGIN EXECUTE format('ALTER TABLE clients DROP COLUMN %I', c); END $$;", 'drops a column'],
   ['DROP TYPE "status";', 'drops a view, type, function or schema'],
   ['TRUNCATE clients;', 'empties a table'],
   ['DELETE FROM "clients" WHERE false;', 'deletes rows'],
@@ -50,6 +57,17 @@ for (const [sql, what] of [
 test('a table made in the same migration may be changed, as nothing running reads it', () => {
   assert.deepEqual(
     breaks('CREATE TABLE "notes" ("id" uuid);\nALTER TABLE "notes" ALTER COLUMN "id" SET NOT NULL;\nDROP TABLE "public"."notes";'),
+    [],
+  )
+})
+
+test('what a new table or function is always given is not something taken away', () => {
+  assert.deepEqual(
+    breaks(`
+      CREATE TABLE "notes" ("id" uuid);
+      DROP POLICY IF EXISTS "tenant_isolation" ON "notes";
+      REVOKE ALL ON FUNCTION note_count() FROM PUBLIC;
+    `),
     [],
   )
 })

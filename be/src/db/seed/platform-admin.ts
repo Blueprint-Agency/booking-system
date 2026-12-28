@@ -36,11 +36,12 @@ export async function seedPlatformAdmins(db: Parameters<typeof ensureAuthUser>[0
     return
   }
 
-  for (const email of admins) {
+  for (const [i, email] of admins.entries()) {
     // The address is its own name until the operator says otherwise.
     const authUserId = await ensureAuthUser(db, 'platform', { email, name: email })
+    // No address: a deploy's log is public.
     console.log(
-      `[seed] platform admin ${email} present in the platform auth pool (${authUserId}) — enter the email at the super portal to be mailed a set-password link`,
+      `[seed] platform admin ${i + 1} of ${admins.length} present in the platform auth pool (${authUserId}) — enter the email at the super portal to be mailed a set-password link`,
     )
   }
 }

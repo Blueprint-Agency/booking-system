@@ -6,14 +6,19 @@ import { liveProblems } from './check'
 
 /**
  * `npm run -s live-check`, inside the running server's container: checks the
- * API at its own public address, for every open studio. Exits 1 when something
- * is wrong. Reads only, so it is safe to run at any time.
+ * API at its own public address, for the studios that are open. Exits 1 when
+ * something is wrong. Reads only, so it is safe to run at any time. What it
+ * prints is in a public log: no studio's name, nor how many there are.
  */
+
+/** All of them would in time go over the API's own limit on one address, and fail a good deploy. */
+const MOST_STUDIOS = 20
+
 async function main(): Promise<number> {
-  const open = (await listTenants()).filter(t => effectiveStatus(t) === 'active')
-  const { checked, problems } = await liveProblems({ api: env.BETTER_AUTH_URL, slugs: open.map(t => t.slug) })
+  const open = (await listTenants()).filter(t => effectiveStatus(t) === 'active').slice(0, MOST_STUDIOS)
+  const { problems } = await liveProblems({ api: env.BETTER_AUTH_URL, slugs: open.map(t => t.slug) })
   for (const why of problems) console.error(`live-check: ${why}`)
-  console.log(`live-check: ${checked - problems.length} of ${checked} as they should be, over ${open.length} studios`)
+  console.log(problems.length ? `live-check: ${problems.length} wrong` : 'live-check: all as it should be')
   return problems.length ? 1 : 0
 }
 

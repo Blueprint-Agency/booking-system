@@ -8,7 +8,9 @@
  * rollback lasts, the previous build runs on the new schema. Migrations
  * therefore only add (rule 0, be/src/db/migrations/README.md). This finds what
  * does not: a drop, a rename, a changed type, a column made or added required,
- * rows deleted.
+ * a permission revoked, rows deleted. It reads words, so a new rule the build's
+ * writes would break (a UNIQUE, a CHECK) is left to the run of that build's own
+ * tests before a production deploy.
  *
  * To take something away once no running build uses it, say so above the
  * statement, in the migration:
@@ -33,13 +35,21 @@ const APPROVAL = /--[ \t]*approved-breaking:[ \t]*(.*)/i
 /** Shorter than this is a word, not a reason. */
 const SHORTEST_REASON = 15
 
-const NAME = String.raw`(?:"[^"]+"|[\w$]+)(?:\s*\.\s*(?:"[^"]+"|[\w$]+))?`
+/** `%` for the `%I` of a statement `format` builds. */
+const NAME = String.raw`(?:"[^"]+"|[\w$%]+)(?:\s*\.\s*(?:"[^"]+"|[\w$%]+))?`
 
-/** What the previous build may still need. `table` says which, so one made in the same migration is let be. */
+const NAMES = String.raw`${NAME}(?:\s*,\s*${NAME})*`
+
+/** What the previous build may still need. A pattern's group is the tables, so ones made in the same migration are let be. */
 const RULES = [
-  { breaks: 'drops a table', pattern: new RegExp(String.raw`\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAME})`, 'gi') },
+  { breaks: 'drops a table', pattern: new RegExp(String.raw`\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAMES})`, 'gi') },
   { breaks: 'drops a view, type, function or schema', pattern: /\bDROP\s+(?:MATERIALIZED\s+)?(?:VIEW|TYPE|FUNCTION|SCHEMA)\b/gi },
-  { breaks: 'empties a table', pattern: new RegExp(String.raw`\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?(${NAME})`, 'gi') },
+  // A unique index is a rule the build relies on, and its name does not say whether it was one.
+  { breaks: 'drops an index', pattern: /\bDROP\s+INDEX\b/gi },
+  { breaks: 'drops a policy or trigger', pattern: new RegExp(String.raw`\bDROP\s+(?:POLICY|TRIGGER)\s+(?:IF\s+EXISTS\s+)?${NAME}\s+ON\s+(${NAME})`, 'gi') },
+  // Not a function's from PUBLIC, which every new one is given: the app has a grant of its own.
+  { breaks: 'takes a permission away', pattern: /\bREVOKE\b(?![^;]*\bON\s+FUNCTION\b[^;]*\bFROM\s+PUBLIC\b)/gi },
+  { breaks: 'empties a table', pattern: new RegExp(String.raw`\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?(${NAMES})`, 'gi') },
   { breaks: 'deletes rows', pattern: new RegExp(String.raw`\bDELETE\s+FROM\s+(?:ONLY\s+)?(${NAME})`, 'gi') },
   { breaks: 'renames a type', pattern: /\bALTER\s+TYPE\s+[^;]*?\bRENAME\b/gi },
 ]
@@ -48,8 +58,10 @@ const ALTER_TABLE = new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(
 
 /** Within one `ALTER TABLE`. */
 const ALTER_RULES = [
-  { breaks: 'drops a column', pattern: /\bDROP\s+(?:COLUMN\s+(?:IF\s+EXISTS\s+)?)(?:"[^"]+"|[\w$]+)/i },
+  { breaks: 'drops a column', pattern: /\bDROP\s+COLUMN\b/i },
   { breaks: 'drops a column', pattern: /\bDROP\s+(?!COLUMN\b|CONSTRAINT\b|DEFAULT\b|NOT\b|IDENTITY\b|EXPRESSION\b)(?:IF\s+EXISTS\s+)?(?:"[^"]+"|[\w$]+)/i },
+  { breaks: 'drops a constraint', pattern: /\bDROP\s+CONSTRAINT\b/i },
+  { breaks: 'moves a table to another schema', pattern: /\bSET\s+SCHEMA\b/i },
   { breaks: 'renames a table or column', pattern: /\bRENAME\s+(?!CONSTRAINT\b)/i },
   { breaks: 'changes a column’s type', pattern: /\bALTER\s+(?:COLUMN\s+)?(?:"[^"]+"|[\w$]+)\s+(?:SET\s+DATA\s+)?TYPE\b/i },
   { breaks: 'makes a column required', pattern: /\bSET\s+NOT\s+NULL\b/i },
@@ -62,11 +74,14 @@ const bare = name => name.replaceAll('"', '').replace(/\s/g, '').replace(/^publi
 /**
  * `sql` with its comments and quoted text blanked, so neither a comment about a
  * drop nor a string holding one reads as one. Same length, so positions hold.
- * A `$$ … $$` body is kept: a `DO` block runs what is in it.
+ * A `$$ … $$` body is kept, as a `DO` block runs what is in it, and so is the
+ * string an `EXECUTE` runs.
  */
 export function withoutText(sql) {
   const blank = text => text.replace(/[^\n]/g, ' ')
-  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, blank)
+  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (text, at) =>
+    text[0] === "'" && /\bEXECUTE\s+(?:format\s*\(\s*)?$/i.test(sql.slice(0, at)) ? ` ${text.slice(1, -1)} ` : blank(text),
+  )
 }
 
 /** The pieces of an `ALTER TABLE`, split at the commas between them and not at those inside brackets. */
@@ -97,7 +112,7 @@ export function problems(sql) {
 
   for (const { breaks, pattern } of RULES) {
     for (const match of text.matchAll(pattern)) {
-      if (!match[1] || !made.has(bare(match[1]))) report(match.index, breaks)
+      if (!match[1] || match[1].split(',').some(name => !made.has(bare(name)))) report(match.index, breaks)
     }
   }
   for (const match of text.matchAll(ALTER_TABLE)) {
