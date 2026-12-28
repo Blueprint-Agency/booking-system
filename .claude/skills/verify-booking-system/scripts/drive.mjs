@@ -10,6 +10,8 @@
  *   export default async ({ page, context, browser, studio, state, signInMember, signInStaff,
  *                           signInSuper, visitSignedOut, newPage, loadStudio, step, shot, aria, sql, save, expect }) => { … }
  *
+ * and, for the operator's two-factor itself, `superPassword`, `typeCode`, `totp` and `operatorMailedCode`.
+ *
  * Evidence lands in <run>/evidence/<label>-<time>/: steps.log, a screenshot and
  * an ARIA snapshot per `shot`/`aria`, sql-*.txt per `sql`, console.log,
  * network.log (every API response ≥ 400 and every failed request), trace.zip
@@ -17,7 +19,7 @@
  * A thrown error fails the drive (exit 1) after a failure screenshot and the trace are saved.
  */
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -117,14 +119,46 @@ const helpers = {
     await page.getByRole('textbox', { name: 'Password' }).fill(studio.staff.password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   },
-  /** The super portal operator, with the password stack.mjs gave them. */
+  /** The super portal operator, with the password and the authenticator `up` gave them. */
   async signInSuper(page) {
+    await helpers.superPassword(page, state.super.email)
+    await page.getByLabel('Digit 1').waitFor()
+    await helpers.typeCode(page, helpers.totp(state.super.key))
+    await page.getByRole('button', { name: 'Verify and continue', exact: true }).click()
+  },
+  /** An operator's email and password alone. `state.super.newcomer` has no authenticator yet, and lands on its setup. */
+  async superPassword(page, email) {
     await ownAddress(page)
     await page.goto('http://admin.portal.localhost:3001/login')
-    await page.getByLabel('Email').fill(state.super.email)
+    await page.getByLabel('Email').fill(email)
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('textbox', { name: 'Password' }).fill(state.super.password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  },
+  /** Type a code into the portal's six boxes. */
+  async typeCode(page, code) {
+    for (const [i, digit] of [...code].entries()) await page.getByLabel(`Digit ${i + 1}`).fill(digit)
+  },
+  /** What an authenticator app shows for this key right now (RFC 6238). */
+  totp(key) {
+    const bits = [...key.replace(/\s/g, '')].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
+    const counter = Buffer.alloc(8)
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+    const mac = createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)))).update(counter).digest()
+    return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0')
+  },
+  /**
+   * The code last mailed to an operator. The mail is discarded and the database
+   * holds a hash, so every six-digit code is tried against it.
+   */
+  operatorMailedCode() {
+    const stored = helpers.sql('mailed code', `select split_part(value, ':', 1) as hash from platform_auth_verifications where identifier like '2fa-otp-%' order by created_at desc limit 1`)
+    const hash = stored.match(/^ ([\w-]{43})$/m)?.[1]
+    for (let n = 0; hash && n < 1e6; n++) {
+      const code = String(n).padStart(6, '0')
+      if (createHash('sha256').update(code).digest('base64url') === hash) return code
+    }
+    throw new Error('no code was mailed')
   },
   /** Another studio made by `stack.mjs studio` (2 → studio-2.json), for tenancy checks. */
   loadStudio(n) {

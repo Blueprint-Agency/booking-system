@@ -1016,6 +1016,30 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(after!.name, `${NAME} Refusals hall`, 'a refused edit leaves the location')
   })
 
+  test('LOC-21 a Maps link is a web page: any other kind of link is refused with a sentence, and an http one, typed or saved before, is saved as https', async () => {
+    const location = created(
+      await send('POST', '/locations', one.admin, { name: `${NAME} Linked hall`, gmaps_url: 'http://maps.example.com/a?b=http://c' }),
+    )
+    assert.equal(location.gmaps_url, 'https://maps.example.com/a?b=http://c')
+    await refusedWithSentence(
+      ['javascript:x', 'data:text/html,x', 'ftp://maps.example.com/a', 'mailto:hi@example.com'].flatMap(gmaps_url => [
+        { method: 'POST', path: '/locations', body: { name: `${NAME} Unlinked`, gmaps_url }, says: /maps link/i },
+        { method: 'PATCH', path: `/locations/${location.id}`, body: { gmaps_url }, says: /maps link/i },
+      ]),
+    )
+
+    // The editor sends the stored link back with every edit, so an old one must not stand in the way.
+    await harness.db.update(schema.locations).set({ gmapsUrl: 'http://maps.example.com/old' }).where(eq(schema.locations.id, location.id))
+    const renamed = await send('PATCH', `/locations/${location.id}`, one.admin, {
+      name: `${NAME} Linked hall`,
+      gmaps_url: 'http://maps.example.com/old',
+    })
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body))
+    assert.equal(renamed.body.gmaps_url, 'https://maps.example.com/old')
+    const cleared = await send('PATCH', `/locations/${location.id}`, one.admin, { gmaps_url: null })
+    assert.equal(cleared.body.gmaps_url, null)
+  })
+
   test('PKG-47 a class or PT package name past 160 characters, PT sessions past 200, or a promotion with a blank label or a date that is not one, is refused 400 invalid_request with a sentence naming the field, and nothing is written', async () => {
     const bundle = created(await send('POST', '/class-packages', one.admin, bundleBody('Refusals bundle')))
     const pt = created(await send('POST', '/pt-packages', one.admin, ptBody('Refusals PT')))

@@ -156,6 +156,22 @@ describe('better auth pools', { skip: integrationTestsEnabled ? false : SKIP_REA
     await harness.close()
   })
 
+  test('AUTH-31 a database error inside a pool is on our log with its code, and without the token it was given', async t => {
+    const printed = (['log', 'warn', 'error'] as const).map(kind => t.mock.method(console, kind, () => {}))
+    harness.logs.clear()
+    // Postgres holds no NUL in text, so the lookup fails with the token among its parameters.
+    const token = `leaked-token-${run}`
+    const res = await call('staff', '/reset-password', { body: { token: `${token}\u0000`, newPassword: PASSWORD } })
+    assert.equal(res.status, 500)
+    assert.equal(((await res.json()) as { error: string }).error, 'internal_error')
+
+    assert.deepEqual(printed.flatMap(p => p.mock.calls), [], 'nothing goes around the logger')
+    const lines = harness.logs.lines().filter(l => l.level === 'error')
+    assert.equal(lines.length, 1, JSON.stringify(lines))
+    assert.equal((lines[0]!.err as { code?: string }).code, '22021')
+    assert.ok(!JSON.stringify(harness.logs.lines()).includes(token))
+  })
+
   let memberToken!: string
   let staffToken!: string
   let platformToken!: string

@@ -11,7 +11,9 @@ import type { APIRequestContext, Page } from '@playwright/test'
  *
  *   local:  npm --prefix ../be run -s e2e:studio --
  *   CI:     ssh deploy@bpvps2 cd /root/stacks/booking-staging '&&' \
- *             docker compose run --rm -T booking-be npm run -s e2e:studio --
+ *             docker compose run --rm -T -e DATABASE_URL booking-be npm run -s e2e:studio --
+ *           with DATABASE_URL, the owner's login, set in that shell first
+ *           (docs/md/deployment.md, "The owner's login is not the server's to hold")
  *
  * The shape is the backend's `E2eStudio`; this package shares no code with the
  * backend, so it is restated here.

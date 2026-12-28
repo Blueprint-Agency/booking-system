@@ -6,6 +6,7 @@ import * as daysSvc from '../../../services/workshops/days'
 import * as tiersSvc from '../../../services/workshops/tiers'
 import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
+import { workshopDescription } from '../../../services/workshops/description'
 import { tenantId } from '../../../middleware/tenant'
 import { dateTime } from '../../../shared/date-time'
 import { editedPriceField } from '../../../shared/sale-price'
@@ -198,7 +199,7 @@ export function workshopRow(w: publish.WorkshopRow) {
     name: w.name,
     location_id: w.locationId,
     cover_r2_key: w.coverR2Key,
-    description_html: w.descriptionHtml,
+    description_html: workshopDescription(w.descriptionHtml),
     lifecycle: w.lifecycle,
     cancelled_at: w.cancelledAt,
     cancelled_by_staff_id: w.cancelledByStaffId,

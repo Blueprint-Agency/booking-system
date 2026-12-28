@@ -1,9 +1,11 @@
 import { Hono } from 'hono'
-import { requirePlatformAdmin } from '../../middleware/platform-admin'
+import { requirePlatformAdmin, requirePlatformOperator } from '../../middleware/platform-admin'
+import { signedInRateLimit } from '../../middleware/rate-limit'
 import maintenance from './maintenance'
-import signIn, { SIGN_IN_STEP_PATH } from './sign-in'
+import signIn from './sign-in'
 import tenants from './tenants'
 import transfer from './transfer'
+import { backupCodes, setup } from './two-factor'
 
 /**
  * The super portal's branch: `/api/v1/platform/*`.
@@ -16,12 +18,16 @@ import transfer from './transfer'
  * exceptions into the middleware every tenant-scoped request depends on, which
  * is how a tenancy gate stops being a gate.
  *
- * So: one gate, `requirePlatformAdmin`, and no tenant context at all. The one
- * route outside it is the sign-in step, which runs before there is a session.
+ * So: one gate, `requirePlatformAdmin`, and no tenant context at all. It covers
+ * every route added below it. The routes above it are the sign-in step, which
+ * runs before there is a session, and the setup of the two-factor it asks for.
  */
 const app = new Hono()
-  .use('*', (c, next) => (c.req.path.endsWith(`/platform${SIGN_IN_STEP_PATH}`) ? next() : requirePlatformAdmin(c, next)))
   .route('/', signIn)
+  .use('/two-factor/setup/*', requirePlatformOperator, signedInRateLimit)
+  .route('/two-factor/setup', setup)
+  .use('*', requirePlatformAdmin, signedInRateLimit)
+  .route('/', backupCodes)
   .route('/', tenants)
   .route('/', transfer)
   .route('/', maintenance)

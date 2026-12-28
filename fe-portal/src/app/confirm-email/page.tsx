@@ -9,7 +9,6 @@
  * click is asked for rather than taken on load, so a mail scanner that opens
  * links cannot confirm one.
  */
-import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
@@ -17,6 +16,7 @@ import { Button } from "@/components/ui";
 import { AuthShell, ErrorNote } from "@/components/auth/auth-card";
 import { refusalCode } from "@/lib/access-refusal";
 import { fetchApi } from "@/lib/api-url";
+import { useLinkToken } from "@/lib/use-link-token";
 
 type LinkStatus = "valid" | "expired" | "invalid";
 interface LinkLookup {
@@ -127,8 +127,8 @@ function ConfirmForm({ token, email }: { token: string; email: string }) {
 }
 
 function ConfirmEmailInner() {
-  const params = useSearchParams();
-  const token = params?.get("token") ?? null;
+  // Kept once spent, so a reload afterwards says the link was used, not that it is broken.
+  const { token, ready } = useLinkToken("token");
 
   const [lookup, setLookup] = useState<LinkLookup | null>(null);
   const [failed, setFailed] = useState(false);
@@ -153,13 +153,13 @@ function ConfirmEmailInner() {
     };
   }, [token]);
 
-  if (!token) {
+  if (ready && !token) {
     return <Notice title="Invalid confirmation link" body="Open the full link from your email." />;
   }
   if (failed) {
     return <Notice title="We couldn't check your link" body="Check your connection and reload this page." />;
   }
-  if (!lookup) {
+  if (!token || !lookup) {
     return <div className="py-2 text-center text-sm text-muted">Checking your link...</div>;
   }
 

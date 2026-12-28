@@ -20,6 +20,7 @@ import { readRoster, readRosters } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { confirmedPlacesByDay, tierHasRoom } from './capacity'
 import { earlyBirdApplies } from './book'
+import { workshopDescription } from './description'
 
 type WorkshopRow = typeof workshops.$inferSelect
 
@@ -208,7 +209,7 @@ async function buildCard(
   return {
     id: w.id,
     name: w.name,
-    description_html: w.descriptionHtml ?? null,
+    description_html: workshopDescription(w.descriptionHtml),
     lifecycle: w.lifecycle,
     location: loc,
     cover_url: publicObjectUrl(w.coverR2Key),

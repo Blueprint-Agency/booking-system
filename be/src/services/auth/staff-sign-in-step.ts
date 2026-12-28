@@ -100,7 +100,8 @@ export async function staffSignInStep(input: {
 
 /**
  * Mail the link unless this email's own link budget is spent, which is still
- * answered `link_sent`: the links already mailed are in that inbox.
+ * answered `link_sent`: the links already mailed are in that inbox. So is the
+ * pool's own count for the email, spent by "Forgot password" too.
  *
  * The pool's per-address limit is another matter, shared by everyone on the
  * studio's wifi. Its refusal (`password_link_refused`) reaches the caller, so

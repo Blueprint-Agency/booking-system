@@ -1,5 +1,6 @@
 /**
- * Take the studio's name out of the URLs Faro is about to send.
+ * Take the studio's name, and any credential, out of the URLs Faro is about to
+ * send. The name comes first below; the credentials are `redactUrlCredentials`.
  *
  * On this app the hostname *is* the Tenant — `{slug}.portal.reservetoday.app` —
  * so every browser event Faro builds from `location` carries a real studio's
@@ -124,6 +125,61 @@ function redactWith(value: string, patterns: RegExp[]): string {
   return out;
 }
 
+/** What a credential's value becomes. */
+export const CREDENTIAL_PLACEHOLDER = "_redacted";
+
+/**
+ * A query or fragment parameter that holds a credential, up to and including its
+ * `=`. An invitation's token, a password reset's and a sign-in code are each
+ * enough on their own to act as someone, and an email names them.
+ *
+ * By the end of the name, so `invite_token` and `accessToken` count as well as
+ * `token`: a parameter added later is covered without a change here. The
+ * delimiters match percent-encoded too, once or many times over, because a URL
+ * nested in a `next=` has its own inside.
+ */
+const CREDENTIAL_PARAM =
+  /(?:^|[?&#]|%(?:25)*(?:3f|26|23))[\w.-]{0,60}?(?:token|grant|code|otp|secret|password|signature|jwt|email)(=|%(?:25)*3d)/gi;
+
+/** The API's reset link, whose token is the next path segment. */
+const RESET_PATH = /(?:\/|%(?:25)*2f)reset-password(\/|%(?:25)*2f)/gi;
+
+/**
+ * Where a value that opened with `separator` ends: at the next delimiter
+ * encoded no deeper than the separator itself. One encoded deeper is part of
+ * the value.
+ */
+function valueEnd(text: string, from: number, separator: string, inPath: boolean): number {
+  const depth = separator.startsWith("%") ? (separator.length - 1) / 2 : 0;
+  const encoded = depth > 0 ? `|%(?:25){0,${depth - 1}}(?:26|23${inPath ? "|2f|3f" : ""})` : "";
+  const end = new RegExp(`[\\s"'<>&#${inPath ? "/?" : ""}]${encoded}`, "gi");
+  end.lastIndex = from;
+  return end.exec(text)?.index ?? text.length;
+}
+
+/**
+ * `value` with every credential in every URL in it replaced by the placeholder.
+ * The parameter's name stays, so an event still says what the page was opened with.
+ */
+export function redactUrlCredentials(value: string): string {
+  let out = value;
+  for (const [pattern, inPath] of [[CREDENTIAL_PARAM, false], [RESET_PATH, true]] as const) {
+    let kept = "";
+    let at = 0;
+    for (const match of out.matchAll(pattern)) {
+      const start = match.index + match[0].length;
+      // Inside a value already taken out.
+      if (start < at) continue;
+      const end = valueEnd(out, start, match[1]!, inPath);
+      if (end === start) continue;
+      kept += out.slice(at, start) + CREDENTIAL_PLACEHOLDER;
+      at = end;
+    }
+    out = kept + out.slice(at);
+  }
+  return out;
+}
+
 /** A plain object or array — the only shapes a Faro transport item is built from. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
@@ -148,7 +204,7 @@ export function redactTenantUrlsDeep<T>(value: T, rootDomain: string = ROOT_DOMA
 }
 
 function walk(value: unknown, patterns: RegExp[], seen: WeakMap<object, unknown>): unknown {
-  if (typeof value === "string") return redactWith(value, patterns);
+  if (typeof value === "string") return redactUrlCredentials(redactWith(value, patterns));
   if (Array.isArray(value)) {
     const existing = seen.get(value);
     if (existing) return existing;

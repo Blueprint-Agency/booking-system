@@ -7,6 +7,7 @@ import { now as clockNow } from '../../lib/clock'
 import { ConflictError } from '../../shared/errors'
 import { E2E_SLUG_PREFIX, normaliseSlug } from './slug'
 import { termEnded } from './term-dates'
+import { neverFormerSlugs, unknownSlugs } from './unknown-slugs'
 
 /**
  * What a studio publishes about itself: the branding both frontends render
@@ -58,8 +59,9 @@ const RESOLVABLE: TenantStatus[] = ['active', 'suspended']
  * backend's own tenant middleware — and a tenant row changes about never, so
  * the query is worth spending once a minute rather than once a request.
  *
- * Deliberately positive-only: a miss stays a query, so a flood of unknown slugs
- * cannot pin arbitrary strings in memory.
+ * Only real studios are in it, so arbitrary strings cannot fill it. Names that
+ * are nobody's are remembered apart, briefly and only so many of them
+ * (`unknown-slugs.ts`).
  */
 const RESOLVE_CACHE_TTL_MS = 60_000
 const resolveCache = new Map<string, { at: number; value: ResolvedTenant }>()
@@ -70,7 +72,16 @@ const tenantRowCache = new Map<string, { at: number; value: TenantRow }>()
 export function forgetCachedTenants() {
   resolveCache.clear()
   tenantRowCache.clear()
+  unknownSlugs.clear()
+  neverFormerSlugs.clear()
 }
+
+/**
+ * Has this name been a studio's since the memo was last dropped? However long
+ * ago it was read: it says whose budget a lookup comes out of (app.ts), not
+ * what the lookup answers.
+ */
+export const isKnownSlug = (slug: string): boolean => resolveCache.has(normaliseSlug(slug))
 
 /** Positive-only memo, for the same reason as `resolveCache`: a flood of
  *  unknown keys must not be able to pin arbitrary strings in memory. */
@@ -120,19 +131,19 @@ export async function resolveTenantBySlug(slug: string): Promise<ResolvedTenant 
 
   const cached = resolveCache.get(normalised)
   if (cached && Date.now() - cached.at < RESOLVE_CACHE_TTL_MS) return cached.value
-  if (cached) resolveCache.delete(normalised)
 
-  const [row] = await db
-    .select({ tenant: tenants, settings: DISPLAY_SETTINGS })
-    .from(tenants)
-    .leftJoin(tenantSettings, eq(tenantSettings.tenantId, tenants.id))
-    .where(eq(tenants.slug, normalised))
-    .limit(1)
-
-  if (!row) return null
-  if (!RESOLVABLE.includes(row.tenant.status)) return null
-  resolveCache.set(normalised, { at: Date.now(), value: row })
-  return row
+  const found = await unknownSlugs.find(normalised, async () => {
+    const [row] = await db
+      .select({ tenant: tenants, settings: DISPLAY_SETTINGS })
+      .from(tenants)
+      .leftJoin(tenantSettings, eq(tenantSettings.tenantId, tenants.id))
+      .where(eq(tenants.slug, normalised))
+      .limit(1)
+    return row && RESOLVABLE.includes(row.tenant.status) ? row : null
+  })
+  if (found) resolveCache.set(normalised, { at: Date.now(), value: found })
+  else resolveCache.delete(normalised)
+  return found
 }
 
 /** What a background job needs to know about a tenant: which one, and whose

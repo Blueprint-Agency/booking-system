@@ -21,11 +21,14 @@ import { paymentDisputedCopy, refundInProgressCopy } from "@/lib/booking-copy";
 import { reportError } from "@/lib/report-error";
 import { partnerLookupFailure } from "@/lib/partner-lookup";
 import {
+  PT_MOST_TIMES,
   ptSlotDateProblem,
   ptWindowDates,
   ptWindowNotice,
   ptWindowRefusal,
+  withAnotherTime,
 } from "@/lib/pt-booking-window";
+import { refusalSentence } from "@/lib/refusal-sentence";
 import { datePlus, localClock } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { usePtBookingWindow } from "@/lib/use-pt-booking-window";
@@ -51,12 +54,6 @@ function apiErrorCode(err: unknown): string | null {
   if (!err.body || typeof err.body !== "object" || !("error" in err.body)) return null;
   const code = (err.body as { error?: unknown }).error;
   return typeof code === "string" ? code : null;
-}
-
-function serverSentence(err: unknown): string | null {
-  if (!(err instanceof ApiError) || !err.body || typeof err.body !== "object") return null;
-  const message = (err.body as { message?: unknown }).message;
-  return typeof message === "string" && message ? message : null;
 }
 
 // The next hour as `HH:00`, so a new slot starts on a time the picker offers.
@@ -142,7 +139,7 @@ export default function PrivateSessionsPage() {
     setSlots((prev) => prev.map((s, j) => (i === j ? { ...s, ...patch } : s)));
   }
   function addSlot() {
-    setSlots((prev) => [...prev, emptySlot(tz)]);
+    setSlots((prev) => withAnotherTime(prev, emptySlot(tz)));
   }
   function removeSlot(i: number) {
     setSlots((prev) => prev.filter((_, j) => j !== i));
@@ -233,7 +230,7 @@ export default function PrivateSessionsPage() {
       return "That package isn't for the class type you picked. Pick another package, or change the class type.";
     }
     if (code === ERROR_CODES.package_expires_before_session) {
-      return serverSentence(err) ?? "That package runs out before one of your times. Pick an earlier time, or another package.";
+      return refusalSentence(err) ?? "That package runs out before one of your times. Pick an earlier time, or another package.";
     }
     if (code === ERROR_CODES.slot_date_too_soon || code === ERROR_CODES.slot_date_too_far) {
       return (
@@ -241,7 +238,7 @@ export default function PrivateSessionsPage() {
         "One of your times is outside the days the studio takes bookings for. Please pick another date."
       );
     }
-    return err instanceof Error ? err.message : "We couldn't submit your request. Please try again.";
+    return refusalSentence(err) ?? "We couldn't submit your request. Please try again.";
   }
 
   /** Send, paid by the package picked on the sheet. */
@@ -460,13 +457,19 @@ export default function PrivateSessionsPage() {
                 </div>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={addSlot}
-              className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-ink/20 text-sm font-medium text-accent-deep hover:border-accent hover:bg-accent/5 transition-colors"
-            >
-              <Plus size={16} /> Add another time
-            </button>
+            {slots.length < PT_MOST_TIMES ? (
+              <button
+                type="button"
+                onClick={addSlot}
+                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-ink/20 text-sm font-medium text-accent-deep hover:border-accent hover:bg-accent/5 transition-colors"
+              >
+                <Plus size={16} /> Add another time
+              </button>
+            ) : (
+              <p role="status" className="mt-3 text-center text-sm text-muted">
+                You can suggest up to {PT_MOST_TIMES} times.
+              </p>
+            )}
           </div>
 
           {computedSessionType === "2on1" && (

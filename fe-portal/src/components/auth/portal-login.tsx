@@ -11,7 +11,8 @@
  *
  *   - **The second factor** offers the authenticator app first when one is
  *     enrolled, and an emailed code on request. Every enrolled account can be
- *     mailed a code, so preferring it would send a mail on every sign-in.
+ *     mailed a code, so preferring it would send a mail on every sign-in. The
+ *     super portal's backend offers an operator with an app no mailed code.
  *   - **A reset is a link, not a code.** Better Auth mails a link that comes
  *     back to this page as `?token=…`, and the new password is chosen here.
  *
@@ -33,9 +34,11 @@ import { OtpInput } from "@/components/auth/otp-input";
 import { PasswordInput } from "@/components/auth/password-input";
 import { ApiError, apiFetch } from "@/lib/api";
 import { safeNextPath, signedInRedirectTarget } from "@/lib/auth-redirect";
+import { forgetLinkToken } from "@/lib/link-token";
 import { signInStepError } from "@/lib/sign-in-step";
 import { portalHomePath } from "@/lib/super-portal";
 import { portalAuth, usePortalSession } from "@/lib/portal-auth";
+import { useLinkToken } from "@/lib/use-link-token";
 
 type SecondFactor = "totp" | "otp" | "backup";
 
@@ -71,12 +74,13 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   // Where to go once signed in: a safe `?next=`, or this product's home.
   const next = safeNextPath(searchParams) ?? portalHomePath(superPortal);
   // Better Auth sends a reset link back here carrying one of these.
-  const resetToken = searchParams.get("token");
+  const { token: resetToken, ready: linkRead } = useLinkToken("token", { onlyOnReload: true });
   const resetLinkBroken = searchParams.get("error") === "INVALID_TOKEN";
 
-  const [view, setView] = useState<
-    "signin" | "mfa" | "forgot" | "sent" | "reset" | "resetDone" | "firstSignIn" | "linkSent"
-  >(resetToken ? "reset" : "signin");
+  const [chosenView, setView] = useState<
+    "signin" | "mfa" | "forgot" | "sent" | "reset" | "resetDone" | "firstSignIn" | "linkSent" | null
+  >(null);
+  const view = chosenView ?? (resetToken ? "reset" : "signin");
 
   const [email, setEmail] = useState("");
   // The password field shows only once the email step says so.
@@ -101,7 +105,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   // says so by name. The edge cannot do this — the session is a token in this
   // page's storage — so this is the whole of the guard.
   const redirectTarget =
-    session && view !== "reset"
+    session && linkRead && view !== "reset"
       ? signedInRedirectTarget(pathname ?? "", searchParams, superPortal)
       : null;
   useEffect(() => {
@@ -307,7 +311,8 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
         setError(errorMessage(resetErr, "That reset link has expired or was already used. Ask for a new one."));
         return;
       }
-      // The token is spent; take it out of the address so a reload is a sign-in.
+      // The token is spent; drop it so a reload is a sign-in.
+      forgetLinkToken("token");
       router.replace("/login");
       setNewPassword("");
       setConfirm("");
@@ -320,9 +325,9 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
     setError(null);
   }
 
-  // Either the redirect above is about to run, or the session has not been read
-  // yet. Both are a spinner, not a form.
-  if (!isLoaded || redirectTarget) {
+  // Either the redirect above is about to run, or the session or the link has
+  // not been read yet. All are a spinner, not a form.
+  if (!isLoaded || !linkRead || redirectTarget) {
     return (
       <div className="flex justify-center py-6">
         <Loader2 className="h-5 w-5 animate-spin text-muted" />

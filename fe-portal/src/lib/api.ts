@@ -10,6 +10,7 @@
  * parsed JSON body (if any) so callers can render structured copy. A 401 on a
  * call that sent a token also ends the portal session (`lib/session-expiry.ts`)
  * and a maintenance answer shows the maintenance screen (`lib/maintenance.ts`).
+ * On the super portal, a two-factor refusal shows its setup (`lib/two-factor-setup.ts`).
  *
  * Deadline and failure reporting: `lib/api-request.ts`. Pass `signal` to set
  * your own deadline in place of the default.
@@ -20,6 +21,7 @@ import { noteMaintenance } from "@/lib/maintenance";
 import { reportError } from "@/lib/report-error";
 import { noteSessionExpiry } from "@/lib/session-expiry";
 import { tenantRequestHeaders } from "@/lib/tenant-host";
+import { noteTwoFactorSetup } from "@/lib/two-factor-setup";
 
 export type TokenGetter = () => Promise<string | null>;
 
@@ -114,6 +116,7 @@ export function apiStart<T = unknown>(
       // Only a call that actually sent `Authorization` says anything about the session.
       noteSessionExpiry(answer.status, Boolean(token), token || undefined);
       noteMaintenance(answer.status, answer.body);
+      noteTwoFactorSetup(answer.status, answer.body);
       throw new ApiError(answer.status, answer.body);
     }
     return answer.body as T;

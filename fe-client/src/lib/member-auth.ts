@@ -20,9 +20,16 @@
  */
 import { createAuthClient } from "better-auth/react";
 import { emailOTPClient } from "better-auth/client/plugins";
+import { DEFAULT_API_TIMEOUT_MS } from "@/lib/api-request";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { TOKEN_KEY, dropEarlyReads, fetchFromApi } from "@/lib/early-reads";
-import { onSessionExpired } from "@/lib/session-expiry";
+import {
+  DROP_GRANT_COOKIE,
+  IMPERSONATION_GRANT_HEADER,
+  grantCookie,
+  type ImpersonationHandoff,
+} from "@/lib/impersonation-handoff";
+import { bearerToken, onSessionExpired } from "@/lib/session-expiry";
 import { noteMaintenance } from "@/lib/maintenance";
 import { noteStudioRefusal } from "@/lib/studio-refusal";
 import { clearTelemetryUser } from "@/lib/telemetry";
@@ -50,7 +57,30 @@ export function readMemberToken(): string | null {
   return storage()?.getItem(TOKEN_KEY) ?? memoryToken;
 }
 
+/**
+ * The session a token names. The backend hands one out bare (an impersonation)
+ * or as `<session>.<signature>`, percent-encoded, and either is that session.
+ */
+function sessionOf(token: string | null): string | null {
+  if (!token) return null;
+  try {
+    return decodeURIComponent(token).split(".")[0]!;
+  } catch {
+    return token;
+  }
+}
+
+function dropGrant() {
+  if (typeof document !== "undefined") document.cookie = DROP_GRANT_COOKIE;
+}
+
+/**
+ * Every change of session comes through here, and an impersonation grant ends
+ * with the session it was handed over with: the backend refuses any other
+ * session that sends it.
+ */
 function storeMemberToken(token: string | null) {
+  if (token === null || sessionOf(token) !== sessionOf(readMemberToken())) dropGrant();
   memoryToken = token;
   openingSignedOut = false;
   dropEarlyReads();
@@ -112,6 +142,12 @@ export const memberAuth = createAuthClient({
       const token = response.headers.get(TOKEN_HEADER);
       if (token) storeMemberToken(token);
     },
+    // An ended session is not refused here: the read answers `null`. Its grant
+    // ends with it, unless this browser has moved on to another session since.
+    onSuccess: ({ data, request }) => {
+      const sent = bearerToken(new Headers(request.headers)) ?? null;
+      if (data === null && String(request.url).endsWith("/get-session") && sent === readMemberToken()) dropGrant();
+    },
     // Better Auth spreads the refusal's body into `error`.
     onError: ({ response, error }) => {
       noteStudioRefusal(response.status, error, readMemberToken() ?? undefined);
@@ -128,6 +164,40 @@ export const memberAuth = createAuthClient({
 export function adoptMemberSession(token: string): void {
   storeMemberToken(token);
   memberAuth.$store.notify("$sessionSignal");
+}
+
+/**
+ * Adopt the session a studio admin was handed to act as a member, if that is
+ * what it is. Returns false, with this browser's own session untouched, unless
+ * the backend says so.
+ *
+ * The backend answers `/me` with both only for an impersonation session sent
+ * with its own grant: a grant on an ordinary session is refused
+ * (`be/src/middleware/client-impersonation.ts`), so a success is the proof. The
+ * call is a bare `fetch`: the API clients would send the grant this browser
+ * already holds, and would act on a refusal as if it were about the session here.
+ */
+export async function adoptImpersonation({ token, grant }: ImpersonationHandoff): Promise<boolean> {
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/me`, {
+      headers: {
+        Accept: "application/json",
+        ...tenantRequestHeaders(),
+        Authorization: `Bearer ${token}`,
+        [IMPERSONATION_GRANT_HEADER]: grant,
+      },
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(DEFAULT_API_TIMEOUT_MS),
+    });
+    if (!res.ok) return false;
+  } catch {
+    return false;
+  }
+  storeMemberToken(token);
+  document.cookie = grantCookie(grant, window.location.protocol);
+  memberAuth.$store.notify("$sessionSignal");
+  return true;
 }
 
 /**

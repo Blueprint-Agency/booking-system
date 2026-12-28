@@ -26,7 +26,9 @@ import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
 import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
 import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
 import { disputedIntent, isDisputeEvent, recordDispute } from './disputes'
-import { recordPartRefund, returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
+import { amountPaidCents, amountReturnedCents } from './balance'
+import { partsReturnedCents } from './part-refunds'
+import { mailMoneyReturned, recordPartRefund, returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
 import {
   markPurchaseAbandoned,
   openPurchase,
@@ -37,7 +39,7 @@ import {
   type PurchaseRow,
 } from './purchases'
 import { purchaseKindFor } from './checkout-session'
-import { toCents } from '../../shared/money'
+import { toCents, toSgd } from '../../shared/money'
 import { bookWorkshopPaid, tierDaysClash } from '../workshops/book'
 import { recordMerchOrder } from '../catalog/merch-orders'
 import { createCorporateRequest } from '../corporate/requests'
@@ -313,6 +315,9 @@ async function withReturnsHeard(
  * Purchase's: a late payment on a closed Purchase that consumed it would take
  * the Hold of the member's newer Purchase, and the unwind that returns the
  * late payment stops at the closed Purchase without handing it back.
+ *
+ * Answers null when nothing may be granted, and otherwise the charge it read,
+ * so a grant that locks what others wait for need not ask the provider again.
  */
 async function settleAndMayGrant(
   tenantId: string,
@@ -321,11 +326,11 @@ async function settleAndMayGrant(
   source: PaymentSource,
   retry?: RetryPolicy,
   promoCodeHold?: { promoCodeId: string; clientId: string } | null,
-): Promise<boolean> {
+): Promise<{ charge: Stripe.Charge | null } | null> {
   const charge = await chargeOf(tenantId, paymentIntentId, source, retry)
   if (charge && isRefundedInFull(charge)) {
     await unwindRefundForTenant(paymentIntentId)
-    return false
+    return null
   }
 
   // A Purchase a Refund has already closed grants nothing more, and money
@@ -335,7 +340,7 @@ async function settleAndMayGrant(
   if (purchase.status === 'refunded' || purchase.status === 'abandoned') {
     await bankPayment(tenantId, paymentIntentId, { ...receiptOf(charge), ...methodPatch(charge) })
     await returnLatePayment(tenantId, purchase.id, paymentIntentId)
-    return false
+    return null
   }
 
   // **At the FIRST payment, not at settlement**. The price a Promo Code
@@ -348,11 +353,11 @@ async function settleAndMayGrant(
   if (promoCodeHold) await consumePromoCodeHold({ tenantId, ...promoCodeHold, paymentIntentId })
 
   const { settled } = await recomputeBalance(tenantId, purchase, paymentIntentId)
-  if (settled) return true
+  if (settled) return { charge }
 
   // Each part of a Part Payment is its own charge, so each keeps its own method.
   await bankPayment(tenantId, paymentIntentId, { ...receiptOf(charge), ...methodPatch(charge) })
-  return false
+  return null
 }
 
 /**
@@ -379,17 +384,19 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
 }
 
 /**
- * Give back a sale whose money arrived and whose grant was then refused. Three
+ * Give back a sale whose money arrived and whose grant was then refused. Four
  * grants are refused this way:
  *  - a Trial Pass paid for on a second checkout the member opened before the
  *    first one granted (PKG-43). Eligibility is asked when checkout starts, so
  *    two can be open at once, and the one-trial index refuses the second grant;
  *  - a workshop place whose tier was removed before the payment landed (WSP-27);
+ *  - a workshop place whose last seat went before the payment landed (WSP-43);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
  *    second checkout opened before the first one granted (PAY-102).
  *
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
- * the Promo Code is handed back here rather than there.
+ * the Promo Code is handed back here rather than there, and the member is told
+ * here: once, by the delivery that closed it (WSP-46).
  *
  * Never for money the studio took itself (`takenByStudio`): nothing here can
  * send that back, so the refusal goes up to the staff member confirming the
@@ -397,17 +404,22 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
  */
 async function returnRefusedSale(
   tenantId: string,
-  purchaseId: string,
+  purchase: PurchaseRow,
   paymentIntentId: string,
   source: PaymentSource,
   retry: RetryPolicy | undefined,
 ): Promise<void> {
   await bankPayment(tenantId, paymentIntentId, await chargePatch(tenantId, paymentIntentId, source, retry))
-  await markPurchaseAbandoned(tenantId, purchaseId)
-  for (const payment of await paymentsForPurchase(tenantId, purchaseId)) {
+  const closedHere = await markPurchaseAbandoned(tenantId, purchase.id)
+  const payments = await paymentsForPurchase(tenantId, purchase.id)
+  for (const payment of payments) {
     if (payment.status !== 'succeeded') continue
     await refundPromoCodeRedemption(tenantId, payment.paymentIntentId)
-    await returnLatePayment(tenantId, purchaseId, payment.paymentIntentId)
+    await returnLatePayment(tenantId, purchase.id, payment.paymentIntentId)
+  }
+  if (closedHere) {
+    const paidCents = amountPaidCents(payments) + amountReturnedCents(payments)
+    await mailMoneyReturned(tenantId, purchase, toSgd(paidCents - partsReturnedCents(payments)))
   }
 }
 
@@ -799,7 +811,7 @@ async function deliver(
         reportCorruptTerms(err, { purchaseId: purchase.id, packageId })
         if (takenByStudio(source.provider)) throw err
         if (!(err instanceof ConflictError && err.code === 'trial_already_used')) throw err
-        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }
       if (!granted) return
@@ -889,7 +901,7 @@ async function deliver(
       } catch (err) {
         if (takenByStudio(source.provider)) throw err
         if (!(err instanceof ConflictError && err.code === 'cross_location_already_added')) throw err
-        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }
 
@@ -1068,22 +1080,18 @@ async function deliver(
       // booking is the grant, and it is not made while anything is outstanding.
       // The member is told so at checkout and again on their account page.
       //
-      // ponytail: capacity is checked when checkout starts, and `bookWorkshopPaid`
-      // deliberately does not re-check it — for a sale paid in one go the money is
-      // already captured and the gap is seconds. A part payment stretches that gap
-      // to however long the member takes to come back, so a Balance settled weeks
-      // later can book past a workshop that has since filled, silently. The rule
-      // says only that no place is held and that the member is
-      // told so, which is what happens here. Upgrade path: a capacity check on the
-      // settling payment that refuses the booking and flags the Purchase for the
-      // studio to refund — which needs a way to refund a Purchase that granted
-      // nothing, and there is none yet (see `refundStatesFor`).
+      // So the last place can go while a member pays, in seconds or over the
+      // weeks a Part Payment takes: `bookWorkshopPaid` counts the places again
+      // and refuses a full workshop, and everything paid on the sale goes back.
       const hold = promoCodeId ? { promoCodeId, clientId } : null
-      let booked: Awaited<ReturnType<typeof bookWorkshopPaid>> | null
+      let booked: (Awaited<ReturnType<typeof bookWorkshopPaid>> & { charge: Stripe.Charge | null }) | null
       try {
         booked = await db.transaction(async () => {
-          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold))) return null
-          return bookWorkshopPaid(tenantId, {
+          const settled = await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold)
+          if (!settled) return null
+          // The booking holds the workshop's days until this delivery commits, and
+          // others wait for them: nothing after it may ask the provider anything.
+          const place = await bookWorkshopPaid(tenantId, {
             clientId,
             workshopId,
             workshopTierId,
@@ -1097,12 +1105,16 @@ async function deliver(
             appliedPromotionId,
             appliedPromoCodeId: promoCodeId,
           })
+          return { ...place, charge: settled.charge }
         })
       } catch (err) {
         reportCorruptTerms(err, { purchaseId: purchase.id, workshopTierId })
         if (takenByStudio(source.provider)) throw err
-        if (!(err instanceof NotFoundError && err.code === 'workshop_tier_not_found')) throw err
-        await returnRefusedSale(tenantId, purchase.id, paymentIntentId, source, retry)
+        const gone =
+          (err instanceof NotFoundError && err.code === 'workshop_tier_not_found') ||
+          (err instanceof ConflictError && err.code === 'workshop_full')
+        if (!gone) throw err
+        await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }
       if (!booked) return
@@ -1124,7 +1136,7 @@ async function deliver(
 
       // The provider's receipt link and how it was paid, off the charge,
       // before the Receipt is issued: the Receipt prints how it was paid.
-      const learned = await chargePatch(tenantId, paymentIntentId, source, retry)
+      const learned = { ...receiptOf(booked.charge), ...methodPatch(booked.charge) }
       if (Object.keys(learned).length > 0) {
         await db
           .update(stripePayments)

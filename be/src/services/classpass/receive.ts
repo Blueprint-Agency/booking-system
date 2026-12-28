@@ -4,7 +4,7 @@ import { classpassInboundEmails, classpassSettings } from '../../db/schema'
 import type { ClassPassEmailKind, ClassPassEmailOutcome, ClassPassReviewReason } from '../../db/enums'
 import { placeClassPassBooking } from './import-booking'
 import { parseClassPassCancellation, placeClassPassCancellation } from './import-cancellation'
-import { parseClassPassBooking, type ClassPassBookingFields } from './parse'
+import { MAX_BODY_CHARS, parseClassPassBooking, withoutTags, type ClassPassBookingFields } from './parse'
 import { placeIsolated, recordPlaced, type Placed } from './review-items'
 import { ensureClassPassSettings } from './settings'
 import { currentEnv } from '../../env'
@@ -73,10 +73,40 @@ const KIND_BY_SUBJECT: Record<string, ClassPassEmailKind> = {
   'classpass daily roster': 'roster',
 }
 
-/** The bare, lower-cased address of a header like `ClassPass <noreply@info.classpass.com>`. */
+/**
+ * The bare, lower-cased address of a recipient like `Studio <token@inbound.example>`.
+ * For finding where mail was sent, never for deciding who sent it (`senderOf`).
+ */
 export function addressOf(header: string): string {
   const angled = /<([^<>\s]+@[^<>\s]+)>/.exec(header)
   return (angled?.[1] ?? header).trim().toLowerCase()
+}
+
+const BARE_ADDRESS = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+$/
+const QUOTED_NAME = /^"(?:[^"\\]|\\.)*"$/
+
+/**
+ * The one address a From header holds, lower-cased, on its own or after a
+ * display name. Null for anything else: no address, more than one, an angle
+ * bracket in the name, or an unquoted name that reads as an address or a list.
+ */
+export function senderOf(header: string): string | null {
+  const from = header.replace(/\r?\n(?=[ \t])/g, '').trim()
+  if (BARE_ADDRESS.test(from)) return from.toLowerCase()
+  const open = from.indexOf('<')
+  if (open < 0 || !from.endsWith('>')) return null
+  const name = from.slice(0, open).trim()
+  const address = from.slice(open + 1, -1)
+  if (!BARE_ADDRESS.test(address) || name.includes('>')) return null
+  if (!QUOTED_NAME.test(name) && /[@,;:"\r\n]/.test(name)) return null
+  return address.toLowerCase()
+}
+
+/** Who sent a message; null when its own From header names someone else than the From it arrived with. */
+function sender(message: InboundEmail): string | null {
+  const from = senderOf(message.from)
+  const header = message.headers?.from
+  return header === undefined || senderOf(header) === from ? from : null
 }
 
 type Decision = {
@@ -89,14 +119,17 @@ type Decision = {
  * What the email is and what becomes of it.
  *
  * Trust rests on Resend's DKIM verdict together with the From address: Resend
- * reports `dkim: pass` only for a signature aligned with the From domain, so a
- * pass on mail From `noreply@info.classpass.com` is ClassPass's own signature.
+ * reports `dkim: pass` only for a signature by the From's own domain (`gray`
+ * for another's), so a pass on mail From `noreply@info.classpass.com` is
+ * ClassPass's own signature. That holds only for the address the verdict was
+ * reached on, so a From that could be read as another is nobody's (`senderOf`).
  * SPF is ignored, because forwarding breaks it. Resend exposes no signing
  * domain (`d=`) or `Authentication-Results`; if it ever does, also require
  * `d=info.classpass.com` here.
  */
 function decide(message: InboundEmail): Decision {
-  const from = addressOf(message.from)
+  const from = sender(message)
+  if (from === null) return { kind: 'other', outcome: 'refused' }
   const signed = message.authentication?.dkim === 'pass'
 
   if (from === CLASSPASS_SENDER || isTestSender(from)) {
@@ -128,7 +161,7 @@ function isTestSender(from: string): boolean {
 
 /** `Confirmation code: 123456789` in the body, or `(#123456789)` in the subject. Gmail's newer confirmation has neither. */
 function gmailCode(message: InboundEmail): string | null {
-  const body = `${message.text ?? ''}\n${(message.html ?? '').replace(/<[^>]*>/g, ' ')}`
+  const body = `${(message.text ?? '').slice(0, MAX_BODY_CHARS)}\n${withoutTags(message.html ?? '')}`
   return /confirmation code:\s*(\d{4,})/i.exec(body)?.[1] ?? /\(#(\d{4,})\)/.exec(message.subject)?.[1] ?? null
 }
 

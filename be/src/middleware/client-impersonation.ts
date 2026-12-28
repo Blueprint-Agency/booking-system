@@ -1,5 +1,9 @@
 import type { MiddlewareHandler } from 'hono'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { db } from '../db'
+import { staffUsers } from '../db/schema/identity'
 import { verifyGrant } from '../lib/impersonation-grant'
+import { TOP_RANK_ROLES } from '../services/auth/staff-rank'
 import { ERROR_CODES } from '../shared/error-codes'
 import { setLogContext } from '../shared/logger'
 import { tenantId } from './tenant'
@@ -18,6 +22,9 @@ import { tenantId } from './tenant'
  *   - Grant minted in another tenant → 401. A grant turns a request into "a
  *     an admin acting as this member", so one minted at one studio and
  *     presented at another would be impersonation across the isolation boundary.
+ *   - The grant's admin is no longer an active admin of this studio (archived,
+ *     deleted, or made an instructor) → 401. A grant says who was allowed to
+ *     act as the member when it was signed; the staff row says who still is.
  *   - Everything matches → sets `impersonatedBy` (the admin's
  *     `staff_users.id`, from the grant) + `impersonatedClientId` (the member's
  *     clients row).
@@ -42,6 +49,23 @@ export const clientImpersonation: MiddlewareHandler = async (c, next) => {
 
   if (grant.tid !== tenantId(c)) {
     return c.json({ error: ERROR_CODES.impersonation_tenant_mismatch }, 401)
+  }
+
+  const [admin] = await db
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(
+      and(
+        eq(staffUsers.tenantId, grant.tid),
+        eq(staffUsers.id, grant.sas),
+        inArray(staffUsers.role, TOP_RANK_ROLES),
+        eq(staffUsers.status, 'active'),
+        isNull(staffUsers.deletedAt),
+      ),
+    )
+    .limit(1)
+  if (!admin) {
+    return c.json({ error: ERROR_CODES.impersonation_grant_mismatch }, 401)
   }
 
   c.set('impersonatedBy', grant.sas)

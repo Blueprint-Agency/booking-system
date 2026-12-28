@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { hashPassword } from 'better-auth/crypto'
+import { isAPIError } from 'better-auth/api'
 import { and, desc, eq, gt, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as schema from '../../db/schema'
+import { AppError } from '../../shared/errors'
+import { hashPoolPassword } from './password-hash'
 
 /**
  * The user table of each pool something provisions into: the password pools
@@ -101,6 +103,16 @@ export async function hasPassword(db: Reader, pool: 'staff' | 'platform', userId
   return Boolean(row)
 }
 
+/** A new password's hash, for a row our own routes write: a full queue is our 429, not Better Auth's. */
+async function hashed(password: string): Promise<string> {
+  try {
+    return await hashPoolPassword(password)
+  } catch (err) {
+    if (isAPIError(err)) throw new AppError(429, 'too_many_requests')
+    throw err
+  }
+}
+
 /**
  * Give a staff auth user their first password, hashed the way Better Auth hashes
  * one, on a credential account of the shape its own sign-up writes. Only for a
@@ -112,7 +124,7 @@ export async function setFirstStaffPassword(db: UserWriter, userId: string, pass
     accountId: userId,
     providerId: 'credential',
     userId,
-    password: await hashPassword(password),
+    password: await hashed(password),
     tenantId: loginTenant(schema.staffAuthUsers, userId),
   })
 }
@@ -143,7 +155,7 @@ export async function setMemberPassword(
     accountId: userId,
     providerId: 'credential',
     userId,
-    password: await hashPassword(password),
+    password: await hashed(password),
     tenantId: loginTenant(schema.clientAuthUsers, userId),
   })
 }
@@ -182,6 +194,18 @@ export async function endClientSessionsAt(db: Deleter, tenantId: string, userId:
     .where(and(eq(sessions.userId, userId), eq(sessions.claimedTenantId, tenantId)))
     .returning({ id: sessions.id })
   return ended.length
+}
+
+/**
+ * End every member session a staff user opened by impersonating **at one
+ * studio**, when they stop being an admin there. `clientImpersonation` refuses
+ * their grant as well; this is what leaves nothing behind to refuse.
+ */
+export async function endImpersonationsBy(db: Deleter, tenantId: string, staffAuthUserId: string): Promise<void> {
+  const sessions = schema.clientAuthSessions
+  await db
+    .delete(sessions)
+    .where(and(eq(sessions.impersonatedBy, staffAuthUserId), eq(sessions.claimedTenantId, tenantId)))
 }
 
 /** A session as the portal shows it on a person's detail view. */

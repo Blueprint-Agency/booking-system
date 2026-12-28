@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // Workspace-root pinning is a LOCAL-ONLY workaround: a stray lockfile in the
   // home dir makes Next mis-infer the root (dev watcher scans the whole home
   // tree; webpack resolves deps like tailwindcss from the wrong place).

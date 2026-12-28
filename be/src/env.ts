@@ -32,12 +32,23 @@ const fields = z.object({
   // server on the live database, and would fire every job a second time.
   RUN_JOBS: z.preprocess(v => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
 
+  // `true` counts callers by `CF-Connecting-IP`. Only for an environment whose
+  // API is reached through Cloudflare and no other way: anyone who can connect
+  // directly can write that header (src/lib/client-address.ts). Read through
+  // `currentEnv`.
+  TRUST_CF_CONNECTING_IP: z.preprocess(v => (v === '' ? undefined : v), z.enum(['true', 'false']).default('false')),
+
   // Two connection strings to the same database, on purpose. DATABASE_URL is the
   // owner — migrations and seeds only. DATABASE_APP_URL is the `booking_app`
   // role the server actually runs as; it owns nothing and is not a superuser,
   // which is what makes the Row-Level Security policies in migration 0033 apply
   // rather than being bypassed. See src/db/roles.ts.
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  //
+  // DATABASE_URL is optional because the server never uses it and is not given
+  // it: the deploy hands the owner's login to the migrate and seed step alone
+  // (docs/md/deployment.md § Two database connections). Those commands ask for
+  // it themselves.
+  DATABASE_URL: z.string().optional(),
   DATABASE_APP_URL: z.string().min(1, 'DATABASE_APP_URL is required'),
   // Declared here because it is a BE env var and this file is the list, but
   // optional: only `npm run db:migrate` reads it (to provision the role), and

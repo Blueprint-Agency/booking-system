@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
+import { IMAGE_REMOTE_PATTERNS } from "./src/lib/image-hosts";
 import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // Workspace-root pinning is a LOCAL-ONLY workaround: a stray lockfile in the
   // home dir makes Next mis-infer the root (dev watcher scans the whole home
   // tree; webpack resolves deps like tailwindcss from the wrong place).
@@ -27,32 +29,7 @@ const nextConfig: NextConfig = {
     staleTimes: { dynamic: 30 },
   },
   images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "images.unsplash.com",
-      },
-      {
-        protocol: "https",
-        hostname: "placehold.co",
-      },
-      {
-        protocol: "https",
-        hostname: "placeholder.co",
-      },
-      // A studio's own logo and photography, wherever it already hosts them:
-      // `cdn.reservetoday.app` for anything uploaded through the portal, and
-      // the WordPress CDN for a studio still serving its assets from its
-      // marketing site. These are hosts, not brands — no studio is named here.
-      {
-        protocol: "https",
-        hostname: "cdn.reservetoday.app",
-      },
-      {
-        protocol: "https",
-        hostname: "i0.wp.com",
-      },
-    ],
+    remotePatterns: IMAGE_REMOTE_PATTERNS,
   },
   async redirects() {
     return [

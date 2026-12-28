@@ -88,6 +88,8 @@ interface SendMailInput {
 export interface SendMailResult {
   messageId: string | null
   response: string | null
+  /** Set when the message was held back on purpose and nobody was sent it; `response` says why. */
+  withheld?: true
 }
 
 /** A fully-formed message, ready for whichever transport is live. */
@@ -209,8 +211,30 @@ function resendClient(apiKey: string): ResendClient {
   }
 }
 
+/**
+ * Domains reserved so that no mailbox can exist there (RFC 2606, RFC 6761):
+ * placeholders for people imported with no email, and invented members.
+ */
+const RESERVED_DOMAIN = /[@.](?:test|invalid|example|localhost|example\.(?:com|net|org))$/i
+
+/**
+ * `inner`, without the mail nobody can receive. Every such message bounces, and
+ * bounces count against the one sending account every studio shares.
+ */
+export function withoutReservedDomains(inner: MailTransport): MailTransport {
+  return {
+    name: inner.name,
+    async send(message) {
+      if (!RESERVED_DOMAIN.test(message.to.trim())) return inner.send(message)
+      return { messageId: null, response: 'not sent: the address is on a reserved domain', withheld: true }
+    },
+  }
+}
+
 export let transport: MailTransport =
-  env.NODE_ENV === 'test' ? nullTransport : createResendTransport(resendClient(env.RESEND_API_KEY))
+  env.NODE_ENV === 'test'
+    ? nullTransport
+    : withoutReservedDomains(createResendTransport(resendClient(env.RESEND_API_KEY)))
 
 /** Swap the live transport — for tests. Returns the undo. */
 export function useTransport(next: MailTransport): () => void {

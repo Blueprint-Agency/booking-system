@@ -14,6 +14,14 @@ export interface PtBookingWindow {
   maxDays: number;
 }
 
+/** The most times one request may suggest; the server refuses more. */
+export const PT_MOST_TIMES = 10;
+
+/** The times with one more on the end, or as they are when there is no room for it. */
+export function withAnotherTime<T>(times: T[], another: T): T[] {
+  return times.length < PT_MOST_TIMES ? [...times, another] : times;
+}
+
 /** The public read, `GET /public/pt-booking-config`. */
 export interface PtBookingConfigResponse {
   min_book_in_advance_days: number;

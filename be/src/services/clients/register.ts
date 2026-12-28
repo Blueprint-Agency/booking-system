@@ -3,10 +3,11 @@ import { db } from '../../db'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { clientGenderEnum } from '../../db/enums'
 import { clients } from '../../db/schema/identity'
+import { admitAnonymous, spendRegistration } from '../auth/anonymous-gate'
 import { ensureAuthUser, setMemberPassword } from '../auth/auth-users'
-import { checkMemberCode, signInMemberWithPassword, spendMemberCode } from '../auth/better-auth'
+import { checkMemberCode, requestAddress, signInMemberWithPassword, spendMemberCode } from '../auth/better-auth'
 import { memberAuthError } from '../auth/member-passwords'
-import { BadRequestError, ConflictError, ForbiddenError } from '../../shared/errors'
+import { AppError, BadRequestError, ConflictError, ForbiddenError } from '../../shared/errors'
 import { clientPhone } from './phone'
 
 type ClientGender = (typeof clientGenderEnum.enumValues)[number]
@@ -42,15 +43,23 @@ interface RegisterMemberInput {
  *      (`clientPhone`), before the code is looked at, so it costs no attempt.
  *   2. Already a member here — 409 `already_member`, before the code is looked
  *      at. Signing in is the way back, and it does not need this code spent.
- *   3. The code is checked. A wrong one counts against the address and writes
- *      nothing else.
+ *   3. The code is checked, one guess at a time per email. A wrong one counts
+ *      against the address and writes nothing else.
  *   4. User, password, row and session, in one savepoint, then the code spent.
  *      If the sign-in is refused (the limiter said no) everything goes with it.
+ *
+ * Accounts made are limited per address and per studio (`anonymous-gate.ts`):
+ * 429 before anything is looked up or, for the one that spends the last of it,
+ * before its password is hashed. The code stays usable.
  */
 export async function registerMember(input: RegisterMemberInput): Promise<{ token: string }> {
   const email = input.email.trim().toLowerCase()
   const name = `${input.firstName.trim()} ${input.lastName.trim()}`.trim()
   const phone = clientPhone(input.phone)
+
+  const { ip: address } = await requestAddress(input.headers)
+  const caller = { tenantId: input.tenantId, address, email }
+  if (await admitAnonymous('register', caller)) throw new AppError(429, 'too_many_requests')
 
   const [existing] = await db
     .select({ id: clients.id })
@@ -62,6 +71,7 @@ export async function registerMember(input: RegisterMemberInput): Promise<{ toke
   const refusal = await checkMemberCode(email, input.otp)
   if (refusal === 'TOO_MANY_ATTEMPTS') throw new ForbiddenError('too_many_attempts')
   if (refusal) throw new BadRequestError(refusal === 'OTP_EXPIRED' ? 'otp_expired' : 'invalid_otp')
+  if (spendRegistration(caller)) throw new AppError(429, 'too_many_requests')
 
   try {
     return await db.transaction(async tx => {

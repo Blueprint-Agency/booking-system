@@ -152,6 +152,22 @@ async function cancelPtRequestInTx(
     throw new ForbiddenError('not_your_request')
   }
 
+  // An instructor reaches only a session they run, whatever has become of its
+  // request, so this is asked before anything is answered about it. A request
+  // with no session yet (pending) is an admin's to triage. A scheduled one whose
+  // session is gone is answered `pt_session_not_found` below.
+  if (input.requireOwnInstructorId) {
+    const [run] = req.scheduledPtSessionId
+      ? await tx
+          .select({ instructorId: ptSessions.instructorId })
+          .from(ptSessions)
+          .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, req.scheduledPtSessionId)))
+          .limit(1)
+      : []
+    const sessionGone = req.status === 'scheduled' && !run
+    if (!sessionGone && run?.instructorId !== input.requireOwnInstructorId) throw new ForbiddenError('not_your_session')
+  }
+
   const staff = source !== 'client'
   const byPerson = source === 'admin' || source === 'instructor'
 
@@ -163,12 +179,6 @@ async function cancelPtRequestInTx(
   const scheduledSinceExpirySweep = input.expired && req.status === 'scheduled'
   if (terminal || scheduledSinceExpirySweep) {
     return { status: 'noop', refundedSessions: 0, refundOutcome: 'n_a' }
-  }
-
-  // Instructors may only cancel sessions they run, and only once scheduled —
-  // triage (pending) is an admin responsibility.
-  if (input.requireOwnInstructorId && req.status !== 'scheduled') {
-    throw new ForbiddenError('not_your_session')
   }
 
   const cost = ptSessionCost(req.sessionType)

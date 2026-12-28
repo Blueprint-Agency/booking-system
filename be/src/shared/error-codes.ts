@@ -385,6 +385,8 @@ export const ERROR_CODES = {
   trial_is_not_free: 'trial_is_not_free',
   trial_not_eligible: 'trial_not_eligible',
   trial_requires_credits_and_validity: 'trial_requires_credits_and_validity',
+  two_factor_already_set_up: 'two_factor_already_set_up',
+  two_factor_setup_required: 'two_factor_setup_required',
   unauthenticated: 'unauthenticated',
   unlimited_disallows_credits_or_validity: 'unlimited_disallows_credits_or_validity',
   unlimited_requires_duration_months: 'unlimited_requires_duration_months',

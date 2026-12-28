@@ -15,13 +15,28 @@
  */
 const AUTH_PAGE = /^\/(login|register)(\/|$)/;
 
-/** The `?next=` on an auth page, when it is safe to send someone to it. */
+/** Stands in for this app's own origin while a `next` is resolved. Reserved, so no real host is it. */
+const BASE = "https://app.invalid";
+
+/**
+ * The `?next=` on an auth page, when it is safe to send someone to it.
+ *
+ * It is resolved the way a browser resolves it, and both rules are applied to
+ * the result, never to the text as written. The path handed back must itself
+ * resolve to this origin: one that begins with two slashes names a host.
+ */
 export function safeNextPath(params: URLSearchParams): string | null {
   const next = params.get("next");
-  // `/\host` is as off-site as `//host`: browsers read the backslash as a slash.
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") && !AUTH_PAGE.test(next)
-    ? next
-    : null;
+  if (!next?.startsWith("/")) return null;
+  try {
+    const { origin, pathname, search, hash } = new URL(next, BASE);
+    if (origin !== BASE || pathname.startsWith("//")) return null;
+    // Throws on a malformed escape, which is no page of ours either.
+    if (AUTH_PAGE.test(decodeURIComponent(pathname))) return null;
+    return `${pathname}${search}${hash}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The rule, for a client component that holds `pathname` and `searchParams`. */

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { pgTable, text, timestamp, boolean, integer, uuid, index, unique } from 'drizzle-orm/pg-core'
-import { authEventKindEnum, authPoolEnum } from '../enums'
+import { authEventKindEnum, authPoolEnum, operatorSecondFactorEnum } from '../enums'
 import { tenants } from './tenancy'
 
 /**
@@ -228,7 +228,11 @@ const platformUserId = () =>
 
 export const platformAuthSessions = pgTable(
   'platform_auth_sessions',
-  sessionColumns(platformUserId),
+  {
+    ...sessionColumns(platformUserId),
+    /** The super portal opens only to `authenticator` (`services/auth/operator-two-factor.ts`). */
+    secondFactor: operatorSecondFactorEnum('second_factor'),
+  },
   table => ({ userIdx: index('platform_auth_sessions_user_idx').on(table.userId) }),
 )
 

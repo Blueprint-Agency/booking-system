@@ -9,8 +9,13 @@ RUN npm ci --include=dev --no-audit --no-fund && rm -rf /root/.npm
 ENV NODE_ENV=production
 COPY drizzle.config.ts tsconfig.json ./
 COPY src ./src
-# Load the app once, so tsx's compiled copies of the sources (/tmp/tsx-0) ship
-# in the image. Without them every new container compiles ~1,000 files before it
+# The image's unprivileged user, for everything that runs from here on: the
+# server, and the migrate, seed and one-off commands run in its place. The
+# files above are root's, so none of them can be changed from inside.
+USER node
+# Load the app once, so tsx's compiled copies of the sources (/tmp/tsx-1000: one
+# folder per user, so this has to run as the user the server does) ship in the
+# image. Without them every new container compiles ~1,000 files before it
 # answers: the smoke test and then the live server, on the VPS, on every deploy.
 # Nothing connects anywhere: the environment is the test run's, which names no
 # database. tsx drops the copies when they are about a week old and compiles

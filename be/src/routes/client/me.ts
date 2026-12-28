@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { clients } from '../../db/schema/identity'
@@ -20,6 +20,8 @@ import {
 import { tenantId } from '../../middleware/tenant'
 import { creditHistory, serializeCreditHistory } from '../../services/packages/credit-history'
 import { publicObjectUrl } from '../../lib/r2'
+import { callCounter } from '../../middleware/rate-limit'
+import { ERROR_CODES } from '../../shared/error-codes'
 import { ForbiddenError } from '../../shared/errors'
 import { profilePictureRoutes } from '../profile-picture'
 
@@ -31,6 +33,24 @@ import { profilePictureRoutes } from '../profile-picture'
  * Customer it must belong to is known.
  */
 const cardParam = z.object({ id: z.string().min(3).max(255).regex(/^[A-Za-z0-9_]+$/) })
+
+/**
+ * Saved cards are read from the provider and removed there, so they have a
+ * budget of their own per member, a minute. Looser than checkout's ten, which
+ * they must not spend: the profile and the checkout page each read them once a
+ * visit, and a member removing every card reads and removes in turn.
+ */
+const CARD_CALLS_PER_MINUTE = 30
+const cardCalls = callCounter({ limit: CARD_CALLS_PER_MINUTE })
+
+const cardRateLimit: MiddlewareHandler = async (c, next) => {
+  const wait = cardCalls.spend(`${tenantId(c)}:${c.get('clientId')}`)
+  if (wait !== null) {
+    c.header('Retry-After', String(wait))
+    return c.json({ error: ERROR_CODES.rate_limited }, 429)
+  }
+  await next()
+}
 
 /** What a member may be told about a card of theirs. Never a number. */
 const serializeCard = (card: SavedCard) => ({
@@ -187,7 +207,7 @@ const app = new Hono()
   // a copy that goes stale in the exact way that makes a member pick one that
   // no longer works. A member who has saved none gets an empty list, which is
   // the honest answer and not an error.
-  .get('/cards', async c => {
+  .get('/cards', cardRateLimit, async c => {
     const cards = await listSavedCards(tenantId(c), c.get('clientId'))
     return c.json({ cards: cards.map(serializeCard) })
   })
@@ -197,7 +217,7 @@ const app = new Hono()
   // member detach any card at any studio. An admin acting as the member is
   // refused before the provider is asked: keeping or dropping a card is its
   // owner's choice, as a picture is.
-  .delete('/cards/:id', zValidator('param', cardParam), async c => {
+  .delete('/cards/:id', cardRateLimit, zValidator('param', cardParam), async c => {
     if (c.get('impersonatedBy')) {
       throw new ForbiddenError('forbidden', { message: 'Only the member can remove their saved cards.' })
     }

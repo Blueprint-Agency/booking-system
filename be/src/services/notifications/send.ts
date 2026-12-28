@@ -55,7 +55,8 @@ const REDACTED = '[redacted]'
  * Send failures LOG (status='failed') but do not throw — emails are best-effort
  * in v1; we don't want to roll back business actions (e.g. an invitation)
  * because of a transient provider hiccup. An email the studio has switched off
- * is filed `skipped` before anything is read or rendered for it.
+ * is filed `skipped` before anything is read or rendered for it, and so is one
+ * the mailer holds back because no mailbox can exist at its address.
  *
  * Answers whether the send went out, because a link nobody receives is a flow
  * that cannot finish — its caller has to be able to say so.
@@ -162,22 +163,25 @@ async function deliver(input: {
     await db
       .update(emailLog)
       .set({
-        status: 'sent',
+        // Held back by the mailer: `skipped`, with its reason in `smtp_response` and no time sent.
+        status: result.withheld ? 'skipped' : 'sent',
         smtpMessageId: result.messageId,
         smtpResponse: result.response,
-        sentAt: new Date(),
+        sentAt: result.withheld ? null : new Date(),
       })
       .where(and(eq(emailLog.tenantId, tenantId), eq(emailLog.id, logRow.id)))
-    return true
+    return !result.withheld
   } catch (err) {
     // The error OBJECT, so the stack survives — this is the catch a send fault
     // actually lands in, and callers swallow below it, so it is the last chance
     // anyone has to hear about it. `msg` is for the email_log column only.
+    // The recipient goes by id: the address is on the `email_log` row it names.
     const msg = err instanceof Error ? err.message : String(err)
     reportError(err, 'email send failed', {
       scope: 'email-send',
       template: slug,
-      to: recipient.email,
+      emailLogId: logRow.id,
+      recipientId: recipient.userId ?? null,
       recipientKind: recipient.userKind,
     })
     await db

@@ -23,6 +23,8 @@ import { currentEnv } from '../env'
 const ALGORITHM = 'aes-256-gcm'
 const KEY_BYTES = 32
 const IV_BYTES = 12
+/** The whole tag GCM makes. Stated, because Node otherwise opens a value on a shorter one. */
+const TAG_BYTES = 16
 const VERSION = 'v1'
 
 /**
@@ -70,7 +72,7 @@ function key(): Buffer {
  */
 export function seal(plaintext: string): string {
   const iv = randomBytes(IV_BYTES)
-  const cipher = createCipheriv(ALGORITHM, key(), iv)
+  const cipher = createCipheriv(ALGORITHM, key(), iv, { authTagLength: TAG_BYTES })
   const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
   return [VERSION, iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join('.')
 }
@@ -91,7 +93,7 @@ export function open(sealed: string): string {
     throw new Error('sealed secret is malformed or of an unknown version')
   }
   const [, ivB64, tagB64, bodyB64] = parts
-  const decipher = createDecipheriv(ALGORITHM, key(), Buffer.from(ivB64!, 'base64'))
+  const decipher = createDecipheriv(ALGORITHM, key(), Buffer.from(ivB64!, 'base64'), { authTagLength: TAG_BYTES })
   decipher.setAuthTag(Buffer.from(tagB64!, 'base64'))
   return Buffer.concat([decipher.update(Buffer.from(bodyB64!, 'base64')), decipher.final()]).toString('utf8')
 }

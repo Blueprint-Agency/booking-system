@@ -5,6 +5,7 @@ import { Toaster } from "sonner";
 import { getBrand, isStudioPaused } from "@/lib/brand";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { earlyReadsScript } from "@/lib/early-reads";
+import { NONCE_HEADER } from "@/lib/security-headers";
 import { isPlatformHost, tenantSlugFromHost } from "@/lib/tenant-host";
 import { BrandProvider } from "@/components/brand/brand-provider";
 import { StudioGate } from "@/components/studio-gate";
@@ -56,7 +57,11 @@ export default async function RootLayout({
   // replacing the platform's after a fetch.
   const brand = await getBrand();
   const paused = await isStudioPaused();
-  const host = (await headers()).get("host");
+  const request = await headers();
+  const host = request.get("host");
+  // Ours to put on the scripts below; Next puts it on its own (`proxy.ts`). The
+  // browser hides a nonce from script, so React cannot match it on hydration.
+  const nonce = request.get(NONCE_HEADER) ?? undefined;
   const onPlatformHost = isPlatformHost(host);
   const slug = tenantSlugFromHost(host);
 
@@ -67,9 +72,11 @@ export default async function RootLayout({
     // text size on this element before React hydrates (`lib/display-prefs.ts`).
     <html lang="en" className={sans.variable} data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: DISPLAY_PREFS_SCRIPT }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: DISPLAY_PREFS_SCRIPT }} />
         {slug && !paused && (
           <script
+            nonce={nonce}
+            suppressHydrationWarning
             dangerouslySetInnerHTML={{
               __html: earlyReadsScript({
                 apiBaseUrl: getApiBaseUrl(),

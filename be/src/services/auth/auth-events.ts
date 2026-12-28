@@ -32,15 +32,16 @@ type AuthEvent = {
  * the super portal's (`PLATFORM_ROWS`, `db/roles.ts`).
  *
  * In the request's own transaction, so a sign-in whose row cannot be written
- * does not happen either.
+ * does not happen either. The platform's requests have none, so an act there
+ * that opens its own passes it as `on`.
  */
-export async function recordAuthEvent(event: AuthEvent): Promise<void> {
+export async function recordAuthEvent(event: AuthEvent, on: Pick<typeof db, 'insert'> = db): Promise<void> {
   const tenantId = event.pool === 'platform' ? null : currentTenantId()
   if (event.pool !== 'platform' && !tenantId) {
     // Invariant: studio pool requests run behind `resolveTenant` — a caller bug otherwise, not a request's.
     throw new Error(`recordAuthEvent: a ${event.pool} event outside a Tenant context would be filed as the platform's`)
   }
-  await db.insert(authEvents).values({
+  await on.insert(authEvents).values({
     tenantId,
     pool: event.pool,
     kind: event.kind,
@@ -148,6 +149,10 @@ export function authAudit(pool: AuthPool) {
             if (!kind) return
             const actorUserId = newSession?.user.id ?? (await attemptedUserId(ctx))
             await recordAuthEvent({ pool, kind, actorUserId, ...whereFrom(ctx) })
+            // An operator's backup codes are few and work once, so each one spent is on record.
+            if (pool === 'platform' && kind === 'sign_in' && ctx.path === '/two-factor/verify-backup-code') {
+              await recordAuthEvent({ pool, kind: 'backup_code_used', actorUserId, ...whereFrom(ctx) })
+            }
           }),
         },
       ],

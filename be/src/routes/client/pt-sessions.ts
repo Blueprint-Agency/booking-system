@@ -21,7 +21,8 @@ const requestSchema = z.object({
   locationId: z.string().uuid(),
   sessionType: z.enum(['1on1', '2on1']),
   clientPackageId: z.string().uuid(),
-  slots: z.array(slotSchema).min(1),
+  // Each is a row, and a line for staff to weigh up: more times than one arrangement needs.
+  slots: z.array(slotSchema).min(1).max(10, 'Suggest at most 10 times.'),
   message: z.string().max(2000).optional(),
   partner: z
     .union([

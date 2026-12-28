@@ -316,6 +316,53 @@ describe('member passwords', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.deepEqual(await expectStatus(await signInStep(one, email), 200), { next: 'password' })
   })
 
+  test('AUTH-30 wrong codes sent at once are each counted, so the right one after them is refused', async () => {
+    const email = at('parallel-codes')
+    const otp = await codeFor(one, email)
+    const register = (code: string) =>
+      send('/api/v1/public/members/register', {
+        body: { email, otp: code, first_name: 'Ada', last_name: 'Lovelace', phone: '+6591234567', password: PASSWORD },
+        headers: memberHeaders(one),
+      })
+    const wrong = Array.from({ length: 8 }, (_, i) => String((Number(otp) + i + 1) % 1_000_000).padStart(6, '0'))
+    const answers = await Promise.all(wrong.map(register))
+    assert.ok(answers.every(r => r.status === 400 || r.status === 403), `${answers.map(r => r.status)}`)
+
+    const after = await register(otp)
+    assert.notEqual(after.status, 200, 'the code outlived its three attempts')
+    assert.deepEqual(await harness.db.select().from(schema.clients).where(eq(schema.clients.email, email)), [])
+
+    // A new code is a fresh start.
+    await expectStatus(await register(await codeFor(one, email)), 200)
+  })
+
+  test('AUTH-34 an address that has made its accounts for the day makes no more, and the code is still good elsewhere', async () => {
+    const { forgetAnonymousBudgets, SIGN_UP_LIMITS, spendRegistration } = await import('../services/auth/anonymous-gate')
+    const address = harnessAddress()
+    for (let i = 0; i < SIGN_UP_LIMITS.accounts.address.max; i++) spendRegistration({ tenantId: `other-${i}`, address })
+    const email = at('one-too-many')
+    const otp = await codeFor(one, email)
+    const register = (from: string) =>
+      send('/api/v1/public/members/register', {
+        body: { email, otp, first_name: 'Ada', last_name: 'Lovelace', phone: '+6591234567', password: PASSWORD },
+        headers: memberHeaders(one, from),
+      })
+    await expectStatus(await register(address), 429, 'too_many_requests')
+    assert.deepEqual(await harness.db.select().from(schema.clients).where(eq(schema.clients.email, email)), [])
+    await expectStatus(await register(harnessAddress()), 200)
+    forgetAnonymousBudgets()
+  })
+
+  test('AUTH-30 a code is checked by registering, and nowhere else', async () => {
+    const email = at('checked-elsewhere')
+    const otp = await codeFor(one, email)
+    const res = await send('/api/v1/auth/client/email-otp/check-verification-otp', {
+      body: { email, otp, type: 'sign-in' },
+      headers: memberHeaders(one),
+    })
+    assert.equal(res.status, 404, await res.text())
+  })
+
   test('AUTH-04 sign-up refuses a password shorter than 8 characters', async () => {
     const email = at('sign-up-short')
     await expectStatus(

@@ -394,8 +394,9 @@ export async function listClientPtRequests(
       status,
       role,
       requesterName: r.requesterName,
-      // The requester's private note to the instructor isn't the partner's to read.
-      message: role === 'partner' ? null : r.message,
+      // The requester's private note to the instructor is theirs alone to read
+      // back: not the partner's, nor one's who has left the session.
+      message: r.requesterClientId === clientId ? r.message : null,
       // Staff's notes are to whoever is on the session, the partner included.
       scheduleNote: r.scheduleNote,
       cancelNote: r.cancelNote,

@@ -241,6 +241,30 @@ describe('class seats over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     await harness.close()
   })
 
+  test('BKG-55 a member who has booked and cancelled twenty times in a day books no more that day, can still cancel what they hold, and staff can still book them', async () => {
+    const kept = await addClass(one, { online: 5, buffer: 0 })
+    const other = await addClass(one, { online: 5, buffer: 0 })
+    await harness.db.update(schema.classes).set({ startsAt: new Date(Date.now() + 5 * DAY), endsAt: new Date(Date.now() + 5 * DAY + HOUR) }).where(eq(schema.classes.id, other))
+    const mia = await member(one)
+    await harness.db.update(schema.clientPackages).set({ creditsOrSessionsRemaining: 100 }).where(eq(schema.clientPackages.clientId, mia.clientId))
+    const cancel = (bookingId: string) => send('DELETE', `/me/bookings/${bookingId}`, mia.headers)
+
+    const held = await memberBooks(mia, kept)
+    assert.equal(held.status, 201, JSON.stringify(held.body))
+    for (let i = 0; i < 20; i++) {
+      const booked = await memberBooks(mia, other)
+      assert.equal(booked.status, 201, `booking ${i + 1}: ${JSON.stringify(booked.body)}`)
+      assert.equal((await cancel(booked.body.booking_id)).status, 200)
+    }
+    const refused = await memberBooks(mia, other)
+    assert.equal(refused.status, 429, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'too_many_requests')
+    assert.match(refused.body.message, /ask the studio/)
+    assert.equal((await cancel(held.body.booking_id)).status, 200)
+    assert.equal((await adminBooks(one, other, mia)).status, 201)
+    assert.equal((await memberBooks(await member(one), other)).status, 201, 'nobody else is held back')
+  })
+
   test('SEAT-01 an admin books a member into a free online seat before the buffer: paid like any booking, spots left drop', async () => {
     const classId = await addClass(one, { online: 2, buffer: 1 })
     const walkIn = await member(one)

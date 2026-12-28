@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { bookClass, serializePaidWith } from '../../services/bookings/book'
 import { cancelBooking } from '../../services/bookings/cancel'
+import { assertMayBookAgain } from '../../services/bookings/change-of-mind'
 import { previewMemberClassCancel } from '../../services/bookings/cancel-preview'
 import {
   listClassBookings,
@@ -126,6 +127,7 @@ const app = new Hono()
     async c => {
       const clientId = c.get('clientId')
       const { class_id, client_package_id } = c.req.valid('json')
+      await assertMayBookAgain(tenantId(c), clientId)
       const res = await bookClass(tenantId(c), {
         clientId,
         classId: class_id,
