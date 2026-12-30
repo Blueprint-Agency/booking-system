@@ -507,10 +507,13 @@ export async function updateClass(
 
     // More online seats go to the line first, by the rules a freed seat follows
     // (spec-waitlist.md §7). After everything else the edit changes: whoever is
-    // booked is booked for the class as it now stands.
+    // booked is booked for the class as it now stands. Never past attendance
+    // capacity: members in buffer and overbook seats are in the room too.
     const promotions = [
       ...(ruleChange?.promotions ?? []),
-      ...(row.capacityOnline > existing.capacityOnline ? await promoteFromWaitlist(tx, tenantId, id, now) : []),
+      ...(row.capacityOnline > existing.capacityOnline
+        ? await promoteFromWaitlist(tx, tenantId, id, now, { withinAttendance: true })
+        : []),
     ]
 
     // The instructors are told when someone else moved the class or changed who teaches it.

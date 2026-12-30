@@ -358,7 +358,11 @@ export async function cancelBookingInTx(
     })
   }
 
-  const promotions = freesOnlineSeat ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now) : []
+  // A Package rule change is a class's edit, whose online seats it may have
+  // raised in the same save: it books no more than the class holds.
+  const promotions = freesOnlineSeat
+    ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now, { withinAttendance: studioReason === 'package_rule_changed' })
+    : []
 
   // A member's cancel that spent something and kept it: told why, by the
   // caller, once this has committed. A cancel that spent nothing has nothing to

@@ -536,6 +536,49 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(await myLines(waiter), [])
   })
 
+  test('WTL-60 raising the online seats never books more members than the class holds: whoever sits in a buffer or an overbook seat is counted too', async () => {
+    const patch = (classId: string, body: Record<string, unknown>) =>
+      send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, body)
+    const attending = async (classId: string) =>
+      (await harness.db
+        .select()
+        .from(schema.bookings)
+        .where(and(eq(schema.bookings.classId, classId), eq(schema.bookings.state, 'confirmed')))).length
+    const staffSeat = async (classId: string, seat: 'buffer' | 'overbook') => {
+      const who = await member(one)
+      const res = await send('POST', `/portal/admin/schedule/classes/${classId}/bookings`, one.admin.headers, {
+        client_id: who.clientId,
+        overbook: seat === 'overbook',
+      })
+      assert.equal(res.status, 201, JSON.stringify(res.body))
+      assert.equal(res.body.seat, seat)
+    }
+
+    // Two online and one overbooked: a third online seat is the one already taken.
+    const { classId: overbooked } = await fullClass(one, { online: 2, waitlist: 5 })
+    await staffSeat(overbooked, 'overbook')
+    const [first, second] = [await member(one), await member(one)]
+    for (const who of [first, second]) await joined(who, overbooked)
+    assert.equal((await patch(overbooked, { capacity_online: 3 })).status, 200)
+    assert.equal(await attending(overbooked), 3)
+    assert.equal(await creditsLeft(first), 10)
+    // Room for one more: the head of the line, and only them.
+    assert.equal((await patch(overbooked, { capacity_online: 4 })).status, 200)
+    assert.equal((await confirmedOn(first, overbooked)).length, 1)
+    assert.equal((await confirmedOn(second, overbooked)).length, 0)
+    assert.equal(await attending(overbooked), 4)
+
+    // The buffer turned into online seats adds no room: its member still sits there.
+    const { classId: buffered } = await fullClass(one, { online: 2, buffer: 1, waitlist: 5 })
+    await staffSeat(buffered, 'buffer')
+    const waiter = await member(one)
+    await joined(waiter, buffered)
+    assert.equal((await patch(buffered, { capacity_online: 3, capacity_buffer: 0 })).status, 200)
+    assert.equal(await attending(buffered), 3)
+    assert.equal((await confirmedOn(waiter, buffered)).length, 0)
+    assert.equal((await promotedMails(waiter)).length, 0)
+  })
+
   test('WTL-59 a member in line is emailed once when the class moves, and told they can leave the line; one the same save books is told of the booking alone', async () => {
     const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
     const [head, second, gone] = [await member(one), await member(one), await member(one)]
