@@ -1,6 +1,6 @@
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, gt, gte, lt, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
-import { bookings, classes } from '../../db/schema'
+import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
@@ -15,6 +15,7 @@ import {
   replaceRoster,
   type RosterAssignment,
   type RosterPatch,
+  type Tx,
 } from './roster'
 import { mergeRoster, type RosterEntry } from './roster-merge'
 
@@ -81,6 +82,14 @@ export function assertHasCapacity(p: Places): void {
 export async function createClass(tenantId: string, input: CreateClassInput): Promise<ClassRow> {
   assertEndsAfterStart(input.startsAt, input.endsAt)
   assertHasCapacity(input)
+  // One already running can be put on the timetable — the form opens on the
+  // current hour. One already over is a mistyped time: nobody could book it, and
+  // its instructor would be owed for it.
+  if (input.endsAt <= clockNow()) {
+    throw new BadRequestError('starts_at_in_past', {
+      message: 'That class would already have ended. Pick a date and start time still to come.',
+    })
+  }
   // The room gate doubles as the location gate: a room only passes if it is this
   // tenant's and sits in the location named, so neither can be borrowed.
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
@@ -186,6 +195,15 @@ export interface UpdateClassInput {
   packageRule?: PackageRule
 }
 
+/** How an edit is made, as against what it changes. */
+export interface UpdateClassOptions {
+  /**
+   * Staff were shown whose package ends before the new time
+   * (`packages_end_before_class`) and moved the class anyway.
+   */
+  allowEndedPackages?: boolean
+}
+
 /**
  * How many bookings setting this rule on the class would cancel. Validates the
  * rule as saving it would, and writes nothing.
@@ -227,12 +245,63 @@ function repricesWhoStays(before: RosterEntry[], patch: RosterPatch): boolean {
   )
 }
 
+/**
+ * The members whose credits this move would strand: they paid for a seat with a
+ * package that covers the class where it is and ends before the new start, so a
+ * credit given back afterwards is one they can't use. A plan spends none, and a
+ * package already past its end by an earlier move is not asked about again.
+ *
+ * Asked, not refused as a private session's move is (pt-sessions/schedule.ts): a
+ * class has many members, and one short package must not pin it to its time.
+ */
+async function refuseUnaskedStranding(
+  tx: Tx,
+  tenantId: string,
+  classId: string,
+  from: Date,
+  to: Date,
+): Promise<void> {
+  const stranded = await tx
+    .select({ clientId: clients.id, clientName: clients.name, endsAt: clientPackages.expiresAt })
+    .from(bookings)
+    .innerJoin(
+      clientPackages,
+      and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)),
+    )
+    .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.classId, classId),
+        eq(bookings.state, 'confirmed'),
+        gt(bookings.creditsOrSessionsUsed, 0),
+        gte(clientPackages.expiresAt, from),
+        lt(clientPackages.expiresAt, to),
+      ),
+    )
+    .orderBy(clients.name, clients.id)
+  if (stranded.length === 0) return
+  const names = stranded.slice(0, 3).map(s => s.clientName || 'A member')
+  const who = stranded.length > 3 ? `${names.join(', ')} and ${stranded.length - 3} more` : names.join(', ')
+  throw new ConflictError('packages_end_before_class', {
+    message:
+      `The package that paid for this class ends before the new time for: ${who}. ` +
+      'They keep their seat, but a credit returned after that package ends can’t be used.',
+    members: stranded.map(s => ({
+      client_id: s.clientId,
+      client_name: s.clientName,
+      package_ends_at: s.endsAt!.toISOString(),
+    })),
+  })
+}
+
 export async function updateClass(
   tenantId: string,
   id: string,
   patch: UpdateClassInput,
   /** Who made the edit — named on the refunds a rule change makes. */
   actorStaffId?: string,
+  { allowEndedPackages = false }: UpdateClassOptions = {},
 ): Promise<ClassRow> {
   // A rule change cancels bookings and promotes from their lines, so it can
   // deadlock with a member's cancel as a promotion can (`cancelBooking`).
@@ -365,6 +434,9 @@ export async function updateClass(
     // change below can promote someone who never knew the old time.
     const movesStart = newStartsAt.getTime() !== existing.startsAt.getTime()
     const movesClass = movesStart || newLocationId !== existing.locationId
+    if (newStartsAt > existing.startsAt && !allowEndedPackages) {
+      await refuseUnaskedStranding(tx, tenantId, id, existing.startsAt, newStartsAt)
+    }
     const bookedBefore = movesClass
       ? await tx
           .select({ id: bookings.id })

@@ -53,6 +53,9 @@ const updateClassSchema = z.object({
   // Omitted = unchanged. Saving one cancels the bookings paid by a package it
   // no longer accepts, so the portal previews first.
   package_rule: packageRuleSchema.optional(),
+  // "Move anyway" after `packages_end_before_class`: a package that paid for a
+  // seat ends before the new time.
+  allow_ended_packages: z.boolean().optional(),
   // Set: nothing is saved, and the answer is `{ would_cancel: n }` for the
   // `package_rule` sent.
   preview: z.boolean().optional(),
@@ -111,8 +114,11 @@ const app = new Hono()
       ...(body.instructor_pay_sgd !== undefined ? { instructorPaySgd: body.instructor_pay_sgd } : {}),
       ...(body.package_rule !== undefined ? { packageRule: toPackageRule(body.package_rule) } : {}),
     }
-    const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'))
+    const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'), {
+      allowEndedPackages: body.allow_ended_packages === true,
+    })
     c.set('auditTarget', { table: 'classes', id })
+    if (body.allow_ended_packages) c.set('auditDetail', { allow_ended_packages: true })
     return c.json(await adminClassJson(tenantId(c), row))
   })
   .post('/classes/:id/cancel', zValidator('param', idParam), async c => {

@@ -356,9 +356,29 @@ export interface CorporatePatch {
   ends_at?: string;
 }
 
-export function patchClass(api: Api, classId: string, input: ClassPatch): Promise<unknown> {
-  return api.patch(`/portal/admin/schedule/classes/${classId}`, input);
+/**
+ * Moved past the end of a package that paid for a seat, staff are asked first:
+ * those members keep their seat, but could not use a credit given back later.
+ * On yes the save is sent again, saying so; on no the refusal is thrown on, and
+ * its own sentence is what the form shows.
+ */
+export async function patchClass(
+  api: Api,
+  classId: string,
+  input: ClassPatch,
+  ask: (message: string) => boolean = (m) => window.confirm(m),
+): Promise<unknown> {
+  const path = `/portal/admin/schedule/classes/${classId}`;
+  try {
+    return await api.patch(path, input);
+  } catch (err) {
+    const body = err instanceof ApiError ? (err.body as { error?: string; message?: string } | null) : null;
+    if (body?.error !== "packages_end_before_class" || !ask(`${body.message ?? ENDED_PACKAGES_COPY} Move it anyway?`)) throw err;
+    return api.patch(path, { ...input, allow_ended_packages: true });
+  }
 }
+
+const ENDED_PACKAGES_COPY = "A package that paid for this class ends before the new time.";
 
 /**
  * How many bookings saving `rule` on this class would cancel — those paid by a
