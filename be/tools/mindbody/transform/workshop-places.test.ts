@@ -70,6 +70,33 @@ async function withPlaceholderRun() {
 const placesOn = (archive: { rows: Record<string, Record<string, unknown>[]> }, workshopId: unknown) =>
   archive.rows.bookings!.filter(b => b.kind === 'workshop' && b.workshop_id === workshopId)
 
+test('a member who bought the same place twice, at its full price, has two, each on its own sale; a deposit and its balance are one', async () => {
+  const reports = await readReports(REPORTS)
+  const twin = 'Handstand Workshop - Twin'
+  const placesOf = (sales: SaleRow[]) => {
+    const config = fixtureConfig()
+    const { archive, ids, preflight } = mapStudio({ ...reports, sales: [...reports.sales, ...sales], salesByMonth: null }, validateConfig(config), TENANT)
+    const theirs = archive.rows.bookings!.filter(b => b.kind === 'workshop' && b.client_id === ids.clients![RICK])
+    return {
+      places: theirs.map(b => [String(b.amount_paid_sgd), String(b.booked_at).slice(0, 10)]).sort((a, b) => a[1]!.localeCompare(b[1]!)),
+      codes: new Set(theirs.map(b => b.code)).size,
+      lines: preflight.schedule.filter(n => /bought 2 places/.test(n)),
+      problems: preflight.sales.problems,
+    }
+  }
+  // Mindbody shows one of them, the later: the first is marked used.
+  const twice = placesOf([sale(RICK, '9101', 5, twin, 500), sale(RICK, '9102', 25, twin, 500)])
+  assert.deepEqual(twice.places, [['500.00', '2026-07-04'], ['500.00', '2026-07-24']])
+  assert.equal(twice.codes, 2)
+  assert.deepEqual(twice.problems, [])
+  assert.equal(twice.lines.length, 1)
+  assert.match(twice.lines[0]!, /bought 2 places on .* \(500\.00 on 2026-07-05, 500\.00 on 2026-07-25\).*and Mindbody shows 1 still to use: both came across, so ask the studio who the other is for/)
+
+  const instalments = placesOf([sale(RICK, '9101', 5, twin, 200), sale(RICK, '9102', 25, twin, 300)])
+  assert.equal(instalments.places.length, 1)
+  assert.deepEqual(instalments.lines, [])
+})
+
 test('a past run nobody was signed in to comes across with a confirmed place for each member who paid, at what they paid', async () => {
   const { archive, ids, preflight } = mapStudio(await withPlaceholderRun(), validateConfig(fixtureConfig()), TENANT)
 

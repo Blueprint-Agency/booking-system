@@ -422,8 +422,9 @@ export function mapWorkshops(input: {
     j.register !== null && dayNumber(j.register.expiration) - lastDay > RUN_GAP_DAYS
   const firstSale = (sold: JoinedSale[]) => [...sold].sort((a, b) => soldAt(a).getTime() - soldAt(b).getTime())[0]
 
-  const booking = (workshopId: string, clientId: string, tier: Tier, fields: Row): Row => {
-    const key = `${workshopId}/${clientId}`
+  /** `nth` is which of a member's places on the one workshop it is, where they bought more than one. */
+  const booking = (workshopId: string, clientId: string, tier: Tier, fields: Row, nth = 1): Row => {
+    const key = `${workshopId}/${clientId}${nth > 1 ? `#${nth}` : ''}`
     const made = input.codes(key)
     const row: Row = {
       id: id('booking', key),
@@ -699,6 +700,34 @@ export function mapWorkshops(input: {
           soldAt(j) <= asOf,
       )
       for (const j of sold) placedSales.add(j)
+      // The same room type bought again at its full price is a second place, not
+      // an instalment. Mindbody's holding shows the money of one: the sales have both.
+      const kept = sold.filter(j => !j.returnedBy)
+      const whole = kept.filter(
+        j => tier.priceSgd > 0 && j.sale.total >= tier.priceSgd && made.tierOf.get(normaliseOptionName(j.sale.description))!.id === tier.id,
+      )
+      const theirPlaces = [...new Map(whole.map(j => [j.sale.saleId, j])).values()].sort((a, b) => soldAt(a).getTime() - soldAt(b).getTime())
+      if (theirPlaces.length > 1) {
+        const usable = mine.reduce((n, h) => n + (h.tier.id === tier.id && h.holding.remaining && !h.holding.remaining.unlimited ? h.holding.remaining.count : 0), 0)
+        notes.push(
+          `${clientId} ${nameOf(clientId)}: bought ${theirPlaces.length} places on ${w.name} (${theirPlaces.map(j => `${money(j.sale.total)} on ${isoDay(j.sale.soldAt)}`).join(', ')}), ` +
+            `and Mindbody shows ${usable} still to use: ${theirPlaces.length === 2 ? 'both' : 'all'} came across, so ask the studio who the other is for`,
+        )
+        theirPlaces.forEach((place, i) => {
+          // Anything else they paid towards it (a top-up) goes with the first.
+          const lines = i === 0 ? kept.filter(j => !theirPlaces.includes(j) || j === place) : [place]
+          const cost = lines.reduce((sum, j) => sum + Math.round(j.sale.total * 100), 0) / 100
+          const row = booking(
+            made.workshopId,
+            clientId,
+            tier,
+            { list_price_sgd: money(Math.max(tier.priceSgd, cost)), amount_paid_sgd: money(cost), booked_at: soldAt(firstSale(lines)!).toISOString() },
+            i + 1,
+          )
+          carried.set(row.id as string, lines)
+        })
+        continue
+      }
       const bought = firstSale(sold)
       if (!bought) undated.push(`${clientId} ${nameOf(clientId)}: ${tier.name}, ${money(paid)}`)
       const row = booking(made.workshopId, clientId, tier, {
