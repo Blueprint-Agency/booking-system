@@ -75,11 +75,17 @@ test("SCH-47 on My schedule's calendar, a class the Instructor leads and a priva
   );
 });
 
-test("SCH-47 a class they support, a workshop or a corporate session shows on the calendar and opens no page", () => {
+test("SCH-47 a class they support, a workshop they do not teach or a corporate session shows on the calendar and opens no page", () => {
   const supported = onCalendar({ main_instructor_id: "staff-other", instructor_ids: ["staff-other", ME] });
   assert.strictEqual(myCalendarHref(supported, ME), null);
-  const workshop = onCalendar({ kind: "workshop", id: "day-1", workshop_id: "ws-1", class_type_id: null, day_index: 1, day_count: 2 });
-  assert.strictEqual(myCalendarHref(workshop, ME), null);
+  const day = { kind: "workshop", id: "day-1", workshop_id: "ws-1", class_type_id: null, day_index: 1, day_count: 2 } as const;
+  assert.strictEqual(myCalendarHref(onCalendar({ ...day, main_instructor_id: "staff-other", instructor_ids: ["staff-other"] }), ME), null);
+  // One they teach, leading or supporting, opens on who is coming (owner's decision, WSP-52).
+  assert.strictEqual(myCalendarHref(onCalendar(day), ME), "/instructor/schedule/workshop/ws-1");
+  assert.strictEqual(
+    myCalendarHref(onCalendar({ ...day, main_instructor_id: "staff-other", instructor_ids: ["staff-other", ME] }), ME),
+    "/instructor/schedule/workshop/ws-1",
+  );
   assert.strictEqual(myCalendarHref(onCalendar({ kind: "corporate", id: "corp-1" }), ME), null);
   // Signed-in staff not yet known: nothing opens.
   assert.strictEqual(myCalendarHref(onCalendar(), null), null);

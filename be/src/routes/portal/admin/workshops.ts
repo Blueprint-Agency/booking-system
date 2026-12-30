@@ -6,6 +6,7 @@ import * as daysSvc from '../../../services/workshops/days'
 import * as tiersSvc from '../../../services/workshops/tiers'
 import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
+import { getWorkshopAttendees, workshopAttendeesJson } from '../../../services/workshops/attendees'
 import { workshopDescription } from '../../../services/workshops/description'
 import { tenantId } from '../../../middleware/tenant'
 import { dateTime } from '../../../shared/date-time'
@@ -354,6 +355,9 @@ const app = new Hono()
     c.set('auditTarget', { table: 'workshops', id })
     return c.json(workshopRow(row))
   })
+  .get('/:id/attendees', zValidator('param', idParam), async c =>
+    c.json(workshopAttendeesJson(await getWorkshopAttendees(tenantId(c), c.req.valid('param').id))),
+  )
   .post('/:id/cancel', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')

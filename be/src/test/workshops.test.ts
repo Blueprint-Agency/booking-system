@@ -2052,6 +2052,96 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal((await bookingsOf(ana, w)).length, 1)
   })
 
+  test('WSP-52 an admin, and an instructor who teaches it, see who is coming to a workshop: name, ticket and whether it is paid; nobody else does, and no amount is sent', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Who is coming',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full pass', price: '120.00', days: [0] },
+        { name: 'Single', price: '80.00', days: [0] },
+      ],
+    })
+    const helper = await staff(one, `Helper ${randomUUID().slice(0, 6)}`, 'instructor')
+    const stranger = await staff(one, `Stranger ${randomUUID().slice(0, 6)}`, 'instructor')
+    await harness.db
+      .insert(schema.workshopInstructors)
+      .values({ tenantId: one.id, workshopId: w.id, instructorId: helper.staffId, role: 'supporting' })
+
+    const sale = async (who: Member, status: 'open' | 'paid' | 'refunded', paid: string, tier = 0) => {
+      const [p] = await harness.db
+        .insert(schema.purchases)
+        .values({
+          tenantId: one.id,
+          clientId: who.clientId,
+          kind: 'workshop',
+          totalSgd: '120.00',
+          amountPaidSgd: paid,
+          status,
+          metadata: { workshop_id: w.id, workshop_tier_id: w.tierIds[tier]! },
+        })
+        .returning({ id: schema.purchases.id })
+      return p!.id
+    }
+    const place = async (who: Member, purchaseId: string | null, over: Partial<typeof schema.bookings.$inferInsert> = {}) =>
+      harness.db.insert(schema.bookings).values({
+        tenantId: one.id,
+        clientId: who.clientId,
+        kind: 'workshop',
+        workshopId: w.id,
+        workshopTierId: w.tierIds[0]!,
+        purchaseId,
+        listPriceSgd: '120.00',
+        amountPaidSgd: '120.00',
+        qrToken: randomUUID(),
+        code: `RT-${randomUUID().slice(0, 8).toUpperCase()}`,
+        ...over,
+      })
+    const [ana, ben, cat, dan, eve, fay] = await Promise.all(['Ana', 'Ben', 'Cat', 'Dan', 'Eve', 'Fay'].map(n => member(one, `${n} coming`)))
+    await place(ana!, await sale(ana!, 'paid', '120.00'))
+    await place(ben!, await sale(ben!, 'paid', '0.00', 1), { amountPaidSgd: '0.00', workshopTierId: w.tierIds[1]! })
+    await place(cat!, await sale(cat!, 'refunded', '120.00'), { state: 'cancelled', refundOutcome: 'stripe_refunded', cancelledAt: new Date() })
+    // Dan has paid part. Eve says she has sent a PayNow, which nobody has confirmed. Fay opened a checkout and left.
+    await sale(dan!, 'open', '50.00', 1)
+    const waiting = await sale(eve!, 'open', '0.00')
+    await sale(fay!, 'open', '0.00')
+    await harness.db
+      .insert(schema.paynowPayments)
+      .values({ tenantId: one.id, purchaseId: waiting, amountSgd: '120.00', status: 'submitted', submittedAt: new Date() })
+
+    try {
+      const asAdmin = await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, adminAtOne.headers)
+      assert.equal(asAdmin.status, 200, asAdmin.text)
+      const lines = (body: any) => body.attendees.map((a: any) => [a.client.name, a.ticket, a.payment, a.has_place])
+      const expected = [
+        ['Ana coming', 'Full pass', 'paid', true],
+        ['Ben coming', 'Single', 'free', true],
+        ['Dan coming', 'Single', 'unpaid', false],
+        ['Eve coming', 'Full pass', 'unpaid', false],
+        ['Cat coming', 'Full pass', 'refunded', false],
+      ]
+      assert.deepEqual(lines(asAdmin.body), expected)
+      assert.equal(asAdmin.body.attending, 2)
+
+      for (const who of [teacherAtOne, helper]) {
+        const mine = await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, who.headers)
+        assert.equal(mine.status, 200, mine.text)
+        assert.deepEqual(lines(mine.body), expected)
+        assert.equal(mine.body.days.length, 1)
+        assert.doesNotMatch(mine.text, /sgd|120\.00|50\.00|pay_/i, 'an instructor is sent no money')
+      }
+
+      const notMine = await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, stranger.headers)
+      assert.equal(notMine.status, 403, notMine.text)
+      assert.equal(notMine.body.error, 'not_your_session')
+      assert.equal((await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, teacherAtOne.headers)).status, 403)
+      const elsewhere = await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, adminAtTwo.headers)
+      assert.equal(elsewhere.status, 404, elsewhere.text)
+      assert.equal((await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, teacherAtTwo.headers)).status, 404)
+    } finally {
+      await harness.db.delete(schema.paynowPayments).where(eq(schema.paynowPayments.purchaseId, waiting))
+    }
+  })
+
   test('WSP-14 a cancelled workshop cannot be bought', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Called off',

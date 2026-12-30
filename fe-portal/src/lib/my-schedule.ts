@@ -13,21 +13,25 @@ export interface MyScheduleRow {
 
 /**
  * What an Instructor can do with an entry on My schedule, on the calendar and
- * in the List alike: open a class they lead or a private session they run, and
- * cancel a class they lead that has not finished, with Schedule classes on. A
- * class they support, a workshop or a corporate session shows but opens nothing.
+ * in the List alike: open a class they lead, a private session they run or a
+ * workshop they teach, and cancel a class they lead that has not finished, with
+ * Schedule classes on. A class they support, somebody else's workshop or a
+ * corporate session shows but opens nothing.
  */
 export function myScheduleRow(e: ScheduleEntry, viewer: MyScheduleViewer): MyScheduleRow {
   const me = viewer.staffId;
   const leadsClass = e.kind === "class" && me !== null && e.mainInstructorId === me;
   const runsPt = e.kind === "pt" && me !== null && e.instructorIds.includes(me);
+  const teachesWorkshop = e.kind === "workshop" && me !== null && e.instructorIds.includes(me);
   const cancelled = e.eventState === "cancelled";
   return {
     href: leadsClass
       ? `/instructor/schedule/class/${e.id}`
       : runsPt
         ? `/instructor/schedule/pt/${e.id}`
-        : null,
+        : teachesWorkshop
+          ? `/instructor/schedule/workshop/${e.raw.id}`
+          : null,
     cancelled,
     canCancel: viewer.canScheduleClasses && leadsClass && !cancelled && e.eventState !== "completed",
   };

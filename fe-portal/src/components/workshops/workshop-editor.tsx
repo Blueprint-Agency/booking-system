@@ -7,6 +7,7 @@ import { Button, FormSection, Input, Label, LoadFailure, PageHeader, StatusBadge
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
+import { AdminWorkshopAttendees } from "./workshop-attendee-list";
 import { PromotionsEditor } from "@/components/packages/promotions-editor";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
@@ -475,6 +476,8 @@ export function WorkshopEditor({
           }
         />
       </div>
+
+      {initial && <AdminWorkshopAttendees workshopId={initial.id} />}
 
       <Section title="Basics" step="1">
         {catalogFailed && (
