@@ -539,7 +539,8 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     subject: `Leave request: ${v.instructor_name}, ${v.short_dates}`,
     heading: 'A leave request needs a decision',
     name: v.recipient_name,
-    details: [['From', v.instructor_name!], ...leaveDetails(v), ['Reason', v.reason!]],
+    // `to_cover`: the sessions an instructor on medical leave is still on, empty for any other leave.
+    details: [['From', v.instructor_name!], ...leaveDetails(v), ['Reason', v.reason!], ['Needs a substitute', v.to_cover!]],
     outcome: v.cap_warning,
     button: { label: 'Review the request', url: `${portalUrl}/admin/leave` },
   }),

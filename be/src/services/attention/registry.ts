@@ -16,7 +16,8 @@ import { refundReturnedToStudio } from './refund-returned'
 import { refundIncomplete, refundUnconfirmed, workshopCancelledUnrefunded } from './refunds'
 import { staffInvitationExpired } from './staff-logins'
 import { studioTermEnding } from './studio-account'
-import { seriesEnding, seriesEndedClassKept } from './series-follow-ups'
+import { sessionNeedsSubstitute } from './session-needs-substitute'
+import { seriesEnding,seriesEndedClassKept } from './series-follow-ups'
 import { classpassUnconfirmed } from './classpass-unconfirmed'
 import type { AttentionKind, AttentionProvider, BadgeOnlyCounter } from './types'
 import { waitlistSeatFree } from './waitlist-seat-free'
@@ -36,6 +37,7 @@ export const providers: readonly AttentionProvider[] = [
   corporateSessionUnmarked,
   corporateRefundedStillScheduled,
   leaveRequestPending,
+  sessionNeedsSubstitute,
   checkInUnfinished,
   waitlistSeatFree,
   seriesEnding,

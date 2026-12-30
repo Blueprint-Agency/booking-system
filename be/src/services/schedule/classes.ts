@@ -5,7 +5,7 @@ import { recordSessionAssigned } from '../attention/session-assigned'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
-import { assertAvailable, eventSubjects, plannedInstructorIds } from './occupancy'
+import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from './occupancy'
 import { computeEventState } from '../policy/event-state'
 import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
@@ -417,6 +417,11 @@ export async function updateClass(
         ),
         { startsAt: newStartsAt, endsAt: newEndsAt },
         { kind: 'class', id },
+        await stillOn(
+          tenantId,
+          { kind: 'class', id },
+          newStartsAt.getTime() !== existing.startsAt.getTime() || newEndsAt.getTime() !== existing.endsAt.getTime(),
+        ),
       )
     }
     const rule = patch.packageRule ? await validateRule(tx, tenantId, patch.packageRule) : undefined

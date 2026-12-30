@@ -32,7 +32,7 @@ import { tenantTimezone } from '../tenants/tenants'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
-import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedule/occupancy'
+import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from '../schedule/occupancy'
 import {
   ensureInstructors,
   replaceRoster,
@@ -659,6 +659,7 @@ export async function updatePtSession(
         ),
         { startsAt: newStartsAt, endsAt: newEndsAt },
         { kind: 'pt_session', id },
+        await stillOn(tenantId, { kind: 'pt_session', id }, movesTime),
       )
     }
     if (movesOrGrows) {

@@ -25,7 +25,9 @@ import { openSignedUrl } from "@/lib/api";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import {
+  clashingSessions,
   formatLeaveDayRange,
+  heldSessionLine,
   leaveErrorMessage,
   LEAVE_HALF_DAY_SUFFIX,
   LEAVE_STATUS_LABEL,
@@ -36,6 +38,7 @@ import {
   type ApiLeaveBalance,
   type ApiOwnLeaveRequest,
   type HalfDay,
+  type HeldSession,
   type LeaveType,
 } from "@/lib/leave";
 
@@ -71,6 +74,8 @@ export function MyLeave() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** What the last submission was told, kept on the form until the next one. */
+  const [notice, setNotice] = useState<{ tone: "error" | "info"; text: string; sessions: HeldSession[] } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   /** Requests is the default: this page is where a staff member asks for leave
    *  and checks what happened to it. Who's away is for judging whether asking
@@ -138,9 +143,10 @@ export function MyLeave() {
     e.preventDefault();
     if (!api) return;
     setSubmitting(true);
+    setNotice(null);
     const file = type === "annual" ? null : (documentInput.current?.files?.[0] ?? null);
     try {
-      const created = await api.post<{ id: string }>(OWN_LEAVE_PATH, {
+      const created = await api.post<{ id: string; sessions_to_cover?: HeldSession[] }>(OWN_LEAVE_PATH, {
         type,
         start_date: startDate,
         // A single date is a one-day range — don't make people type it twice.
@@ -162,6 +168,13 @@ export function MyLeave() {
       } else {
         toast.success("Leave request submitted.");
       }
+      if (created.sessions_to_cover?.length) {
+        setNotice({
+          tone: "info",
+          text: "Your request is sent. You're still down for these sessions, and the admins have been told they need a substitute:",
+          sessions: created.sessions_to_cover,
+        });
+      }
       setStartDate("");
       setEndDate("");
       setHalfDay("none");
@@ -169,7 +182,12 @@ export function MyLeave() {
       if (documentInput.current) documentInput.current.value = "";
       await load();
     } catch (err) {
-      toast.error(leaveErrorMessage(err, "Couldn't submit that request"));
+      // On the form, not a toast: what to clear has to be read more than once.
+      setNotice({
+        tone: "error",
+        text: leaveErrorMessage(err, "Couldn't submit that request"),
+        sessions: clashingSessions(err),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -369,6 +387,29 @@ export function MyLeave() {
                   JPG, PNG or PDF, up to 5MB. Only admins can open it. You can attach one later
                   from the list below.
                 </p>
+              </div>
+            )}
+
+            {notice && (
+              <div
+                role={notice.tone === "error" ? "alert" : "status"}
+                className={cn(
+                  "rounded-lg border p-3 text-sm",
+                  notice.tone === "error"
+                    ? "border-error/30 bg-error/5 text-error"
+                    : "border-warning/30 bg-warning/5 text-ink",
+                )}
+              >
+                <p className="break-words">{notice.text}</p>
+                {notice.sessions.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {notice.sessions.map((s) => (
+                      <li key={s.id} className="break-words">
+                        {heldSessionLine(timezone, s)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 

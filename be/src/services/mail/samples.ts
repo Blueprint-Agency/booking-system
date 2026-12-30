@@ -65,6 +65,8 @@ const SAMPLE_VALUES: Record<string, string> = {
   short_dates: '12–14 Oct',
   days: '3',
   cap_warning: '',
+  to_cover: '',
+  waiting: '',
   revoked_by: 'Casey Lim',
   revoked_at: when('2026-10-08T15:42:00+08:00'),
   invitee_email: 'alex@example.test',

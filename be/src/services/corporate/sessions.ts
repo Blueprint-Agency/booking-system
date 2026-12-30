@@ -4,7 +4,7 @@ import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
 import { locations } from '../../db/schema/catalog'
 import { corporatePackages } from '../../db/schema/packages'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
-import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedule/occupancy'
+import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from '../schedule/occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, readRoster, replaceRoster } from '../schedule/roster'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
@@ -347,6 +347,11 @@ export async function rescheduleCorporateSession(
       ),
       { startsAt: nextStartsAt, endsAt: nextEndsAt },
       { kind: 'corporate_session', id },
+      await stillOn(
+        tenantId,
+        { kind: 'corporate_session', id },
+        nextStartsAt.getTime() !== existing.startsAt.getTime() || nextEndsAt.getTime() !== existing.endsAt.getTime(),
+      ),
     )
     const set: Partial<typeof corporateSessions.$inferInsert> = {}
     if (patch.corporatePackageId !== undefined) set.corporatePackageId = nextCorporatePackageId

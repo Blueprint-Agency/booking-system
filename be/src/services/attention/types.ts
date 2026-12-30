@@ -39,6 +39,7 @@ export type AttentionKind =
   | 'corporate_session_unmarked'
   | 'corporate_refunded_still_scheduled'
   | 'leave_request_pending'
+  | 'session_needs_substitute'
   | 'check_in_unfinished'
   | 'waitlist_seat_free'
   | 'series_ending'

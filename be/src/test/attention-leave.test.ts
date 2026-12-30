@@ -271,6 +271,75 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     assert.deepEqual(await leaveItems(admin), [])
   })
 
+  test('ATN-229 a session still held by an instructor on leave is listed for every admin until someone else takes it, it is cancelled or the leave ends', async () => {
+    const studio = await freshStudio()
+    await archiveOwner(studio)
+    const admin = await staffAt(studio, 'admin')
+    const tara = await staffAt(studio, 'tara', 'instructor')
+    const omar = await staffAt(studio, 'omar', 'instructor')
+    const [location] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: studio.id, name: 'Main', address: '1 Test Street' })
+      .returning({ id: schema.locations.id })
+    const [type] = await harness.db
+      .insert(schema.classTypes)
+      .values({ tenantId: studio.id, name: 'Hatha' })
+      .returning({ id: schema.classTypes.id })
+    const [room] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: studio.id, locationId: location!.id, name: 'Room', capacity: 10 })
+      .returning({ id: schema.rooms.id })
+    const addClass = async (daysAhead: number, who: Staff) => {
+      const startsAt = new Date(`${dayOffset(daysAhead)}T10:00:00+08:00`)
+      const [row] = await harness.db
+        .insert(schema.classes)
+        .values({
+          tenantId: studio.id,
+          classTypeId: type!.id,
+          mainInstructorId: who.id,
+          locationId: location!.id,
+          roomId: room!.id,
+          startsAt,
+          endsAt: new Date(startsAt.getTime() + 60 * 60 * 1000),
+          capacityOnline: 5,
+          creditCost: 1,
+          createdByStaffId: admin.id,
+        })
+        .returning({ id: schema.classes.id })
+      return row!.id
+    }
+    const led = await addClass(3, tara)
+    const supported = await addClass(4, omar)
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: studio.id, classId: supported, instructorId: tara.id })
+    await addClass(9, tara)
+    const items = async (who: Staff) =>
+      ((await panel(who)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
+        .flatMap(g => g.items)
+        .filter(i => i.kind === 'session_needs_substitute')
+        .map(i => i.id.split(':')[1])
+    assert.deepEqual(await items(admin), [])
+
+    const leaveId = await requestLeave(studio, tara, { type: 'medical', start: dayOffset(3), end: dayOffset(4), days: '2.0' })
+    assert.deepEqual(await items(admin), [led, supported], 'soonest first, and not the class after the leave')
+    assert.deepEqual(await items(tara), [])
+    const first = ((await panel(admin)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
+      .flatMap(g => g.items)
+      .find(i => i.kind === 'session_needs_substitute')!
+    assert.equal(first.title, 'Needs a substitute: Hatha')
+    assert.match(first.detail, /^tara is away · /)
+    assert.match(first.href, new RegExp(`^/admin/schedule/class/${led}`))
+
+    // Approving it does not settle the classes; a substitute, or a cancel, does.
+    await json(await send(`/portal/admin/leave/${leaveId}/approve`, admin.headers, 'POST', {}), 200)
+    assert.equal((await items(admin)).length, 2)
+    await harness.db.update(schema.classes).set({ mainInstructorId: omar.id }).where(eq(schema.classes.id, led))
+    assert.deepEqual(await items(admin), [supported])
+    await harness.db.update(schema.leaveRequests).set({ status: 'revoked' }).where(eq(schema.leaveRequests.id, leaveId))
+    assert.deepEqual(await items(admin), [])
+  })
+
   test('ATN-35 instructors and other studios see nothing of a studio’s leave requests, and a request filed over HTTP shows at once', async () => {
     const one = await freshStudio()
     const two = await freshStudio()

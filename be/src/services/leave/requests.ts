@@ -33,6 +33,7 @@ import { localDate } from '../../lib/studio-time'
 import { emailWhen } from '../notifications/email-dates'
 import { requireTenantUrl } from '../tenants/urls'
 import { tenantTimezone } from '../tenants/tenants'
+import { sessionsHeldOver, type HeldSession } from './held-sessions'
 import * as rules from './rules'
 
 /** Today on the studio's clock, at the app's own instant. */
@@ -645,7 +646,12 @@ async function whatToDoAbout(
 export async function submitLeaveRequest(
   tenantId: string,
   input: SubmitLeaveInput,
-): Promise<LeaveRequestRow> {
+): Promise<
+  LeaveRequestRow & {
+    /** Medical leave only: what they are still on over those days, which an admin has to cover. */
+    sessionsToCover: HeldSession[]
+  }
+> {
   // The app's clock, and the studio's zone: read before the transaction opens, so
   // nothing inside it needs a second connection.
   const now = clockNow()
@@ -835,29 +841,31 @@ export async function submitLeaveRequest(
     // Runs on THIS transaction's connection, not the pool. A transaction that
     // awaits a second connection deadlocks the pool once enough of them are in
     // flight at once, and a wedged pool takes down every route, not just leave.
+    const window = rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay)
     const conflicts = rules.futureConflicts(
-      await findOccupancyConflicts(
-        tenantId,
-        { kind: 'instructor', id: input.staffUserId },
-        rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay),
-        undefined,
-        tx,
-      ),
+      await findOccupancyConflicts(tenantId, { kind: 'instructor', id: input.staffUserId }, window, undefined, tx),
       now,
     )
-    if (conflicts.length > 0) {
-      // Leave occupies a person, so their OWN pending/approved leave comes back
-      // here too. That is not a booking to cancel, so it gets its own sentence —
-      // and a real event, being the actionable one, wins when both turn up.
-      const events = conflicts.filter(c => c.kind !== 'leave')
-      const first = conflicts[0]!
+    // Leave occupies a person, so their OWN pending/approved leave comes back
+    // here too. That is not a booking to cancel, so it gets its own sentence —
+    // and a real event, being the actionable one, wins when both turn up.
+    const events = conflicts.filter(c => c.kind !== 'leave')
+    // Each of them by name, for the refusal, the applicant and the admins.
+    const held = events.length > 0 ? await sessionsHeldOver(tenantId, { staffId: input.staffUserId, ...window }, now, tx) : []
+    // Being ill is never refused for sessions still held: they stay on the
+    // schedule, and the admins are told which need a substitute. Leave filed
+    // twice over the same days still is.
+    const ill = input.type === 'medical'
+    if (ill ? conflicts.length > events.length : conflicts.length > 0) {
+      const first = (ill ? conflicts.find(c => c.kind === 'leave') : conflicts[0])!
       throw new ConflictError('leave_clash', {
         message:
-          events.length > 0
+          events.length > 0 && !ill
             ? `${conflictMessage('Your schedule', events, timezone)} ${await whatToDoAbout(tx, tenantId, input.staffUserId, events, now)}`
             : `You already have leave ${leaveDaysPhrase(first, timezone)}. Withdraw or cancel that ` +
               `request before filing another over the same dates.`,
         conflicts,
+        sessions: ill ? [] : held.map(heldSessionJson),
       })
     }
 
@@ -876,12 +884,21 @@ export async function submitLeaveRequest(
       })
       .returning()
     if (!inserted) throw new BadRequestError('leave_request_not_created')
-    return { inserted, capWarning }
+    return { inserted, capWarning, held }
   })
 
-  afterCommit(() => emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning))
-  return filed.inserted
+  afterCommit(() => emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning, filed.held))
+  return { ...filed.inserted, sessionsToCover: filed.held }
 }
+
+/** A session still held, as the refusal and the filed request name it. */
+export const heldSessionJson = (s: HeldSession) => ({
+  kind: s.kind,
+  id: s.id,
+  title: s.title,
+  starts_at: s.startsAt.toISOString(),
+  ends_at: s.endsAt.toISOString(),
+})
 
 /** Withdraw a pending request, or cancel an approved one that hasn't started.
  *  Both give the days back with no arithmetic: Committed is a sum over rows. */
@@ -1405,7 +1422,12 @@ async function emailAdminsOfSubmission(
   tenantId: string,
   row: LeaveRequestRow,
   capWarning: string,
+  held: readonly HeldSession[],
 ): Promise<void> {
+  const toCover = async () => {
+    const when = emailWhen(await tenantTimezone(tenantId))
+    return held.map(s => `${s.title}, ${when.format(s.startsAt)}`).join('; ')
+  }
   await emailEveryAdmin(
     tenantId,
     'leave_request_submitted',
@@ -1419,6 +1441,7 @@ async function emailAdminsOfSubmission(
       days: String(Number(row.days)),
       reason: row.reason,
       cap_warning: capWarning,
+      to_cover: await toCover(),
     }),
     { leaveRequestId: row.id },
     { exceptStaffId: row.staffUserId },

@@ -428,9 +428,12 @@ export async function findClash(
   window: TimeWindow,
   exclude?: EventRef,
   tx?: Tx,
+  ignoreLeave = false,
 ): Promise<SubjectClash | null> {
   const subject = canonical(asked)
-  const conflicts = await findOccupancyConflicts(tenantId, subject, window, exclude, tx)
+  const conflicts = (await findOccupancyConflicts(tenantId, subject, window, exclude, tx)).filter(
+    c => !(ignoreLeave && c.kind === 'leave'),
+  )
   if (conflicts.length === 0) return null
   return {
     subject: subject.kind,
@@ -485,6 +488,11 @@ export async function lockOccupancy(tx: Tx, tenantId: string, subjects: readonly
  * and the conflicting events.
  *
  * Pass `exclude` when rescheduling so a row doesn't clash with itself.
+ *
+ * `alreadyOn` is who was on that event at that same time before the edit
+ * (`stillOn`). Their leave refuses nothing: medical leave leaves the sessions an
+ * instructor holds as they are, so an admin must be able to edit one, and take
+ * them off it, while they are away. Whoever the edit puts on it is asked about.
  */
 export async function assertAvailable(
   tx: Tx,
@@ -492,12 +500,20 @@ export async function assertAvailable(
   subjects: readonly OccupancySubject[],
   window: TimeWindow,
   exclude?: EventRef,
+  alreadyOn: readonly string[] = [],
 ): Promise<void> {
   await lockOccupancy(tx, tenantId, subjects)
+  const held = new Set(alreadyOn.map(id => id.toLowerCase()))
   for (const subject of subjects) {
-    const clash = await findClash(tenantId, subject, window, exclude, tx)
+    const ignoreLeave = subject.kind === 'instructor' && held.has(subject.id.toLowerCase())
+    const clash = await findClash(tenantId, subject, window, exclude, tx, ignoreLeave)
     if (clash) throw new ConflictError('schedule_conflict', { ...clash })
   }
+}
+
+/** Who is on the event now, where the edit keeps its time; nobody, where it moves. For `assertAvailable`. */
+export async function stillOn(tenantId: string, ref: RosterRef, movesTime: boolean): Promise<string[]> {
+  return movesTime ? [] : plannedInstructorIds(tenantId, ref)
 }
 
 /**

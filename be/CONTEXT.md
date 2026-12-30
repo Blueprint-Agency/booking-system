@@ -578,7 +578,7 @@ One optional file a staff member attaches to a medical or study Leave Request â€
 _Avoid_: medical certificate, MC, attachment, proof
 
 **Occupying**:
-The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Leave occupies a person, never a room.
+The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Medical leave may be filed over sessions the instructor already holds: those stay theirs until an admin finds a substitute, and only new ones are refused. Leave occupies a person, never a room.
 _Avoid_: blocking, unavailable, busy
 
 **Leave Conflict**:
