@@ -32,6 +32,7 @@ import { paynowPaymentView } from './paynow-view'
 import { listPendingPaynowPayments } from '../../../services/paynow/payments'
 import { listMemberPayments, type MemberPaymentView } from '../../../services/billing/member-payments'
 import {
+  ADD_ON_METHODS,
   adjustBalance,
   MAX_PACKAGE_BALANCE,
   setBalance,
@@ -139,6 +140,9 @@ const balanceSchema = z.object({
 // comped Add-On is recorded as $0, never as absent.
 const crossLocationSchema = z.object({
   paid_sgd: z.number().min(0).max(99999).nullable(),
+  // How a new sale was paid. The portal requires it above S$0; left out by one
+  // from before it asked, and then recorded as not known.
+  method: z.enum(ADD_ON_METHODS).nullish(),
   reason: z.string().min(1).max(2000),
 })
 // A Refund is always the full amount, so there is deliberately no amount field.
@@ -654,6 +658,7 @@ const app = new Hono()
       clientId: id,
       clientPackageId: pid,
       paidSgd: body.paid_sgd === null ? null : body.paid_sgd.toFixed(2),
+      method: body.method,
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })

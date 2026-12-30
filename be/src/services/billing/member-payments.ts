@@ -105,7 +105,8 @@ export async function listMemberPayments(
           ),
         )
   const rows = [...newest, ...older]
-  const sales = rows.filter(r => isSaleKind(r.purchaseKind) && r.purchaseStatus === 'paid')
+  // A refunded one too, while it holds money: its refund failed, and is to be made again.
+  const sales = rows.filter(r => isSaleKind(r.purchaseKind) && ['paid', 'refunded'].includes(r.purchaseStatus))
   const held = await heldPaymentsFor(tenantId, sales.map(r => r.purchaseId))
   // One Refund returns the whole Purchase, so a sale paid two ways offers it once.
   const offered = new Set<string>()

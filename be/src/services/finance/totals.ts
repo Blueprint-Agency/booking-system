@@ -49,6 +49,8 @@ export interface FinanceLine {
   ends_at: string | null
   /** Which one of the type — "Bundle of 10", the class's name. */
   variant: string | null
+  /** On a Refund, the name of what was refunded; null on every other row, and where nothing names it. */
+  refund_of: string | null
   /**
    * The person this row is with: the member who paid, or the instructor being
    * paid. Collapsed to one column deliberately — a ledger has one counterparty
@@ -139,6 +141,7 @@ function serialize(e: MoneyEvent): FinanceLine {
     occurred_at: e.occurredAt.toISOString(),
     ends_at: e.endsAt?.toISOString() ?? null,
     variant: e.variant,
+    refund_of: e.refundOf ?? null,
     user_name: e.party ?? e.instructorName,
     location_id: e.locationId,
     location_name: e.locationName,
@@ -205,8 +208,9 @@ export function summarizeFinance(events: readonly MoneyEvent[]): FinanceSummary 
 
     if (e.kind === 'refund') {
       // Carried negative on the row so the table reads as money leaving; the
-      // tile states a magnitude, and Net subtracts it.
-      if (e.paidSgd != null) refundCents += Math.abs(toCents(e.paidSgd))
+      // tile states a magnitude, and Net subtracts it. One that came back to the
+      // studio is positive and comes off the tile, on the day it did.
+      if (e.paidSgd != null) refundCents -= toCents(e.paidSgd)
       continue
     }
 

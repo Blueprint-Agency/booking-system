@@ -11,13 +11,14 @@
  *
  * Money IN comes from these places, none of which are a ledger table:
  *   - client_packages                  → purchase (and the Cross-Location Add-On bought with it)
- *   - purchases (add-on)               → a Cross-Location Add-On bought on its own
+ *   - purchases (add-on)               → a Cross-Location Add-On sold on its own
  *   - bookings (kind = 'workshop')     → workshop_ticket
  *   - purchases (workshop, no member)  → workshop_ticket of a deleted member
- *   - stripe_payments (corporate)      → corporate
+ *   - stripe_payments (corporate)      → corporate (one sold at S$0: its purchases row)
  *   - merch_orders                     → merch
  *   - stripe_payments (refunded)       → refund
  *   - stripe_payments (part_refunds)   → refund of part of a payment
+ *   - stripe_payments (refund_reversals) → a refund that came back, both ways
  *   - purchases (refunded, unpaid here) → refund of a migrated sale
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
@@ -36,12 +37,13 @@ import { remainingCents } from '../billing/part-refunds'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
 import { heldPackageEntityId } from '../catalog/entities'
-import { ADD_ON_ATTACHED_REASON } from '../packages/adjust'
+import { ADD_ON_ATTACHED_REASON } from '../packages/add-on-sale'
 import type { KeptWorkshopTicket } from '../clients/kept-workshop-ticket'
 import { NO_ENTITY, nameEntities, purchaseEntities } from './entity'
 import type { MoneyEvent, MoneyEventType } from './events'
-import { saleLocations } from './location'
+import { locationNames, planSoldAt, saleLocations } from './location'
 import { GIFT, offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
+import { saleNames } from './names'
 
 /**
  * The Location filter. A Location id narrows to that studio; the literal
@@ -237,17 +239,73 @@ async function partRefundRows(tenantId: string, filter: FinanceFilter) {
     .filter(r => inWindow(r.at, filter))
 }
 
+/**
+ * Money that went back and then came back to the studio, two rows for each: a
+ * Refund on the day it left, and the same amount against it on the day it was
+ * the studio's again. A refund the provider could not complete, or a Dispute
+ * lost and later won, weeks after: the month it left keeps the figure it closed
+ * with, and Net counts the money again from the day it returned.
+ *
+ * Only of a sale that settled, as in `refundOfRevenue`. A return we never
+ * recorded has no `refunded_at`, and undoing it is no money either way.
+ */
+async function reversedRefundRows(tenantId: string, filter: FinanceFilter) {
+  const rows = await db
+    .select({
+      paymentId: stripePayments.id,
+      reversals: stripePayments.refundReversals,
+      clientName: clients.name,
+      purchaseId: stripePayments.purchaseId,
+      clientPackageId: stripePayments.clientPackageId,
+      settledAt: purchases.settledAt,
+    })
+    .from(stripePayments)
+    .leftJoin(clients, eq(clients.id, stripePayments.clientId))
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        ne(stripePayments.refundReversals, []),
+        inArray(purchases.status, ['paid', 'refunded']),
+      ),
+    )
+  return rows
+    .flatMap(({ reversals, settledAt, ...r }) =>
+      reversals.flatMap((v, i) => {
+        if (v.refunded_at === null || (settledAt && new Date(v.refunded_at) < settledAt)) return []
+        const id = `${r.paymentId}:undone-${i + 1}`
+        return [
+          { ...r, id, at: new Date(v.refunded_at), paidSgd: `-${v.amount_sgd}`, variant: null, gone: true },
+          {
+            ...r,
+            id: `${id}-back`,
+            at: new Date(v.reversed_at),
+            paidSgd: v.amount_sgd,
+            variant: v.reason === 'dispute_won' ? 'Dispute won' : 'Refund failed',
+            gone: false,
+          },
+        ]
+      }),
+    )
+    .filter(r => inWindow(r.at, filter))
+}
+
 interface AddOnSale {
   purchaseId: string
   soldAt: Date
   totalSgd: string
+  /** What staff corrected the amount to; null when they never did. */
+  correctedSgd: string | null
+  /** Where it was sold, once the plan has moved since; null while the plan still says it. */
+  soldLocationId: string | null
   /** When the last of its money went back; null while the studio holds any of it. */
   refundedAt: Date | null
 }
 
 /**
- * The Cross-Location Add-Ons bought on their own, against a plan the member
- * already held (§5): each is a sale of its own, on a Purchase of its own whose
+ * The Cross-Location Add-Ons sold on their own, against a plan the member
+ * already held (§5), whether the member bought it or staff recorded one they
+ * took the money for: each is a sale of its own, on a Purchase of its own whose
  * payment names the plan, and it belongs to the day THAT sale settled — not to
  * the plan's, which may be months earlier and in a month already closed.
  *
@@ -256,8 +314,8 @@ interface AddOnSale {
  * checkouts paid at once, the second of which bought nothing and is money the
  * studio holds until it is refunded (PAY-102). Read over the whole history,
  * like the refund tags: the plan and the Add-On sit in different periods by
- * design. An Add-On bought with the plan, or attached by staff, has no sale of
- * its own and is not here (`addOnsOnThePlan`).
+ * design. An Add-On bought with the plan has no sale of its own and is not here
+ * (`addOnsOnThePlan`).
  */
 async function standaloneAddOnSales(tenantId: string): Promise<Map<string, AddOnSale[]>> {
   const rows = await db
@@ -266,6 +324,8 @@ async function standaloneAddOnSales(tenantId: string): Promise<Map<string, AddOn
       purchaseId: purchases.id,
       status: purchases.status,
       totalSgd: purchases.totalSgd,
+      correctedSgd: purchases.correctedSgd,
+      soldLocationId: purchases.soldLocationId,
       settledAt: purchases.settledAt,
       createdAt: purchases.createdAt,
       refundedAt: stripePayments.refundedAt,
@@ -290,7 +350,8 @@ async function standaloneAddOnSales(tenantId: string): Promise<Map<string, AddOn
     // One row per payment, so a Part Payment's cards are one sale.
     const seen = sales.find(s => s.purchaseId === r.purchaseId)
     if (!seen) {
-      sales.push({ purchaseId: r.purchaseId, soldAt: r.settledAt ?? r.createdAt, totalSgd: r.totalSgd, refundedAt })
+      const { purchaseId, totalSgd, correctedSgd, soldLocationId } = r
+      sales.push({ purchaseId, soldAt: r.settledAt ?? r.createdAt, totalSgd, correctedSgd, soldLocationId, refundedAt })
     } else if (refundedAt && (!seen.refundedAt || refundedAt > seen.refundedAt)) {
       seen.refundedAt = refundedAt
     }
@@ -301,10 +362,13 @@ async function standaloneAddOnSales(tenantId: string): Promise<Map<string, AddOn
 
 /**
  * Whether a plan's Add-On column is a sale the plan itself carries: an Add-On
- * bought with it, or attached by staff. On a plan whose Add-On was also bought
- * on its own, the column records that sale (or staff's correction of it), which
- * is listed from its own Purchase and must not be counted twice; it is the
- * plan's again only once every such sale was refunded and staff attached
+ * bought with it. On a plan whose Add-On was also sold on its own, the column
+ * records that sale (or staff's correction of it), which is listed from its own
+ * Purchase and must not be counted twice.
+ *
+ * Staff's own used to have no Purchase, and one still without (restored from an
+ * older archive, or with no record of the day it was attached) reads as the
+ * plan's: also where every sale of its own was refunded and staff attached
  * another afterwards.
  */
 async function addOnsOnThePlan(
@@ -419,8 +483,10 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       listPriceSgd: clientPackages.listPriceSgd,
       amountPaidSgd: clientPackages.amountPaidSgd,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
-      locationId: clientPackages.locationId,
-      locationName: locations.name,
+      soldAddOnSgd: clientPackages.soldAddOnSgd,
+      // Where it was sold; `homeLocationId` is where staff may have moved it since.
+      locationId: planSoldAt,
+      homeLocationId: clientPackages.locationId,
       promoCode: promoCodes.code,
       clientName: clients.name,
       classPackageName: classPackages.name,
@@ -433,7 +499,6 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     })
     .from(clientPackages)
     .leftJoin(clients, eq(clients.id, clientPackages.clientId))
-    .leftJoin(locations, eq(locations.id, clientPackages.locationId))
     .leftJoin(promoCodes, eq(promoCodes.id, clientPackages.appliedPromoCodeId))
     .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
     .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
@@ -492,6 +557,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   // amount, and a purchase that visibly happened missing from the month it
   // happened in. Every other money-in source reads its own table and is immune;
   // corporate is the only kind that reads the payment row itself.
+  //
+  // And only of a sale that settled, as for every other kind: a payment given
+  // back before it was recorded closes its Purchase `abandoned`, and one given
+  // back before the rest was paid was no part of the sale. Neither has a Refund
+  // row (`refundOfRevenue`), so counting it here would be money nobody holds.
   const corporateRows = await db
     .select({
       id: stripePayments.id,
@@ -503,14 +573,34 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     })
     .from(stripePayments)
     .leftJoin(clients, eq(clients.id, stripePayments.clientId))
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
     .where(
       and(
         eq(stripePayments.tenantId, tenantId),
         eq(stripePayments.kind, 'corporate_package'),
-        inArray(stripePayments.status, ['succeeded', 'refunded']),
+        inArray(purchases.status, ['paid', 'refunded']),
+        or(eq(stripePayments.status, 'succeeded'), refundOfRevenue(tenantId)),
         ...within(stripePayments.createdAt, filter),
       ),
     )
+  // One sold at S$0 reached no payment provider, so its Purchase is its row.
+  const freeCorporateRows = await db
+    .select({
+      id: purchases.id,
+      createdAt: sql`coalesce(${purchases.settledAt}, ${purchases.createdAt})`.mapWith(purchases.createdAt),
+      clientName: clients.name,
+    })
+    .from(purchases)
+    .leftJoin(clients, eq(clients.id, purchases.clientId))
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        eq(purchases.kind, 'corporate_package'),
+        eq(purchases.totalSgd, '0.00'),
+        inArray(purchases.status, ['paid', 'refunded']),
+      ),
+    )
+  const freeCorporate = freeCorporateRows.filter(r => inWindow(r.createdAt, filter))
 
   // -- merch orders -----------------------------------------------------------
   // Read from `merch_orders`, NOT from `stripe_payments` where kind = 'merch'.
@@ -567,6 +657,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     )
 
   const partRows = await partRefundRows(tenantId, filter)
+  const reversedRows = await reversedRefundRows(tenantId, filter)
 
   // A Refund of a sale that reached no payment provider: one made before the
   // studio came to the platform, migrated with its return or refunded here
@@ -640,6 +731,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ...corporateRows.map(r => r.purchaseId),
       ...refundRows.map(r => r.purchaseId),
       ...partRows.map(r => r.purchaseId),
+      ...reversedRows.map(r => r.purchaseId),
       ...migratedRefundRows.map(r => r.id),
     ],
     // A Merch Order names its payment, and no Purchase.
@@ -650,23 +742,31 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
 
   // Which Entity each corporate sale and each Refund belongs to: neither row has
   // a column for it, so it is read off what the Purchase bought.
+  const returns = [...refundRows, ...partRows, ...reversedRows]
+  const corporateAndReturns = [
+    ...corporateRows.map(r => r.purchaseId),
+    ...freeCorporate.map(r => r.id),
+    ...returns.map(r => r.purchaseId),
+    ...migratedRefundRows.map(r => r.id),
+  ]
   const filedUnder = await purchaseEntities(
     tenantId,
-    [
-      ...corporateRows.map(r => r.purchaseId),
-      ...refundRows.map(r => r.purchaseId),
-      ...partRows.map(r => r.purchaseId),
-      ...migratedRefundRows.map(r => r.id),
-    ],
-    [...refundRows, ...partRows].flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
+    corporateAndReturns,
+    returns.flatMap(r => (r.clientPackageId ? [r.clientPackageId] : [])),
   )
+  const nameOf = await saleNames(tenantId, corporateAndReturns)
   // Each Refund sits under its sale's Location, so filtering to one shows both.
   const soldAt = await saleLocations(tenantId, [
-    ...[...refundRows, ...partRows].map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
+    ...returns.map(r => ({ purchaseId: r.purchaseId, planId: r.clientPackageId })),
     ...migratedRefundRows.map(r => ({ purchaseId: r.id, planId: null })),
   ])
+  const nameOfLocation = await locationNames(tenantId)
 
   const events: MoneyEvent[] = []
+  const at = (locationId: string | null) => ({
+    locationId,
+    locationName: locationId == null ? null : (nameOfLocation.get(locationId) ?? null),
+  })
 
   for (const r of packageRows) {
     const entityId = r.entityId ?? null
@@ -682,8 +782,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       // package has been deleted: the type still says what it was.
       variant: r.classPackageName ?? r.ptPackageName,
       party: r.clientName,
-      locationId: r.locationId,
-      locationName: r.locationName,
+      ...at(r.locationId),
       listPriceSgd: r.listPriceSgd,
       paidSgd: r.amountPaidSgd,
       promoCode: r.promoCode,
@@ -694,30 +793,47 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
     // so each is its own Money Event with no discount — never a discount on the
     // plan.
-    const addOns: { at: Date; amountSgd: string; purchaseId: string | null; complimentary: boolean }[] = []
+    const addOns: {
+      soldAt: Date
+      amountSgd: string
+      purchaseId: string | null
+      locationId: string | null
+      complimentary: boolean
+    }[] = []
     // Bought with the plan, it is part of the plan's sale: its date, its Refund,
-    // how it was paid. One given with a comped plan was given too, at $0.
+    // how it was paid. One given with a comped plan was given too, at $0. Off the
+    // plan since, `soldAddOnSgd` says what it was sold at: staff removing it
+    // changes what the plan covers, not what was sold.
     const onThePlan = r.crossLocationPaidSgd != null && addOnIsThePlans(r.id)
-    if (r.crossLocationPaidSgd != null && onThePlan) {
+    const withThePlan = r.soldAddOnSgd ?? (onThePlan ? r.crossLocationPaidSgd : null)
+    if (withThePlan != null) {
       addOns.push({
-        at: r.purchasedAt,
-        amountSgd: r.crossLocationPaidSgd,
+        soldAt: r.purchasedAt,
+        amountSgd: withThePlan,
         purchaseId: r.purchaseId,
-        complimentary: r.complimentary,
+        locationId: r.locationId,
+        // Nobody paid for one given with a gift. One with a price on it was paid for.
+        complimentary: r.complimentary && withThePlan === '0.00',
       })
     }
-    // Bought on its own, it is a sale of its own: on that sale's date, and
+    // Sold on its own, it is a sale of its own: on that sale's date, and
     // refunded when THAT Purchase was — the plan's Refund does not return it.
-    // Sold once, the column is still what it was paid at, staff's correction of
-    // it included. Sold again, the column speaks for one sale only, so each
-    // states its own Purchase's total.
+    // At what staff corrected it to, unless it was refunded: then what was
+    // charged, which is what went back. Corrected before the sale kept that
+    // itself, the plan's column says it, as long as it was sold only once.
     const own = addOnSales.get(r.id) ?? []
-    const corrected = own.length === 1 && !onThePlan ? r.crossLocationPaidSgd : null
+    const onceCorrected = own.length === 1 && !onThePlan ? r.crossLocationPaidSgd : null
     for (const s of own) {
-      addOns.push({ at: s.soldAt, amountSgd: corrected ?? s.totalSgd, purchaseId: s.purchaseId, complimentary: false })
+      addOns.push({
+        soldAt: s.soldAt,
+        amountSgd: (s.refundedAt ? null : s.correctedSgd) ?? onceCorrected ?? s.totalSgd,
+        purchaseId: s.purchaseId,
+        locationId: s.soldLocationId ?? r.homeLocationId,
+        complimentary: false,
+      })
     }
     for (const [i, a] of addOns.entries()) {
-      if (!inWindow(a.at, filter)) continue
+      if (!inWindow(a.soldAt, filter)) continue
       events.push({
         ...base,
         kind: 'addon',
@@ -726,10 +842,9 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         // own Purchase's, so no two rows share a key.
         id: i === 0 ? r.id : a.purchaseId!,
         entityId,
-        occurredAt: a.at,
+        occurredAt: a.soldAt,
         party: r.clientName,
-        locationId: r.locationId,
-        locationName: r.locationName,
+        ...at(a.locationId),
         listPriceSgd: a.amountSgd,
         paidSgd: a.amountSgd,
         refunded: purchaseRefunded(a.purchaseId),
@@ -766,13 +881,28 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       id: r.id,
       entityId: filedUnder.ofPurchase(r.purchaseId),
       occurredAt: r.createdAt,
-      // No variant: a corporate package is negotiated off-platform and has no
-      // catalogue item behind it to name.
+      variant: nameOf(r.purchaseId),
       party: r.clientName,
       listPriceSgd: r.amountSgd,
       paidSgd: r.amountSgd,
       refunded: isRefunded(r.paymentIntentId),
       methods: paidWith.forPayment(r.id),
+    })
+  }
+
+  for (const r of freeCorporate) {
+    events.push({
+      ...base,
+      kind: 'corporate',
+      type: 'corporate',
+      id: r.id,
+      entityId: filedUnder.ofPurchase(r.id),
+      occurredAt: r.createdAt,
+      variant: nameOf(r.id),
+      party: r.clientName,
+      listPriceSgd: '0.00',
+      paidSgd: '0.00',
+      refunded: purchaseRefunded(r.id),
     })
   }
 
@@ -808,6 +938,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ...soldAt(r.purchaseId, r.clientPackageId),
       // Guarded by isNotNull above; the cast is the query's shape, not a guess.
       occurredAt: r.refundedAt as Date,
+      refundOf: nameOf(r.purchaseId),
       party: r.clientName,
       paidSgd: `-${left}`,
       refunded: true,
@@ -825,12 +956,31 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       entityId: filedUnder.ofPurchase(r.purchaseId, r.clientPackageId),
       ...soldAt(r.purchaseId, r.clientPackageId),
       occurredAt: r.at,
-      // The one Refund row that names itself: without it, a smaller figure than
-      // the sale's reads as a mistake.
+      // Says what it is: without it, a smaller figure than the sale's reads as
+      // a mistake.
       variant: 'Part refund',
+      refundOf: nameOf(r.purchaseId),
       party: r.clientName,
       paidSgd: `-${r.amountSgd}`,
       refunded: true,
+      methods: paidWith.forPayment(r.paymentId),
+    })
+  }
+
+  for (const r of reversedRows) {
+    events.push({
+      ...base,
+      kind: 'refund',
+      type: 'refund',
+      id: r.id,
+      entityId: filedUnder.ofPurchase(r.purchaseId, r.clientPackageId),
+      ...soldAt(r.purchaseId, r.clientPackageId),
+      occurredAt: r.at,
+      variant: r.variant,
+      refundOf: nameOf(r.purchaseId),
+      party: r.clientName,
+      paidSgd: r.paidSgd,
+      refunded: r.gone,
       methods: paidWith.forPayment(r.paymentId),
     })
   }
@@ -844,6 +994,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       entityId: filedUnder.ofPurchase(r.id),
       ...soldAt(r.id),
       occurredAt: r.refundedAt as Date,
+      refundOf: nameOf(r.id),
       party: r.clientName,
       // The whole sale back. A refunded Purchase holds nothing, so its total is what went back.
       paidSgd: `-${r.totalSgd}`,

@@ -12,6 +12,7 @@ import { partPaymentSilent } from './part-payment-silent'
 import { paymentDisputed } from './payment-disputed'
 import { paynowPending } from './paynow-pending'
 import { ptRequestPending } from './pt-request-pending'
+import { refundReturnedToStudio } from './refund-returned'
 import { refundIncomplete, refundUnconfirmed, workshopCancelledUnrefunded } from './refunds'
 import { staffInvitationExpired } from './staff-logins'
 import { studioTermEnding } from './studio-account'
@@ -46,6 +47,7 @@ export const providers: readonly AttentionProvider[] = [
   paymentDisputed,
   refundIncomplete,
   refundUnconfirmed,
+  refundReturnedToStudio,
   workshopCancelledUnrefunded,
   staffInvitationExpired,
   emailBouncing,

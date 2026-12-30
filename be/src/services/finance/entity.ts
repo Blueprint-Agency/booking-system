@@ -111,7 +111,20 @@ export async function purchaseEntities(
   }
 
   if (wantedPurchases.length > 0) {
-    // A corporate sale: the request names its Purchase ...
+    // A corporate sale names its package itself, which outlives its member.
+    const corporate = await db
+      .select({ purchaseId: purchases.id, entityId: corporatePackages.entityId })
+      .from(purchases)
+      .innerJoin(
+        corporatePackages,
+        and(eq(corporatePackages.id, purchases.corporatePackageId), eq(corporatePackages.tenantId, tenantId)),
+      )
+      .where(and(eq(purchases.tenantId, tenantId), inArray(purchases.id, wantedPurchases)))
+    for (const r of corporate) {
+      if (r.entityId != null && !byPurchase.has(r.purchaseId)) byPurchase.set(r.purchaseId, r.entityId)
+    }
+
+    // One restored from an archive that predates the column: the request names its Purchase ...
     const requests = await db
       .select({ purchaseId: corporateRequests.purchaseId, entityId: corporatePackages.entityId })
       .from(corporateRequests)

@@ -288,7 +288,7 @@ Less than the whole of a payment gone back to the member. The app never makes on
 _Avoid_: partial refund, goodwill refund, adjustment
 
 **Dispute**:
-A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund.
+A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund. The bank may still turn a loss into a win: the studio has the money again from that day, the package stays Voided, and the bell asks an Admin to settle it with the member. A Refund the member's bank could not take comes back the same way.
 _Avoid_: chargeback, claim, complaint, inquiry
 
 **Void**:
@@ -386,7 +386,7 @@ The one person a Money Event is with — the member who paid, or the instructor 
 _Avoid_: client, customer, payee, recipient, both parties
 
 **Variant**:
-Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund, a Corporate package, a Cross-Location Add-On.
+Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund (which names what it returned apart, `refund_of`), a Cross-Location Add-On.
 _Avoid_: description, label, item, product name, SKU
 
 **Sale Category**:

@@ -2,7 +2,8 @@ import { pgTable, uuid, text, timestamp, integer, numeric, jsonb, index, uniqueI
 import { sql } from 'drizzle-orm'
 import { tenantIdColumn } from './tenancy'
 import { clients, staffUsers } from './identity'
-import { clientPackages } from './packages'
+import { locations } from './catalog'
+import { clientPackages, corporatePackages } from './packages'
 import { bookings } from './bookings'
 import {
   auditActorTypeEnum,
@@ -15,7 +16,7 @@ import {
   stripePaymentKindEnum,
   stripePaymentStatusEnum,
 } from '../enums'
-import type { PartRefund } from '../../services/billing/part-refunds'
+import type { PartRefund, RefundReversal } from '../../services/billing/part-refunds'
 import type { PurchaseLine } from '../../services/billing/purchase-lines'
 import type { ReceiptPayment } from '../../services/receipts/snapshot'
 import type { BillingAddress } from '../../services/billing-details/address'
@@ -134,10 +135,28 @@ export const purchases = pgTable(
     offlineMethodLabel: text('offline_method_label'),
     /** The old system's id for the sale, so a migrated Purchase can be traced back to it. */
     sourceSaleId: text('source_sale_id'),
+    /**
+     * The corporate package this sale was for. The Corporate Request and the
+     * metadata name it too, and both go when the member is permanently deleted;
+     * this stays, so Finance goes on filing the sale under its Entity.
+     */
+    corporatePackageId: uuid('corporate_package_id').references(() => corporatePackages.id, { onDelete: 'restrict' }),
+    /**
+     * A Cross-Location Add-On's own sale: the amount staff corrected it to, null
+     * when they never did. `total_sgd` stays what was charged.
+     */
+    correctedSgd: numeric('corrected_sgd', { precision: 10, scale: 2 }),
+    /**
+     * A Cross-Location Add-On's own sale: the Location it was sold at, once the
+     * plan's Home Location has moved since. Null means the plan still says it.
+     */
+    soldLocationId: uuid('sold_location_id').references(() => locations.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   table => ({
     clientIdFkIdx: index('purchases_client_id_fk_idx').on(table.clientId),
+    corporatePackageIdFkIdx: index('purchases_corporate_package_id_fk_idx').on(table.corporatePackageId),
+    soldLocationIdFkIdx: index('purchases_sold_location_id_fk_idx').on(table.soldLocationId),
     clientCreatedIdx: index('purchases_client_created_idx').on(
       table.tenantId,
       table.clientId,
@@ -384,6 +403,12 @@ export const stripePayments = pgTable(
      * never restates a closed month. A Part Refund ends nothing the payment bought.
      */
     partRefunds: jsonb('part_refunds').$type<PartRefund[]>().notNull().default(sql`'[]'::jsonb`),
+    /**
+     * Money that went back and then came back to the studio: a refund the
+     * provider could not complete, or a lost Dispute later won. The payment is
+     * `succeeded` again, and Finance lists both halves, each on its own day.
+     */
+    refundReversals: jsonb('refund_reversals').$type<RefundReversal[]>().notNull().default(sql`'[]'::jsonb`),
     /** The provider's id for the **Dispute** the member's bank opened on this payment. The latest, if it had several. */
     disputeId: text('dispute_id'),
     /** The provider's own word for where that Dispute stands (`needs_response`, `under_review`, `won`, `lost`). */

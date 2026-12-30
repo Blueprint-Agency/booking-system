@@ -115,6 +115,8 @@ export async function recordMerchOrder(input: {
   title: string
   amountSgd: string
   paymentIntentId: string | null
+  /** When it was paid for, which for a payment delivered late is not now. */
+  soldAt?: Date
 }): Promise<MerchOrderRow> {
   const [inserted] = await db
     .insert(merchOrders)
@@ -125,6 +127,7 @@ export async function recordMerchOrder(input: {
       title: input.title,
       amountSgd: input.amountSgd,
       stripePaymentIntentId: input.paymentIntentId,
+      createdAt: input.soldAt,
     })
     // Both columns, because `merch_orders_intent_unique` is scoped to the Tenant
     // (migration 0040) and Postgres refuses an ON CONFLICT target that does not

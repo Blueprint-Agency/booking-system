@@ -211,7 +211,13 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const intents = `pi_rec_${run}_%`
     // Never empty, so `IN` always has something to list.
     const nil = '00000000-0000-0000-0000-000000000000'
-    const purchaseIds = [nil, ...made.purchases]
+    // And the Add-Ons staff attached to this file's plans, each a sale of its own.
+    const attached = await harness.db.execute<{ purchase_id: string }>(sql`
+      DELETE FROM stripe_payments WHERE payment_intent_id LIKE 'manual_%' AND client_package_id IN
+        (SELECT id FROM client_packages WHERE purchase_id IN ${[nil, ...made.purchases]})
+      RETURNING purchase_id`)
+    const purchaseIds = [nil, ...made.purchases, ...attached.map(r => r.purchase_id)]
+    await harness.db.execute(sql`DELETE FROM receipts WHERE purchase_id IN ${purchaseIds}`)
     const workshopIds = [nil, ...made.workshops]
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM stripe_payments WHERE payment_intent_id LIKE ${intents}`)
@@ -385,7 +391,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     })
   })
 
-  test('FIN-82 an Add-On staff attach after the member’s own was refunded is listed on the plan’s date, and one staff only correct is not counted twice', async () => {
+  test('FIN-82 an Add-On staff attach after the member’s own was refunded is listed on the day staff recorded it, not the plan’s, and one staff only correct is not counted twice', async () => {
     const lee = await member('lee')
     const planPurchase = await purchase(lee, 'class_package', '300.00', { status: 'paid', createdAt: at(801) })
     const planId = await plan(lee, at(801), '300.00', { unlimited: true, addOn: '40.00', purchaseId: planPurchase })
@@ -403,12 +409,17 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     await setAddOn(lee, planId, null)
     assert.deepEqual(addOnRows(await ledger(ATTACHED_ADDON_MONTH)), [[at(810).toISOString(), 40, true]])
 
-    // The same price again, taken at the counter this time.
-    await setAddOn(lee, planId, 40)
+    // The same price again, taken at the counter this time, days after the plan was sold.
+    harness.clock.set(at(815))
+    try {
+      await setAddOn(lee, planId, 40)
+    } finally {
+      harness.clock.reset()
+    }
     const l = await ledger(ATTACHED_ADDON_MONTH)
     assert.deepEqual(addOnRows(l), [
-      [at(801).toISOString(), 40, false],
       [at(810).toISOString(), 40, true],
+      [at(815).toISOString(), 40, false],
     ])
     assert.equal(new Set(l.rows.map(r => `${r.kind}:${r.id}`)).size, l.rows.length, 'every row can be told apart')
     assert.deepEqual(l.totals, { gross_sgd: 380, discounts_sgd: 0, refunds_sgd: 40, instructor_pay_sgd: 0, net_sgd: 340 })

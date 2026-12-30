@@ -446,6 +446,8 @@ export interface GrantPackageInput {
    * a discount took to zero — which refuse exactly as before.
    */
   alreadySold?: { metadata: Record<string, string> }
+  /** When it was paid for, which for a payment delivered late is not now. */
+  soldAt?: Date
 }
 
 /**
@@ -611,6 +613,7 @@ export async function grantPackage(
         listPriceSgd: terms.listPriceSgd,
         purchaseId: input.purchaseId,
         complimentary: input.complimentary ?? false,
+        purchasedAt: input.soldAt,
       })
       .returning({ id: clientPackages.id }))
     return { clientPackageId: row!.id, created: true }

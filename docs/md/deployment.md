@@ -423,9 +423,11 @@ later Receipts.
 ### New Stripe events on endpoints that already exist (one-off)
 
 A studio's webhook endpoint is made with the events the handler acts on that day
-(`PROVIDER_WEBHOOK_EVENTS`). When a deploy adds to the list — the `charge.dispute.*` events, with
-migration 0159 — run this **once per environment**, staging first, **after its backend deploy and
-both Vercel builds have finished**, so every screen has words for what the new events do. Until then Stripe does not send those events, and a disputed payment changes nothing here:
+(`PROVIDER_WEBHOOK_EVENTS`). When a deploy adds to the list — the `charge.dispute.*` events with
+migration 0159, `charge.refund.updated` with 0164 — run this **once per environment**, staging
+first, **after its backend deploy and both Vercel builds have finished**, so every screen has words
+for what the new events do. **No deploy does it.** Until then Stripe does not send those events: a
+disputed payment changes nothing here, and a refund that failed goes on reading as refunded:
 
 ```bash
 ssh bp-bpvps2

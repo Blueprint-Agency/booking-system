@@ -16,9 +16,9 @@ import { db, withTenant } from '../../db'
 import { tenantForPaymentIntent } from '../../db/routing'
 import { clients } from '../../db/schema/identity'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
-import { reportError } from '../../shared/logger'
 import { toSgd } from '../../shared/money'
 import { disputeOpen } from './balance'
+import { undoReturn } from './failed-refunds'
 import { remainingCents, setPartRefunds } from './part-refunds'
 import { paymentWithPurchaseHeld } from './purchases'
 import { unwindRefundForTenant } from './refunds'
@@ -90,14 +90,10 @@ export async function recordDispute(
       return setPartRefunds(tenantId, payment, payment.partRefunds.filter(p => p.dispute_id !== dispute.id))
     }
     if (wonLate && payment.status === 'refunded') {
-      // The package was Voided and its bookings cancelled when the money went. That
-      // cannot be put back by itself, so a person has to settle it with the member.
-      reportError(new Error(`dispute ${dispute.id} was lost, then won`), 'a package ended by a lost dispute was paid for after all', {
-        scope: 'disputes',
-        tenantId,
-        purchaseId: payment.purchaseId,
-      })
-      return
+      // The studio holds the money again from today. The package was Voided and its
+      // bookings cancelled when it went, which cannot be put back by itself: the
+      // bell asks an Admin to settle it with the member (`failed-refunds.ts`).
+      return undoReturn(tenantId, payment, { id: dispute.id, reason: 'dispute_won', cents: null, at })
     }
     if (dispute.status !== 'lost' || payment.status === 'refunded' || taken) return
 
