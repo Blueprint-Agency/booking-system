@@ -135,6 +135,24 @@ test('a workshop that does not come across and has money against it is the first
   const text = renderPreflight(preflight)
   assert.ok(text.indexOf('## DECIDE FIRST: money against a workshop that does not come across (1)') < text.indexOf('## Members with no email'))
 
+  // Brought across, each place carries what the studio kept; one given back whole is no place.
+  const whole = [...given.sales, lake('9404', KIM, 900), lake('9405', KIM, -900)]
+  const tiers = [{ name: 'Twin', mindbodyNames: ['Lake Hill Retreat - Twin'], priceSgd: 900 }]
+  const past = { ...config, history: { from: '2026-01-01', purchases: true }, workshops: [...config.workshops.slice(0, -1), { ...config.workshops.at(-1), migrate: true, tiers }] }
+  const brought = mapStudio({ ...given, sales: whole }, validateConfig(past), TENANT)
+  const lakeHill = brought.archive.rows.workshops!.find(w => w.name === 'Lake Hill')!
+  assert.deepEqual(
+    brought.archive.rows.bookings!.filter(b => b.workshop_id === lakeHill.id).map(b => b.amount_paid_sgd).sort(),
+    ['500.00', '900.00'],
+  )
+  assert.deepEqual(brought.preflight.workshopMoney, [], 'and nothing is left out')
+
+  // Money on no place is still said, though the workshop is there.
+  const stranger = mapStudio({ ...given, sales: [...given.sales, lake('9406', '100000088', 700)] }, validateConfig(past), TENANT)
+  assert.deepEqual(stranger.preflight.workshopMoney, [
+    'Lake Hill: 1 sale line(s) of "Lake Hill Retreat - Twin", 700.00 sold and 0.00 returned, so 700.00 is kept — migrated, but on no place that came across',
+  ])
+
   // Coming across with no day left to book is no better for whoever paid.
   config.workshops.at(-1).migrate = true
   config.workshops.at(-1).tiers = [{ name: 'Twin', mindbodyNames: ['Lake Hill Retreat - Twin'], priceSgd: 900 }]

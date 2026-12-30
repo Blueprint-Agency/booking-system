@@ -535,7 +535,9 @@ export function mapWorkshops(input: {
         const mine = visits.get(clientId) ?? []
         const sold = salesOf(clientId)
         // A buyer of none of this run's places, or one who was given all of it back.
-        if (mine.length === 0 && (sold.length === 0 || sold.every(j => j.returnedBy))) continue
+        // Part of it back (a retreat called off, less its deposit) leaves a place for what the studio kept.
+        const keptCents = sold.reduce((sum, j) => sum + Math.round((j.sale.total + (j.returnedBy?.total ?? 0)) * 100), 0)
+        if (mine.length === 0 && (sold.length === 0 || (sold.every(j => j.returnedBy) && keptCents <= 0))) continue
         if (!memberNames.has(clientId)) {
           notes.push(`${clientId}: ${mine.length > 0 ? 'came to' : 'paid for a place on'} ${name} and is not in the member list`)
           continue
@@ -733,12 +735,18 @@ export function mapWorkshops(input: {
     ...config.workshops,
     ...config.workshopCategories.filter(c => !inEntries.has(fold(c))).map(c => ({ category: c, name: c, migrate: false, tiers: [] })),
   ]) {
-    if ([...written].some(n => n === w.name || n.startsWith(`${w.name} (`))) continue
+    const came = [...written].some(n => n === w.name || n.startsWith(`${w.name} (`))
     const m = moneyAgainst(w.category, new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName)), lines, elsewhere)
     if (m.sold === 0 && m.returned === 0) continue
+    // One that came across is only short where the studio kept money for a place it does not have.
+    if (came && money(m.sold) === money(m.returned)) continue
     moneyLeftOut.push(
       `${w.name ?? w.category}: ${describeMoney(m)}, so ${money(m.sold - m.returned)} is kept — ` +
-        (w.migrate ? 'migrated, but Mindbody has no day of it to import' : 'not migrated (migrate: false)'),
+        (came
+          ? 'migrated, but on no place that came across'
+          : w.migrate
+            ? 'migrated, but Mindbody has no day of it to import'
+            : 'not migrated (migrate: false)'),
     )
   }
 
