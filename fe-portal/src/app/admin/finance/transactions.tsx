@@ -31,7 +31,7 @@ import {
   type FinanceRow,
   type LedgerSide,
 } from "@/lib/finance";
-import { amountOf, byDay, cameBack, plural, rowKey, signedSgd, whatFor } from "@/lib/finance-view";
+import { amountOf, byDay, cameBack, plural, readOnlyNote, rowKey,signedSgd, whatFor } from "@/lib/finance-view";
 import { formatDate, formatDateTime, formatPlainDay, formatSgd } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { useRead } from "@/lib/use-read";
@@ -399,6 +399,7 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
 function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClose: () => void; onEditPay: () => void }) {
   const timezone = useStudioZone();
   const amount = amountOf(row);
+  const note = readOnlyNote(row);
   const sale = row.list_price_sgd !== null;
   const manual = row.pay_kind === "manual";
   const when = manual ? formatDate(timezone, row.occurred_at, "EEE d MMM yyyy") : formatDateTime(timezone, row.occurred_at);
@@ -452,6 +453,7 @@ function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClos
           {amount === null ? "Set pay" : "Change amount"}
         </Button>
       )}
+      {note && <p className="mt-5 text-sm text-muted">{note}</p>}
     </Dialog>
   );
 }
