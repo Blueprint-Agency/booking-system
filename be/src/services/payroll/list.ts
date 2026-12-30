@@ -510,8 +510,9 @@ export async function createManualPayroll(
 ) {
   // The same gate a class's roster passes: an instructor of THIS studio. Without
   // it the foreign key alone decides, which admits another studio's staff (a row
-  // no studio's Finance then shows) and answers an unknown id with a 500.
-  await ensureInstructors(tenantId, [input.instructorId])
+  // no studio's Finance then shows) and answers an unknown id with a 500. One who
+  // has left may still be owed, so an archived instructor passes here.
+  await ensureInstructors(tenantId, [input.instructorId], undefined, { archivedToo: true })
   const rows = await db
     .insert(manualPayrollEntries)
     .values({

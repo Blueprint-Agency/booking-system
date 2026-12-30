@@ -5,6 +5,7 @@
  *   - Cannot archive the studio's last active admin — that is the lockout the
  *     guards exist to prevent. Any admin may archive a peer, because a studio
  *     with two of them has a way back in either way.
+ *   - Cannot archive someone who still has a session to teach.
  *   - Already-archived target is a no-op (idempotent).
  *
  * They are not keyed on a deploy-time email variable. Studios arrive by
@@ -22,7 +23,11 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { staffInvitations, staffUsers } from '../../db/schema/identity'
+import { now as clockNow } from '../../lib/clock'
 import { joinName } from '../../lib/name'
+import { zoneFormat } from '../../lib/studio-time'
+import { sessionsStillToTeach } from '../schedule/still-teaching'
+import { tenantTimezone } from '../tenants/tenants'
 import {
   BadRequestError,
   ConflictError,
@@ -107,6 +112,46 @@ async function assertNotLastAdmin(
   throw new ConflictError(code, { message })
 }
 
+/**
+ * Refuse to archive someone still on a session to come or under way
+ * (admin-restructure.md §3): it would run with nobody able to sign in and teach
+ * it. The refusal lists every one, for the admin to hand over or cancel first.
+ *
+ * The row is locked `FOR UPDATE` before they are read, against the key-share lock
+ * an assignment takes on it (schedule/roster.ts: ensureInstructors), so an
+ * assignment made at the same moment is either listed here or refused there.
+ */
+async function assertNothingLeftToTeach(tenantId: string, target: StaffUserRow): Promise<void> {
+  await db
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, target.id)))
+    .for('update')
+  const sessions = await sessionsStillToTeach(tenantId, target.id, clockNow())
+  if (sessions.length === 0) return
+  const when = zoneFormat(await tenantTimezone(tenantId), 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const next = sessions[0]!
+  const count = sessions.length === 1 ? '1 session' : `${sessions.length} sessions`
+  throw new ConflictError('staff_still_assigned', {
+    message:
+      `${target.name || 'This person'} still has ${count} to teach, the next ${next.title} on ${when.format(next.startsAt)}. ` +
+      'Give each to someone else or cancel it, then archive them.',
+    sessions: sessions.map(s => ({
+      kind: s.kind,
+      id: s.id,
+      title: s.title,
+      starts_at: s.startsAt.toISOString(),
+      ends_at: s.endsAt.toISOString(),
+    })),
+  })
+}
+
 export interface ArchiveStaffInput {
   tenantId: string
   targetStaffId: string
@@ -148,6 +193,7 @@ export async function archiveStaff(input: ArchiveStaffInput): Promise<StaffUserR
     'cannot_archive_last_admin',
     'This is the only admin left. Promote someone else to admin before archiving this account.',
   )
+  await assertNothingLeftToTeach(tenantId, target)
 
   const now = new Date()
   const [updated] = await db
