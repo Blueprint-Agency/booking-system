@@ -499,13 +499,34 @@ export function mapHistory(input: {
    * report says a visit ended in a late cancel or a no-show; for anything else
    * the roster's Status is what tells a visit the studio marked from a seat
    * nobody ever marked (the report's own rows on the day of the download).
+   *
+   * Asked of the visit's own class: a member can have a row on another at the
+   * same minute, cancelled for this one. Two rows on one class are the one that
+   * says most, a visit made before anything else.
    */
-  const rosterStatus = new Map<string, string>()
-  for (const r of input.roster) if (r.status) rosterStatus.set(`${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`, r.status)
-  const statusOf = (v: AttendanceRow) =>
-    v.fromFlags && outcomeOf(v.status) === 'attended'
-      ? (rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`) ?? v.status)
-      : v.status
+  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
+  // One appointment has several names ("PT", "Personal Training / PT").
+  const nameOfVisit = (description: string) => {
+    const name = normaliseClassName(description)
+    return lookups.ptNames.has(name) ? 'pt' : name
+  }
+  /** Day, time and member → class → the status that says most. */
+  const rosterStatus = new Map<string, Map<string, string>>()
+  for (const r of input.roster) {
+    if (!r.status) continue
+    const key = `${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`
+    const at = rosterStatus.get(key) ?? new Map<string, string>()
+    const name = nameOfVisit(r.description)
+    const had = at.get(name)
+    if (had === undefined || strength[outcomeOf(r.status)] < strength[outcomeOf(had)]) at.set(name, r.status)
+    rosterStatus.set(key, at)
+  }
+  const statusOf = (v: AttendanceRow) => {
+    if (!v.fromFlags || outcomeOf(v.status) !== 'attended') return v.status
+    const at = rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`)
+    // Under another name on the roster, and the only row there: the same visit.
+    return at?.get(nameOfVisit(v.description)) ?? (at?.size === 1 ? [...at.values()][0]! : v.status)
+  }
 
   const settle = (args: {
     key: string
@@ -600,7 +621,6 @@ export function mapHistory(input: {
    * visit they turned up for. So the strongest outcome sorts first and the rest
    * fall away behind it.
    */
-  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
   const visits = input.attendance
     .map(v => {
       const status = statusOf(v)
