@@ -1,4 +1,5 @@
 import type { TenantArchive } from '../../../src/services/tenants/transfer-shape'
+import { wrongMonth, type SalesMonth } from './sales-check'
 import { isoDay, localDateOf, money } from './values'
 
 /**
@@ -109,6 +110,12 @@ export type Figures = {
    * named by its month.
    */
   purchasesByMonth: Record<string, Record<string, number>>
+  /**
+   * What Finance should show for each month by the Sales report
+   * (`./sales-check.ts`), counted from the sales and not from the archive.
+   * Only the transform knows it, so an exported studio has none.
+   */
+  salesByMonth?: Record<string, SalesMonth>
 }
 
 const tally = (counts: Record<string, number>, key: string, by = 1) => {
@@ -293,6 +300,13 @@ export function compareFigures(expected: StoredFigures, actual: Figures): string
     const want = expected.revenueByMonth?.[month] ?? 0
     const got = actual.revenueByMonth[month] ?? 0
     if (want !== got) differences.push(`${month}: revenue: expected ${dollars(want)}, found ${dollars(got)}`)
+  }
+  // The archive can itself be wrong, and then the studio agrees with it. A month
+  // already named above is not named twice.
+  for (const month of expected.salesByMonth ? keys(expected.salesByMonth, actual.revenueByMonth) : []) {
+    const want = expected.salesByMonth?.[month] ?? { report: 0, leftOut: 0, noSale: 0, other: 0, finance: 0 }
+    const got = actual.revenueByMonth[month] ?? 0
+    if (want.finance !== got && (expected.revenueByMonth?.[month] ?? 0) === got) differences.push(wrongMonth(month, want, got))
   }
   for (const purchaseId of keys(expected.refunds ?? {}, actual.refunds)) {
     const want = expected.refunds?.[purchaseId]

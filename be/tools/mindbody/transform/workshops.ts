@@ -76,6 +76,8 @@ type MappedWorkshops = {
   instructors: Row[]
   /** Sale lines that are on a place: history's past purchases leave them alone. */
   placedSales: Set<JoinedSale>
+  /** A place's booking id → the sale lines whose money it carries. */
+  carried: Map<string, JoinedSale[]>
   /** Payroll lines that are a past Workshop's pay: history makes no Manual Entry of them. */
   placedPayroll: Set<PayrollRow>
   /** What a person should look at: a workshop with no days left, a member who paid for two tiers. */
@@ -181,6 +183,7 @@ export function mapWorkshops(input: {
   const bookings: Row[] = []
   const checkIns: Row[] = []
   const placedSales = new Set<JoinedSale>()
+  const carried = new Map<string, JoinedSale[]>()
   const placedPayroll = new Set<PayrollRow>()
   const workshopIds: Record<string, string> = (ids.workshops = {})
   const tierIds: Record<string, string> = (ids.workshop_tiers = {})
@@ -562,6 +565,7 @@ export function mapWorkshops(input: {
           booked_at: (bought ? soldAt(bought) : firstDay).toISOString(),
           cancelled_at: outcome === 'late_cancel' ? firstDay.toISOString() : null,
         })
+        carried.set(row.id as string, sold)
         if (came) {
           checkIns.push({
             id: id('check-in', `${made.workshopId}/${clientId}`),
@@ -648,7 +652,7 @@ export function mapWorkshops(input: {
       held.set(h.clientId, [...(held.get(h.clientId) ?? []), { tier, holding: h }])
     }
 
-    let undated = 0
+    const undated: string[] = []
     for (const clientId of [...held.keys()].sort()) {
       const mine = held.get(clientId)!
       const paid = mine.reduce((sum, h) => sum + h.holding.totalPaid, 0)
@@ -683,19 +687,21 @@ export function mapWorkshops(input: {
       )
       for (const j of sold) placedSales.add(j)
       const bought = firstSale(sold)
-      if (!bought) undated++
-      booking(made.workshopId, clientId, tier, {
+      if (!bought) undated.push(`${clientId} ${nameOf(clientId)}: ${tier.name}, ${money(paid)}`)
+      const row = booking(made.workshopId, clientId, tier, {
         // A place paid for in instalments can have cost more than the tier's
         // price, and a List Price below what was paid reads as a negative discount.
         list_price_sgd: money(Math.max(tier.priceSgd, paid)),
         amount_paid_sgd: money(paid),
         booked_at: (bought ? soldAt(bought) : asOf).toISOString(),
       })
+      carried.set(row.id as string, sold)
     }
-    if (undated > 0) {
+    if (undated.length > 0) {
       notes.push(
-        `workshop ${w.name}: ${undated} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then`,
+        `workshop ${w.name}: ${undated.length} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then, which is not when they were sold: find each sale in Mindbody`,
       )
+      for (const line of undated) notes.push(`workshop ${w.name}: no sale found, dated on the download — ${line}`)
     }
   }
 
@@ -725,6 +731,7 @@ export function mapWorkshops(input: {
     checkIns,
     instructors: [...extraInstructors].sort().map(staffId => ({ staff_user_id: staffId, tenant_id: tenantId })),
     placedSales,
+    carried,
     placedPayroll,
     notes,
   }

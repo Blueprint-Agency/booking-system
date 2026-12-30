@@ -1,6 +1,6 @@
-import type { StudioConfigInput } from './config'
+import type { CatalogueEntry, StudioConfigInput } from './config'
 import type { MindbodyReports } from './mapper'
-import type { HoldingRow } from './readers'
+import type { HoldingRow, OptionSaleRow } from './readers'
 import { dayNumber, normaliseOptionName, type CalendarDate } from './values'
 
 /**
@@ -32,6 +32,35 @@ function commonest(values: number[]): number | null {
 
 /** Whole calendar months, near enough: nobody sells a plan of a month and a half. */
 const monthsIn = (days: number) => Math.max(1, Math.round(days / 30.44))
+
+/**
+ * Lengths in the catalogue that no purchase in Mindbody ever ran, one line each.
+ * Where the reports proposed none, `fill` writes the answers' `defaults`
+ * (`./fill.ts`), which reads like any other length in the config: a package
+ * then goes on sale at it unless somebody is told.
+ */
+export function unconfirmedLengths(catalogue: CatalogueEntry[], optionSales: OptionSaleRow[]): string[] {
+  const runs = new Map<string, number[]>()
+  for (const s of optionSales) {
+    const key = normaliseOptionName(s.option)
+    runs.set(key, [...(runs.get(key) ?? []), dayNumber(s.expiration) - dayNumber(s.activation) + 1])
+  }
+  return catalogue.flatMap(e => {
+    if (e.migrate === 'skip' || e.kind === 'access_pass') return []
+    const ran = e.mindbodyNames.flatMap(n => runs.get(normaliseOptionName(n)) ?? [])
+    const unlimited = e.kind === 'unlimited'
+    if (ran.some(days => (unlimited ? monthsIn(days) === e.durationMonths : days === e.validityDays))) return []
+    const usual = commonest(ran)
+    const shown =
+      usual === null
+        ? 'no report shows how long Mindbody gave it'
+        : `Mindbody most often gave it ${usual} (${ran.filter(days => days === usual).length} of ${ran.length} sold)`
+    return [
+      `catalogue: "${e.name}" (${e.migrate === 'sell' ? 'on sale' : 'not sold'}) is good for ${unlimited ? `${e.durationMonths} month(s)` : `${e.validityDays} day(s)`} here, ` +
+        `and ${shown}: that figure is a default or typed by hand — confirm it with the studio`,
+    ]
+  })
+}
 
 type Proposal = NonNullable<StudioConfigInput['catalogue']>[number]
 

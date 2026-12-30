@@ -4,6 +4,7 @@ import { joinName, splitName } from '../../../src/lib/name'
 import { inAnotherTenantsFolder } from '../../../src/lib/object-key'
 import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
+import { unconfirmedLengths } from './catalogue'
 import type { StudioConfig } from './config'
 import { mapOtherEntities } from './entities'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
@@ -31,11 +32,13 @@ import type {
   RosterRow,
   SaleMethodRow,
   SaleRow,
+  SaleTotals,
   ScheduledClassRow,
   WaitlistRow,
 } from './readers'
 import { bookingCoder } from './booking-codes'
 import { joinSales } from './sales'
+import { checkSales, salesTable, type SalesCheck } from './sales-check'
 import { mapSchedule } from './schedule'
 import {
   dayNumber,
@@ -100,6 +103,8 @@ export type MindbodyReports = {
    * absent where the download has no such file — which says nothing about whether anyone waits.
    */
   waitlists?: WaitlistRow[] | null
+  /** The Sales report's own total for each month, which Finance is held against; absent or null where it was not downloaded. */
+  salesByMonth?: Record<string, SaleTotals> | null
 }
 
 export type Preflight = {
@@ -130,6 +135,8 @@ export type Preflight = {
   membersWithGender: number
   /** Every member imported, for the count above to be read against. */
   members: number
+  /** Finance against the Sales report, month by month (`./sales-check.ts`). */
+  sales: SalesCheck
   /** Autopays still live in Mindbody. The platform charges none of them: each is stopped there and re-signed here. */
   autopays: LiveAutopay[]
 }
@@ -167,6 +174,7 @@ const noHistory = (): MappedHistory => ({
   ptSessionClients: [],
   clientPackages: [],
   purchases: [],
+  carried: new Map(),
   manualPayrollEntries: [],
   instructors: [],
   notes: [],
@@ -331,6 +339,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
 
   const created = new Map(reports.referrals.map(r => [r.id, r.createdAt]))
   const retention = new Map(reports.retention.map(r => [r.id, r]))
+  const joinedOn = (id: string) => created.get(id) ?? retention.get(id)?.memberSince ?? null
   const memberName = (m: MemberListRow) => joinName(m.firstName, m.lastName) || `Member ${m.id}`
 
   // Who holds which address. Case is already folded by the reader.
@@ -349,6 +358,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     balances: [],
     schedule: [],
     staffWithoutLogin: [],
+    sales: { months: {}, problems: [], notes: [] },
     autopays: liveAutopays(reports.autopay),
   }
   const lastVisits = lastVisitOf(reports.attendance, localDateOf(asOf, tz))
@@ -378,7 +388,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   }
 
   const clients: Row[] = reports.members.map(m => {
-    const joined = created.get(m.id) ?? retention.get(m.id)?.memberSince ?? null
+    const joined = joinedOn(m.id)
     // Dialled from the country the member lives in; one that cannot be is none, and listed.
     const country = m.country || config.defaultCountry.toUpperCase()
     const phone = formatPhone(m.mobile, country)
@@ -659,12 +669,28 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
         packageRuns: packages.runs,
         workshopOptions,
         workshopSales: workshops.placedSales,
+        packageSales: new Set([...packages.carried.values()].flat()),
         workshopPayroll: workshops.placedPayroll,
         codes,
       })
     : noHistory()
 
-  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes]
+  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedLengths(config.catalogue, reports.optionSales)]
+  const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
+  if (unjoined > 0) {
+    preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)
+  }
+
+  const barcodeOf = new Map(Object.entries(ids.clients!).map(([barcode, clientId]) => [clientId, barcode]))
+  preflight.sales = checkSales({
+    report: reports.salesByMonth ?? null,
+    sold: sales.sold,
+    carried: new Map([...packages.carried, ...history.carried, ...workshops.carried]),
+    clientPackages: [...packages.clientPackages, ...history.clientPackages],
+    bookings: workshops.bookings,
+    nameOf: clientId => `${barcodeOf.get(clientId)} ${memberNames.get(barcodeOf.get(clientId)!)}`,
+    timezone: tz,
+  })
 
   // A Class Type nothing is scheduled under from launch — no future class, no
   // Class Series to extend — is kept for the history that names it, archived so
@@ -871,6 +897,14 @@ export function renderPreflight(p: Preflight): string {
   lines.push('', `## The timetable and bookings (${p.schedule.length})`, '')
   lines.push('Imported as far as it could be; each line is something for a person to look at.', '')
   for (const note of p.schedule) lines.push(`- ${note}`)
+  lines.push('', '## Sales by month: Finance against the Sales report', '')
+  lines.push(
+    'Refunds are not taken off either side. "Left out" is sold in Mindbody and on no package or workshop place here (the lines above say what); "No sale found" is money dated on some other day than its sale\'s; "Other" is Add-Ons, sales in parts, and prices that differ from the sale.',
+    '',
+  )
+  lines.push(...salesTable(p.sales.months), '')
+  for (const problem of p.sales.problems) lines.push(`- **WRONG** ${problem}`)
+  for (const note of p.sales.notes) lines.push(`- ${note}`)
   lines.push('', `## Autopays still live in Mindbody (${p.autopays.length})`, '')
   lines.push('Mindbody will keep charging these after launch. Stop each in Mindbody, and have the member sign up again on the platform.')
   for (const a of p.autopays) {

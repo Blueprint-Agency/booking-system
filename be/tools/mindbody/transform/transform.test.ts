@@ -951,8 +951,10 @@ test('verify: an attendee lost on the way in is named by workshop', async () => 
 test('verify: the archive adds up to its own expected figures, and an altered balance is named by member', async () => {
   const { archive, expected, zip } = await run()
   assert.deepEqual(
-    { ...expected, perMember: undefined, perClass: undefined, perWorkshop: undefined, byYear: undefined, revenueByMonth: undefined, refunds: undefined },
+    { ...expected, perMember: undefined, perClass: undefined, perWorkshop: undefined, byYear: undefined, revenueByMonth: undefined, refunds: undefined, salesByMonth: undefined },
     {
+      // Finance against the Sales report has tests of its own (sale-dates.test.ts).
+      salesByMonth: undefined,
       members: 8,
       staffByRole: { admin: 2, instructor: 2 },
       livePackagesByKind: { credit_bundle: 3, unlimited: 1, pt: 1, trial: 1 },
@@ -1360,12 +1362,25 @@ test('history reaching back to a member s trial does not write them a second one
   const trials = archive.rows.client_packages!.filter(p => p.is_trial === true)
   assert.equal(new Set(trials.map(p => p.client_id)).size, trials.length, 'no member holds two trials')
   assert.equal(trials.filter(p => p.client_id === ids.clients!['100000001']).length, 1)
-  // The money it took is named, so it is not simply missing from Finance.
+  // The one she holds is that sale: its 10.00 is in Finance on the day it was sold, so nothing says it is missing.
+  const hers = trials.find(p => p.client_id === ids.clients!['100000001'])!
+  assert.deepEqual([hers.amount_paid_sgd, hers.purchased_at], ['10.00', '2023-04-23T16:00:00.000Z'])
+  assert.ok(!preflight.schedule.some(n => /Jane Doe .*a trial for a member who already/.test(n)), preflight.schedule.join(' | '))
+
+  // A second trial sold to her has no package to be on. The money it took is
+  // named, so it is not simply missing from Finance.
+  const reports = await readReports(REPORTS)
+  const first = reports.sales.find(s => s.saleId === '351')!
+  const twice = mapStudio(
+    { ...reports, sales: [...reports.sales, { ...first, saleId: '399', soldAt: day(2023, 6, 1), total: 15 }] },
+    validateConfig(withHistory(true, '2023-01-01')),
+    TENANT,
+  )
   assert.ok(
-    preflight.schedule.includes(
-      'history purchases: Jane Doe (100000001) — 2 Trial Classes for New Joiners, 10.00 — a trial for a member who already came across holding one, so the money is not in Finance; a member may hold only one trial ever',
+    twice.preflight.schedule.includes(
+      'history purchases: Jane Doe (100000001) — 2 Trial Classes for New Joiners, 15.00 — a trial for a member who already came across holding one, so the money is not in Finance; a member may hold only one trial ever',
     ),
-    preflight.schedule.join(' | '),
+    twice.preflight.schedule.join(' | '),
   )
 
   // A name Mindbody writes as ".,  Legacy" in the register is the member whose
@@ -2096,8 +2111,8 @@ test('a holding Mindbody had not started waits Dormant with its whole validity b
   const dormant = pkg('Class Pack - Bundle of 20')
   assert.deepEqual(
     [dormant.expires_at, dormant.active, dormant.validity_days, dormant.credits_or_sessions_remaining, dormant.purchased_at],
-    [null, true, 120, 20, '2026-09-16T18:00:00.000Z'],
-    'Dormant with the whole of its validity, bought on the day of the download at the latest',
+    [null, true, 120, 20, '2026-08-19T16:00:00.000Z'],
+    'Dormant with the whole of its validity, dated on 20 August, the day it was sold',
   )
 
   const classOn = (at: string) => archive.rows.classes!.find(c => c.starts_at === at)!.id

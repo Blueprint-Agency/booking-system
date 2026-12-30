@@ -3,6 +3,7 @@ import {
   cleanEmail,
   cleanPhone,
   excelDate,
+  isoDay,
   excelTime,
   parseClock,
   parseMindbodyDate,
@@ -434,6 +435,32 @@ export function readSaleMethods(rows: TableRow[]): SaleMethodRow[] {
     else out.set(key, { saleId, methodLabel, amount })
   }
   return [...out.values()]
+}
+
+/** What was sold in a month and what was given back, in dollars: `returned` is negative. */
+export type SaleTotals = { sold: number; returned: number }
+
+/**
+ * The same report's own total for each month (`YYYY-MM`), by Sale Date: what
+ * `./sales-check.ts` holds Finance against. The payments are added up, so a
+ * sale paid two ways counts once. Null where the workbook has no Sale Date.
+ */
+export function readSalesByMonth(rows: TableRow[]): Record<string, SaleTotals> | null {
+  const { at, columns } = header(rows, 'Sales (detail)', ['Sale ID', 'Total Paid w/ Payment Method'])
+  if (!('sale date' in columns)) return null
+  const cents = new Map<string, { sold: number; returned: number }>()
+  for (const row of dataRows(rows, at)) {
+    const saleId = tidy(cell(row, columns, 'Sale ID'))
+    if (!/^\d+$/.test(saleId)) continue
+    const day = excelDate(cell(row, columns, 'Sale Date'))
+    if (!day) throw new Error(`Sales (detail): sale ${saleId} has no date`)
+    const month = isoDay(day).slice(0, 7)
+    const amount = Math.round((parseMoney(cell(row, columns, 'Total Paid w/ Payment Method')) ?? 0) * 100)
+    const had = cents.get(month) ?? { sold: 0, returned: 0 }
+    had[amount < 0 ? 'returned' : 'sold'] += amount
+    cents.set(month, had)
+  }
+  return Object.fromEntries([...cents].sort().map(([month, c]) => [month, { sold: c.sold / 100, returned: c.returned / 100 }]))
 }
 
 /* ── 04 Account Balances — All balances: money on account, either way ─────── */

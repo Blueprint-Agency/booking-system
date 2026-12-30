@@ -379,6 +379,29 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   balance. A holding filed under a `workshopCategories` service category is a place on a workshop
   or retreat, never a package, even where the catalogue did not skip its option: it is listed in
   the preflight, never a package beside a member's plan.
+- **When a live package was sold.** Finance files a package's money on `purchased_at`, so a live
+  package, and a trial already spent, is dated on the **sale it came from** (Big Spenders), not on
+  the day it starts: a plan renewed ahead is sold months before then. Only the date is the sale's.
+  When the package runs and ends stays Mindbody's. The sale is found as a past purchase's is, below;
+  each purchase of a split holding has its own, and a holding that stays combined is dated on its
+  first. That sale is then on no past package, so it is counted once. Where no sale is found the
+  package is dated on the day it started, or, if it has not started, on the download. The preflight
+  names each paid one, and each one dated on the download: find those sales in Mindbody by hand.
+  A live package still gets no Purchase, so Finance shows no method for it. A Cross-Location Add-On
+  has no date of its own, so it is on its plan's.
+- **Finance against the Sales report.** `transform` prints, and writes in the preflight and in
+  `<studio>.expected.json` (`salesByMonth`), a table by month: what the Sales report says was sold
+  (Big Spenders where it was not downloaded), what of it is left out, what is in Finance with no sale
+  found, Add-Ons and other differences, and so what Finance should show. It is counted from the
+  sales, not from the archive (`transform/sales-check.ts`), so a package filed in the wrong month or
+  a sale counted twice does not agree with itself. Such a month is marked **WRONG** in the preflight,
+  and `verify` fails on it even where the studio matches its archive. A large "Left out" or "No sale
+  found" is not a failure, but read it: each is itemised in the preflight.
+- **Lengths nobody confirmed.** Where the reports give an option no length, `fill` writes the answers'
+  `defaults`, and it then reads like any other. The preflight names every package whose length no
+  purchase in Mindbody ever ran, with the length Mindbody most often gave it. Settle those on sale
+  before the import. It also counts members with no creation date, who are shown as joined on the
+  download day.
 - **The timetable to come** is every class on the all-teachers Staff Schedule ("Scheduled")
   that starts after `asOf`, whether or not anybody booked it. Its Class Type, Room and Location
   are matched through the config (`classTypes[].mindbodyNames`, `rooms[].mindbodyNames`,
@@ -459,7 +482,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   options: one `kind: 'workshop'` booking each, at the tier they bought, with `amount_paid_sgd` =
   what they paid — so it shows in the member's workshops and in Finance as workshop money on the
   day it was **sold**: the first Big Spenders sale of one of its options since the category last
-  ran. A place with no such sale is dated on `asOf`, and counted in the preflight. Several holdings (a deposit and its balance, a twin place and a top-up to a
+  ran. A place with no such sale is dated on `asOf`, and named in the preflight with its money. Several holdings (a deposit and its balance, a twin place and a top-up to a
   single) are one booking whose amount is their sum, at the **dearest** tier held, because a top-up
   is what moves a member up; holding two tiers is a preflight line. A place is not a package, so
   no `client_packages` row is written for it and it is not listed as "not migrated"; a workshop
@@ -539,16 +562,21 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   joined to the pricing-option register row it created (a member it could be by name and phone,
   the same option, the latest sale on or before the row's activation, its own price first), which
   lends it its expiry; a line the register never lists (a day pass, a promo bundle) runs its
-  validity from the sale date. A line whose register row is still live at the download — something
-  left *and* not expired — already came across as a package. Every other line is an inactive
+  validity from the sale date. A sale paid two ways is a line per payment in Big Spenders and one
+  register row, joined where the lines add up to its price. A purchase whose start the desk put back
+  to before its sale is joined to the sale at its price inside its run. A line a live package or a
+  spent trial already carries is not written again. One the register still calls live — something
+  left *and* not expired — that no package took is a preflight line naming the member, to add by hand.
+  Every other line is an inactive
   `client_packages` row dated on its **sale date**, at its sale Location where the platform holds
   one (an Unlimited Plan's Home Location). **List Price is what was paid**, plus what a promotion
   took off it (Promotions, Detail, joined by sale number) — so only a real promotion shows a
   discount — and a $0 package is **Complimentary** unless it is a Trial the catalogue sells for
   money. **Anything that cannot be placed** — an item in no catalogue entry, a workshop place, a
   client not in the member list — is counted in the preflight with its money, never guessed.
-  A past *trial* for a member who already came across holding one cannot come across — a member
-  may hold only one trial ever — so the money it took is a preflight line instead.
+  A second *trial* for a member who already came across holding one cannot come across — a member
+  may hold only one trial ever — so the money it took is a preflight line instead. A spent trial with
+  one sale carries that sale's price, since Visits Remaining often shows a used-up one at 0.
 - A **return** (quantity −1) is a Refund on the past purchase it reverses (the same member and
   option, sold no later than the return, the same amount first). It is written as a
   provider-less Purchase closed as refunded on the day of the return (`purchases.refunded_at`),
@@ -637,7 +665,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   is optional too: with it a past late cancel carries the time it really happened and who made
   it (the member or ClassPass → `client`, anyone else → `admin`); without it the cancel is dated
   at the class's start. Sales (Detail Accrual, optional) is read for each past purchase's payment
-  method. Class Waitlists (scraped, optional to the transform, required of a cutover download) is
+  method and for each month's total. Class Waitlists (scraped, optional to the transform, required of a cutover download) is
   read for who is waiting on each future class.
 - Payroll pays past PT as well as classes: a past PT session's Instructor Pay is what payroll
   paid for that appointment. One with no payroll line whose visits Mindbody marked **not staff

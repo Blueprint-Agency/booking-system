@@ -65,6 +65,8 @@ export type MappedHistory = {
   clientPackages: Row[]
   /** A provider-less Purchase per past package that was returned, closed as refunded. Empty unless `history.purchases`. */
   purchases: Row[]
+  /** Past package id → the sale lines whose money it carries. */
+  carried: Map<string, JoinedSale[]>
   /** Payroll that fits no class or PT session that came across: a workshop, a retreat share, a PT line with no session. */
   manualPayrollEntries: Row[]
   /** Staff who taught something in history and had no instructor profile yet. */
@@ -138,6 +140,8 @@ export function mapHistory(input: {
   workshopOptions: Set<string>
   /** Sale lines already on a workshop place (`./workshops.ts`): not a past package, and not unplaced either. */
   workshopSales?: Set<JoinedSale>
+  /** Sale lines already on a live package or a spent trial (`./packages.ts`): likewise. */
+  packageSales: Set<JoinedSale>
   /** Payroll lines already a past Workshop's pay (`./workshops.ts`): no class takes them, and no Manual Entry is made of them. */
   workshopPayroll?: Set<PayrollRow>
   codes: BookingCoder
@@ -207,6 +211,7 @@ export function mapHistory(input: {
   }
 
   const purchases: Row[] = []
+  let carried = new Map<string, JoinedSale[]>()
   if (input.history.purchases) {
     // Sale by sale, on the member whose id is on the sale (`./sales.ts`).
     const barcodeOf = new Map(Object.entries(ids.clients ?? {}).map(([barcode, clientId]) => [clientId, barcode]))
@@ -223,10 +228,12 @@ export function mapHistory(input: {
       lookups,
       workshopOptions: input.workshopOptions,
       onWorkshops: input.workshopSales ?? new Set(),
+      onPackages: input.packageSales,
       hasTrial: new Set(input.clientPackages.filter(p => p.is_trial === true).map(p => barcodeOf.get(String(p.client_id))!)),
     })
     clientPackages.push(...past.clientPackages)
     purchases.push(...past.purchases)
+    carried = past.carried
     notes.push(...past.notes)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
@@ -962,6 +969,7 @@ export function mapHistory(input: {
     ptSessionClients,
     clientPackages,
     purchases,
+    carried,
     manualPayrollEntries,
     instructors: [...extraInstructors].sort().map(staffId => ({ staff_user_id: staffId, tenant_id: tenantId })),
     notes,

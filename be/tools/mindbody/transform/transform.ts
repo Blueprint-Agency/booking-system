@@ -22,6 +22,7 @@ import {
   readRetentionManagement,
   readRoster,
   readSaleMethods,
+  readSalesByMonth,
   readSales,
   readStaffSchedule,
   readVisitsRemaining,
@@ -175,8 +176,9 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
   // Optional: an Unlimited Plan's Home Location falls back past it to where its visits were sold.
   const membershipFile = optional('membership')
   const autopayFile = optional('autopay')
-  // Optional: a download older than it has no payment methods.
+  // Optional: a download older than it has no payment methods, and no monthly totals to hold Finance against.
   const saleMethodsFile = optional('saleMethods')
+  const salesReport = saleMethodsFile ? await workbook(saleMethodsFile) : null
   // Optional: a download older than it says nothing of the queues, which is not the same as there being none.
   const waitlistsFile = optional('waitlists')
 
@@ -200,7 +202,8 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
     promotions: promotionsFile ? readPromotions(await read(promotionsFile)) : [],
     // Optional: a download older than it lists no autopays, which is not the same as there being none.
     autopay: autopayFile ? readAutopayDetail(await read(autopayFile)) : [],
-    saleMethods: saleMethodsFile ? readSaleMethods(await workbook(saleMethodsFile)) : [],
+    saleMethods: salesReport ? readSaleMethods(salesReport) : [],
+    salesByMonth: salesReport ? readSalesByMonth(salesReport) : null,
     waitlists: waitlistsFile ? readWaitlists(await workbook(waitlistsFile)) : null,
   }
 }
@@ -250,7 +253,7 @@ export async function transformMindbody(input: {
     throw new Error(`the archive would break the database's rules, so no zip was written:\n${violations.map(v => `  - ${v}`).join('\n')}`)
   }
   const zip = await packArchive(result.archive, { date: new Date(config.asOf) })
-  return { ...result, zip, preflightText: renderPreflight(result.preflight), expected: figuresOf(result.archive) }
+  return { ...result, zip, preflightText: renderPreflight(result.preflight), expected: { ...figuresOf(result.archive), salesByMonth: result.preflight.sales.months } }
 }
 
 /**
