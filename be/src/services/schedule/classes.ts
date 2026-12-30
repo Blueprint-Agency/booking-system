@@ -21,7 +21,8 @@ import { mergeRoster, type RosterEntry } from './roster-merge'
 
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
-import { promoteFromWaitlist, sendPromotionEmails } from '../waitlist/promote'
+import { waitingLine } from '../waitlist/line'
+import { promoteFromWaitlist,sendPromotionEmails } from '../waitlist/promote'
 import { sendClassChangedEmails } from '../notifications/send-notices'
 import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
 import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
@@ -444,6 +445,7 @@ export async function updateClass(
           .from(bookings)
           .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), eq(bookings.state, 'confirmed')))
       : []
+    const waitingBefore = movesClass ? await waitingLine(tx, tenantId, id, now) : []
 
     // Who taught it before the edit, for the Updates it may owe them.
     const instructorsBefore = await readInstructors(tenantId, 'class', id)
@@ -518,12 +520,17 @@ export async function updateClass(
       promotions,
       cancellations: ruleChange?.cancellations ?? [],
       movedFrom: movesClass
-        ? { startsAt: existing.startsAt, locationId: existing.locationId, bookingIds: bookedBefore.map(b => b.id) }
+        ? {
+            startsAt: existing.startsAt,
+            locationId: existing.locationId,
+            bookingIds: bookedBefore.map(b => b.id),
+            waitlistEntryIds: waitingBefore.map(e => e.id),
+          }
         : null,
     }
   })
 
-  // Its booked members are told when it moved to another time or place.
+  // Its booked members, and those in its waitlist, are told when it moved to another time or place.
   if (movedFrom) afterCommit(() => sendClassChangedEmails(tenantId, id, movedFrom))
 
   // Once the request's transaction has committed (`afterCommit`), never inside

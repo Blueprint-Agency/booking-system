@@ -536,6 +536,45 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(await myLines(waiter), [])
   })
 
+  test('WTL-59 a member in line is emailed once when the class moves, and told they can leave the line; one the same save books is told of the booking alone', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    const [head, second, gone] = [await member(one), await member(one), await member(one)]
+    for (const who of [head, second]) await joined(who, classId)
+    assert.equal((await leaveLine(gone, (await joined(gone, classId)).entry_id)).status, 204)
+    const [cls] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+    const move = (hours: number, extra: Record<string, unknown> = {}) =>
+      send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, {
+        starts_at: new Date(cls!.startsAt.getTime() + hours * HOUR).toISOString(),
+        ends_at: new Date(cls!.endsAt.getTime() + hours * HOUR).toISOString(),
+        ...extra,
+      })
+    const movedMails = (who: Member) =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(and(eq(schema.emailLog.recipientEmail, who.email), eq(schema.emailLog.templateSlug, 'class_changed')))
+
+    const res = await move(2)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    const [told, ...more] = await movedMails(head)
+    assert.equal(more.length, 0)
+    assert.match(told!.subjectRendered, /has moved to/)
+    assert.match(told!.bodyRendered.replace(/\s+/g, ' '), /still on its waitlist.*leave the waitlist from your bookings/)
+    assert.doesNotMatch(told!.bodyRendered, /Your booking stands/)
+    assert.equal((await movedMails(second)).length, 1)
+    assert.equal((await movedMails(gone)).length, 0)
+
+    // Moved again with a seat added: the head is booked, for the new time, and told that instead.
+    assert.equal((await move(4, { capacity_online: 2 })).status, 200)
+    assert.equal((await promotedMails(head)).length, 1)
+    assert.equal((await movedMails(head)).length, 1)
+    assert.equal((await movedMails(second)).length, 2)
+
+    // A change that moves neither the time nor the place says nothing.
+    assert.equal((await send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, { credit_cost: 1 })).status, 200)
+    assert.equal((await movedMails(second)).length, 2)
+  })
+
   test('WTL-10 two cancels at once with one member waiting book them exactly once', async () => {
     const { classId, seated } = await fullClass(one, { online: 2, waitlist: 3 })
     const waiter = await member(one)
