@@ -4,6 +4,7 @@
 
 import { localDay } from "@/lib/local-day";
 import { draftFromRule, packageRuleBody, sameRule, type PackageRuleDraft } from "@/lib/package-rule";
+import { rosterEdit } from "@/lib/pay";
 import { changedTimes, type ClassPatch, type ScheduleClassDetail } from "@/lib/schedule";
 import { localClock } from "@/lib/studio-time";
 import type { Capacity } from "@/types";
@@ -76,8 +77,6 @@ export function startedClassDraft(timezone: string, typed: ClassDraft, filledFro
   };
 }
 
-const payAmount = (typed: string) => (typed.trim() === "" ? null : Number(typed));
-
 /**
  * What a save sends: only the fields edited since the form was filled from
  * `filledFrom`. The backend leaves an absent field as it is, so a field another
@@ -94,20 +93,10 @@ export function classPatch(timezone: string, typed: ClassDraft, filledFrom: Edit
   if (typed.locationId !== stored.locationId) patch.location_id = typed.locationId;
   if (typed.roomId !== stored.roomId) patch.room_id = typed.roomId;
 
-  const newMain = typed.mainInstructorId !== stored.mainInstructorId;
-  if (newMain) patch.main_instructor_id = typed.mainInstructorId;
-  // Pay is recorded per person: a new main instructor starts unpriced unless
-  // the amount the form shows beside them goes too.
-  if (newMain || typed.mainPay !== stored.mainPay) patch.instructor_pay_sgd = payAmount(typed.mainPay);
-
-  if (JSON.stringify(typed.supporting) !== JSON.stringify(stored.supporting)) {
-    const payBefore = new Map(stored.supporting.map((s) => [s.instructorId, s.pay]));
-    // The list replaces the stored one, but a pay left out keeps what is recorded.
-    patch.supporting_instructors = typed.supporting.map((s) => ({
-      instructor_id: s.instructorId,
-      ...(payBefore.get(s.instructorId) === s.pay ? {} : { pay_sgd: payAmount(s.pay) }),
-    }));
-  }
+  const { main, mainPay, supporting } = rosterEdit(typed, stored);
+  if (main !== undefined) patch.main_instructor_id = main;
+  if (mainPay !== undefined) patch.instructor_pay_sgd = mainPay;
+  if (supporting !== undefined) patch.supporting_instructors = supporting;
 
   // An imported class can already hold more online bookings than its online
   // seats, and resending that number is refused.

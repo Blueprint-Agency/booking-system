@@ -280,11 +280,6 @@ export async function fetchCorporatePackageBrief(
 
 /* ------------------------------- Edits ------------------------------- */
 
-interface SupportingPay {
-  instructor_id: string;
-  pay_sgd: number | null;
-}
-
 /**
  * The start and end an edit form sends: each only when the date or time fields
  * behind it were changed from what the stored instant reads as at the studio.
@@ -334,9 +329,11 @@ export interface ClassPatch {
 export interface PtPatch {
   /** Left out for a manual session, whose type changes through `retypeSession`. */
   session_type?: "1on1" | "2on1";
-  instructor_id: string;
-  instructor_pay_sgd: number | null;
-  supporting_instructors: SupportingPay[];
+  /** Who and their pay, each left out where nobody edited it (`rosterEdit`). */
+  instructor_id?: string;
+  instructor_pay_sgd?: number | null;
+  /** The whole list; one without a `pay_sgd` keeps the pay recorded for them. */
+  supporting_instructors?: { instructor_id: string; pay_sgd?: number | null }[];
   location_id: string;
   room_id: string;
   /** Left out when the date and times were not changed (`changedTimes`). */

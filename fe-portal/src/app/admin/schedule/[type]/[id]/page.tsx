@@ -21,6 +21,7 @@ import {
   type PackageRuleDraft,
 } from "@/lib/package-rule";
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
+import { rosterEdit } from "@/lib/pay";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
@@ -822,6 +823,7 @@ function PtEditor({
     }
     setSaving(true);
     setErr(null);
+    const roster = rosterEdit(entered, stored);
     try {
       await patchPtSession(api, timezone, data.id, {
         // KNOWN GAP: upgrading 1on1 -> 2on1 needs a partner, and this screen has
@@ -833,12 +835,10 @@ function PtEditor({
         // A manual session's type changes on the Members panel instead, which
         // asks for the partner and their package.
         ...(manual ? {} : { session_type: sessionType }),
-        instructor_id: mainInstructorId,
-        instructor_pay_sgd: mainPay.trim() === "" ? null : Number(mainPay),
-        supporting_instructors: supporting.map((s) => ({
-          instructor_id: s.instructorId,
-          pay_sgd: s.pay.trim() === "" ? null : Number(s.pay),
-        })),
+        // Pay above all: it may have been set in Finance while this form was open.
+        instructor_id: roster.main,
+        instructor_pay_sgd: roster.mainPay,
+        supporting_instructors: roster.supporting,
         location_id: locationId,
         room_id: roomId,
         ...changedTimes(timezone, data, { date, startTime, endTime }),
