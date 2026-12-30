@@ -201,6 +201,9 @@ async function main() {
     for (const line of salesTable(recent, result.expected.revenueByMonth)) console.log(`  ${line}`)
     for (const problem of result.preflight.sales.problems) console.error(`  WRONG: ${problem}`)
     for (const w of result.preflight.workshopMoney) console.error(`DECIDE FIRST: ${w}`)
+    if (result.preflight.heldNoClasses.length > 0) {
+      console.error(`DECIDE FIRST: ${result.preflight.heldNoClasses.length} course(s), workshop(s) or ticket(s) with no day in Mindbody are still held, and came across as past purchases only: see the preflight`)
+    }
     console.log(
       `Preflight: ${result.preflight.noEmail.length} members with no email, ` +
         `${result.preflight.sharedEmails.length} shared emails, ` +

@@ -73,6 +73,37 @@ const promotionKey = (saleId: string, item: string) => `${shownSaleNumber(saleId
 const bySale = (a: SaleRow, b: SaleRow) =>
   dayNumber(a.soldAt) - dayNumber(b.soldAt) || Number(a.saleId) - Number(b.saleId) || a.description.localeCompare(b.description)
 
+/**
+ * Big Spenders has a line per payment, so one item paid three ways is three
+ * lines. The lines of one item in one sale are put back together where they add
+ * up to what one cost (`itemPrices`), in the order they come; two of the item
+ * are two lines still. Lines that make no whole number of items are left alone.
+ */
+export function mergePayments(sales: SaleRow[], itemPrices: Record<string, number>): SaleRow[] {
+  const keyOf = (s: SaleRow) => `${s.saleId}/${normaliseOptionName(s.description)}`
+  const lines = new Map<string, SaleRow[]>()
+  for (const s of sales) lines.set(`${s.clientId}/${keyOf(s)}`, [...(lines.get(`${s.clientId}/${keyOf(s)}`) ?? []), s])
+  return [...lines.values()].flatMap(mine => {
+    const price = itemPrices[keyOf(mine[0]!)]
+    if (mine.length < 2 || !price) return mine
+    const cents = (n: number) => Math.round(n * 100)
+    const whole = mine.filter(s => cents(s.total) === cents(price))
+    const items: SaleRow[] = [...whole]
+    let part: SaleRow | null = null
+    for (const s of mine) {
+      if (whole.includes(s)) continue
+      const sum: SaleRow = part ? { ...part, total: (cents(part.total) + cents(s.total)) / 100 } : { ...s }
+      if (Math.abs(cents(sum.total)) > Math.abs(cents(price))) return mine
+      part = sum
+      if (cents(sum.total) === cents(price)) {
+        items.push(sum)
+        part = null
+      }
+    }
+    return part ? mine : items
+  })
+}
+
 export function joinSales(input: {
   sales: SaleRow[]
   optionSales: OptionSaleRow[]
@@ -276,6 +307,7 @@ type PastSlot = {
   home: string | null
   id: string
   kind: string
+  sold: number
   from: number
   to: number
 }
@@ -401,7 +433,8 @@ export function pastPackages(input: {
     // and it is not history either: the member is owed it, so they are named.
     // A returned one is refunded, and is history whatever the register says.
     const left = register?.remaining != null && (register.remaining.unlimited || register.remaining.count > 0)
-    if (!returnedBy && register && left && dayNumber(register.expiration) >= dayNumber(today)) {
+    // One that books no class (`classes: false`) is history too, however much Mindbody shows left.
+    if (!returnedBy && entry.classes !== false && register && left && dayNumber(register.expiration) >= dayNumber(today)) {
       miss(sale, 'still live in the register, and on no package that came across')
       notes.push(
         `history purchases: ${memberNames.get(sale.clientId)} (${sale.clientId}) — "${sale.description}" sold ${isoDay(sale.soldAt)} for ${money(sale.total)} is still live in the register ` +
@@ -425,7 +458,9 @@ export function pastPackages(input: {
     taken.add(key)
 
     const run = register ?? heldAs(sale)
-    const expiry = run?.expiration ?? lastDay(sale.soldAt, entry)
+    const ends = run?.expiration ?? lastDay(sale.soldAt, entry)
+    // Nothing of it can be used here, so it does not run past the download.
+    const expiry = entry.classes === false && dayNumber(ends) > dayNumber(today) ? today : ends
     const catalogueId = catalogueIds[entry.name] ?? null
     const soldAt = zonedToInstant(sale.soldAt, tz).toISOString()
     // A sale that took money is a Purchase: provider-less, because it never
@@ -469,6 +504,7 @@ export function pastPackages(input: {
       home,
       id: row.id as string,
       kind: entry.kind,
+      sold: dayNumber(sale.soldAt),
       from: dayNumber(run?.activation ?? sale.soldAt),
       to: dayNumber(expiry),
     })

@@ -39,7 +39,7 @@ import type {
 } from './readers'
 import { withRosterWorkshops } from './roster-workshops'
 import { bookingCoder } from './booking-codes'
-import { joinSales } from './sales'
+import { joinSales, mergePayments } from './sales'
 import { checkSales, salesTable, type SalesCheck } from './sales-check'
 import { mapSchedule } from './schedule'
 import {
@@ -109,6 +109,8 @@ export type MindbodyReports = {
   salesByMonth?: Record<string, SaleTotals> | null
   /** Sale number → the client id the Sales report gives it: who bought a sale Big Spenders links to an id no member has. */
   saleClients?: Record<string, string> | null
+  /** What one of an item cost in each sale (`readItemPrices`): which Big Spenders lines are payments of one item. */
+  itemPrices?: Record<string, number> | null
   /** Members' birthdays, wherever a report gives one. */
   birthdays?: BirthdayRow[]
   /** How many members have an address, which is not imported. */
@@ -147,6 +149,8 @@ export type Preflight = {
   members: number
   /** Workshops nothing of which comes across that have sales or returns against them (`./workshop-money.ts`). */
   workshopMoney: string[]
+  /** Courses, workshops with no day and event tickets still held, which are no package here: who holds each, and what they paid. */
+  heldNoClasses: string[]
   /** Finance against the Sales report, month by month (`./sales-check.ts`). */
   sales: SalesCheck
   /** Autopays still live in Mindbody. The platform charges none of them: each is stopped there and re-signed here. */
@@ -373,6 +377,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     schedule: [],
     staffWithoutLogin: [],
     workshopMoney: [],
+    heldNoClasses: [],
     sales: { months: {}, problems: [], notes: [] },
     autopays: liveAutopays(reports.autopay),
   }
@@ -543,6 +548,15 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     if (email === owner) ownerId = staffId
   }
 
+  // An Admin sees everything, and Mindbody may have been told they left. Said, never acted on.
+  const inactiveAdmins = staffUsers.filter(s => {
+    if (s.role !== 'admin' || s.status !== 'active' || String(s.email).endsWith(PLACEHOLDER_DOMAIN)) return false
+    const listed = reports.phoneBook.filter(
+      p => p.email?.toLowerCase() === s.email || normaliseStaffName(p.name) === normaliseStaffName(String(s.name)),
+    )
+    return listed.length > 0 && !listed.some(p => p.active)
+  })
+
   /* ── The catalogue, and what members still hold of it (`./packages.ts`) ─── */
 
   const memberNames = new Map(reports.members.map(m => [m.id, memberName(m)]))
@@ -560,7 +574,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     renamed.set(line, (renamed.get(line) ?? 0) + 1)
     return { ...s, clientId: now }
   })
-  const sales = joinSales({ sales: saleRows, optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
+  const sales = joinSales({ sales: mergePayments(saleRows, reports.itemPrices ?? {}), optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
   const packages = mapPackages({
     holdings: reports.holdings,
     balances: reports.balances,
@@ -580,6 +594,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     staffIds,
   })
   preflight.notMigrated = packages.notMigrated
+  preflight.heldNoClasses = packages.heldNoClasses
   preflight.balances = packages.balances
 
   /* ── The timetable to come, and who is booked on it (`./schedule.ts`) ───── */
@@ -708,14 +723,19 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         workshopOptions,
         workshopSales: workshops.placedSales,
         holdings: reports.holdings,
-        packageSales: new Set([...packages.carried.values()].flat()),
+        packageSales: new Set([...packages.carried.values(), ...packages.addOnSales.values()].flat()),
         workshopPayroll: workshops.placedPayroll,
         codes,
       })
     : noHistory()
 
   preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedTerms(config.catalogue, reports)]
-  for (const [line, n] of renamed) preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
+  if (inactiveAdmins.length > 0) {
+    preflight.schedule.push(
+      `staff: ${inactiveAdmins.length} Admin(s) with a login are inactive in Mindbody: ${inactiveAdmins.map(s => `${s.name} <${s.email}>`).join(', ')}. They come across able to sign in: ask the studio whether each still should`,
+    )
+  }
+  for (const [line, n] of renamed)preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
   const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
   if (unjoined > 0) {
     preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)
@@ -740,6 +760,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     report: reports.salesByMonth ?? null,
     sold: sales.sold,
     carried: new Map([...packages.carried, ...history.carried, ...workshops.carried]),
+    addOnSales: packages.addOnSales,
     clientPackages: [...packages.clientPackages, ...history.clientPackages],
     bookings: workshops.bookings,
     nameOf: clientId => `${barcodeOf.get(clientId)} ${memberNames.get(barcodeOf.get(clientId)!)}`,
@@ -927,6 +948,16 @@ export function renderPreflight(p: Preflight): string {
     lines.push(`## DECIDE FIRST: money against a workshop that does not come across (${p.workshopMoney.length})`, '')
     lines.push('Members paid for these, and nothing of them is imported: no place, and no money in Finance. Decide with the studio whether each should be.', '')
     for (const w of p.workshopMoney) lines.push(`- ${w}`)
+    lines.push('')
+  }
+  if (p.heldNoClasses.length > 0) {
+    lines.push(`## DECIDE FIRST: courses, workshops and event tickets still held (${p.heldNoClasses.length})`, '')
+    lines.push(
+      'Mindbody has no day for these, and they never paid for an ordinary class, so nobody holds them here: as a package they would book any class. ' +
+        'Their sales are past purchases, so the money is in Finance in the month it was taken. Give each member their place by hand once the course or workshop is set up.',
+      '',
+    )
+    for (const h of p.heldNoClasses) lines.push(`- ${h}`)
     lines.push('')
   }
   lines.push(`## Members with no email (${p.noEmail.length})`, '')

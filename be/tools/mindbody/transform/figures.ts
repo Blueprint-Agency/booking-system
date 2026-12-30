@@ -201,7 +201,8 @@ export function figuresOf(archive: TenantArchive): Figures {
     if (amount !== 0) tally(figures.revenueByMonth, monthOf(at), amount)
   }
   for (const p of archive.rows.client_packages ?? []) {
-    if (p.complimentary !== true) earned(p.purchased_at, cents(p.amount_paid_sgd) + cents(p.cross_location_paid_sgd))
+    // An Add-On paid for on a plan given free is money, as Finance counts it.
+    earned(p.purchased_at, (p.complimentary === true ? 0 : cents(p.amount_paid_sgd)) + cents(p.cross_location_paid_sgd))
   }
   for (const b of archive.rows.bookings ?? []) if (b.kind === 'workshop') earned(b.booked_at, cents(b.amount_paid_sgd))
   for (const p of archive.rows.purchases ?? []) {

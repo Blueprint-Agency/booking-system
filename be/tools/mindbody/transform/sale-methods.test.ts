@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { validateConfig } from './config'
 import { mapStudio } from './mapper'
-import { readSaleClients, readSaleMethods } from './readers'
+import { readItemPrices, readSaleClients,readSaleMethods } from './readers'
 import { readReports } from './transform'
 import { readXlsxTable } from './xlsx'
 
@@ -60,6 +60,15 @@ test('sale methods: a paid line with no method is refused, not read as some meth
 test('sale methods: a workbook that is not the Sales report is refused by name', () => {
   const table = [['Client', 'Total']].map(cells => ({ cells, links: cells.map(() => null) }))
   assert.throws(() => readSaleMethods(table), /Sales \(detail\).*Payment Method/)
+})
+
+test('item prices: what one of each item cost, however many payments it was paid by', async () => {
+  const prices = readItemPrices(await readXlsxTable(readFileSync(WORKBOOK)))
+  assert.equal(prices['25003/unlimited 3'], 200, 'paid 50 and 150')
+  assert.equal(prices['15001/class pack - bundle of 5'], 120)
+  // One option at two prices in one sale: neither is the price of one.
+  const rows = [['Sale ID', 'Item name', 'Item Total', 'Total Paid w/ Payment Method'], ['7', 'Pack', '5', '5'], ['7', 'Pack', '6', '6']]
+  assert.deepEqual(readItemPrices(rows.map(cells => ({ cells, links: cells.map(() => null) }))), {})
 })
 
 test('sale clients: each sale number with the one client the report names; a sale it names two for is left out', async () => {

@@ -190,7 +190,7 @@ export function mapHistory(input: {
    * because it is the fallback, then every past purchase in the order they were
    * bought. `paidBy` reads it.
    */
-  const packagesByOption = new Map<string, { id: string; kind: string; from: number; to: number; trainer?: string | null }[]>()
+  const packagesByOption = new Map<string, { id: string; kind: string; sold: number; from: number; to: number; trainer?: string | null }[]>()
   // A plan sold once per Location is one slot per Location (`…@<Location>`), as the live packages are keyed.
   const optionSlot = (clientId: string, entry: CatalogueEntry, home: string | null) =>
     `${clientId}/${entry.migrate !== 'skip' && entry.kind === 'trial' ? 'trial' : entry.name}${home ? `@${home}` : ''}`
@@ -206,6 +206,7 @@ export function mapHistory(input: {
     slot.push({
       id: packageId,
       kind: String(row.kind),
+      sold: dayNumber(localDateOf(new Date(String(row.purchased_at)), tz)),
       from: run?.from ?? -Infinity,
       to: run?.to ?? Infinity,
       trainer: (row.bound_instructor_id as string | null | undefined) ?? null,
@@ -241,7 +242,7 @@ export function mapHistory(input: {
     notes.push(...past.notes)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
-      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, from: s.from, to: s.to }])
+      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }])
     }
   }
 
@@ -265,7 +266,10 @@ export function mapHistory(input: {
     // is no answer at all — the seat names no package rather than a guess.
     const covering = held.filter(h => Number.isFinite(h.from) && day >= h.from && day <= h.to)
     const elsewhere = (h: (typeof held)[number]) => instructorId !== null && h.trainer != null && h.trainer !== instructorId
-    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from))
+    // Pausing a plan moves its start, and Mindbody keeps only the last one: a day
+    // since it was sold and before it ended was its own too, the latest sold first.
+    const sinceSold = held.filter(h => day >= h.sold && day <= h.to).sort((a, b) => b.sold - a.sold)[0]
+    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from)) ?? sinceSold
   }
 
   /* ── Past classes: the schedule report, and any session only the roster has ─ */
@@ -499,13 +503,34 @@ export function mapHistory(input: {
    * report says a visit ended in a late cancel or a no-show; for anything else
    * the roster's Status is what tells a visit the studio marked from a seat
    * nobody ever marked (the report's own rows on the day of the download).
+   *
+   * Asked of the visit's own class: a member can have a row on another at the
+   * same minute, cancelled for this one. Two rows on one class are the one that
+   * says most, a visit made before anything else.
    */
-  const rosterStatus = new Map<string, string>()
-  for (const r of input.roster) if (r.status) rosterStatus.set(`${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`, r.status)
-  const statusOf = (v: AttendanceRow) =>
-    v.fromFlags && outcomeOf(v.status) === 'attended'
-      ? (rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`) ?? v.status)
-      : v.status
+  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
+  // One appointment has several names ("PT", "Personal Training / PT").
+  const nameOfVisit = (description: string) => {
+    const name = normaliseClassName(description)
+    return lookups.ptNames.has(name) ? 'pt' : name
+  }
+  /** Day, time and member → class → the status that says most. */
+  const rosterStatus = new Map<string, Map<string, string>>()
+  for (const r of input.roster) {
+    if (!r.status) continue
+    const key = `${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`
+    const at = rosterStatus.get(key) ?? new Map<string, string>()
+    const name = nameOfVisit(r.description)
+    const had = at.get(name)
+    if (had === undefined || strength[outcomeOf(r.status)] < strength[outcomeOf(had)]) at.set(name, r.status)
+    rosterStatus.set(key, at)
+  }
+  const statusOf = (v: AttendanceRow) => {
+    if (!v.fromFlags || outcomeOf(v.status) !== 'attended') return v.status
+    const at = rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`)
+    // Under another name on the roster, and the only row there: the same visit.
+    return at?.get(nameOfVisit(v.description)) ?? (at?.size === 1 ? [...at.values()][0]! : v.status)
+  }
 
   const settle = (args: {
     key: string
@@ -600,7 +625,6 @@ export function mapHistory(input: {
    * visit they turned up for. So the strongest outcome sorts first and the rest
    * fall away behind it.
    */
-  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
   const visits = input.attendance
     .map(v => {
       const status = statusOf(v)
