@@ -9,13 +9,15 @@
 import { now as clockNow } from '../../lib/clock'
 import { evaluateCancellation } from '../policy/evaluate-cancellation'
 import type { ClassBookingRow } from './list'
-import { settleCancel } from './refund-outcome'
+import { packageEndedBy, settleCancel } from './refund-outcome'
 
 interface CancelPreview {
   /** A Late cancel, the credit kept: inside the class's window, and the studio had not moved the class. */
   late: boolean
   /** Whether the credits spent come back to the package. */
   creditBack: boolean
+  /** They would come back to a package already over, and so can't be used. */
+  packageEnded: boolean
   /** Credits the booking spent — 0 on an Unlimited Plan. */
   credits: number
   /** Paid for by an Unlimited Plan: nothing to return either way. */
@@ -53,6 +55,7 @@ export async function previewMemberClassCancel(
   return {
     late: !evaluation.wasWithinWindow && !booking.classMoved,
     creditBack: refundFired,
+    packageEnded: refundFired && packageEndedBy(booking.packageExpiresAt, now),
     credits: booking.creditsUsed,
     unlimited: booking.wasUnlimited,
   }

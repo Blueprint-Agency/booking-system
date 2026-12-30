@@ -17,7 +17,9 @@ import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
+import { clientPackages } from '../../db/schema/packages'
 import type { RefundOutcome } from '../../db/enums'
+import { packageEndedBy } from '../bookings/refund-outcome'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
@@ -46,6 +48,8 @@ export async function sendStudioCancelledBookingEmail(
         kind: bookings.kind,
         source: bookings.source,
         used: bookings.creditsOrSessionsUsed,
+        cancelledAt: bookings.cancelledAt,
+        packageExpiresAt: clientPackages.expiresAt,
         clientId: clients.id,
         clientName: clients.name,
         clientEmail: clients.email,
@@ -56,6 +60,7 @@ export async function sendStudioCancelledBookingEmail(
       })
       .from(bookings)
       .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+      .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
       .leftJoin(classes, eq(classes.id, bookings.classId))
       .leftJoin(classTypes, eq(classTypes.id, classes.classTypeId))
       .leftJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
@@ -77,7 +82,14 @@ export async function sendStudioCancelledBookingEmail(
         title: isClass ? (row.className ?? 'Your class') : row.ptInstructorName || 'your instructor',
         date: startsAt ? (await sessionTimeFormat(tenantId)).format(startsAt) : '',
         refund_line:
-          row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : studioCancelLine(row.kind, input.refundOutcome, row.used ?? 0),
+          row.source === 'classpass'
+            ? CLASSPASS_CANCEL_LINE
+            : studioCancelLine(
+                row.kind,
+                input.refundOutcome,
+                row.used ?? 0,
+                isClass && packageEndedBy(row.packageExpiresAt, row.cancelledAt),
+              ),
       },
     })
   } catch (err) {

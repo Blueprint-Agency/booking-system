@@ -82,12 +82,12 @@ export function CancelBookingDialog({
     setCancelling(true);
     let outcome: CancelOutcome;
     try {
-      const res = await api.del<{ refund_outcome: string; refund_fired: boolean }>(
+      const res = await api.del<{ refund_outcome: string; refund_fired: boolean; package_ended?: boolean }>(
         `/me/bookings/${booking.booking_id}`,
       );
       const late = preview?.late || isLate(booking.cancel_deadline);
       outcome = {
-        ...classCancelResult(res.refund_outcome, booking.credits_used, late),
+        ...classCancelResult(res.refund_outcome, booking.credits_used, late, res.package_ended),
         cancelled: true,
         stale: false,
       };
@@ -131,8 +131,8 @@ export function CancelBookingDialog({
           </p>
           <div
             className={
-              // Amber whenever the credit stays spent: late, or over the cap.
-              preview && !preview.unlimited && (preview.late || !preview.credit_back)
+              // Amber whenever the credit is no more use: late, over the cap, or its package over.
+              preview && !preview.unlimited && (preview.late || !preview.credit_back || preview.package_ended)
                 ? "mt-4 rounded-xl bg-warning/10 p-3 text-sm font-medium text-ink"
                 : "mt-4 rounded-xl bg-ink/[0.04] p-3 text-sm text-ink"
             }

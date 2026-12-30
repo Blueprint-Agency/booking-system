@@ -21,6 +21,7 @@ import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { classCancelWindow } from '../policy/cancel-window'
 import { cancellationRecord, summarizeCancellation, type CancellationSummary } from './cancellation-summary'
+import { packageEndedBy } from './refund-outcome'
 
 interface NamedRef {
   id: string
@@ -53,6 +54,8 @@ export interface ClassBookingRow {
   classMoved: boolean
   /** The package that paid; null when none did. */
   clientPackageId: string | null
+  /** When that package ends, or ended; null when it does not say, or none paid. */
+  packageExpiresAt: Date | null
   /** `classpass`: made on ClassPass, so cancelled there, not here. */
   source: BookingSource
 }
@@ -73,6 +76,7 @@ const baseSelect = {
   creditsUsed: bookings.creditsOrSessionsUsed,
   clientPackageId: bookings.clientPackageId,
   packageKind: clientPackages.kind,
+  packageExpiresAt: clientPackages.expiresAt,
   checkInState: bookings.checkInState,
   state: bookings.state,
   qrToken: bookings.qrToken,
@@ -97,6 +101,7 @@ type Raw = {
   creditsUsed: number | null
   clientPackageId: string | null
   packageKind: string | null
+  packageExpiresAt: Date | null
   checkInState: string
   state: string
   qrToken: string
@@ -129,6 +134,7 @@ function toRow(r: Raw, windowHours: number): ClassBookingRow {
     cancelDeadline: r.classMovedAt ? r.startsAt : new Date(r.startsAt.getTime() - windowHours * HOUR_MS),
     classMoved: r.classMovedAt !== null,
     clientPackageId: r.clientPackageId,
+    packageExpiresAt: r.packageExpiresAt,
     source: r.source,
   }
 }
@@ -219,6 +225,7 @@ export async function listCancelledClassBookings(
         kind: 'class',
         refundOutcome: r.refundOutcome,
         creditsUsed: row.creditsUsed,
+        packageEnded: packageEndedBy(row.packageExpiresAt, r.bookingCancelledAt),
         bookingCancelledAt: r.bookingCancelledAt,
         record: cancellationRecord({
           source: r.recordSource,

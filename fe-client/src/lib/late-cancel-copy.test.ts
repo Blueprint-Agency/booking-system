@@ -77,6 +77,26 @@ test("CXL-43 the dialog says what the preview says: back, over the cap, or an Un
   assert.doesNotMatch(unlimited, /credit won't be returned/);
 });
 
+test("CXL-86 a credit that comes back to a package that has ended is said to be no use, before the cancel and after", () => {
+  assert.equal(
+    classCancelNotice(capOff, false, preview({ package_ended: true }), true),
+    "The studio changed the time, so you can cancel free until it starts. " +
+      "Your 1 credit goes back to a package that has ended, so you can't use it again.",
+  );
+  assert.equal(
+    classCancelNotice(capOff, false, preview({ credits: 2, package_ended: true })),
+    "Your 2 credits go back to a package that has ended, so you can't use them again.",
+  );
+  assert.deepEqual(classCancelResult("credit_returned", 1, false, true), {
+    tone: "warn",
+    text: "Booking cancelled · 1 credit returned, but its package has ended, so you can't use it.",
+  });
+  assert.equal(
+    classCancelResult("credit_returned", 2, false, true).text,
+    "Booking cancelled · 2 credits returned, but their package has ended, so you can't use them.",
+  );
+});
+
 test("CXL-42 with the cap off nothing mentions a cap", () => {
   const sentences = [
     classBookingPolicy(capOff),

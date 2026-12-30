@@ -22,7 +22,8 @@ import { sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
 import { classCancelWindow } from '../policy/cancel-window'
-import { staffCancelPreview, type StaffCancelPreview } from './staff-cancel-preview'
+import { packageEndedBy } from './refund-outcome'
+import { staffCancelPreview,type StaffCancelPreview } from './staff-cancel-preview'
 import type { BookingSource, CancellationSource } from '../../db/enums'
 import {
   cancellationRecord,
@@ -84,6 +85,7 @@ type Raw = {
   credits_used: number | null
   package_name: string | null
   package_kind: string | null
+  package_expires_at: string | Date | null
   code: string
   source: BookingSource
   booked_at: string | Date
@@ -148,6 +150,7 @@ export async function listCancelledMemberBookings(
         kind: raw.kind,
         refundOutcome: raw.refund_outcome,
         creditsUsed: raw.credits_used ?? 0,
+        packageEnded: raw.kind === 'class' && packageEndedBy(toDate(raw.package_expires_at), toDate(raw.cancelled_at)),
         bookingCancelledAt: toDate(raw.cancelled_at),
         record: cancellationRecord({
           source: raw.record_source,
@@ -316,6 +319,7 @@ async function readBookings(
       b.credits_or_sessions_used as credits_used,
       coalesce(cpk.name, ppk.name) as package_name,
       cp.kind as package_kind,
+      cp.expires_at as package_expires_at,
       b.code,
       b.source,
       b.booked_at,
