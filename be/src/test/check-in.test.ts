@@ -528,6 +528,59 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.equal(off.body.error, 'session_cancelled')
   })
 
+  test('CXL-83 cancelling a class people are checked in to is refused until staff acknowledge it, and then who was checked in stays on record', async () => {
+    const cancel = async (who: Staff, audience: 'admin' | 'instructor', classId: string, body?: unknown) => {
+      const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/cancel`, {
+        method: 'POST',
+        headers: { ...who.headers, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      return { status: res.status, body: (await res.json()) as any }
+    }
+    for (const audience of ['admin', 'instructor'] as const) {
+      const actor = audience === 'admin' ? adminAtOne : teacherAtOne
+      const reason = audience === 'admin' ? {} : { reason: 'The aircon broke' }
+      const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
+      const here = await book(await member(one, `Here ${audience}`), classId)
+      const absent = await book(await member(one, `Absent ${audience}`), classId)
+      await moveClass(classId, -20 * MINUTE)
+      assert.equal((await tick(adminAtOne, here.bookingId, true)).status, 200)
+
+      const refused = await cancel(actor, audience, classId, reason)
+      assert.equal(refused.status, 409, JSON.stringify(refused.body))
+      assert.equal(refused.body.error, 'class_has_check_ins')
+      assert.equal(refused.body.checked_in, 1)
+      assert.match(refused.body.message, /1 member is checked in/)
+      const [still] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+      assert.equal(still?.lifecycle, 'active')
+      assert.equal((await bookingRow(here.bookingId)).checkInState, 'attended')
+      assert.equal((await bookingRow(absent.bookingId)).state, 'confirmed')
+
+      const done = await cancel(actor, audience, classId, { ...reason, allow_checked_in: true })
+      assert.equal(done.status, 200, JSON.stringify(done.body))
+      assert.equal(done.body.refunded_count, 2)
+      assert.equal((await bookingRow(here.bookingId)).refundOutcome, 'credit_returned')
+
+      const detail = await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, { headers: adminAtOne.headers })
+      const { cancelled_bookings } = (await detail.json()) as any
+      const row = (id: string) => cancelled_bookings.find((b: any) => b.booking_id === id)
+      assert.ok(row(here.bookingId).checked_in_at, 'the class still says who had been checked in')
+      assert.equal(row(absent.bookingId).checked_in_at, null)
+
+      const [audit] = await harness.db
+        .select()
+        .from(schema.auditLog)
+        .where(sql`${schema.auditLog.targetId} = ${classId} AND ${schema.auditLog.action} LIKE '%/cancel'`)
+      assert.deepEqual((audit?.payload as any).detail, { allow_checked_in: true, checked_in: 1 })
+    }
+
+    // Nobody checked in: nothing to acknowledge, started or not.
+    const empty = await addClass(one, 5 * MINUTE, teacherAtOne)
+    await book(await member(one, 'Nobody Ticked'), empty)
+    await moveClass(empty, -20 * MINUTE)
+    assert.equal((await cancel(adminAtOne, 'admin', empty)).status, 200)
+  })
+
   test("CHK-20 another studio's code resolves to nothing, and touches nothing", async () => {
     const ivy = await member(one, 'Ivy Elsewhere')
     const { bookingId, qrToken, code } = await book(ivy, await addClass(one, 5 * MINUTE, teacherAtOne))

@@ -14,6 +14,7 @@ import {
   clients,
   bookings,
   cancellations,
+  checkIns,
   clientPackages,
   classPackages,
   ptPackages,
@@ -60,6 +61,8 @@ export interface ClassCancelledBooking {
   bookingId: string
   client: NamedRef
   creditsUsed: number
+  /** When they had been checked in, on a class cancelled while they were there. */
+  checkedInAt: Date | null
   cancellation: CancellationSummary
 }
 
@@ -301,9 +304,11 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       wasWithinCap: cancellations.wasWithinCap,
       cancelledAt: cancellations.cancelledAt,
       staffName: staffUsers.name,
+      checkedInAt: checkIns.checkedInAt,
     })
     .from(bookings)
     .innerJoin(clients, eq(clients.id, bookings.clientId))
+    .leftJoin(checkIns, and(eq(checkIns.tenantId, bookings.tenantId), eq(checkIns.bookingId, bookings.id)))
     .leftJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
     .leftJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, cancellations.cancelledByStaffId)))
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, classId), eq(bookings.state, 'cancelled')))
@@ -312,6 +317,7 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       bookingId: r.bookingId,
       client: { id: r.clientId, name: r.clientName ?? 'Member' },
       creditsUsed: r.creditsUsed ?? 0,
+      checkedInAt: r.checkedInAt,
       cancellation: summarizeCancellation({
         kind: 'class',
         refundOutcome: r.refundOutcome,

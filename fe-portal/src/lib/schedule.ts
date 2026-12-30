@@ -125,6 +125,8 @@ export interface ScheduleClassAttendee {
 export interface ScheduleClassCancelled extends StaffCancellation {
   booking_id: string;
   client: NamedRef;
+  /** Set when the class was cancelled with them checked in. */
+  checked_in_at?: string | null;
 }
 
 export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
@@ -425,8 +427,35 @@ export function classCancelLines(role: "admin" | "instructor", booked: number, w
   ];
 }
 
-export function cancelClass(api: Api, classId: string): Promise<unknown> {
-  return api.post(`/portal/admin/schedule/classes/${classId}/cancel`);
+/**
+ * Cancel a class. `checkedIn` is the count staff were just shown
+ * (`checkedInRefusal`): it says they are cancelling anyway.
+ */
+export function cancelClass(
+  api: Api,
+  classId: string,
+  { role, reason, checkedIn }: { role: "admin" | "instructor"; reason: string; checkedIn: number | null },
+): Promise<unknown> {
+  return api.post(`/portal/${role}/schedule/classes/${classId}/cancel`, {
+    ...(role === "instructor" ? { reason } : {}),
+    ...(checkedIn ? { allow_checked_in: true } : {}),
+  });
+}
+
+/** How many are checked in to a started class the cancel was refused for, or null for any other error. */
+export function checkedInRefusal(err: unknown): number | null {
+  if (!(err instanceof ApiError)) return null;
+  const body = err.body as { error?: string; checked_in?: number } | null;
+  return body?.error === "class_has_check_ins" ? (body.checked_in ?? 1) : null;
+}
+
+/** What staff confirm before cancelling a class people are checked in to. */
+export function checkedInCancelLines(role: "admin" | "instructor", checkedIn: number): string[] {
+  return [
+    `This class has started and ${checkedIn === 1 ? "1 member is" : `${checkedIn} members are`} checked in.`,
+    "They get their credits back, as everyone booked does.",
+    role === "instructor" ? "You will not be owed pay for this class." : "The instructor will not be owed pay for this class.",
+  ];
 }
 
 /**

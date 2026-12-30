@@ -28,7 +28,7 @@ import { timetableRoutes } from '../timetable-read'
  * Those routes are written once, with the surface named where they mount (the
  * Instructor's mount is `../instructor/schedule.ts`, where each carries its
  * Instructor Permission). What stays in this file only an Admin may do: the class
- * and private session detail, editing a class, cancelling a class (no body: an
+ * and private session detail, editing a class, cancelling a class (no reason: an
  * Instructor's needs a reason), cancelling a workshop, and reading, extending,
  * ending and setting the Package rule of a Class Series.
  */
@@ -124,8 +124,12 @@ const app = new Hono()
   .post('/classes/:id/cancel', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')
-    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId })
+    // The body is optional: a cancel nobody has to be asked about sends none.
+    const body: { allow_checked_in?: unknown } | null = await c.req.json().catch(() => null)
+    const allowCheckedIn = body?.allow_checked_in === true
+    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId, allowCheckedIn })
     c.set('auditTarget', { table: 'classes', id })
+    if (allowCheckedIn) c.set('auditDetail', { allow_checked_in: true, checked_in: res.checkedInCount })
     return c.json({ total_bookings: res.totalBookings, refunded_count: res.refundedCount })
   })
   .post('/workshops/:id/cancel', zValidator('param', idParam), async c => {

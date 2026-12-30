@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert";
-import { CLASS_CANCEL_CONFIRM, changedTimes, classCancelLines, scheduleErrorMessage, fetchCorporateSession, patchClass } from "./schedule";
+import {
+  CLASS_CANCEL_CONFIRM,
+  cancelClass,
+  changedTimes,
+  checkedInCancelLines,
+  checkedInRefusal,
+  classCancelLines,
+  scheduleErrorMessage,
+  fetchCorporateSession,
+  patchClass,
+} from "./schedule";
 import { atLocalTime } from "./local-day";
 import { seriesErrorMessage } from "./series";
 import { manualSessionErrorMessage } from "./pt-manual";
@@ -125,6 +135,33 @@ test("CXL-72 the cancel-class dialog counts who is booked and waiting, and says 
   assert.strictEqual(classCancelLines("instructor", 1, 0).at(-1), "This can't be undone. All admins are told.");
   // Nobody booked: no credits to speak of.
   assert.deepStrictEqual(classCancelLines("admin", 0, 0), ["Nobody is booked on it.", "This can't be undone."]);
+});
+
+test("CXL-84 cancelling a started class with people checked in says how many, that credits go back and that the instructor is not owed, and only then acknowledges it", async () => {
+  const refused = new ApiError(409, { error: "class_has_check_ins", checked_in: 3 });
+  assert.strictEqual(checkedInRefusal(refused), 3);
+  assert.strictEqual(checkedInRefusal(new ApiError(409, { error: "class_completed" })), null);
+  assert.deepStrictEqual(checkedInCancelLines("admin", 3), [
+    "This class has started and 3 members are checked in.",
+    "They get their credits back, as everyone booked does.",
+    "The instructor will not be owed pay for this class.",
+  ]);
+  assert.deepStrictEqual(checkedInCancelLines("instructor", 1), [
+    "This class has started and 1 member is checked in.",
+    "They get their credits back, as everyone booked does.",
+    "You will not be owed pay for this class.",
+  ]);
+
+  const sent: unknown[] = [];
+  const api = { post: async (path: string, body: unknown) => void sent.push([path, body]) } as unknown as Api;
+  await cancelClass(api, "c1", { role: "admin", reason: "", checkedIn: null });
+  await cancelClass(api, "c1", { role: "admin", reason: "", checkedIn: 3 });
+  await cancelClass(api, "c1", { role: "instructor", reason: "unwell", checkedIn: 3 });
+  assert.deepStrictEqual(sent, [
+    ["/portal/admin/schedule/classes/c1/cancel", {}],
+    ["/portal/admin/schedule/classes/c1/cancel", { allow_checked_in: true }],
+    ["/portal/instructor/schedule/classes/c1/cancel", { reason: "unwell", allow_checked_in: true }],
+  ]);
 });
 
 test("SCH-95 moving a class past the end of a package that paid for a seat asks staff once, and saves again only on yes", async () => {

@@ -57,6 +57,7 @@ export const ERROR_CODES = {
   class_cancelled: 'class_cancelled',
   class_completed: 'class_completed',
   class_full: 'class_full',
+  class_has_check_ins: 'class_has_check_ins',
   class_not_active: 'class_not_active',
   class_not_found: 'class_not_found',
   class_not_full: 'class_not_full',

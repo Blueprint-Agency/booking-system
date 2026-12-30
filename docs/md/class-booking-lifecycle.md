@@ -189,6 +189,11 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
 
 `POST /portal/admin/schedule/classes/:id/cancel`. One transaction:
 1. Lock class `FOR UPDATE` (G10); assert `lifecycle='active'`; else idempotent 200/409.
+   A class that has ended is refused `409 class_completed`. One that has **started with members
+   checked in** is refused `409 class_has_check_ins { message, checked_in }` until the request
+   carries `allow_checked_in: true`: the dialog first says how many are checked in, that they get
+   their credits back, and that the instructor is not owed for a cancelled class. The same holds
+   for the main instructor's own cancel.
 2. Set `lifecycle='cancelled'`, `cancelled_at`, `cancelled_by_staff_id`.
 3. For each `confirmed` booking:
    - Return `creditsOrSessionsUsed` to its package (skip if 0 / unlimited → `n_a`).
@@ -196,7 +201,9 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
    - Insert `cancellations` (`source='admin'`, `refundFired = creditsUsed>0`).
 4. After commit, email each member whose booking was cancelled, and each member still on the
    class's waitlist. No Inbox item is written: there is no admin Inbox (`admin-restructure.md §13`).
-5. (G8) `auditLog`.
+5. (G8) `auditLog`, with `{ allow_checked_in, checked_in }` when it was acknowledged. The
+   `check_ins` rows are kept, so the cancelled class's list still says who had checked in and when
+   (`cancelled_bookings[].checked_in_at`).
 
 Admin cancel bypasses window/cap entirely (always full refund).
 
