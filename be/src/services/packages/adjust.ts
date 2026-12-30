@@ -20,7 +20,7 @@ import { saleLine } from '../billing/purchase-lines'
 import { openPurchase } from '../billing/purchases'
 import { deliverStaffSale } from '../billing/webhook-handler'
 import { tenantTimezone } from '../tenants/tenants'
-import { ADD_ON_ATTACHED_REASON, ADD_ON_REMOVED_REASON, keepAddOnSale, keepSaleLocations } from './add-on-sale'
+import { ADD_ON_ATTACHED_REASON, ADD_ON_REMOVED_REASON, holdAddOnSales, keepAddOnSale, keepSaleLocations } from './add-on-sale'
 import { isVoided, lockPackages, recordAdjustment, type Tx } from './ledger'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { activationExpiry, computeActive } from './validity'
@@ -223,6 +223,7 @@ export async function setCrossLocationAddOn(
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
+    await holdAddOnSales(tx, input.tenantId, [input.clientPackageId])
     // Held, so pressing Save twice is one sale and then a correction to the same amount.
     const pkg = await heldEditablePackage(tx, input)
     // Only an Unlimited Plan has a Home Location to extend.
@@ -356,6 +357,7 @@ export async function setHomeLocation(input: SetHomeLocationInput): Promise<Clie
     )
     const wasAt = new Map(live.map(p => [p.id, p.locationId]))
 
+    await holdAddOnSales(tx, input.tenantId, move.moveIds)
     await tx
       .update(clientPackages)
       .set({ locationId: input.locationId })

@@ -7,7 +7,7 @@
  * until the Add-On comes off and `sold_add_on_sgd` after; or on a Purchase of
  * its own, bought by the member or recorded by staff.
  */
-import { and, desc, eq, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, ne, or, sql } from 'drizzle-orm'
 import { purchases, stripePayments } from '../../db/schema/ledger'
 import { clientPackages } from '../../db/schema/packages'
 import { toCents, toSgd } from '../../shared/money'
@@ -31,6 +31,20 @@ const ownSales = (tenantId: string, planId: string) =>
       where ${stripePayments.tenantId} = ${tenantId} and ${stripePayments.clientPackageId} = ${planId}
     )`,
   )
+
+/**
+ * Hold the Add-Ons sold for these plans, before the plans themselves: a Refund
+ * of one holds its Purchase and then takes it off the plan, so an edit that held
+ * the plan first and wrote the sale after could deadlock with it.
+ */
+export async function holdAddOnSales(tx: Tx, tenantId: string, planIds: readonly string[]): Promise<void> {
+  await tx
+    .select({ id: purchases.id })
+    .from(purchases)
+    .where(or(...planIds.map(planId => ownSales(tenantId, planId))))
+    .orderBy(purchases.id)
+    .for('update')
+}
 
 /**
  * Before the plan's column changes, write down what it said about the sale: on
