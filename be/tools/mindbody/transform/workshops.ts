@@ -464,7 +464,26 @@ export function mapWorkshops(input: {
     // download — its last past day within a run's gap of a day to come — is the
     // workshop to come, not a past one: its places are the holdings' and not
     // its sales' twice over.
-    const heldRuns = runsOf(occurrencesOf(w.category, w.name, startsAt => startsAt <= asOf))
+    // Read off the roster, a category may be a teacher's own: days with no name in common were different workshops.
+    const heldRuns = runsOf(occurrencesOf(w.category, w.name, startsAt => startsAt <= asOf)).flatMap(run => {
+      if (w.classNames.length < 2 || titleOfRun([...run.values()].flatMap(d => d.titles)) !== null) return [run]
+      const byTitle = new Map<string, Map<string, Occurrence>>()
+      for (const [key, day] of run) {
+        const title = titleOfRun(day.titles) ?? ''
+        byTitle.set(title, (byTitle.get(title) ?? new Map<string, Occurrence>()).set(key, day))
+      }
+      return [...byTitle.values()]
+    })
+    // What each run's visits were paid by, to tell which of them a sale was for.
+    const paidOn = new Map(
+      w.classNames.length < 2
+        ? []
+        : heldRuns.map(run => {
+            const days = new Set([...run.values()].flatMap(d => [...d.names].map(n => visitKey(d.date, d.start, n))))
+            return [run, new Set(input.attendance.filter(v => days.has(visitKey(v.date, v.start, v.description))).map(v => normaliseOptionName(v.option)))] as const
+          }),
+    )
+    const onAnother = (run: Map<string, Occurrence>, option: string) => [...paidOn].some(([other, options]) => other !== run && options.has(option))
     const lastOf = (run: Map<string, Occurrence>) => Math.max(...[...run.values()].map(d => dayNumber(d.date)))
     const going =
       heldRuns.at(-1) && firstToCome !== null && firstToCome - lastOf(heldRuns.at(-1)!) <= RUN_GAP_DAYS ? heldRuns.pop()! : null
@@ -516,13 +535,18 @@ export function mapWorkshops(input: {
       const salesOf = (clientId: string) =>
         input.sales.sold.filter(j => {
           const sold = dayNumber(j.sale.soldAt)
+          const option = normaliseOptionName(j.sale.description)
+          const paidHere = paidOn.get(run)?.has(option) ?? false
+          if (!paidHere && onAnother(run, option)) return false
+          // An option only this run was paid by is this run's, however long before it was sold.
+          const onlyHere = paidHere && !onAnother(run, option)
           return (
             j.sale.clientId === clientId &&
             // An option two workshops were sold by: its sale is on one place, once.
             !placedSales.has(j) &&
             made.tierOf.has(normaliseOptionName(j.sale.description)) &&
             sold <= lastDay &&
-            (heldBefore === null || sold > heldBefore) &&
+            (heldBefore === null || onlyHere || sold > heldBefore) &&
             !(later && forLater(j, lastDay))
           )
         })

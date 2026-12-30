@@ -161,6 +161,30 @@ test('a class off the schedule that only one category s own options paid for is 
   assert.deepEqual(mixed.workshops.find((x: { category: string }) => x.category === 'Teacher Ivy').classNames, ['Happy Hips Workshop'])
 })
 
+test('two workshops of one category weeks apart, with nothing in common in their names, are two; a place bought ahead is on its own', async () => {
+  const reports = await withTeachersOwn()
+  const hips = (d: { date: ReturnType<typeof day>; description: string }) => (d.description === 'Happy Hips Workshop' ? { date: day(3, 21) } : {})
+  const close = {
+    ...reports,
+    roster: reports.roster.map(r => ({ ...r, ...hips(r as never) })),
+    attendance: reports.attendance.map(a => ({ ...a, ...hips(a as never) })),
+    // Both bought before the first of the two.
+    sales: reports.sales.map(s => (s.description === 'Hips (1 Day)' ? { ...s, soldAt: day(3, 3) } : s)),
+  } as MindbodyReports
+  const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  config.history = { from: '2026-01-01', purchases: true }
+  config.workshopCategories.push('Teacher Ivy')
+  config.workshops.push(filled(close).workshops.find((x: { category: string }) => x.category === 'Teacher Ivy'))
+  const { archive, ids, preflight } = mapStudio(close, validateConfig(config), TENANT)
+  const on = (name: string) => {
+    const row = archive.rows.workshops!.find(x => x.name === name)!
+    return archive.rows.bookings!.filter(b => b.workshop_id === row.id).map(b => [b.client_id, b.amount_paid_sgd]).sort()
+  }
+  assert.deepEqual(on('Back Care Workshop'), [[ids.clients![JANE], '60.00'], [ids.clients![RICK], '60.00']].sort())
+  assert.deepEqual(on('Happy Hips Workshop'), [[ids.clients![JANE], '45.00'], [ids.clients![KIM], '45.00']].sort())
+  assert.deepEqual(preflight.sales.problems, [])
+})
+
 test('an option of a workshop off the schedule that also paid for one still on it is a room type of both', async () => {
   const reports = await withTeachersOwn()
   const lake = { ...reports.schedule[0]!, serviceCategory: 'Lake Workshop', description: 'Lake Workshop', date: day(4, 11), start: { hour: 9, minute: 0 }, end: { hour: 10, minute: 0 } }
