@@ -305,6 +305,7 @@ export interface ManualSessionState {
   lifecycle: "active" | "cancelled";
   session_type: PtSessionType;
   clients: { id: string; name: string; is_requester: boolean }[];
+  ends_at?: string;
 }
 
 /** Staff put it on the Schedule with no member request behind it. */
@@ -312,8 +313,9 @@ export function isManual(s: Pick<ManualSessionState, "origin">): boolean {
   return s.origin === "portal";
 }
 
-/** A manual session still on, with a seat its type holds and nobody fills. */
-export function canAddMember(s: ManualSessionState): boolean {
+/** A manual session still on and not over (`session_ended`), with a seat its type holds and nobody fills. */
+export function canAddMember(s: ManualSessionState, now: Date = new Date()): boolean {
+  if (s.ends_at && new Date(s.ends_at) <= now) return false;
   return isManual(s) && s.lifecycle === "active" && s.clients.length < seatLimit(s.session_type);
 }
 

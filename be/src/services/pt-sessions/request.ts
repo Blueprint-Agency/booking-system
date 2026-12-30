@@ -187,8 +187,11 @@ export async function submitPtRequest(
     if ((pkg.remaining ?? 0) < cost) throw new ConflictError('insufficient_pt_credit')
 
     // The request waits as many calendar days as the window reaches ahead, at
-    // the same time of day on the studio's clock.
-    const expiresAt = plusCalendarDays(timezone, now, window.maxDays)
+    // the same time of day on the studio's clock — but never past the end of the
+    // package it holds sessions of: it could no longer be scheduled, and would
+    // only keep them until they were no use. A Dormant package has no end yet.
+    const windowEnds = plusCalendarDays(timezone, now, window.maxDays)
+    const expiresAt = pkg.expiresAt && pkg.expiresAt < windowEnds ? pkg.expiresAt : windowEnds
 
     // Debit through the credit ledger: it re-derives `active` and writes the
     // credit-movement audit row, so the cancel/expiry refund is reversible to

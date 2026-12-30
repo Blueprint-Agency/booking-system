@@ -497,6 +497,22 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     harness.clock.reset()
   })
 
+  test('NTF-84 a request that lapses as its package ends is emailed that it expired, and not that a session came back, because it can no longer be used', async () => {
+    harness.clock.set(new Date())
+    const una = await member(one, 'Una')
+    const solo = await givePt(one, una, '1on1')
+    const ends = new Date(harness.clock.now().getTime() + 6 * DAY)
+    await harness.db.update(schema.clientPackages).set({ expiresAt: ends }).where(eq(schema.clientPackages.id, solo))
+    const requestId = await request(one, una, '1on1', solo)
+    drain()
+
+    const mail = await expireAfter(requestId, [una])
+    assert.deepEqual(pairs(mail), [[una.email, 'pt_request_expired']])
+    assert.doesNotMatch(mail[0]!.text, /returned to your package|deducted/i)
+    assert.equal(await balance(solo), 10, 'it is still theirs on the books, should staff extend the package')
+    harness.clock.reset()
+  })
+
   test('NTF-61 a request that lapses on a package a Refund has Voided is emailed that it expired, and not that a session came back, because none did', async () => {
     harness.clock.set(new Date())
     const vera = await member(one, 'Vera')

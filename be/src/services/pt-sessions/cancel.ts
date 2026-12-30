@@ -3,6 +3,7 @@ import { afterCommit, db, retryingTransaction } from '../../db'
 import { ptRequests, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
+import { clientPackages } from '../../db/schema/packages'
 import { activeAdminIds, recordUpdate, staffNameFor, studioWhen } from '../attention/updates'
 import { lockMemberAndEvaluateCancellation, staffCancelInTime, type EvaluateResult } from '../policy/evaluate-cancellation'
 import { actorOfSource, keepCredit, refundCredits, type Tx } from '../packages/ledger'
@@ -95,6 +96,11 @@ export interface CancelPtRequestInput {
    * a system one carry none.
    */
   note?: string | null
+  /**
+   * The member being permanently deleted (clients/member-delete.ts), whose email
+   * goes with them: everyone else on the session is mailed, and they are not.
+   */
+  leavingClientId?: string
 }
 
 export interface CancelPtRequestResult {
@@ -116,6 +122,7 @@ export async function cancelPtRequest(
   const { result, mail } = await retryingTransaction('PT request cancel', async tx => {
     const mail = emptyPtCancelMail()
     const result = await cancelPtRequestInTx(tx, tenantId, input, mail)
+    if (input.leavingClientId) mail.request = mail.request.filter(n => n.clientId !== input.leavingClientId)
     return { result, mail }
   })
   // Sent only once the request's transaction has committed (`afterCommit`;
@@ -127,6 +134,34 @@ export async function cancelPtRequest(
   // expiry job ends one, so this is scheduled mail.
   if (mail.expired.length && sendsScheduledMail()) afterCommit(() => sendPtRequestExpiredEmails(tenantId, mail.expired))
   return result
+}
+
+type RequestRow = typeof ptRequests.$inferSelect
+
+async function sessionStillToCome(tx: Tx, tenantId: string, req: RequestRow): Promise<boolean> {
+  if (!req.scheduledPtSessionId) return false
+  const [session] = await tx
+    .select({ startsAt: ptSessions.startsAt })
+    .from(ptSessions)
+    .where(
+      and(
+        eq(ptSessions.tenantId, tenantId),
+        eq(ptSessions.id, req.scheduledPtSessionId),
+        eq(ptSessions.lifecycle, 'active'),
+      ),
+    )
+    .limit(1)
+  return !!session && session.startsAt > clockNow()
+}
+
+async function debitedPackageEnded(tx: Tx, tenantId: string, req: RequestRow): Promise<boolean> {
+  if (!req.debitedClientPackageId) return false
+  const [pkg] = await tx
+    .select({ expiresAt: clientPackages.expiresAt })
+    .from(clientPackages)
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, req.debitedClientPackageId)))
+    .limit(1)
+  return !!pkg?.expiresAt && pkg.expiresAt <= clockNow()
 }
 
 async function cancelPtRequestInTx(
@@ -171,6 +206,10 @@ async function cancelPtRequestInTx(
   const staff = source !== 'client'
   const byPerson = source === 'admin' || source === 'instructor'
 
+  // Attended, yet its session is still to come: a row left by moving a held
+  // session forward before that put its request back (./schedule.ts). It is
+  // cancelled as the scheduled one it is.
+  if (req.status === 'attended' && (await sessionStillToCome(tx, tenantId, req))) req.status = 'scheduled'
   if (byPerson && req.status === 'attended') throw new AppError(422, 'session_already_started')
   const terminal =
     req.status === 'cancelled_before_scheduled' ||
@@ -236,8 +275,11 @@ async function cancelPtRequestInTx(
     }
     // Only the expiry job's own end of a pending request: a Remove, which also
     // ends one as the studio's machinery, is not a lapse. What the email says
-    // came back is what the package took back, so a Voided one says nothing.
-    if (input.expired) mail.expired.push({ ptRequestId, sessionsReturned })
+    // came back is what the member can use again, so a package Voided, or ended
+    // as the request lapsed (./request.ts), says nothing.
+    if (input.expired) {
+      mail.expired.push({ ptRequestId, sessionsReturned: (await debitedPackageEnded(tx, tenantId, req)) ? 0 : sessionsReturned })
+    }
     return {
       status: 'cancelled_before_scheduled',
       refundedSessions: returned,
@@ -326,6 +368,7 @@ async function cancelPtRequestInTx(
       actorStaffId: resolvedByStaffId,
       now,
       mail,
+      ...(input.leavingClientId ? { leavingClientId: input.leavingClientId } : {}),
     })
     if (source === 'instructor' && settled.status === 'cancelled_after_scheduled') {
       await tellAdminsOfInstructorCancel(tenantId, req.clientId, session, resolvedByStaffId)

@@ -29,7 +29,7 @@ import type { ApiWorkshopBooking } from "@/components/account/workshop-bookings"
 import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BTN_CANCEL } from "@/components/ui/styles";
 import { cn } from "@/lib/utils";
-import { firstSlotAt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
+import { firstSlotAt, mayCancelPt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
 import {
   formatSlotRange,
   ptCancelFailure,
@@ -339,13 +339,11 @@ export function PtBookingCard({
   const slot0 = r.slots[0];
   const isPartner = r.role === "partner";
   const kind = r.session_type === "1on1" ? "1-on-1" : "2-on-1";
-  const live = r.status === "pending" || r.status === "scheduled";
-  // Only the requester (who owns the debited sessions) can cancel. A scheduled
-  // session closes to members at the studio's PT window — the server refuses
-  // after that, so the button goes before it would.
+  // A scheduled session closes to members at the studio's PT window — the server
+  // refuses after that, so the button goes before it would.
   const windowClosed =
     r.status === "scheduled" && !!scheduled && !!policy && !canStillCancel(scheduled.starts_at, policy.pt_window_hours);
-  const canCancel = !isPartner && live;
+  const canCancel = mayCancelPt(r);
 
   const when = scheduled ? (
     timeRange(scheduled.starts_at, scheduled.ends_at, tz)
