@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, lte, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { afterCommit, db } from '../../db'
 import { leavePools, leaveRequests } from '../../db/schema/leave'
 import { instructors, leaveConflicts } from '../../db/schema/catalog'
 import { globalPolicy } from '../../db/schema/policy'
 import { staffUsers } from '../../db/schema/identity'
-import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase, lockOccupancy } from '../schedule/occupancy'
+import { classes, ptSessions } from '../../db/schema/schedule'
+import {
+  conflictMessage,
+  findOccupancyConflicts,
+  leaveDaysPhrase,
+  lockOccupancy,
+  type OccupancyConflict,
+} from '../schedule/occupancy'
 import type { Tx } from '../schedule/roster'
 import { formatDateRange } from '../attention/format'
 import { recordUpdate } from '../attention/updates'
@@ -563,6 +570,61 @@ export interface SubmitLeaveInput {
 }
 
 /**
+ * What a refused submission tells them to do about the sessions in the way. The
+ * sentence before it names the first, and "it" is that one: theirs to cancel, or
+ * an admin's. What an instructor may cancel is a class they lead
+ * (bookings/cancel-class.ts) and a private session they run that has not
+ * started (pt-sessions/cancel.ts), each with its Instructor Permission — never
+ * one they only support, a workshop or a corporate session.
+ */
+async function whatToDoAbout(
+  tx: Tx,
+  tenantId: string,
+  staffUserId: string,
+  events: readonly OccupancyConflict[],
+  now: Date,
+): Promise<string> {
+  const idsOf = (kind: OccupancyConflict['kind']) => events.filter(e => e.kind === kind).map(e => e.id)
+  const [profile] = await tx
+    .select({ permissions: instructors.permissions })
+    .from(instructors)
+    .where(and(eq(instructors.tenantId, tenantId), eq(instructors.staffUserId, staffUserId)))
+    .limit(1)
+  const mine = new Set<string>()
+  if (profile?.permissions.includes('schedule_classes')) {
+    const led = await tx
+      .select({ id: classes.id })
+      .from(classes)
+      .where(
+        and(eq(classes.tenantId, tenantId), inArray(classes.id, idsOf('class')), eq(classes.mainInstructorId, staffUserId)),
+      )
+    for (const c of led) mine.add(c.id)
+  }
+  if (profile?.permissions.includes('take_pt_bookings')) {
+    const run = await tx
+      .select({ id: ptSessions.id })
+      .from(ptSessions)
+      .where(
+        and(
+          eq(ptSessions.tenantId, tenantId),
+          inArray(ptSessions.id, idsOf('pt_session')),
+          eq(ptSessions.instructorId, staffUserId),
+          gt(ptSessions.startsAt, now),
+          // Cancelled through its request, so not once that went with a deleted member.
+          isNotNull(ptSessions.ptRequestId),
+        ),
+      )
+    for (const s of run) mine.add(s.id)
+  }
+  if (!mine.has(events[0]!.id)) {
+    return 'Ask an admin to move it, cancel it or take you off it before requesting leave.'
+  }
+  return events.every(e => mine.has(e.id))
+    ? 'Cancel it before requesting leave.'
+    : 'Cancel it before requesting leave. Ask an admin about the ones you can’t cancel yourself.'
+}
+
+/**
  * The Pool read, the clash check and the insert are one transaction,
  * serialised per person by locking that person's OWN staff row (inside
  * `leavePoolsFor`). Without that, two requests that each fit the remaining
@@ -792,7 +854,7 @@ export async function submitLeaveRequest(
       throw new ConflictError('leave_clash', {
         message:
           events.length > 0
-            ? `${conflictMessage('Your schedule', events, timezone)} Cancel it before requesting leave.`
+            ? `${conflictMessage('Your schedule', events, timezone)} ${await whatToDoAbout(tx, tenantId, input.staffUserId, events, now)}`
             : `You already have leave ${leaveDaysPhrase(first, timezone)}. Withdraw or cancel that ` +
               `request before filing another over the same dates.`,
         conflicts,
