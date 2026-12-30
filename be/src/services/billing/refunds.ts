@@ -1530,7 +1530,7 @@ async function unwindPayment(tx: Tx, paymentIntentId: string, emailMember: boole
   const purchase = await purchaseById(tenantId, payment.purchaseId, { lock: true })
   // The refund this tells of may have failed since, and its event come late or again.
   const [held] = await db
-    .select({ reversals: stripePayments.refundReversals })
+    .select({ reversals: stripePayments.refundReversals, parts: stripePayments.partRefunds })
     .from(stripePayments)
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId)))
     .limit(1)
@@ -1539,7 +1539,11 @@ async function unwindPayment(tx: Tx, paymentIntentId: string, emailMember: boole
   // its Purchase settled as no part of the sale (`refundOfRevenue`), and a
   // Purchase settled before its date was the provider's own may be dated later.
   const settledAt = purchase?.status === 'open' ? null : purchase?.settledAt
-  const returnedAt = settledAt && at < settledAt ? settledAt : at
+  const from = settledAt && at < settledAt ? settledAt : at
+  // The provider dates its events to the second, so the last of the money can
+  // carry the same time as a part before it. It went back after.
+  const afterPart = held?.parts.some(p => new Date(p.at).getTime() === from.getTime())
+  const returnedAt = afterPart ? new Date(from.getTime() + 1) : from
 
   // This payment is back. Stamped before the Purchase's status is read, and NOT as
   // the gate for the unwind: the gate is the Purchase's own status, stamped

@@ -368,6 +368,15 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     await dispute(other.intent, parts.on(34), `dp_${randomUUID()}`, 'lost', 2_000)
     await refunded(other.intent, parts.on(63), 8_000, 10_000)
     assert.deepEqual([await figures(parts.second), await figures(parts.third)], [[0, 60, -60], [0, 40, -40]])
+
+    // A part and the rest in one second, which is as finely as Stripe dates them, still read in order.
+    const same = scenario()
+    const quick = await bundle(who, same.on(3))
+    await refunded(quick.intent, same.on(33), 4_000, 10_000)
+    await refunded(quick.intent, same.on(33), 10_000)
+    assert.deepEqual((await ledger(same.second)).rows.map(r => [r.paid_sgd, r.variant]), [[-60, null], [-40, 'Part refund']])
+    const [rest, part] = (await ledger(same.second)).rows
+    assert.ok(rest!.occurred_at > part!.occurred_at)
   })
 
   test('FIN-91 a corporate payment refunded before it was recorded is no sale and no Refund', async () => {
