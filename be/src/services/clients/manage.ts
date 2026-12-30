@@ -14,7 +14,7 @@ import { now as clockNow } from '../../lib/clock'
 import { listBouncing, type BouncingPerson } from '../notifications/bouncing'
 import { sendTemplatedEmail } from '../notifications/send'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
-import { clientPhone } from './phone'
+import { clientPhone, phoneMatches } from './phone'
 
 export type ClientRow = typeof clients.$inferSelect
 export type ManualAdjustmentRow = typeof manualAdjustments.$inferSelect
@@ -185,8 +185,7 @@ export async function listClientsPage(
   if (opts.status) conds.push(eq(clients.status, opts.status))
   const term = opts.q?.trim()
   if (term) {
-    const like = `%${term}%`
-    conds.push(or(ilike(clients.name, like), ilike(clients.email, like), ilike(clients.phone, like))!)
+    conds.push(matchesTerm(term))
   }
   const where = and(...conds)
 
@@ -265,6 +264,12 @@ export interface ClientContact {
   referredBy: { id: string; name: string } | null
 }
 
+/** A member's name, email or phone holds what was typed; a phone however it is spaced (`phoneMatches`). */
+function matchesTerm(term: string): SQL {
+  const like = `%${term}%`
+  return or(ilike(clients.name, like), ilike(clients.email, like), ilike(clients.phone, like), phoneMatches(term))!
+}
+
 /**
  * Members matching `q` by name, email or phone, for the session page's Add
  * member search (spec-waitlist.md §10). A handful of rows and nothing but the
@@ -272,17 +277,10 @@ export interface ClientContact {
  * since they can't be booked.
  */
 export async function searchClients(tenantId: string, q: string, limit = 10): Promise<ClientRow[]> {
-  const like = `%${q.trim()}%`
   return db
     .select()
     .from(clients)
-    .where(
-      and(
-        eq(clients.tenantId, tenantId),
-        isNull(clients.deletedAt),
-        or(ilike(clients.name, like), ilike(clients.email, like), ilike(clients.phone, like)),
-      ),
-    )
+    .where(and(eq(clients.tenantId, tenantId), isNull(clients.deletedAt), matchesTerm(q.trim())))
     .orderBy(asc(sql`lower(${clients.name})`), asc(clients.id))
     .limit(limit)
 }
