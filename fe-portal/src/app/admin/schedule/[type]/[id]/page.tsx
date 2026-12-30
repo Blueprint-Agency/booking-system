@@ -21,7 +21,8 @@ import {
   type PackageRuleDraft,
 } from "@/lib/package-rule";
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
-import { rosterEdit } from "@/lib/pay";
+import { payProblem, rosterEdit } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
@@ -355,6 +356,11 @@ function ClassEditor({
 
   async function handleSave() {
     if (!api || cannotSave) return;
+    const badPay = payProblem([typed.mainPay, ...typed.supporting.map((s) => s.pay)]);
+    if (badPay) {
+      setErr(badPay);
+      return;
+    }
     // A started class sends its instructors alone, so nothing else is judged.
     if (!started) {
       if (!date || !startTime || !endTime) return;
@@ -463,16 +469,12 @@ function ClassEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-pay">Main instructor pay (S$)</Label>
-          <Input
+          <PayInput
             id="cls-main-pay"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
             placeholder="Optional"
             value={typed.mainPay}
             disabled={disabled || saving || mainPayLocked}
-            onChange={(e) => setMainPay(e.target.value)}
+            onChange={setMainPay}
           />
         </div>
         <SupportingInstructorsField
@@ -822,6 +824,11 @@ function PtEditor({
       setErr("End time must be after start time.");
       return;
     }
+    const badPay = payProblem([mainPay, ...supporting.map((s) => s.pay)]);
+    if (badPay) {
+      setErr(badPay);
+      return;
+    }
     setSaving(true);
     setErr(null);
     const roster = rosterEdit(entered, stored);
@@ -900,16 +907,12 @@ function PtEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-pay">Main instructor pay (S$)</Label>
-          <Input
+          <PayInput
             id="pt-main-pay"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
             placeholder="Optional"
             value={mainPay}
             disabled={disabled || saving}
-            onChange={(e) => setMainPay(e.target.value)}
+            onChange={setMainPay}
           />
         </div>
         <SupportingInstructorsField

@@ -2170,6 +2170,7 @@ Spec #476 (slice 1 is #477: the spine and `pt_request_pending`), reworded and cu
 | PAYR-30 | PAYR | admin | **Given** a period in or reaching into a past month **When** an admin opens Instructor pay on it **Then** a notice says that month's figures will change; this month's has none _(spec-finance §Editing)_ | UX | unit | `fe-portal/src/lib/finance-view.test.ts` | covered |
 | PAYR-31 | PAYR | admin | **Given** a Manual Entry dated ahead, or outside the period shown **When** it is saved **Then** the admin is told the date it appears on _(spec-finance §Editing)_ | UX | unit | `fe-portal/src/lib/finance-view.test.ts` | covered |
 | PAYR-32 | PAYR | admin | **Given** a private session's or a workshop's form opened before pay was set in Finance **When** something else on it is saved **Then** no pay is sent, and one edited there sends that one alone _(spec-finance §Editing)_ | money | unit | `fe-portal/src/lib/pay.test.ts` | covered |
+| PAYR-33 | PAYR | admin | **Given** the class, weekly series, private session or workshop form **When** text that is not an amount ("8-0") is typed as pay **Then** it is refused beside the field and the form is not saved; it is never sent as pay cleared _(spec-finance §Editing)_ | money | unit | `fe-portal/src/lib/pay.test.ts`, `fe-portal/src/lib/pt-manual.test.ts` | covered |
 ## LEV — Instructor leave & instructor-initiated class cancellation
 
 | ID | area | role | scenario | risk | level | covered by | status |
