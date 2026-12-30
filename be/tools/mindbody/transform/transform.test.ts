@@ -2047,6 +2047,13 @@ test('phones are formatted with the member s country; the dummy is empty; a numb
   assert.match(preflightText, /## Phones that could not be formatted \(1\)/)
   assert.match(preflightText, /100000003 Pat Poe: "0412 345 678" \(SG\)/)
 
+  // A Singapore number on a profile left at Mindbody's own default Country: read as what it is, and listed.
+  const american = reports.members.map(m => (m.id === '100000003' ? { ...m, mobile: '9123 4567', country: 'US' } : m))
+  const moved = mapStudio({ ...reports, members: american }, validateConfig(fixtureConfig()), TENANT)
+  assert.equal(moved.archive.rows.clients!.find(r => r.id === moved.ids.clients!['100000003'])!.phone, '+6591234567')
+  assert.deepEqual(moved.preflight.badPhones, [])
+  assert.match(renderPreflight(moved.preflight), /## Phones read as another country's \(1\)[\s\S]*100000003 Pat Poe: "9123 4567" \(US\) → \+6591234567 \(SG\)/)
+
   const config = fixtureConfig()
   config.defaultCountry = 'AU'
   const australian = mapStudio({ ...reports, members }, validateConfig(config), TENANT)
