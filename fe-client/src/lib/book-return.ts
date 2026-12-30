@@ -16,6 +16,11 @@ export function bookSignInPath(classId: string): string {
   return signInPathFor("/", `?${new URLSearchParams({ [BOOK_PARAM]: classId }).toString()}`);
 }
 
+/** The schedule with `classId`'s Book sheet open, for a member already signed in. */
+export function bookPath(classId: string): string {
+  return `/?${new URLSearchParams({ [BOOK_PARAM]: classId }).toString()}`;
+}
+
 /** The class whose Book sheet the schedule should open, if its address names one. */
 export function classToBook(params: URLSearchParams): string | null {
   const id = params.get(BOOK_PARAM);

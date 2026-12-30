@@ -21,7 +21,7 @@ import { mergeRoster, type RosterEntry } from './roster-merge'
 
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
-import { sendPromotionEmails } from '../waitlist/promote'
+import { promoteFromWaitlist, sendPromotionEmails } from '../waitlist/promote'
 import { sendClassChangedEmails } from '../notifications/send-notices'
 import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
 import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
@@ -303,9 +303,10 @@ export async function updateClass(
   actorStaffId?: string,
   { allowEndedPackages = false }: UpdateClassOptions = {},
 ): Promise<ClassRow> {
-  // A rule change cancels bookings and promotes from their lines, so it can
-  // deadlock with a member's cancel as a promotion can (`cancelBooking`).
-  const { row, ruleChange, movedFrom } = await retryingTransaction('Package rule change', async tx => {
+  // A rule change cancels bookings and promotes from their lines, and more
+  // online seats promote too, so it can deadlock with a member's cancel as a
+  // promotion can (`cancelBooking`).
+  const { row, promotions, cancellations, movedFrom } = await retryingTransaction('Package rule change', async tx => {
     // The lock booking takes (bookings/book.ts `lockClass`), before anything is
     // read: a booking made meanwhile is counted below, and one made after
     // waits and is judged by the edit.
@@ -494,6 +495,14 @@ export async function updateClass(
       row = { ...row, packageRuleMode: rule.mode }
     }
 
+    // More online seats go to the line first, by the rules a freed seat follows
+    // (spec-waitlist.md §7). After everything else the edit changes: whoever is
+    // booked is booked for the class as it now stands.
+    const promotions = [
+      ...(ruleChange?.promotions ?? []),
+      ...(row.capacityOnline > existing.capacityOnline ? await promoteFromWaitlist(tx, tenantId, id, now) : []),
+    ]
+
     // The instructors are told when someone else moved the class or changed who teaches it.
     const instructorsAfter = await readInstructors(tenantId, 'class', id)
     await recordSessionChanged(tenantId, {
@@ -506,7 +515,8 @@ export async function updateClass(
     })
     return {
       row,
-      ruleChange,
+      promotions,
+      cancellations: ruleChange?.cancellations ?? [],
       movedFrom: movesClass
         ? { startsAt: existing.startsAt, locationId: existing.locationId, bookingIds: bookedBefore.map(b => b.id) }
         : null,
@@ -518,11 +528,8 @@ export async function updateClass(
 
   // Once the request's transaction has committed (`afterCommit`), never inside
   // it: this transaction is only a savepoint of the request's.
-  if (ruleChange) {
-    const { promotions, cancellations } = ruleChange
-    if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
-    if (cancellations.length) afterCommit(() => sendRuleCancelledEmails(tenantId, cancellations))
-  }
+  if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
+  if (cancellations.length) afterCommit(() => sendRuleCancelledEmails(tenantId, cancellations))
   return row
 }
 

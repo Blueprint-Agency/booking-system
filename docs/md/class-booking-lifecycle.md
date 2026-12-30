@@ -16,7 +16,7 @@ workshops are referenced where they share policy but are not the subject here.
 | Booking-time expiry validation (G1) | ✅ done | `services/bookings/book.ts` |
 | Credit-movement ledger on refund (G8) | ✅ done | writes `manual_adjustments` rows in cancel paths |
 | Inbox notifications (§13) | ✖ not being built (#237) | class and booking cancels write no inbox rows; the admin Inbox routes and `services/inbox.ts` are gone, and so is the `inbox_items` table (#508) |
-| Waitlist seat-free hook / promotion (G7) | ✅ done | `services/waitlist/promote.ts`, called from `services/bookings/cancel.ts` (`spec-waitlist.md` §5) |
+| Waitlist seat-free hook / promotion (G7) | ✅ done | `services/waitlist/promote.ts`, called from `services/bookings/cancel.ts` (`spec-waitlist.md` §5) and from a class edit that raises its online seats (§7) |
 | Admin bookings list/detail (G9 partial) | ✖ not being built | the Admin has no bookings list: a member's bookings are on Customer detail and a class's roster on its session page; `admin/bookings.ts` holds the cancel and no-show routes only |
 
 No DB migration was required — `cancellations`, `manual_adjustments`,

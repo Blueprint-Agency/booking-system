@@ -488,7 +488,7 @@ The ordered line of members waiting for an Online Seat on one full class (`waitl
 _Avoid_: queue entry as a booking, waitlisted booking, standby
 
 **Promotion** (waitlist):
-Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
+Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it or the edit that added it (a class's online seats raised) — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
 _Avoid_: offer, claim, auto-book
 
 **ClassPass booking**:

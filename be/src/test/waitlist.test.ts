@@ -480,6 +480,62 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(await creditsLeft(waiter), 10)
   })
 
+  const raiseOnline = (at: Studio, classId: string, online: number) =>
+    send('PATCH', `/portal/admin/schedule/classes/${classId}`, at.admin.headers, { capacity_online: online })
+
+  test('WTL-56 raising the online seats books the line into them in order, skipping who cannot pay, and emails each once', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    const [broke, second, third, fourth] = [await member(one), await member(one), await member(one), await member(one)]
+    const entries = []
+    for (const who of [broke, second, third, fourth]) entries.push(await joined(who, classId))
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ creditsOrSessionsRemaining: 0, active: false })
+      .where(eq(schema.clientPackages.clientId, broke.clientId))
+
+    const res = await raiseOnline(one, classId, 3)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+
+    for (const who of [second, third]) {
+      assert.equal((await confirmedOn(who, classId)).length, 1)
+      assert.equal(await creditsLeft(who), 9)
+      assert.equal((await promotedMails(who)).length, 1)
+    }
+    assert.equal((await entryStatus(entries[1]!.entry_id)).status, 'promoted')
+    for (const who of [broke, fourth]) {
+      assert.equal((await confirmedOn(who, classId)).length, 0)
+      assert.equal((await promotedMails(who)).length, 0)
+    }
+    assert.deepEqual((await myLines(fourth)).map(e => e.position), [2])
+
+    // Saving it again, or lowering another number, moves nobody.
+    assert.equal((await raiseOnline(one, classId, 3)).status, 200)
+    assert.equal((await confirmedOn(fourth, classId)).length, 0)
+  })
+
+  test('WTL-57 inside the window raising the online seats books nobody; the member waiting is told a spot is free and can book it', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    const waiter = await member(one)
+    await joined(waiter, classId)
+    assert.equal((await send('GET', '/me/waitlist', waiter.headers)).body.entries[0].has_seats, false)
+    const soon = new Date(Date.now() + HOUR)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt: soon, endsAt: new Date(soon.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+
+    assert.equal((await raiseOnline(one, classId, 2)).status, 200)
+    assert.equal((await confirmedOn(waiter, classId)).length, 0)
+    assert.equal((await promotedMails(waiter)).length, 0)
+    const card = await memberCard(waiter, classId)
+    assert.equal(card.has_seats, true)
+    assert.equal(card.waitlist.my_entry.position, 1)
+    assert.equal((await send('GET', '/me/waitlist', waiter.headers)).body.entries[0].has_seats, true)
+
+    await booked(waiter, classId)
+    assert.deepEqual(await myLines(waiter), [])
+  })
+
   test('WTL-10 two cancels at once with one member waiting book them exactly once', async () => {
     const { classId, seated } = await fullClass(one, { online: 2, waitlist: 3 })
     const waiter = await member(one)

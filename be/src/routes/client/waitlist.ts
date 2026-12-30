@@ -21,6 +21,7 @@ const app = new Hono()
         ends_at: r.endsAt.toISOString(),
         joined_at: r.joinedAt.toISOString(),
         position: r.position,
+        has_seats: r.hasSeats,
       })),
     })
   })

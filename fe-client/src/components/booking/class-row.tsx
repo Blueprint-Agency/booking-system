@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/styles";
 import {
   classAction,
+  freeSeatNote,
   joinedToast,
   joinWaitlist,
   leaveWaitlist,
@@ -201,6 +202,8 @@ export function ClassRow({
       });
       setBookError(null);
       setBooked(true);
+      // Booking spends the place in line.
+      setMyEntry(null);
       setCelebrate({
         bookingId: res.booking_id,
         // Worth saying only when there was a choice to make.
@@ -603,6 +606,21 @@ export function ClassRow({
               {addOn.label}
             </Link>
           )}
+        </div>
+      )}
+
+      {/* In line while a spot is free: the button offers the spot, and this keeps the place and the way out of it. */}
+      {myEntry && hasSeats && !booked && (
+        <div className="relative mt-2.5 rounded-lg bg-warning/10 px-3 py-2 text-xs text-ink">
+          {freeSeatNote(myEntry.position)}{" "}
+          <button
+            type="button"
+            onClick={() => setConfirmLeave(true)}
+            disabled={leaving}
+            className="font-semibold underline underline-offset-2 disabled:cursor-wait"
+          >
+            Leave waitlist
+          </button>
         </div>
       )}
 

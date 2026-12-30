@@ -18,6 +18,7 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { staffUsers, clients } from '../../db/schema/identity'
 import type { Tx } from '../schedule/roster'
+import { countSeatsByClass, seatsOf, spotsLeft } from '../bookings/seats'
 import { isEnabled } from '../feature-flags'
 import { classCancelWindow } from '../policy/cancel-window'
 import { now as clockNow } from '../../lib/clock'
@@ -157,6 +158,8 @@ export interface ClientWaitlistEntry {
   instructorName: string
   joinedAt: Date
   position: number
+  /** An online seat is free: nobody is moved into it inside the window, so the member may book it. */
+  hasSeats: boolean
 }
 
 /** A member's live places in line, soonest class first — My Bookings' "Waitlisted" group. */
@@ -173,6 +176,7 @@ export async function listForClient(
       className: classTypes.name,
       startsAt: classes.startsAt,
       endsAt: classes.endsAt,
+      capacityOnline: classes.capacityOnline,
       locationName: locations.name,
       instructorName: staffUsers.name,
     })
@@ -196,8 +200,10 @@ export async function listForClient(
     mine.map(m => m.classId),
     now,
   )
-  return mine.map(m => ({
+  const seats = await countSeatsByClass(db, tenantId, mine.map(m => m.classId))
+  return mine.map(({ capacityOnline, ...m }) => ({
     ...m,
+    hasSeats: spotsLeft(seatsOf(seats, m.classId), { capacityOnline }) > 0,
     instructorName: m.instructorName || 'Instructor',
     position: positions(lines.filter(l => l.classId === m.classId)).get(m.id)!,
   }))

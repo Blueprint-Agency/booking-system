@@ -135,7 +135,7 @@ The join check that the class starts outside the window is Mindbody's reason and
 
 ### 5. Promotion
 
-`promoteFromWaitlist(tx, tenantId, classId, now)` is called from `cancelBookingInTx` (which `cancelBooking` wraps) after the booking flips to `cancelled`, inside the same transaction, holding the class lock it already takes. It also runs after a staff "Remove" of a confirmed booking and after a refund- or complimentary-driven cancel, which already go through `cancelBooking` (`cancelFutureBookings` in `services/billing/refunds.ts`, `cancelFutureBookingsOn` in `services/packages/complimentary.ts`).
+`promoteFromWaitlist(tx, tenantId, classId, now)` is called from a class edit that raises `capacity_online` (§7) and from `cancelBookingInTx` (which `cancelBooking` wraps) after the booking flips to `cancelled`, inside the same transaction, holding the class lock it already takes. It also runs after a staff "Remove" of a confirmed booking and after a refund- or complimentary-driven cancel, which already go through `cancelBooking` (`cancelFutureBookings` in `services/billing/refunds.ts`, `cancelFutureBookingsOn` in `services/packages/complimentary.ts`).
 
 1. If `now ≥ starts_at − window`, return. (Mindbody's default: no auto-add inside the window. Its "First to Claim" / "Continue auto-add" modes are SMS features and out of scope.)
 2. While `online_used < capacity_online`:
@@ -170,7 +170,7 @@ The promoted booking is a normal booking: it cancels under the normal policy and
 | Automatic promotion | Online seat only |
 | ClassPass booking (§7a) | Online seat → buffer seat → else a ClassPass waiting entry. Never overbook |
 
-Raising `capacity_online` on an existing class does **not** auto-promote (Mindbody: "expanding the capacity … does not automatically add people from the waitlist"). Staff use Add to class. Lowering `capacity_waitlist` below the line length is allowed; it only blocks new joins. Lowering `capacity_online` below `online_used` stays refused as today (`capacity_below_bookings`).
+Raising `capacity_online` on an existing class **promotes** (owner's decision, 2026-12-30; Mindbody does not): the same save books the line into the new seats through `promoteFromWaitlist`, last, with every rule of §5 — outside the window only, skipping who is banned, blocked, clashing or cannot pay — and each is emailed `class_waitlist_promoted` once it commits. The join toast promises exactly that. Inside the window nobody is moved: staff use Add to class, and the member app tells each member in line that a spot is free and lets them book it (§9). Lowering `capacity_waitlist` below the line length is allowed; it only blocks new joins. Lowering `capacity_online` below `online_used` stays refused as today (`capacity_below_bookings`).
 
 ### 7a. ClassPass waiting entries
 
@@ -198,14 +198,14 @@ No count reaches the member: not the class's seats, not the line's length or cap
 | State | Button |
 |---|---|
 | `is_booked` | "Booked" (as today) |
-| `my_entry` | "On waitlist · #N" with a secondary "Leave" |
-| `has_seats` | "Book Now" (as today) |
+| `my_entry`, and not `has_seats` | "On waitlist · #N" with a secondary "Leave" |
+| `has_seats` | "Book Now" (as today). With `my_entry` too, a note under the row: "A spot is free, but you're not booked in: you're #N on the waitlist." and "Leave waitlist" |
 | not `has_seats`, and `waitlist.open` | "Join waitlist" — outlined, warning tone, per `fe-client-features.md` §Booking Rules |
 | not `has_seats` otherwise | "Full" (as today) |
 
 Join toast: *"Class is full — you're #N on the waitlist. We'll book you in and email you if a seat opens."* No email on join (Mindbody sends none for classes). Errors map as booking errors do; `waitlist_closed` → "This class starts within N hours, so the waitlist has closed."; `waitlist_full` → "The waitlist for this class is full."
 
-My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: class, time, "#N in line", "Leave waitlist". `GET /me/bookings/upcoming` returns the member's `waiting` entries alongside bookings, or a sibling `GET /me/waitlist` — whichever keeps the payload shape simplest; the page needs both in one fetch.
+My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: class, time, "#N in line", "Leave waitlist", and the same free-spot note with "Book this spot" when the entry's `has_seats` is true. `GET /me/bookings/upcoming` returns the member's `waiting` entries alongside bookings, or a sibling `GET /me/waitlist` — whichever keeps the payload shape simplest; the page needs both in one fetch.
 
 ### 10. What the portal shows
 

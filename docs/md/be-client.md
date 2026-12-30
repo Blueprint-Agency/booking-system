@@ -96,7 +96,7 @@ Resolution is server-side via `services/promotions/resolve.ts:bestPriceFor(paren
 
 **Clash** — every class in the authenticated `/me/classes`, and `/me/classes/:id`, carries `clash`: the member's own confirmed booking whose time overlaps the class (`{ booking_id, kind: 'class' | 'pt' | 'workshop', title, starts_at, ends_at, location_name }`), else `null`. The member app shows such a class as "Clashes · {time}" instead of Book or Join waitlist. The public routes carry no `clash`.
 
-The line's length and cap are not sent: like seat counts, they are for staff (`fe-client-features.md` §3.1). The member app offers "Join waitlist" when `has_seats` is false and `open`, and shows "On waitlist · #N" when `my_entry` is set. A member's booking of a full class is refused `409 class_full { waitlist_open }` — the staff routes' refusal also carries `waiting` and `capacity_waitlist`.
+The line's length and cap are not sent: like seat counts, they are for staff (`fe-client-features.md` §3.1). The member app offers "Join waitlist" when `has_seats` is false and `open`, and shows "On waitlist · #N" when `my_entry` is set and no seat is free; `GET /me/waitlist` carries `has_seats` on each entry for the same reason. A member's booking of a full class is refused `409 class_full { waitlist_open }` — the staff routes' refusal also carries `waiting` and `capacity_waitlist`.
 
 ### `marketing.ts`
 | Method | Path | Effect |

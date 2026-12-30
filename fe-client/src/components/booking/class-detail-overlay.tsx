@@ -41,7 +41,7 @@ import { acceptsNone, credits, packageMeta, reasonText } from "@/lib/package-pic
 import { ruleSentence } from "@/lib/package-rule";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
-import type { ClassAction, WaitlistPlace } from "@/lib/waitlist";
+import { freeSeatNote, type ClassAction, type WaitlistPlace } from "@/lib/waitlist";
 import { clashNote, type ApiClash } from "@/lib/clash";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -338,7 +338,11 @@ function StateBanner({
       </p>
     );
   }
-  if (action === "waitlisted" && myEntry) {
+  // Any other action with a place in line means a spot is free (`classAction`).
+  if (myEntry && action !== "waitlisted") {
+    return <p className="mb-4 rounded-xl bg-warning/15 px-4 py-3 text-sm text-ink">{freeSeatNote(myEntry.position)}</p>;
+  }
+  if (myEntry) {
     return (
       <p className="mb-4 inline-flex items-center rounded-full bg-warning/15 px-3 py-1.5 text-sm font-semibold text-ink">
         You&apos;re #{myEntry.position} on the waitlist
