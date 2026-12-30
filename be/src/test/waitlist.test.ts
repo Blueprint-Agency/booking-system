@@ -673,6 +673,33 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     )
   })
 
+  test('SEAT-11 a buffer dropped in a save of its own moves the members it no longer holds into the free online seats, so no member books past the room', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 2, waitlist: 5 })
+    const [older, newer] = [await staffAdds(classId, 'buffer'), await staffAdds(classId, 'buffer')]
+    const seats = async () => {
+      const now = await roster(classId)
+      return [older, newer].map(b => now.attendees.find((a: any) => a.booking_id === b.bookingId).seat)
+    }
+
+    // First the online seats alone: the buffer still holds both, who stay.
+    await editSeats(classId, { capacity_online: 3 })
+    assert.deepEqual(await seats(), ['buffer', 'buffer'])
+
+    await editSeats(classId, { capacity_buffer: 1 })
+    assert.deepEqual(await seats(), ['online', 'buffer'])
+    await editSeats(classId, { capacity_buffer: 0 })
+    assert.deepEqual(await seats(), ['online', 'online'])
+    assert.deepEqual(await reseatsAudited(classId), [
+      { booking_id: older.bookingId, from: 'buffer', to: 'online' },
+      { booking_id: newer.bookingId, from: 'buffer', to: 'online' },
+    ])
+
+    const outsider = await member(one)
+    assert.equal((await memberCard(outsider, classId)).has_seats, false)
+    assert.equal((await book(outsider, classId)).body.error, 'class_full')
+    assert.equal((await roster(classId)).attending, 3)
+  })
+
   test('SEAT-10 a ClassPass booking in an overbook seat stays there, where the bell counts it; one in a buffer seat moves as any other, still ClassPass’s', async () => {
     const { classId } = await fullClass(one, { online: 1, buffer: 1, waitlist: 5 })
     const buffered = await staffAdds(classId, 'buffer')

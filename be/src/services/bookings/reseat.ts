@@ -1,6 +1,7 @@
 /**
- * Reseating: an edit that adds online seats gives them first to the members
- * already coming to the class with no seat of its own to hold them
+ * Reseating: an edit that adds online seats, or takes buffer seats away while
+ * online ones are free, gives the free online seats first to the members already
+ * coming to the class with no seat of its own to hold them
  * (spec-waitlist.md §2). An overbooked member, or one in a buffer seat the class
  * no longer has, fills room the new seat would otherwise offer to someone else:
  * booking, promotion and what members see as free all count online seats alone.

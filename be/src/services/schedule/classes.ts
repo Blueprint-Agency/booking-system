@@ -502,9 +502,13 @@ export async function updateClass(
       if (fresh) row = fresh
     }
 
-    // Whoever is already coming with no seat to hold them takes the new online
-    // seats. Before the rule change and the promotion below: both fill what is left.
-    const reseats = row.capacityOnline > existing.capacityOnline ? await reseatIntoOnline(tx, tenantId, id, row) : []
+    // With more online seats, or a smaller buffer, whoever is already coming with
+    // no seat to hold them takes the free online ones. Before the rule change and
+    // the promotion below: both fill what is left.
+    const reseats =
+      row.capacityOnline > existing.capacityOnline || row.capacityBuffer < existing.capacityBuffer
+        ? await reseatIntoOnline(tx, tenantId, id, row)
+        : []
     onReseat?.(reseats)
 
     // Last: a booking made meanwhile is waiting on the class row locked above,
