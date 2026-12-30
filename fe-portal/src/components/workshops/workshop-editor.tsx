@@ -24,7 +24,7 @@ import { dayFromApi, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-f
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
-import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
+import { PAY_OPTIONAL_HINT, payOrNull, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -80,6 +80,13 @@ interface ApiWorkshopDetail {
   instructor_ids: string[];
   promotions?: ApiPromotion[];
 }
+
+/** The form's instructors and their pay, as `rosterEdit` compares them. */
+const rosterOf = (form: { mainInstructorId: string; mainPay: string; supporting: { id: string; pay: string }[] }): RosterDraft => ({
+  mainInstructorId: form.mainInstructorId,
+  mainPay: form.mainPay,
+  supporting: form.supporting.map((s) => ({ instructorId: s.id, pay: s.pay })),
+});
 
 function scheduleBody(
   timezone: string,
@@ -384,17 +391,17 @@ export function WorkshopEditor({
     setSaving(true);
     try {
       if (isEdit && initial) {
+        // Who and their pay only where edited here: pay may have been set in
+        // Finance while this form was open.
+        const roster = rosterEdit(rosterOf(entered), rosterOf(opened));
         // One request: the API saves every part together or none of them.
         await api.patch(`/portal/admin/workshops/${initial.id}`, {
           name: name.trim(),
           location_id: locationId,
           description_html: descriptionHtml || null,
-          main_instructor_id: mainInstructorId,
-          main_instructor_pay_sgd: payOrNull(mainPay),
-          supporting_instructors: supportingInstructorIds.map((iid) => ({
-            instructor_id: iid,
-            pay_sgd: payOrNull(supportingPay[iid] ?? ""),
-          })),
+          main_instructor_id: roster.main,
+          main_instructor_pay_sgd: roster.mainPay,
+          supporting_instructors: roster.supporting,
           ...scheduleBody(timezone, initial, days, prunedTiers),
           promotions: promotions.map(promotionToApiPayload),
         });

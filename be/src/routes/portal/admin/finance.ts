@@ -1,7 +1,9 @@
 import { Hono, type Context } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { getFinance, UNATTRIBUTED } from '../../../services/finance/list'
+import { UNATTRIBUTED } from '../../../services/finance/list'
+import { getLedger, readLedger, LEDGER_SIDES, type LedgerFilter } from '../../../services/finance/ledger'
+import { financeAttention } from '../../../services/finance/attention'
 import { NO_ENTITY } from '../../../services/finance/entity'
 import { getFinanceOverview } from '../../../services/finance/overview'
 import { financeCsv } from '../../../services/finance/csv'
@@ -16,10 +18,11 @@ import {
   MAX_PAY_SGD,
   type PayrollKind,
 } from '../../../services/payroll/list'
+import { manualEntryDetail, payDetail, payHistory } from '../../../services/payroll/history'
 import {
   payrollSaveMessage,
   payrollSaveStatus,
-  type PayrollSaveReason,
+  type PayrollSaveFailure,
 } from '../../../services/payroll/save-reasons'
 import { tenantId } from '../../../middleware/tenant'
 import { csvFile } from '../../../shared/csv'
@@ -53,7 +56,9 @@ const listQuery = z.object({
   class_type_id: z.string().uuid().optional(),
   /** What kind of transaction, in the studio's words. */
   type: financeType.optional(),
-  /** Free-text over the member's or the instructor's name. */
+  /** One side of the money: what sold, what sold for less, what went back, or what instructors are owed. */
+  side: z.enum(LEDGER_SIDES).optional(),
+  /** Free-text over the member's or the instructor's name, and what the row was for. */
   q: z.string().trim().min(1).optional(),
   // A Location id, or the Unattributed bucket — the rows that record no Location.
   location: z.union([z.string().uuid(), z.literal(UNATTRIBUTED)]).optional(),
@@ -85,7 +90,12 @@ const patchBody = z.object({
   // (main + supporting). Omitted → back-compat: writes the session's own pay
   // column. Required for kind='workshop' (no single default-pay column there).
   instructor_id: z.string().uuid().optional(),
+  // The amount the admin was looking at (null: no amount). When another is
+  // stored by now, `409 pay_changed` answers with it and nothing is written.
+  // Omitted by a portal from before it: written as it always was.
+  expected_pay_sgd: z.number().nullable().optional(),
 })
+const historyQuery = z.object({ instructor_id: z.string().uuid().optional() })
 
 // A Manual Entry says why it exists and when, or it is money out nobody can
 // account for: a label of spaces records nothing, and `Date.parse` would
@@ -101,13 +111,21 @@ const createManualBody = z.object({
 const manualParam = z.object({ id: z.string().uuid() })
 
 /** The failure response for a pay write — one shape for both handlers. */
-const saveFailure = (c: Context, kind: PayrollKind, reason: PayrollSaveReason) =>
-  c.json({ error: reason, message: payrollSaveMessage(reason, kind) }, payrollSaveStatus[reason])
+const saveFailure = (c: Context, kind: PayrollKind, failure: PayrollSaveFailure) =>
+  c.json(
+    {
+      error: failure.reason,
+      message: payrollSaveMessage(failure.reason, kind),
+      ...(failure.reason === 'pay_changed' ? { current_pay_sgd: failure.currentSgd } : {}),
+    },
+    payrollSaveStatus[failure.reason],
+  )
 
-const filterFrom = (q: z.infer<typeof listQuery>) => ({
+const filterFrom = (q: z.infer<typeof listQuery>): LedgerFilter => ({
   instructorId: q.instructor_id,
   classTypeId: q.class_type_id,
   types: q.type ? [q.type] : undefined,
+  side: q.side,
   q: q.q,
   location: q.location,
   entity: q.entity,
@@ -118,15 +136,15 @@ const filterFrom = (q: z.infer<typeof listQuery>) => ({
 })
 
 const app = new Hono()
-  // Every Money Event for the filtered period, plus the five tiles and the
-  // per-instructor pay breakdown. Tiles cover the WHOLE range, never a page.
-  .get('/', zValidator('query', listQuery), async c => {
-    const { rows, totals, instructor_totals, unpriced_count } = await getFinance(
-      tenantId(c),
-      filterFrom(c.req.valid('query')),
-    )
-    return c.json({ rows, totals, instructor_totals, unpriced_count })
-  })
+  // Every Money Event for the filtered period, plus the five figures, what came
+  // in and went out, and the per-instructor pay breakdown. The figures cover the
+  // WHOLE filtered range, never a page.
+  .get('/', zValidator('query', listQuery), async c =>
+    c.json(await readLedger(tenantId(c), filterFrom(c.req.valid('query')))),
+  )
+  // What is waiting on an admin before the money is settled: studio-wide and as
+  // of now, whatever period and Entity the figures beside it are for.
+  .get('/attention', async c => c.json(await financeAttention(tenantId(c))))
   // The period's headline figures: sales by category, members and class
   // popularity. Its own period, independent of the ledger's filters — an
   // "overview" narrowed to one instructor is not an overview — except the
@@ -144,7 +162,7 @@ const app = new Hono()
   // The same rows the table got, as a file. Same filters, same read — so the
   // bookkeeper's CSV can never disagree with what the admin was looking at.
   .get('/export', zValidator('query', listQuery), async c => {
-    const summary = await getFinance(tenantId(c), filterFrom(c.req.valid('query')))
+    const summary = await getLedger(tenantId(c), filterFrom(c.req.valid('query')))
     return c.body(csvFile(financeCsv(summary, await tenantTimezone(tenantId(c)))), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="finance.csv"',
@@ -166,29 +184,40 @@ const app = new Hono()
       actorStaffId,
     )
     c.set('auditTarget', { table: 'manual_payroll_entries', id: row.id })
+    c.set('auditDetail', manualEntryDetail(row))
     return c.json({ id: row.id }, 201)
   })
   .delete('/manual/:id', zValidator('param', manualParam), async c => {
     const { id } = c.req.valid('param')
     const res = await deleteManualPayroll(tenantId(c), id)
-    if (!res.ok) return saveFailure(c, 'manual', res.reason)
+    if (!res.ok) return saveFailure(c, 'manual', res)
     c.set('auditTarget', { table: 'manual_payroll_entries', id })
+    c.set('auditDetail', manualEntryDetail(res.entry))
     return c.json({ ok: true })
   })
   // Inline edit of one session's Instructor Pay. null clears it back to Unpriced.
   .patch('/pay/:kind/:id', zValidator('param', patchParam), zValidator('json', patchBody), async c => {
     const { kind, id } = c.req.valid('param')
-    const { instructor_pay_sgd, instructor_id } = c.req.valid('json')
+    const { instructor_pay_sgd, instructor_id, expected_pay_sgd } = c.req.valid('json')
     const res = await updatePayrollAmount(
       tenantId(c),
       kind,
       id,
       instructor_pay_sgd,
       instructor_id,
+      expected_pay_sgd,
     )
-    if (!res.ok) return saveFailure(c, kind, res.reason)
+    if (!res.ok) return saveFailure(c, kind, res)
     c.set('auditTarget', { table: payrollAuditTable[kind], id })
-    return c.json({ ok: true })
+    c.set('auditDetail', payDetail(res))
+    return c.json({ ok: true, instructor_pay_sgd: res.toSgd, previous_pay_sgd: res.fromSgd })
+  })
+  // Who changed one row's amount, when, from what and to what. `instructor_id`
+  // names whose, on a session that pays several.
+  .get('/pay/:kind/:id/history', zValidator('param', patchParam), zValidator('query', historyQuery), async c => {
+    const { kind, id } = c.req.valid('param')
+    const changes = await payHistory(tenantId(c), { kind, id, instructorId: c.req.valid('query').instructor_id })
+    return c.json({ changes })
   })
 
 export default app

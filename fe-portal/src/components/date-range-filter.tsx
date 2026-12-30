@@ -14,7 +14,7 @@ import { EARLIEST_DATE, LATEST_DATE } from "@/lib/formatters";
  * turns the days into the studio's midnights the API expects.
  */
 
-const PRESETS: { key: PresetKey; label: string }[] = [
+export const PRESETS: { key: PresetKey; label: string }[] = [
   { key: "today", label: "Today" },
   { key: "week", label: "This week" },
   { key: "7d", label: "Last 7 days" },

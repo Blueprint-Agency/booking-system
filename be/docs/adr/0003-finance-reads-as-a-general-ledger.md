@@ -1,6 +1,6 @@
 # Finance reads as a general ledger, with an overview above it
 
-**Status**: accepted (2026-08-17) — extends `0002-finance-replaces-payroll.md`, which stands. This changes how the surface reads and what it reports, not what a Money Event is.
+**Status**: accepted (2026-08-17) — extends `0002-finance-replaces-payroll.md`, which stands. This changes how the surface reads and what it reports, not what a Money Event is. Its layout, § The overview sits above the filters, is superseded by `0017-finance-has-three-tabs.md`; the reason behind it, and everything else here, stands.
 
 ADR 0002 merged the Payroll page into Finance and got the arithmetic right, but the screen kept Payroll's shape. Its filters were Instructor and Class. Its one descriptive column was a `label` that glued a product to a person — `"Bundle of 10 — Tan Wei Ming"` — so the only column naming what a row *was* was also the column naming *who*. An owner looking for "what did we sell in August" was reading a payroll sheet with sales rows in it.
 

@@ -104,6 +104,8 @@ interface FinanceOverview {
    * There is no column that can say what was held on the last day of June.
    */
   held_on_open_purchases_sgd: number
+  /** How many sales Gross adds up: the categories' counts together, no Complimentary Package among them. */
+  sales_count: number
   sales_by_category: CategorySales[]
   by_instructor: FinanceInstructorTotal[]
   members: MemberCounts
@@ -295,11 +297,13 @@ export async function getFinanceOverview(
     heldOnOpenPurchases(tenantId),
   ])
 
+  const sales = salesByCategory(finance.rows)
   return {
     totals: finance.totals,
     unpriced_count: finance.unpriced_count,
     held_on_open_purchases_sgd: held,
-    sales_by_category: salesByCategory(finance.rows),
+    sales_count: sales.reduce((n, c) => n + c.count, 0),
+    sales_by_category: sales,
     by_instructor: finance.instructor_totals,
     members,
     classes: classPopularityRows,

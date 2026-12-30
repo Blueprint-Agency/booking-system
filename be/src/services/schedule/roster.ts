@@ -510,94 +510,122 @@ export async function replaceRoster(
   return roster
 }
 
+/** Whether an instructor was priced: what they were paid before, or why nothing was written. */
+export type PayWrite =
+  | { ok: true; fromSgd: number | null }
+  | { ok: false; reason: 'no_event' | 'not_on_roster' }
+  /** The stored pay is not the one the caller was looking at. */
+  | { ok: false; reason: 'changed'; currentSgd: number | null }
+
 /**
- * Price one instructor on one event (`null` clears it). Returns false when the
- * event doesn't exist or that instructor isn't on its roster — the caller
- * decides whether that's a 404 or a no-op.
+ * Hold the event's own row until the caller's transaction ends. Every roster
+ * edit takes the same lock before it reads who is on the event, so neither can
+ * write over what the other has just changed. False when there is no such event.
+ */
+async function lockEvent(tx: Tx, tenantId: string, ref: RosterRef): Promise<boolean> {
+  const table = {
+    class: classes,
+    pt_session: ptSessions,
+    workshop: workshops,
+    corporate_session: corporateSessions,
+  }[ref.kind]
+  const [row] = await exec(tx)
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, ref.id)))
+    .for('update')
+    .limit(1)
+  return row !== undefined
+}
+
+/**
+ * Price one instructor on one event (`null` clears it), answering what they
+ * were paid before it. With `expectedSgd`, only if that is still what they are
+ * paid: an amount somebody else has set meanwhile is answered, not overwritten.
  *
- * This is the write the Payroll screen makes; it does not disturb anyone else's
+ * This is the write the Finance screen makes; it does not disturb anyone else's
  * pay, so it needs no merge.
  */
 export async function setInstructorPay(
+  tx: Tx,
   tenantId: string,
   ref: RosterRef,
   instructorId: string,
   paySgd: number | null,
-  tx?: Tx,
-): Promise<boolean> {
+  expectedSgd?: number | null,
+): Promise<PayWrite> {
+  // A corporate session has no pay column on either table: nobody on one can
+  // be priced, so there is nothing to write. Payroll doesn't list them.
+  if (ref.kind === 'corporate_session') return { ok: false, reason: 'not_on_roster' }
+  if (!(await lockEvent(tx, tenantId, ref))) return { ok: false, reason: 'no_event' }
+
+  const entry = (await readRoster(tenantId, ref, tx)).find(
+    r => r.instructorId.toLowerCase() === instructorId.toLowerCase(),
+  )
+  if (!entry) return { ok: false, reason: 'not_on_roster' }
+  // Already the amount asked for is not a disagreement: a save sent twice says so once.
+  if (expectedSgd !== undefined && entry.paySgd !== expectedSgd && entry.paySgd !== paySgd) {
+    return { ok: false, reason: 'changed', currentSgd: entry.paySgd }
+  }
+
+  // Each write names the instructor it prices, the main one too: pay set for
+  // somebody who has left the event must not land on whoever took their place.
   if (ref.kind === 'workshop') {
     // Role doesn't matter: main and supporting are the same row shape here.
-    const rows = await exec(tx)
+    await exec(tx)
       .update(workshopInstructors)
       .set({ paySgd: money(paySgd) })
       .where(
         and(
           eq(workshopInstructors.tenantId, tenantId),
           eq(workshopInstructors.workshopId, ref.id),
-          eq(workshopInstructors.instructorId, instructorId),
+          eq(workshopInstructors.instructorId, entry.instructorId),
         ),
       )
-      .returning({ workshopId: workshopInstructors.workshopId })
-    return rows.length > 0
+  } else if (entry.role === 'main' && ref.kind === 'class') {
+    await exec(tx)
+      .update(classes)
+      .set({ instructorPaySgd: money(paySgd) })
+      .where(
+        and(
+          eq(classes.tenantId, tenantId),
+          eq(classes.id, ref.id),
+          eq(classes.mainInstructorId, entry.instructorId),
+        ),
+      )
+  } else if (entry.role === 'main') {
+    await exec(tx)
+      .update(ptSessions)
+      .set({ instructorPaySgd: money(paySgd) })
+      .where(
+        and(
+          eq(ptSessions.tenantId, tenantId),
+          eq(ptSessions.id, ref.id),
+          eq(ptSessions.instructorId, entry.instructorId),
+        ),
+      )
+  } else if (ref.kind === 'class') {
+    await exec(tx)
+      .update(classSupportingInstructors)
+      .set({ paySgd: money(paySgd) })
+      .where(
+        and(
+          eq(classSupportingInstructors.tenantId, tenantId),
+          eq(classSupportingInstructors.classId, ref.id),
+          eq(classSupportingInstructors.instructorId, entry.instructorId),
+        ),
+      )
+  } else {
+    await exec(tx)
+      .update(ptSessionSupportingInstructors)
+      .set({ paySgd: money(paySgd) })
+      .where(
+        and(
+          eq(ptSessionSupportingInstructors.tenantId, tenantId),
+          eq(ptSessionSupportingInstructors.ptSessionId, ref.id),
+          eq(ptSessionSupportingInstructors.instructorId, entry.instructorId),
+        ),
+      )
   }
-
-  // A corporate session has no pay column on either table — nobody on one can
-  // be priced, so there is nothing to write. Payroll doesn't list them.
-  if (ref.kind === 'corporate_session') return false
-
-  const [event] =
-    ref.kind === 'class'
-      ? await exec(tx)
-          .select({ mainInstructorId: classes.mainInstructorId })
-          .from(classes)
-          .where(and(eq(classes.tenantId, tenantId), eq(classes.id, ref.id)))
-          .limit(1)
-      : await exec(tx)
-          .select({ mainInstructorId: ptSessions.instructorId })
-          .from(ptSessions)
-          .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, ref.id)))
-          .limit(1)
-  if (!event) return false
-
-  if (event.mainInstructorId === instructorId) {
-    const rows =
-      ref.kind === 'class'
-        ? await exec(tx)
-            .update(classes)
-            .set({ instructorPaySgd: money(paySgd) })
-            .where(and(eq(classes.tenantId, tenantId), eq(classes.id, ref.id)))
-            .returning({ id: classes.id })
-        : await exec(tx)
-            .update(ptSessions)
-            .set({ instructorPaySgd: money(paySgd) })
-            .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, ref.id)))
-            .returning({ id: ptSessions.id })
-    return rows.length > 0
-  }
-
-  const rows =
-    ref.kind === 'class'
-      ? await exec(tx)
-          .update(classSupportingInstructors)
-          .set({ paySgd: money(paySgd) })
-          .where(
-            and(
-              eq(classSupportingInstructors.tenantId, tenantId),
-              eq(classSupportingInstructors.classId, ref.id),
-              eq(classSupportingInstructors.instructorId, instructorId),
-            ),
-          )
-          .returning({ id: classSupportingInstructors.classId })
-      : await exec(tx)
-          .update(ptSessionSupportingInstructors)
-          .set({ paySgd: money(paySgd) })
-          .where(
-            and(
-              eq(ptSessionSupportingInstructors.tenantId, tenantId),
-              eq(ptSessionSupportingInstructors.ptSessionId, ref.id),
-              eq(ptSessionSupportingInstructors.instructorId, instructorId),
-            ),
-          )
-          .returning({ id: ptSessionSupportingInstructors.ptSessionId })
-  return rows.length > 0
+  return { ok: true, fromSgd: entry.paySgd }
 }
