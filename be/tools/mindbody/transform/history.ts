@@ -190,7 +190,7 @@ export function mapHistory(input: {
    * because it is the fallback, then every past purchase in the order they were
    * bought. `paidBy` reads it.
    */
-  const packagesByOption = new Map<string, { id: string; kind: string; from: number; to: number; trainer?: string | null }[]>()
+  const packagesByOption = new Map<string, { id: string; kind: string; sold: number; from: number; to: number; trainer?: string | null }[]>()
   // A plan sold once per Location is one slot per Location (`…@<Location>`), as the live packages are keyed.
   const optionSlot = (clientId: string, entry: CatalogueEntry, home: string | null) =>
     `${clientId}/${entry.migrate !== 'skip' && entry.kind === 'trial' ? 'trial' : entry.name}${home ? `@${home}` : ''}`
@@ -206,6 +206,7 @@ export function mapHistory(input: {
     slot.push({
       id: packageId,
       kind: String(row.kind),
+      sold: dayNumber(localDateOf(new Date(String(row.purchased_at)), tz)),
       from: run?.from ?? -Infinity,
       to: run?.to ?? Infinity,
       trainer: (row.bound_instructor_id as string | null | undefined) ?? null,
@@ -241,7 +242,7 @@ export function mapHistory(input: {
     notes.push(...past.notes)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
-      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, from: s.from, to: s.to }])
+      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }])
     }
   }
 
@@ -265,7 +266,10 @@ export function mapHistory(input: {
     // is no answer at all — the seat names no package rather than a guess.
     const covering = held.filter(h => Number.isFinite(h.from) && day >= h.from && day <= h.to)
     const elsewhere = (h: (typeof held)[number]) => instructorId !== null && h.trainer != null && h.trainer !== instructorId
-    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from))
+    // Pausing a plan moves its start, and Mindbody keeps only the last one: a day
+    // since it was sold and before it ended was its own too, the latest sold first.
+    const sinceSold = held.filter(h => day >= h.sold && day <= h.to).sort((a, b) => b.sold - a.sold)[0]
+    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from)) ?? sinceSold
   }
 
   /* ── Past classes: the schedule report, and any session only the roster has ─ */

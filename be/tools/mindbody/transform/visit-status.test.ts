@@ -57,6 +57,31 @@ test('a class attended is attended, whatever the member did with another class a
   }
 })
 
+test('a visit after a plan was sold and before the start Mindbody shows now names that plan', async () => {
+  const reports = await readReports(REPORTS)
+  const came = reports.attendance.find(a => a.clientId === JANE && a.status === 'Signed in' && /hatha/i.test(a.description))!
+  const option = 'Class Pack - Bundle of 20'
+  const ada = '100000006'
+  const on = (month: number, d: number) => ({ year: 2026, month, day: d, hour: 0, minute: 0, second: 0 })
+  const sold = (saleId: string, soldAt: ReturnType<typeof on>) => ({ clientId: ada, saleId, soldAt, description: option, location: 'Main Hall', quantity: 1, total: 400 })
+  // Sold on 1 August and used on the 24th; its start was moved to September when it was paused.
+  const row = { client: 'Reuse, Ada', phone: '', option, activation: on(9, 1), expiration: on(9, 10), paid: 400, remaining: { unlimited: false as const, count: 0 } }
+  const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  config.history = { from: '2026-06-01', purchases: true }
+  const paidBy = (soldOn: ReturnType<typeof on>) => {
+    const { archive, ids } = mapStudio(
+      { ...reports, attendance: [...reports.attendance, { ...came, clientId: ada, option }], sales: [...reports.sales, sold('9100', soldOn)], optionSales: [...reports.optionSales, row] },
+      validateConfig(config),
+      TENANT,
+    )
+    const at = archive.rows.classes!.find(c => c.starts_at === '2026-08-24T11:00:00.000Z')!.id
+    const seat = archive.rows.bookings!.find(b => b.class_id === at && b.client_id === ids.clients![ada])!
+    return archive.rows.client_packages!.find(p => p.id === seat.client_package_id)?.amount_paid_sgd
+  }
+  assert.equal(paidBy(on(8, 1)), '400.00')
+  assert.equal(paidBy(on(8, 30)), undefined, 'not yet bought, so it cannot have paid')
+})
+
 test('two rows on one class, one signed in and one absent, are one visit made', async () => {
   const reports = await readReports(REPORTS)
   const came = reports.attendance.find(a => a.clientId === JANE && a.status === 'Signed in' && /hatha/i.test(a.description))!

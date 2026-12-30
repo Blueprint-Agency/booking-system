@@ -307,6 +307,7 @@ type PastSlot = {
   home: string | null
   id: string
   kind: string
+  sold: number
   from: number
   to: number
 }
@@ -500,6 +501,7 @@ export function pastPackages(input: {
       home,
       id: row.id as string,
       kind: entry.kind,
+      sold: dayNumber(sale.soldAt),
       from: dayNumber(run?.activation ?? sale.soldAt),
       to: dayNumber(expiry),
     })

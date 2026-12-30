@@ -299,6 +299,7 @@ function elsewhere(digits: string, home: string | undefined): { country: string;
  * `country` names it, so the preflight can list every one that was changed.
  * One exception to the Country going first: `65` and a Singapore mobile on a US
  * or Canadian profile is Singapore's, though 658 and 659 could be area codes.
+ * And eleven digits there that are a Chinese mobile too are neither's.
  */
 export function formatPhone(raw: string, country: string, home?: string): { phone: string; ok: boolean; country?: string } {
   const trimmed = raw.trim()
@@ -313,7 +314,7 @@ export function formatPhone(raw: string, country: string, home?: string): { phon
     const found = home === undefined ? null : elsewhere(digits, home)
     return found ? { phone: found.phone, ok: true, country: found.country } : { phone: '', ok: false }
   }
-  if (home === 'SG' && CALLING[lives]?.code === '1' && /^65[89]\d{7}$/.test(digits)) return other()
+  if (home === 'SG' && CALLING[lives]?.code === '1' && (/^65[89]\d{7}$/.test(digits) || CHINESE_MOBILE.test(digits))) return other()
   const calling = CALLING[lives]
   if (!calling) return other()
   const fits = (n: number) => (calling.lengths ? calling.lengths.includes(n) : n >= 6 && n <= 12)

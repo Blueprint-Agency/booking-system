@@ -545,6 +545,15 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     if (email === owner) ownerId = staffId
   }
 
+  // An Admin sees everything, and Mindbody may have been told they left. Said, never acted on.
+  const inactiveAdmins = staffUsers.filter(s => {
+    if (s.role !== 'admin' || s.status !== 'active' || String(s.email).endsWith(PLACEHOLDER_DOMAIN)) return false
+    const listed = reports.phoneBook.filter(
+      p => p.email?.toLowerCase() === s.email || normaliseStaffName(p.name) === normaliseStaffName(String(s.name)),
+    )
+    return listed.length > 0 && !listed.some(p => p.active)
+  })
+
   /* ── The catalogue, and what members still hold of it (`./packages.ts`) ─── */
 
   const memberNames = new Map(reports.members.map(m => [m.id, memberName(m)]))
@@ -717,7 +726,12 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     : noHistory()
 
   preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedTerms(config.catalogue, reports)]
-  for (const [line, n] of renamed) preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
+  if (inactiveAdmins.length > 0) {
+    preflight.schedule.push(
+      `staff: ${inactiveAdmins.length} Admin(s) with a login are inactive in Mindbody: ${inactiveAdmins.map(s => `${s.name} <${s.email}>`).join(', ')}. They come across able to sign in: ask the studio whether each still should`,
+    )
+  }
+  for (const [line, n] of renamed)preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
   const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
   if (unjoined > 0) {
     preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)

@@ -85,6 +85,22 @@ test('a visit whose time is written to the second is read, and named where no cl
   assert.ok(preflight.schedule.some(n => /^history: 1 visit\(s\) on Arrival on 2026-07-10 at 16:26, which is not among the classes/.test(n)), preflight.schedule.join(' | '))
 })
 
+test('an Admin Mindbody says has left keeps their login, and the preflight asks about it', async () => {
+  const reports = await readReports(REPORTS)
+  const phoneBook = reports.phoneBook.map(p => (p.name === 'Frank Front' ? { ...p, active: false } : p))
+  const { archive, ids, preflight } = mapped({ ...reports, phoneBook })
+  const frank = archive.rows.staff_users!.find(s => s.id === ids.staff_users!['Frank Front'])!
+  assert.deepEqual([frank.role, frank.status], ['admin', 'pending'], 'as before: the fixture invites him')
+  const c = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  c.staffOnboarding = 'active'
+  const lines = (book: typeof phoneBook) => mapStudio({ ...reports, phoneBook: book }, validateConfig(c), TENANT).preflight.schedule.filter(n => n.startsWith('staff:'))
+  assert.deepEqual(lines(phoneBook), [
+    'staff: 1 Admin(s) with a login are inactive in Mindbody: Frank Front <frank@example.test>. They come across able to sign in: ask the studio whether each still should',
+  ])
+  assert.deepEqual(lines(reports.phoneBook), [])
+  assert.ok(!preflight.schedule.some(n => n.startsWith('staff:')))
+})
+
 test('addresses in the member list are counted, not imported', async () => {
   const reports = await readReports(REPORTS)
   const { preflight } = mapped({ ...reports, addresses: 3 })
