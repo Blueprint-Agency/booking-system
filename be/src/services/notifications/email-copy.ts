@@ -275,7 +275,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
           heading: "A class you're waiting for has moved",
           stands:
             "You're still on its waitlist, and nothing has been taken from your package. If a spot opens we may book you into the class as it is now, so if that no longer suits you, leave the waitlist from your bookings.",
-          path: '/account/bookings?type=class',
+          path: '/account/bookings?type=class&when=upcoming',
           button: 'Keep or leave your place',
         })(v, brand)
       : moved({

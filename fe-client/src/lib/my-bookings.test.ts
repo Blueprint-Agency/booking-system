@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookingItems, mayCancelPt, ptStanding, sessionsOnDay, sortForPhase, type BookingSources } from "./my-bookings.ts";
+import { bookingItems, mayCancelPt, openingPhase, ptStanding, sessionsOnDay, sortForPhase, type BookingSources } from "./my-bookings.ts";
 
 const SG = "Asia/Singapore";
 const SYDNEY = "Australia/Sydney";
@@ -30,6 +30,13 @@ test("a class is upcoming until it starts, ongoing while it runs, past once it e
     phases({ upcoming: [cls("a", 2, 3)], past: [cls("b", -0.5, 0.5), cls("c", -3, -2)] }),
     { "class:a": "upcoming", "class:b": "ongoing", "class:c": "past" },
   );
+});
+
+test("ACC-67 My bookings opens on Ongoing while something is running, else on Upcoming", () => {
+  const opens = (src: Partial<BookingSources>) => openingPhase(bookingItems({ ...empty, ...src }, NOW, SG));
+  assert.equal(opens({ upcoming: [cls("a", 2, 3)], past: [cls("b", -0.5, 0.5)] }), "ongoing");
+  assert.equal(opens({ upcoming: [cls("a", 2, 3)], past: [cls("c", -3, -2)] }), "upcoming");
+  assert.equal(opens({}), "upcoming");
 });
 
 // A cancelled class is on Cancelled from the moment it is cancelled,

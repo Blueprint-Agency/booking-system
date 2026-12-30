@@ -258,6 +258,23 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await classRow(cls.id)).startsAt.getTime(), cls.startsAt.getTime())
   })
 
+  test('SCH-97 a room or instructor clash names the class in the way, not only its time', async () => {
+    const there = await addClass()
+    const res = await send('POST', '/portal/admin/schedule/classes', admin.headers, {
+      class_type_id: classTypeId,
+      main_instructor_id: instructor.id,
+      location_id: locationId,
+      room_id: roomId,
+      starts_at: there.startsAt.toISOString(),
+      ends_at: there.endsAt.toISOString(),
+      capacity_online: 5,
+      credit_cost: 1,
+    })
+    assert.equal(res.status, 409, JSON.stringify(res.body))
+    assert.equal(res.body.error, 'schedule_conflict')
+    assert.ok(res.body.message.includes(`a class (${CLASS_TYPE_NAME}) on `), res.body.message)
+  })
+
   test('SCH-30 an admin editing a class so it ends at or before it starts is refused with a 400, and the class is unchanged', async () => {
     const cls = await addClass()
     const refusals: Record<string, unknown>[] = [

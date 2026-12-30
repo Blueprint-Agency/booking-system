@@ -167,7 +167,7 @@ function ListRow({
     `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)}`,
     instructors,
     entry.kind === "corporate" ? entry.subtitle : null,
-    entry.kind === "pt" || !entry.locationId ? null : resolver.locationName(entry.locationId),
+    entry.locationId ? resolver.locationName(entry.locationId) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -179,7 +179,9 @@ function ListRow({
     entry.kind === "workshop" && entry.dayCount > 1 ? `Day ${entry.dayIndex}/${entry.dayCount}` : null;
 
   const title = (
-    <span className={cn("truncate font-semibold text-ink", cancelled && "line-through")}>{entry.label}</span>
+    <span className={cn("truncate font-semibold text-ink", cancelled && "line-through")}>
+      {entry.kind === "pt" ? entry.fullLabel : entry.label}
+    </span>
   );
   return (
     <li

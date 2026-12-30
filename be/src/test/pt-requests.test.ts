@@ -3852,6 +3852,22 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     }
   })
 
+  test('SCH-98 a private session on My schedule and the admin timetable carries its members’ full names; on the Full studio schedule only the first names in its label', async () => {
+    const una = await member(one, 'Una Full Name')
+    await givePt(one, una, '1on1')
+    const { sessionId } = await manualSession(await adminManual(adminAtOne, [{ client_id: una.clientId }]))
+    const read = async (path: string, headers: Record<string, string>) => {
+      const res = await expectStatus(await harness.app.request(`/api/v1/portal/${path}?type=pt`, { headers }), 200)
+      return (res.entries as any[]).find(e => e.id === sessionId)
+    }
+    const full = (await harness.db.select().from(schema.clients).where(eq(schema.clients.id, una.clientId)))[0]!.name
+    assert.deepEqual((await read('instructor/schedule', coachA.headers)).members, [full])
+    assert.deepEqual((await read('admin/schedule', adminAtOne.headers)).members, [full])
+    const studio = await read('instructor/schedule/studio', coachA.headers)
+    assert.equal('members' in studio, false)
+    assert.equal(studio.label, 'Private · Una')
+  })
+
   test('SCH-43 a private session counts the members still booked on it: a cancelled one reads 0 of its places and still names who it was for, and a 2on1 whose partner left reads 1 of 2', async () => {
     const sid = await member(one, 'Sid Count Cancelled')
     const sidPackage = await givePt(one, sid, '1on1')

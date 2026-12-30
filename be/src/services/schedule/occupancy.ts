@@ -7,7 +7,7 @@ import {
   workshops,
   ptSessions,
 } from '../../db/schema/schedule'
-import { rooms } from '../../db/schema/catalog'
+import { classTypes, rooms } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { leaveRequests } from '../../db/schema/leave'
 import { leaveWindow, OCCUPYING_STATUSES, type LeaveHalfDay, type PlainDate } from '../leave/rules'
@@ -184,8 +184,11 @@ export function leaveDaysPhrase(
  *
  * Leave gets its own phrasing: somebody who is away is on leave, not booked, and
  * a whole day has no clock time worth showing.
+ *
+ * `title` is what the first event is called, where it has a name of its own
+ * (`eventTitle`): "a class (Vinyasa) on 1 Jan".
  */
-export function conflictMessage(who: string, conflicts: OccupancyConflict[], timezone: string): string {
+export function conflictMessage(who: string, conflicts: OccupancyConflict[], timezone: string, title?: string): string {
   const first = conflicts[0]
   if (!first) return `${who} is not available at that time.`
   const from = new Date(first.starts_at)
@@ -195,7 +198,7 @@ export function conflictMessage(who: string, conflicts: OccupancyConflict[], tim
     return `${who} is on leave ${leaveDaysPhrase(first, timezone)}${more}.`
   }
   return (
-    `${who} is already booked — a ${KIND_LABEL[first.kind]} on ${studioDate(timezone).format(from)}, ` +
+    `${who} is already booked — a ${KIND_LABEL[first.kind]}${title ? ` (${title})` : ''} on ${studioDate(timezone).format(from)}, ` +
     `${studioTime(timezone).format(from)}–${studioTime(timezone).format(to)}${more}.`
   )
 }
@@ -409,6 +412,27 @@ async function subjectLabel(tenantId: string, subject: OccupancySubject, tx?: Tx
   return staff?.name ?? 'That instructor'
 }
 
+/** What the event in the way is called: a class's type, a workshop's name. Failure path only. */
+async function eventTitle(tenantId: string, conflict: OccupancyConflict, tx?: Tx): Promise<string | undefined> {
+  if (conflict.kind === 'class') {
+    const [row] = await exec(tx)
+      .select({ name: classTypes.name })
+      .from(classes)
+      .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, conflict.id)))
+    return row?.name
+  }
+  if (conflict.kind === 'workshop_day') {
+    const [row] = await exec(tx)
+      .select({ name: workshops.name })
+      .from(workshopDays)
+      .innerJoin(workshops, eq(workshops.id, workshopDays.workshopId))
+      .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.id, conflict.id)))
+    return row?.name
+  }
+  return undefined
+}
+
 /** A busy subject: the `schedule_conflict` error payload. Serialised as-is — do not rename. */
 export interface SubjectClash {
   subject: OccupancySubject['kind']
@@ -442,6 +466,7 @@ export async function findClash(
       await subjectLabel(tenantId, subject, tx),
       conflicts,
       await tenantTimezone(tenantId),
+      await eventTitle(tenantId, conflicts[0]!, tx),
     ),
     conflicts,
   }

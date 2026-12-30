@@ -910,7 +910,14 @@ function PtEditor({
             value={mainPay}
             disabled={disabled || saving}
             onChange={(e) => setMainPay(e.target.value)}
+            aria-describedby={mainInstructorId !== stored.mainInstructorId ? "pt-main-pay-check" : undefined}
           />
+          {/* The box still holds what the last instructor was to be paid. */}
+          {mainInstructorId !== stored.mainInstructorId && (
+            <p id="pt-main-pay-check" role="status" className="text-xs text-warning-ink">
+              Pay goes to whoever you pick: check this amount before you save.
+            </p>
+          )}
         </div>
         <SupportingInstructorsField
           instructors={instructors}

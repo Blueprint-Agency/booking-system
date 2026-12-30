@@ -32,7 +32,7 @@ import {
   ptScheduleProblem,
   ptSlotEnd,
   ptSlotStart,
-  ptSlotTime,
+  ptSlotLabel,
 } from "@/lib/pt-requests";
 import { ScheduleNoteField } from "@/components/pt-requests/schedule-note-field";
 
@@ -340,7 +340,7 @@ export function ScheduleFromRequestDialog({
                 }}
                 className="min-h-9 rounded-full border border-border bg-card px-2.5 py-1 text-xs hover:border-accent/40 sm:min-h-0"
               >
-                {s.proposed_date} · {ptSlotTime(s)}
+                {ptSlotLabel(s)}
               </button>
             ))}
           </div>

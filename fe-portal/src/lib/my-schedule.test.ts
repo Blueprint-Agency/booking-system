@@ -67,6 +67,16 @@ function onCalendar(overrides: Partial<ApiScheduleEntry> = {}) {
   });
 }
 
+test("SCH-98 a private session's List row reads its members' full names, or its label where they were not sent", () => {
+  const pt = { kind: "pt", id: "pt-1", main_instructor_id: null, label: "Private · Ana + Ben" } as const;
+  const named = onCalendar({ ...pt, members: ["Ana Lim", "Ben Tan"] });
+  assert.ok(named.kind === "pt");
+  assert.strictEqual(named.fullLabel, "Private · Ana Lim + Ben Tan");
+  const unnamed = onCalendar(pt);
+  assert.ok(unnamed.kind === "pt");
+  assert.strictEqual(unnamed.fullLabel, "Private · Ana + Ben");
+});
+
 test("SCH-47 on My schedule's calendar, a class the Instructor leads and a private session they run open their pages", () => {
   assert.strictEqual(myCalendarHref(onCalendar(), ME), "/instructor/schedule/class/class-1");
   assert.strictEqual(

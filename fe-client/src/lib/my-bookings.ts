@@ -159,6 +159,13 @@ export function mayCancelPt(r: Pick<RawPtRequest, "status" | "role" | "can_cance
 }
 
 /**
+ * The tab the list opens on: Ongoing while something is running, so a member
+ * arriving late finds its QR, else Upcoming.
+ */
+export const openingPhase = (items: readonly Pick<BookingItem, "phase">[]): BookingPhase =>
+  items.some((i) => i.phase === "ongoing") ? "ongoing" : "upcoming";
+
+/**
  * Soonest first while it is still to come; most recent first once it is over;
  * newest cancellation first on Cancelled (a cancelled item is `at` its cancel).
  */
