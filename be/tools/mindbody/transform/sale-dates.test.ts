@@ -313,13 +313,18 @@ test('a pack whose last credit went on yesterday s visit is used up, and its sal
 })
 
 test('a pack whose last credit is set aside for a class to come is live, at its own sale s price and day', async () => {
+  const reports = await readReports(REPORTS)
+  const seat = { ...reports.roster.find(r => r.date.year === 2090 && r.clientId === JANE)!, clientId: ADA, status: 'Reserved' }
   const { live, ada } = await adas({
     sales: [sale('9100', day(2026, 4, 3), 400)],
     optionSales: [bought(day(2026, 4, 5), 400, { remaining: { unlimited: false, count: 0 } })],
     holdings: [counted(holding(day(2026, 4, 5), 20, 1), 1, 0)],
+    // She came yesterday as well, and that credit is off already.
+    attendance: [visitOn(day(2026, 9, 16))],
+    roster: [seat],
   })
   assert.equal(ada.length, 1)
-  assert.deepEqual([live[0]!.amount_paid_sgd, live[0]!.purchased_at, live[0]!.credits_or_sessions_remaining], ['400.00', at(2026, 4, 3), 1])
+  assert.deepEqual([live[0]!.amount_paid_sgd, live[0]!.purchased_at, live[0]!.credits_or_sessions_remaining], ['400.00', at(2026, 4, 3), 0], 'the credit is the seat s')
 })
 
 test('a holding the register has dropped is its own sale, where one adds up to what was paid', async () => {

@@ -529,11 +529,17 @@ export function mapPackages(input: {
     if (registerOnly.has(`${a.clientId}/${normaliseOptionName(a.option)}`)) continue
     justVisited.set(visitSlot(a.clientId, entry), (justVisited.get(visitSlot(a.clientId, entry)) ?? 0) + 1)
   }
+  const seatToCome = new Set(
+    input.roster
+      .filter(r => !/cancel/i.test(r.status) && zonedToInstant({ ...r.date, hour: r.start.hour, minute: r.start.minute, second: 0 }, tz) > asOf)
+      .map(r => r.clientId),
+  )
   /** Its last credits went on a visit Mindbody has not taken off yet: used up, though the report still counts them. */
   const usedUp = (h: HoldingRow) => {
     const entry = entryOf.get(normaliseOptionName(h.option))
     if (!entry || entry.migrate === 'skip' || !h.remaining || h.remaining.unlimited || !h.unbooked || h.unbooked.unlimited) return false
-    return h.unbooked.count <= 0 && (justVisited.get(visitSlot(h.clientId, entry)) ?? 0) >= h.remaining.count
+    // A seat still to come may be what it is set aside for, the visit having come off already.
+    return h.unbooked.count <= 0 && !seatToCome.has(h.clientId) && (justVisited.get(visitSlot(h.clientId, entry)) ?? 0) >= h.remaining.count
   }
   const live = [...input.holdings.filter(h => isLive(h, today) && !usedUp(h)), ...fromRegister].filter(h => !onAWorkshop(h))
   const unlisted = new Map<string, number>()
