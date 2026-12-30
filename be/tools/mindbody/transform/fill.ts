@@ -458,7 +458,18 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   // 15. Workshops: one entry per workshop category, each coming across completed from its reports.
   completeWorkshops(c, answers, facts, notes)
 
-  // 19. Series: on, where led by someone coming across as an active instructor.
+  // 19. Series: what runs weekly now, off this download — the starter's are from
+  // the one it was made from, and a term changes. A person's yes or no on a slot
+  // still running stands. On, where led by someone coming across as an active instructor.
+  if (facts.series) {
+    const slot = (s: Json) => [s.weekday, s.startTime, nameKey(s.room), normaliseClassName(s.className)].join('|')
+    const decided = new Map<string, boolean>(c.series.filter((s: Json) => s.migrate != null).map((s: Json) => [slot(s), s.migrate]))
+    const had = new Set<string>(c.series.map(slot))
+    const now = new Set(facts.series.map(slot))
+    const [added, gone] = [[...now].filter(k => !had.has(k)).length, [...had].filter(k => !now.has(k)).length]
+    c.series = facts.series.map(s => ({ ...s, migrate: decided.get(slot(s)) ?? null }))
+    if (added + gone > 0) notes?.push(`series: ${now.size} weekly class(es) ran in each of the last four weeks; ${added} are new since the starter, and ${gone} of its slots no longer run`)
+  }
   const instructors = new Set(c.staff.filter((s: Json) => s.migrate === 'active' && s.role === 'instructor').map((s: Json) => norm(s.mindbodyName)))
   for (const s of c.series) if (s.migrate == null) s.migrate = instructors.has(norm(s.teacher))
 

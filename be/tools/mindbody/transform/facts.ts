@@ -2,6 +2,7 @@ import { proposeCatalogue } from './catalogue'
 import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
+import { proposeSchedule } from './schedule-proposal'
 import { rosterWorkshopNames, withRosterWorkshops } from './roster-workshops'
 import { moneyAgainst, type WorkshopMoney } from './workshop-money'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
@@ -41,6 +42,8 @@ export type ReportFacts = {
   paymentMethods: Record<string, OfflineMethod | null>
   /** Per service category, what its timetable and its sales say — for `fill` to complete a workshop entry. */
   workshops: WorkshopFact[]
+  /** The classes that ran weekly in the four weeks up to this download (`proposeSchedule`). */
+  series: ReturnType<typeof proposeSchedule>['series']
 }
 
 /**
@@ -197,6 +200,7 @@ export function reportFacts(
     classWindow: cancellationWindow(r.cancellations),
     paymentMethods,
     workshops: workshopFacts(r, asOf, PT),
+    series: proposeSchedule(r, asOf).series,
   }
 }
 
