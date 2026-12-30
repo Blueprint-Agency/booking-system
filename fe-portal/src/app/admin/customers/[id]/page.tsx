@@ -933,12 +933,12 @@ export default function ClientProfilePage({
         <CrossLocationDialog
           packageName={crossLocationFor.package_name}
           currentPaidSgd={crossLocationFor.cross_location_paid_sgd}
-          onSave={(paidSgd, reason) =>
+          onSave={(payload) =>
             runEdit(
               () =>
                 api!.post(
                   `/portal/admin/clients/${id}/packages/${crossLocationFor.id}/cross-location`,
-                  { paid_sgd: paidSgd, reason },
+                  payload,
                 ),
               "Cross-Location Add-On updated.",
             )

@@ -50,6 +50,7 @@ export type AttentionKind =
   | 'payment_disputed'
   | 'refund_incomplete'
   | 'refund_unconfirmed'
+  | 'refund_returned_to_studio'
   | 'workshop_cancelled_unrefunded'
   | 'staff_invitation_expired'
   | 'email_bouncing'

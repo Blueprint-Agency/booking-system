@@ -15,7 +15,12 @@ import { classes, ptSessions } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
 import { localDate, zoneFormat } from '../../lib/studio-time'
+import { toCents } from '../../shared/money'
+import { saleLine } from '../billing/purchase-lines'
+import { openPurchase } from '../billing/purchases'
+import { deliverStaffSale } from '../billing/webhook-handler'
 import { tenantTimezone } from '../tenants/tenants'
+import { ADD_ON_ATTACHED_REASON, ADD_ON_REMOVED_REASON, keepAddOnSale, keepSaleLocations } from './add-on-sale'
 import { isVoided, lockPackages, recordAdjustment, type Tx } from './ledger'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { activationExpiry, computeActive } from './validity'
@@ -187,18 +192,30 @@ export interface SetCrossLocationInput {
   clientPackageId: string
   /** The amount the Add-On is recorded at, or null to remove it. */
   paidSgd: string | null
+  /**
+   * How it was paid, for one that is a new sale. Null where nobody said: the
+   * portal asks, and one from before it did sends none. Never guessed.
+   */
+  method?: AddOnMethod | null
   reason: string
   actedByStaffId: string
 }
 
-/** How an adjustment that attached an Add-On starts: Finance finds them by it, so rows already written fix its wording. */
-export const ADD_ON_ATTACHED_REASON = 'Cross-Location Add-On added at '
+/** How staff can say an Add-On they attach was paid. */
+export const ADD_ON_METHODS = ['card', 'paynow', 'cash'] as const
+export type AddOnMethod = (typeof ADD_ON_METHODS)[number]
 
 /**
- * Staff attach or remove a **Cross-Location Add-On** (§5). Logged as a delta-0
- * manual_adjustment carrying the reason, exactly how an expiry-only edit is
- * already recorded — the correction path for a member who paid at the counter or
- * was charged in error.
+ * Staff attach, correct or remove a **Cross-Location Add-On** (§5). Logged as a
+ * delta-0 manual_adjustment carrying the reason, exactly how an expiry-only edit
+ * is already recorded.
+ *
+ * What the plan carries when they do it says which of the three it is:
+ *  - nothing, or one given free: the money is new. It is a sale of its own, on
+ *    the day staff record it, so no month already closed moves;
+ *  - one that was paid for: they are correcting the amount that sale was
+ *    recorded at, and it stays the one sale, on its own day;
+ *  - removing it changes what the plan covers, never what was sold.
  */
 export async function setCrossLocationAddOn(
   input: SetCrossLocationInput,
@@ -206,19 +223,25 @@ export async function setCrossLocationAddOn(
   if (!input.reason.trim()) throw new BadRequestError('reason_required')
 
   return db.transaction(async tx => {
-    const pkg = await editablePackage(tx, input)
+    // Held, so pressing Save twice is one sale and then a correction to the same amount.
+    const pkg = await heldEditablePackage(tx, input)
     // Only an Unlimited Plan has a Home Location to extend.
     if (pkg.kind !== 'unlimited') throw new BadRequestError('cross_location_requires_unlimited')
+    const newSale =
+      input.paidSgd !== null && toCents(input.paidSgd) > 0 && toCents(pkg.crossLocationPaidSgd ?? 0) === 0
+    await keepAddOnSale(tx, pkg, newSale ? null : input.paidSgd)
 
     const reason =
       input.paidSgd === null
-        ? `Cross-Location Add-On removed: ${input.reason.trim()}`
+        ? `${ADD_ON_REMOVED_REASON}${input.reason.trim()}`
         : `${ADD_ON_ATTACHED_REASON}$${input.paidSgd}: ${input.reason.trim()}`
 
     await tx
       .update(clientPackages)
-      .set({ crossLocationPaidSgd: input.paidSgd })
+      // A new sale's grant fills the column itself, and only one that is empty.
+      .set({ crossLocationPaidSgd: newSale ? null : input.paidSgd })
       .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, pkg.id)))
+    if (newSale) await sellAddOn(input, pkg.id, input.paidSgd!)
 
     await recordAdjustment(tx, {
       tenantId: input.tenantId,
@@ -231,6 +254,41 @@ export async function setCrossLocationAddOn(
 
     return { ...pkg, crossLocationPaidSgd: input.paidSgd }
   })
+}
+
+/**
+ * Record an Add-On staff took the money for, as a **Staff Sale** is recorded: a
+ * Purchase, the payment they say they took, a Receipt emailed to the member, and
+ * the Add-On on the plan. A Refund of it is given back by hand.
+ */
+async function sellAddOn(input: SetCrossLocationInput, planId: string, amountSgd: string): Promise<void> {
+  const { tenantId, clientId } = input
+  const lines = [saleLine({ description: 'Cross-Location Add-On', listPriceSgd: amountSgd })]
+  const metadata = {
+    kind: 'cross_location_add_on',
+    client_package_id: planId,
+    client_id: clientId,
+    item_name: 'Cross-Location Add-On',
+    sold_by: 'staff',
+    amount_sgd: amountSgd,
+  }
+  const purchase = await openPurchase({
+    tenantId,
+    clientId,
+    kind: 'cross_location_add_on',
+    totalCents: toCents(amountSgd),
+    metadata,
+    lines,
+  })
+  await deliverStaffSale(
+    tenantId,
+    {
+      metadata: { ...metadata, purchase_id: purchase.id },
+      paymentIntentId: `manual_${purchase.id}`,
+      capturedSgd: amountSgd,
+    },
+    input.method ?? null,
+  )
 }
 
 export interface SetHomeLocationInput {
@@ -311,6 +369,8 @@ export async function setHomeLocation(input: SetHomeLocationInput): Promise<Clie
     // One ledger row per plan moved — the Dormant renewal moved too, and an
     // audit trail that only names one of them hides half the change.
     for (const id of move.moveIds) {
+      // What was sold before the move stays at the Location it was sold at.
+      await keepSaleLocations(tx, input.tenantId, id, wasAt.get(id) ?? null)
       await recordAdjustment(tx, {
         tenantId: input.tenantId,
         clientId: input.clientId,

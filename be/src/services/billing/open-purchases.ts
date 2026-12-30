@@ -518,10 +518,18 @@ export async function resumePurchaseCheckout(args: {
  * It is deliberately not revenue and is never added to Gross or Net. It is here
  * so that money the studio is holding is somewhere an owner can see it, rather
  * than simply missing from their picture of their own cash.
+ *
+ * Less what went back in Part Refunds, which the Balance does not take off: a
+ * member is not asked again for it, but the studio no longer holds it.
  */
 export async function heldOnOpenPurchases(tenantId: string): Promise<number> {
+  const returned = sql`coalesce((
+    select sum((part->>'amount_sgd')::numeric)
+    from stripe_payments held, jsonb_array_elements(held.part_refunds) part
+    where held.tenant_id = ${tenantId} and held.purchase_id = ${purchases.id} and held.status = 'succeeded'
+  ), 0)`
   const [row] = await db
-    .select({ total: sql<string | null>`coalesce(sum(${purchases.amountPaidSgd}), 0)` })
+    .select({ total: sql<string | null>`coalesce(sum(greatest(${purchases.amountPaidSgd} - ${returned}, 0)), 0)` })
     .from(purchases)
     .where(and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'open')))
   return toCents(row?.total ?? '0') / 100

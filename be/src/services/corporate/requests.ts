@@ -14,6 +14,7 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { publicObjectUrl } from '../../lib/r2'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
+import { purchases } from '../../db/schema/ledger'
 import { corporatePackages } from '../../db/schema/packages'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { locations } from '../../db/schema/catalog'
@@ -87,6 +88,12 @@ export async function createCorporateRequest(
   tenantId: string,
   input: CreateCorporateRequestInput,
 ): Promise<{ corporateRequestId: string }> {
+  // On the sale as well: the request goes when the member is permanently
+  // deleted, and Finance still has to file the sale under the package's Entity.
+  await db
+    .update(purchases)
+    .set({ corporatePackageId: input.corporatePackageId })
+    .where(and(eq(purchases.tenantId, tenantId), eq(purchases.id, input.purchaseId)))
   const [row] = await db
     .insert(corporateRequests)
     .values({
