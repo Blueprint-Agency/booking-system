@@ -613,4 +613,87 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(mine.status, 200, JSON.stringify(mine.body))
     assert.equal((mine.body.entries as any[]).find(e => e.id === classId).waiting, 2)
   })
+
+  /* ── A blocked member, and a deleted one ─────────────────────────── */
+
+  const setBlocked = (who: Member, deletedAt: Date | null) =>
+    harness.db.update(schema.clients).set({ deletedAt }).where(eq(schema.clients.id, who.clientId))
+
+  const seatOn = async (who: Member, classId: string) =>
+    harness.db
+      .select()
+      .from(schema.bookings)
+      .where(and(eq(schema.bookings.clientId, who.clientId), eq(schema.bookings.classId, classId)))
+
+  test('WTL-54 a freed seat passes over a member blocked while waiting, who is not booked or debited, and goes to the next in line', async () => {
+    const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
+    const blocked = await member(one)
+    const next = await member(one)
+    const entry = await joined(blocked, classId)
+    await joined(next, classId)
+    await setBlocked(blocked, new Date())
+
+    const freed = await send('DELETE', `/me/bookings/${seated[0]!.bookingId}`, seated[0]!.who.headers)
+    assert.equal(freed.status, 200, JSON.stringify(freed.body))
+
+    assert.equal((await seatOn(blocked, classId)).length, 0)
+    assert.equal(await creditsLeft(blocked), 10)
+    assert.equal((await entryRow(entry.entry_id)).status, 'waiting', 'their place is kept, should they be unblocked')
+    assert.deepEqual((await seatOn(next, classId)).map(b => b.state), ['confirmed'])
+    assert.equal(await creditsLeft(next), 9)
+  })
+
+  test('WTL-55 staff cannot add a blocked member to the class from the line: refused, nothing booked or debited, the seat left free', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 1, waitlist: 3 })
+    const blocked = await member(one)
+    const entry = await joined(blocked, classId)
+    await setBlocked(blocked, new Date())
+
+    for (const [by, role] of [
+      [one.admin, 'admin'],
+      [one.instructor, 'instructor'],
+    ] as const) {
+      const refused = await addToClass(by, role, classId, entry.entry_id)
+      assert.equal(refused.status, 409, JSON.stringify(refused.body))
+      assert.equal(refused.body.error, 'client_blocked')
+      assert.ok(refused.body.message)
+    }
+    assert.equal((await seatOn(blocked, classId)).length, 0)
+    assert.equal(await creditsLeft(blocked), 10)
+
+    await setBlocked(blocked, null)
+    const added = await addToClass(one.admin, 'admin', classId, entry.entry_id)
+    assert.equal(added.status, 201, JSON.stringify(added.body))
+  })
+
+  test('CUS-44 permanently deleting a member with a seat on an upcoming class promotes the next in line, who is debited and emailed as after any cancel; a class already started promotes nobody', async () => {
+    const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
+    const leaver = seated[0]!.who
+    const next = await member(one)
+    await joined(next, classId)
+    // Also on a class that has begun, whose line is over.
+    const { classId: running, seated: onIt } = await fullClass(one, { online: 1, waitlist: 3 })
+    const tooLate = await member(one)
+    const lateEntry = await joined(tooLate, running)
+    await harness.db.update(schema.bookings).set({ clientId: leaver.clientId }).where(eq(schema.bookings.id, onIt[0]!.bookingId))
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt: new Date(Date.now() - HOUR / 2), endsAt: new Date(Date.now() + HOUR / 2) })
+      .where(eq(schema.classes.id, running))
+
+    const deleted = await send('DELETE', `/portal/admin/clients/${leaver.clientId}/permanently`, one.admin.headers)
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body))
+    // Kept as the studio's accounts, nobody's now: out of this file's cleanup.
+    await harness.db
+      .delete(schema.clientPackages)
+      .where(and(eq(schema.clientPackages.sourceClassPackageId, one.classPackageId), sql`${schema.clientPackages.clientId} IS NULL`))
+
+    assert.equal((await seatOn(leaver, classId)).length, 0)
+    assert.deepEqual((await seatOn(next, classId)).map(b => [b.state, b.seat]), [['confirmed', 'online']])
+    assert.equal(await creditsLeft(next), 9)
+    assert.equal((await promotedMails(next)).length, 1)
+    assert.equal((await seatOn(tooLate, running)).length, 0)
+    assert.equal((await entryRow(lateEntry.entry_id)).status, 'waiting')
+    assert.equal(await creditsLeft(tooLate), 10)
+  })
 })
