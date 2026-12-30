@@ -21,6 +21,7 @@ import {
   readReferralTypes,
   readRetentionManagement,
   readRoster,
+  readSaleClients,
   readSaleMethods,
   readSalesByMonth,
   readSales,
@@ -204,6 +205,7 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
     autopay: autopayFile ? readAutopayDetail(await read(autopayFile)) : [],
     saleMethods: salesReport ? readSaleMethods(salesReport) : [],
     salesByMonth: salesReport ? readSalesByMonth(salesReport) : null,
+    saleClients: salesReport ? readSaleClients(salesReport) : null,
     waitlists: waitlistsFile ? readWaitlists(await workbook(waitlistsFile)) : null,
   }
 }

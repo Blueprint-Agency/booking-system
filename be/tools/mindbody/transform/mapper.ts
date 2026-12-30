@@ -105,6 +105,8 @@ export type MindbodyReports = {
   waitlists?: WaitlistRow[] | null
   /** The Sales report's own total for each month, which Finance is held against; absent or null where it was not downloaded. */
   salesByMonth?: Record<string, SaleTotals> | null
+  /** Sale number → the client id the Sales report gives it: who bought a sale Big Spenders links to an id no member has. */
+  saleClients?: Record<string, string> | null
 }
 
 export type Preflight = {
@@ -528,7 +530,16 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   // Every sale, joined to the register row it created and the return that
   // reversed it: the live packages leave a refunded purchase out, and history
   // rebuilds the past from it.
-  const sales = joinSales({ sales: reports.sales, optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
+  // A sale linked to an id no member has any more is the member's whom the Sales report names for that sale number.
+  const renamed = new Map<string, number>()
+  const saleRows = reports.sales.map(s => {
+    const now = reports.saleClients?.[s.saleId]
+    if (!s.clientId || memberNames.has(s.clientId) || !now || !memberNames.has(now)) return s
+    const line = `under client ${s.clientId}, whom no member is, are on ${now} ${memberNames.get(now)}`
+    renamed.set(line, (renamed.get(line) ?? 0) + 1)
+    return { ...s, clientId: now }
+  })
+  const sales = joinSales({ sales: saleRows, optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
   const packages = mapPackages({
     holdings: reports.holdings,
     balances: reports.balances,
@@ -680,6 +691,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     : noHistory()
 
   preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedLengths(config.catalogue, reports.optionSales)]
+  for (const [line, n] of renamed) preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
   const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
   if (unjoined > 0) {
     preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)

@@ -437,6 +437,23 @@ export function readSaleMethods(rows: TableRow[]): SaleMethodRow[] {
   return [...out.values()]
 }
 
+/**
+ * The same report's client for each sale number. Its Client ID is the member's
+ * own today, where Big Spenders' link can still hold one Mindbody has replaced.
+ * A sale number with two clients is left out.
+ */
+export function readSaleClients(rows: TableRow[]): Record<string, string> {
+  const { at, columns } = header(rows, 'Sales (detail)', ['Sale ID'])
+  const out = new Map<string, string | null>()
+  for (const row of dataRows(rows, at)) {
+    const saleId = tidy(cell(row, columns, 'Sale ID'))
+    const id = tidy(cell(row, columns, 'Client ID'))
+    if (!/^\d+$/.test(saleId) || !CLIENT_ID.test(id)) continue
+    out.set(saleId, out.has(saleId) && out.get(saleId) !== id ? null : id)
+  }
+  return Object.fromEntries([...out].flatMap(([saleId, id]) => (id === null ? [] : [[saleId, id]])))
+}
+
 /** What was sold in a month and what was given back, in dollars: `returned` is negative. */
 export type SaleTotals = { sold: number; returned: number }
 
