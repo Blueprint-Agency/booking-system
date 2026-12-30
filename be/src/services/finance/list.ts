@@ -840,7 +840,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     for (const s of own) {
       addOns.push({
         soldAt: s.soldAt,
-        amountSgd: s.refundedAt ? s.totalSgd : (s.correctedSgd ?? onceCorrected ?? s.totalSgd),
+        amountSgd: (s.refundedAt ? null : s.correctedSgd) ?? onceCorrected ?? s.totalSgd,
         purchaseId: s.purchaseId,
         locationId: s.soldLocationId ?? r.homeLocationId,
         complimentary: false,
