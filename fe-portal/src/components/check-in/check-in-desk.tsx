@@ -938,7 +938,8 @@ function Roster({
               row={r}
               href={profileHref?.(r.client_id) ?? null}
               busy={busyBookingId === r.booking_id}
-              locked={busyBookingId !== null || notOpen}
+              locked={busyBookingId !== null}
+              notOpen={notOpen}
               onMark={onMark}
               onNoShow={offersNoShow(audience, r, session.starts_at, now, session.kind) ? onNoShow : undefined}
               canUndoNoShow={decidesNoShows(audience, session.kind)}
@@ -1043,6 +1044,7 @@ function RosterRow({
   href,
   busy,
   locked,
+  notOpen,
   onMark,
   onNoShow,
   canUndoNoShow,
@@ -1051,6 +1053,8 @@ function RosterRow({
   href: string | null;
   busy: boolean;
   locked: boolean;
+  /** Check-in is not open yet: nobody is marked, but a mark can still be taken back. */
+  notOpen: boolean;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
   /** Set where this row may be marked a no-show (`offersNoShow`). */
   onNoShow?: (row: CheckInRosterRow) => void;
@@ -1141,7 +1145,7 @@ function RosterRow({
           <Button
             type="button"
             className="h-11 w-40 px-4"
-            disabled={locked}
+            disabled={locked || notOpen}
             onClick={() => onMark(row, true)}
             data-testid="check-in-tick"
             aria-label={`Mark ${row.name} as attended`}

@@ -2,6 +2,7 @@ import { and, eq, gt, gte, lt, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
+import { resetEarlyCheckIns } from '../bookings/check-in'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
@@ -473,6 +474,7 @@ export async function updateClass(
     // it promotes is booked for the new time. This is the one place a class's
     // start time changes. A ClassPass booking is ClassPass's to cancel.
     if (movesStart) {
+      await resetEarlyCheckIns(tx, tenantId, { kind: 'class', id, from: existing.startsAt, to: newStartsAt }, actorStaffId)
       await tx
         .update(bookings)
         .set({ classMovedAt: now })
