@@ -209,7 +209,7 @@ No location assignment in v1. No pay rate in app (handled externally).
 **Deletion rules:**
 - **Hard delete** — only if zero linked data exists across all tables (instructor has never been assigned to any session).
 - **Soft delete (archive)** — if past data exists but no upcoming or ongoing sessions. Archived instructors appear at bottom of list with Restore option.
-- **Blocked** — if the instructor has any upcoming or ongoing classes, workshops, or private sessions.
+- **Blocked** — if the instructor has any upcoming or ongoing classes, workshops, private sessions or corporate sessions, leading or supporting. The archive dialog lists each with a link to it, to hand over or cancel first.
 
 ---
 
