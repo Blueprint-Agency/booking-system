@@ -130,7 +130,8 @@ export function reportFacts(
 
   const names = new Map<string, Map<string, number>>()
   const add = (raw: string) => {
-    if (!raw || PT.test(raw)) return
+    // `Arrival` is Mindbody's word for somebody checked in at the desk with no class.
+    if (!raw || PT.test(raw) || /^arrival$/i.test(raw.trim())) return
     const k = normaliseClassName(raw)
     const m = names.get(k) ?? new Map<string, number>()
     m.set(raw, (m.get(raw) ?? 0) + 1)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { validateConfig } from './config'
+import { reportFacts } from './facts'
 import { mapStudio, type MindbodyReports } from './mapper'
 import { readAttendance, readBirthdays, type AttendanceRow } from './readers'
 import { readReports } from './transform'
@@ -79,6 +80,8 @@ test('a visit whose time is written to the second is read, and named where no cl
   assert.deepEqual(rows.map((r: AttendanceRow) => [r.description, r.start]), [['Arrival', { hour: 16, minute: 26 }]])
   const reports = await readReports(REPORTS)
   const { preflight } = mapped({ ...reports, attendance: [...reports.attendance, ...rows] })
+  const facts = reportFacts({ ...reports, attendance: [...reports.attendance, ...rows] }, { year: 2026, month: 9, day: 17 }, { offSiteVenues: [] })
+  assert.ok(!facts.classTypes.some(t => t.name === 'Arrival'), 'a front-desk check-in is no Class Type')
   assert.ok(preflight.schedule.some(n => /^history: 1 visit\(s\) on Arrival on 2026-07-10 at 16:26, which is not among the classes/.test(n)), preflight.schedule.join(' | '))
 })
 
