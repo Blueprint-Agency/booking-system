@@ -39,7 +39,7 @@ import type {
 } from './readers'
 import { withRosterWorkshops } from './roster-workshops'
 import { bookingCoder } from './booking-codes'
-import { joinSales } from './sales'
+import { joinSales, mergePayments } from './sales'
 import { checkSales, salesTable, type SalesCheck } from './sales-check'
 import { mapSchedule } from './schedule'
 import {
@@ -109,6 +109,8 @@ export type MindbodyReports = {
   salesByMonth?: Record<string, SaleTotals> | null
   /** Sale number → the client id the Sales report gives it: who bought a sale Big Spenders links to an id no member has. */
   saleClients?: Record<string, string> | null
+  /** What one of an item cost in each sale (`readItemPrices`): which Big Spenders lines are payments of one item. */
+  itemPrices?: Record<string, number> | null
   /** Members' birthdays, wherever a report gives one. */
   birthdays?: BirthdayRow[]
   /** How many members have an address, which is not imported. */
@@ -560,7 +562,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     renamed.set(line, (renamed.get(line) ?? 0) + 1)
     return { ...s, clientId: now }
   })
-  const sales = joinSales({ sales: saleRows, optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
+  const sales = joinSales({ sales: mergePayments(saleRows, reports.itemPrices ?? {}), optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
   const packages = mapPackages({
     holdings: reports.holdings,
     balances: reports.balances,

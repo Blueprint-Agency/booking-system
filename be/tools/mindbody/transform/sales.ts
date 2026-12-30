@@ -73,6 +73,37 @@ const promotionKey = (saleId: string, item: string) => `${shownSaleNumber(saleId
 const bySale = (a: SaleRow, b: SaleRow) =>
   dayNumber(a.soldAt) - dayNumber(b.soldAt) || Number(a.saleId) - Number(b.saleId) || a.description.localeCompare(b.description)
 
+/**
+ * Big Spenders has a line per payment, so one item paid three ways is three
+ * lines. The lines of one item in one sale are put back together where they add
+ * up to what one cost (`itemPrices`), in the order they come; two of the item
+ * are two lines still. Lines that make no whole number of items are left alone.
+ */
+export function mergePayments(sales: SaleRow[], itemPrices: Record<string, number>): SaleRow[] {
+  const keyOf = (s: SaleRow) => `${s.saleId}/${normaliseOptionName(s.description)}`
+  const lines = new Map<string, SaleRow[]>()
+  for (const s of sales) lines.set(`${s.clientId}/${keyOf(s)}`, [...(lines.get(`${s.clientId}/${keyOf(s)}`) ?? []), s])
+  return [...lines.values()].flatMap(mine => {
+    const price = itemPrices[keyOf(mine[0]!)]
+    if (mine.length < 2 || !price) return mine
+    const cents = (n: number) => Math.round(n * 100)
+    const whole = mine.filter(s => cents(s.total) === cents(price))
+    const items: SaleRow[] = [...whole]
+    let part: SaleRow | null = null
+    for (const s of mine) {
+      if (whole.includes(s)) continue
+      const sum: SaleRow = part ? { ...part, total: (cents(part.total) + cents(s.total)) / 100 } : { ...s }
+      if (Math.abs(cents(sum.total)) > Math.abs(cents(price))) return mine
+      part = sum
+      if (cents(sum.total) === cents(price)) {
+        items.push(sum)
+        part = null
+      }
+    }
+    return part ? mine : items
+  })
+}
+
 export function joinSales(input: {
   sales: SaleRow[]
   optionSales: OptionSaleRow[]

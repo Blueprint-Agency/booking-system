@@ -185,6 +185,34 @@ test('verify: Purchases by month and method, and a month whose method changed is
   assert.deepEqual(await verifyImport(older, await packArchive(archive)), [])
 })
 
+test('a sale of one item paid in parts is one past package at its whole price; two of the item are two', async () => {
+  const reports = await readReports(REPORTS)
+  const kims = reports.sales.find(s => s.saleId === '7700')!
+  const part = (saleId: string, total: number, quantity = 1) => ({ ...kims, saleId, total, quantity })
+  const others = reports.sales.filter(s => s.saleId !== '7700')
+  const option = 'class pack - bundle of 10'
+  const packs = (sales: typeof others, itemPrices: Record<string, number>) => {
+    const { archive, ids } = mapStudio({ ...reports, saleMethods: PAID, sales: [...others, ...sales], itemPrices }, config(), TENANT)
+    const kim = ids.clients!['100000005']
+    return {
+      paid: archive.rows.client_packages!.filter(p => p.client_id === kim).map(p => p.amount_paid_sgd).sort(),
+      purchases: archive.rows.purchases!.filter(p => p.client_id === kim).map(p => [p.source_sale_id, p.total_sgd, p.status]),
+    }
+  }
+  // Big Spenders has a line per payment; the Sales report says what the one item cost.
+  const three = packs([part('7700', 100), part('7700', 75), part('7700', 75)], { [`7700/${option}`]: 250 })
+  assert.deepEqual(three, { paid: ['250.00'], purchases: [['7700', '250.00', 'paid']] })
+  // Its return is of the whole of it.
+  const returned = packs([part('7700', 125), part('7700', 125), part('7799', -250, -1)], { [`7700/${option}`]: 250 })
+  assert.deepEqual(returned, { paid: ['250.00'], purchases: [['7700', '250.00', 'refunded']] })
+  // Two items, one of them paid in two parts.
+  const two = packs([part('7700', 250), part('7700', 125), part('7700', 125)], { [`7700/${option}`]: 250 })
+  assert.deepEqual(two.paid, ['250.00', '250.00'])
+  // Two at one price are two, and parts that make no whole number of items are left as they are.
+  assert.deepEqual(packs([part('7700', 250), part('7700', 250)], { [`7700/${option}`]: 250 }).paid, ['250.00', '250.00'])
+  assert.deepEqual(packs([part('7700', 200), part('7700', 100)], { [`7700/${option}`]: 250 }).paid, ['100.00', '200.00'])
+})
+
 test('Big Spenders sale numbers are read in full from the link, and Promotions still joins on the four digits it shows', () => {
   const html = `<table>
     <tr><td><a href="/app/clients/100000001/purchases">Doe, Jane</a></td><td>Sale Date</td><td>Description</td><td>Location</td><td>Quantity</td><td>Sales Total</td></tr>

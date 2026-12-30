@@ -4,6 +4,7 @@ import {
   cleanPhone,
   excelDate,
   isoDay,
+  normaliseOptionName,
   excelTime,
   parseClock,
   parseMindbodyDate,
@@ -482,6 +483,25 @@ export function readSaleClients(rows: TableRow[]): Record<string, string> {
     out.set(saleId, out.has(saleId) && out.get(saleId) !== id ? null : id)
   }
   return Object.fromEntries([...out].flatMap(([saleId, id]) => (id === null ? [] : [[saleId, id]])))
+}
+
+/**
+ * What one of an item cost in each sale, by `<sale number>/<item, normalised>`:
+ * Item Total is the whole item's on every row, however many payments paid it.
+ * An item at two prices in one sale is left out.
+ */
+export function readItemPrices(rows: TableRow[]): Record<string, number> {
+  const { at, columns } = header(rows, 'Sales (detail)', ['Sale ID'])
+  const out = new Map<string, number | null>()
+  for (const row of dataRows(rows, at)) {
+    const saleId = tidy(cell(row, columns, 'Sale ID'))
+    const price = parseMoney(cell(row, columns, 'Item Total'))
+    const item = normaliseOptionName(cell(row, columns, 'Item name'))
+    if (!/^\d+$/.test(saleId) || price === null || !item) continue
+    const key = `${saleId}/${item}`
+    out.set(key, out.has(key) && out.get(key) !== price ? null : price)
+  }
+  return Object.fromEntries([...out].flatMap(([key, price]) => (price === null ? [] : [[key, price]])))
 }
 
 /** What was sold in a month and what was given back, in dollars: `returned` is negative. */

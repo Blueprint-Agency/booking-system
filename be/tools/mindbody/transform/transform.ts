@@ -23,6 +23,7 @@ import {
   readRoster,
   countAddresses,
   readBirthdays,
+  readItemPrices,
   readSaleClients,
   readSaleMethods,
   readSalesByMonth,
@@ -216,6 +217,7 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
     saleMethods: salesReport ? readSaleMethods(salesReport) : [],
     salesByMonth: salesReport ? readSalesByMonth(salesReport) : null,
     saleClients: salesReport ? readSaleClients(salesReport) : null,
+    itemPrices: salesReport ? readItemPrices(salesReport) : null,
     waitlists: waitlistsFile ? readWaitlists(await workbook(waitlistsFile)) : null,
   }
 }
