@@ -9,6 +9,7 @@ import type {
   AttendanceRow,
   CancellationRow,
   GroupCancellationRow,
+  HoldingRow,
   PayrollRow,
   RosterRow,
   SaleMethodRow,
@@ -65,6 +66,8 @@ export type MappedHistory = {
   clientPackages: Row[]
   /** A provider-less Purchase per past package that was returned, closed as refunded. Empty unless `history.purchases`. */
   purchases: Row[]
+  /** Past package id → the sale lines whose money it carries. */
+  carried: Map<string, JoinedSale[]>
   /** Payroll that fits no class or PT session that came across: a workshop, a retreat share, a PT line with no session. */
   manualPayrollEntries: Row[]
   /** Staff who taught something in history and had no instructor profile yet. */
@@ -138,6 +141,10 @@ export function mapHistory(input: {
   workshopOptions: Set<string>
   /** Sale lines already on a workshop place (`./workshops.ts`): not a past package, and not unplaced either. */
   workshopSales?: Set<JoinedSale>
+  /** Sale lines already on a live package or a spent trial (`./packages.ts`): likewise. */
+  packageSales: Set<JoinedSale>
+  /** Visits Remaining: when a purchase the register has dropped ran. */
+  holdings: HoldingRow[]
   /** Payroll lines already a past Workshop's pay (`./workshops.ts`): no class takes them, and no Manual Entry is made of them. */
   workshopPayroll?: Set<PayrollRow>
   codes: BookingCoder
@@ -183,7 +190,7 @@ export function mapHistory(input: {
    * because it is the fallback, then every past purchase in the order they were
    * bought. `paidBy` reads it.
    */
-  const packagesByOption = new Map<string, { id: string; kind: string; from: number; to: number; trainer?: string | null }[]>()
+  const packagesByOption = new Map<string, { id: string; kind: string; sold: number; from: number; to: number; trainer?: string | null }[]>()
   // A plan sold once per Location is one slot per Location (`…@<Location>`), as the live packages are keyed.
   const optionSlot = (clientId: string, entry: CatalogueEntry, home: string | null) =>
     `${clientId}/${entry.migrate !== 'skip' && entry.kind === 'trial' ? 'trial' : entry.name}${home ? `@${home}` : ''}`
@@ -199,6 +206,7 @@ export function mapHistory(input: {
     slot.push({
       id: packageId,
       kind: String(row.kind),
+      sold: dayNumber(localDateOf(new Date(String(row.purchased_at)), tz)),
       from: run?.from ?? -Infinity,
       to: run?.to ?? Infinity,
       trainer: (row.bound_instructor_id as string | null | undefined) ?? null,
@@ -207,6 +215,7 @@ export function mapHistory(input: {
   }
 
   const purchases: Row[] = []
+  let carried = new Map<string, JoinedSale[]>()
   if (input.history.purchases) {
     // Sale by sale, on the member whose id is on the sale (`./sales.ts`).
     const barcodeOf = new Map(Object.entries(ids.clients ?? {}).map(([barcode, clientId]) => [clientId, barcode]))
@@ -223,14 +232,17 @@ export function mapHistory(input: {
       lookups,
       workshopOptions: input.workshopOptions,
       onWorkshops: input.workshopSales ?? new Set(),
+      onPackages: input.packageSales,
+      holdings: input.holdings,
       hasTrial: new Set(input.clientPackages.filter(p => p.is_trial === true).map(p => barcodeOf.get(String(p.client_id))!)),
     })
     clientPackages.push(...past.clientPackages)
     purchases.push(...past.purchases)
+    carried = past.carried
     notes.push(...past.notes)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
-      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, from: s.from, to: s.to }])
+      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }])
     }
   }
 
@@ -254,7 +266,10 @@ export function mapHistory(input: {
     // is no answer at all — the seat names no package rather than a guess.
     const covering = held.filter(h => Number.isFinite(h.from) && day >= h.from && day <= h.to)
     const elsewhere = (h: (typeof held)[number]) => instructorId !== null && h.trainer != null && h.trainer !== instructorId
-    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from))
+    // Pausing a plan moves its start, and Mindbody keeps only the last one: a day
+    // since it was sold and before it ended was its own too, the latest sold first.
+    const sinceSold = held.filter(h => day >= h.sold && day <= h.to).sort((a, b) => b.sold - a.sold)[0]
+    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from)) ?? sinceSold
   }
 
   /* ── Past classes: the schedule report, and any session only the roster has ─ */
@@ -444,6 +459,8 @@ export function mapHistory(input: {
   const unplaced = new Map<string, number>()
   /** Seats on a class that has been and gone that the studio never marked either way. */
   const unmarked = new Map<string, number>()
+  /** Rows saying a member came to a class they are already on as having come. */
+  let cameTwice = 0
 
   /**
    * A late cancel inside the current cap cycle is written as the *studio's*
@@ -469,7 +486,9 @@ export function mapHistory(input: {
   for (const c of input.cancellations) {
     if (c.method !== 'late' || !c.start) continue
     const key = `${personKey(c.client)} ${instant(c.date, c.start).toISOString()}`
-    const self = personKey(c.cancelledBy) === personKey(c.client) || /^client$/i.test(c.cancelledBy) || /classpass/i.test(c.cancelledBy)
+    // Mindbody cuts Cancelled By to 18 characters, and the client's own name beside it is whole.
+    const cutShort = c.cancelledBy.length >= 17 && c.client.toLowerCase().startsWith(c.cancelledBy.toLowerCase())
+    const self = cutShort || personKey(c.cancelledBy) === personKey(c.client) || /^client$/i.test(c.cancelledBy) || /classpass/i.test(c.cancelledBy)
     const by: 'client' | 'admin' = self ? 'client' : 'admin'
     const at = zonedToInstant(c.cancelledAt, tz)
     const had = lateCancels.get(key)
@@ -484,13 +503,34 @@ export function mapHistory(input: {
    * report says a visit ended in a late cancel or a no-show; for anything else
    * the roster's Status is what tells a visit the studio marked from a seat
    * nobody ever marked (the report's own rows on the day of the download).
+   *
+   * Asked of the visit's own class: a member can have a row on another at the
+   * same minute, cancelled for this one. Two rows on one class are the one that
+   * says most, a visit made before anything else.
    */
-  const rosterStatus = new Map<string, string>()
-  for (const r of input.roster) if (r.status) rosterStatus.set(`${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`, r.status)
-  const statusOf = (v: AttendanceRow) =>
-    v.fromFlags && outcomeOf(v.status) === 'attended'
-      ? (rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`) ?? v.status)
-      : v.status
+  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
+  // One appointment has several names ("PT", "Personal Training / PT").
+  const nameOfVisit = (description: string) => {
+    const name = normaliseClassName(description)
+    return lookups.ptNames.has(name) ? 'pt' : name
+  }
+  /** Day, time and member → class → the status that says most. */
+  const rosterStatus = new Map<string, Map<string, string>>()
+  for (const r of input.roster) {
+    if (!r.status) continue
+    const key = `${isoDay(r.date)} ${isoClock(r.start)} ${r.clientId}`
+    const at = rosterStatus.get(key) ?? new Map<string, string>()
+    const name = nameOfVisit(r.description)
+    const had = at.get(name)
+    if (had === undefined || strength[outcomeOf(r.status)] < strength[outcomeOf(had)]) at.set(name, r.status)
+    rosterStatus.set(key, at)
+  }
+  const statusOf = (v: AttendanceRow) => {
+    if (!v.fromFlags || outcomeOf(v.status) !== 'attended') return v.status
+    const at = rosterStatus.get(`${isoDay(v.date)} ${isoClock(v.start)} ${v.clientId}`)
+    // Under another name on the roster, and the only row there: the same visit.
+    return at?.get(nameOfVisit(v.description)) ?? (at?.size === 1 ? [...at.values()][0]! : v.status)
+  }
 
   const settle = (args: {
     key: string
@@ -556,6 +596,8 @@ export function mapHistory(input: {
         client_id: ids.clients![args.clientId],
         kind: args.kind,
         source: sourceOf(new Date(cancelledAt), cancel?.by ?? 'client'),
+        // Null for the member's own, and for a front-desk login that is nobody coming across.
+        cancelled_by_staff_id: cancel?.staffId ?? null,
         // Late by definition, and nothing was given back for it.
         was_within_window: false,
         was_within_cap: true,
@@ -583,7 +625,6 @@ export function mapHistory(input: {
    * visit they turned up for. So the strongest outcome sorts first and the rest
    * fall away behind it.
    */
-  const strength = { attended: 0, booked: 1, absent: 2, late_cancel: 3, early_cancel: 4 } as const
   const visits = input.attendance
     .map(v => {
       const status = statusOf(v)
@@ -636,7 +677,11 @@ export function mapHistory(input: {
     }
     const seats = seated.get(cls.id) ?? new Set<string>()
     seated.set(cls.id, seats)
-    if (seats.has(v.clientId)) continue
+    if (seats.has(v.clientId)) {
+      // The strongest row was taken first, so a second that came says the first did too.
+      if (outcome === 'attended') cameTwice++
+      continue
+    }
     seats.add(v.clientId)
     if (outcome === 'booked') count(unmarked, v.status || '(blank)')
     settle({
@@ -649,6 +694,11 @@ export function mapHistory(input: {
       on: cls.date,
       startsAt: instant(cls.date, cls.start),
     })
+  }
+  if (cameTwice > 0) {
+    notes.push(
+      `history: ${cameTwice} visit(s) are a second row for a member already on the class as having come (a guest, or signed in twice): the platform holds one place per member, so they are not in the attendance count`,
+    )
   }
   listed(unplaced, (w, n) => `history: ${n} visit(s) on ${w}, which is not among the classes that came across`)
   // The seat was real and comes across, but nobody was ever marked present or
@@ -962,6 +1012,7 @@ export function mapHistory(input: {
     ptSessionClients,
     clientPackages,
     purchases,
+    carried,
     manualPayrollEntries,
     instructors: [...extraInstructors].sort().map(staffId => ({ staff_user_id: staffId, tenant_id: tenantId })),
     notes,

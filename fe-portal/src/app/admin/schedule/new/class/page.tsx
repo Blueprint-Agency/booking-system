@@ -36,7 +36,7 @@ import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
-import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, seriesTimesProblem, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
 import {
@@ -45,7 +45,8 @@ import {
   scheduleErrorMessage,
   slotFromParams,
 } from "@/lib/schedule";
-import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
+import { PAY_OPTIONAL_HINT, payOrNull, payProblem } from "@/lib/pay";
 import {
   fetchActiveClassTypes,
   fetchActiveInstructors,
@@ -181,14 +182,15 @@ function NewClassForm() {
     if (roomId && !roomsForLocation.some((r) => r.id === roomId)) setRoomId("");
   }, [roomId, roomsForLocation]);
 
+  const badPay = () => payProblem([mainPay, ...supporting.map((s) => s.pay)]);
+
   /** The series as the API takes it, or a sentence saying what is missing. */
   function buildSeries(): SeriesInput | string {
     if (!classTypeId || !mainInstructorId || !locationId || !roomId) {
       return "Pick a class type, main instructor and room.";
     }
     if (!date || !lastDate) return "Pick a first and a last date.";
-    if (endTime <= startTime) return "End time must be after start time.";
-    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    const problem = seriesTimesProblem(startTime, endTime) ?? badPay() ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
     if (problem) return problem;
     return {
       class_type_id: classTypeId,
@@ -231,13 +233,12 @@ function NewClassForm() {
     if (!date || !startTime || !endTime) return;
 
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setSubmitError("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setSubmitError(END_BEFORE_START);
       return;
     }
-    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    const problem = badPay() ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
     if (problem) {
       setSubmitError(problem);
       return;
@@ -255,8 +256,8 @@ function NewClassForm() {
         })),
         location_id: locationId,
         room_id: roomId,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+        starts_at: times.startsAt.toISOString(),
+        ends_at: times.endsAt.toISOString(),
         capacity_online: capacity.onlineBooking,
         capacity_waitlist: capacity.waitlist,
         capacity_buffer: capacity.buffer,
@@ -327,14 +328,10 @@ function NewClassForm() {
               <Label htmlFor="main-pay">
                 Main instructor pay{repeat ? " per class" : ""} (S$) · optional
               </Label>
-              <Input
+              <PayInput
                 id="main-pay"
-                type="number"
-                min={0}
-                step="0.01"
-                inputMode="decimal"
                 value={mainPay}
-                onChange={(e) => setMainPay(e.target.value)}
+                onChange={setMainPay}
                 aria-describedby="main-pay-hint"
               />
               <p id="main-pay-hint" className="text-xs text-muted">

@@ -44,6 +44,8 @@ export interface ApiWaitlistEntry {
   ends_at: string;
   joined_at: string;
   position: number;
+  /** An online seat is free. Absent from an API older than this app. */
+  has_seats?: boolean;
 }
 
 export function joinWaitlist(api: Api, classId: string): Promise<{ entry_id: string; position: number }> {
@@ -95,7 +97,10 @@ export type ClassAction =
 
 /**
  * The class row's button, in the precedence §9 sets: Booked, then the member's
- * place in line, then a free seat, then the waitlist, then Full. A booked
+ * place in the line of a full class, then a free seat, then the waitlist, then
+ * Full. A member in line while a seat is free was not moved into it (the
+ * Cancellation Window has opened, or they could not be booked), so the seat is
+ * offered to them as to anyone (`freeSeatNote` says so beside it). A booked
  * class never shows a waitlist control. A class that takes none of the
  * member's packages offers neither a seat nor a place in line: both would be
  * refused `not_accepted`. A class overlapping one the member is booked into
@@ -104,11 +109,16 @@ export type ClassAction =
  */
 export function classAction(s: ClassActionInput): ClassAction {
   if (s.booked) return "booked";
-  if (s.myEntry) return "waitlisted";
+  if (s.myEntry && !s.hasSeats) return "waitlisted";
   if (s.clash && (s.hasSeats || s.waitlistOpen)) return "clash";
   if (s.hasSeats) return s.notAccepted ? "not_accepted" : s.notCovered ? "not_covered" : "book";
   if (!s.waitlistOpen) return "full";
   return s.notAccepted ? "not_accepted" : "join_waitlist";
+}
+
+/** What a member in line is told while a spot is free: they are not booked into it by themselves. */
+export function freeSeatNote(position: number): string {
+  return `A spot is free, but you're not booked in: you're #${position} on the waitlist.`;
 }
 
 /** The toast on joining. There is no email on join, so this and My Bookings are all the member sees. */

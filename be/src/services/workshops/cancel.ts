@@ -1,7 +1,8 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, max } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
-import { workshops } from '../../db/schema/schedule'
+import { workshopDays, workshops } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
+import { now as clockNow } from '../../lib/clock'
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { sendWorkshopCancelledEmails } from '../notifications/send-booking-email'
 import { readInstructors, recordSessionCancelledByAdmin, workshopFacts } from '../attention/session-updates'
@@ -41,7 +42,20 @@ export async function cancelWorkshop(
       throw new ConflictError('workshop_already_cancelled')
     }
 
-    const now = new Date()
+    // One whose last day is over was held: cancelling it would take its
+    // instructors' pay out of a month already settled. The class path's rule
+    // (`class_completed`, bookings/cancel-class.ts); between its days it still can be.
+    const now = clockNow()
+    const [last] = await tx
+      .select({ endsAt: max(workshopDays.endsAt) })
+      .from(workshopDays)
+      .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.workshopId, workshopId)))
+    if (last?.endsAt && now > last.endsAt) {
+      throw new ConflictError('workshop_ended', {
+        message: 'This workshop has ended, so it can no longer be cancelled. Refund anyone from their customer page.',
+      })
+    }
+
     const [row] = await tx
       .update(workshops)
       .set({

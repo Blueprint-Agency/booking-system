@@ -5,10 +5,12 @@
  * them (be-client.md §3/§4c), and their places in line (`GET /me/waitlist`,
  * spec-waitlist.md §9). The list itself is "Your bookings" (`/account`).
  */
+import Link from "next/link";
 import { Hourglass, MapPin, UserRound, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BTN_CANCEL } from "@/components/ui/styles";
-import type { ApiWaitlistEntry } from "@/lib/waitlist";
+import { bookPath } from "@/lib/book-return";
+import { freeSeatNote, type ApiWaitlistEntry } from "@/lib/waitlist";
 import type { CancelledBy } from "@/lib/cancellation-copy";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -79,6 +81,14 @@ export function WaitlistCard({
           </ul>
         </div>
       </div>
+      {entry.has_seats && (
+        <p className="mt-3 text-sm text-ink">
+          {freeSeatNote(entry.position)}{" "}
+          <Link href={bookPath(entry.class_id)} className="font-semibold underline underline-offset-2">
+            Book this spot
+          </Link>
+        </p>
+      )}
       <div className="mt-3 flex items-center justify-between gap-3">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-ink">
           <Hourglass className="h-3.5 w-3.5 text-ink/50" aria-hidden />

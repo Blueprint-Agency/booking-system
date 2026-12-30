@@ -20,6 +20,10 @@ type AppEnv = 'development' | 'staging' | 'production'
  * that settles after the session completes (PayNow among them) is delivered;
  * without it that payment is never granted. The `charge.dispute.*` events
  * (`disputes.ts`) hold a package while the member's bank wants its money back.
+ * `charge.refund.updated` is how a refund that later fails is heard of
+ * (`failed-refunds.ts`) on the API version these endpoints are pinned to
+ * (`STRIPE_API_VERSION`): `refund.failed` and `refund.updated` say it for a card
+ * charge only from version 2024-10-28 on, where they replace it.
  *
  * An endpoint made before the list last grew is brought up to it with
  * `npm run billing:sync-webhook-events`.
@@ -28,6 +32,7 @@ export const PROVIDER_WEBHOOK_EVENTS = [
   'checkout.session.completed',
   'checkout.session.async_payment_succeeded',
   'charge.refunded',
+  'charge.refund.updated',
   'charge.dispute.created',
   'charge.dispute.updated',
   'charge.dispute.closed',

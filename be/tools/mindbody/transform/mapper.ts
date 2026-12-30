@@ -4,6 +4,7 @@ import { joinName, splitName } from '../../../src/lib/name'
 import { inAnotherTenantsFolder } from '../../../src/lib/object-key'
 import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
+import { unconfirmedTerms } from './catalogue'
 import type { StudioConfig } from './config'
 import { mapOtherEntities } from './entities'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
@@ -16,6 +17,7 @@ import type {
   AccountBalanceRow,
   AttendanceRow,
   AutopayRow,
+  BirthdayRow,
   CancellationRow,
   GroupCancellationRow,
   HoldingRow,
@@ -31,11 +33,14 @@ import type {
   RosterRow,
   SaleMethodRow,
   SaleRow,
+  SaleTotals,
   ScheduledClassRow,
   WaitlistRow,
 } from './readers'
+import { withRosterWorkshops } from './roster-workshops'
 import { bookingCoder } from './booking-codes'
-import { joinSales } from './sales'
+import { joinSales, mergePayments } from './sales'
+import { checkSales, salesTable, type SalesCheck } from './sales-check'
 import { mapSchedule } from './schedule'
 import {
   dayNumber,
@@ -100,6 +105,16 @@ export type MindbodyReports = {
    * absent where the download has no such file — which says nothing about whether anyone waits.
    */
   waitlists?: WaitlistRow[] | null
+  /** The Sales report's own total for each month, which Finance is held against; absent or null where it was not downloaded. */
+  salesByMonth?: Record<string, SaleTotals> | null
+  /** Sale number → the client id the Sales report gives it: who bought a sale Big Spenders links to an id no member has. */
+  saleClients?: Record<string, string> | null
+  /** What one of an item cost in each sale (`readItemPrices`): which Big Spenders lines are payments of one item. */
+  itemPrices?: Record<string, number> | null
+  /** Members' birthdays, wherever a report gives one. */
+  birthdays?: BirthdayRow[]
+  /** How many members have an address, which is not imported. */
+  addresses?: number
 }
 
 export type Preflight = {
@@ -126,10 +141,18 @@ export type Preflight = {
   }[]
   /** Members' phones that could not be formatted for their country: imported with none. */
   badPhones: { id: string; name: string; phone: string; country: string }[]
+  /** Members' phones read as another country's than their profile's, because they could be nothing else. */
+  movedPhones: { id: string; name: string; phone: string; country: string; to: string; toCountry: string }[]
   /** Members imported with a gender (Retention Management's F or M). The rest come across with none. */
   membersWithGender: number
   /** Every member imported, for the count above to be read against. */
   members: number
+  /** Workshops nothing of which comes across that have sales or returns against them (`./workshop-money.ts`). */
+  workshopMoney: string[]
+  /** Courses, workshops with no day and event tickets still held, which are no package here: who holds each, and what they paid. */
+  heldNoClasses: string[]
+  /** Finance against the Sales report, month by month (`./sales-check.ts`). */
+  sales: SalesCheck
   /** Autopays still live in Mindbody. The platform charges none of them: each is stopped there and re-signed here. */
   autopays: LiveAutopay[]
 }
@@ -167,17 +190,19 @@ const noHistory = (): MappedHistory => ({
   ptSessionClients: [],
   clientPackages: [],
   purchases: [],
+  carried: new Map(),
   manualPayrollEntries: [],
   instructors: [],
   notes: [],
 })
 
-export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenantId: string): Transformed {
+export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId: string): Transformed {
   const id = idsFor(tenantId)
   const ids: IdMapping = { locations: {}, rooms: {}, class_types: {}, clients: {}, staff_users: {} }
   const asOf = new Date(config.asOf)
   const slug = config.studio.slug
   const tz = config.studio.timezone
+  const reports = withRosterWorkshops(given, config.workshops, localDateOf(asOf, tz))
   const instant = (local: LocalDateTime) => zonedToInstant(local, tz).toISOString()
   const placeholder = (kind: string, key: string) =>
     `${kind}-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.${slug}@${PLACEHOLDER_DOMAIN}`
@@ -331,6 +356,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
 
   const created = new Map(reports.referrals.map(r => [r.id, r.createdAt]))
   const retention = new Map(reports.retention.map(r => [r.id, r]))
+  const joinedOn = (id: string) => created.get(id) ?? retention.get(id)?.memberSince ?? null
   const memberName = (m: MemberListRow) => joinName(m.firstName, m.lastName) || `Member ${m.id}`
 
   // Who holds which address. Case is already folded by the reader.
@@ -343,12 +369,16 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     noEmail: [],
     sharedEmails: [],
     badPhones: [],
+    movedPhones: [],
     membersWithGender: 0,
     members: reports.members.length,
     notMigrated: [],
     balances: [],
     schedule: [],
     staffWithoutLogin: [],
+    workshopMoney: [],
+    heldNoClasses: [],
+    sales: { months: {}, problems: [], notes: [] },
     autopays: liveAutopays(reports.autopay),
   }
   const lastVisits = lastVisitOf(reports.attendance, localDateOf(asOf, tz))
@@ -377,12 +407,23 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     preflight.sharedEmails.push({ email, keeper: { id: keeper.id, name: memberName(keeper) }, others })
   }
 
+  // One day per member, or none: two reports that disagree leave no way to say
+  // which is right, and a member born last year is a slip at the front desk.
+  const birthdays = new Map<string, Set<string>>()
+  for (const b of reports.birthdays ?? []) birthdays.set(b.clientId, (birthdays.get(b.clientId) ?? new Set()).add(b.birthday))
+  const lastYear = `${localDateOf(asOf, tz).year - 1}-01-01`
+  const born = (id: string) => {
+    const [day, ...others] = birthdays.get(id) ?? []
+    return day !== undefined && others.length === 0 && day < lastYear ? day : null
+  }
+
   const clients: Row[] = reports.members.map(m => {
-    const joined = created.get(m.id) ?? retention.get(m.id)?.memberSince ?? null
+    const joined = joinedOn(m.id)
     // Dialled from the country the member lives in; one that cannot be is none, and listed.
     const country = m.country || config.defaultCountry.toUpperCase()
-    const phone = formatPhone(m.mobile, country)
+    const phone = formatPhone(m.mobile, country, config.defaultCountry.toUpperCase())
     if (!phone.ok) preflight.badPhones.push({ id: m.id, name: memberName(m), phone: m.mobile, country })
+    if (phone.country) preflight.movedPhones.push({ id: m.id, name: memberName(m), phone: m.mobile, country, to: phone.phone, toCountry: phone.country })
     const row = {
       id: id('client', m.id),
       tenant_id: tenantId,
@@ -393,6 +434,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
       phone: phone.phone,
       // Female or male where Retention Management has it; none, not a default, otherwise.
       gender: retention.get(m.id)?.gender ?? null,
+      dob: born(m.id),
       status: 'active',
       joined_at: joined ? instant(joined) : asOf.toISOString(),
     }
@@ -506,6 +548,15 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     if (email === owner) ownerId = staffId
   }
 
+  // An Admin sees everything, and Mindbody may have been told they left. Said, never acted on.
+  const inactiveAdmins = staffUsers.filter(s => {
+    if (s.role !== 'admin' || s.status !== 'active' || String(s.email).endsWith(PLACEHOLDER_DOMAIN)) return false
+    const listed = reports.phoneBook.filter(
+      p => p.email?.toLowerCase() === s.email || normaliseStaffName(p.name) === normaliseStaffName(String(s.name)),
+    )
+    return listed.length > 0 && !listed.some(p => p.active)
+  })
+
   /* ── The catalogue, and what members still hold of it (`./packages.ts`) ─── */
 
   const memberNames = new Map(reports.members.map(m => [m.id, memberName(m)]))
@@ -514,7 +565,16 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   // Every sale, joined to the register row it created and the return that
   // reversed it: the live packages leave a refunded purchase out, and history
   // rebuilds the past from it.
-  const sales = joinSales({ sales: reports.sales, optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
+  // A sale linked to an id no member has any more is the member's whom the Sales report names for that sale number.
+  const renamed = new Map<string, number>()
+  const saleRows = reports.sales.map(s => {
+    const now = reports.saleClients?.[s.saleId]
+    if (!s.clientId || memberNames.has(s.clientId) || !now || !memberNames.has(now)) return s
+    const line = `under client ${s.clientId}, whom no member is, are on ${now} ${memberNames.get(now)}`
+    renamed.set(line, (renamed.get(line) ?? 0) + 1)
+    return { ...s, clientId: now }
+  })
+  const sales = joinSales({ sales: mergePayments(saleRows, reports.itemPrices ?? {}), optionSales: reports.optionSales, promotions: reports.promotions, members: reports.members })
   const packages = mapPackages({
     holdings: reports.holdings,
     balances: reports.balances,
@@ -534,6 +594,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     staffIds,
   })
   preflight.notMigrated = packages.notMigrated
+  preflight.heldNoClasses = packages.heldNoClasses
   preflight.balances = packages.balances
 
   /* ── The timetable to come, and who is booked on it (`./schedule.ts`) ───── */
@@ -610,7 +671,7 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
   }
   schedule.notes.push(...packages.notes)
   if (config.studio.logoUrl && inAnotherTenantsFolder(tenantId, config.studio.logoUrl)) {
-    schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import leaves it out — upload it on this studio\'s Business details page')
+    schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import copies it into this studio\'s own folder (a replace keeps a logo the studio already has). If the import says it could not, upload it by hand on the Business details page')
   }
 
   /* ── Workshops and retreats, to come and held, and who has a place (`./workshops.ts`) ── */
@@ -632,6 +693,8 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
     ownerId,
     codes,
   })
+  preflight.workshopMoney = workshops.moneyLeftOut
+
   /* ── The studio's past, if the config asks for it (`./history.ts`) ─────── */
 
   const history = config.history
@@ -659,12 +722,50 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
         packageRuns: packages.runs,
         workshopOptions,
         workshopSales: workshops.placedSales,
+        holdings: reports.holdings,
+        packageSales: new Set([...packages.carried.values(), ...packages.addOnSales.values()].flat()),
         workshopPayroll: workshops.placedPayroll,
         codes,
       })
     : noHistory()
 
-  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes]
+  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedTerms(config.catalogue, reports)]
+  if (inactiveAdmins.length > 0) {
+    preflight.schedule.push(
+      `staff: ${inactiveAdmins.length} Admin(s) with a login are inactive in Mindbody: ${inactiveAdmins.map(s => `${s.name} <${s.email}>`).join(', ')}. They come across able to sign in: ask the studio whether each still should`,
+    )
+  }
+  for (const [line, n] of renamed)preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
+  const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
+  if (unjoined > 0) {
+    preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)
+  }
+
+  const withBirthday = reports.members.filter(m => birthdays.has(m.id))
+  const wrong = withBirthday.filter(m => born(m.id) === null).map(m => m.id).sort()
+  if (withBirthday.length > 0) {
+    preflight.schedule.push(
+      `members: ${withBirthday.length - wrong.length} came across with a birthday` +
+        (wrong.length > 0 ? `; ${wrong.length} more have one that cannot be right (this year or last, or two different ones), so came across with none: ${wrong.join(', ')}` : ''),
+    )
+  }
+  if (reports.addresses) {
+    preflight.schedule.push(
+      `members: ${reports.addresses} have an address in Mindbody, which is not imported: the platform keeps one only as Billing details, which the member confirms. Keep the Mailing List report if the studio wants them`,
+    )
+  }
+
+  const barcodeOf = new Map(Object.entries(ids.clients!).map(([barcode, clientId]) => [clientId, barcode]))
+  preflight.sales = checkSales({
+    report: reports.salesByMonth ?? null,
+    sold: sales.sold,
+    carried: new Map([...packages.carried, ...history.carried, ...workshops.carried]),
+    addOnSales: packages.addOnSales,
+    clientPackages: [...packages.clientPackages, ...history.clientPackages],
+    bookings: workshops.bookings,
+    nameOf: clientId => `${barcodeOf.get(clientId)} ${memberNames.get(barcodeOf.get(clientId)!)}`,
+    timezone: tz,
+  })
 
   // A Class Type nothing is scheduled under from launch — no future class, no
   // Class Series to extend — is kept for the history that names it, archived so
@@ -843,6 +944,22 @@ function keeperOf(
 /** The preflight report, for a person: what the studio should fix in Mindbody before the final download. */
 export function renderPreflight(p: Preflight): string {
   const lines = ['# Preflight', '']
+  if (p.workshopMoney.length > 0) {
+    lines.push(`## DECIDE FIRST: money against a workshop that does not come across (${p.workshopMoney.length})`, '')
+    lines.push('Members paid for these, and nothing of them is imported: no place, and no money in Finance. Decide with the studio whether each should be.', '')
+    for (const w of p.workshopMoney) lines.push(`- ${w}`)
+    lines.push('')
+  }
+  if (p.heldNoClasses.length > 0) {
+    lines.push(`## DECIDE FIRST: courses, workshops and event tickets still held (${p.heldNoClasses.length})`, '')
+    lines.push(
+      'Mindbody has no day for these, and they never paid for an ordinary class, so nobody holds them here: as a package they would book any class. ' +
+        'Their sales are past purchases, so the money is in Finance in the month it was taken. Give each member their place by hand once the course or workshop is set up.',
+      '',
+    )
+    for (const h of p.heldNoClasses) lines.push(`- ${h}`)
+    lines.push('')
+  }
   lines.push(`## Members with no email (${p.noEmail.length})`, '')
   lines.push('Imported under a placeholder address nobody receives. Add a real email in Mindbody before the final download, or have an admin set it after launch.', '')
   for (const m of p.noEmail) lines.push(`- ${m.id} ${m.name} → ${m.placeholder}`)
@@ -855,6 +972,9 @@ export function renderPreflight(p: Preflight): string {
   lines.push('', `## Phones that could not be formatted (${p.badPhones.length})`, '')
   lines.push("Imported with no phone. Each is formatted with the member's Country in the Mailing List (or `defaultCountry`): fix the number or the Country in Mindbody, or have an admin set it after launch.", '')
   for (const b of p.badPhones) lines.push(`- ${b.id} ${b.name}: "${b.phone}" (${b.country})`)
+  lines.push('', `## Phones read as another country's (${p.movedPhones.length})`, '')
+  lines.push("The member's Country in Mindbody does not fit the number, and only one other country's does. Imported as shown: check any that look wrong.", '')
+  for (const m of p.movedPhones) lines.push(`- ${m.id} ${m.name}: "${m.phone}" (${m.country}) → ${m.to} (${m.toCountry})`)
   lines.push('', `## Members imported with a gender (${p.membersWithGender} of ${p.members})`, '')
   lines.push('From Retention Management, which lists only members with a membership. The rest come across with none; an admin or the member can set it after launch.')
   lines.push('', `## Staff with no email: imported by name, with no login (${p.staffWithoutLogin.length})`, '')
@@ -871,6 +991,14 @@ export function renderPreflight(p: Preflight): string {
   lines.push('', `## The timetable and bookings (${p.schedule.length})`, '')
   lines.push('Imported as far as it could be; each line is something for a person to look at.', '')
   for (const note of p.schedule) lines.push(`- ${note}`)
+  lines.push('', '## Sales by month: Finance against the Sales report', '')
+  lines.push(
+    'Refunds are not taken off either side. "Left out" is sold in Mindbody and on no package or workshop place here (the lines above say what); "No sale found" is money dated on some other day than its sale\'s; "Other" is Add-Ons, sales in parts, and prices that differ from the sale.',
+    '',
+  )
+  lines.push(...salesTable(p.sales.months), '')
+  for (const problem of p.sales.problems) lines.push(`- **WRONG** ${problem}`)
+  for (const note of p.sales.notes) lines.push(`- ${note}`)
   lines.push('', `## Autopays still live in Mindbody (${p.autopays.length})`, '')
   lines.push('Mindbody will keep charging these after launch. Stop each in Mindbody, and have the member sign up again on the platform.')
   for (const a of p.autopays) {

@@ -17,7 +17,7 @@ import { toCents, toSgd } from '../../shared/money'
 import type { BillingAddress } from '../billing-details/billing-details'
 import { issueReceipt, stampReceiptRefunded } from '../receipts/issue'
 import { amountPaidCents, isSettled, outstandingCents, type PaymentEvidence } from './balance'
-import type { PartRefund } from './part-refunds'
+import type { PartRefund, RefundReversal } from './part-refunds'
 import { linesTotalCents, type PurchaseLine } from './purchase-lines'
 
 export type PurchaseRow = typeof purchases.$inferSelect
@@ -197,6 +197,8 @@ export interface PurchasePayment {
   refundRequestedAt: Date | null
   /** What has gone back on it in parts, on the provider's dashboard or to a Dispute. */
   partRefunds: PartRefund[]
+  /** What had gone back on it and came back to the studio. */
+  refundReversals: RefundReversal[]
   /** Where its latest Dispute stands, in the provider's words; null when it never had one. */
   disputeStatus: string | null
 }
@@ -222,6 +224,7 @@ export async function paymentsForPurchase(
       providerAccountId: stripePayments.providerAccountId,
       refundRequestedAt: stripePayments.refundRequestedAt,
       partRefunds: stripePayments.partRefunds,
+      refundReversals: stripePayments.refundReversals,
       disputeStatus: stripePayments.disputeStatus,
     })
     .from(stripePayments)
@@ -352,6 +355,8 @@ export async function recomputeBalance(
   tenantId: string,
   purchase: PurchaseRow,
   creditingIntentId?: string | null,
+  /** When the payment being processed was made, which for one delivered late is not now. */
+  at: Date = new Date(),
 ): Promise<Settlement> {
   const rows = await db
     .select({
@@ -386,12 +391,12 @@ export async function recomputeBalance(
       .set({
         amountPaidSgd: toSgd(paidCents),
         status: settled ? ('paid' as const) : ('open' as const),
-        ...(settled && !purchase.settledAt ? { settledAt: new Date() } : {}),
+        ...(settled && !purchase.settledAt ? { settledAt: at } : {}),
         // Money landed and the Balance did not close: this is a part payment,
         // and from here on the Purchase is one the front desk may meet. Stamped
         // once and never cleared — settling it later does not make it untrue
         // that the studio held money against nothing granted in between.
-        ...(!settled && paidCents > 0 && !purchase.partPaidAt ? { partPaidAt: new Date() } : {}),
+        ...(!settled && paidCents > 0 && !purchase.partPaidAt ? { partPaidAt: at } : {}),
       })
       .where(and(eq(purchases.tenantId, tenantId), eq(purchases.id, purchase.id)))
   }

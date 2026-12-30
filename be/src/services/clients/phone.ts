@@ -1,4 +1,28 @@
+import { or, sql, type SQL } from 'drizzle-orm'
+import { clients } from '../../db/schema/identity'
 import { BadRequestError } from '../../shared/errors'
+
+/**
+ * Members whose phone is the number typed, compared by its digits alone: a
+ * number is stored as the person wrote it (`clientPhone`), so its spaces,
+ * hyphens and brackets say nothing. Either side may lack the country code, or
+ * carry the local leading 0 instead of one. Undefined for a search that is not
+ * a number.
+ */
+export function phoneMatches(term: string): SQL | undefined {
+  const typed = term.replace(/\D/g, '')
+  if (!typed || !/^[+\d\s().-]+$/.test(term)) return undefined
+  const stored = sql`regexp_replace(${clients.phone}, '[^0-9]', '', 'g')`
+  const contains = sql`${stored} like ${`%${typed}%`}`
+  // Fewer digits than a whole number is part of one, wherever it falls in it.
+  if (typed.length < 7) return contains
+  const national = typed.replace(/^0+/, '')
+  return or(
+    contains,
+    national.length < typed.length && national.length >= 7 ? sql`${stored} like ${`%${national}%`}` : undefined,
+    sql`(length(ltrim(${stored}, '0')) >= 7 and ${typed}::text like '%' || ltrim(${stored}, '0'))`,
+  )
+}
 
 const PHONE_MAX = 40
 const PHONE_SHAPE = /^\+?[0-9()\- ]+$/

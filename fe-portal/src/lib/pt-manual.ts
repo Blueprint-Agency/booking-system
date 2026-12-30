@@ -9,7 +9,8 @@ import type { ErrorCode } from "@/lib/error-codes";
 import type { PackageOption, StaffRole } from "@/lib/class-seats";
 import { formatDate } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
-import { payOrNull } from "@/lib/pay";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
+import { payOrNull, payProblem } from "@/lib/pay";
 import { scheduleErrorMessage } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
 import type { Lifecycle } from "@/types";
@@ -253,12 +254,14 @@ export function manualSessionBody(
   if (!f.locationId || !f.roomId) return "Pick a location and room.";
   if (role === "admin" && !f.instructorId) return "Pick an instructor.";
   if (!f.date) return "Pick a date.";
-  const startsAt = atLocalTime(f.timezone, f.date, f.startTime);
-  const endsAt = atLocalTime(f.timezone, f.date, f.endTime);
-  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) return "Pick a valid date and time.";
-  if (endsAt <= startsAt) return "End time must be after start time.";
-  const pay = role === "admin" ? payOrNull(f.pay) : null;
-  if (pay !== null && (Number.isNaN(pay) || pay < 0)) return "Instructor pay can't be negative.";
+  if ([f.startTime, f.endTime].some((t) => Number.isNaN(atLocalTime(f.timezone, f.date, t).getTime()))) {
+    return "Pick a valid date and time.";
+  }
+  const times = sessionTimes(f.timezone, f);
+  if (!times) return END_BEFORE_START;
+  const { startsAt, endsAt } = times;
+  const badPay = role === "admin" ? payProblem([f.pay]) : null;
+  if (badPay) return badPay;
 
   if (seats.length === 0) return "Add at least one member.";
   if (seats.length > seatLimit(f.sessionType)) {
@@ -275,7 +278,7 @@ export function manualSessionBody(
 
   return {
     session_type: f.sessionType,
-    ...(role === "admin" ? { instructor_id: f.instructorId, instructor_pay_sgd: pay } : {}),
+    ...(role === "admin" ? { instructor_id: f.instructorId, instructor_pay_sgd: payOrNull(f.pay) } : {}),
     location_id: f.locationId,
     room_id: f.roomId,
     starts_at: startsAt.toISOString(),
@@ -305,6 +308,7 @@ export interface ManualSessionState {
   lifecycle: "active" | "cancelled";
   session_type: PtSessionType;
   clients: { id: string; name: string; is_requester: boolean }[];
+  ends_at?: string;
 }
 
 /** Staff put it on the Schedule with no member request behind it. */
@@ -312,8 +316,9 @@ export function isManual(s: Pick<ManualSessionState, "origin">): boolean {
   return s.origin === "portal";
 }
 
-/** A manual session still on, with a seat its type holds and nobody fills. */
-export function canAddMember(s: ManualSessionState): boolean {
+/** A manual session still on and not over (`session_ended`), with a seat its type holds and nobody fills. */
+export function canAddMember(s: ManualSessionState, now: Date = new Date()): boolean {
+  if (s.ends_at && new Date(s.ends_at) <= now) return false;
   return isManual(s) && s.lifecycle === "active" && s.clients.length < seatLimit(s.session_type);
 }
 

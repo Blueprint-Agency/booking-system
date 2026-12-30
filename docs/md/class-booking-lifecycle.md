@@ -16,7 +16,7 @@ workshops are referenced where they share policy but are not the subject here.
 | Booking-time expiry validation (G1) | ✅ done | `services/bookings/book.ts` |
 | Credit-movement ledger on refund (G8) | ✅ done | writes `manual_adjustments` rows in cancel paths |
 | Inbox notifications (§13) | ✖ not being built (#237) | class and booking cancels write no inbox rows; the admin Inbox routes and `services/inbox.ts` are gone, and so is the `inbox_items` table (#508) |
-| Waitlist seat-free hook / promotion (G7) | ✅ done | `services/waitlist/promote.ts`, called from `services/bookings/cancel.ts` (`spec-waitlist.md` §5) |
+| Waitlist seat-free hook / promotion (G7) | ✅ done | `services/waitlist/promote.ts`, called from `services/bookings/cancel.ts` (`spec-waitlist.md` §5) and from a class edit that raises its online seats (§7) |
 | Admin bookings list/detail (G9 partial) | ✖ not being built | the Admin has no bookings list: a member's bookings are on Customer detail and a class's roster on its session page; `admin/bookings.ts` holds the cancel and no-show routes only |
 
 No DB migration was required — `cancellations`, `manual_adjustments`,
@@ -189,6 +189,12 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
 
 `POST /portal/admin/schedule/classes/:id/cancel`. One transaction:
 1. Lock class `FOR UPDATE` (G10); assert `lifecycle='active'`; else idempotent 200/409.
+   A class that has ended is refused `409 class_completed`. One that has **started with members
+   checked in** is refused `409 class_has_check_ins { message, checked_in }` until the request
+   carries `allow_checked_in: true`: the dialog first says how many are checked in, that they get
+   their credits back, and that the instructor is not owed for a cancelled class. It sends the number it
+   showed (`checked_in`), and with more checked in since is refused again with the new one. The same holds
+   for the main instructor's own cancel.
 2. Set `lifecycle='cancelled'`, `cancelled_at`, `cancelled_by_staff_id`.
 3. For each `confirmed` booking:
    - Return `creditsOrSessionsUsed` to its package (skip if 0 / unlimited → `n_a`).
@@ -196,7 +202,9 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
    - Insert `cancellations` (`source='admin'`, `refundFired = creditsUsed>0`).
 4. After commit, email each member whose booking was cancelled, and each member still on the
    class's waitlist. No Inbox item is written: there is no admin Inbox (`admin-restructure.md §13`).
-5. (G8) `auditLog`.
+5. (G8) `auditLog`, with `{ allow_checked_in, checked_in }` when it was acknowledged. The
+   `check_ins` rows are kept, so the cancelled class's list still says who had checked in and when
+   (`cancelled_bookings[].checked_in_at`).
 
 Admin cancel bypasses window/cap entirely (always full refund).
 
@@ -233,6 +241,19 @@ starts_at, ends_at, location_name } }` — the booking in the way. Staff are sho
 An admin moving or lengthening a **class** is not refused for its booked members' other
 bookings. The member app shows each overlapping class as a clash before the tap (`clash` on
 `GET /me/classes`, `fe-client-features.md` §3.1).
+
+### 3.7 A class's time, its members' packages and the clock
+
+- **Moved past a package's end.** A member who paid for a seat with credits keeps it when the class
+  moves later than the package's end, but a credit given back after that end can't be used. So the
+  move is refused once, `409 packages_end_before_class { message, members: [{ client_id,
+  client_name, package_ends_at }] }`, and staff may "Move it anyway" (`allow_ended_packages: true`,
+  recorded on the audit row). A private session's move is refused outright
+  (`package_expires_before_session`): it has one or two members to agree a time with, where one
+  short package must not pin a full class to its time. An Unlimited Plan's booking spent no credit,
+  and a package already ended before the class is not asked about again (SCH-95).
+- **Created in the past.** A class that would already have ended is `400 starts_at_in_past`. One
+  that has started and is still running can be created (SCH-96).
 
 ---
 

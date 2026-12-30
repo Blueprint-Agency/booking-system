@@ -11,6 +11,9 @@
  *   - in full: the entire unwind, in ./refunds.ts
  *   - in part: the amount recorded for Finance, and nothing else (§14)
  *
+ * charge.refund.updated:
+ *   - a refund that failed is money the studio holds again, in ./failed-refunds.ts
+ *
  * charge.dispute.created / .updated / .closed:
  *   - the hold on the package while it is open, and what losing it does, in ./disputes.ts
  */
@@ -26,6 +29,9 @@ import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
 import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
 import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
 import { disputedIntent, isDisputeEvent, recordDispute } from './disputes'
+import { isRefundUpdateEvent, recordFailedRefund, refundedIntent } from './failed-refunds'
+import { bookings } from '../../db/schema/bookings'
+import { now as clockNow } from '../../lib/clock'
 import { amountPaidCents, amountReturnedCents } from './balance'
 import { partsReturnedCents } from './part-refunds'
 import { mailMoneyReturned, recordPartRefund, returnLatePayment, unwindRefund, unwindRefundForTenant } from './refunds'
@@ -84,7 +90,9 @@ export async function receiptUrlPatch(
 type PaymentSource =
   | { provider: 'stripe'; accountId: string }
   | { provider: 'paynow' }
-  | { provider: 'manual'; method: 'card' | 'paynow' }
+  | { provider: 'manual'; method: ManualMethod | null }
+
+type ManualMethod = 'card' | 'paynow' | 'cash'
 
 /** A checkout whose money is in: a paid Stripe session, a PayNow Payment staff confirmed, or a sale staff added. */
 export interface PaidCheckout {
@@ -102,14 +110,17 @@ export interface PaidCheckout {
    * card, and the grant would fire against money the studio does not have.
    */
   capturedSgd: string | null
+  /** When it was paid, which is the day the sale belongs to: a delivery retried for days must not move it. */
+  at: Date
   source: PaymentSource
 }
 
-/** The payment row's columns that say who took it. Nothing else will say how money the studio took was paid. */
-const takenBy = (source: PaymentSource) =>
+/** The payment row's columns that say who took it, and when. Nothing else will say how money the studio took was paid. */
+const takenBy = (source: PaymentSource, at: Date) =>
   source.provider === 'stripe'
-    ? { provider: source.provider, providerAccountId: source.accountId }
+    ? { createdAt: at, provider: source.provider, providerAccountId: source.accountId }
     : {
+        createdAt: at,
         provider: source.provider,
         providerAccountId: null,
         method: source.provider === 'manual' ? source.method : 'paynow',
@@ -208,12 +219,13 @@ async function purchaseForPayment(
   meta: Record<string, string>,
   paymentIntentId: string,
   fallback: { clientId: string; amountSgd: string },
+  at: Date,
   retry?: RetryPolicy,
 ): Promise<PurchaseRow> {
   if (meta.purchase_id) {
     const named = await purchaseById(tenantId, meta.purchase_id, { lock: true })
     if (!named) throw new NotFoundError('purchase_not_found', { purchaseId: meta.purchase_id })
-    return withReturnsHeard(tenantId, named, paymentIntentId, retry)
+    return withReturnsHeard(tenantId, named, paymentIntentId, at, retry)
   }
   const [row] = await db
     .select({ purchaseId: stripePayments.purchaseId })
@@ -227,7 +239,7 @@ async function purchaseForPayment(
     .limit(1)
   if (row?.purchaseId) {
     const recorded = await purchaseById(tenantId, row.purchaseId, { lock: true })
-    if (recorded) return withReturnsHeard(tenantId, recorded, paymentIntentId, retry)
+    if (recorded) return withReturnsHeard(tenantId, recorded, paymentIntentId, at, retry)
   }
   return openPurchase({
     tenantId,
@@ -266,6 +278,7 @@ async function withReturnsHeard(
   tenantId: string,
   purchase: PurchaseRow,
   paymentIntentId: string,
+  at: Date,
   retry: RetryPolicy | undefined,
 ): Promise<PurchaseRow> {
   if (purchase.status !== 'open') return purchase
@@ -276,7 +289,9 @@ async function withReturnsHeard(
   for (const payment of others) {
     const charge = await latestCharge(tenantId, payment.paymentIntentId, payment.providerAccountId, retry)
     if (!charge || !isRefundedInFull(charge)) continue
-    await unwindRefundForTenant(payment.paymentIntentId)
+    // Dated before this payment, which may settle the Purchase on its own date:
+    // a card given back before the sale settled was never part of it.
+    await unwindRefundForTenant(payment.paymentIntentId, { at: new Date(at.getTime() - 1) })
     heard = true
   }
   return heard ? ((await purchaseById(tenantId, purchase.id)) ?? purchase) : purchase
@@ -324,6 +339,7 @@ async function settleAndMayGrant(
   purchase: PurchaseRow,
   paymentIntentId: string,
   source: PaymentSource,
+  at: Date,
   retry?: RetryPolicy,
   promoCodeHold?: { promoCodeId: string; clientId: string } | null,
 ): Promise<{ charge: Stripe.Charge | null } | null> {
@@ -352,7 +368,7 @@ async function settleAndMayGrant(
   // finds nothing to do.
   if (promoCodeHold) await consumePromoCodeHold({ tenantId, ...promoCodeHold, paymentIntentId })
 
-  const { settled } = await recomputeBalance(tenantId, purchase, paymentIntentId)
+  const { settled } = await recomputeBalance(tenantId, purchase, paymentIntentId, at)
   if (settled) return { charge }
 
   // Each part of a Part Payment is its own charge, so each keeps its own method.
@@ -524,6 +540,10 @@ async function tenantNamedByEvent(event: Stripe.Event, expectedTenantId: string)
     const intentId = disputedIntent(event.data.object as Stripe.Dispute)
     return intentId ? tenantForPaymentIntent(intentId, expectedTenantId) : null
   }
+  if (isRefundUpdateEvent(event.type)) {
+    const intentId = refundedIntent(event.data.object as Stripe.Refund)
+    return intentId ? tenantForPaymentIntent(intentId, expectedTenantId) : null
+  }
   return null
 }
 
@@ -636,6 +656,9 @@ export async function handleStripeEvent(
   if (isDisputeEvent(event.type)) {
     return recordDispute(event.type, event.data.object as Stripe.Dispute, expectedTenantId, at)
   }
+  if (isRefundUpdateEvent(event.type)) {
+    return recordFailedRefund(event.data.object as Stripe.Refund, expectedTenantId, at)
+  }
   if (!isCheckoutPaidEvent(event)) return
 
   const session = event.data.object as Stripe.Checkout.Session
@@ -681,6 +704,7 @@ export async function handleStripeEvent(
     // The provider's own figure for the session, which needs no trusting: it is
     // what the charge was, not what our metadata hoped it would be.
     capturedSgd: session.amount_total == null ? null : (session.amount_total / 100).toFixed(2),
+    at,
     source: { provider: 'stripe', accountId: providerAccountId },
   }
   // The delivery's own outermost transaction. What it registers with
@@ -700,22 +724,23 @@ export async function handleStripeEvent(
  */
 export function deliverPaynowPayment(
   tenantId: string,
-  paid: Omit<PaidCheckout, 'source'>,
+  paid: Omit<PaidCheckout, 'source' | 'at'>,
 ): Promise<void> {
-  return deliver({ paid: { ...paid, source: { provider: 'paynow' } } }, tenantId, undefined)
+  return deliver({ paid: { ...paid, at: clockNow(), source: { provider: 'paynow' } } }, tenantId, undefined)
 }
 
 /**
- * The same, for a package staff add from the member's page having taken the
- * money themselves (`packages/staff-sale.ts`): `method` is how they say it was
- * paid. Runs in the caller's transaction, and a refused grant throws, as above.
+ * The same, for a package or a Cross-Location Add-On staff add from the member's
+ * page having taken the money themselves (`packages/staff-sale.ts`,
+ * `packages/adjust.ts`): `method` is how they say it was paid, null where they
+ * did not. Runs in the caller's transaction, and a refused grant throws, as above.
  */
 export function deliverStaffSale(
   tenantId: string,
-  paid: Omit<PaidCheckout, 'source'>,
-  method: 'card' | 'paynow',
+  paid: Omit<PaidCheckout, 'source' | 'at'>,
+  method: ManualMethod | null,
 ): Promise<void> {
-  return deliver({ paid: { ...paid, source: { provider: 'manual', method } } }, tenantId, undefined)
+  return deliver({ paid: { ...paid, at: clockNow(), source: { provider: 'manual', method } } }, tenantId, undefined)
 }
 
 /** What a delivery is about: a checkout whose money is in, or a charge the provider gave back. */
@@ -727,7 +752,7 @@ async function deliver(
   retry: RetryPolicy | undefined,
 ): Promise<void> {
   if ('paid' in delivery) {
-    const { metadata: meta, paymentIntentId, capturedSgd, source } = delivery.paid
+    const { metadata: meta, paymentIntentId, capturedSgd, source, at } = delivery.paid
     const kind = meta.kind as string | undefined
 
     if (kind === 'class_package' || kind === 'pt_package') {
@@ -753,7 +778,7 @@ async function deliver(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd: chargedSgd,
-      }, retry)
+      }, at, retry)
 
       // Insert the stripe_payments row (we now have the confirmed PaymentIntent ID)
       if (!existing) {
@@ -767,7 +792,7 @@ async function deliver(
           amountSgd: capturedSgd ?? chargedSgd,
           kind: kind === 'class_package' ? 'class_package' : 'pt_package',
           clientId,
-          ...takenBy(source),
+          ...takenBy(source, at),
           status: 'pending',
         }).onConflictDoNothing()
       }
@@ -785,7 +810,7 @@ async function deliver(
       try {
         granted = await db.transaction(async () => {
           const hold = promoCodeId ? { promoCodeId, clientId } : null
-          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold))) return null
+          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry, hold))) return null
           return grantPackage(tenantId, {
             clientId,
             purchaseId: purchase.id,
@@ -805,6 +830,7 @@ async function deliver(
             // The money is in: an archive or an edit since checkout cannot
             // refuse it or change what it grants.
             alreadySold: { metadata: purchase.metadata as Record<string, string> },
+            soldAt: at,
           })
         })
       } catch (err) {
@@ -860,7 +886,7 @@ async function deliver(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      }, retry)
+      }, at, retry)
 
       if (!existing) {
         await db
@@ -876,7 +902,7 @@ async function deliver(
             kind: 'class_package',
             clientId,
             clientPackageId,
-            ...takenBy(source),
+            ...takenBy(source, at),
             status: 'pending',
           })
           .onConflictDoNothing()
@@ -891,7 +917,7 @@ async function deliver(
       // this one lost) leaves the Purchase as the settle found it, to be given back.
       try {
         const granted = await db.transaction(async () => {
-          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return false
+          if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return false
           if (!(await applyCrossLocationAddOn(tenantId, clientId, clientPackageId, amountSgd))) {
             throw new ConflictError('cross_location_already_added')
           }
@@ -935,7 +961,7 @@ async function deliver(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      }, retry)
+      }, at, retry)
 
       if (!existing) {
         await db
@@ -947,13 +973,13 @@ async function deliver(
             amountSgd: capturedSgd ?? amountSgd,
             kind: 'merch',
             clientId,
-            ...takenBy(source),
+            ...takenBy(source, at),
             status: 'pending',
           })
           .onConflictDoNothing()
       }
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
+      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return
 
       await recordMerchOrder({
         tenantId,
@@ -962,6 +988,7 @@ async function deliver(
         title: meta.merch_title || 'Merch',
         amountSgd,
         paymentIntentId,
+        soldAt: at,
       })
 
       await bankPayment(
@@ -994,7 +1021,7 @@ async function deliver(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      }, retry)
+      }, at, retry)
 
       if (!existing) {
         await db
@@ -1006,7 +1033,7 @@ async function deliver(
             amountSgd: capturedSgd ?? amountSgd,
             kind: 'corporate_package',
             clientId,
-            ...takenBy(source),
+            ...takenBy(source, at),
             status: 'pending',
           })
           .onConflictDoNothing()
@@ -1014,7 +1041,7 @@ async function deliver(
 
       if (await bankedByConcurrentDelivery(tenantId, paymentIntentId)) return
 
-      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry))) return
+      if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return
 
       const { corporateRequestId } = await createCorporateRequest(tenantId, {
         clientId,
@@ -1056,7 +1083,7 @@ async function deliver(
       const purchase = await purchaseForPayment(tenantId, meta, paymentIntentId, {
         clientId,
         amountSgd,
-      }, retry)
+      }, at, retry)
 
       if (!existing) {
         await db
@@ -1068,7 +1095,7 @@ async function deliver(
             amountSgd: capturedSgd ?? amountSgd,
             kind: 'workshop',
             clientId,
-            ...takenBy(source),
+            ...takenBy(source, at),
             status: 'pending',
           })
           .onConflictDoNothing()
@@ -1087,7 +1114,7 @@ async function deliver(
       let booked: (Awaited<ReturnType<typeof bookWorkshopPaid>> & { charge: Stripe.Charge | null }) | null
       try {
         booked = await db.transaction(async () => {
-          const settled = await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, retry, hold)
+          const settled = await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry, hold)
           if (!settled) return null
           // The booking holds the workshop's days until this delivery commits, and
           // others wait for them: nothing after it may ask the provider anything.
@@ -1123,6 +1150,11 @@ async function deliver(
       // was paying is not refused here — the money is taken, and there is no
       // automated refund — so it is reported for the studio to sort out.
       if (booked.created) {
+        // The booking is the sale's date in Finance, so it is the day it was paid.
+        await db
+          .update(bookings)
+          .set({ bookedAt: at })
+          .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, booked.bookingId)))
         const clash = await tierDaysClash(tenantId, clientId, workshopId, workshopTierId)
         if (clash) {
           reportError(new Error('workshop place granted over a time clash'), 'workshop time clash after payment', {
@@ -1201,6 +1233,6 @@ async function deliver(
     if (!isRefundedInFull(charge)) {
       return recordPartRefund(paymentIntentId, claimed, charge.amount_refunded ?? 0, delivery.at)
     }
-    await unwindRefund(paymentIntentId, claimed)
+    await unwindRefund(paymentIntentId, claimed, delivery.at, charge.amount_refunded ?? undefined)
   }
 }

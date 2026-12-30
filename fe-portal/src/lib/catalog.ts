@@ -1,8 +1,8 @@
 // The portal's catalog surface: instructors, rooms, locations and class types.
 // Shapes mirror be/src/routes/portal/admin/{instructors,rooms,locations,class-types}.ts.
 //
-// Every read here returns *active* rows only, and that is the whole point of the
-// module: the backend already drops archived rooms, locations and class types,
+// Every read here returns *active* rows only (`fetchPayableInstructors`, which
+// says so, aside), and that is the whole point of the module: the backend already drops archived rooms, locations and class types,
 // but `GET /portal/admin/instructors` returns archived instructors unless a
 // status filter is passed. A caller that re-types `!i.archived_at` is one
 // forgotten filter from listing an archived instructor. So the rows returned here deliberately carry no `archived_at` —
@@ -71,6 +71,17 @@ export async function fetchActiveInstructors(api: Api): Promise<CatalogInstructo
     instructors: Array<CatalogInstructor & { archived_at: string | null }>;
   }>(api, "/portal/admin/instructors");
   return res.instructors.filter((i) => !i.archived_at);
+}
+
+/**
+ * Every instructor, those archived marked as such: for paying someone, who may
+ * be owed for work done before they left. Scheduling asks `fetchActiveInstructors`.
+ */
+export async function fetchPayableInstructors(api: Api): Promise<(CatalogInstructor & { archived: boolean })[]> {
+  const res = await cachedGet<{
+    instructors: Array<CatalogInstructor & { archived_at: string | null }>;
+  }>(api, "/portal/admin/instructors");
+  return res.instructors.map((i) => ({ id: i.id, name: i.name, archived: i.archived_at !== null }));
 }
 
 /**

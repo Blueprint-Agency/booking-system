@@ -486,11 +486,21 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
     // It must be THIS Leave Year: only its Pool is stored when first read (a
     // future year's is computed), so only its Pool can be left behind. Medical
     // leave may start today, and today is in this Leave Year on every day of
-    // the year — any later date is next year's on 31 December. A class tonight
-    // has yet to finish, so it clashes.
+    // the year — any later date is next year's on 31 December. Medical leave is
+    // not refused for sessions still held (LEV-151), so the clash is with leave
+    // already filed for today.
     const date = sgDate(0)
     const year = Number(date.slice(0, 4))
-    await addClass(one, tam, sgAt(date, '23:00'))
+    await harness.db.insert(schema.leaveRequests).values({
+      tenantId: one.id,
+      staffUserId: tam.staffId,
+      type: 'medical',
+      startDate: date,
+      endDate: date,
+      days: '1.0',
+      leaveYear: year,
+      reason: `already away ${run}`,
+    })
     const pools = () =>
       harness.db
         .select()
@@ -502,7 +512,7 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
 
     assert.equal(res.status, 409, JSON.stringify(res.body))
     assert.equal(res.body.error, 'leave_clash')
-    assert.equal((await leaveRowsOf(tam)).length, 0)
+    assert.equal((await leaveRowsOf(tam)).length, 1, 'only the leave already there')
     assert.equal((await pools()).length, 0, 'the Pool read inside the refused transaction was rolled back with it')
 
     // The premise: the balance read for this year does store a Pool, so the
@@ -566,6 +576,83 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
     assert.match(res.body.message, new RegExp(`a class on ${firstDay}, 09:30`))
     assert.match(res.body.message, /\(and 2 more\)/)
     assert.match(res.body.message, /Cancel it before requesting leave\./)
+    // The other two are not theirs to cancel, and the sentence does not say they are.
+    assert.match(res.body.message, /Ask an admin/)
+  })
+
+  test('LEV-151 medical leave is filed while the instructor still holds sessions: they stay, he and every admin are told which, and approval goes through; other leave over them is refused naming each', async () => {
+    const ill = await instructor(one, 'Ida Ill')
+    const cls = await addClass(one, ill, sgAt(dayOf(150), '09:30'))
+    const corp = await addCorporateSession(one, ill, sgAt(dayOf(151), '18:00'))
+    const after = await addClass(one, ill, sgAt(dayOf(153), '09:30'))
+    const dates = { start_date: dayOf(150), end_date: dayOf(151) }
+
+    const holiday = await submit(ill, { type: 'annual', ...dates })
+    assert.equal(holiday.status, 409, JSON.stringify(holiday.body))
+    assert.deepEqual(
+      holiday.body.sessions.map((s: any) => [s.title, s.starts_at]),
+      [
+        [CLASS_TYPE_NAME, cls.startsAt.toISOString()],
+        [`Corporate client ${run}`, corp.startsAt.toISOString()],
+      ],
+    )
+
+    const sick = await submit(ill, { type: 'medical', ...dates })
+    assert.equal(sick.status, 201, JSON.stringify(sick.body))
+    assert.deepEqual(sick.body.sessions_to_cover.map((s: any) => s.id), [cls.id, corp.id])
+
+    const mail = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(
+        and(
+          eq(schema.emailLog.templateSlug, 'leave_request_submitted'),
+          sql`${schema.emailLog.recipientEmail} IN (SELECT email FROM staff_users WHERE id = ${adminAtOne.staffId})`,
+          sql`${schema.emailLog.subjectRendered} LIKE ${`%${ill.name}%`}`,
+        ),
+      )
+    assert.equal(mail.length, 1)
+    assert.match(mail[0]!.bodyRendered, /Needs a substitute/)
+    assert.ok(mail[0]!.bodyRendered.includes(CLASS_TYPE_NAME) && mail[0]!.bodyRendered.includes(`Corporate client ${run}`))
+
+    const approved = await call(adminAtOne, 'POST', `/api/v1/portal/admin/leave/${sick.body.id}/approve`, {})
+    assert.equal(approved.status, 200, JSON.stringify(approved.body))
+    for (const c of [cls, after]) {
+      const [row] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, c.id))
+      assert.deepEqual(row, c, 'the class is as it was, still his')
+    }
+    // Leave over leave is still refused, medical too.
+    assert.equal((await submit(ill, { type: 'medical', start_date: dayOf(150) })).status, 409)
+  })
+
+  test('LEV-150 a clash with a session the instructor cannot cancel themselves tells them to ask an admin, not to cancel it', async () => {
+    const lead = await instructor(one, 'Lia Lead')
+    const vin = await instructor(one, 'Vin Told')
+    const corp = await addCorporateSession(one, vin, sgAt(dayOf(140), '10:00'))
+    const supported = await addClass(one, lead, sgAt(dayOf(141), '10:00'))
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: one.id, classId: supported.id, instructorId: vin.staffId })
+    const own = await addClass(one, vin, sgAt(dayOf(142), '10:00'))
+
+    for (const [day, event] of [
+      [140, corp],
+      [141, supported],
+    ] as const) {
+      const res = await submit(vin, { type: 'annual', start_date: dayOf(day) })
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.conflicts[0].id, event.id)
+      assert.match(res.body.message, /Ask an admin to move it, cancel it or take you off it before requesting leave\./)
+      assert.doesNotMatch(res.body.message, /Cancel it before requesting leave/)
+    }
+
+    const mine = await submit(vin, { type: 'annual', start_date: dayOf(142) })
+    assert.match(mine.body.message, /Cancel it before requesting leave\.$/)
+    // Without Schedule classes, cancelling their own class is not theirs either.
+    await harness.db.update(schema.instructors).set({ permissions: [] }).where(eq(schema.instructors.staffUserId, vin.staffId))
+    const without = await submit(vin, { type: 'annual', start_date: dayOf(142) })
+    assert.equal(without.body.conflicts[0].id, own.id)
+    assert.match(without.body.message, /Ask an admin to move it/)
   })
 
   test('LEV-49 a cancelled class on the dates does not block the leave', async () => {

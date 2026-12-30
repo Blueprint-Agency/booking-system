@@ -10,9 +10,10 @@ import type { Surface } from './surface'
 
 /**
  * A timetable entry on the wire: the Admin's and the Instructor's, which differ
- * in one field, the Class Series a class came from (Admin only).
+ * in the Class Series a class came from (Admin only) and a private session's
+ * members by full name (not on a colleague's, in the Full studio schedule).
  */
-export function timetableEntryJson(e: timetable.ScheduleEntryRow, opts: { admin: boolean }) {
+export function timetableEntryJson(e: timetable.ScheduleEntryRow, opts: { admin: boolean; fullNames?: boolean }) {
   return {
     kind: e.kind,
     id: e.id,
@@ -35,6 +36,8 @@ export function timetableEntryJson(e: timetable.ScheduleEntryRow, opts: { admin:
     day_index: e.dayIndex,
     day_count: e.dayCount,
     ...(opts.admin ? { series_id: e.seriesId } : {}),
+    // A private session's, for the Admin and whoever runs it: a colleague's keeps to first names.
+    ...((opts.admin || opts.fullNames) && e.members ? { members: e.members } : {}),
   }
 }
 
@@ -69,6 +72,7 @@ function timetableFor<Query extends Window>(spec: {
   query: BodyOf<Query>
   narrowing: (q: Query, self: string) => Narrowing
   admin: boolean
+  fullNames?: boolean
 }) {
   return new Hono().get('/', zValidator('query', spec.query), async c => {
     const q = c.req.valid('query')
@@ -78,7 +82,7 @@ function timetableFor<Query extends Window>(spec: {
       type: q.type,
       ...spec.narrowing(q, c.get('staffUserId')),
     })
-    return c.json({ entries: entries.map(e => timetableEntryJson(e, { admin: spec.admin })) })
+    return c.json({ entries: entries.map(e => timetableEntryJson(e, spec)) })
   })
 }
 
@@ -102,6 +106,7 @@ const surfaces: Record<Surface, Hono> = {
     // The Entity is the one filter My schedule honours besides the caller.
     narrowing: (q, self) => ({ instructorId: self, entityId: q.entity }),
     admin: false,
+    fullNames: true,
   }),
 }
 

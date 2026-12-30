@@ -134,6 +134,10 @@ const fields = z.object({
   // constants in lib/mailer.ts; the *tenant* half of the from-identity is
   // per-studio data on `tenant_settings` (docs/md/mail-identity.md).
   RESEND_API_KEY: z.string().min(1, 'RESEND_API_KEY is required'),
+  // The only addresses, comma-separated, a developer's machine may mail
+  // (`APP_ENV=development`); blank mails nobody. Not read in staging or
+  // production, so no deploy sets it.
+  DEV_MAIL_ALLOWLIST: z.string().default(''),
   // Signing secret (`whsec_…`) of the Resend webhook that reports delivery,
   // bounce and complaint outcomes. Unset, that route answers "not configured".
   RESEND_WEBHOOK_SECRET: z.string().optional(),

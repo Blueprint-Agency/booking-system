@@ -8,7 +8,7 @@ import { classWaitlistRoutes } from '../class-waitlist'
 import { classBookingRoutes } from '../class-booking'
 import { classCreateRoutes } from '../class-create'
 import { classSeriesCreateRoutes } from '../class-series'
-import { idParam } from '../parse'
+import { cancelAnyway, cancelAnywayFields, idParam } from '../parse'
 import { studioTimetableRoutes, timetableRoutes } from '../timetable-read'
 
 /**
@@ -78,17 +78,19 @@ const app = new Hono()
   .post(
     '/classes/:id/cancel',
     zValidator('param', idParam),
-    zValidator('json', z.object({ reason: z.string().trim().min(1).max(500) })),
+    zValidator('json', z.object({ reason: z.string().trim().min(1).max(500), ...cancelAnywayFields })),
     async c => {
       const { id } = c.req.valid('param')
-      const { reason } = c.req.valid('json')
+      const { reason, ...anyway } = c.req.valid('json')
       const res = await cancelClass(tenantId(c), {
         classId: id,
         actorStaffId: c.get('staffUserId'), // never from the body
         source: 'instructor',
         reason,
+        ...cancelAnyway(anyway),
       })
       c.set('auditTarget', { table: 'classes', id })
+      if (anyway.allow_checked_in) c.set('auditDetail', { allow_checked_in: true, checked_in: res.checkedInCount })
       return c.json({ total_bookings: res.totalBookings, refunded_count: res.refundedCount })
     },
   )

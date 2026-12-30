@@ -43,11 +43,24 @@ interface CancelClassInput {
   source?: CancelClassSource
   /** Required when `source` is `instructor`; it goes to every admin in their email. */
   reason?: string
+  /**
+   * Staff were told members are checked in to a class that has started
+   * (`class_has_check_ins`) and are cancelling anyway: those members get their
+   * credits back, and the class owes no Instructor Pay.
+   */
+  allowCheckedIn?: boolean
+  /**
+   * How many they were told: more checked in since is asked about again. Left
+   * out, `allowCheckedIn` holds for any number.
+   */
+  checkedInShown?: number
 }
 
 interface CancelClassResult {
   totalBookings: number
   refundedCount: number
+  /** How many of them were checked in. Their `check_ins` rows stay as the record. */
+  checkedInCount: number
 }
 
 export async function cancelClass(
@@ -103,6 +116,36 @@ export async function cancelClassInTx(
   })
   if (state === 'completed') throw new ConflictError('class_completed')
 
+  // All confirmed bookings → cancel + refund, below. Locked before the check-in
+  // question, so a check-in in flight is either counted here or refused after.
+  const confirmed = await tx
+    .select({
+      id: bookings.id,
+      clientId: bookings.clientId,
+      clientPackageId: bookings.clientPackageId,
+      used: bookings.creditsOrSessionsUsed,
+      checkInState: bookings.checkInState,
+    })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.classId, classId),
+        eq(bookings.state, 'confirmed'),
+      ),
+    )
+    .for('update')
+  const checkedInCount = confirmed.filter(bk => bk.checkInState === 'attended').length
+  const acknowledged = input.allowCheckedIn ? (input.checkedInShown ?? checkedInCount) : 0
+  if (state === 'ongoing' && checkedInCount > acknowledged) {
+    throw new ConflictError('class_has_check_ins', {
+      message:
+        `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} checked in to this class. ` +
+        'Cancelling gives them their credits back, and the instructor is not owed for the class.',
+      checked_in: checkedInCount,
+    })
+  }
+
   // Flip the class.
   await tx
     .update(classes)
@@ -122,23 +165,6 @@ export async function cancelClassInTx(
     })
   }
 
-  // All confirmed bookings → cancel + refund.
-  const confirmed = await tx
-    .select({
-      id: bookings.id,
-      clientId: bookings.clientId,
-      clientPackageId: bookings.clientPackageId,
-      used: bookings.creditsOrSessionsUsed,
-    })
-    .from(bookings)
-    .where(
-      and(
-        eq(bookings.tenantId, tenantId),
-        eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
-      ),
-    )
-    .for('update')
   await lockPackages(tx, tenantId, { packageIds: confirmed.flatMap(b => (b.clientPackageId ? [b.clientPackageId] : [])) })
 
   // Whether the cancel came before the class window, as a staff cancel of
@@ -239,7 +265,7 @@ export async function cancelClassInTx(
   afterCommit(() => sendClassCancelledByStudioEmails(tenantId, notices))
   if (waiting.length > 0) afterCommit(() => sendClassCancelledToWaitlistEmails(tenantId, classId, waiting))
 
-  return { totalBookings: confirmed.length, refundedCount }
+  return { totalBookings: confirmed.length, refundedCount, checkedInCount }
 }
 
 /**

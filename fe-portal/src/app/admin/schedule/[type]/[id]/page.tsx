@@ -21,6 +21,8 @@ import {
   type PackageRuleDraft,
 } from "@/lib/package-rule";
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
+import { payProblem, rosterEdit } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
 import { bookingsToCancel } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
@@ -38,7 +40,8 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
 import { LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
-import { atLocalTime, localDay } from "@/lib/local-day";
+import { localDay } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { localClock } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import {
@@ -354,13 +357,16 @@ function ClassEditor({
 
   async function handleSave() {
     if (!api || cannotSave) return;
+    const badPay = payProblem([typed.mainPay, ...typed.supporting.map((s) => s.pay)]);
+    if (badPay) {
+      setErr(badPay);
+      return;
+    }
     // A started class sends its instructors alone, so nothing else is judged.
     if (!started) {
       if (!date || !startTime || !endTime) return;
-      const startsAt = atLocalTime(timezone, date, startTime);
-      const endsAt = atLocalTime(timezone, date, endTime);
-      if (endsAt <= startsAt) {
-        setErr("End time must be after start time.");
+      if (!sessionTimes(timezone, { date, startTime, endTime }, filledFrom)) {
+        setErr(END_BEFORE_START);
         return;
       }
       const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
@@ -462,16 +468,12 @@ function ClassEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-pay">Main instructor pay (S$)</Label>
-          <Input
+          <PayInput
             id="cls-main-pay"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
             placeholder="Optional"
             value={typed.mainPay}
             disabled={disabled || saving || mainPayLocked}
-            onChange={(e) => setMainPay(e.target.value)}
+            onChange={setMainPay}
           />
         </div>
         <SupportingInstructorsField
@@ -763,7 +765,8 @@ function PtEditor({
   const [endTime, setEndTime] = useState(toHHMM(timezone, data.ends_at));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const onLeave = useInstructorsOnLeave(date);
+  // Who taught a session that has started is a fact, whatever their leave says.
+  const onLeave = useInstructorsOnLeave(canCancelSession(data) ? date : "");
 
   const storedPlace = { locationId: data.location?.id ?? "", roomId: data.room?.id ?? "" };
   const stored = {
@@ -814,14 +817,18 @@ function PtEditor({
     if (!api) return;
     if (!mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    if (!sessionTimes(timezone, { date, startTime, endTime }, data)) {
+      setErr(END_BEFORE_START);
+      return;
+    }
+    const badPay = payProblem([mainPay, ...supporting.map((s) => s.pay)]);
+    if (badPay) {
+      setErr(badPay);
       return;
     }
     setSaving(true);
     setErr(null);
+    const roster = rosterEdit(entered, stored);
     try {
       await patchPtSession(api, timezone, data.id, {
         // KNOWN GAP: upgrading 1on1 -> 2on1 needs a partner, and this screen has
@@ -833,12 +840,10 @@ function PtEditor({
         // A manual session's type changes on the Members panel instead, which
         // asks for the partner and their package.
         ...(manual ? {} : { session_type: sessionType }),
-        instructor_id: mainInstructorId,
-        instructor_pay_sgd: mainPay.trim() === "" ? null : Number(mainPay),
-        supporting_instructors: supporting.map((s) => ({
-          instructor_id: s.instructorId,
-          pay_sgd: s.pay.trim() === "" ? null : Number(s.pay),
-        })),
+        // Pay above all: it may have been set in Finance while this form was open.
+        instructor_id: roster.main,
+        instructor_pay_sgd: roster.mainPay,
+        supporting_instructors: roster.supporting,
         location_id: locationId,
         room_id: roomId,
         ...changedTimes(timezone, data, { date, startTime, endTime }),
@@ -899,17 +904,20 @@ function PtEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-pay">Main instructor pay (S$)</Label>
-          <Input
+          <PayInput
             id="pt-main-pay"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
             placeholder="Optional"
             value={mainPay}
             disabled={disabled || saving}
-            onChange={(e) => setMainPay(e.target.value)}
+            onChange={setMainPay}
+            aria-describedby={mainInstructorId !== stored.mainInstructorId ? "pt-main-pay-check" : undefined}
           />
+          {/* The box still holds what the last instructor was to be paid. */}
+          {mainInstructorId !== stored.mainInstructorId && (
+            <p id="pt-main-pay-check" role="status" className="text-xs text-warning-ink">
+              Pay goes to whoever you pick: check this amount before you save.
+            </p>
+          )}
         </div>
         <SupportingInstructorsField
           instructors={instructors}
@@ -1211,10 +1219,8 @@ function CorporateEditor({
     if (!api) return;
     if (!clientName.trim() || !mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    if (!sessionTimes(timezone, { date, startTime, endTime }, session)) {
+      setErr(END_BEFORE_START);
       return;
     }
     setSaving(true);

@@ -1,7 +1,10 @@
-import { proposeCatalogue } from './catalogue'
+import { isLive, proposeCatalogue } from './catalogue'
 import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
+import { proposeSchedule } from './schedule-proposal'
+import { rosterWorkshopNames, titleOfRun, withRosterWorkshops } from './roster-workshops'
+import { moneyAgainst, type WorkshopMoney } from './workshop-money'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
 
 /**
@@ -39,6 +42,40 @@ export type ReportFacts = {
   paymentMethods: Record<string, OfflineMethod | null>
   /** Per service category, what its timetable and its sales say — for `fill` to complete a workshop entry. */
   workshops: WorkshopFact[]
+  /** The classes that ran weekly in the four weeks up to this download (`proposeSchedule`). */
+  series: ReturnType<typeof proposeSchedule>['series']
+  /**
+   * Options still held that book no ordinary class, normalised: nothing sold
+   * under their service category paid for visits on more than a few days ever,
+   * nor for any lately. A course, a workshop, an event's ticket.
+   */
+  noClasses: string[]
+}
+
+/** An event runs on a handful of days; what books the timetable is used on many. */
+const EVENT_DAYS = 7
+const LATELY_DAYS = 90
+
+function noClassOptions(r: MindbodyReports, asOf: CalendarDate, pt: RegExp): string[] {
+  const today = dayNumber(asOf)
+  const categories = new Map<string, string[]>()
+  for (const h of r.holdings) {
+    const o = normaliseOptionName(h.option)
+    categories.set(o, [...(categories.get(o) ?? []), h.serviceCategory.replace(/\s+/g, ' ').trim().toLowerCase()])
+  }
+  const categoryOf = new Map([...categories].map(([o, all]) => [o, commonest(all)!]))
+  const usedOn = new Map<string, Set<number>>()
+  for (const a of r.attendance) {
+    const category = categoryOf.get(normaliseOptionName(a.option))
+    if (category !== undefined) usedOn.set(category, (usedOn.get(category) ?? new Set()).add(dayNumber(a.date)))
+  }
+  const live = r.holdings.filter(h => h.serviceCategory.trim() && isLive(h, asOf) && !pt.test(`${h.option} ${h.serviceCategory}`))
+  return [...new Set(live.map(h => normaliseOptionName(h.option)))]
+    .filter(o => {
+      const days = [...(usedOn.get(categoryOf.get(o)!) ?? [])]
+      return days.length <= EVENT_DAYS && days.every(d => d < today - LATELY_DAYS)
+    })
+    .sort()
 }
 
 /**
@@ -62,6 +99,10 @@ export type WorkshopFact = {
    * the commonest paid for one (Sales), else the commonest paid for a holding.
    */
   tiers: { name: string; mindbodyNames: string[]; priceSgd: number; held: number }[]
+  /** The class it ran as on the roster, where the Staff Schedule no longer lists it (`./roster-workshops.ts`). */
+  classNames: string[]
+  /** Sales of options named after it that nobody holds a place by any more: a retreat given back, usually. */
+  unheld: WorkshopMoney
 }
 
 export type CancellationWindow = {
@@ -124,7 +165,8 @@ export function reportFacts(
 
   const names = new Map<string, Map<string, number>>()
   const add = (raw: string) => {
-    if (!raw || PT.test(raw)) return
+    // `Arrival` is Mindbody's word for somebody checked in at the desk with no class.
+    if (!raw || PT.test(raw) || /^arrival$/i.test(raw.trim())) return
     const k = normaliseClassName(raw)
     const m = names.get(k) ?? new Map<string, number>()
     m.set(raw, (m.get(raw) ?? 0) + 1)
@@ -189,7 +231,10 @@ export function reportFacts(
     everySold,
     classWindow: cancellationWindow(r.cancellations),
     paymentMethods,
-    workshops: workshopFacts(r, asOf),
+    workshops: workshopFacts(r, asOf, PT),
+    series: proposeSchedule(r, asOf).series,
+    // With no visits downloaded, nothing says what an option books.
+    noClasses: r.attendance.length > 0 ? noClassOptions(r, asOf, PT) : [],
   }
 }
 
@@ -200,35 +245,10 @@ function commonest<T extends string | number>(values: T[]): T | null {
   return [...counts].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : a > b ? 1 : 0))[0]?.[0] ?? null
 }
 
-/** A day's class name as a workshop's title: plain letters, no "Day 1", "Session 2:" or "Batch 1", no stray separators. */
-function titleOfDay(description: string): string {
-  return description
-    .normalize('NFKC')
-    .replace(/\b(day|session|batch)\s*\d+\w*\s*:?/gi, ' ')
-    .replace(/\s*[|:–—-]\s*(?=[|:–—-]|$)/g, ' ')
-    .replace(/^[\s|:–—-]+|[\s|:–—-]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/**
- * A run's title: what its days are all called, or the words they all begin
- * with (two at least) — "Hip Opening" and "Arm Balance" days of one
- * "Enhanced Practice Workshop". Null where they share nothing.
- */
-function titleOfRun(descriptions: string[]): string | null {
-  const titles = [...new Set(descriptions.map(titleOfDay).filter(Boolean))]
-  if (titles.length === 0) return null
-  if (titles.length === 1) return titles[0]!
-  const words = titles.map(t => t.split(' '))
-  const shared: string[] = []
-  for (let i = 0; words.every(w => i < w.length && w[i]!.toLowerCase() === words[0]![i]!.toLowerCase()); i++) shared.push(words[0]![i]!)
-  const title = shared.join(' ').replace(/[\s|:–—&+-]+$/, '')
-  return title.split(' ').length >= 2 ? title : null
-}
-
-function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
+function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): WorkshopFact[] {
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+  const onRoster = rosterWorkshopNames(given, asOf, pt)
+  const r = withRosterWorkshops(given, [...onRoster].map(([category, classNames]) => ({ category, classNames })), asOf)
   const today = dayNumber(asOf)
   const spelled = new Map<string, string>()
   const note = (category: string) => {
@@ -269,6 +289,19 @@ function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
     const k = commonest(ks)!
     optionsOf.set(k, [...(optionsOf.get(k) ?? []), o])
   }
+  // One a workshop off the timetable was sold by, that also paid for days of a
+  // workshop still on it ("1 Day" was both): a room type of that one too.
+  const alsoOf = new Map<string, Map<string, Set<string>>>()
+  for (const a of r.attendance) {
+    const day = dayOf.get(visitKey(a.date, a.start, a.description))
+    const o = normaliseOptionName(a.option)
+    if (!day || !categoriesOf.has(o)) continue
+    const k = day.split('\n')[0]!
+    const own = commonest(categoriesOf.get(o)!)!
+    if (own === k || !onRoster.has(spelled.get(own)!) || onRoster.has(spelled.get(k)!)) continue
+    const mine = alsoOf.get(k) ?? new Map<string, Set<string>>()
+    alsoOf.set(k, mine.set(o, (mine.get(o) ?? new Set()).add(a.clientId)))
+  }
   const salePrices = new Map<string, number[]>()
   for (const s of r.sales) {
     if (s.quantity !== 1 || s.total <= 0) continue
@@ -288,6 +321,12 @@ function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
         held: held.length,
       }
     })
+    const lastDayOf = Math.max(...days.map(s => dayNumber(s.date)))
+    for (const [o, who] of [...(alsoOf.get(k) ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
+      const written = r.holdings.filter(h => normaliseOptionName(h.option) === o).map(h => h.option)
+      const paid = r.sales.filter(s => normaliseOptionName(s.description) === o && s.clientId && who.has(s.clientId) && s.total > 0 && dayNumber(s.soldAt) <= lastDayOf).map(s => s.total)
+      tiers.push({ name: commonest(written)!, mindbodyNames: [...new Set(written)].sort(), priceSgd: commonest(paid) ?? 0, held: who.size })
+    }
     const options = new Set(optionsOf.get(k) ?? [])
     const holders = new Set(
       r.holdings
@@ -329,6 +368,8 @@ function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
       days: new Set(days.map(s => `${dayNumber(s.date)} ${s.start.hour}:${s.start.minute}`)).size,
       capacity: Math.max(mostInARun, holders.size),
       tiers,
+      classNames: onRoster.get(spelled.get(k)!) ?? [],
+      unheld: moneyAgainst(spelled.get(k)!, new Set(), r.sales, new Set(categoriesOf.keys())),
     }
   })
 }

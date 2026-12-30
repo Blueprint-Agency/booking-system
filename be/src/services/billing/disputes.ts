@@ -16,10 +16,10 @@ import { db, withTenant } from '../../db'
 import { tenantForPaymentIntent } from '../../db/routing'
 import { clients } from '../../db/schema/identity'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
-import { reportError } from '../../shared/logger'
 import { toSgd } from '../../shared/money'
 import { disputeOpen } from './balance'
-import { remainingCents, setPartRefunds } from './part-refunds'
+import { undoReturn } from './failed-refunds'
+import { remainingCents, setPartRefunds, winBackPart } from './part-refunds'
 import { paymentWithPurchaseHeld } from './purchases'
 import { unwindRefundForTenant } from './refunds'
 
@@ -38,6 +38,29 @@ export const disputedIntent = (dispute: Stripe.Dispute): string | null =>
  * member disputing part of a purchase asks for a good deal less than nine tenths.
  */
 const tookItAll = (disputedCents: number, leftCents: number): boolean => disputedCents >= leftCents * 0.9
+
+const DISPUTE_LOST = 'payment_dispute_lost'
+
+/**
+ * Whether losing this Dispute is what returned the payment. A loss on a payment
+ * already refunded takes nothing, and only one that took something is recorded.
+ */
+async function tookThePayment(tenantId: string, paymentId: string, disputeId: string): Promise<boolean> {
+  const [lost] = await db
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.tenantId, tenantId),
+        eq(auditLog.targetTable, 'stripe_payments'),
+        eq(auditLog.targetId, paymentId),
+        eq(auditLog.action, DISPUTE_LOST),
+        sql`${auditLog.payload}->>'disputeId' = ${disputeId}`,
+      ),
+    )
+    .limit(1)
+  return lost !== undefined
+}
 
 /**
  * Record what the provider says about a Dispute. Safe to run again: the
@@ -86,26 +109,30 @@ export async function recordDispute(
       .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.id, payment.id)))
 
     const taken = payment.partRefunds.some(p => p.dispute_id === dispute.id)
+    const won = { id: dispute.id, reason: 'dispute_won', cents: null, at } as const
     if (wonLate && taken) {
+      // The rest was refunded since: that Refund stays what it was, and the studio holds the part.
+      if (payment.status === 'refunded') {
+        return undoReturn(tenantId, payment, won, winBackPart(payment, dispute.id, at))
+      }
       return setPartRefunds(tenantId, payment, payment.partRefunds.filter(p => p.dispute_id !== dispute.id))
     }
     if (wonLate && payment.status === 'refunded') {
-      // The package was Voided and its bookings cancelled when the money went. That
-      // cannot be put back by itself, so a person has to settle it with the member.
-      reportError(new Error(`dispute ${dispute.id} was lost, then won`), 'a package ended by a lost dispute was paid for after all', {
-        scope: 'disputes',
-        tenantId,
-        purchaseId: payment.purchaseId,
-      })
-      return
+      // Refunded before the loss, which then took nothing: the win gives nothing back.
+      if (!(await tookThePayment(tenantId, payment.id, dispute.id))) return
+      // The studio holds the money again from today. The package was Voided and its
+      // bookings cancelled when it went, which cannot be put back by itself: the
+      // bell asks an Admin to settle it with the member (`failed-refunds.ts`).
+      return undoReturn(tenantId, payment, won)
     }
     if (dispute.status !== 'lost' || payment.status === 'refunded' || taken) return
 
-    // The one record of why a package ended with nobody pressing Refund.
+    // The one record of why a package ended with nobody pressing Refund, and of
+    // which returns were this Dispute's doing (`tookThePayment`).
     await db.insert(auditLog).values({
       tenantId,
       actorType: 'system',
-      action: 'payment_dispute_lost',
+      action: DISPUTE_LOST,
       targetTable: 'stripe_payments',
       targetId: payment.id,
       payload: { purchaseId: payment.purchaseId, disputeId: dispute.id, amountSgd: toSgd(dispute.amount) },

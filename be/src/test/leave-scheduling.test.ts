@@ -532,6 +532,26 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal(supporting.length, 0)
   })
 
+  test('LEV-152 a class he still holds on his medical leave can be edited and handed to a substitute; moving it, or giving him another, is still refused', async () => {
+    const date = day(24)
+    const his = await json(await createClass(admin.headers, classBody(one, teacher, date)), 201)
+    await leave(teacher, date, 'approved')
+    const edit = (body: Record<string, unknown>) => send(`/portal/admin/schedule/classes/${his.id}`, admin.headers, 'PATCH', body)
+
+    // The form sends the roster with every save: his leave does not lock the class.
+    const same = { main_instructor_id: teacher.id, supporting_instructors: [], room_id: one.otherRoomId }
+    await json(await edit({ ...same, credit_cost: 2 }), 200)
+    await json(await edit({ supporting_instructors: [{ instructor_id: colleague.id, pay_sgd: 20 }] }), 200)
+
+    // Moved within his leave he is asked about again, as anyone would be.
+    assertOnLeave(await json(await edit({ starts_at: sg(date, '12:00'), ends_at: sg(date, '13:00') }), 409), teacher, date)
+
+    // Handed over, he comes off it and cannot be put back while he is away.
+    await json(await edit({ main_instructor_id: bystander.id, instructor_pay_sgd: 50 }), 200)
+    assert.equal((await classRow(his.id)).mainInstructorId, bystander.id)
+    assertOnLeave(await json(await edit({ main_instructor_id: teacher.id }), 409), teacher, date)
+  })
+
   test('LEV-97 a private session scheduled or edited onto his pending or approved leave is refused', async () => {
     for (const [i, status] of (['pending', 'approved'] as const).entries()) {
       const leaveDate = day(30 + i * 3)

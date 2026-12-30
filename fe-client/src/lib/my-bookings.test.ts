@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookingItems, ptStanding, sessionsOnDay, sortForPhase, type BookingSources } from "./my-bookings.ts";
+import { bookingItems, mayCancelPt, openingPhase, ptStanding, sessionsOnDay, sortForPhase, type BookingSources } from "./my-bookings.ts";
 
 const SG = "Asia/Singapore";
 const SYDNEY = "Australia/Sydney";
@@ -30,6 +30,13 @@ test("a class is upcoming until it starts, ongoing while it runs, past once it e
     phases({ upcoming: [cls("a", 2, 3)], past: [cls("b", -0.5, 0.5), cls("c", -3, -2)] }),
     { "class:a": "upcoming", "class:b": "ongoing", "class:c": "past" },
   );
+});
+
+test("ACC-67 My bookings opens on Ongoing while something is running, else on Upcoming", () => {
+  const opens = (src: Partial<BookingSources>) => openingPhase(bookingItems({ ...empty, ...src }, NOW, SG));
+  assert.equal(opens({ upcoming: [cls("a", 2, 3)], past: [cls("b", -0.5, 0.5)] }), "ongoing");
+  assert.equal(opens({ upcoming: [cls("a", 2, 3)], past: [cls("c", -3, -2)] }), "upcoming");
+  assert.equal(opens({}), "upcoming");
 });
 
 // A cancelled class is on Cancelled from the moment it is cancelled,
@@ -91,6 +98,18 @@ test("ACC-39 a held private session reads Attended only when ticked, No-show onl
   assert.equal(ptStanding(pt("s", "scheduled", [24, 25])), "confirmed");
   assert.equal(ptStanding(pt("x", "cancelled_before_scheduled")), "cancelled");
   assert.equal(ptStanding({ ...(pt("e", "cancelled_before_scheduled") as object), expired: true } as never), "expired");
+});
+
+test("PT-210 Cancel is offered on a private session where the server says it is the member's to cancel, and by role where an older server does not say", () => {
+  assert.equal(mayCancelPt({ status: "scheduled", role: "partner", can_cancel: true }), true, "their own paid seat");
+  assert.equal(mayCancelPt({ status: "scheduled", role: "partner", can_cancel: false }), false);
+  assert.equal(mayCancelPt({ status: "scheduled", role: "requester", can_cancel: true }), true);
+  assert.equal(mayCancelPt({ status: "attended", role: "requester", can_cancel: false }), false);
+  // An older server.
+  assert.equal(mayCancelPt({ status: "pending", role: "requester" }), true);
+  assert.equal(mayCancelPt({ status: "scheduled" }), true);
+  assert.equal(mayCancelPt({ status: "scheduled", role: "partner" }), false);
+  assert.equal(mayCancelPt({ status: "cancelled_after_scheduled", role: "requester" }), false);
 });
 
 // A cancelled workshop is on Cancelled, not Past.

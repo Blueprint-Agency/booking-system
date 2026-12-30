@@ -28,6 +28,7 @@ import { now as clockNow } from '../../lib/clock'
 import { beforeWindow } from './rules'
 import { lineState, listForClass, waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
+import { blockedMember } from '../clients/blocked'
 import { sendPromotionEmails } from './promote'
 import { sendClassBookingEmail } from '../notifications/send-booking-email'
 
@@ -68,6 +69,8 @@ export interface WaitlistPanelRow {
   paymentStatus: WaitlistPaymentStatus
   /** Credits Add to class would spend now: 0 on an Unlimited Plan or a ClassPass entry, null when no package can pay. */
   creditsToSpend: number | null
+  /** Blocked since they joined, so Add to class refuses them. Never a ClassPass entry, which it still books. */
+  blocked: boolean
 }
 
 /**
@@ -91,6 +94,7 @@ export async function waitlistPanel(
         position: e.position,
         client: { id: e.clientId, name: e.clientName || 'Member' },
         joinedAt: e.joinedAt,
+        blocked: e.blocked && e.classpassReservationId === null,
       }
       if (e.classpassReservationId) {
         rows.push({ ...row, source: 'classpass', paymentStatus: { status: 'classpass' }, creditsToSpend: 0 })
@@ -190,6 +194,11 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
       if (!booked) throw new ConflictError('classpass_reservation_taken')
       booking = booked
     } else {
+      if (await blockedMember(tx, tenantId, entry.clientId)) {
+        throw new ConflictError('client_blocked', {
+          message: 'This member has been blocked, so they can’t be added to the class. Unblock them first, or remove them from the waitlist.',
+        })
+      }
       // Nobody is there to pick, so the Default payer pays.
       const paid = await payAndBook(tx, tenantId, cls, {
         clientId: entry.clientId,

@@ -271,7 +271,25 @@ const REFUSAL_COPY: Record<string, string> = {
   client_not_found: "That member can't be found.",
   client_package_not_found: "That package can no longer pay for this class.",
   not_your_session: "This class is not one you are teaching.",
+  classpass_reservation_taken: "This ClassPass booking is already on a class.",
 };
+
+/** For a code the server usually words itself, when it sent no sentence. */
+const REFUSAL_FALLBACK: Record<string, string> = {
+  client_blocked: "This member is blocked. Unblock them first.",
+};
+
+/**
+ * Why staff's booking or join was refused: our words for the code, else the
+ * server's own sentence, or undefined when neither says.
+ */
+export function refusalReason(err: ApiError): string | undefined {
+  const body = err.body as { error?: string; message?: unknown } | null;
+  const known = staffRefusalCopy(body?.error);
+  if (known) return known;
+  if (typeof body?.message === "string" && body.message) return body.message;
+  return body?.error ? REFUSAL_FALLBACK[body.error] : undefined;
+}
 
 /** Staff copy for a refusal booking and the waitlist share, or undefined for a code it doesn't know. */
 export function staffRefusalCopy(code: string | undefined): string | undefined {
@@ -296,6 +314,5 @@ export function staffBookingRefusal(err: unknown, role: StaffRole, timezone: str
       ? { kind: "full", message: "No seats left. Overbook?", canOverbook: true }
       : { kind: "full", message: "No seats left.", canOverbook: false };
   }
-  const known = code ? REFUSAL_COPY[code] : undefined;
-  return { kind: "error", message: known ?? `Couldn't add the member (HTTP ${err.status}).` };
+  return { kind: "error", message: refusalReason(err) ?? `Couldn't add the member (HTTP ${err.status}).` };
 }

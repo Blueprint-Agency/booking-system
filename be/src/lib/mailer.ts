@@ -231,10 +231,38 @@ export function withoutReservedDomains(inner: MailTransport): MailTransport {
   }
 }
 
-export let transport: MailTransport =
-  env.NODE_ENV === 'test'
-    ? nullTransport
-    : withoutReservedDomains(createResendTransport(resendClient(env.RESEND_API_KEY)))
+/** `Person+tag@Gmail.com` → `person@gmail.com`: a tagged address is the same mailbox. */
+const mailbox = (address: string) => address.trim().toLowerCase().replace(/\+[^@]*(?=@)/, '')
+
+/**
+ * `inner`, sending to the mailboxes on `allowed` (comma-separated) and nobody
+ * else; an empty list sends to nobody. What a developer's machine sends
+ * through: its database may be a copy of a real studio's, whose members the
+ * scheduled jobs would otherwise write to.
+ */
+export function onlyToAllowed(inner: MailTransport, allowed: string): MailTransport {
+  const mailboxes = new Set(allowed.split(',').map(mailbox).filter(Boolean))
+  return {
+    name: inner.name,
+    async send(message) {
+      if (mailboxes.has(mailbox(message.to))) return inner.send(message)
+      // Super portal mail has no `email_log` row, so this line is its only trace.
+      logger.warn(
+        { code: 'mail_not_on_allowlist', idempotencyKey: message.idempotencyKey },
+        'mail: not sent, the address is not on DEV_MAIL_ALLOWLIST',
+      )
+      return { messageId: null, response: 'not sent: the address is not on DEV_MAIL_ALLOWLIST', withheld: true }
+    },
+  }
+}
+
+/** The transport a running server sends through, by environment. */
+function liveTransport(): MailTransport {
+  const resend = withoutReservedDomains(createResendTransport(resendClient(env.RESEND_API_KEY)))
+  return env.APP_ENV === 'development' ? onlyToAllowed(resend, env.DEV_MAIL_ALLOWLIST) : resend
+}
+
+export let transport: MailTransport = env.NODE_ENV === 'test' ? nullTransport : liveTransport()
 
 /** Swap the live transport — for tests. Returns the undo. */
 export function useTransport(next: MailTransport): () => void {

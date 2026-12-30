@@ -154,6 +154,25 @@ test('a workshop the starter lists whose days are off the schedule now is still 
   assert.doesNotThrow(() => validateConfig(c))
 })
 
+test('the Class Series are what ran in each of the last four weeks of this download, not the starter s; a person s no still stands', async () => {
+  const reports = await readReports(path.join(FIXTURES, 'reports'))
+  const asOf = dateOfIso(AS_OF.slice(0, 10))
+  const starter = starterConfig(reports, AS_OF) as Record<string, any>
+  const hatha = starter.series[0]
+  assert.ok(hatha, 'the fixture has a weekly class')
+  // The starter is from last term: a slot that has stopped, and one it had not seen.
+  starter.series = [{ ...hatha, weekday: (hatha.weekday % 7) + 1, startTime: '06:00', endTime: '07:00', migrate: true }]
+  const facts = reportFacts(reports, asOf, { offSiteVenues: ANSWERS.offSiteVenues })
+  const notes: string[] = []
+  const slots = (c: Record<string, any>) => c.series.map((s: Record<string, any>) => `${s.weekday} ${s.startTime} ${s.className}`)
+  const now = fillConfigs(starter, ANSWERS, facts, staffFacts(reports, asOf), notes).local!
+  assert.deepEqual(slots(now), [`${hatha.weekday} ${hatha.startTime} ${hatha.className}`])
+  assert.ok(notes.some(n => /^series: 1 weekly class\(es\) ran in each of the last four weeks; 1 are new since the starter, and 1 of its slots no longer run$/.test(n)), notes.join(' | '))
+
+  starter.series = [{ ...hatha, migrate: false }]
+  assert.equal(fillConfigs(starter, ANSWERS, facts, staffFacts(reports, asOf)).local!.series[0].migrate, false)
+})
+
 test('reply-to and footer in the answers reach the studio\'s settings and every email', async () => {
   const answers: StudioAnswers = {
     ...ANSWERS,
@@ -210,7 +229,7 @@ test('the logo and Business details in the answers reach the studio\'s settings;
     })(),
     tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a',
   })
-  assert.ok(JSON.stringify(preflight).includes('uploaded at another Tenant'), 'a logo the importer will leave out is said in the preflight')
+  assert.ok(JSON.stringify(preflight).includes('uploaded at another Tenant'), 'a logo the importer has to copy is said in the preflight')
 
   await assert.rejects(settingsOf({ businessDetails: { receiptPrefix: 'NW 1' } }), /receiptPrefix.*up to 10 letters or digits/)
   await assert.rejects(settingsOf({ businessDetails: { uen: '1' } as never }), /businessDetails/, 'a misspelt field is refused, not dropped')

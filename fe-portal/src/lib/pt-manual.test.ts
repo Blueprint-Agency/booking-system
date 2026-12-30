@@ -269,6 +269,11 @@ test("PT-107 saving is refused, as the class form is, without a location, room, 
   );
 });
 
+test("PAYR-33 a private session added by hand is not saved with pay that is not an amount", () => {
+  const body = manualSessionBody({ ...FIELDS, pay: "8-0" }, [seat({})], "admin");
+  assert.match(String(body), /amount like 80 or 80\.50/);
+});
+
 test("PT-107 a refused create is worded from its code; a clash passes the backend's own sentence through", () => {
   assert.strictEqual(
     manualSessionErrorMessage(new ApiError(409, { error: "insufficient_pt_credit" }), SG),
@@ -319,6 +324,18 @@ test("PT-111 a seat is free to fill only on an active manual session with fewer 
   assert.strictEqual(isManual({ origin: "portal" }), true);
   assert.strictEqual(isManual({ origin: "member" }), false);
   assert.strictEqual(isManual({ origin: null }), false);
+});
+
+test("PT-205 Add member is offered while a manual session runs and gone once it has ended", () => {
+  const session = {
+    origin: "portal" as const,
+    lifecycle: "active" as const,
+    session_type: "2on1" as const,
+    clients: [attendee("c1", true)],
+    ends_at: "2031-05-01T10:00:00.000Z",
+  };
+  assert.strictEqual(canAddMember(session, new Date("2031-05-01T09:59:59.000Z")), true);
+  assert.strictEqual(canAddMember(session, new Date("2031-05-01T10:00:00.000Z")), false);
 });
 
 test("PT-112 a downgrade to 1-on-1 names the partner it takes off; the request's client stays", () => {

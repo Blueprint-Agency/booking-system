@@ -4,6 +4,8 @@
 */**/.mcp.json
 .playwright-mcp/
 .scratch/
+# The impeccable design hook: per-session state.
+.impeccable/hook.cache.json
 # The test-picker hook (.claude/hooks/affected-tests.mjs): per-session state.
 .claude/.hook-state/
 # Personal Claude Code settings and runtime state. The shared settings.json stays tracked.

@@ -36,7 +36,14 @@ import { withoutParams } from "@/lib/attention";
 import { staffLinkTarget, type StaffLinkTarget } from "@/lib/staff-deep-link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { formatDate, formatRelative } from "@/lib/formatters";
+import { formatDate, formatDateTime, formatRelative } from "@/lib/formatters";
+import {
+  assignedSessionHref,
+  assignedSessionLabel,
+  assignedSessionsOf,
+  type AssignedSession,
+} from "@/lib/still-assigned";
+import { Link } from "@/components/ui/link";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
 import {
   INSTRUCTOR_PERMISSIONS,
@@ -123,6 +130,7 @@ export default function StaffPage() {
 
 function StaffView() {
   const { api, currentStaff } = useWorkspace();
+  const timezone = useStudioZone();
   // The bell follows a resend, a revoke or a new address without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
   const search = useSearchParams();
@@ -143,7 +151,13 @@ function StaffView() {
   const [inviteDialog, setInviteDialog] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<InvitationApiRow | null>(null);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
-  const [archiveTarget, setArchiveTarget] = useState<StaffApiRow | null>(null);
+  const [archiveTarget, chooseArchiveTarget] = useState<StaffApiRow | null>(null);
+  /** What a refused archive of `archiveTarget` said they still have to teach. */
+  const [stillAssigned, setStillAssigned] = useState<AssignedSession[] | null>(null);
+  const setArchiveTarget = (target: StaffApiRow | null) => {
+    chooseArchiveTarget(target);
+    setStillAssigned(null);
+  };
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [unarchiveBusyId, setUnarchiveBusyId] = useState<string | null>(null);
   const [deleteBusyId, setDeleteBusyId] = useState<string | null>(null);
@@ -345,7 +359,10 @@ function StaffView() {
       await refresh();
       void refreshAttention();
     } catch (err) {
-      if (err instanceof ApiError) {
+      const sessions = assignedSessionsOf(err);
+      if (sessions) {
+        setStillAssigned(sessions);
+      } else if (err instanceof ApiError) {
         const body = err.body as { error?: string; message?: string } | null;
         toast.error(body?.message ?? body?.error ?? `Archive failed (HTTP ${err.status}).`);
       } else {
@@ -648,9 +665,28 @@ function StaffView() {
           open
           onOpenChange={o => !o && setArchiveTarget(null)}
           busy={archiveBusy}
-          title="Archive staff?"
-          description={`This will archive ${archiveTarget.name} (${archiveTarget.email}) and immediately sign them out. Their audit trail is preserved — this cannot be hard-deleted.`}
+          title={stillAssigned ? "Still has sessions to teach" : "Archive staff?"}
+          description={
+            stillAssigned
+              ? `${archiveTarget.name} can't be archived yet. Give each of these to someone else or cancel it, then try again.`
+              : `This will archive ${archiveTarget.name} (${archiveTarget.email}) and immediately sign them out. Their audit trail is preserved — this cannot be hard-deleted.`
+          }
         >
+          {stillAssigned && (
+            <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+              {stillAssigned.map(s => (
+                <li key={`${s.kind}-${s.id}`}>
+                  <Link
+                    href={assignedSessionHref(s)}
+                    className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm hover:bg-warm"
+                  >
+                    <span className="min-w-0 break-words text-ink">{assignedSessionLabel(s)}</span>
+                    <span className="text-xs text-muted">{formatDateTime(timezone, s.starts_at)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           <DialogFooter>
             <Button
               variant="ghost"
@@ -664,7 +700,7 @@ function StaffView() {
               disabled={archiveBusy}
               onClick={() => handleArchive(archiveTarget)}
             >
-              {archiveBusy ? "Archiving…" : "Archive"}
+              {archiveBusy ? "Archiving…" : stillAssigned ? "Try again" : "Archive"}
             </Button>
           </DialogFooter>
         </Dialog>

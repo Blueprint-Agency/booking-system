@@ -30,7 +30,9 @@ import { bookings, cancellations } from '../../db/schema/bookings'
 import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { actorOfSource, keepCredit, refundCredits } from '../packages/ledger'
 import { reverseActivationOnCancel } from '../packages/activation'
+import { clientPackages } from '../../db/schema/packages'
 import {
+  packageEndedBy,
   settleCancel,
   type CancelSource,
   type RefundOutcome,
@@ -115,6 +117,8 @@ export type CancelInput =
 export interface CancelResult {
   refundOutcome: RefundOutcome
   refundFired: boolean
+  /** Set when the credits went back to a class package already over, and so can't be used. */
+  packageEnded?: true
 }
 
 export async function cancelBooking(
@@ -266,6 +270,7 @@ export async function cancelBookingInTx(
   // re-derives `active`, so a bundle emptied to zero becomes spendable again,
   // and writes the
   // credit-movement audit row (traceability per backend-architecture §4).
+  let packageEnded = false
   if (refundFired) {
     const { landed } = await refundCredits(tx, {
       tenantId,
@@ -282,6 +287,13 @@ export async function cancelBookingInTx(
     if (!landed) {
       refundFired = false
       refundOutcome = 'n_a'
+    } else if (bk.kind === 'class') {
+      const [pkg] = await tx
+        .select({ expiresAt: clientPackages.expiresAt })
+        .from(clientPackages)
+        .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, bk.clientPackageId!)))
+        .limit(1)
+      packageEnded = packageEndedBy(pkg?.expiresAt ?? null, now)
     }
   } else if (refundOutcome === 'forfeited' && used > 0 && bk.clientPackageId) {
     // A Late cancel, an over-cap one or a staff Keep credit: the balance stays
@@ -358,7 +370,11 @@ export async function cancelBookingInTx(
     })
   }
 
-  const promotions = freesOnlineSeat ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now) : []
+  // A Package rule change is a class's edit, whose online seats it may have
+  // raised in the same save: it books no more than the class holds.
+  const promotions = freesOnlineSeat
+    ? await promoteFromWaitlist(tx, tenantId, bk.classId!, now, { withinAttendance: studioReason === 'package_rule_changed' })
+    : []
 
   // A member's cancel that spent something and kept it: told why, by the
   // caller, once this has committed. A cancel that spent nothing has nothing to
@@ -368,7 +384,7 @@ export async function cancelBookingInTx(
       ? { bookingId: bk.id, reason: evaluation.reason, windowHours: evaluation.windowHours }
       : null
 
-  return { result: { refundOutcome, refundFired }, promotions, forfeit }
+  return { result: { refundOutcome, refundFired, ...(packageEnded ? { packageEnded } : {}) }, promotions, forfeit }
 }
 
 type LockedParent =

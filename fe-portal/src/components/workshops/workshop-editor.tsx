@@ -7,6 +7,7 @@ import { Button, FormSection, Input, Label, LoadFailure, PageHeader, StatusBadge
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
+import { AdminWorkshopAttendees } from "./workshop-attendee-list";
 import { PromotionsEditor } from "@/components/packages/promotions-editor";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
@@ -19,11 +20,13 @@ import {
   type CatalogRoom,
 } from "@/lib/catalog";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { dayFromApi, dayToApi, inferMode } from "@/lib/workshop-form";
+import { refusalMessage } from "@/lib/refusal-message";
+import { dayFromApi, dayTimesOk, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
-import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
+import { PAY_OPTIONAL_HINT, payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -79,6 +82,13 @@ interface ApiWorkshopDetail {
   instructor_ids: string[];
   promotions?: ApiPromotion[];
 }
+
+/** The form's instructors and their pay, as `rosterEdit` compares them. */
+const rosterOf = (form: { mainInstructorId: string; mainPay: string; supporting: { id: string; pay: string }[] }): RosterDraft => ({
+  mainInstructorId: form.mainInstructorId,
+  mainPay: form.mainPay,
+  supporting: form.supporting.map((s) => ({ instructorId: s.id, pay: s.pay })),
+});
 
 function scheduleBody(
   timezone: string,
@@ -149,6 +159,7 @@ function fromApiWorkshop(d: ApiWorkshopDetail, timezone: string): Workshop {
             onlineBooking: day.capacity_online,
             buffer: day.capacity_buffer,
           },
+          stored: { startsAt: day.starts_at, endsAt: day.ends_at },
         } satisfies WorkshopDay;
       }),
     tiers: d.tiers
@@ -341,6 +352,8 @@ export function WorkshopEditor({
     if (!name.trim()) return setError("Name is required.");
     if (!locationId) return setError("Location is required.");
     if (!mainInstructorId) return setError("Main instructor is required.");
+    const badPay = payProblem([mainPay, ...entered.supporting.map((s) => s.pay)]);
+    if (badPay) return setError(badPay);
     if (days.length === 0) return setError("Add at least one day.");
     for (let i = 0; i < days.length; i++) {
       const d = days[i];
@@ -349,7 +362,7 @@ export function WorkshopEditor({
       if (!d.date) return setError(`${label}: date is required.`);
       if (!d.startTime || !d.endTime)
         return setError(`${label}: start and end time are required.`);
-      if (d.endTime <= d.startTime)
+      if (!dayTimesOk(timezone, d))
         return setError(`${label}: end time must be after start time.`);
       if (d.capacity.onlineBooking < 1)
         return setError(`${label}: online booking capacity must be at least 1.`);
@@ -382,17 +395,17 @@ export function WorkshopEditor({
     setSaving(true);
     try {
       if (isEdit && initial) {
+        // Who and their pay only where edited here: pay may have been set in
+        // Finance while this form was open.
+        const roster = rosterEdit(rosterOf(entered), rosterOf(opened));
         // One request: the API saves every part together or none of them.
         await api.patch(`/portal/admin/workshops/${initial.id}`, {
           name: name.trim(),
           location_id: locationId,
           description_html: descriptionHtml || null,
-          main_instructor_id: mainInstructorId,
-          main_instructor_pay_sgd: payOrNull(mainPay),
-          supporting_instructors: supportingInstructorIds.map((iid) => ({
-            instructor_id: iid,
-            pay_sgd: payOrNull(supportingPay[iid] ?? ""),
-          })),
+          main_instructor_id: roster.main,
+          main_instructor_pay_sgd: roster.mainPay,
+          supporting_instructors: roster.supporting,
           ...scheduleBody(timezone, initial, days, prunedTiers),
           promotions: promotions.map(promotionToApiPayload),
         });
@@ -436,7 +449,7 @@ export function WorkshopEditor({
       unsaved.saved();
       onSave(initial.id);
     } catch (err) {
-      toast.error(err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed.");
+      toast.error(refusalMessage(err, err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed."));
     }
   }
 
@@ -453,9 +466,12 @@ export function WorkshopEditor({
           title={initial ? "Edit workshop" : "New workshop"}
           actions={
             !initial ? undefined : initial.lifecycle === "active" ? (
-              <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
-                <Ban className="h-3.5 w-3.5" /> Cancel workshop
-              </Button>
+              // One that has ended can't be cancelled, as an ended class can't.
+              workshopEnded(initial.days) ? undefined : (
+                <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
+                  <Ban className="h-3.5 w-3.5" /> Cancel workshop
+                </Button>
+              )
             ) : (
               // Opened straight from the timetable, the editor is where a cancelled workshop says so.
               <StatusBadge status="cancelled" />
@@ -463,6 +479,8 @@ export function WorkshopEditor({
           }
         />
       </div>
+
+      {initial && <AdminWorkshopAttendees workshopId={initial.id} />}
 
       <Section title="Basics" step="1">
         {catalogFailed && (
@@ -525,12 +543,10 @@ export function WorkshopEditor({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
-            <Input
+            <PayInput
               id="ws-main-pay"
-              type="number"
-              min={0}
               value={mainPay}
-              onChange={(e) => setMainPay(e.target.value)}
+              onChange={setMainPay}
               aria-describedby="ws-main-pay-hint"
             />
             <p id="ws-main-pay-hint" className="text-xs text-muted">
@@ -551,16 +567,12 @@ export function WorkshopEditor({
                   <span className="min-w-0 flex-1 break-words text-sm text-ink">
                     {ins?.name ?? (catalogLoaded ? "Unknown" : catalogFailed ? "Couldn't load this instructor" : "Loading…")}
                   </span>
-                  <Input
-                    type="number"
-                    min={0}
+                  <PayInput
                     placeholder="Pay (S$) · optional"
                     aria-label={`${ins?.name ?? "Instructor"} pay (S$) · optional`}
                     value={supportingPay[sid] ?? ""}
-                    onChange={(e) =>
-                      setSupportingPay((prev) => ({ ...prev, [sid]: e.target.value }))
-                    }
-                    className="w-32"
+                    onChange={(pay) => setSupportingPay((prev) => ({ ...prev, [sid]: pay }))}
+                    wrapperClassName="w-32"
                   />
                   <button
                     type="button"

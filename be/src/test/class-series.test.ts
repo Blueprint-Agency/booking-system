@@ -354,6 +354,52 @@ describe('class series', { skip: integrationTestsEnabled ? false : SKIP_REASON }
     assert.equal(new Set(dates).size, dates.length)
   })
 
+  test('SCH-99 extending a series whose instructor was archived is refused in the preview already, naming them and what to do; unarchived, it extends', async () => {
+    const before = (await seriesClasses(seriesId)).length
+    const body = { last_date: monday(9) }
+    const setStatus = (id: string, status: 'active' | 'archived') =>
+      harness.db.update(schema.staffUsers).set({ status }).where(eq(schema.staffUsers.id, id))
+    for (const who of [teacher, helper]) {
+      const [row] = await harness.db.select().from(schema.staffUsers).where(eq(schema.staffUsers.id, who.id))
+      await setStatus(who.id, 'archived')
+      try {
+        for (const path of ['extend/preview', 'extend']) {
+          const refused = await json(await send(`/series/${seriesId}/${path}`, admin.headers, 'POST', body), 400)
+          assert.equal(refused.error, 'invalid_instructor_id', path)
+          assert.ok(refused.message.includes(row!.name), refused.message)
+          assert.match(refused.message, /Unarchive them.*or end this series and start a new one/)
+        }
+      } finally {
+        await setStatus(who.id, 'active')
+      }
+    }
+    assert.equal((await seriesClasses(seriesId)).length, before)
+    const preview = await json(await send(`/series/${seriesId}/extend/preview`, admin.headers, 'POST', body), 200)
+    assert.deepEqual(preview.dates.map((d: any) => d.date), [monday(9)])
+  })
+
+  test('SCH-101 a weekly class may end at midnight, extended dates too; one that would end after midnight, or before it starts, is refused', async () => {
+    // The helper is on leave on one of these Mondays (SCH-13).
+    const late = { ...template(), supporting_instructors: [], start_time: '23:00', end_time: '00:00', last_date: monday(1) }
+    // 23:00 to 00:00 in Singapore is 15:00 to 16:00 UTC of the Monday.
+    const preview = await json(await send('/series/preview', admin.headers, 'POST', late), 200)
+    assert.deepEqual(
+      preview.dates.map((d: any) => [d.date, d.starts_at, d.ends_at]),
+      [0, 1].map(w => [monday(w), `${monday(w)}T15:00:00.000Z`, `${monday(w)}T16:00:00.000Z`]),
+    )
+    const made = await json(await send('/series', admin.headers, 'POST', late), 201)
+    assert.deepEqual([made.series.start_time, made.series.end_time], ['23:00', '00:00'])
+    await json(await send(`/series/${made.series.id}/extend`, admin.headers, 'POST', { last_date: monday(2) }), 200)
+    assert.deepEqual(
+      (await seriesClasses(made.series.id)).map(c => c.endsAt.toISOString()),
+      [0, 1, 2].map(w => `${monday(w)}T16:00:00.000Z`),
+    )
+    for (const [start_time, end_time] of [['23:00', '00:30'], ['19:00', '18:00'], ['00:00', '00:00']]) {
+      const refused = await json(await send('/series/preview', admin.headers, 'POST', { ...late, start_time, end_time }), 400)
+      assert.equal(refused.error, 'end_time_before_start_time', `${start_time} to ${end_time}`)
+    }
+  })
+
   test('a class from a series books, edits and cancels like any class', async () => {
     const rows = await seriesClasses(seriesId)
     const [edited, cancelled, booked] = [rows[0]!, rows[1]!, rows[4]!]

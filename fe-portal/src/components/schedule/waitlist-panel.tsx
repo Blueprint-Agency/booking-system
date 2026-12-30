@@ -16,10 +16,10 @@ import { sourceBadge, type StaffRole } from "@/lib/class-seats";
 import {
   addToClassCost,
   addToClassRefusal,
-  paymentStatusLine,
   promoteWaitlistEntry,
   removeWaitlistEntry,
   waitlistCanPay,
+  waitlistRowStatus,
   type AddToClassRefusal,
   type ClassWaitlist,
   type WaitlistRow,
@@ -173,7 +173,7 @@ function WaitlistEntry({
             )}
           </div>
         </div>
-        <Badge tone={canPay ? "neutral" : "warning"}>{paymentStatusLine(row.payment_status)}</Badge>
+        <Badge tone={canPay && !row.blocked ? "neutral" : "warning"}>{waitlistRowStatus(row)}</Badge>
         {canAct && !confirmRemove && (
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button

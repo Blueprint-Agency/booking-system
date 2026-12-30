@@ -85,10 +85,11 @@ export interface MoneyEvent {
   occurredAt: Date
   /**
    * Which one of the type — "Bundle of 10", "Vinyasa Flow", the merch item's
-   * title. Null where the type is the whole story (a Refund, a Corporate
-   * package, an Add-On).
+   * title. Null where the type is the whole story (a Refund, an Add-On).
    */
   variant: string | null
+  /** On a Refund: the name of what was refunded, as its sale's row says it. Absent on every other row. */
+  refundOf?: string | null
   /**
    * The person on the other side of the money: the member who paid on a
    * money-in row. Null on money-out rows, where `instructorName` is the person

@@ -275,4 +275,149 @@ describe('admins manage staff', { skip: integrationTestsEnabled ? false : SKIP_R
     const active = [await staffRow(studio, a.id), await staffRow(studio, b.id)].filter(r => r.status === 'active')
     assert.equal(active.length, 1)
   })
+
+  /* ── What an Instructor still has to teach ─────────────────────────── */
+
+  const HOUR = 3_600_000
+  const inHours = (h: number) => new Date(Date.now() + h * HOUR)
+
+  /** Premises and a catalogue to schedule at, in a studio provisioned bare. */
+  const premises = async (studio: Studio) => {
+    const db = harness.db
+    const [location] = await db.insert(schema.locations).values({ tenantId: studio.id, name: 'Hall' }).returning()
+    const [room] = await db.insert(schema.rooms).values({ tenantId: studio.id, locationId: location!.id, name: 'Room', capacity: 9 }).returning()
+    const [classType] = await db.insert(schema.classTypes).values({ tenantId: studio.id, name: 'Flow basics' }).returning()
+    return { locationId: location!.id, roomId: room!.id, classTypeId: classType!.id }
+  }
+  type Premises = Awaited<ReturnType<typeof premises>>
+
+  const instructorAt = async (studio: Studio, name: string) => {
+    const row = await staffAt(studio, name, 'instructor')
+    await harness.db.insert(schema.instructors).values({ tenantId: studio.id, staffUserId: row.id })
+    return row
+  }
+
+  /** One of each kind of session led by `main`, at `at`, with `supporting` on it too; each as [kind, id]. */
+  const oneOfEach = async (
+    studio: Studio,
+    p: Premises,
+    admin: StaffFixture,
+    main: string,
+    supporting: string,
+    at: Date,
+    /** Hours between one and the next, for a test that edits them and must not meet a clash. */
+    apart = 0,
+  ) => {
+    const { db } = harness
+    const slot = (n: number) => {
+      const startsAt = new Date(at.getTime() + n * apart * HOUR)
+      return { startsAt, endsAt: new Date(startsAt.getTime() + HOUR) }
+    }
+    const place = { tenantId: studio.id, locationId: p.locationId }
+    const [cls] = await db
+      .insert(schema.classes)
+      .values({ ...place, ...slot(0), roomId: p.roomId, classTypeId: p.classTypeId, mainInstructorId: main, capacityOnline: 5, creditCost: 1, createdByStaffId: admin.id })
+      .returning()
+    const [pt] = await db
+      .insert(schema.ptSessions)
+      .values({ ...place, ...slot(1), roomId: p.roomId, instructorId: main, sessionType: '1on1', capacityOnline: 1, scheduledAt: new Date(), scheduledByStaffId: admin.id })
+      .returning()
+    const [workshop] = await db.insert(schema.workshops).values({ ...place, name: 'Weekend', createdByStaffId: admin.id }).returning()
+    await db.insert(schema.workshopDays).values({ tenantId: studio.id, workshopId: workshop!.id, ord: 1, roomId: p.roomId, ...slot(2), basePriceSgd: '0.00', capacityOnline: 5 })
+    const [pkg] = await db.insert(schema.corporatePackages).values({ tenantId: studio.id, name: 'Team', priceSgd: '1.00', createdByStaffId: admin.id }).returning()
+    const [corp] = await db
+      .insert(schema.corporateSessions)
+      .values({ tenantId: studio.id, ...slot(3), corporatePackageId: pkg!.id, clientName: 'Acme team', mainInstructorId: main, locationText: 'Off-site', createdByStaffId: admin.id })
+      .returning()
+    await db.insert(schema.workshopInstructors).values([
+      { tenantId: studio.id, workshopId: workshop!.id, instructorId: main, role: 'main' },
+      { tenantId: studio.id, workshopId: workshop!.id, instructorId: supporting, role: 'supporting' },
+    ])
+    await db.insert(schema.classSupportingInstructors).values({ tenantId: studio.id, classId: cls!.id, instructorId: supporting })
+    await db.insert(schema.ptSessionSupportingInstructors).values({ tenantId: studio.id, ptSessionId: pt!.id, instructorId: supporting })
+    await db.insert(schema.corporateSessionSupportingInstructors).values({ tenantId: studio.id, corporateSessionId: corp!.id, instructorId: supporting })
+    return { class: cls!.id, pt_session: pt!.id, workshop: workshop!.id, corporate_session: corp!.id }
+  }
+
+  test('STF-12 an instructor who still has a class, private session, workshop or corporate session to come or under way, leading or supporting, cannot be archived, and the refusal lists each; with none left they can', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'admin', 'admin')
+    const p = await premises(studio)
+    const lead = await instructorAt(studio, 'lead')
+    const second = await instructorAt(studio, 'second')
+    const archive = (who: StaffFixture) => send(`${staffPath(who.id)}/archive`, { body: {}, headers: admin.headers })
+
+    await oneOfEach(studio, p, admin, lead.id, second.id, inHours(-50)) // held
+    const upcoming = await oneOfEach(studio, p, admin, lead.id, second.id, inHours(50))
+    const running = await oneOfEach(studio, p, admin, lead.id, second.id, inHours(-0.5))
+
+    for (const who of [lead, second]) {
+      const refused = await expectStatus(await archive(who), 409, 'staff_still_assigned')
+      const listed = refused.sessions as { kind: string; id: string; title: string; starts_at: string }[]
+      assert.deepEqual(
+        listed.map(s => `${s.kind}:${s.id}`).sort(),
+        [running, upcoming].flatMap(s => Object.entries(s).map(([kind, id]) => `${kind}:${id}`)).sort(),
+      )
+      assert.ok(Date.parse(listed[0]!.starts_at) < Date.now(), 'soonest first')
+      assert.ok(listed.every(s => s.title))
+      assert.match(String(refused.message), /8/)
+      assert.equal((await staffRow(studio, who.id)).status, 'active')
+      await expectStatus(await send('/api/v1/portal/instructor/schedule', { headers: who.headers }), 200)
+    }
+
+    // Cancelled or handed over, none of it holds them.
+    for (const s of [upcoming, running]) {
+      await harness.db.update(schema.classes).set({ lifecycle: 'cancelled' }).where(eq(schema.classes.id, s.class))
+      await harness.db.update(schema.ptSessions).set({ lifecycle: 'cancelled' }).where(eq(schema.ptSessions.id, s.pt_session))
+      await harness.db.update(schema.workshops).set({ lifecycle: 'cancelled' }).where(eq(schema.workshops.id, s.workshop))
+      await harness.db.update(schema.corporateSessions).set({ lifecycle: 'cancelled' }).where(eq(schema.corporateSessions.id, s.corporate_session))
+    }
+    assert.equal((await expectStatus(await archive(lead), 200)).status, 'archived')
+  })
+
+  test('STF-64 an archived instructor cannot be put on a new session or an existing one, while an edit of a session they are already on still saves', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'admin', 'admin')
+    const p = await premises(studio)
+    const gone = await instructorAt(studio, 'gone')
+    const here = await instructorAt(studio, 'here')
+    const theirs = await oneOfEach(studio, p, admin, gone.id, here.id, inHours(50), 2)
+    const other = await oneOfEach(studio, p, admin, here.id, (await instructorAt(studio, 'third')).id, inHours(60), 2)
+    // As a studio may already hold one: archived before archiving looked.
+    await harness.db.update(schema.staffUsers).set({ status: 'archived', archivedAt: new Date() }).where(eq(schema.staffUsers.id, gone.id))
+    const patch = (path: string, body: unknown) => send(`/api/v1/portal/admin/${path}`, { method: 'PATCH', body, headers: admin.headers })
+    const time = { starts_at: inHours(80).toISOString(), ends_at: inHours(81).toISOString() }
+
+    await expectStatus(
+      await send('/api/v1/portal/admin/schedule/classes', {
+        body: { class_type_id: p.classTypeId, main_instructor_id: gone.id, location_id: p.locationId, room_id: p.roomId, ...time, capacity_online: 5, credit_cost: 1 },
+        headers: admin.headers,
+      }),
+      400,
+      'invalid_instructor_id',
+    )
+    await expectStatus(await patch(`schedule/classes/${other.class}`, { main_instructor_id: gone.id }), 400, 'invalid_instructor_id')
+    await expectStatus(
+      await patch(`pt-sessions/sessions/${other.pt_session}`, { supporting_instructors: [{ instructor_id: gone.id }] }),
+      400,
+      'invalid_instructor_id',
+    )
+    await expectStatus(await patch(`workshops/${other.workshop}`, { main_instructor_id: gone.id }), 400, 'invalid_instructor_id')
+
+    // The portal re-sends who is on it with every save.
+    await expectStatus(
+      await patch(`schedule/classes/${theirs.class}`, { main_instructor_id: gone.id, instructor_pay_sgd: 30, capacity_online: 6 }),
+      200,
+    )
+    await expectStatus(await patch(`pt-sessions/sessions/${theirs.pt_session}`, { instructor_id: gone.id, instructor_pay_sgd: 40 }), 200)
+    await expectStatus(await patch(`workshops/${theirs.workshop}`, { name: 'Renamed', main_instructor_id: gone.id }), 200)
+    // And a one-off pay line for someone who has left is not an assignment.
+    await expectStatus(
+      await send('/api/v1/portal/admin/finance/manual', {
+        body: { instructor_id: gone.id, amount_sgd: 20, label: 'Last pay' },
+        headers: admin.headers,
+      }),
+      201,
+    )
+  })
 })

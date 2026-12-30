@@ -11,6 +11,7 @@ const REASONS: PayrollSaveReason[] = [
   'instructor_not_assigned',
   'invalid_amount',
   'instructor_required',
+  'pay_changed',
 ]
 
 // --- the whole point: every reason gets its own status AND its own sentence ---
@@ -18,6 +19,7 @@ assert.strictEqual(payrollSaveStatus.record_not_found, 404)
 assert.strictEqual(payrollSaveStatus.instructor_not_assigned, 409)
 assert.strictEqual(payrollSaveStatus.invalid_amount, 400)
 assert.strictEqual(payrollSaveStatus.instructor_required, 400)
+assert.strictEqual(payrollSaveStatus.pay_changed, 409)
 
 const messages = REASONS.map(r => payrollSaveMessage(r, 'class'))
 assert.strictEqual(new Set(messages).size, REASONS.length, 'two reasons share one sentence')

@@ -21,14 +21,16 @@ import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import type { BookingSource } from '../../db/enums'
 import { bookings, checkIns, waitlistEntries } from '../../db/schema/bookings'
-import { classes, ptSessions } from '../../db/schema/schedule'
+import { classes, ptSessions, workshops } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
+import { auditLog } from '../../db/schema/ledger'
 import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
+import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
 import {
   AppError,
@@ -102,9 +104,46 @@ async function lockBooking(
   return bk
 }
 
-/** Class and PT carry the same facts under different column names. */
-async function loadSession(tx: Tx, tenantId: string, bk: LockedBooking): Promise<SessionFacts> {
-  if (bk.kind === 'workshop') throw new BadRequestError('workshop_check_in_unsupported')
+/**
+ * A workshop's code, at a desk that does not check workshops in: says so, whose
+ * booking it is and which workshop, so the person holding it can be sent on. An
+ * instructor who does not teach the workshop is told only that it is one.
+ */
+async function refuseWorkshop(
+  tx: Tx,
+  tenantId: string,
+  bk: LockedBooking,
+  source: CheckInSource,
+  staffId: string,
+): Promise<never> {
+  const [row] = await tx
+    .select({ member: clients.name, workshopId: workshops.id, workshop: workshops.name })
+    .from(bookings)
+    .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .innerJoin(workshops, and(eq(workshops.tenantId, bookings.tenantId), eq(workshops.id, bookings.workshopId)))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
+    .limit(1)
+  const mayKnow =
+    row &&
+    (source === 'admin' ||
+      (await readRoster(tenantId, { kind: 'workshop', id: row.workshopId }, tx)).some(r => r.instructorId === staffId))
+  const what = !mayKnow
+    ? 'This is a workshop booking.'
+    : bk.state === 'cancelled'
+      ? `This was ${row.member || 'a member'}’s booking for the workshop ${row.workshop}, and it has been cancelled.`
+      : `This is ${row.member || 'a member'}’s booking for the workshop ${row.workshop}.`
+  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshops aren’t checked in here.` })
+}
+
+/** Class and PT carry the same facts under different column names; a workshop is refused. */
+async function loadSession(
+  tx: Tx,
+  tenantId: string,
+  bk: LockedBooking,
+  source: CheckInSource,
+  staffId: string,
+): Promise<SessionFacts> {
+  if (bk.kind === 'workshop') return refuseWorkshop(tx, tenantId, bk, source, staffId)
   if (bk.kind === 'class') {
     const [row] = await tx
       .select({
@@ -244,13 +283,13 @@ export async function markAttendance(
 
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, { id: bookingId })
-    const ses = await loadSession(tx, tenantId, bk)
+    const ses = await loadSession(tx, tenantId, bk, source, staffId)
     refuseIneligible(bk, ses, source, staffId)
-    // The tick opens with the window and never closes: cleaning up a roster
-    // after the class is what it is for.
-    await refuseOutsideWindow(tx, tenantId, ses, false)
-
     if (attended) {
+      // The tick opens with the window and never closes: cleaning up a roster
+      // after the class is what it is for. Taking a mark back waits for
+      // neither: on a session still to come it can only be a mistake.
+      await refuseOutsideWindow(tx, tenantId, ses, false)
       await writeCheckIn(tx, tenantId, bk.id, staffId, 'manual')
       return { checkInState: 'attended' }
     }
@@ -271,6 +310,67 @@ export async function markAttendance(
       )
       .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
     return { checkInState: 'pending' }
+  })
+}
+
+/**
+ * An upcoming session moved, inside the mover's transaction: when its check-in
+ * is not open yet at the new time, the members already checked in for the old
+ * one are booked and undecided again. They have not come to a session that has
+ * not happened, and an attended booking can't be cancelled. Who had been checked
+ * in goes to the audit log, since the `check_ins` rows do not stay.
+ */
+export async function resetEarlyCheckIns(
+  tx: Tx,
+  tenantId: string,
+  session: { kind: 'class' | 'pt'; id: string; from: Date; to: Date },
+  actorStaffId: string | undefined,
+): Promise<void> {
+  const minutes = await windowMinutes(tx, tenantId)
+  if (clockNow() >= checkInOpensAt(session.to, minutes)) return
+  // Every seat is locked, not only the marked ones: a check-in in flight for the
+  // old time is waited for and taken back, and a later one finds the new time.
+  const seats = await tx
+    .select({ id: bookings.id, checkInState: bookings.checkInState })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(session.kind === 'class' ? bookings.classId : bookings.ptSessionId, session.id),
+        eq(bookings.state, 'confirmed'),
+      ),
+    )
+    .orderBy(bookings.id)
+    .for('update')
+  const marked = seats.filter(s => s.checkInState === 'attended').map(s => s.id)
+  if (marked.length === 0) return
+
+  const taken = await tx
+    .delete(checkIns)
+    .where(and(eq(checkIns.tenantId, tenantId), inArray(checkIns.bookingId, marked)))
+    .returning()
+  const takenOf = new Map(taken.map(c => [c.bookingId, c]))
+  await tx
+    .update(bookings)
+    .set({ checkInState: 'pending' })
+    .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.id, marked)))
+  await tx.insert(auditLog).values({
+    tenantId,
+    actorStaffId: actorStaffId ?? null,
+    actorType: actorStaffId ? 'staff' : 'system',
+    action: 'check_ins_reset',
+    targetTable: session.kind === 'class' ? 'classes' : 'pt_sessions',
+    targetId: session.id,
+    payload: {
+      from: session.from.toISOString(),
+      to: session.to.toISOString(),
+      check_ins: marked.map(id => ({
+        booking_id: id,
+        checked_in_at: takenOf.get(id)?.checkedInAt.toISOString() ?? null,
+        checked_in_by_staff_id: takenOf.get(id)?.checkedInByStaffId ?? null,
+        method: takenOf.get(id)?.method ?? null,
+      })),
+    },
   })
 }
 
@@ -323,7 +423,7 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
 
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, key)
-    const ses = await loadSession(tx, tenantId, bk)
+    const ses = await loadSession(tx, tenantId, bk, source, staffId)
     refuseIneligible(bk, ses, source, staffId)
 
     const [client] = await tx

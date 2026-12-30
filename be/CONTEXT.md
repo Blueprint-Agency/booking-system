@@ -288,7 +288,7 @@ Less than the whole of a payment gone back to the member. The app never makes on
 _Avoid_: partial refund, goodwill refund, adjustment
 
 **Dispute**:
-A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund.
+A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund. The bank may still turn a loss into a win: the studio has the money again from that day, the package stays Voided, and the bell asks an Admin to settle it with the member. A Refund the member's bank could not take comes back the same way.
 _Avoid_: chargeback, claim, complaint, inquiry
 
 **Void**:
@@ -386,7 +386,7 @@ The one person a Money Event is with — the member who paid, or the instructor 
 _Avoid_: client, customer, payee, recipient, both parties
 
 **Variant**:
-Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund, a Corporate package, a Cross-Location Add-On.
+Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund (which names what it returned apart, `refund_of`), a Cross-Location Add-On.
 _Avoid_: description, label, item, product name, SKU
 
 **Sale Category**:
@@ -488,7 +488,7 @@ The ordered line of members waiting for an Online Seat on one full class (`waitl
 _Avoid_: queue entry as a booking, waitlisted booking, standby
 
 **Promotion** (waitlist):
-Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
+Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it or the edit that added it (a class's online seats raised) — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
 _Avoid_: offer, claim, auto-book
 
 **ClassPass booking**:
@@ -578,7 +578,7 @@ One optional file a staff member attaches to a medical or study Leave Request �
 _Avoid_: medical certificate, MC, attachment, proof
 
 **Occupying**:
-The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Leave occupies a person, never a room.
+The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Medical leave may be filed over sessions the instructor already holds: those stay theirs until an admin finds a substitute, and only new ones are refused. Leave occupies a person, never a room.
 _Avoid_: blocking, unavailable, busy
 
 **Leave Conflict**:

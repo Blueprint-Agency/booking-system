@@ -90,6 +90,7 @@ import type { ClassWaitlist } from "@/lib/class-waitlist";
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
 import type { StaffCancellation } from "@/lib/cancellations";
 import { atLocalTime } from "@/lib/local-day";
+import { sessionTimes } from "@/lib/session-times";
 import { localClock, localDate } from "@/lib/studio-time";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import {
@@ -125,6 +126,8 @@ export interface ScheduleClassAttendee {
 export interface ScheduleClassCancelled extends StaffCancellation {
   booking_id: string;
   client: NamedRef;
+  /** Set when the class was cancelled with them checked in. */
+  checked_in_at?: string | null;
 }
 
 export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
@@ -280,11 +283,6 @@ export async function fetchCorporatePackageBrief(
 
 /* ------------------------------- Edits ------------------------------- */
 
-interface SupportingPay {
-  instructor_id: string;
-  pay_sgd: number | null;
-}
-
 /**
  * The start and end an edit form sends: each only when the date or time fields
  * behind it were changed from what the stored instant reads as at the studio.
@@ -297,13 +295,20 @@ export function changedTimes(
   stored: { starts_at: string; ends_at: string },
   form: { date: string; startTime: string; endTime: string },
 ): { starts_at?: string; ends_at?: string } {
+  // The form has refused times with no reading already; read plainly, the server refuses them too.
+  const times = sessionTimes(timezone, form, stored) ?? {
+    startsAt: atLocalTime(timezone, form.date, form.startTime),
+    endsAt: atLocalTime(timezone, form.date, form.endTime),
+  };
   const sameDay = form.date === localDate(timezone, stored.starts_at);
   const out: { starts_at?: string; ends_at?: string } = {};
   if (!sameDay || form.startTime !== localClock(timezone, stored.starts_at)) {
-    out.starts_at = atLocalTime(timezone, form.date, form.startTime).toISOString();
+    out.starts_at = times.startsAt.toISOString();
   }
-  if (!sameDay || form.endTime !== localClock(timezone, stored.ends_at)) {
-    out.ends_at = atLocalTime(timezone, form.date, form.endTime).toISOString();
+  // Its day as well as its time: a start moved over midnight can take the end's day along.
+  const sameEndDay = localDate(timezone, times.endsAt) === localDate(timezone, stored.ends_at);
+  if (!sameDay || !sameEndDay || form.endTime !== localClock(timezone, stored.ends_at)) {
+    out.ends_at = times.endsAt.toISOString();
   }
   return out;
 }
@@ -334,9 +339,11 @@ export interface ClassPatch {
 export interface PtPatch {
   /** Left out for a manual session, whose type changes through `retypeSession`. */
   session_type?: "1on1" | "2on1";
-  instructor_id: string;
-  instructor_pay_sgd: number | null;
-  supporting_instructors: SupportingPay[];
+  /** Who and their pay, each left out where nobody edited it (`rosterEdit`). */
+  instructor_id?: string;
+  instructor_pay_sgd?: number | null;
+  /** The whole list; one without a `pay_sgd` keeps the pay recorded for them. */
+  supporting_instructors?: { instructor_id: string; pay_sgd?: number | null }[];
   location_id: string;
   room_id: string;
   /** Left out when the date and times were not changed (`changedTimes`). */
@@ -356,9 +363,29 @@ export interface CorporatePatch {
   ends_at?: string;
 }
 
-export function patchClass(api: Api, classId: string, input: ClassPatch): Promise<unknown> {
-  return api.patch(`/portal/admin/schedule/classes/${classId}`, input);
+/**
+ * Moved past the end of a package that paid for a seat, staff are asked first:
+ * those members keep their seat, but could not use a credit given back later.
+ * On yes the save is sent again, saying so; on no the refusal is thrown on, and
+ * its own sentence is what the form shows.
+ */
+export async function patchClass(
+  api: Api,
+  classId: string,
+  input: ClassPatch,
+  ask: (message: string) => boolean = (m) => window.confirm(m),
+): Promise<unknown> {
+  const path = `/portal/admin/schedule/classes/${classId}`;
+  try {
+    return await api.patch(path, input);
+  } catch (err) {
+    const body = err instanceof ApiError ? (err.body as { error?: string; message?: string } | null) : null;
+    if (body?.error !== "packages_end_before_class" || !ask(`${body.message ?? ENDED_PACKAGES_COPY} Move it anyway?`)) throw err;
+    return api.patch(path, { ...input, allow_ended_packages: true });
+  }
 }
+
+const ENDED_PACKAGES_COPY = "A package that paid for this class ends before the new time.";
 
 /**
  * How many bookings saving `rule` on this class would cancel — those paid by a
@@ -408,8 +435,36 @@ export function classCancelLines(role: "admin" | "instructor", booked: number, w
   ];
 }
 
-export function cancelClass(api: Api, classId: string): Promise<unknown> {
-  return api.post(`/portal/admin/schedule/classes/${classId}/cancel`);
+/**
+ * Cancel a class. `checkedIn` is the count staff were just shown
+ * (`checkedInRefusal`): it says they are cancelling anyway, for that many. With
+ * more checked in since, the backend refuses again with the new count.
+ */
+export function cancelClass(
+  api: Api,
+  classId: string,
+  { role, reason, checkedIn }: { role: "admin" | "instructor"; reason: string; checkedIn: number | null },
+): Promise<unknown> {
+  return api.post(`/portal/${role}/schedule/classes/${classId}/cancel`, {
+    ...(role === "instructor" ? { reason } : {}),
+    ...(checkedIn ? { allow_checked_in: true, checked_in: checkedIn } : {}),
+  });
+}
+
+/** How many are checked in to a started class the cancel was refused for, or null for any other error. */
+export function checkedInRefusal(err: unknown): number | null {
+  if (!(err instanceof ApiError)) return null;
+  const body = err.body as { error?: string; checked_in?: number } | null;
+  return body?.error === "class_has_check_ins" ? (body.checked_in ?? 1) : null;
+}
+
+/** What staff confirm before cancelling a class people are checked in to. */
+export function checkedInCancelLines(role: "admin" | "instructor", checkedIn: number): string[] {
+  return [
+    `This class has started and ${checkedIn === 1 ? "1 member is" : `${checkedIn} members are`} checked in.`,
+    "They get their credits back, as everyone booked does.",
+    role === "instructor" ? "You will not be owed pay for this class." : "The instructor will not be owed pay for this class.",
+  ];
 }
 
 /**

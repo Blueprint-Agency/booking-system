@@ -8,6 +8,7 @@ import {
   ptOffProposal,
   ptRequestSummary,
   ptScheduleProblem,
+  ptSlotLabel,
   type ApiPtRequest,
 } from "./pt-requests";
 
@@ -106,6 +107,14 @@ test("PT-194 a session is not scheduled until an admin picks who runs it, and th
   assert.match(ptScheduleProblem({ ...picked, roomId: "" }, "admin") ?? "", /room/);
   // An Instructor runs it themselves.
   assert.strictEqual(ptScheduleProblem({ ...picked, instructorId: "" }, "instructor"), null);
+});
+
+test("PT-212 a proposed slot reads as a day and a time, not a raw date", () => {
+  assert.strictEqual(ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null }), "Sun 3 Jan, 10:00");
+  assert.strictEqual(
+    ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: "11:00:00" }),
+    "Sun 3 Jan, 10:00–11:00",
+  );
 });
 
 test("PT-121 a note of only spaces is no note", () => {

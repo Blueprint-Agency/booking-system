@@ -209,7 +209,7 @@ No location assignment in v1. No pay rate in app (handled externally).
 **Deletion rules:**
 - **Hard delete** — only if zero linked data exists across all tables (instructor has never been assigned to any session).
 - **Soft delete (archive)** — if past data exists but no upcoming or ongoing sessions. Archived instructors appear at bottom of list with Restore option.
-- **Blocked** — if the instructor has any upcoming or ongoing classes, workshops, or private sessions.
+- **Blocked** — if the instructor has any upcoming or ongoing classes, workshops, private sessions or corporate sessions, leading or supporting. The archive dialog lists each with a link to it, to hand over or cancel first.
 
 ---
 
@@ -452,7 +452,7 @@ The old Packages → Workshops list and its `/admin/packages/workshops` pages ar
 
 ### 7g. An Instructor's Full studio schedule
 
-An Instructor's schedule page (`/instructor/schedule`) has a dropdown beside its "+" buttons: **My schedule** (the default: their own classes, private sessions, workshops and corporate sessions) or **Full studio schedule** (titled "Studio schedule"): the whole studio's timetable, read from `GET /portal/instructor/schedule/studio`. That means every instructor's classes with their booked/capacity and waiting counts, private sessions with their members' names, workshops and corporate sessions, so an instructor picks a slot knowing what else is on. It draws in the same day, week, month and List views, and the "+ Class" / "+ PT Session" buttons work on it as on My schedule. Its filters add **Instructor** (active instructors, from `GET /portal/instructor/catalog/instructors`) and, with more than one location, **Location** to Type. Only the instructor's own class or private session opens its page (and offers Cancel); another instructor's entry shows but opens nothing, so other classes' rosters stay unseen. The choice is kept for the tab (session storage), like the position.
+An Instructor's schedule page (`/instructor/schedule`) has a dropdown beside its "+" buttons: **My schedule** (the default: their own classes, private sessions, workshops and corporate sessions) or **Full studio schedule** (titled "Studio schedule"): the whole studio's timetable, read from `GET /portal/instructor/schedule/studio`. That means every instructor's classes with their booked/capacity and waiting counts, private sessions with their members' names, workshops and corporate sessions, so an instructor picks a slot knowing what else is on. It draws in the same day, week, month and List views, and the "+ Class" / "+ PT Session" buttons work on it as on My schedule. Its filters add **Instructor** (active instructors, from `GET /portal/instructor/catalog/instructors`) and, with more than one location, **Location** to Type. Only the instructor's own class, private session or a workshop they teach opens its page (and offers Cancel); another instructor's entry shows but opens nothing, so other classes' rosters stay unseen. The choice is kept for the tab (session storage), like the position.
 
 **Entity filter** (#563). With two or more Entities, the Admin's Schedule and both Instructor scopes (My schedule and Full studio schedule) add an **Entity** pill to Filters (All, then each Entity in the studio's order; the Instructor's list comes from `GET /portal/instructor/catalog/entities`). It narrows classes by their Class Type's Entity on the server, so it holds in every view (Day, Week, Month, List) and counts in the Filters badge and Clear all. Workshops, private sessions and corporate sessions stay in view under every choice. With one Entity the pill is not shown and the schedule reads as before. The choice is not kept across visits.
 
@@ -565,7 +565,7 @@ The client reflects status back on `/account/corporate` (`fe-client-features.md`
 
 ## 10. Session Detail Pages
 
-Every scheduled item (class, workshop, PT) is clickable on the Schedule timetable. A class, PT or corporate session opens its own dedicated detail page; a workshop opens straight in its editor (§7c), which has no roster.
+Every scheduled item (class, workshop, PT) is clickable on the Schedule timetable. A class, PT or corporate session opens its own dedicated detail page; a workshop opens straight in its editor (§7c), with who is coming listed above the form: **Attendees (N)**, N being the places held, and each person's name (linked to the customer), ticket type and Paid / Free / Unpaid / Refunded. Unpaid is a sale part paid, or a PayNow transfer not yet confirmed: it holds no place until it is paid. There is no check-in and no amount on it. An Instructor who teaches the workshop, leading or supporting, opens the same list from their own schedule on a read-only page (`/instructor/schedule/workshop/:id`).
 
 **Common shape (all three types):**
 - Header: title, type badge (Class / Workshop / PT), date/time, location, instructor(s)
@@ -1068,12 +1068,13 @@ The following sections are out of scope for this phase and will be defined in th
 
 ## 20. Finance (`/admin/finance`)
 
-The studio's money in one place, replacing the admin Payroll surface. Full behaviour, and the reasoning behind the layout, live in `docs/md/spec-finance.md` and `be/docs/adr/0003-finance-reads-as-a-general-ledger.md`; what matters for the nav is:
+The studio's money in one place, replacing the admin Payroll surface. Full behaviour, and the reasoning behind the layout, live in `docs/md/spec-finance.md` and `be/docs/adr/0017-finance-has-three-tabs.md`; what matters for the nav is:
 
 - **First in the sidebar's Money group**, with the PayNow, Partial payments and Receipts pages. Not Packages (it is not a catalogue) and not Settings (it is not config).
 - **Admin.** Admins read the records and edit instructor pay.
 - **Workspace-agnostic.** Most purchases record no Location at all, so filtering the ledger by the switcher would silently drop them; the Location filter on the page carries an explicit **Unattributed** bucket instead.
-- **The overview reads a period and an Entity, and nothing else.** The other filters narrow the table below them and never the figures above — a headline that moved because of a control the reader has scrolled past reads as a fact. The **Entity** filter (All entities, each Entity, **No entity**) is the exception and sits beside the period for that reason: it narrows the tiles, Active Members, Class Popularity, the table and the CSV together. It is shown only when the studio has two or more Entities. Every row, and the CSV, carries an **Entity** column (a faint "No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen the Active Members tile says whose members it counts; Joined and Held on partial payments stay studio-wide and say so.
+- **Three tabs over one period**: **Summary** (Net and the statement it comes from, what needs attention, what sold, and studio activity at the foot), **Instructor pay** (amounts typed in place, grouped by instructor; its tab carries the number of sessions with no amount) and **Transactions** (search, filters, and a panel per row). The bell's `?needs_pay=1&from=&to=` opens Instructor pay on the sessions that need an amount.
+- **The header is what the whole page is about**: the period, and the **Entity** filter (All entities, each Entity, **No entity**), shown only when the studio has two or more. Both narrow every tab and the CSV together. What narrows the transactions is on their own tab, where no headline figure is in sight for it to seem to move. Each transaction's panel, and the CSV, names its Entity ("No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen Active Members says whose members it counts; Members joined says it is studio-wide, and what waits on an admin always is.
 - The trial funnel is **not** here; it is the Customers page's Trials filter (§15a).
 
 ---

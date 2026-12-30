@@ -88,7 +88,7 @@ const app = new Hono()
       reason: body.reason,
     })
     c.set('auditTarget', { table: 'leave_requests', id: row.id })
-    return c.json(serialize(row), 201)
+    return c.json({ ...serialize(row), sessions_to_cover: row.sessionsToCover.map(svc.heldSessionJson) }, 201)
   })
   /**
    * Attach a Supporting Document — multipart, field name `file`.

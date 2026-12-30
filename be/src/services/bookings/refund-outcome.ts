@@ -45,6 +45,14 @@ function decideOutcome(
   return kind === 'class' ? 'credit_returned' : 'session_returned'
 }
 
+/**
+ * Whether what a cancel gives back goes to a package that is over, and so can't
+ * be used: the studio moved the class past its end. `at` is the cancel's time;
+ * the package is read as it stands, so one extended since is not over.
+ */
+export const packageEndedBy = (expiresAt: Date | null, at: Date | null): boolean =>
+  expiresAt !== null && at !== null && expiresAt <= at
+
 interface SettleInput {
   kind: 'class' | 'pt'
   source: CancelSource

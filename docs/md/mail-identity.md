@@ -176,6 +176,7 @@ the display name and `Reply-To` are already per-tenant.
 | Var | Where | Meaning |
 |---|---|---|
 | `RESEND_API_KEY` | environment secret | Sending-access key for the platform's verified domain. |
+| `DEV_MAIL_ALLOWLIST` | a developer's `be/.env` only | The only addresses a developer's machine may mail. Blank: nobody. |
 
 The sender address and platform name are code, not env (see above).
 
@@ -183,5 +184,12 @@ Under test (`NODE_ENV=test`) the mailer swaps in a transport that accepts and
 discards every message — `.env` holds a live key and the harness cannot tell a
 fake one from a real one, so the guard sits on the mode.
 
-Per repo convention these land in `.github/workflows/deploy-be.yml`,
-`be/.env.example` and `be/src/env.ts` together.
+On a developer's machine (`APP_ENV=development`) the mailer writes only to the addresses in
+`DEV_MAIL_ALLOWLIST`, comma-separated, and to nobody while it is blank. A local database is often a
+copy of a real studio's, and the scheduled jobs would otherwise mail its members. A studio's message
+held back this way has an `email_log` row that says `skipped` and why; the server log has a line for
+every one, super portal mail included. Staging and production do not read it.
+
+Per repo convention a variable lands in `.github/workflows/deploy-be.yml`,
+`be/.env.example` and `be/src/env.ts` together. `DEV_MAIL_ALLOWLIST` is not in the workflow, because
+no deploy reads it.

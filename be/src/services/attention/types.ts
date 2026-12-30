@@ -39,6 +39,7 @@ export type AttentionKind =
   | 'corporate_session_unmarked'
   | 'corporate_refunded_still_scheduled'
   | 'leave_request_pending'
+  | 'session_needs_substitute'
   | 'check_in_unfinished'
   | 'waitlist_seat_free'
   | 'series_ending'
@@ -50,6 +51,7 @@ export type AttentionKind =
   | 'payment_disputed'
   | 'refund_incomplete'
   | 'refund_unconfirmed'
+  | 'refund_returned_to_studio'
   | 'workshop_cancelled_unrefunded'
   | 'staff_invitation_expired'
   | 'email_bouncing'
@@ -97,6 +99,8 @@ export interface ProviderItem {
    * page lists them: opening the row lists them in the panel (`lines`).
    */
   lines?: number
+  /** On a dismissable kind, a row that is not itself dismissable: `isOpen` refuses it too. */
+  notDismissable?: boolean
   /** What to call the row inside that list, where the heading already says the situation: "Vinyasa". */
   lineTitle?: string
 }

@@ -258,6 +258,23 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await classRow(cls.id)).startsAt.getTime(), cls.startsAt.getTime())
   })
 
+  test('SCH-97 a room or instructor clash names the class in the way, not only its time', async () => {
+    const there = await addClass()
+    const res = await send('POST', '/portal/admin/schedule/classes', admin.headers, {
+      class_type_id: classTypeId,
+      main_instructor_id: instructor.id,
+      location_id: locationId,
+      room_id: roomId,
+      starts_at: there.startsAt.toISOString(),
+      ends_at: there.endsAt.toISOString(),
+      capacity_online: 5,
+      credit_cost: 1,
+    })
+    assert.equal(res.status, 409, JSON.stringify(res.body))
+    assert.equal(res.body.error, 'schedule_conflict')
+    assert.ok(res.body.message.includes(`a class (${CLASS_TYPE_NAME}) on `), res.body.message)
+  })
+
   test('SCH-30 an admin editing a class so it ends at or before it starts is refused with a 400, and the class is unchanged', async () => {
     const cls = await addClass()
     const refusals: Record<string, unknown>[] = [
@@ -395,5 +412,134 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     assert.equal(cancelled.status, 409, JSON.stringify(cancelled.body))
     assert.equal(cancelled.body.error, 'class_cancelled')
     assert.equal((await classRow(other.id)).mainInstructorId, busy.id)
+  })
+
+  test('SCH-95 moving a class past the end of a package that paid for a seat is refused once, naming who, and goes through when the admin says so; the seat stands', async () => {
+    const cls = await addClass()
+    const [short, long] = [await member(), await member()]
+    for (const who of [short, long]) {
+      const booked = await send('POST', '/me/bookings/class', who.headers, { class_id: cls.id })
+      assert.equal(booked.status, 201, JSON.stringify(booked.body))
+    }
+    const endsAt = new Date(cls.startsAt.getTime() + 2 * DAY)
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ expiresAt: endsAt })
+      .where(eq(schema.clientPackages.clientId, short.clientId))
+    const to = (days: number) => ({
+      starts_at: new Date(cls.startsAt.getTime() + days * DAY).toISOString(),
+      ends_at: new Date(cls.endsAt.getTime() + days * DAY).toISOString(),
+    })
+
+    assert.equal((await editClass(cls.id, to(1))).status, 200, 'a move the packages all outlast asks nothing')
+
+    const warned = await editClass(cls.id, to(3))
+    assert.equal(warned.status, 409, JSON.stringify(warned.body))
+    assert.equal(warned.body.error, 'packages_end_before_class')
+    assert.deepEqual(warned.body.members.map((m: any) => [m.client_id, m.package_ends_at]), [
+      [short.clientId, endsAt.toISOString()],
+    ])
+    assert.ok(warned.body.message.includes(warned.body.members[0].client_name))
+    assert.equal((await classRow(cls.id)).startsAt.toISOString(), to(1).starts_at)
+
+    const moved = await editClass(cls.id, { ...to(3), allow_ended_packages: true })
+    assert.equal(moved.status, 200, JSON.stringify(moved.body))
+    const seats = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.classId, cls.id))
+    assert.deepEqual(seats.map(b => b.state), ['confirmed', 'confirmed'])
+    // Already past that package's end: a later move strands nobody new.
+    assert.equal((await editClass(cls.id, to(4))).status, 200)
+  })
+
+  test('CXL-86 a credit that comes back to a package that has ended is said to be no use, in the preview, the answer, the email and the history, whoever cancels', async () => {
+    const cls = await addClass()
+    const members = [await member(), await member(), await member()]
+    const bookingIds: string[] = []
+    for (const who of members) {
+      const booked = await send('POST', '/me/bookings/class', who.headers, { class_id: cls.id })
+      assert.equal(booked.status, 201, JSON.stringify(booked.body))
+      bookingIds.push(booked.body.booking_id)
+      await harness.db
+        .update(schema.clientPackages)
+        .set({ expiresAt: new Date(cls.startsAt.getTime() + DAY) })
+        .where(eq(schema.clientPackages.clientId, who.clientId))
+    }
+    const moved = await editClass(cls.id, {
+      starts_at: new Date(cls.startsAt.getTime() + 5 * DAY).toISOString(),
+      ends_at: new Date(cls.endsAt.getTime() + 5 * DAY).toISOString(),
+      allow_ended_packages: true,
+    })
+    assert.equal(moved.status, 200, JSON.stringify(moved.body))
+    const [self, byStaff, withClass] = members as [(typeof members)[0], (typeof members)[0], (typeof members)[0]]
+    const preview = async () => (await send('GET', `/me/bookings/${bookingIds[0]}`, self.headers)).body.cancel_preview
+    assert.equal((await preview()).package_ended, undefined, 'still running: the credit can be used')
+
+    try {
+      harness.clock.set(new Date(cls.startsAt.getTime() + 2 * DAY))
+      assert.deepEqual([(await preview()).credit_back, (await preview()).package_ended], [true, true])
+      const cancelled = await send('DELETE', `/me/bookings/${bookingIds[0]}`, self.headers)
+      assert.deepEqual(cancelled.body, { refund_outcome: 'credit_returned', refund_fired: true, package_ended: true })
+      const staffCancel = await send('POST', `/portal/admin/bookings/${bookingIds[1]}/cancel`, admin.headers, { credit: 'return' })
+      assert.equal(staffCancel.status, 200, JSON.stringify(staffCancel.body))
+      const classCancel = await send('POST', `/portal/admin/schedule/classes/${cls.id}/cancel`, admin.headers, {})
+      assert.equal(classCancel.status, 200, JSON.stringify(classCancel.body))
+    } finally {
+      harness.clock.reset()
+    }
+
+    for (const [who, slug] of [
+      [self, 'class_cancelled_credit_returned'],
+      [byStaff, 'booking_cancelled_by_studio'],
+      [withClass, 'admin_cancel_class'],
+    ] as const) {
+      const [client] = await harness.db.select().from(schema.clients).where(eq(schema.clients.id, who.clientId))
+      const [mail] = await harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(and(eq(schema.emailLog.recipientEmail, client!.email), eq(schema.emailLog.templateSlug, slug)))
+      assert.match(
+        mail!.bodyRendered.replace(/\s+/g, ' '),
+        /2 credits have been returned to your package, but that package has ended, so they can(’|'|&#39;)t be used\./,
+        slug,
+      )
+      const { bookings } = (await send('GET', '/me/bookings/cancelled', who.headers)).body
+      assert.match(bookings[0].outcome_line, /2 credits returned, but the package has ended$/, slug)
+    }
+    const roster = await send('GET', `/portal/admin/schedule/classes/${cls.id}`, admin.headers)
+    for (const b of roster.body.cancelled_bookings) assert.match(b.outcome_line, /but the package has ended$/)
+  })
+
+  test('SCH-96 a class cannot be created at a time it would already have ended, by an Admin or an Instructor; one already running can be', async () => {
+    // A teacher and a room nothing else in this file is running in right now.
+    const walkIn = await staff('walk-in', 'instructor')
+    const [spare] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: tenant.id, locationId, name: `${TAG} spare`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const create = (by: Staff, role: 'admin' | 'instructor', startsAt: Date) =>
+      send('POST', `/portal/${role}/schedule/classes`, by.headers, {
+        class_type_id: classTypeId,
+        main_instructor_id: walkIn.id,
+        location_id: locationId,
+        room_id: spare!.id,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        capacity_online: 5,
+        credit_cost: 1,
+      })
+    for (const minutesAgo of [61, 24 * 60]) {
+      for (const [by, role] of [
+        [admin, 'admin'],
+        [walkIn, 'instructor'],
+      ] as const) {
+        const refused = await create(by, role, new Date(Date.now() - minutesAgo * MINUTE))
+        assert.equal(refused.status, 400, JSON.stringify(refused.body))
+        assert.equal(refused.body.error, 'starts_at_in_past')
+        assert.ok(refused.body.message)
+      }
+    }
+    const running = await create(admin, 'admin', new Date(Date.now() - 20 * MINUTE))
+    assert.equal(running.status, 201, JSON.stringify(running.body))
+    await harness.db.delete(schema.classes).where(eq(schema.classes.id, running.body.id))
+    await harness.db.delete(schema.rooms).where(eq(schema.rooms.id, spare!.id))
   })
 })

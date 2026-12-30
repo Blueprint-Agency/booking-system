@@ -41,7 +41,7 @@ import {
   type StaffBookingPrompt,
 } from "@/lib/class-waitlist";
 import type { ScheduleClassAttendee, ScheduleClassCancelled } from "@/lib/schedule";
-import { formatDate } from "@/lib/formatters";
+import { formatDate, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
 export function Stat({
@@ -384,6 +384,7 @@ function CancelledSection({ role, rows, open }: { role: StaffRole; rows: Schedul
                 )}
                 <div className="text-xs text-muted">
                   {when ? `Cancelled ${when}` : "Cancelled"} by {b.who_line}
+                  {b.checked_in_at && ` · had checked in at ${formatTime(timezone, b.checked_in_at)}`}
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">

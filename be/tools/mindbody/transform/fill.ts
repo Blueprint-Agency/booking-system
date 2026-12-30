@@ -2,7 +2,8 @@ import type { InstructorPermission } from '../../../src/db/enums'
 import type { OfflineMethod, StudioConfig } from './config'
 import type { ReportFacts, StaffFact } from './facts'
 import { locationNamedIn, type LocationSpelling } from './lookups'
-import { normaliseClassName, normaliseStaffName, paymentMethodKey } from './values'
+import { normaliseClassName, normaliseOptionName, normaliseStaffName, paymentMethodKey } from './values'
+import { describeMoney } from './workshop-money'
 
 /**
  * Fill a starter config (`mindbody starter`) with a studio's answers, by rule.
@@ -211,9 +212,14 @@ function completeWorkshops(c: Json, answers: StudioAnswers, facts: ReportFacts, 
 
   const names = new Set<string>()
   const claimed = new Set<string>()
+  const claimedByTimetabled = new Set<string>()
   for (const w of c.workshops) {
     if (w.migrate !== true) continue
     const f = factOf.get(nameKey(w.category))
+    if (!w.classNames?.length && f?.classNames?.length) {
+      w.classNames = f.classNames
+      notes?.push(`workshop ${w.category}: not on the Staff Schedule; its days are read from the roster, where everyone holding a place on it, or paying by one of its options, was on "${f.classNames.join('", "')}"`)
+    }
     // The category's own name is cut short in Mindbody; its days carry the whole one.
     if ((w.name == null || w.name === w.category) && f?.title && !names.has(nameKey(f.title))) w.name = f.title
     if (w.name == null || names.has(nameKey(w.name))) w.name = w.category
@@ -227,16 +233,24 @@ function completeWorkshops(c: Json, answers: StudioAnswers, facts: ReportFacts, 
     w.tiers = tiers.flatMap(t => {
       // One spelling per option: they are matched case-folded, so "1 Day" and "1 day" are one.
       const mindbodyNames = [...new Map((t.mindbodyNames as string[]).map(n => [nameKey(n), n])).entries()]
-        .filter(([k]) => !claimed.has(k))
+        // "1 Day" was sold for more than one workshop: one read off the roster is past, so its sales tell them apart by date.
+        .filter(([k]) => w.classNames?.length || !claimedByTimetabled.has(k))
         .map(([, n]) => n)
       if (mindbodyNames.length === 0) return []
-      for (const n of mindbodyNames) claimed.add(nameKey(n))
+      for (const n of mindbodyNames) {
+        claimed.add(nameKey(n))
+        if (!w.classNames?.length) claimedByTimetabled.add(nameKey(n))
+      }
       const priceSgd = t.priceSgd ?? mindbodyNames.map(n => priceOf.get(nameKey(n))).find(p => p != null) ?? 0
       return [{ ...(t.days ? { days: t.days } : {}), name: t.name, mindbodyNames, priceSgd }]
     })
     if (w.tiers.length === 0) {
       w.migrate = false
-      notes?.push(`workshop ${w.name}: nothing was ever sold under "${w.category}", so it has no room type to book and is not migrated`)
+      notes?.push(
+        f?.unheld?.lines
+          ? `workshop ${w.name}: MONEY AGAINST IT, AND NOT MIGRATED — ${describeMoney(f.unheld)}. Nobody holds a place under "${w.category}" now, so it has no room type to book: decide with the studio, and to bring it give its tiers in the starter`
+          : `workshop ${w.name}: nothing was ever sold under "${w.category}", so it has no room type to book and is not migrated`,
+      )
     }
   }
 
@@ -313,6 +327,12 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
     if (categoryKeys.has(nameKey(cat))) continue
     categoryKeys.add(nameKey(cat))
     c.workshopCategories.push(cat)
+  }
+  // One the Staff Schedule has dropped and the roster still shows (`./roster-workshops.ts`).
+  for (const f of facts.workshops ?? []) {
+    if (!f.classNames?.length || categoryKeys.has(nameKey(f.category)) || classLike.test(f.category.trim())) continue
+    categoryKeys.add(nameKey(f.category))
+    c.workshopCategories.push(f.category)
   }
   for (const w of c.workshops) if (w.migrate == null) w.migrate = answers.workshopsMigrate
 
@@ -397,9 +417,14 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   }
   // Past purchases (history.purchases) need an entry for every option ever sold, held today or not.
   const listed = new Set<string>(c.catalogue.flatMap((e: Json) => e.mindbodyNames.map(optionKey)))
+  // One held under a workshop's category bought a place there, whether or not the workshop comes across.
+  const isWorkshop = new Set((c.workshopCategories as string[]).map(nameKey))
+  const places = new Set(
+    (facts.workshops ?? []).filter(w => isWorkshop.has(nameKey(w.category))).flatMap(w => w.tiers.flatMap(t => t.mindbodyNames.map(optionKey))),
+  )
   for (const e of facts.everySold) {
     if (e.mindbodyNames.some(n => listed.has(optionKey(n)))) continue
-    c.catalogue.push({ ...e, migrate: e.migrate === 'skip' ? 'skip' : null })
+    c.catalogue.push({ ...e, migrate: e.migrate === 'skip' || e.mindbodyNames.some(n => places.has(optionKey(n))) ? 'skip' : null })
     for (const n of e.mindbodyNames) listed.add(optionKey(n))
   }
   for (const e of c.catalogue) if (e.name == null) e.name = e.mindbodyNames[0]
@@ -438,7 +463,32 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   // 15. Workshops: one entry per workshop category, each coming across completed from its reports.
   completeWorkshops(c, answers, facts, notes)
 
-  // 19. Series: on, where led by someone coming across as an active instructor.
+  // A course or an event's ticket books no class; one on sale is a package by the studio's own word.
+  const noClasses = new Set(facts.noClasses ?? [])
+  const flagged = c.catalogue.filter(
+    (e: Json) =>
+      e.migrate === 'legacy' && (e.kind === 'credit_bundle' || e.kind === 'unlimited') && e.classes == null && e.mindbodyNames.some((n: string) => noClasses.has(normaliseOptionName(n))),
+  )
+  for (const e of flagged) e.classes = false
+  if (flagged.length > 0) {
+    notes?.push(
+      `catalogue: "${flagged.map((e: Json) => e.name).join('", "')}" ${flagged.length === 1 ? 'is' : 'are'} still held and never paid for an ordinary class, so nobody holds one here ` +
+        '(classes: false): the sales are past purchases. One that does book classes needs "classes": true in the starter',
+    )
+  }
+
+  // 19. Series: what runs weekly now, off this download — the starter's are from
+  // the one it was made from, and a term changes. A person's yes or no on a slot
+  // still running stands. On, where led by someone coming across as an active instructor.
+  if (facts.series) {
+    const slot = (s: Json) => [s.weekday, s.startTime, nameKey(s.room), normaliseClassName(s.className)].join('|')
+    const decided = new Map<string, boolean>(c.series.filter((s: Json) => s.migrate != null).map((s: Json) => [slot(s), s.migrate]))
+    const had = new Set<string>(c.series.map(slot))
+    const now = new Set(facts.series.map(slot))
+    const [added, gone] = [[...now].filter(k => !had.has(k)).length, [...had].filter(k => !now.has(k)).length]
+    c.series = facts.series.map(s => ({ ...s, migrate: decided.get(slot(s)) ?? null }))
+    if (added + gone > 0) notes?.push(`series: ${now.size} weekly class(es) ran in each of the last four weeks; ${added} are new since the starter, and ${gone} of its slots no longer run`)
+  }
   const instructors = new Set(c.staff.filter((s: Json) => s.migrate === 'active' && s.role === 'instructor').map((s: Json) => norm(s.mindbodyName)))
   for (const s of c.series) if (s.migrate == null) s.migrate = instructors.has(norm(s.teacher))
 

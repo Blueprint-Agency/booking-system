@@ -27,6 +27,7 @@ import { reportError } from '../../shared/logger'
 import { NotFoundError } from '../../shared/errors'
 import { CLASSPASS_CANCEL_LINE, WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
+import { packageEndedBy } from '../bookings/refund-outcome'
 import { forfeitLine, type EvaluateResult } from '../policy/evaluate-cancellation'
 import type { PurchasedKind } from './purchase-email'
 import type { PtRequestExpiredNotice } from './send-pt-request-email'
@@ -141,6 +142,8 @@ async function readCancelledBookings(tenantId: string, bookingIds: readonly stri
       kind: bookings.kind,
       source: bookings.source,
       used: bookings.creditsOrSessionsUsed,
+      cancelledAt: bookings.cancelledAt,
+      packageExpiresAt: clientPackages.expiresAt,
       clientId: clients.id,
       clientName: clients.name,
       clientEmail: clients.email,
@@ -151,6 +154,7 @@ async function readCancelledBookings(tenantId: string, bookingIds: readonly stri
     })
     .from(bookings)
     .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
     .leftJoin(classes, eq(classes.id, bookings.classId))
     .leftJoin(classTypes, eq(classTypes.id, classes.classTypeId))
     .leftJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
@@ -185,7 +189,7 @@ export async function sendMemberCancelReturnedEmail(tenantId: string, bookingId:
           client_name: row.clientName,
           class_name: row.className ?? 'Your class',
           date: row.classStartsAt ? when.format(row.classStartsAt) : '',
-          refund_line: classRefundLine(row.used ?? 0),
+          refund_line: classRefundLine(row.used ?? 0, packageEndedBy(row.packageExpiresAt, row.cancelledAt)),
         },
       })
     } else if (row.kind === 'pt') {
@@ -283,7 +287,10 @@ export async function sendClassCancelledByStudioEmails(tenantId: string, notices
           client_name: row.clientName,
           class_name: row.className ?? 'Your class',
           date: row.classStartsAt ? batch.when.format(row.classStartsAt) : '',
-          refund_line: row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : classRefundLine(n.returned),
+          refund_line:
+            row.source === 'classpass'
+              ? CLASSPASS_CANCEL_LINE
+              : classRefundLine(n.returned, packageEndedBy(row.packageExpiresAt, row.cancelledAt)),
         },
       })
     } catch (err) {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import {
+  FINANCE_TABS,
   NO_ENTITY,
   UNATTRIBUTED,
   createManualEntry,
@@ -11,10 +12,12 @@ import {
   fetchFinanceOverview,
   financeSearch,
   parseFinanceSearch,
+  parseFinanceTab,
+  payChangedTo,
   saveInstructorPay,
   type FinanceRow,
 } from "./finance";
-import { type Api } from "./api";
+import { ApiError, type Api } from "./api";
 
 const SG = "Asia/Singapore";
 
@@ -247,6 +250,39 @@ test("the filter and range write back so a reload or a shared link reads the sam
   );
   assert.equal(financeSearch({ needsPay: false, range: MONTH }), "?from=2026-10-01&to=2026-10-15");
   assert.equal(financeSearch({ needsPay: false, range: null }), "?from=&to=");
+});
+
+test("FIN-92 a bell link opens on Instructor pay, and a reload keeps the tab and the period", () => {
+  assert.equal(parseFinanceTab("?needs_pay=1&from=2026-09-01&to=2026-10-15"), "pay");
+  assert.equal(parseFinanceTab(""), "summary");
+  assert.equal(parseFinanceTab("?tab=profit"), "summary");
+  for (const tab of FINANCE_TABS) {
+    const written = financeSearch({ needsPay: false, range: MONTH, tab });
+    assert.equal(parseFinanceTab(written), tab);
+    assert.deepEqual(parseFinanceSearch(written, { from: "2020-01-01", to: "2020-01-02" }), { needsPay: false, range: MONTH });
+  }
+  assert.equal(parseFinanceTab(financeSearch({ needsPay: true, range: MONTH, tab: "pay" })), "pay");
+});
+
+test("FIN-86 the side of the money is sent when one is chosen", async () => {
+  const seen: { query?: unknown } = {};
+  await fetchFinance(spyApi(seen), SG, { side: "discounted", range: null });
+  assert.equal((seen.query as { side?: string }).side, "discounted");
+  await fetchFinance(spyApi(seen), SG, { side: "", range: null });
+  assert.ok(!("side" in (seen.query as object)));
+});
+
+test("PAYR-24 a pay edit sends the amount it was made against, and a refusal hands back the one stored", async () => {
+  const seen: { body?: unknown } = {};
+  await saveInstructorPay(spyApi(seen), row({ pay_sgd: 40 }), 50, 40);
+  assert.deepEqual(seen.body, { instructor_pay_sgd: 50, instructor_id: "i-1", expected_pay_sgd: 40 });
+  await saveInstructorPay(spyApi(seen), row({}), 50, null);
+  assert.equal((seen.body as { expected_pay_sgd: number | null }).expected_pay_sgd, null, "no amount yet is an answer too");
+
+  assert.equal(payChangedTo(new ApiError(409, { error: "pay_changed", current_pay_sgd: 65 })), 65);
+  assert.equal(payChangedTo(new ApiError(409, { error: "pay_changed", current_pay_sgd: null })), null);
+  assert.equal(payChangedTo(new ApiError(409, { error: "instructor_not_assigned" })), undefined);
+  assert.equal(payChangedTo(new Error("offline")), undefined);
 });
 
 test("what is written is read back unchanged", () => {

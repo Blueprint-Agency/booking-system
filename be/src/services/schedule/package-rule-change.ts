@@ -42,6 +42,8 @@ interface RuleCancellation {
   classId: string
   packageName: string
   creditsReturned: number
+  /** They went back to a package already over. */
+  packageEnded: boolean
 }
 
 /** The class's confirmed bookings the rule does not accept the payer of. */
@@ -113,6 +115,7 @@ export async function applyRuleChange(
       packageName: packageDisplayName(b.kind, b.catalogueName),
       // An Unlimited Plan spent nothing on it, so nothing went back.
       creditsReturned: done.result.refundFired ? (b.used ?? 0) : 0,
+      packageEnded: done.result.packageEnded === true,
     })
   }
   return { cancellations, promotions }
@@ -150,7 +153,7 @@ export async function sendRuleCancelledEmails(tenantId: string, cancellations: r
           class_name: row.className,
           date: date.format(row.startsAt),
           package_name: c.packageName,
-          refund_line: classRefundLine(c.creditsReturned),
+          refund_line: classRefundLine(c.creditsReturned, c.packageEnded),
         },
       })
     } catch (err) {

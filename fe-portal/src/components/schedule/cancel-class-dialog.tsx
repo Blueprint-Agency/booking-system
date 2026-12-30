@@ -12,7 +12,13 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { StaffRole } from "@/lib/class-seats";
 import { formatDate, formatTime } from "@/lib/formatters";
-import { cancelClass, classCancelErrorMessage, classCancelLines } from "@/lib/schedule";
+import {
+  cancelClass,
+  checkedInCancelLines,
+  checkedInRefusal,
+  classCancelErrorMessage,
+  classCancelLines,
+} from "@/lib/schedule";
 
 export interface CancellableClass {
   id: string;
@@ -41,10 +47,14 @@ export function CancelClassDialog({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set once the backend refuses because people are checked in: the next press
+  // is staff cancelling anyway, having been told how many.
+  const [checkedIn, setCheckedIn] = useState<number | null>(null);
   const needsReason = role === "instructor";
 
   function close() {
     setReason("");
+    setCheckedIn(null);
     setError(null);
     onClose();
   }
@@ -54,16 +64,15 @@ export function CancelClassDialog({
     setBusy(true);
     setError(null);
     try {
-      if (needsReason) {
-        await api.post(`/portal/instructor/schedule/classes/${target.id}/cancel`, { reason: reason.trim() });
-      } else {
-        await cancelClass(api, target.id);
-      }
+      await cancelClass(api, target.id, { role, reason: reason.trim(), checkedIn });
       toast.success(`${target.label} cancelled`);
       setReason("");
+      setCheckedIn(null);
       await onCancelled();
     } catch (err) {
-      setError(classCancelErrorMessage(err, timezone));
+      const refused = checkedInRefusal(err);
+      if (refused) setCheckedIn(refused);
+      else setError(classCancelErrorMessage(err, timezone));
     } finally {
       setBusy(false);
     }
@@ -100,6 +109,13 @@ export function CancelClassDialog({
           />
         </div>
       )}
+      {checkedIn !== null && (
+        <div role="alert" className="mt-4 space-y-1 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-ink">
+          {checkedInCancelLines(role, checkedIn).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      )}
       {error && (
         <div role="alert" className="mt-3 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
           {error}
@@ -115,7 +131,7 @@ export function CancelClassDialog({
           disabled={busy || (needsReason && reason.trim().length === 0)}
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          Cancel class
+          {checkedIn === null ? "Cancel class" : "Cancel anyway"}
         </Button>
       </DialogFooter>
     </Dialog>

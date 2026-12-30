@@ -33,7 +33,7 @@ the freeze — decisions 11 and 12 are fixed **in Mindbody**, so they have to be
 
 | # | Decision | What the studio provides | Default if they have no view |
 |---|---|---|---|
-| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`). Optionally its Business details, which its Receipts print (`answers.json` `studio.businessDetails`: `businessName`, `registrationNumber`, `address`, `footer`, `receiptPrefix`), and its logo (`studio.logoUrl`: where the picture is hosted). Both are read by a first import only: a **replace** keeps what the studio has, so change them on the portal's Business details page | — (required); a Business detail or logo not given leaves the studio's own as it is |
+| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`). Optionally its Business details, which its Receipts print (`answers.json` `studio.businessDetails`: `businessName`, `registrationNumber`, `address`, `footer`, `receiptPrefix`), and its logo (`studio.logoUrl`: where the picture is hosted). Business details are read by a first import only, and the logo also by a **replace** of a studio with none: otherwise a replace keeps what the studio has, so change them on the portal's Business details page | — (required); a Business detail or logo not given leaves the studio's own as it is |
 | 2 | Locations | Name, address, phone for each | — (required) |
 | 3 | Rooms | Which Mindbody room spellings are one Room; capacity of each; which "rooms" are really off-site venues | Off-site venues dropped from Rooms |
 | 4 | Class capacity | Seats per class, per Room, with exceptions per class name | Room capacity |
@@ -153,9 +153,11 @@ date range is computed from the run date:
 | Sales (Detail, Accrual; Reports → Sales), one `.xlsx` | history cutoff → today: each sale's payment method |
 | Class Waitlists (scraped: no report has it), one `.xlsx` | every class after the download on the Staff Schedule above: who waits on it, in order |
 
-Birthdays, addresses, emergency contacts, client notes and waiver status are in **no** Mindbody
-report: they come, if at all, from a client data export requested from Mindbody, by hand. The
-transform does not read them.
+A birthday comes across from Schedule at a Glance or Retention Management, where a member has a real
+one (`1/1/1900` is Mindbody's blank). An address is in the Mailing List and is **not** imported: the
+platform keeps one only as Billing details, which the member confirms, so the preflight counts them.
+Emergency contacts, client notes and waiver status are in **no** report: they come, if at all, from a
+client data export requested from Mindbody, by hand. The transform does not read them.
 
 **Sales: how each sale was paid.** None of the Clients or Staff reports records a sale's payment
 method. Reports → Sales → **Sales** (`/Report/Sales/Sales`) does, and the download fetches it as
@@ -348,7 +350,19 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   live or past, keeps the Location named by the option they bought (`optionHome`); a member
   holding both keeps two plans, one per Location. `transform` refuses a live holding whose option is not listed. `kind:
   "access_pass"` is no catalogue row: beside an Unlimited Plan homed elsewhere it becomes that
-  plan's Cross-Location Add-On, and alone it is listed in the preflight.
+  plan's Cross-Location Add-On, and alone it is listed in the preflight. A member with several plans
+  has each pass on the plan it runs beside (the one its days overlap most), at that pass's own price
+  from the register. A pass no plan runs beside is listed with its money, and so is one paid for at
+  the Location the plan is already homed at: ask the studio which Location was meant.
+- **An option that books no class** (`classes: false`) is a course, a workshop with no day in
+  Mindbody, or an event's ticket. A package here books any class, so nobody arrives holding one:
+  its sales are past purchases, in their own months, and whoever still holds one is listed under
+  **DECIDE FIRST**, to be given their place by hand. `fill` flags a held option where nothing sold
+  under its service category paid for visits on more than 7 days ever, nor for any in the last 90
+  (it prints them); one that does book classes needs `"classes": true` in the starter.
+- **Credits left on a purchase that has expired** are still counted in Visits Remaining. They are not
+  carried over: the register says which purchase each is on. The preflight names the member, how many
+  and when they expired, for the studio to honour by hand or not.
 - **Live packages** come from Visits Remaining (Detail): something left, and not expired on the
   day of `asOf`. The balance is the report's *Unbooked*. A member may hold any number at once, in
   either Family, as they could in Mindbody: every one Mindbody had started by `asOf` runs, beside
@@ -374,11 +388,42 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   here runs forever: it does not come across, and is listed in the preflight instead of vanishing.
   Visits Remaining leaves some live purchases out altogether (a plan started the day before the
   download, one bought to start later) that Pricing Option Expirations still has: a live
-  purchase of something the member holds nothing of in Visits Remaining comes across from that
+  purchase of something the member holds nothing **live** of in Visits Remaining comes across from that
   register instead, its credits all counted as booked ahead so the imported bookings settle its
-  balance. A holding filed under a `workshopCategories` service category is a place on a workshop
+  balance. Where members share the register row's name and phone, the client id on its sale, at its
+  own price, says whose it is. A holding filed under a `workshopCategories` service category is a place on a workshop
   or retreat, never a package, even where the catalogue did not skip its option: it is listed in
   the preflight, never a package beside a member's plan.
+- **When a live package was sold.** Finance files a package's money on `purchased_at`, so a live
+  package, and a trial already spent, is dated on the **sale it came from** (Big Spenders), not on
+  the day it starts: a plan renewed ahead is sold months before then. Only the date is the sale's.
+  When the package runs and ends stays Mindbody's. The sale is found as a past purchase's is, below;
+  each purchase of a split holding has its own, and a holding that stays combined is dated on its
+  first. That sale is then on no past package, so it is counted once. Where no sale is found the
+  package is dated on the day it started, or, if it has not started, on the download. The preflight
+  names each paid one, and each one dated on the download: find those sales in Mindbody by hand.
+  A live package still gets no Purchase, so Finance shows no method for it. A Cross-Location Add-On
+  has no date of its own, so it is on its plan's.
+- **Finance against the Sales report.** `transform` prints, and writes in the preflight and in
+  `<studio>.expected.json` (`salesByMonth`), a table by month: what the Sales report says was sold
+  (Big Spenders where it was not downloaded), what of it is left out, what is in Finance with no sale
+  found, Add-Ons and other differences, and so what Finance should show. It is counted from the
+  sales, not from the archive (`transform/sales-check.ts`), so a package filed in the wrong month or
+  a sale counted twice does not agree with itself. Such a month is marked **WRONG** in the preflight,
+  and `verify` fails on it even where the studio matches its archive. A large "Left out" or "No sale
+  found" is not a failure, but read it: each is itemised in the preflight.
+- **Terms nobody confirmed.** Where the reports give an option no length or number of credits, `fill`
+  writes the answers' `defaults`, and they then read like any other. The preflight names every package
+  whose length no purchase in Mindbody ever ran, with the length Mindbody most often gave it, and every
+  one whose credits no report shows. Settle those on sale before the import. It also counts members
+  with no creation date, who are shown as joined on the download day.
+- **Retired options.** Mindbody drops an option the studio stopped selling from Pricing Option
+  Expirations, but not from Visits Remaining or the sales. `fill` adds each as a `legacy` entry, never
+  on sale, with the terms it was held on, so its sales and the visits it paid for come across. One only
+  the sales know is added where a visit was paid from it or its name says it is a package. One held
+  under a `workshopCategories` category is `skip`. So an older config has to be filled again.
+- **A client id Mindbody replaced.** Big Spenders can link a sale to an id no member has. The Sales
+  report's Client ID for that same sale number then says whose it is, and the preflight counts them.
 - **The timetable to come** is every class on the all-teachers Staff Schedule ("Scheduled")
   that starts after `asOf`, whether or not anybody booked it. Its Class Type, Room and Location
   are matched through the config (`classTypes[].mindbodyNames`, `rooms[].mindbodyNames`,
@@ -459,7 +504,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   options: one `kind: 'workshop'` booking each, at the tier they bought, with `amount_paid_sgd` =
   what they paid — so it shows in the member's workshops and in Finance as workshop money on the
   day it was **sold**: the first Big Spenders sale of one of its options since the category last
-  ran. A place with no such sale is dated on `asOf`, and counted in the preflight. Several holdings (a deposit and its balance, a twin place and a top-up to a
+  ran. A place with no such sale is dated on `asOf`, and named in the preflight with its money. Several holdings (a deposit and its balance, a twin place and a top-up to a
   single) are one booking whose amount is their sum, at the **dearest** tier held, because a top-up
   is what moves a member up; holding two tiers is a preflight line. A place is not a package, so
   no `client_packages` row is written for it and it is not listed as "not migrated"; a workshop
@@ -486,6 +531,21 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   and not a Manual Payroll Entry, so Instructor Pay adds up to the same total. `verify` counts a
   workshop's pay on its first day, as Payroll does, and names a past attendee lost on the way in
   by member and by workshop.
+- **A past workshop the Staff Schedule has dropped** takes its days, and who came, from Schedule at a
+  Glance (`transform/roster-workshops.ts`), by the class names in the entry's `classNames`. `fill`
+  proposes one only where it can be nothing else: the class is not on the Staff Schedule and is not PT,
+  and either the members on it are exactly those who hold a place under the category, or every visit
+  to it was paid for by an option of the category, whose options paid for visits on 7 days at most. A
+  category the answers call no workshop (`notWorkshopCategories`) stays one of classes. An option also
+  used on a workshop still on the Staff Schedule is a room type of both, and each sale is on one place.
+- **Two places for one member.** On a workshop to come, a room type bought twice, each time at its full
+  price and neither returned, is two places, each dated on its own sale. The preflight asks the studio
+  who the second is for. The platform itself sells a member one place per workshop, so a second can
+  only arrive this way.
+- **Money against a workshop that does not come across** opens the preflight, as **DECIDE FIRST**:
+  what was sold and what was returned, for an entry with `migrate: false` or one with no day to
+  import. A retreat whose every place was given back has no holding left, so its sales are found by
+  its name. `transform` prints the same lines. Whether to bring it is the studio's decision.
 - Every Workshop seats at least its confirmed places: `capacity_online` is raised to that count
   where the config's is lower. A Workshop still to come whose capacity is its places is sold out to
   members until an admin raises it.
@@ -494,7 +554,9 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   window. Its payroll still arrives, as Manual Payroll Entries.
 - **Class Series** are proposed by `starter` from the timetable's recurring pattern: what ran at
   the same weekday, time, Room and name in each of the four weeks up to `asOf`, taught by the
-  latest week's own teacher (not a substitute). A slot that stopped is not proposed. A person
+  latest week's own teacher (not a substitute). A slot that stopped is not proposed. `fill` reads them
+  again from the download it is filling for, so an old starter's timetable is not carried forward, and
+  keeps a person's `migrate` on a slot that still runs. A person
   sets `migrate` on each; a confirmed one is written as a series whose imported classes are
   linked to it and whose last date is the last class that came across — or, where none is still
   to come (the published timetable runs only days past the download), its last class before
@@ -525,8 +587,11 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   `check_ins` row (manual, by the owner), *absent* or *no-show* is `no_show`/`forfeited`, a
   *late cancel* is `cancelled`/`forfeited` with a `cancellations` row, a seat the studio never
   marked comes across `confirmed` with its check-in still pending, and an **early cancellation is
-  not imported** — it is a booking nobody kept and nobody was charged for. The visit's pricing
-  option names the package that paid for it, and only where that package came across. Past PT is
+  not imported** — it is a booking nobody kept and nobody was charged for. Where a member has two
+  roster rows at one minute, each class takes its own, and two on one class are the one they came to.
+  The visit's pricing option names the package that paid for it, and only where that package came
+  across: the one whose run covers the day, else one already sold and not yet ended (pausing a plan
+  moves its start in Mindbody). Past PT is
   the future-PT shape with the request `attended` or `cancelled_after_scheduled`.
 - An imported late cancel inside the **current cancellation cycle** is written with source
   `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
@@ -539,16 +604,22 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   joined to the pricing-option register row it created (a member it could be by name and phone,
   the same option, the latest sale on or before the row's activation, its own price first), which
   lends it its expiry; a line the register never lists (a day pass, a promo bundle) runs its
-  validity from the sale date. A line whose register row is still live at the download — something
-  left *and* not expired — already came across as a package. Every other line is an inactive
+  validity from the sale date. A sale paid two ways is a line per payment in Big Spenders and one
+  register row, joined where the lines add up to its price. One item paid in parts is one package at
+  the whole price, by the item's own total in the Sales report; two items on one sale stay two. A purchase whose start the desk put back
+  to before its sale is joined to the sale at its price inside its run. A line a live package or a
+  spent trial already carries is not written again. One the register still calls live — something
+  left *and* not expired — that no package took is a preflight line naming the member, to add by hand.
+  Every other line is an inactive
   `client_packages` row dated on its **sale date**, at its sale Location where the platform holds
   one (an Unlimited Plan's Home Location). **List Price is what was paid**, plus what a promotion
   took off it (Promotions, Detail, joined by sale number) — so only a real promotion shows a
   discount — and a $0 package is **Complimentary** unless it is a Trial the catalogue sells for
   money. **Anything that cannot be placed** — an item in no catalogue entry, a workshop place, a
   client not in the member list — is counted in the preflight with its money, never guessed.
-  A past *trial* for a member who already came across holding one cannot come across — a member
-  may hold only one trial ever — so the money it took is a preflight line instead.
+  A second *trial* for a member who already came across holding one cannot come across — a member
+  may hold only one trial ever — so the money it took is a preflight line instead. A spent trial with
+  one sale carries that sale's price, since Visits Remaining often shows a used-up one at 0.
 - A **return** (quantity −1) is a Refund on the past purchase it reverses (the same member and
   option, sold no later than the return, the same amount first). It is written as a
   provider-less Purchase closed as refunded on the day of the return (`purchases.refunded_at`),
@@ -589,7 +660,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   the download where the cap could have left somebody out.
 - A past visit points at the package that paid for it only where the attendance report's pricing
   option is one the member's own history or live holdings actually hold, and where that holding's
-  run covered the day. Anything else and the seat names no package: a wrong package would read
+  run covered the day, or it was already sold and had not ended. Anything else and the seat names no package: a wrong package would read
   worse than none.
 - History is never a refusal. A class name nobody teaches any more, a room that closed, a teacher
   left out of the config: each is a preflight line and its classes stay behind, so a studio can
@@ -610,7 +681,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   them from the portal's staff page, which extends the link.
 - The import keeps the Tenant's branding. The archive says nothing of a theme, copy or mail-from,
   and whatever the super portal gave the Tenant stays. A first import writes the display name,
-  reply-to, logo and Business details the config gives; a replace writes none of them.
+  reply-to, logo and Business details the config gives; a replace writes none of them, except the
+  logo where the studio has none.
 - The email links are built from the config's `originPatterns`. A config whose patterns name
   `localhost` (or `127.x`) is refused unless `transform` is given `--local`, so a zip built
   with the local config cannot reach staging or production with links to the operator's machine.
@@ -619,8 +691,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   many cancels were on the wrong side of it; with no early or no late self-cancel, the config's
   own value stands. `studio.mailReplyTo`, `studio.emailFooter`,
   `studio.logoUrl` and `studio.businessDetails` come from `answers.json`. A logo uploaded
-  in the portal is one Tenant's file: an import into another Tenant (staging, a new studio) leaves
-  it out, the preflight says so, and it is uploaded there by hand.
+  in the portal is one Tenant's file, gone when that Tenant is deleted: an import into another Tenant
+  (staging, a new studio) copies the picture into that Tenant's own folder
+  (`services/tenants/logo.ts`). It is read from the backend's own bucket, never fetched from an
+  address, so it works between environments that share one: staging and production do
+  (`deployment.md`). Where the address is not on this backend's `R2_PUBLIC_URL`, or storage is not
+  set up or fails, the import goes ahead and its summary says to upload the logo by hand.
 - Same reports + same config + same Tenant id → the same zip, byte for byte. Row ids are
   UUID v5 of the Tenant id and the Mindbody key; invitation tokens are keyed by the config's
   `secret`, which `starter` writes once at random.
@@ -637,7 +713,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   is optional too: with it a past late cancel carries the time it really happened and who made
   it (the member or ClassPass → `client`, anyone else → `admin`); without it the cancel is dated
   at the class's start. Sales (Detail Accrual, optional) is read for each past purchase's payment
-  method. Class Waitlists (scraped, optional to the transform, required of a cutover download) is
+  method and for each month's total. Class Waitlists (scraped, optional to the transform, required of a cutover download) is
   read for who is waiting on each future class.
 - Payroll pays past PT as well as classes: a past PT session's Instructor Pay is what payroll
   paid for that appointment. One with no payroll line whose visits Mindbody marked **not staff
@@ -656,11 +732,15 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   purchase's price rather than the report's combined total.
 - Balances are Mindbody's Unbooked. Credits Mindbody set aside for future bookings that do not
   come across (the roster was not downloaded far enough ahead) are given back to the member's
-  package and named in the preflight, rather than lost.
+  package and named in the preflight, rather than lost. A credit a visit yesterday or today used is
+  not one of them: Mindbody takes it off Unbooked at once and off Remaining only overnight.
 - Phones are stored E.164 (`+65…`), as the member sign-up writes them, formatted with the
   member's Country in the Mailing List (`defaultCountry` where it is blank). Mindbody's dummy
-  phone is empty; a number that cannot be formatted is imported empty and listed in the
-  preflight. Proposed Validity counts both the activation and the expiry day. The transform can be pointed at the whole download
+  phone is empty. A number that Country does not fit is read as another country's only where it can be
+  nothing else (a Singapore number on a profile left at Mindbody's default Country, a foreign mobile
+  with its code and no `+`), and each is listed with what it became. Eleven digits that are as good a
+  Chinese mobile as an American number are neither. Any other number that cannot be
+  formatted is imported empty and listed in the preflight. Proposed Validity counts both the activation and the expiry day. The transform can be pointed at the whole download
   folder: every other report and view in it is left alone.
 - `starter` names the Locations what the timetable calls them (oldest first, matched to the
   numbers Retention Management prints) and proposes each Room at the Location it holds most
@@ -759,7 +839,7 @@ rehearsal passed and the preflight has been answered.
    keeps it, and their second factor; a person new in this build gets a login with no password, as
    on a first import. **Anyone not in the new build loses their login on the Tenant** — an account
    registered on it by hand for a test included — with its password and sessions.
-   Branding, settings, payment account, PayNow settings, ClassPass address and status are left as they were: a replace never opens a
+   Branding, settings, payment account, PayNow settings, ClassPass address and status are left as they were (a studio with no logo takes the archive's): a replace never opens a
    suspended Tenant, so reactivate it by hand if that is the next step. From a script, the same
    is `POST /api/v1/platform/tenants/<id>/import` with `mode=replace` and `confirm_slug=<slug>`
    beside the `archive` file.

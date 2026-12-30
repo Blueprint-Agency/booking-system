@@ -5,6 +5,7 @@ import { Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/compo
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
@@ -19,7 +20,8 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
-import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
+import { PAY_OPTIONAL_HINT, payOrNull, payProblem } from "@/lib/pay";
 import {
   InstructorOption,
   useInstructorsOnLeave,
@@ -32,7 +34,7 @@ import {
   ptScheduleProblem,
   ptSlotEnd,
   ptSlotStart,
-  ptSlotTime,
+  ptSlotLabel,
 } from "@/lib/pt-requests";
 import { ScheduleNoteField } from "@/components/pt-requests/schedule-note-field";
 
@@ -212,20 +214,19 @@ export function ScheduleFromRequestDialog({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!api || partnerBlocked || saving) return;
-    const problem = ptScheduleProblem({ instructorId, locationId, roomId }, role);
+    const problem = ptScheduleProblem({ instructorId, locationId, roomId }, role) ?? payProblem([instructorPay]);
     if (problem) {
       setErr(problem);
       return;
     }
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+    if ([startTime, endTime].some((t) => Number.isNaN(atLocalTime(timezone, date, t).getTime()))) {
       setErr("Pick a valid date and time.");
       return;
     }
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setErr(END_BEFORE_START);
       return;
     }
     setSaving(true);
@@ -235,8 +236,8 @@ export function ScheduleFromRequestDialog({
       const placeAndTime = {
         location_id: locationId,
         room_id: roomId,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+        starts_at: times.startsAt.toISOString(),
+        ends_at: times.endsAt.toISOString(),
         // Only with a time the member did not propose: a note typed and then
         // left behind by picking one of their slots is not sent.
         note: offProposal ? ptNoteOrNull(note) : null,
@@ -340,7 +341,7 @@ export function ScheduleFromRequestDialog({
                 }}
                 className="min-h-9 rounded-full border border-border bg-card px-2.5 py-1 text-xs hover:border-accent/40 sm:min-h-0"
               >
-                {s.proposed_date} · {ptSlotTime(s)}
+                {ptSlotLabel(s)}
               </button>
             ))}
           </div>
@@ -422,14 +423,10 @@ export function ScheduleFromRequestDialog({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pt-instructor-pay">Instructor pay (S$) · optional</Label>
-            <Input
+            <PayInput
               id="pt-instructor-pay"
-              type="number"
-              min={0}
-              step="0.01"
-              inputMode="decimal"
               value={instructorPay}
-              onChange={(e) => setInstructorPay(e.target.value)}
+              onChange={setInstructorPay}
               aria-describedby="pt-instructor-pay-hint"
             />
             <p id="pt-instructor-pay-hint" className="text-xs text-muted">

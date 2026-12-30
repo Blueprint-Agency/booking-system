@@ -3,7 +3,7 @@
 // leave calendar. Presentation only: nothing here decides anything. Every rule
 // (balance, backdating, clashes, half-day boundary) lives in the backend.
 
-import { formatPlainDay } from "./formatters";
+import { formatDateTime, formatPlainDay } from "./formatters";
 import { permissionRefusal } from "./access-refusal";
 import { ApiError } from "./api";
 
@@ -131,6 +131,24 @@ export function formatLeaveDayRange(from: string, to: string): string {
     ? formatLeaveDay(from)
     : `${formatLeaveDay(from)} – ${formatLeaveDay(to)}`;
 }
+
+/** A session an instructor is still on over the days they asked for. */
+export interface HeldSession {
+  id: string;
+  title: string;
+  starts_at: string;
+}
+
+/** The sessions a `leave_clash` refusal names; none for any other refusal. */
+export function clashingSessions(err: unknown): HeldSession[] {
+  if (!(err instanceof ApiError)) return [];
+  const body = err.body as { error?: string; sessions?: HeldSession[] } | null;
+  return body?.error === "leave_clash" ? (body.sessions ?? []) : [];
+}
+
+/** "Vinyasa, Tue 5 Jan, 7:00pm", on the studio's clock. */
+export const heldSessionLine = (timezone: string, s: HeldSession): string =>
+  `${s.title}, ${formatDateTime(timezone, s.starts_at)}`;
 
 /** The backend's refusals carry the sentence to show; fall back only if one doesn't. */
 export function leaveErrorMessage(err: unknown, fallback: string): string {

@@ -91,6 +91,8 @@ export function classSeatsJson(d: ClassDetail) {
       booking_id: b.bookingId,
       client: b.client,
       credits_used: b.creditsUsed,
+      // Set when the class was cancelled with them checked in.
+      checked_in_at: b.checkedInAt?.toISOString() ?? null,
       ...staffCancellationJson(b.cancellation),
     })),
     waiting: d.waitlist.length,
@@ -110,6 +112,8 @@ export function classSeatsJson(d: ClassDetail) {
             : { status: 'cannot_pay', reason: w.paymentStatus.reason },
       // What Add to class would spend; null when no package can pay.
       credits_to_spend: w.creditsToSpend,
+      // Add to class refuses them `client_blocked`.
+      blocked: w.blocked,
     })),
   }
 }
