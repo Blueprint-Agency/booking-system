@@ -30,6 +30,7 @@ import {
 } from '../../db/schema/schedule'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { bookings } from '../../db/schema/bookings'
+import { staffUsers } from '../../db/schema/identity'
 import { loadTenantById } from '../tenants/tenants'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { assertRoomInLocation } from './room-conflicts'
@@ -328,7 +329,31 @@ async function planExtend(
     excluded: excludedDates,
     timezone,
   }).filter(o => o.startsAt > now && !taken.has(o.date))
+  if (occurrences.length > 0) await refuseGoneInstructors(tenantId, series, tx)
   return { template: series, occurrences, lastDate, excludedDates }
+}
+
+/**
+ * Nobody no longer teaching here is put on new classes. `ensureInstructors`
+ * refuses them too, but only on the commit and without a name, and a series has
+ * no other instructor to pick.
+ */
+async function refuseGoneInstructors(tenantId: string, series: SeriesTemplate, tx?: Tx): Promise<void> {
+  const ids = [series.mainInstructorId, ...series.supportingInstructors.map(s => s.instructorId)]
+  const people = await exec(tx)
+    .select({ name: staffUsers.name, status: staffUsers.status, role: staffUsers.role, deletedAt: staffUsers.deletedAt })
+    .from(staffUsers)
+    .where(and(eq(staffUsers.tenantId, tenantId), inArray(staffUsers.id, ids)))
+    .orderBy(staffUsers.name)
+  const gone = people.filter(p => p.role !== 'instructor' || p.deletedAt !== null || p.status === 'archived')
+  if (gone.length === 0) return
+  const names = gone.map(p => p.name || 'An instructor').join(' and ')
+  const back = gone.every(p => p.role === 'instructor' && p.deletedAt === null) ? 'Unarchive them on the Staff page, or end' : 'End'
+  throw new BadRequestError('invalid_instructor_id', {
+    message:
+      `${names} ${gone.length > 1 ? 'no longer teach' : 'no longer teaches'} here, so this series can’t be extended. ` +
+      `${back} this series and start a new one with another instructor.`,
+  })
 }
 
 // ---------------------------------------------------------------------------

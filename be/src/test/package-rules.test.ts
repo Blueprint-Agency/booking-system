@@ -533,6 +533,32 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     assert.equal(waiting?.status, 'waiting', 'the skipped member keeps their place')
   })
 
+  test('WTL-60 one save that raises the online seats and changes the rule books no more members than the class holds', async () => {
+    assert.equal((await setFlag(one, true)).status, 200)
+    const classId = await addClass(one, { capacity_online: 1, capacity_waitlist: 3 })
+    const [refused, extra, first, second] = [await member(one), await member(one), await member(one), await member(one)]
+    await holds(one, refused, one.promo)
+    for (const who of [extra, first, second]) await holds(one, who, one.mat)
+    await expectStatus(await book(refused, classId), 201)
+    const overbooked = await expectStatus(
+      await send('POST', one.admin.headers, `/api/v1/portal/admin/schedule/classes/${classId}/bookings`, {
+        client_id: extra.clientId,
+        overbook: true,
+      }),
+      201,
+    )
+    assert.equal(overbooked.seat, 'overbook')
+    for (const who of [first, second]) {
+      await expectStatus(await send('POST', who.headers, `/api/v1/me/waitlist/classes/${classId}`), 201)
+    }
+
+    await expectStatus(await editClass(one, classId, { capacity_online: 2, package_rule: rule('except', [one.promo]) }), 200)
+
+    assert.equal((await bookingsOn(refused, classId))[0]?.state, 'cancelled')
+    assert.equal((await bookingsOn(first, classId))[0]?.state, 'confirmed', 'one seat beside the overbooked member')
+    assert.equal((await bookingsOn(second, classId)).length, 0)
+  })
+
   test('NTF-75 one save that moves a class and changes its rule tells who was booked that it moved, and who it promotes only that they are booked', async () => {
     assert.equal((await setFlag(one, true)).status, 200)
     const classId = await addClass(one, { capacity_online: 2, capacity_waitlist: 3 })

@@ -2,6 +2,7 @@ import { and, eq, gt, gte, lt, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
+import { resetEarlyCheckIns } from '../bookings/check-in'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
@@ -473,6 +474,7 @@ export async function updateClass(
     // it promotes is booked for the new time. This is the one place a class's
     // start time changes. A ClassPass booking is ClassPass's to cancel.
     if (movesStart) {
+      await resetEarlyCheckIns(tx, tenantId, { kind: 'class', id, from: existing.startsAt, to: newStartsAt }, actorStaffId)
       await tx
         .update(bookings)
         .set({ classMovedAt: now })
@@ -507,10 +509,13 @@ export async function updateClass(
 
     // More online seats go to the line first, by the rules a freed seat follows
     // (spec-waitlist.md §7). After everything else the edit changes: whoever is
-    // booked is booked for the class as it now stands.
+    // booked is booked for the class as it now stands. Never past attendance
+    // capacity: members in buffer and overbook seats are in the room too.
     const promotions = [
       ...(ruleChange?.promotions ?? []),
-      ...(row.capacityOnline > existing.capacityOnline ? await promoteFromWaitlist(tx, tenantId, id, now) : []),
+      ...(row.capacityOnline > existing.capacityOnline
+        ? await promoteFromWaitlist(tx, tenantId, id, now, { withinAttendance: true })
+        : []),
     ]
 
     // The instructors are told when someone else moved the class or changed who teaches it.

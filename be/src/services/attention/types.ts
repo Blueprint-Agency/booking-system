@@ -99,6 +99,8 @@ export interface ProviderItem {
    * page lists them: opening the row lists them in the panel (`lines`).
    */
   lines?: number
+  /** On a dismissable kind, a row that is not itself dismissable: `isOpen` refuses it too. */
+  notDismissable?: boolean
   /** What to call the row inside that list, where the heading already says the situation: "Vinyasa". */
   lineTitle?: string
 }

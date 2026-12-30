@@ -17,7 +17,9 @@ import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
+import { clientPackages } from '../../db/schema/packages'
 import type { RefundOutcome } from '../../db/enums'
+import { packageEndedBy } from '../bookings/refund-outcome'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
@@ -46,6 +48,8 @@ export async function sendStudioCancelledBookingEmail(
         kind: bookings.kind,
         source: bookings.source,
         used: bookings.creditsOrSessionsUsed,
+        cancelledAt: bookings.cancelledAt,
+        packageExpiresAt: clientPackages.expiresAt,
         clientId: clients.id,
         clientName: clients.name,
         clientEmail: clients.email,
@@ -56,6 +60,7 @@ export async function sendStudioCancelledBookingEmail(
       })
       .from(bookings)
       .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+      .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
       .leftJoin(classes, eq(classes.id, bookings.classId))
       .leftJoin(classTypes, eq(classTypes.id, classes.classTypeId))
       .leftJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
@@ -77,7 +82,14 @@ export async function sendStudioCancelledBookingEmail(
         title: isClass ? (row.className ?? 'Your class') : row.ptInstructorName || 'your instructor',
         date: startsAt ? (await sessionTimeFormat(tenantId)).format(startsAt) : '',
         refund_line:
-          row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : studioCancelLine(row.kind, input.refundOutcome, row.used ?? 0),
+          row.source === 'classpass'
+            ? CLASSPASS_CANCEL_LINE
+            : studioCancelLine(
+                row.kind,
+                input.refundOutcome,
+                row.used ?? 0,
+                isClass && packageEndedBy(row.packageExpiresAt, row.cancelledAt),
+              ),
       },
     })
   } catch (err) {
@@ -141,7 +153,8 @@ function movedClassCancelLine(classMovedAt: Date | null, startMoved: boolean): s
  * email gives the time and place as they now are, the only ones they were booked
  * for. Everyone who was in its waitlist and still is gets the same email, saying
  * they may leave the line: a spot that opens would book them into the new time.
- * A ClassPass booking's or waiting entry's member is not told: they are
+ * One the studio has blocked or removed since they joined is not told: the line
+ * passes them over. A ClassPass booking's or waiting entry's member is not told: they are
  * ClassPass's, as on a waitlist promotion. An edit that moved
  * nothing a member sees (the room, the capacity, the instructor) sends
  * nothing. One member's failure does not stop the rest.
@@ -183,6 +196,10 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
           inArray(waitlistEntries.id, [...before.waitlistEntryIds]),
           eq(waitlistEntries.status, 'waiting'),
           isNull(waitlistEntries.classpassReservationId),
+          // Blocked since they joined: they can't sign in to leave the line, nor
+          // be booked from it (`blockedMember`).
+          eq(clients.status, 'active'),
+          isNull(clients.deletedAt),
         ),
       )
     const isBooked = new Set(booked.map(m => m.clientId))

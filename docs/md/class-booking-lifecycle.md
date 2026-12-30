@@ -192,7 +192,8 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
    A class that has ended is refused `409 class_completed`. One that has **started with members
    checked in** is refused `409 class_has_check_ins { message, checked_in }` until the request
    carries `allow_checked_in: true`: the dialog first says how many are checked in, that they get
-   their credits back, and that the instructor is not owed for a cancelled class. The same holds
+   their credits back, and that the instructor is not owed for a cancelled class. It sends the number it
+   showed (`checked_in`), and with more checked in since is refused again with the new one. The same holds
    for the main instructor's own cancel.
 2. Set `lifecycle='cancelled'`, `cancelled_at`, `cancelled_by_staff_id`.
 3. For each `confirmed` booking:

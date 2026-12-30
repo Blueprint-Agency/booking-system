@@ -159,8 +159,8 @@ test("CXL-84 cancelling a started class with people checked in says how many, th
   await cancelClass(api, "c1", { role: "instructor", reason: "unwell", checkedIn: 3 });
   assert.deepStrictEqual(sent, [
     ["/portal/admin/schedule/classes/c1/cancel", {}],
-    ["/portal/admin/schedule/classes/c1/cancel", { allow_checked_in: true }],
-    ["/portal/instructor/schedule/classes/c1/cancel", { reason: "unwell", allow_checked_in: true }],
+    ["/portal/admin/schedule/classes/c1/cancel", { allow_checked_in: true, checked_in: 3 }],
+    ["/portal/instructor/schedule/classes/c1/cancel", { reason: "unwell", allow_checked_in: true, checked_in: 3 }],
   ]);
 });
 

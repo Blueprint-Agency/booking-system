@@ -18,7 +18,15 @@ import { ptSessionDetailJson } from '../pt-session-detail'
 import { plainDate } from '../../../shared/plain-date'
 import { classSeriesCreateRoutes, explainSeries, previewJson, seriesRow } from '../class-series'
 import { dateTime } from '../../../shared/date-time'
-import { idParam, paySgdSchema, supportingInstructorSchema, toAssignments } from '../parse'
+import {
+  cancelAnyway,
+  cancelAnywayFields,
+  idParam,
+  optionalBody,
+  paySgdSchema,
+  supportingInstructorSchema,
+  toAssignments,
+} from '../parse'
 import { timetableRoutes } from '../timetable-read'
 
 /**
@@ -127,11 +135,10 @@ const app = new Hono()
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')
     // The body is optional: a cancel nobody has to be asked about sends none.
-    const body: { allow_checked_in?: unknown } | null = await c.req.json().catch(() => null)
-    const allowCheckedIn = body?.allow_checked_in === true
-    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId, allowCheckedIn })
+    const body = await optionalBody(c, z.object(cancelAnywayFields))
+    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId, ...cancelAnyway(body) })
     c.set('auditTarget', { table: 'classes', id })
-    if (allowCheckedIn) c.set('auditDetail', { allow_checked_in: true, checked_in: res.checkedInCount })
+    if (body.allow_checked_in)c.set('auditDetail', { allow_checked_in: true, checked_in: res.checkedInCount })
     return c.json({ total_bookings: res.totalBookings, refunded_count: res.refundedCount })
   })
   .post('/workshops/:id/cancel', zValidator('param', idParam), async c => {

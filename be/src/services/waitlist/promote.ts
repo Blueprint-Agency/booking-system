@@ -21,7 +21,7 @@ import type { Tx } from '../schedule/roster'
 import { bookClassPassEntry, holdsSeat, lockClass, payAndBook } from '../bookings/book'
 import { lockMemberTime } from '../bookings/member-time'
 import { lockPackages } from '../packages/ledger'
-import { countSeats } from '../bookings/seats'
+import { attendanceCapacity, countSeats } from '../bookings/seats'
 import { sendTemplatedEmail } from '../notifications/send'
 import { tenantTimezone } from '../tenants/tenants'
 import { reportError } from '../../shared/logger'
@@ -50,12 +50,17 @@ export interface Promotion {
  * are unblocked. A ClassPass waiting entry is booked as a ClassPass booking (`bookClassPassEntry`): ClassPass
  * paid, so no package is asked for and a clash does not skip it. Returns who
  * was booked, for the caller to email once the transaction has committed.
+ *
+ * `withinAttendance` stops it at attendance capacity too, for a class's edit: a
+ * new online seat is room for nobody while a member in a buffer or an overbook
+ * seat fills it.
  */
 export async function promoteFromWaitlist(
   tx: Tx,
   tenantId: string,
   classId: string,
   now: Date,
+  { withinAttendance = false }: { withinAttendance?: boolean } = {},
 ): Promise<Promotion[]> {
   const promotable = await promotableLine(tx, tenantId, classId, now)
   if (!promotable) return []
@@ -66,6 +71,7 @@ export async function promoteFromWaitlist(
   for (;;) {
     const counts = await countSeats(tx, tenantId, classId)
     if (counts.onlineUsed >= cls.capacityOnline) break
+    if (withinAttendance && counts.attending >= attendanceCapacity(cls)) break
     const next = nextToPromote(line, outcomes)
     if (!next) break
 

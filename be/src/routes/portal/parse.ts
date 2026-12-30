@@ -1,6 +1,8 @@
+import type { Context } from 'hono'
 import { z } from 'zod'
 import { MAX_PAY_SGD } from '../../services/payroll/list'
 import type { RosterAssignment } from '../../services/schedule/classes'
+import { BadRequestError } from '../../shared/errors'
 
 /** A schema whose parsed result is `Body`, whatever it accepts: what a shared module asks of each surface's body. */
 export type BodyOf<Body> = z.ZodType<Body, z.ZodTypeDef, unknown>
@@ -11,6 +13,43 @@ export const endsAfterStartIssue = { message: 'ends_at must be after starts_at',
 
 /** A path that names one row by its id. */
 export const idParam = z.object({ id: z.string().uuid() })
+
+/**
+ * A body that may not be there at all, as on a cancel.
+ *
+ * Read here rather than through `zValidator('json')`, which answers 400 to a
+ * JSON Content-Type with an empty body — and a cancel has always been a bare
+ * POST, so every caller that sends the header without one would be refused
+ * before the cancel ran. No body reads as `{}`; a body that is there must be
+ * the right shape.
+ */
+export async function optionalBody<Schema extends z.ZodTypeAny>(c: Context, schema: Schema): Promise<z.infer<Schema>> {
+  const text = (await c.req.text()).trim()
+  if (!text) return schema.parse({})
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new BadRequestError('invalid_request')
+  }
+  return schema.parse(body)
+}
+
+/**
+ * Cancelling a started class people are checked in to: staff were told how many
+ * (`checked_in`) and cancel anyway. The flag alone, as a portal from before the
+ * number sends it, holds for however many there are.
+ */
+export const cancelAnywayFields = {
+  allow_checked_in: z.boolean().optional(),
+  checked_in: z.number().int().min(0).optional(),
+}
+
+/** `cancelAnywayFields`, as the service takes them. */
+export const cancelAnyway = (body: { allow_checked_in?: boolean | undefined; checked_in?: number | undefined }) => ({
+  allowCheckedIn: body.allow_checked_in === true,
+  ...(body.checked_in !== undefined ? { checkedInShown: body.checked_in } : {}),
+})
 
 /**
  * One Instructor Pay figure in a body, wherever a session is scheduled or its

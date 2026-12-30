@@ -36,14 +36,18 @@ export function bookingCreditsLine(input: {
   return `This booking used ${plural(input.used, one, many)} from ${input.packageName}, and ${plural(remaining, one, many)} ${remaining === 1 ? 'remains' : 'remain'} on it.`
 }
 
+/** The rest of "returned to your package", where that package had already ended. */
+const endedPackage = (returned: number) => `, but that package has ended, so ${returned === 1 ? 'it' : 'they'} can’t be used.`
+
 /**
  * What came back when the studio cancelled a class (NTF-10): the credits
  * returned, or — for a booking that spent none, as an Unlimited Plan's does —
- * that there was nothing to return.
+ * that there was nothing to return. `packageEnded`: they went back to a package
+ * already over (the studio had moved the class past its end), so they are no use.
  */
-export function classRefundLine(creditsReturned: number): string {
+export function classRefundLine(creditsReturned: number, packageEnded = false): string {
   return creditsReturned > 0
-    ? `${plural(creditsReturned, 'credit has', 'credits have')} been returned to your package.`
+    ? `${plural(creditsReturned, 'credit has', 'credits have')} been returned to your package${packageEnded ? endedPackage(creditsReturned) : '.'}`
     : 'The booking did not use any credits, so nothing was taken from your package.'
 }
 
@@ -101,10 +105,10 @@ export function proposedTimesLine(slots: ReadonlyArray<{ proposedDate: string; s
  * What a staff cancel of one booking did with what it used: staff chose to
  * return it or keep it, or the booking had spent nothing.
  */
-export function studioCancelLine(kind: 'class' | 'pt', outcome: RefundOutcome, used: number): string {
+export function studioCancelLine(kind: 'class' | 'pt', outcome: RefundOutcome, used: number, packageEnded = false): string {
   const [one, many] = kind === 'class' ? ['credit', 'credits'] : ['session', 'sessions']
   if (used > 0 && (outcome === 'credit_returned' || outcome === 'session_returned')) {
-    return `${plural(used, `${one} has`, `${many} have`)} been returned to your package.`
+    return `${plural(used, `${one} has`, `${many} have`)} been returned to your package${packageEnded ? endedPackage(used) : '.'}`
   }
   if (used > 0 && outcome === 'forfeited') {
     return `The ${plural(used, one, many)} it used ${used === 1 ? 'was' : 'were'} not returned.`

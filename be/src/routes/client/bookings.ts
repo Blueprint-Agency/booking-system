@@ -113,6 +113,7 @@ const app = new Hono()
         credit_back: preview.creditBack,
         credits: preview.credits,
         unlimited: preview.unlimited,
+        ...(preview.packageEnded ? { package_ended: true } : {}),
       },
     })
   })
@@ -148,7 +149,11 @@ const app = new Hono()
     const clientId = c.get('clientId')
     const { id } = c.req.valid('param')
     const res = await cancelBooking(tenantId(c), { bookingId: id, source: 'client', clientId })
-    return c.json({ refund_outcome: res.refundOutcome, refund_fired: res.refundFired })
+    return c.json({
+      refund_outcome: res.refundOutcome,
+      refund_fired: res.refundFired,
+      ...(res.packageEnded ? { package_ended: true } : {}),
+    })
   })
 
 export default app

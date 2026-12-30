@@ -29,6 +29,7 @@ import { debitCredits, isVoided, lockPackages, refundCredits, refuseIfOnHold, ty
 import { activateOnSchedule, assertPackageCoversSession } from '../packages/activation'
 import { now as clockNow } from '../../lib/clock'
 import { tenantTimezone } from '../tenants/tenants'
+import { resetEarlyCheckIns } from '../bookings/check-in'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
@@ -779,6 +780,11 @@ export async function updatePtSession(
         .returning()
       if (!rows[0]) throw new ConflictError('pt_session_update_failed')
       row = rows[0]
+    }
+
+    // A held one with anybody marked was refused above (`assertNobodyMarked`).
+    if (!started && movesStart) {
+      await resetEarlyCheckIns(tx, tenantId, { kind: 'pt', id, from: existing.startsAt, to: newStartsAt }, patch.actorStaffId)
     }
 
     // A note from scheduling explains the time it was scheduled at. Moved to

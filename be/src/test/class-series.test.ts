@@ -354,6 +354,30 @@ describe('class series', { skip: integrationTestsEnabled ? false : SKIP_REASON }
     assert.equal(new Set(dates).size, dates.length)
   })
 
+  test('SCH-99 extending a series whose instructor was archived is refused in the preview already, naming them and what to do; unarchived, it extends', async () => {
+    const before = (await seriesClasses(seriesId)).length
+    const body = { last_date: monday(9) }
+    const setStatus = (id: string, status: 'active' | 'archived') =>
+      harness.db.update(schema.staffUsers).set({ status }).where(eq(schema.staffUsers.id, id))
+    for (const who of [teacher, helper]) {
+      const [row] = await harness.db.select().from(schema.staffUsers).where(eq(schema.staffUsers.id, who.id))
+      await setStatus(who.id, 'archived')
+      try {
+        for (const path of ['extend/preview', 'extend']) {
+          const refused = await json(await send(`/series/${seriesId}/${path}`, admin.headers, 'POST', body), 400)
+          assert.equal(refused.error, 'invalid_instructor_id', path)
+          assert.ok(refused.message.includes(row!.name), refused.message)
+          assert.match(refused.message, /Unarchive them.*or end this series and start a new one/)
+        }
+      } finally {
+        await setStatus(who.id, 'active')
+      }
+    }
+    assert.equal((await seriesClasses(seriesId)).length, before)
+    const preview = await json(await send(`/series/${seriesId}/extend/preview`, admin.headers, 'POST', body), 200)
+    assert.deepEqual(preview.dates.map((d: any) => d.date), [monday(9)])
+  })
+
   test('a class from a series books, edits and cancels like any class', async () => {
     const rows = await seriesClasses(seriesId)
     const [edited, cancelled, booked] = [rows[0]!, rows[1]!, rows[4]!]

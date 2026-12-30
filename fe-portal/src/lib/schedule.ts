@@ -429,7 +429,8 @@ export function classCancelLines(role: "admin" | "instructor", booked: number, w
 
 /**
  * Cancel a class. `checkedIn` is the count staff were just shown
- * (`checkedInRefusal`): it says they are cancelling anyway.
+ * (`checkedInRefusal`): it says they are cancelling anyway, for that many. With
+ * more checked in since, the backend refuses again with the new count.
  */
 export function cancelClass(
   api: Api,
@@ -438,7 +439,7 @@ export function cancelClass(
 ): Promise<unknown> {
   return api.post(`/portal/${role}/schedule/classes/${classId}/cancel`, {
     ...(role === "instructor" ? { reason } : {}),
-    ...(checkedIn ? { allow_checked_in: true } : {}),
+    ...(checkedIn ? { allow_checked_in: true, checked_in: checkedIn } : {}),
   });
 }
 

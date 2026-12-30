@@ -42,6 +42,8 @@ export interface CancelPreview {
   late: boolean;
   /** Whether the credits spent come back. */
   credit_back: boolean;
+  /** They would come back to a package that has ended, and so can't be used. Sent only when so. */
+  package_ended?: boolean;
   /** Credits the booking spent — 0 on an Unlimited Plan. */
   credits: number;
   unlimited: boolean;
@@ -229,6 +231,13 @@ export function classCancelWindowLine(windowHours: number): string {
   return `Cancel ${deadline(windowHours, "it")}.`;
 }
 
+/** What comes back, for a cancel that returns it: usable, or to a package the studio moved the class past the end of. */
+function creditBackLine({ credits, package_ended }: CancelPreview): string {
+  if (!package_ended) return `You'll get your ${plural(credits, "credit")} back.`;
+  const [goes, it] = credits === 1 ? ["goes", "it"] : ["go", "them"];
+  return `Your ${plural(credits, "credit")} ${goes} back to a package that has ended, so you can't use ${it} again.`;
+}
+
 /**
  * The class cancel dialog: what this cancellation will cost the member.
  *
@@ -246,7 +255,7 @@ export function classCancelNotice(
     if (preview ? preview.unlimited : wasUnlimited) {
       return `${CLASS_MOVED_LINE} Your Unlimited Plan wasn't charged for this class, so there's nothing to return.`;
     }
-    return preview?.credit_back ? `${CLASS_MOVED_LINE} You'll get your ${plural(preview.credits, "credit")} back.` : CLASS_MOVED_LINE;
+    return preview?.credit_back ? `${CLASS_MOVED_LINE} ${creditBackLine(preview)}` : CLASS_MOVED_LINE;
   }
   if (preview?.unlimited || (!preview && wasUnlimited)) {
     const late = preview?.late ? "This is a late cancellation. " : "";
@@ -255,7 +264,7 @@ export function classCancelNotice(
   if (preview) {
     if (preview.late) return LATE_CANCEL_LINE;
     if (preview.credit_back) {
-      return `You'll get your ${plural(preview.credits, "credit")} back.${countsToward(policy)}`;
+      return `${creditBackLine(preview)}${countsToward(policy)}`;
     }
     // In time and nothing back: over the cap, or a cap of none.
     if (policy && policy.cancel_cap_count === 0) return "Cancelling doesn't return your credit.";
@@ -274,9 +283,17 @@ export function classCancelResult(
   outcome: string,
   credits: number,
   late: boolean,
+  packageEnded = false,
 ): { tone: "ok" | "warn"; text: string } {
   if (outcome === "credit_returned") {
     const n = credits || 1;
+    if (packageEnded) {
+      const [its, it] = n === 1 ? ["its", "it"] : ["their", "them"];
+      return {
+        tone: "warn",
+        text: `Booking cancelled · ${plural(n, "credit")} returned, but ${its} package has ended, so you can't use ${it}.`,
+      };
+    }
     return { tone: "ok", text: `Booking cancelled · ${plural(n, "credit")} returned.` };
   }
   if (outcome === "forfeited") {

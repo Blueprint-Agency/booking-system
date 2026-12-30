@@ -536,6 +536,94 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual(await myLines(waiter), [])
   })
 
+  test('WTL-60 raising the online seats never books more members than the class holds: whoever sits in a buffer or an overbook seat is counted too', async () => {
+    const patch = (classId: string, body: Record<string, unknown>) =>
+      send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, body)
+    const attending = async (classId: string) =>
+      (await harness.db
+        .select()
+        .from(schema.bookings)
+        .where(and(eq(schema.bookings.classId, classId), eq(schema.bookings.state, 'confirmed')))).length
+    const staffSeat = async (classId: string, seat: 'buffer' | 'overbook') => {
+      const who = await member(one)
+      const res = await send('POST', `/portal/admin/schedule/classes/${classId}/bookings`, one.admin.headers, {
+        client_id: who.clientId,
+        overbook: seat === 'overbook',
+      })
+      assert.equal(res.status, 201, JSON.stringify(res.body))
+      assert.equal(res.body.seat, seat)
+    }
+
+    // Two online and one overbooked: a third online seat is the one already taken.
+    const { classId: overbooked } = await fullClass(one, { online: 2, waitlist: 5 })
+    await staffSeat(overbooked, 'overbook')
+    const [first, second] = [await member(one), await member(one)]
+    for (const who of [first, second]) await joined(who, overbooked)
+    assert.equal((await patch(overbooked, { capacity_online: 3 })).status, 200)
+    assert.equal(await attending(overbooked), 3)
+    assert.equal(await creditsLeft(first), 10)
+    // Room for one more: the head of the line, and only them.
+    assert.equal((await patch(overbooked, { capacity_online: 4 })).status, 200)
+    assert.equal((await confirmedOn(first, overbooked)).length, 1)
+    assert.equal((await confirmedOn(second, overbooked)).length, 0)
+    assert.equal(await attending(overbooked), 4)
+
+    // The buffer turned into online seats adds no room: its member still sits there.
+    const { classId: buffered } = await fullClass(one, { online: 2, buffer: 1, waitlist: 5 })
+    await staffSeat(buffered, 'buffer')
+    const waiter = await member(one)
+    await joined(waiter, buffered)
+    assert.equal((await patch(buffered, { capacity_online: 3, capacity_buffer: 0 })).status, 200)
+    assert.equal(await attending(buffered), 3)
+    assert.equal((await confirmedOn(waiter, buffered)).length, 0)
+    assert.equal((await promotedMails(waiter)).length, 0)
+  })
+
+  test('CUS-47 permanently deleting a member holds no class while the payment provider is asked to forget them, and goes through when the provider fails', async () => {
+    const stripeFake = await import('./stripe-fake')
+    const stripe = stripeFake.installStripeFake()
+    stripe.ownAccount(one)
+    const other = postgres(TEST_DATABASE_URL!, { max: 1 })
+    try {
+      for (const provider of ['answers', 'fails'] as const) {
+        const { classId, seated } = await fullClass(one, { online: 1, waitlist: 2 })
+        const { who } = seated[0]!
+        const waiter = await member(one)
+        await joined(waiter, classId)
+        const customerId = `cus_waitlist_${provider}_${run}`
+        await harness.db.insert(schema.paymentCustomers).values({
+          tenantId: one.id,
+          clientId: who.clientId,
+          providerAccountId: stripeFake.ownAccountId(one),
+          customerId,
+        })
+        let classFree: boolean | undefined
+        stripe.reply('customers.del', async () => {
+          classFree = await other`select 1 from classes where id = ${classId} for update nowait`.then(
+            () => true,
+            () => false,
+          )
+          if (provider === 'fails') throw new Error('the provider is down')
+          return { id: customerId, deleted: true }
+        })
+
+        const res = await send('DELETE', `/portal/admin/clients/${who.clientId}/permanently`, one.admin.headers)
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        assert.equal(classFree, true, 'another booking of the class need not wait for the provider')
+        assert.deepEqual(stripe.callsTo('customers.del').at(-1)!.args, [customerId])
+        assert.equal((await harness.db.select().from(schema.clients).where(eq(schema.clients.id, who.clientId))).length, 0)
+        assert.equal((await confirmedOn(waiter, classId)).length, 1, 'their seat went to the line')
+      }
+    } finally {
+      stripe.restore()
+      await other.end()
+      // The packages stay as the studio's accounts, nobody's now.
+      await harness.db.execute(
+        sql`DELETE FROM client_packages WHERE client_id IS NULL AND source_class_package_id = ${one.classPackageId}`,
+      )
+    }
+  })
+
   test('WTL-59 a member in line is emailed once when the class moves, and told they can leave the line; one the same save books is told of the booking alone', async () => {
     const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
     const [head, second, gone] = [await member(one), await member(one), await member(one)]
@@ -573,6 +661,30 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     // A change that moves neither the time nor the place says nothing.
     assert.equal((await send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, { credit_cost: 1 })).status, 200)
     assert.equal((await movedMails(second)).length, 2)
+  })
+
+  test('WTL-61 a member blocked or removed while in line is not emailed that the class moved; the rest of the line is', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    const [blocked, removed, waiting] = [await member(one), await member(one), await member(one)]
+    for (const who of [blocked, removed, waiting]) await joined(who, classId)
+    await harness.db.update(schema.clients).set({ status: 'suspended' }).where(eq(schema.clients.id, blocked.clientId))
+    await harness.db.update(schema.clients).set({ deletedAt: new Date() }).where(eq(schema.clients.id, removed.clientId))
+    const [cls] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+    const moved = await send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, {
+      starts_at: new Date(cls!.startsAt.getTime() + 6 * HOUR).toISOString(),
+      ends_at: new Date(cls!.endsAt.getTime() + 6 * HOUR).toISOString(),
+    })
+    assert.equal(moved.status, 200, JSON.stringify(moved.body))
+    const told = await harness.db
+      .select({ to: schema.emailLog.recipientEmail })
+      .from(schema.emailLog)
+      .where(
+        and(
+          eq(schema.emailLog.templateSlug, 'class_changed'),
+          inArray(schema.emailLog.recipientEmail, [blocked.email, removed.email, waiting.email]),
+        ),
+      )
+    assert.deepEqual(told.map(m => m.to), [waiting.email])
   })
 
   test('WTL-10 two cancels at once with one member waiting book them exactly once', async () => {

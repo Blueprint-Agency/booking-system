@@ -386,7 +386,7 @@ const app = new Hono()
   .post('/:id/days', zValidator('param', idParam), zValidator('json', dayCreateSchema), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
-    const row = await daysSvc.createDay(tenantId(c), id, {
+    const row = await daysSvc.addDay(tenantId(c), id, {
       ord: body.ord,
       roomId: body.room_id,
       startsAt: new Date(body.starts_at),

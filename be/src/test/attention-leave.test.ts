@@ -340,6 +340,73 @@ describe('Staff attention: leave requests', { skip: integrationTestsEnabled ? fa
     assert.deepEqual(await items(admin), [])
   })
 
+  test('ATN-230 one day of a workshop of several can be marked covered, for that leave alone; any other session cannot, as its instructor can be changed', async () => {
+    const studio = await freshStudio()
+    await archiveOwner(studio)
+    const admin = await staffAt(studio, 'admin')
+    const tara = await staffAt(studio, 'tara', 'instructor')
+    const omar = await staffAt(studio, 'omar', 'instructor')
+    const [location] = await harness.db
+      .insert(schema.locations)
+      .values({ tenantId: studio.id, name: 'Main', address: '1 Test Street' })
+      .returning({ id: schema.locations.id })
+    const [room] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: studio.id, locationId: location!.id, name: 'Room', capacity: 10 })
+      .returning({ id: schema.rooms.id })
+    /** A workshop led by both, a day on each of `days` from today. */
+    const addWorkshop = async (name: string, days: number[]) => {
+      const [w] = await harness.db
+        .insert(schema.workshops)
+        .values({ tenantId: studio.id, name, locationId: location!.id, createdByStaffId: admin.id })
+        .returning({ id: schema.workshops.id })
+      for (const [who, role] of [[tara, 'main'], [omar, 'supporting']] as const) {
+        await harness.db.insert(schema.workshopInstructors).values({ tenantId: studio.id, workshopId: w!.id, instructorId: who.id, role })
+      }
+      for (const [i, ahead] of days.entries()) {
+        const startsAt = new Date(`${dayOffset(ahead)}T1${name.length}:00:00+08:00`)
+        await harness.db.insert(schema.workshopDays).values({
+          tenantId: studio.id,
+          workshopId: w!.id,
+          ord: i + 1,
+          roomId: room!.id,
+          startsAt,
+          endsAt: new Date(startsAt.getTime() + 60 * 60 * 1000),
+          basePriceSgd: '0.00',
+          capacityOnline: 5,
+        })
+      }
+    }
+    await addWorkshop('Three', [3, 4, 5])
+    await addWorkshop('One', [3])
+    const rows = async () =>
+      ((await panel(admin)).needs_action.groups as Array<{ items: Array<Record<string, any>> }>)
+        .flatMap(g => g.items)
+        .filter(i => i.kind === 'session_needs_substitute')
+    const act = (path: string, id: string) =>
+      send(`/portal/attention/${path}`, admin.headers, 'POST', { kind: 'session_needs_substitute', subject_id: id.split(':')[1] })
+
+    await requestLeave(studio, tara, { type: 'medical', start: dayOffset(3), end: dayOffset(4), days: '2.0' })
+    const listed = await rows()
+    assert.deepEqual(
+      listed.map(r => [r.title.replace('Needs a substitute: ', ''), r.dismiss_label]),
+      [['One', null], ['Three', 'Covered'], ['Three', 'Covered']],
+    )
+    assert.equal((await act('dismissals', listed[0]!.id)).status, 404)
+    const covered = listed[1]!
+    assert.ok((await act('dismissals', covered.id)).ok)
+    assert.deepEqual((await rows()).map(r => r.id), [listed[0]!.id, listed[2]!.id])
+    assert.equal((await summary(admin)).by_group.leave, 1)
+    assert.equal((await summary(admin)).needs_action, 3, 'the leave request and the two rows left')
+
+    // The other instructor falls ill on that day too: somebody has to be found again.
+    await requestLeave(studio, omar, { type: 'medical', start: dayOffset(3) })
+    const again = (await rows()).filter(r => r.dismissable)
+    assert.equal(again.length, 2)
+    assert.match(again[0]!.detail, /^omar and tara are away · |^tara and omar are away · /)
+    assert.notEqual(again[0]!.id, covered.id)
+  })
+
   test('ATN-35 instructors and other studios see nothing of a studio’s leave requests, and a request filed over HTTP shows at once', async () => {
     const one = await freshStudio()
     const two = await freshStudio()
