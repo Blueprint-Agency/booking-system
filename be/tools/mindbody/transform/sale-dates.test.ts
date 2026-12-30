@@ -69,7 +69,8 @@ const holding = (firstActivation: HoldingRow['firstActivation'], totalPaid: numb
 })
 
 /** The fixture, with Ada holding a Bundle of 20 bought as each test says. */
-async function adas(more: { sales: SaleRow[]; optionSales: OptionSaleRow[]; holdings: HoldingRow[] }, edit: (c: Record<string, any>) => void = () => {}) {
+type More = Pick<MindbodyReports, 'sales' | 'optionSales' | 'holdings'> & Partial<Pick<MindbodyReports, 'members' | 'roster'>>
+async function adas(more: More, edit: (c: Record<string, any>) => void = () => {}) {
   const reports = await readReports(REPORTS)
   const c = config()
   edit(c)
@@ -78,6 +79,8 @@ async function adas(more: { sales: SaleRow[]; optionSales: OptionSaleRow[]; hold
     sales: [...reports.sales, ...more.sales],
     optionSales: [...reports.optionSales, ...more.optionSales],
     holdings: [...reports.holdings, ...more.holdings],
+    members: [...reports.members, ...(more.members ?? [])],
+    roster: [...reports.roster, ...(more.roster ?? [])],
     // The fixture's Sales workbook is other sales; Big Spenders stands in for it.
     salesByMonth: null,
   }
@@ -168,11 +171,14 @@ test('with no sale to be found, a started package is dated on its start and one 
 })
 
 test('a sale still live in Mindbody that no package took is named with its member and its money', async () => {
-  // The report still shows the pack she used up, so the renewal beside it is not picked up from the register.
+  // Two members of one name, neither with a phone, and a sale at another price
+  // than the register's: whose purchase it is is not certain, so nobody is given it.
+  const twin = { id: '100000019', firstName: 'Ada', lastName: 'Reuse', email: 'ada.two@example.test', phone: '', mobile: '', country: '' }
   const { ada, preflight, expected } = await adas({
     sales: [sale('9100', day(2026, 8, 5), 400)],
-    optionSales: [bought(day(2026, 12, 1), 400)],
-    holdings: [{ ...holding(day(2025, 1, 1), 400, 0), lastExpiration: day(2026, 1, 1) }],
+    optionSales: [bought(day(2026, 12, 1), 380)],
+    holdings: [],
+    members: [twin],
   })
   assert.equal(ada.length, 0)
   assert.ok(
@@ -181,6 +187,40 @@ test('a sale still live in Mindbody that no package took is named with its membe
   )
   const without = await adas({ sales: [], optionSales: [], holdings: [] })
   assert.equal(expected.salesByMonth['2026-08']!.leftOut - (without.expected.salesByMonth['2026-08']?.leftOut ?? 0), 40000)
+})
+
+test('a renewal is a live package though the report still shows the used-up one before it', async () => {
+  const { live, expected } = await adas({
+    sales: [sale('9100', day(2026, 8, 5), 400)],
+    optionSales: [bought(day(2026, 12, 1), 400)],
+    holdings: [{ ...holding(day(2025, 1, 1), 400, 0), lastExpiration: day(2026, 1, 1) }],
+  })
+  assert.equal(live.length, 1)
+  assert.deepEqual(
+    [live[0]!.credits_or_sessions_remaining, live[0]!.expires_at, live[0]!.amount_paid_sgd, live[0]!.purchased_at],
+    [20, null, '400.00', at(2026, 8, 5)],
+  )
+  assert.equal(expected.salesByMonth['2026-08']!.noSale, 0)
+})
+
+test('a live plan the report leaves out goes to the member its sale names, where two members share a name and a phone', async () => {
+  const twin = { id: '100000019', firstName: 'Ada', lastName: 'Reuse', email: 'ada.two@example.test', phone: '', mobile: '', country: '' }
+  const reports = await readReports(REPORTS)
+  const seat = { ...reports.roster.find(r => r.date.year === 2090 && r.clientId === JANE)!, clientId: ADA, status: 'Reserved' }
+  const { live, archive, ids } = await adas({
+    sales: [sale('9100', day(2026, 8, 5), 400)],
+    optionSales: [bought(day(2026, 9, 1), 400)],
+    holdings: [],
+    members: [twin],
+    roster: [seat],
+  })
+  assert.equal(live.length, 1, 'on the member whose id is on the sale')
+  assert.equal(archive.rows.client_packages!.filter(p => p.client_id === ids.clients!['100000019']).length, 0)
+  // After her other live package, the ClassPass visit, has run out.
+  const toCome = archive.rows.classes!.find(c => c.starts_at === '2090-01-02T11:00:00.000Z')!.id
+  const booked = archive.rows.bookings!.find(b => b.client_id === ids.clients![ADA] && b.class_id === toCome)!
+  assert.equal(booked.client_package_id, live[0]!.id, 'and it pays for the class she is booked on')
+  assert.equal(live[0]!.credits_or_sessions_remaining, 19)
 })
 
 test('FIN-87 verify: a package filed on the download day is caught by the Sales report, though the studio matches its archive', async () => {

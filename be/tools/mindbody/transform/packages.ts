@@ -450,9 +450,23 @@ export function mapPackages(input: {
   // the day before the download, one bought to start later — where the
   // register still has them. A live purchase of something the member holds
   // nothing of in Visits Remaining is a holding of its own, read off the
-  // register. The register does not say how much of it is booked ahead, so all
-  // of it is: the mapper gives back whatever no imported booking accounts for.
-  const whoBought = registerMatcher(input.members)
+  // register — nothing live, that is: a used-up pack still listed there is no
+  // reason to lose the one bought after it. The register does not say how much
+  // of it is booked ahead, so all of it is: the mapper gives back whatever no
+  // imported booking accounts for.
+  const byNameAndPhone = registerMatcher(input.members)
+  /**
+   * Who bought a register row. Where members share its name and phone, the
+   * client id on its sale says which — only a sale at the row's own price,
+   * since any other could be the other member's.
+   */
+  const whoBought = (row: OptionSaleRow): string | null => {
+    const match = byNameAndPhone(row)
+    if (match.outcome === 'matched') return match.clientId
+    const sales = input.sales.salesOf.get(row) ?? []
+    const cost = sales.reduce((sum, j) => sum + j.sale.total, 0)
+    return sales.length > 0 && money(cost) === money(row.paid) ? sales[0]!.sale.clientId : null
+  }
   // A member's holdings of one catalogue entry are one group — every trial is
   // one — except a plan sold once per Location: each Location's is its own.
   const slotOf = (entry: CatalogueEntry, option: string) => {
@@ -465,16 +479,21 @@ export function mapPackages(input: {
     return entry ? slotOf(entry, option) : normaliseOptionName(option)
   }
   const categoryOf = new Map(input.holdings.map(h => [normaliseOptionName(h.option), h.serviceCategory]))
-  const heldInReport = new Set(input.holdings.map(h => `${h.clientId}/${groupOf(h.option)}`))
+  // One with no expiry date is held too: it is a preflight line, not a package.
+  const heldInReport = new Set(
+    input.holdings
+      .filter(h => isLive(h, today) || (h.lastExpiration === null && h.remaining !== null && (h.remaining.unlimited || h.remaining.count > 0)))
+      .map(h => `${h.clientId}/${groupOf(h.option)}`),
+  )
   const fromRegister: HoldingRow[] = []
   for (const sale of input.optionSales) {
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
     if (!left || dayNumber(sale.expiration) < dayNumber(today) || input.sales.refunded.has(sale)) continue
     if (!entryOf.has(normaliseOptionName(sale.option))) continue
-    const match = whoBought(sale)
-    if (match.outcome !== 'matched' || heldInReport.has(`${match.clientId}/${groupOf(sale.option)}`)) continue
+    const clientId = whoBought(sale)
+    if (!clientId || heldInReport.has(`${clientId}/${groupOf(sale.option)}`)) continue
     fromRegister.push({
-      clientId: match.clientId!,
+      clientId,
       serviceCategory: categoryOf.get(normaliseOptionName(sale.option)) ?? '',
       option: sale.option,
       firstActivation: sale.activation,
@@ -573,9 +592,9 @@ export function mapPackages(input: {
     if (input.sales.refunded.has(sale)) continue
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
     if (!left || dayNumber(sale.expiration) < dayNumber(today)) continue
-    const match = whoBought(sale)
-    if (match.outcome !== 'matched') continue
-    const key = `${match.clientId}/${slotOf(entry, sale.option)}`
+    const clientId = whoBought(sale)
+    if (!clientId) continue
+    const key = `${clientId}/${slotOf(entry, sale.option)}`
     livePurchases.set(key, [...(livePurchases.get(key) ?? []), sale])
   }
   const salesOf = (p: OptionSaleRow) => input.sales.salesOf.get(p) ?? []
