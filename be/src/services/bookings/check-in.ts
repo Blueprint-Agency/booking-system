@@ -21,7 +21,7 @@ import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import type { BookingSource } from '../../db/enums'
 import { bookings, checkIns, waitlistEntries } from '../../db/schema/bookings'
-import { classes, ptSessions } from '../../db/schema/schedule'
+import { classes, ptSessions, workshops } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { globalPolicy } from '../../db/schema/policy'
@@ -29,6 +29,7 @@ import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
+import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
 import {
   AppError,
@@ -102,9 +103,46 @@ async function lockBooking(
   return bk
 }
 
-/** Class and PT carry the same facts under different column names. */
-async function loadSession(tx: Tx, tenantId: string, bk: LockedBooking): Promise<SessionFacts> {
-  if (bk.kind === 'workshop') throw new BadRequestError('workshop_check_in_unsupported')
+/**
+ * A workshop's code, at a desk that does not check workshops in: says so, whose
+ * booking it is and which workshop, so the person holding it can be sent on. An
+ * instructor who does not teach the workshop is told only that it is one.
+ */
+async function refuseWorkshop(
+  tx: Tx,
+  tenantId: string,
+  bk: LockedBooking,
+  source: CheckInSource,
+  staffId: string,
+): Promise<never> {
+  const [row] = await tx
+    .select({ member: clients.name, workshopId: workshops.id, workshop: workshops.name })
+    .from(bookings)
+    .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .innerJoin(workshops, and(eq(workshops.tenantId, bookings.tenantId), eq(workshops.id, bookings.workshopId)))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
+    .limit(1)
+  const mayKnow =
+    row &&
+    (source === 'admin' ||
+      (await readRoster(tenantId, { kind: 'workshop', id: row.workshopId }, tx)).some(r => r.instructorId === staffId))
+  const what = !mayKnow
+    ? 'This is a workshop booking.'
+    : bk.state === 'cancelled'
+      ? `This was ${row.member || 'a member'}’s booking for the workshop ${row.workshop}, and it has been cancelled.`
+      : `This is ${row.member || 'a member'}’s booking for the workshop ${row.workshop}.`
+  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshops aren’t checked in here.` })
+}
+
+/** Class and PT carry the same facts under different column names; a workshop is refused. */
+async function loadSession(
+  tx: Tx,
+  tenantId: string,
+  bk: LockedBooking,
+  source: CheckInSource,
+  staffId: string,
+): Promise<SessionFacts> {
+  if (bk.kind === 'workshop') return refuseWorkshop(tx, tenantId, bk, source, staffId)
   if (bk.kind === 'class') {
     const [row] = await tx
       .select({
@@ -244,7 +282,7 @@ export async function markAttendance(
 
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, { id: bookingId })
-    const ses = await loadSession(tx, tenantId, bk)
+    const ses = await loadSession(tx, tenantId, bk, source, staffId)
     refuseIneligible(bk, ses, source, staffId)
     // The tick opens with the window and never closes: cleaning up a roster
     // after the class is what it is for.
@@ -323,7 +361,7 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
 
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, key)
-    const ses = await loadSession(tx, tenantId, bk)
+    const ses = await loadSession(tx, tenantId, bk, source, staffId)
     refuseIneligible(bk, ses, source, staffId)
 
     const [client] = await tx
