@@ -40,11 +40,11 @@ import {
 import { classTypes, locations } from '../../db/schema/catalog'
 import { heldPackageEntityIdSql } from '../catalog/entities'
 import { staffUsers } from '../../db/schema/identity'
-import { ensureInstructors, readRoster, readRosters, setInstructorPay, type RosterEventKind } from '../schedule/roster'
+import { ensureInstructors, readRoster, setInstructorPay, type RosterEventKind } from '../schedule/roster'
 import { summarizePayroll, type PayrollSummary } from './totals'
-import { payrollSaveFailed, type PayrollSaveResult } from './save-reasons'
+import { payChanged, payrollSaveFailed, type PaySaved, type PayrollSaveFailure } from './save-reasons'
 
-export type { PayrollSaveReason, PayrollSaveResult } from './save-reasons'
+export type { PayrollSaveReason } from './save-reasons'
 
 export type PayrollKind = 'class' | 'pt' | 'workshop' | 'manual'
 
@@ -441,6 +441,11 @@ export const MAX_PAY_SGD = 99_999_999.99
  * `instructorId` omitted → back-compat: prices the event's MAIN instructor, which
  * is what "the session's own pay column" always meant. Not valid for
  * kind='workshop' (no single default-pay column there).
+ *
+ * `expected` is the amount the admin was looking at. When the stored one is
+ * another, nothing is written and the answer is `pay_changed` with it: two
+ * admins pricing one session must not silently undo each other. Omitted by a
+ * caller from before it, whose write goes through as it always did.
  */
 export async function updatePayrollAmount(
   tenantId: string,
@@ -448,7 +453,8 @@ export async function updatePayrollAmount(
   id: string,
   amount: number | null,
   instructorId?: string,
-): Promise<PayrollSaveResult> {
+  expected?: number | null,
+): Promise<PaySaved | PayrollSaveFailure> {
   // This is the one place the amount rule lives: the finance route deliberately
   // has no `.min(0)`, so a negative reaches here and is refused as the typed
   // `invalid_amount`. It is also the trust boundary for every other caller — a
@@ -458,18 +464,21 @@ export async function updatePayrollAmount(
   if (amount != null && (!Number.isFinite(amount) || amount < least || amount > MAX_PAY_SGD)) {
     return payrollSaveFailed('invalid_amount')
   }
+  // As the column keeps it, so what is recorded and answered is what was stored.
+  const toSgd = amount == null ? null : Number(amount.toFixed(2))
 
   if (kind === 'manual') {
     // A manual line IS its amount; clearing it would leave a labelled ghost.
     if (amount == null) return payrollSaveFailed('invalid_amount')
-    const rows = await db
-      .update(manualPayrollEntries)
-      .set({ amountSgd: amount.toFixed(2) })
-      .where(
-        and(eq(manualPayrollEntries.tenantId, tenantId), eq(manualPayrollEntries.id, id)),
-      )
-      .returning({ id: manualPayrollEntries.id })
-    return rows.length > 0 ? { ok: true } : payrollSaveFailed('record_not_found')
+    const entry = and(eq(manualPayrollEntries.tenantId, tenantId), eq(manualPayrollEntries.id, id))
+    return db.transaction(async tx => {
+      const [stored] = await tx.select().from(manualPayrollEntries).where(entry).for('update').limit(1)
+      if (!stored) return payrollSaveFailed('record_not_found')
+      const fromSgd = Number(stored.amountSgd)
+      if (expected !== undefined && fromSgd !== expected && fromSgd !== toSgd) return payChanged(fromSgd)
+      await tx.update(manualPayrollEntries).set({ amountSgd: amount.toFixed(2) }).where(entry)
+      return { ok: true, instructorId: stored.instructorId, fromSgd, toSgd }
+    })
   }
 
   if (kind === 'workshop' && !instructorId) return payrollSaveFailed('instructor_required')
@@ -483,14 +492,10 @@ export async function updatePayrollAmount(
     instructorId ?? (await readRoster(tenantId, ref)).find(r => r.role === 'main')?.instructorId
   if (!target) return payrollSaveFailed('record_not_found')
 
-  if (await setInstructorPay(tenantId, ref, target, amount)) return { ok: true }
-
-  // `setInstructorPay` answers false for two different situations — no event, or
-  // an event this instructor isn't on. Only the failing path pays for the extra
-  // read that tells them apart; `readRosters` keys events it FOUND, so a missing
-  // key is a missing event (an empty roster is a real state for a workshop).
-  const exists = (await readRosters(tenantId, ref.kind, [ref.id])).has(ref.id)
-  return payrollSaveFailed(exists ? 'instructor_not_assigned' : 'record_not_found')
+  const saved = await db.transaction(tx => setInstructorPay(tx, tenantId, ref, target, toSgd, expected))
+  if (saved.ok) return { ok: true, instructorId: target.toLowerCase(), fromSgd: saved.fromSgd, toSgd }
+  if (saved.reason === 'changed') return payChanged(saved.currentSgd)
+  return payrollSaveFailed(saved.reason === 'no_event' ? 'record_not_found' : 'instructor_not_assigned')
 }
 
 export interface CreateManualPayrollInput {
@@ -529,13 +534,14 @@ export async function createManualPayroll(
   return row
 }
 
+/** Answers the entry it deleted, which is then nowhere else but the audit log. */
 export async function deleteManualPayroll(
   tenantId: string,
   id: string,
-): Promise<PayrollSaveResult> {
-  const rows = await db
+): Promise<{ ok: true; entry: typeof manualPayrollEntries.$inferSelect } | PayrollSaveFailure> {
+  const [entry] = await db
     .delete(manualPayrollEntries)
     .where(and(eq(manualPayrollEntries.tenantId, tenantId), eq(manualPayrollEntries.id, id)))
-    .returning({ id: manualPayrollEntries.id })
-  return rows.length > 0 ? { ok: true } : payrollSaveFailed('record_not_found')
+    .returning()
+  return entry ? { ok: true, entry } : payrollSaveFailed('record_not_found')
 }

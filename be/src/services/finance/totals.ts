@@ -178,7 +178,19 @@ function serialize(e: MoneyEvent): FinanceLine {
   }
 }
 
+/** The whole period's rows, newest first, and every figure over them. */
 export function summarizeFinance(events: readonly MoneyEvent[]): FinanceSummary {
+  return summarizeLines(
+    [...events].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).map(serialize),
+  )
+}
+
+/**
+ * Every figure over rows already serialized. Apart from `summarizeFinance` so
+ * the ledger can narrow its rows further (`./ledger.ts`) and have the figures
+ * follow from this same arithmetic, never a second copy of it.
+ */
+export function summarizeLines(rows: FinanceLine[]): FinanceSummary {
   const byInstructor = new Map<string, FinanceInstructorTotal & { cents: number }>()
   let grossCents = 0
   let discountCents = 0
@@ -186,51 +198,50 @@ export function summarizeFinance(events: readonly MoneyEvent[]): FinanceSummary 
   let payCents = 0
   let unpricedCount = 0
 
-  for (const e of events) {
-    if (isMoneyIn(e.kind)) {
+  for (const r of rows) {
+    if (isMoneyIn(r.kind)) {
       // Both columns are NOT NULL on a real purchase; a source that can't supply
       // one contributes nothing rather than poisoning the total with NaN.
-      if (e.listPriceSgd == null || e.paidSgd == null) continue
+      if (r.list_price_sgd == null || r.paid_sgd == null) continue
       // A Complimentary Package is listed and not totalled: its List Price is
       // not Gross (nobody was asked for it) and the gap to zero is not a
       // discount (there was no sale to take money off). It reaches the table
-      // and the CSV through `rows` below like every other event.
-      if (e.complimentary) continue
-      const list = toCents(e.listPriceSgd)
-      const paid = toCents(e.paidSgd)
+      // and the CSV through `rows` like every other event.
+      if (r.complimentary) continue
+      const list = toCents(r.list_price_sgd)
       grossCents += list
-      discountCents += list - paid
+      discountCents += list - toCents(r.paid_sgd)
       continue
     }
 
-    if (e.kind === 'refund') {
+    if (r.kind === 'refund') {
       // Carried negative on the row so the table reads as money leaving; the
       // tile states a magnitude, and Net subtracts it.
-      if (e.paidSgd != null) refundCents += Math.abs(toCents(e.paidSgd))
+      if (r.paid_sgd != null) refundCents += Math.abs(toCents(r.paid_sgd))
       continue
     }
 
     // -- money out: Instructor Pay and Manual Entries -------------------------
-    if (isUnpriced(e)) {
+    if (r.unpriced) {
       unpricedCount += 1
       continue
     }
-    if (e.paySgd == null || e.instructorId == null) continue
+    if (r.pay_sgd == null || r.instructor_id == null) continue
 
-    const cents = toCents(e.paySgd)
+    const cents = toCents(r.pay_sgd)
     payCents += cents
     const t =
-      byInstructor.get(e.instructorId) ??
+      byInstructor.get(r.instructor_id) ??
       {
-        instructor_id: e.instructorId,
-        instructor_name: e.instructorName ?? '',
+        instructor_id: r.instructor_id,
+        instructor_name: r.instructor_name ?? '',
         total_sgd: 0,
         session_count: 0,
         cents: 0,
       }
     t.cents += cents
     t.session_count += 1
-    byInstructor.set(e.instructorId, t)
+    byInstructor.set(r.instructor_id, t)
   }
 
   const instructorTotals = Array.from(byInstructor.values())
@@ -238,9 +249,7 @@ export function summarizeFinance(events: readonly MoneyEvent[]): FinanceSummary 
     .sort((a, b) => a.instructor_name.localeCompare(b.instructor_name))
 
   return {
-    rows: [...events]
-      .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())
-      .map(serialize),
+    rows,
     totals: {
       gross_sgd: fromCents(grossCents),
       discounts_sgd: fromCents(discountCents),
@@ -250,5 +259,13 @@ export function summarizeFinance(events: readonly MoneyEvent[]): FinanceSummary 
     },
     instructor_totals: instructorTotals,
     unpriced_count: unpricedCount,
+  }
+}
+
+/** What the rows brought in and sent out: in is what sales took, out is Refunds and Instructor Pay. */
+export function moneyFlow({ totals }: Pick<FinanceSummary, 'totals'>): { in_sgd: number; out_sgd: number } {
+  return {
+    in_sgd: fromCents(toCents(totals.gross_sgd) - toCents(totals.discounts_sgd)),
+    out_sgd: fromCents(toCents(totals.refunds_sgd) + toCents(totals.instructor_pay_sgd)),
   }
 }

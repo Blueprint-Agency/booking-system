@@ -970,6 +970,198 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(l.totals.instructor_pay_sgd, 0)
   })
 
+  type Flow = Ledger & { in_sgd: number; out_sgd: number }
+  const side = async (name: string, more: Record<string, string> = {}) =>
+    (await ledger(adminAtOne, { ...PERIOD, side: name, ...more })) as Flow
+
+  test('FIN-86 each side of the money is a filter of its own, and each statement line equals the rows it opens on', async () => {
+    const sales = await side('sales')
+    assert.deepEqual(
+      idsOf(sales.rows),
+      [ids.creditSale, ids.unlimited, ids.unlimited, ids.ticket, ids.corporate, ids.freeMerch, ids.paidMerch, ids.refundedSale].sort(),
+      'a package given for nothing was never sold',
+    )
+    assert.equal(sales.totals.gross_sgd, PERIOD_TOTALS.gross_sgd)
+    assert.equal((await overview(adminAtOne, PERIOD) as Overview & { sales_count: number }).sales_count, sales.rows.length)
+
+    const discounted = await side('discounted')
+    assert.deepEqual(idsOf(discounted.rows), [ids.creditSale, ids.ticket].sort())
+    assert.equal(discounted.totals.discounts_sgd, PERIOD_TOTALS.discounts_sgd)
+
+    const refunds = await side('refunds')
+    assert.deepEqual(refunds.rows.map(r => [r.kind, r.id]), [['refund', ids.corporate]])
+    assert.equal(refunds.totals.refunds_sgd, PERIOD_TOTALS.refunds_sgd)
+
+    const pay = await side('pay')
+    assert.deepEqual(
+      idsOf(pay.rows),
+      [ids.shared, ids.shared, ids.unpriced, ids.workshop, ids.workshop, ids.pt, ids.manual].sort(),
+      'the ticket sold for the workshop is not the pay for teaching it',
+    )
+    assert.equal(pay.totals.instructor_pay_sgd, PERIOD_TOTALS.instructor_pay_sgd)
+    assert.equal(pay.unpriced_count, 1)
+
+    // Beside the other filters, and refused when it is no side at all.
+    assert.deepEqual(idsOf((await side('sales', { method: 'card' })).rows), [])
+    assert.deepEqual(idsOf((await side('pay', { needs_pay: 'true' })).rows), [ids.unpriced])
+    assert.equal((await get(adminAtOne, '', { ...PERIOD, side: 'profit' })).status, 400)
+  })
+
+  test('FIN-87 In and Out are the filtered rows’ own money, and the CSV holds those rows', async () => {
+    const all = (await ledger(adminAtOne, PERIOD)) as Flow
+    assert.equal(all.in_sgd, 1166, '1205 less 39 of discounts')
+    assert.equal(all.out_sgd, 791.5, '500 refunded and 291.50 of pay')
+
+    const queries: Record<string, string>[] = [{ side: 'sales' }, { side: 'refunds' }, { side: 'pay' }, { location: annex.id }, { q: WORKSHOP_NAME }]
+    for (const query of queries) {
+      const l = (await ledger(adminAtOne, { ...PERIOD, ...query })) as Flow
+      const sales = l.rows.filter(r => r.kind !== 'refund' && r.paid_sgd != null && !r.complimentary)
+      assert.equal(l.in_sgd, sum(sales.map(r => r.paid_sgd)), JSON.stringify(query))
+      assert.equal(
+        l.out_sgd,
+        sum(l.rows.map(r => (r.kind === 'refund' ? -(r.paid_sgd ?? 0) : r.pay_sgd))),
+        JSON.stringify(query),
+      )
+      const file = await csv(adminAtOne, { ...PERIOD, ...query })
+      assert.deepEqual(file.map(r => r.user), l.rows.map(r => r.user_name ?? ''), JSON.stringify(query))
+    }
+  })
+
+  test('FIN-88 the search finds what was bought or taught as well as who', async () => {
+    const workshop = await ledger(adminAtOne, { ...PERIOD, q: WORKSHOP_NAME.toUpperCase() })
+    assert.deepEqual(idsOf(workshop.rows), [ids.ticket, ids.workshop, ids.workshop].sort())
+    assert.equal(workshop.totals.gross_sgd, 90)
+    assert.equal(workshop.totals.instructor_pay_sgd, 180)
+    assert.deepEqual((await ledger(adminAtOne, { ...PERIOD, q: `nobody ${run}` })).rows, [])
+  })
+
+  test('PAYR-24 a workshop instructor’s pay set against an amount since changed is refused with the amount now stored', async () => {
+    const body = { instructor_pay_sgd: 200, instructor_id: tara.staffId, expected_pay_sgd: 110 }
+    const res = await send(adminAtOne, 'PATCH', `/pay/workshop/${ids.workshop}`, body)
+    assert.equal(res.status, 409, JSON.stringify(res.body))
+    assert.equal(res.body.error, 'pay_changed')
+    assert.equal(res.body.current_pay_sgd, 120)
+    assert.deepEqual((await ledger(adminAtOne, PERIOD)).totals, PERIOD_TOTALS)
+  })
+
+  test('FIN-89 the summary lists the PayNow payments to confirm, the cancelled workshops still holding ticket money and the money on part payments, for this studio alone', async () => {
+    const attention = async (who: Staff) => {
+      const res = await get(who, '/attention', {})
+      assert.equal(res.status, 200, res.text)
+      return JSON.parse(res.text) as {
+        paynow: { count: number; amount_sgd: number }
+        cancelled_workshops: {
+          count: number
+          amount_sgd: number
+          customer_count: number
+          workshops: { workshop_id: string; workshop_name: string; amount_sgd: number; places: Record<string, unknown>[] }[]
+        }
+        part_payments: { count: number; held_sgd: number }
+      }
+    }
+    const purchase = async (values: { kind: 'class_package' | 'workshop'; paid: string; status: 'open' | 'paid'; who: Member }) =>
+      (
+        await harness.db
+          .insert(schema.purchases)
+          .values({
+            tenantId: one.id,
+            clientId: values.who.clientId,
+            kind: values.kind,
+            totalSgd: '95.00',
+            amountPaidSgd: values.paid,
+            status: values.status,
+          })
+          .returning({ id: schema.purchases.id })
+      )[0]!.id
+
+    const [before, theirsBefore] = [await attention(adminAtOne), await attention(adminAtTwo)]
+    const waiting = await purchase({ kind: 'class_package', paid: '0.00', status: 'open', who: mia })
+    const partPaid = await purchase({ kind: 'class_package', paid: '30.10', status: 'open', who: noor })
+    const places = [
+      { who: mia, purchaseId: await purchase({ kind: 'workshop', paid: '95.00', status: 'paid', who: mia }) },
+      { who: noor, purchaseId: await purchase({ kind: 'workshop', paid: '95.00', status: 'paid', who: noor }) },
+    ]
+    const [cancelled] = await harness.db
+      .insert(schema.workshops)
+      .values({
+        tenantId: one.id,
+        name: `Called off ${run}`,
+        locationId: annex.id,
+        lifecycle: 'cancelled',
+        createdByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.workshops.id })
+    const [tier] = await harness.db
+      .insert(schema.workshopTiers)
+      .values({ tenantId: one.id, workshopId: cancelled!.id, name: 'Full', regularPriceSgd: '95.00', ord: 1 })
+      .returning({ id: schema.workshopTiers.id })
+    try {
+      await harness.db
+        .insert(schema.paynowPayments)
+        .values({ tenantId: one.id, purchaseId: waiting, amountSgd: '95.00', status: 'submitted', submittedAt: new Date() })
+      for (const p of places) {
+        await harness.db.insert(schema.bookings).values({
+          tenantId: one.id,
+          clientId: p.who.clientId,
+          kind: 'workshop',
+          workshopId: cancelled!.id,
+          workshopTierId: tier!.id,
+          purchaseId: p.purchaseId,
+          creditsOrSessionsUsed: 0,
+          listPriceSgd: '95.00',
+          amountPaidSgd: '95.00',
+          state: 'cancelled',
+          bookedAt: at(-300),
+          cancelledAt: at(-299),
+          qrToken: `fin-${randomUUID()}`,
+          code: `FC-${randomUUID().slice(0, 6).toUpperCase()}`,
+        })
+      }
+
+      const now = await attention(adminAtOne)
+      assert.equal(now.paynow.count, before.paynow.count + 1)
+      assert.equal(now.paynow.amount_sgd, sum([before.paynow.amount_sgd, 95]))
+      assert.equal(now.part_payments.count, before.part_payments.count + 1)
+      assert.equal(now.part_payments.held_sgd, sum([before.part_payments.held_sgd, 30.1]))
+      assert.equal(now.cancelled_workshops.count, before.cancelled_workshops.count + 1)
+      assert.equal(now.cancelled_workshops.amount_sgd, sum([before.cancelled_workshops.amount_sgd, 190]))
+      assert.equal(now.cancelled_workshops.customer_count, before.cancelled_workshops.customer_count + 2)
+      assert.deepEqual(now.cancelled_workshops.workshops.find(w => w.workshop_id === cancelled!.id), {
+        workshop_id: cancelled!.id,
+        workshop_name: `Called off ${run}`,
+        amount_sgd: 190,
+        places: places.map(p => ({
+          client_id: p.who.clientId,
+          client_name: p.who.name,
+          purchase_id: p.purchaseId,
+          amount_sgd: 95,
+        })),
+      })
+
+      assert.deepEqual(await attention(adminAtTwo), theirsBefore, 'another studio sees none of it')
+      assert.equal((await get(tara, '/attention', {})).status, 403)
+
+      // A place refunded, or whose payment the studio chose to keep, is settled.
+      await harness.db.update(schema.bookings).set({ refundOutcome: 'stripe_refunded' }).where(eq(schema.bookings.purchaseId, places[0]!.purchaseId))
+      const [kept] = await harness.db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.purchaseId, places[1]!.purchaseId))
+      const dismissed = await harness.app.request('/api/v1/portal/attention/dismissals', {
+        method: 'POST',
+        headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'workshop_cancelled_unrefunded', subject_id: kept!.id }),
+      })
+      assert.equal(dismissed.status, 204)
+      assert.deepEqual((await attention(adminAtOne)).cancelled_workshops, before.cancelled_workshops)
+    } finally {
+      const sales = [waiting, partPaid, ...places.map(p => p.purchaseId)]
+      await harness.db.delete(schema.paynowPayments).where(eq(schema.paynowPayments.purchaseId, waiting))
+      await harness.db.delete(schema.bookings).where(eq(schema.bookings.workshopId, cancelled!.id))
+      await harness.db.delete(schema.workshopTiers).where(eq(schema.workshopTiers.workshopId, cancelled!.id))
+      await harness.db.delete(schema.workshops).where(eq(schema.workshops.id, cancelled!.id))
+      for (const id of sales) await harness.db.delete(schema.purchases).where(eq(schema.purchases.id, id))
+      await harness.db.execute(sql`DELETE FROM attention_dismissals WHERE dismissed_by_staff_id = ${adminAtOne.staffId}`)
+    }
+  })
+
   const UNATTRIBUTED_ROWS = () =>
     [
       ids.creditSale,
