@@ -123,12 +123,21 @@ const app = new Hono()
       ...(body.instructor_pay_sgd !== undefined ? { instructorPaySgd: body.instructor_pay_sgd } : {}),
       ...(body.package_rule !== undefined ? { packageRule: toPackageRule(body.package_rule) } : {}),
     }
+    let reseated: { booking_id: string; from: string; to: 'online' }[] = []
     const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'), {
       allowEndedPackages: body.allow_ended_packages === true,
       onPay: moves => c.set('auditAlso', payEdits('class', id, moves)),
+      onReseat: moved => {
+        reseated = moved.map(m => ({ booking_id: m.bookingId, from: m.from, to: 'online' }))
+      },
     })
     c.set('auditTarget', { table: 'classes', id })
-    if (body.allow_ended_packages) c.set('auditDetail', { allow_ended_packages: true })
+    if (body.allow_ended_packages || reseated.length > 0) {
+      c.set('auditDetail', {
+        ...(body.allow_ended_packages ? { allow_ended_packages: true } : {}),
+        ...(reseated.length > 0 ? { reseated } : {}),
+      })
+    }
     return c.json(await adminClassJson(tenantId(c), row))
   })
   .post('/classes/:id/cancel', zValidator('param', idParam), async c => {

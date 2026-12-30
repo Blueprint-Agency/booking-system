@@ -3,6 +3,7 @@ import { afterCommit, db, retryingTransaction } from '../../db'
 import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { resetEarlyCheckIns } from '../bookings/check-in'
+import { reseatIntoOnline, type Reseat } from '../bookings/reseat'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
@@ -207,6 +208,8 @@ export interface UpdateClassOptions {
   allowEndedPackages?: boolean
   /** Told whose pay the edit changed (`replaceRoster`). */
   onPay?: OnPay
+  /** Told whose seats the edit moved, none included: a retried edit says it again. */
+  onReseat?: (moved: Reseat[]) => void
 }
 
 /**
@@ -306,7 +309,7 @@ export async function updateClass(
   patch: UpdateClassInput,
   /** Who made the edit — named on the refunds a rule change makes. */
   actorStaffId?: string,
-  { allowEndedPackages = false, onPay }: UpdateClassOptions = {},
+  { allowEndedPackages = false, onPay, onReseat }: UpdateClassOptions = {},
 ): Promise<ClassRow> {
   // A rule change cancels bookings and promotes from their lines, and more
   // online seats promote too, so it can deadlock with a member's cancel as a
@@ -498,6 +501,11 @@ export async function updateClass(
         .limit(1)
       if (fresh) row = fresh
     }
+
+    // Whoever is already coming with no seat to hold them takes the new online
+    // seats. Before the rule change and the promotion below: both fill what is left.
+    const reseats = row.capacityOnline > existing.capacityOnline ? await reseatIntoOnline(tx, tenantId, id, row) : []
+    onReseat?.(reseats)
 
     // Last: a booking made meanwhile is waiting on the class row locked above,
     // and is then judged by the new rule.

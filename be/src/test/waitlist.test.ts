@@ -579,6 +579,127 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal((await promotedMails(waiter)).length, 0)
   })
 
+  /** Staff add a fresh member to a class, into the seat it has left for them. */
+  async function staffAdds(classId: string, seat: 'buffer' | 'overbook') {
+    const who = await member(one)
+    const res = await send('POST', `/portal/admin/schedule/classes/${classId}/bookings`, one.admin.headers, {
+      client_id: who.clientId,
+      overbook: seat === 'overbook',
+    })
+    assert.equal(res.status, 201, JSON.stringify(res.body))
+    assert.equal(res.body.seat, seat)
+    return { who, bookingId: res.body.booking_id as string }
+  }
+  const editSeats = async (classId: string, body: Record<string, unknown>) => {
+    const res = await send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, body)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+  }
+  const roster = async (classId: string) =>
+    (await send('GET', `/portal/admin/schedule/classes/${classId}`, one.admin.headers)).body
+  /** What each edit of the class said, on its audit row, of the seats it moved. */
+  const reseatsAudited = async (classId: string) =>
+    (
+      await harness.db
+        .select()
+        .from(schema.auditLog)
+        .where(and(eq(schema.auditLog.targetId, classId), eq(schema.auditLog.targetTable, 'classes')))
+        .orderBy(schema.auditLog.createdAt)
+    ).flatMap(a => (a.payload as any).detail?.reseated ?? [])
+
+  test('SEAT-08 raising the online seats puts overbooked members in them first, oldest booking first: no member can book past the room, and a later cancel promotes one', async () => {
+    const { classId, seated } = await fullClass(one, { online: 2, waitlist: 5 })
+    const [older, newer] = [await staffAdds(classId, 'overbook'), await staffAdds(classId, 'overbook')]
+    const [first, second] = [await member(one), await member(one)]
+    for (const who of [first, second]) await joined(who, classId)
+    const mailBefore = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, older.who.email))
+    const left = await creditsLeft(older.who)
+
+    await editSeats(classId, { capacity_online: 3 })
+    let now = await roster(classId)
+    const seatOf = (bookingId: string) => now.attendees.find((a: any) => a.booking_id === bookingId).seat
+    assert.deepEqual([seatOf(older.bookingId), seatOf(newer.bookingId)], ['online', 'overbook'])
+    assert.deepEqual([now.online_used, now.overbook_used, now.attending], [3, 1, 4])
+
+    await editSeats(classId, { capacity_online: 4 })
+    now = await roster(classId)
+    assert.deepEqual([now.online_used, now.overbook_used, now.attending], [4, 0, 4])
+    assert.deepEqual(await reseatsAudited(classId), [
+      { booking_id: older.bookingId, from: 'overbook', to: 'online' },
+      { booking_id: newer.bookingId, from: 'overbook', to: 'online' },
+    ])
+
+    // Full to a member, as the room is, and the line stays open.
+    const outsider = await member(one)
+    const card = await memberCard(outsider, classId)
+    assert.deepEqual([card.has_seats, card.waitlist.open], [false, true])
+    assert.equal((await book(outsider, classId)).body.error, 'class_full')
+    assert.equal((await confirmedOn(first, classId)).length, 0)
+
+    // Nothing is spent, given back or said to whoever moved.
+    assert.equal(await creditsLeft(older.who), left)
+    const mailAfter = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, older.who.email))
+    assert.equal(mailAfter.length, mailBefore.length)
+
+    assert.equal((await cancel(seated[0]!.who, seated[0]!.bookingId)).status, 200)
+    assert.equal((await confirmedOn(first, classId)).length, 1)
+    assert.equal((await confirmedOn(second, classId)).length, 0)
+    assert.equal((await roster(classId)).attending, 4)
+  })
+
+  test('SEAT-09 buffer seats turned into online ones take their members along, after anyone overbooked; those the new buffer still holds stay, and what is left goes to the line', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 2, waitlist: 5 })
+    const buffered = [await staffAdds(classId, 'buffer'), await staffAdds(classId, 'buffer')]
+    const over = await staffAdds(classId, 'overbook')
+    const waiter = await member(one)
+    await joined(waiter, classId)
+
+    // One buffer seat becomes online, and one seat more: the overbooked member, then the buffer holder with no seat.
+    await editSeats(classId, { capacity_online: 3, capacity_buffer: 1 })
+    let now = await roster(classId)
+    const seats = () => [over, ...buffered].map(b => now.attendees.find((a: any) => a.booking_id === b.bookingId).seat)
+    assert.deepEqual(seats(), ['online', 'online', 'buffer'])
+    assert.equal((await confirmedOn(waiter, classId)).length, 0)
+    assert.equal((await memberCard(waiter, classId)).has_seats, false)
+
+    // A seat nobody already there needs goes to the line; the buffer's own holder stays put.
+    await editSeats(classId, { capacity_online: 4 })
+    now = await roster(classId)
+    assert.deepEqual(seats(), ['online', 'online', 'buffer'])
+    assert.equal((await confirmedOn(waiter, classId)).length, 1)
+    assert.deepEqual([now.online_used, now.buffer_used, now.overbook_used, now.attending], [4, 1, 0, 5])
+    assert.deepEqual(
+      (await reseatsAudited(classId)).map((r: any) => [r.booking_id, r.from]),
+      [[over.bookingId, 'overbook'], [buffered[0]!.bookingId, 'buffer']],
+    )
+  })
+
+  test('SEAT-10 a ClassPass booking in an overbook seat stays there, where the bell counts it; one in a buffer seat moves as any other, still ClassPass’s', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 1, waitlist: 5 })
+    const buffered = await staffAdds(classId, 'buffer')
+    const over = await staffAdds(classId, 'overbook')
+    for (const b of [buffered, over]) {
+      await harness.db
+        .update(schema.bookings)
+        .set({
+          source: 'classpass',
+          classpassReservationId: `reservation-${b.bookingId}`,
+          classpassConfirmedAt: new Date(),
+          clientPackageId: null,
+          creditsOrSessionsUsed: 0,
+        })
+        .where(eq(schema.bookings.id, b.bookingId))
+    }
+    await editSeats(classId, { capacity_online: 3, capacity_buffer: 0 })
+    const rows = await harness.db
+      .select()
+      .from(schema.bookings)
+      .where(inArray(schema.bookings.id, [buffered.bookingId, over.bookingId]))
+    const byId = new Map(rows.map(r => [r.id, r]))
+    assert.equal(byId.get(over.bookingId)!.seat, 'overbook')
+    const moved = byId.get(buffered.bookingId)!
+    assert.deepEqual([moved.seat, moved.source, moved.classpassReservationId], ['online', 'classpass', `reservation-${buffered.bookingId}`])
+  })
+
   test('CUS-47 permanently deleting a member holds no class while the payment provider is asked to forget them, and goes through when the provider fails', async () => {
     const stripeFake = await import('./stripe-fake')
     const stripe = stripeFake.installStripeFake()
