@@ -14,6 +14,8 @@
 --      its own, on the day the adjustment was recorded. How it was paid was never
 --      asked, so it is left blank. `source_sale_id` (the adjustment) keeps the
 --      Receipts backfill from issuing one for it.
+--    - One staff removed and put back at the same amount within the hour was
+--      removed by mistake: the same sale, still on its first day.
 --    One staff attached and then removed is left out, as it is today: nothing
 --    says whether it was money or a mistake. So is an amount on a plan with no
 --    adjustment to date it by, which goes on reading as it does today.
@@ -29,6 +31,11 @@ DECLARE
   staff_from timestamptz;
   staff_adjustment uuid;
   frozen numeric(10, 2);
+  -- What staff last took off, when, and what `frozen` was before: `off_at` is null once nothing can be put back.
+  off_was text;
+  off_amount numeric(10, 2);
+  off_at timestamptz;
+  off_frozen numeric(10, 2);
   sale_id uuid;
 BEGIN
   FOR plan IN
@@ -49,6 +56,7 @@ BEGIN
     staff_from := NULL;
     staff_adjustment := NULL;
     frozen := NULL;
+    off_at := NULL;
 
     FOR ev IN
       SELECT * FROM (
@@ -80,19 +88,27 @@ BEGIN
         -- One landing on a plan that already carries an Add-On bought nothing.
         IF now_is = 'none' OR amount = 0 THEN
           IF now_is = 'bundled' THEN frozen := amount; END IF;
-          now_is := 'own'; own_id := ev.id; amount := ev.sgd;
+          now_is := 'own'; own_id := ev.id; amount := ev.sgd; off_at := NULL;
         END IF;
       ELSIF ev.what = 'refunded' THEN
         IF now_is = 'own' AND own_id = ev.id THEN
           now_is := 'none'; amount := NULL;
+        ELSIF off_was = 'own' AND own_id = ev.id THEN
+          -- Its money went back after it came off: putting one back is a new sale.
+          off_at := NULL;
         END IF;
       ELSIF ev.what = 'removed' THEN
+        IF now_is <> 'none' THEN
+          off_was := now_is; off_amount := amount; off_at := ev.at; off_frozen := frozen;
+        END IF;
         IF now_is = 'bundled' THEN frozen := amount; END IF;
         now_is := 'none'; amount := NULL;
+      ELSIF now_is = 'none' AND ev.sgd = off_amount AND ev.at <= off_at + interval '1 hour' THEN
+        now_is := off_was; amount := off_amount; frozen := off_frozen; off_at := NULL;
       ELSIF now_is = 'none' OR amount = 0 THEN
         -- Nothing had been paid for it, so this is money taken that day.
         IF now_is = 'bundled' THEN frozen := amount; END IF;
-        now_is := 'staff'; amount := ev.sgd; staff_from := ev.at; staff_adjustment := ev.id;
+        now_is := 'staff'; amount := ev.sgd; staff_from := ev.at; staff_adjustment := ev.id; off_at := NULL;
       ELSE
         amount := ev.sgd;
         IF now_is = 'own' THEN

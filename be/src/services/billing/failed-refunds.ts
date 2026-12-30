@@ -19,7 +19,7 @@ import { tenantForPaymentIntent } from '../../db/routing'
 import { attentionDismissals } from '../../db/schema/attention'
 import { clients } from '../../db/schema/identity'
 import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
-import { reverseReturn, type RefundReversal } from './part-refunds'
+import { reverseReturn, type RefundReversal, type Undo } from './part-refunds'
 import { paymentsForPurchase, paymentWithPurchaseHeld, restateBalanceOnPartRefund } from './purchases'
 
 /** The bell's kind for one, here so undoing a return can put a dismissed one back. */
@@ -46,19 +46,29 @@ export async function recordFailedRefund(refund: Stripe.Refund, claimedTenantId:
   await withTenant(tenantId, async () => {
     const payment = await paymentWithPurchaseHeld(tenantId, intent)
     if (!payment || payment.refundReversals.some(r => r.id === refund.id)) return
-    await undoReturn(tenantId, payment, { id: refund.id, reason: 'refund_failed', cents: refund.amount, at })
+    await undoReturn(tenantId, payment, {
+      id: refund.id,
+      reason: 'refund_failed',
+      cents: refund.amount,
+      at,
+      ...(refund.created ? { madeAt: new Date(refund.created * 1000) } : {}),
+    })
   })
 }
 
-/** Undo one return on a payment the caller holds (`paymentWithPurchaseHeld`). */
+/**
+ * Undo one return on a payment the caller holds (`paymentWithPurchaseHeld`).
+ * `after` is the payment once it is undone, where that is not the return `undo` finds.
+ */
 export async function undoReturn(
   tenantId: string,
   payment: typeof stripePayments.$inferSelect,
-  undo: { id: string; reason: RefundReversal['reason']; cents: number | null; at: Date },
+  undo: Undo,
+  after = reverseReturn(payment, undo),
 ): Promise<void> {
   await db
     .update(stripePayments)
-    .set(reverseReturn(payment, undo))
+    .set(after)
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.id, payment.id)))
   // Money held again, so there is something to refund again.
   await restateBalanceOnPartRefund(tenantId, payment.purchaseId, await paymentsForPurchase(tenantId, payment.purchaseId))

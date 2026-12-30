@@ -333,6 +333,45 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     assert.deepEqual((await ledger({ ...third, location: there })).rows, [])
   })
 
+  test('FIN-112 an Add-On whose amount staff corrected nets to zero with its Refund: once refunded, the sale reads what was charged, which is what went back', async () => {
+    const whole = (from: { from: string }, to: { to: string }) => figures({ from: from.from, to: to.to })
+    for (const corrected of [0, 50]) {
+      const { on, first, second, third } = scenario()
+      const who = await member()
+      const held = await plan(who, on(3), { addOn: '60.00' })
+      await onDay(on(33), () => setAddOn(who, held.id, corrected))
+      assert.deepEqual(await figures(first), [300 + corrected, 0, 300 + corrected], 'the correction stands while the sale does')
+      await refunded(held.intent, on(63), 36_000)
+      assert.deepEqual(await figures(third), [0, 360, -360], 'what Stripe returned')
+      assert.deepEqual(addOns(await ledger(first)), [[on(3).toISOString(), 60, 'Card', true, false]])
+      assert.deepEqual(await whole(first, third), [360, 360, 0])
+      assert.deepEqual(await figures(second), [0, 0, 0])
+    }
+
+    // Corrected, and taken off the plan before the Refund.
+    const off = scenario()
+    const other = await member()
+    const taken = await plan(other, off.on(3), { addOn: '60.00' })
+    await onDay(off.on(33), () => setAddOn(other, taken.id, 50))
+    await onDay(off.on(34), () => setAddOn(other, taken.id, null))
+    assert.deepEqual(await figures(off.first), [350, 0, 350])
+    await refunded(taken.intent, off.on(63), 36_000)
+    assert.deepEqual(await whole(off.first, off.third), [360, 360, 0])
+
+    // One staff recorded, corrected and gave back by hand.
+    const window = { from: new Date(Date.now() - DAY).toISOString(), to: new Date(Date.now() + DAY).toISOString() }
+    const third = await member()
+    const plain = await plan(third, scenario().on(3))
+    const before = await figures(window)
+    await setAddOn(third, plain.id, 40, 'cash')
+    await setAddOn(third, plain.id, 45)
+    assert.equal((await figures(window))[2]! - before[2]!, 45)
+    const { payments } = await call('GET', `/portal/admin/clients/${third.clientId}`)
+    const sold = payments.find((p: any) => p.amount_sgd === '40.00')
+    await call('POST', `/portal/admin/clients/${third.clientId}/purchases/${sold.sale_refund.purchase_id}/refund`, { reason: 'Changed mind' })
+    assert.equal((await figures(window))[2], before[2])
+  })
+
   /* ── what Stripe says late ──────────────────────────────────────────── */
 
   test('FIN-103 a sale and its Refund delivered days late sit in the month they happened, and a Refund is never dated before its sale settled', async () => {
@@ -426,6 +465,73 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     const [item] = await bell((await paymentRow(held.intent)).id)
     assert.equal(item.title, 'Dispute won after all')
     assert.match(item.detail, /S\$100/)
+  })
+
+  test('RFD-74 a part lost to a dispute that is won after the rest was refunded leaves the Refund at what was refunded, and the studio can return what it holds again', async () => {
+    const { on, first, second, third } = scenario()
+    const who = await member()
+    const held = await bundle(who, on(3))
+    const id = `dp_${randomUUID()}`
+    await dispute(held.intent, on(10), id, 'lost', 6_000)
+    await refunded(held.intent, on(33), 4_000, 10_000)
+    assert.deepEqual([await figures(first), await figures(second)], [[100, 60, 40], [0, 40, -40]])
+    assert.equal((await pkg(held.id)).active, false)
+
+    await dispute(held.intent, on(63), id, 'won', 6_000)
+    await dispute(held.intent, on(63), id, 'won', 6_000)
+    assert.deepEqual([await figures(first), await figures(second), await figures(third)], [[100, 0, 100], [0, 40, -40], [0, 0, 0]])
+    assert.equal((await bell((await paymentRow(held.intent)).id)).length, 1, 'an Admin is told the studio holds the rest')
+
+    await call('POST', `/portal/admin/clients/${who.clientId}/packages/${held.id}/refund`, { reason: 'Settled with them' })
+    await refunded(held.intent, on(64), 10_000)
+    assert.deepEqual([await figures(second), await figures(third)], [[0, 40, -40], [0, 60, -60]])
+    assert.equal((await harness.db.select().from(schema.purchases).where(eq(schema.purchases.id, held.purchaseId)))[0]!.amountPaidSgd, '0.00')
+  })
+
+  test('RFD-75 a dispute lost and then won on a payment the studio had already refunded brings no money back', async () => {
+    const { on, first, second, third } = scenario()
+    const who = await member()
+    const held = await bundle(who, on(3))
+    const id = `dp_${randomUUID()}`
+    await refunded(held.intent, on(10), 10_000)
+    await dispute(held.intent, on(33), id, 'lost', 10_000)
+    await dispute(held.intent, on(63), id, 'won', 10_000)
+    assert.deepEqual([await figures(first), await figures(second), await figures(third)], [[100, 100, 0], [0, 0, 0], [0, 0, 0]])
+    const row = await paymentRow(held.intent)
+    assert.deepEqual([row.status, row.disputeStatus, row.refundReversals], ['refunded', 'won', []])
+    assert.deepEqual(await bell(row.id), [])
+  })
+
+  test('RFD-77 a refund Stripe tells of late still counts on its own day when another on the same payment has failed since, whether it was the rest or a part', async () => {
+    // The first refund, of S$30, fails before the second's own event arrives.
+    const part = scenario()
+    const who = await member()
+    const held = await bundle(who, part.on(3))
+    await refunded(held.intent, part.on(5), 3_000, 10_000)
+    await refundUpdate(held.intent, part.on(63), { id: `re_${randomUUID()}`, amount: 3_000, status: 'failed' })
+    // What the charge had returned that day: this one, and the one not yet failed.
+    await refunded(held.intent, part.on(33), 7_000, 10_000)
+    await refunded(held.intent, part.on(33), 7_000, 10_000)
+    await refunded(held.intent, part.on(5), 3_000, 10_000)
+    assert.deepEqual([await figures(part.first), await figures(part.second), await figures(part.third)], [[100, 30, 70], [0, 40, -40], [0, -30, 30]])
+    assert.equal((await pkg(held.id)).active, true)
+
+    // The two were the whole of it, so the studio holds the first one's amount.
+    const rest = scenario()
+    const other = await bundle(who, rest.on(3))
+    await refunded(other.intent, rest.on(5), 3_000, 10_000)
+    await refundUpdate(other.intent, rest.on(63), { id: `re_${randomUUID()}`, amount: 3_000, status: 'failed' })
+    await refunded(other.intent, rest.on(33), 10_000)
+    assert.deepEqual([await figures(rest.second), await figures(rest.third)], [[0, 70, -70], [0, -30, 30]])
+    assert.equal((await pkg(other.id)).active, true, 'part of it is still the studio’s')
+
+    // The one that failed was never heard of, and was made after the one that is late.
+    const unheard = scenario()
+    const last = await bundle(who, unheard.on(3))
+    const made = Math.floor(unheard.on(40).getTime() / 1000)
+    await deliver('charge.refund.updated', { id: `re_${randomUUID()}`, amount: 5_000, status: 'failed', created: made, payment_intent: last.intent }, unheard.on(63))
+    await refunded(last.intent, unheard.on(33), 2_000, 10_000)
+    assert.deepEqual([await figures(unheard.second), await figures(unheard.third)], [[0, 20, -20], [0, 0, 0]])
   })
 
   test('RFD-72 a refund that fails at Stripe no longer counts, an Admin is told until it is settled, and it can be refunded again', async () => {

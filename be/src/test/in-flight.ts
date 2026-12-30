@@ -22,7 +22,11 @@ export async function inFlightTogether<T>(
   db: TestApp['db'],
   lock: SQL,
   calls: ((holder: Holder) => T | Promise<T>)[],
-  options: { holdPastDeadlockTimeout?: boolean } = {},
+  options: {
+    holdPastDeadlockTimeout?: boolean
+    /** What the holder does once every call has queued, while it still holds the row. */
+    beforeLettingGo?: (holder: Holder) => Promise<void>
+  } = {},
 ): Promise<T[]> {
   const pending = await db.transaction(async tx => {
     const held = await tx.execute(sql`${lock} FOR UPDATE`)
@@ -59,6 +63,7 @@ export async function inFlightTogether<T>(
       assert.ok(setting, "the server's deadlock_timeout is read in milliseconds")
       await new Promise(resolve => setTimeout(resolve, setting.ms + 250))
     }
+    await options.beforeLettingGo?.(tx)
     return started
   })
   return Promise.all(pending)

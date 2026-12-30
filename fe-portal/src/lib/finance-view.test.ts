@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, byDay, byInstructor, cameBack, manualEntryAdded, pastMonthNotice, refundsLine, signedSgd, spanOf, whatFor } from "./finance-view";
+import { amountOf, byDay, byInstructor, cameBack, manualEntryAdded, pastMonthNotice, readOnlyNote, refundsLine,signedSgd, spanOf, whatFor } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -96,6 +96,15 @@ test("FIN-107 a refund reads as money out, and one that came back to the studio 
 test("FIN-107 the statement's Refunds line adds to Net in a month more came back than went", () => {
   assert.deepEqual(refundsLine(80), { amount: -80, hint: "On the day the money went back" });
   assert.deepEqual(refundsLine(-100), { amount: 100, hint: "More came back to you than you returned" });
+});
+
+test("FIN-113 a payment's or refund's panel says it can't be edited here, and a pay row's does not", () => {
+  const money = (kind: FinanceRow["kind"]) => pay("1", "Mia", null, { kind, paid_sgd: 100, pay_kind: null, editable: false });
+  for (const kind of ["purchase", "addon", "merch", "refund"] as const) {
+    assert.match(readOnlyNote(money(kind))!, /^Payments and refunds can't be edited here\. /);
+  }
+  assert.equal(readOnlyNote(pay("2", "Anya", 40)), null);
+  assert.equal(readOnlyNote(pay("3", "Anya", 40, { kind: "manual", pay_kind: "manual" })), null);
 });
 
 test("PAYR-30 pay in a month that is over comes with a notice that its figures will change", () => {

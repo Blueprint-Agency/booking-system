@@ -97,6 +97,12 @@ export function amountOf(row: FinanceRow): number | null {
  */
 export const cameBack = (row: FinanceRow) => row.kind === "refund" && (row.paid_sgd ?? 0) > 0;
 
+/** Why a payment's or a refund's panel has nothing to press. Null on pay, which is edited in Finance. */
+export const readOnlyNote = (row: FinanceRow): string | null =>
+  row.pay_kind !== null
+    ? null
+    : "Payments and refunds can't be edited here. They show what was paid online or recorded by your staff.";
+
 /** The statement's Refunds line. The total is below zero in a month more came back than went. */
 export const refundsLine = (refundsSgd: number) => ({
   amount: -refundsSgd,
