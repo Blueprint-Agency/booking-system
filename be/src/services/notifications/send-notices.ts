@@ -141,7 +141,8 @@ function movedClassCancelLine(classMovedAt: Date | null, startMoved: boolean): s
  * email gives the time and place as they now are, the only ones they were booked
  * for. Everyone who was in its waitlist and still is gets the same email, saying
  * they may leave the line: a spot that opens would book them into the new time.
- * A ClassPass booking's or waiting entry's member is not told: they are
+ * One the studio has blocked or removed since they joined is not told: the line
+ * passes them over. A ClassPass booking's or waiting entry's member is not told: they are
  * ClassPass's, as on a waitlist promotion. An edit that moved
  * nothing a member sees (the room, the capacity, the instructor) sends
  * nothing. One member's failure does not stop the rest.
@@ -183,6 +184,10 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
           inArray(waitlistEntries.id, [...before.waitlistEntryIds]),
           eq(waitlistEntries.status, 'waiting'),
           isNull(waitlistEntries.classpassReservationId),
+          // Blocked since they joined: they can't sign in to leave the line, nor
+          // be booked from it (`blockedMember`).
+          eq(clients.status, 'active'),
+          isNull(clients.deletedAt),
         ),
       )
     const isBooked = new Set(booked.map(m => m.clientId))
