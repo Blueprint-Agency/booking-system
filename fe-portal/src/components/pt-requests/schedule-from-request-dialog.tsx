@@ -19,7 +19,8 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
-import { PAY_OPTIONAL_HINT, payOrNull } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
+import { PAY_OPTIONAL_HINT, payOrNull, payProblem } from "@/lib/pay";
 import {
   InstructorOption,
   useInstructorsOnLeave,
@@ -212,7 +213,7 @@ export function ScheduleFromRequestDialog({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!api || partnerBlocked || saving) return;
-    const problem = ptScheduleProblem({ instructorId, locationId, roomId }, role);
+    const problem = ptScheduleProblem({ instructorId, locationId, roomId }, role) ?? payProblem([instructorPay]);
     if (problem) {
       setErr(problem);
       return;
@@ -422,14 +423,10 @@ export function ScheduleFromRequestDialog({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pt-instructor-pay">Instructor pay (S$) · optional</Label>
-            <Input
+            <PayInput
               id="pt-instructor-pay"
-              type="number"
-              min={0}
-              step="0.01"
-              inputMode="decimal"
               value={instructorPay}
-              onChange={(e) => setInstructorPay(e.target.value)}
+              onChange={setInstructorPay}
               aria-describedby="pt-instructor-pay-hint"
             />
             <p id="pt-instructor-pay-hint" className="text-xs text-muted">

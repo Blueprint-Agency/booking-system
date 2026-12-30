@@ -7,6 +7,7 @@ import { tenantId } from '../../../middleware/tenant'
 import { explainInvalid } from '../../explain-invalid'
 import { ERROR_CODES } from '../../../shared/error-codes'
 import { updatePtSession } from '../../../services/pt-sessions/schedule'
+import { payEdits } from '../../../services/payroll/history'
 import { getPtSessionDetail, type PtSessionDetail } from '../../../services/schedule/detail'
 import { dateTime } from '../../../shared/date-time'
 import { idParam, paySgdSchema, supportingInstructorSchema, toAssignments } from '../parse'
@@ -105,6 +106,7 @@ const app = new Hono()
       override: body.override === true,
       allowClash: body.allow_clash === true,
       actorStaffId: c.get('staffUserId'),
+      onPay: moves => c.set('auditAlso', payEdits('pt', id, moves)),
       ...(body.instructor_pay_sgd !== undefined ? { instructorPaySgd: body.instructor_pay_sgd } : {}),
       ...(body.supporting_instructors !== undefined
         ? { supportingInstructors: toAssignments(body.supporting_instructors) }

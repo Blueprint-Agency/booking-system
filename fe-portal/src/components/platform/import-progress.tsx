@@ -195,6 +195,7 @@ export function ImportProgress({
             {counts.map(([label, n]) => `${n.toLocaleString()} ${label}`).join(" · ")}
           </p>
         )}
+        {s.logo_left_out && <p className="text-sm text-ink">{s.logo_left_out}</p>}
         <p className="text-xs text-muted">
           {s.mode === "replace" ? replacedSignIns(s) : ""}
           {carriedPasswords(s)}

@@ -9,7 +9,7 @@ import type { ErrorCode } from "@/lib/error-codes";
 import type { PackageOption, StaffRole } from "@/lib/class-seats";
 import { formatDate } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
-import { payOrNull } from "@/lib/pay";
+import { payOrNull, payProblem } from "@/lib/pay";
 import { scheduleErrorMessage } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
 import type { Lifecycle } from "@/types";
@@ -257,8 +257,8 @@ export function manualSessionBody(
   const endsAt = atLocalTime(f.timezone, f.date, f.endTime);
   if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) return "Pick a valid date and time.";
   if (endsAt <= startsAt) return "End time must be after start time.";
-  const pay = role === "admin" ? payOrNull(f.pay) : null;
-  if (pay !== null && (Number.isNaN(pay) || pay < 0)) return "Instructor pay can't be negative.";
+  const badPay = role === "admin" ? payProblem([f.pay]) : null;
+  if (badPay) return badPay;
 
   if (seats.length === 0) return "Add at least one member.";
   if (seats.length > seatLimit(f.sessionType)) {
@@ -275,7 +275,7 @@ export function manualSessionBody(
 
   return {
     session_type: f.sessionType,
-    ...(role === "admin" ? { instructor_id: f.instructorId, instructor_pay_sgd: pay } : {}),
+    ...(role === "admin" ? { instructor_id: f.instructorId, instructor_pay_sgd: payOrNull(f.pay) } : {}),
     location_id: f.locationId,
     room_id: f.roomId,
     starts_at: startsAt.toISOString(),

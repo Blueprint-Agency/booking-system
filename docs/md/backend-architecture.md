@@ -1198,7 +1198,7 @@ Users today: the delete of the Supporting Document a later upload replaced (`ser
 
 ### Audit middleware
 
-Mounted on `/api/v1/portal/*` with method in `(POST, PUT, PATCH, DELETE)`. Captures `(actor_staff_id, action_inferred_from_route, target_table, target_id, payload)` and inserts into `audit_log` after the route handler succeeds. Services can also write directly for cron / webhook events (`actor_type='system'`).
+Mounted on `/api/v1/portal/*` with method in `(POST, PUT, PATCH, DELETE)`. Captures `(actor_staff_id, action_inferred_from_route, target_table, target_id, payload)` and inserts into `audit_log` after the route handler succeeds. A handler that changed something with a history of its own (each instructor's pay on a class it edited) adds rows for those with `auditAlso`. Services can also write directly for cron / webhook events (`actor_type='system'`).
 
 ### Event state (§11)
 

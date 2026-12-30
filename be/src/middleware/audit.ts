@@ -10,6 +10,12 @@ declare module 'hono' {
     auditTarget?: { table: TableName; id: string }
     /** What else the audit row records, as `payload.detail`. */
     auditDetail?: Record<string, unknown>
+    /**
+     * Rows of their own, beside the request's: what it did to something with a
+     * history of its own, such as each instructor's pay on a class it edited
+     * (services/payroll/history.ts).
+     */
+    auditAlso?: AuditEntry[]
     /** Set when the request's service filed its own audit row, so this one is not written. */
     auditFiled?: boolean
     /** The path to record in place of the request's own, for a path that names someone who must not be named. */
@@ -17,7 +23,13 @@ declare module 'hono' {
   }
 }
 
-const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+export interface AuditEntry {
+  table: TableName
+  id: string
+  detail: Record<string, unknown>
+}
+
+const MUTATING =new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 /**
  * Writes one audit_log row per successful mutating request, after the handler commits.
@@ -70,22 +82,22 @@ export const audit: MiddlewareHandler = async (c, next) => {
   }
   const actingAs = c.get('actingAs')
   if (actingAs) payload.actingAs = actingAs
+  if (impersonatedClientId) payload.impersonatedClientId = impersonatedClientId
   // What the handler wants remembered about how it was done — an override
   // staff gave after a warning, say (`{ allow_clash: true }`).
   const detail = c.get('auditDetail')
-  if (detail) payload.detail = detail
-  if (impersonatedClientId) payload.impersonatedClientId = impersonatedClientId
 
-  await db.insert(auditLog).values({
+  const row = (at: { table: string; id: string }, detail?: Record<string, unknown>) => ({
     // Stamped rather than left to the column default: the audit trail is one of
     // the things a studio is most entitled to have to itself, and a row that
     // took the default would file every other tenant's actions under this one.
     tenantId: tenantId(c),
     actorStaffId,
-    actorType: 'staff',
+    actorType: 'staff' as const,
     action: `${c.req.method} ${path}`,
-    targetTable: target.table,
-    targetId: target.id,
-    payload,
+    targetTable: at.table,
+    targetId: at.id,
+    payload: detail ? { ...payload, detail } : payload,
   })
+  await db.insert(auditLog).values([row(target, detail), ...(c.get('auditAlso') ?? []).map(e => row(e, e.detail))])
 }

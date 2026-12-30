@@ -5,16 +5,36 @@
  * from Finance's Needs pay filter.
  */
 
+import { parseAmount } from "./pay-box";
+
 /** Shown under the main instructor's pay field wherever a session is scheduled. */
 export const PAY_OPTIONAL_HINT = "Leave blank to set it later in Finance.";
 
 /**
+ * What stops a form being saved with these pay fields, or null: text that is not
+ * an amount, by Finance's own rule (`pay-box.ts`). `PayInput` says it beside the
+ * field, and the form's save says it again.
+ */
+export function payProblem(fields: readonly string[]): string | null {
+  for (const text of fields) {
+    const parsed = parseAmount(text);
+    if (parsed.ok) continue;
+    if (parseAmount(text, { negative: true }).ok) return "Instructor pay can't be negative.";
+    return `${parsed.problem}.`;
+  }
+  return null;
+}
+
+/**
  * A pay field's text → the API's `pay_sgd`. Blank is Unpriced (`null`), never
  * S$0 — "not decided yet" must not read as "paid nothing". A typed 0 is a price.
+ * Throws on text that is no amount: a form asks `payProblem` first, and sending
+ * it as blank would clear what somebody is owed.
  */
 export function payOrNull(text: string): number | null {
-  const t = text.trim();
-  return t === "" ? null : Number(t);
+  const parsed = parseAmount(text);
+  if (!parsed.ok) throw new Error(parsed.problem);
+  return parsed.amount;
 }
 
 /** Who is on a session and what each is paid, as a form holds it: pay is the field's text. */

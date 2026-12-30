@@ -202,7 +202,10 @@ commit email the requester `pt_request_expired` (NTF-59). Every 5 min, as `be-cl
 `expires_at` is the end of the Book in advance window, or the end of the package that paid if that
 comes first (PT-207): past it the request could not be scheduled, and would only hold sessions
 until they were no use. The sessions still go back on the books, in case staff extend the package,
-but the email does not say they came back when the package has ended (NTF-84).
+but the email does not say they came back when the package has ended (NTF-84), and nor does the
+member's or staff's booking history, which reads "Request expired" until the package is extended
+(PT-211). Lapsing it a little before the end would not help: a member may propose no time sooner than
+`min_book_in_advance_days`, so sessions back that late could not be used.
 
 ### 3.4 2-on-1 credit correctness (P3)
 

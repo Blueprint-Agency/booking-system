@@ -3,6 +3,7 @@ import {
   cleanEmail,
   cleanPhone,
   excelDate,
+  isoDay,
   excelTime,
   parseClock,
   parseMindbodyDate,
@@ -103,6 +104,36 @@ export function readMemberList(html: string): MemberListRow[] {
     })
   }
   return out
+}
+
+/** How many members have an address in the member list. Counted for the preflight; none is imported. */
+export function countAddresses(html: string): number {
+  const rows = readHtmlTable(html)
+  const { at, columns } = header(rows, 'Member list (Mailing Lists)', ['Last name', 'First name', 'ID', 'Email'])
+  return dataRows(rows, at).filter(row => clientId(row, columns, 'ID') && /[\p{L}\p{N}]/u.test(cell(row, columns, 'Address'))).length
+}
+
+/* ── Birthdays: Schedule at a Glance and Retention Management ─────────────── */
+
+/** `birthday` is a `date` column's own form, `YYYY-MM-DD`. */
+export type BirthdayRow = { clientId: string; birthday: string }
+
+/**
+ * Every birthday a report with that column gives, one per row that has one. Both
+ * write it day first, and `1/1/1900` where nobody typed one.
+ */
+export function readBirthdays(rows: TableRow[]): BirthdayRow[] {
+  const at = rows.findIndex(row => row.cells.some(c => c.toLowerCase() === 'birthday'))
+  if (at < 0) return []
+  const columns: Columns = {}
+  rows[at]!.cells.forEach((c, i) => {
+    if (!(c.toLowerCase() in columns)) columns[c.toLowerCase()] = i
+  })
+  return dataRows(rows, at).flatMap(row => {
+    const id = clientId(row, columns, 'Client ID') ?? clientId(row, columns, 'ID')
+    const born = parseMindbodyDate(cell(row, columns, 'Birthday'), 'DM')
+    return id && born && born.year > 1900 ? [{ clientId: id, birthday: isoDay(born) }] : []
+  })
 }
 
 /* ── 01 Membership — New Version Detail: the Location a membership is held at ─ */
@@ -434,6 +465,49 @@ export function readSaleMethods(rows: TableRow[]): SaleMethodRow[] {
     else out.set(key, { saleId, methodLabel, amount })
   }
   return [...out.values()]
+}
+
+/**
+ * The same report's client for each sale number. Its Client ID is the member's
+ * own today, where Big Spenders' link can still hold one Mindbody has replaced.
+ * A sale number with two clients is left out.
+ */
+export function readSaleClients(rows: TableRow[]): Record<string, string> {
+  const { at, columns } = header(rows, 'Sales (detail)', ['Sale ID'])
+  const out = new Map<string, string | null>()
+  for (const row of dataRows(rows, at)) {
+    const saleId = tidy(cell(row, columns, 'Sale ID'))
+    const id = tidy(cell(row, columns, 'Client ID'))
+    if (!/^\d+$/.test(saleId) || !CLIENT_ID.test(id)) continue
+    out.set(saleId, out.has(saleId) && out.get(saleId) !== id ? null : id)
+  }
+  return Object.fromEntries([...out].flatMap(([saleId, id]) => (id === null ? [] : [[saleId, id]])))
+}
+
+/** What was sold in a month and what was given back, in dollars: `returned` is negative. */
+export type SaleTotals = { sold: number; returned: number }
+
+/**
+ * The same report's own total for each month (`YYYY-MM`), by Sale Date: what
+ * `./sales-check.ts` holds Finance against. The payments are added up, so a
+ * sale paid two ways counts once. Null where the workbook has no Sale Date.
+ */
+export function readSalesByMonth(rows: TableRow[]): Record<string, SaleTotals> | null {
+  const { at, columns } = header(rows, 'Sales (detail)', ['Sale ID', 'Total Paid w/ Payment Method'])
+  if (!('sale date' in columns)) return null
+  const cents = new Map<string, { sold: number; returned: number }>()
+  for (const row of dataRows(rows, at)) {
+    const saleId = tidy(cell(row, columns, 'Sale ID'))
+    if (!/^\d+$/.test(saleId)) continue
+    const day = excelDate(cell(row, columns, 'Sale Date'))
+    if (!day) throw new Error(`Sales (detail): sale ${saleId} has no date`)
+    const month = isoDay(day).slice(0, 7)
+    const amount = Math.round((parseMoney(cell(row, columns, 'Total Paid w/ Payment Method')) ?? 0) * 100)
+    const had = cents.get(month) ?? { sold: 0, returned: 0 }
+    had[amount < 0 ? 'returned' : 'sold'] += amount
+    cents.set(month, had)
+  }
+  return Object.fromEntries([...cents].sort().map(([month, c]) => [month, { sold: c.sold / 100, returned: c.returned / 100 }]))
 }
 
 /* ── 04 Account Balances — All balances: money on account, either way ─────── */

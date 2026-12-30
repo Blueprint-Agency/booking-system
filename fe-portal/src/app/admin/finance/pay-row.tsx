@@ -309,7 +309,9 @@ export function PayHistory({ row }: { row: FinanceRow }) {
           {read.data.map((c, i) => (
             <li key={`${c.at}:${i}`}>
               <span className="font-semibold tabular-nums">
-                {c.event === "added" ? `Added at ${amountText(c.to_sgd)}` : `${capital(amountText(c.from_sgd))} to ${amountText(c.to_sgd)}`}
+                {c.event === "added"
+                  ? `${row.pay_kind === "manual" ? "Added at" : "Scheduled with"} ${amountText(c.to_sgd)}`
+                  : `${capital(amountText(c.from_sgd))} to ${amountText(c.to_sgd)}`}
               </span>{" "}
               <span className="text-muted">
                 {formatDateTime(timezone, c.at)}, by {c.by ?? "platform support"}

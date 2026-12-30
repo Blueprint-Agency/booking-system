@@ -13,6 +13,7 @@ import {
   ensureInstructors,
   readRoster,
   replaceRoster,
+  type OnPay,
   type RosterAssignment,
   type RosterPatch,
   type Tx,
@@ -203,6 +204,8 @@ export interface UpdateClassOptions {
    * (`packages_end_before_class`) and moved the class anyway.
    */
   allowEndedPackages?: boolean
+  /** Told whose pay the edit changed (`replaceRoster`). */
+  onPay?: OnPay
 }
 
 /**
@@ -302,7 +305,7 @@ export async function updateClass(
   patch: UpdateClassInput,
   /** Who made the edit — named on the refunds a rule change makes. */
   actorStaffId?: string,
-  { allowEndedPackages = false }: UpdateClassOptions = {},
+  { allowEndedPackages = false, onPay }: UpdateClassOptions = {},
 ): Promise<ClassRow> {
   // A rule change cancels bookings and promotes from their lines, and more
   // online seats promote too, so it can deadlock with a member's cancel as a
@@ -484,7 +487,7 @@ export async function updateClass(
     }
 
     if (touchesRoster) {
-      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch, actorStaffId ? { actorStaffId } : undefined)
+      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch, actorStaffId ? { actorStaffId } : undefined, onPay)
       // main_instructor_id / instructor_pay_sgd may have moved under us.
       const [fresh] = await tx
         .select()

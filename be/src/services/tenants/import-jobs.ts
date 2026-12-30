@@ -117,6 +117,8 @@ interface RestoreSummary {
   logins_removed: { client: number; staff: number }
   /** Logins given the password the archive carried for them; zero when it carried none. */
   passwords_applied: { client: number; staff: number }
+  /** What to do by hand where the archive's logo could not be brought; null where nothing is needed. */
+  logo_left_out: string | null
 }
 
 function view(row: TenantImportRow): ImportJobView {
@@ -508,6 +510,7 @@ async function restoreArchive(
     remapped: summary.remapped,
     logins_removed: summary.loginsRemoved,
     passwords_applied: summary.passwordsApplied,
+    logo_left_out: summary.logoLeftOut,
     opened,
   }
 }

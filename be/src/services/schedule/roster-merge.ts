@@ -48,6 +48,28 @@ export interface MainAssignment {
   paySgd?: number | null
 }
 
+/** What one person is owed for one event, before and after an edit. Null is Unpriced, or not on the event. */
+export interface PayMove {
+  instructorId: string
+  fromSgd: number | null
+  toSgd: number | null
+}
+
+/**
+ * Whose pay an edit changed: a new amount for someone who stays, what somebody
+ * who left was owed, and what whoever joined is. Someone who only changes role
+ * keeps their pay and is not one.
+ */
+export function payMoves(before: readonly RosterEntry[], after: readonly RosterEntry[]): PayMove[] {
+  // As the column keeps it, so what is recorded is what was stored.
+  const pays = (roster: readonly RosterEntry[]) =>
+    new Map(roster.map(e => [uuidKey(e.instructorId), e.paySgd == null ? null : Number(e.paySgd.toFixed(2))]))
+  const [was, is] = [pays(before), pays(after)]
+  return [...new Set([...was.keys(), ...is.keys()])]
+    .map(instructorId => ({ instructorId, fromSgd: was.get(instructorId) ?? null, toSgd: is.get(instructorId) ?? null }))
+    .filter(m => m.fromSgd !== m.toSgd)
+}
+
 export interface RosterPatch {
   /** Omitted = the main role holder and their pay are left as they are. */
   main?: MainAssignment

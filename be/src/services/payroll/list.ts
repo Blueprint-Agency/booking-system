@@ -416,7 +416,7 @@ export async function getPayroll(
 
 /** Payroll's kind → the roster module's. Payroll has no corporate rows (corporate
  *  sessions carry no pay columns), and 'manual' isn't an event at all. */
-const rosterKind: Record<Exclude<PayrollKind, 'manual'>, RosterEventKind> = {
+export const rosterKind: Record<Exclude<PayrollKind, 'manual'>, RosterEventKind> = {
   class: 'class',
   pt: 'pt_session',
   workshop: 'workshop',

@@ -25,7 +25,8 @@ import { dayFromApi, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-f
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
-import { PAY_OPTIONAL_HINT, payOrNull, rosterEdit, type RosterDraft } from "@/lib/pay";
+import { PayInput } from "@/components/schedule/pay-input";
+import { PAY_OPTIONAL_HINT, payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -351,6 +352,8 @@ export function WorkshopEditor({
     if (!name.trim()) return setError("Name is required.");
     if (!locationId) return setError("Location is required.");
     if (!mainInstructorId) return setError("Main instructor is required.");
+    const badPay = payProblem([mainPay, ...entered.supporting.map((s) => s.pay)]);
+    if (badPay) return setError(badPay);
     if (days.length === 0) return setError("Add at least one day.");
     for (let i = 0; i < days.length; i++) {
       const d = days[i];
@@ -540,12 +543,10 @@ export function WorkshopEditor({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
-            <Input
+            <PayInput
               id="ws-main-pay"
-              type="number"
-              min={0}
               value={mainPay}
-              onChange={(e) => setMainPay(e.target.value)}
+              onChange={setMainPay}
               aria-describedby="ws-main-pay-hint"
             />
             <p id="ws-main-pay-hint" className="text-xs text-muted">
@@ -566,16 +567,12 @@ export function WorkshopEditor({
                   <span className="min-w-0 flex-1 break-words text-sm text-ink">
                     {ins?.name ?? (catalogLoaded ? "Unknown" : catalogFailed ? "Couldn't load this instructor" : "Loading…")}
                   </span>
-                  <Input
-                    type="number"
-                    min={0}
+                  <PayInput
                     placeholder="Pay (S$) · optional"
                     aria-label={`${ins?.name ?? "Instructor"} pay (S$) · optional`}
                     value={supportingPay[sid] ?? ""}
-                    onChange={(e) =>
-                      setSupportingPay((prev) => ({ ...prev, [sid]: e.target.value }))
-                    }
-                    className="w-32"
+                    onChange={(pay) => setSupportingPay((prev) => ({ ...prev, [sid]: pay }))}
+                    wrapperClassName="w-32"
                   />
                   <button
                     type="button"

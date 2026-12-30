@@ -269,6 +269,11 @@ test("PT-107 saving is refused, as the class form is, without a location, room, 
   );
 });
 
+test("PAYR-33 a private session added by hand is not saved with pay that is not an amount", () => {
+  const body = manualSessionBody({ ...FIELDS, pay: "8-0" }, [seat({})], "admin");
+  assert.match(String(body), /amount like 80 or 80\.50/);
+});
+
 test("PT-107 a refused create is worded from its code; a clash passes the backend's own sentence through", () => {
   assert.strictEqual(
     manualSessionErrorMessage(new ApiError(409, { error: "insufficient_pt_credit" }), SG),

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, gte, inArray, isNull, lte, ne, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
 import { publicObjectUrl } from '../../lib/r2'
@@ -177,10 +177,15 @@ export const pendingRefundOutcome = (withheld: ReadonlySet<string>, requestId: s
 
 /**
  * The requests cancelled or expired while pending whose sessions did not come
- * back: their package was Voided by then, so the ledger moved nothing
- * (be/CONTEXT.md § Void). Any other pending request returns what it held. A
- * package Voided after the return took it back first, and the movement its
- * cancel wrote says so (`ownReturn`).
+ * back to the member. Any other pending request returns what it held.
+ *
+ *   - Their package was Voided by then, so the ledger moved nothing
+ *     (be/CONTEXT.md § Void). A package Voided after the return took it back
+ *     first, and the movement its cancel wrote says so (`ownReturn`).
+ *   - It lapsed as its package ended (./request.ts): the sessions are on the
+ *     books and no use, and its email does not say they came back either
+ *     (./cancel.ts). Read off the package as it stands, so one staff have since
+ *     extended did give them back.
  */
 export async function withheldPendingReturns(tenantId: string, requestIds: readonly string[]): Promise<Set<string>> {
   if (requestIds.length === 0) return new Set()
@@ -191,14 +196,22 @@ export async function withheldPendingReturns(tenantId: string, requestIds: reado
       clientPackages,
       and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, ptRequests.debitedClientPackageId)),
     )
-    .innerJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
+    .leftJoin(purchases, and(eq(purchases.tenantId, tenantId), eq(purchases.id, clientPackages.purchaseId)))
     .where(
       and(
         eq(ptRequests.tenantId, tenantId),
         inArray(ptRequests.id, [...requestIds]),
         eq(ptRequests.status, 'cancelled_before_scheduled'),
-        eq(purchases.status, 'refunded'),
-        notExists(ownReturn(tenantId)),
+        or(
+          and(eq(purchases.status, 'refunded'), notExists(ownReturn(tenantId))),
+          // Its expiry, as `pendingRequestEnd` reads one, not somebody's cancel.
+          and(
+            or(eq(ptRequests.cancelSource, 'system'), isNull(ptRequests.cancelSource)),
+            isNull(ptRequests.resolvedByStaffId),
+            gte(ptRequests.resolvedAt, ptRequests.expiresAt),
+            lte(clientPackages.expiresAt, ptRequests.resolvedAt),
+          ),
+        ),
       ),
     )
   return new Set(rows.map(r => r.id))

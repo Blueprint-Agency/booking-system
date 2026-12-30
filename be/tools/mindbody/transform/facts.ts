@@ -2,6 +2,8 @@ import { proposeCatalogue } from './catalogue'
 import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
+import { rosterWorkshopNames, withRosterWorkshops } from './roster-workshops'
+import { moneyAgainst, type WorkshopMoney } from './workshop-money'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
 
 /**
@@ -62,6 +64,10 @@ export type WorkshopFact = {
    * the commonest paid for one (Sales), else the commonest paid for a holding.
    */
   tiers: { name: string; mindbodyNames: string[]; priceSgd: number; held: number }[]
+  /** The class it ran as on the roster, where the Staff Schedule no longer lists it (`./roster-workshops.ts`). */
+  classNames: string[]
+  /** Sales of options named after it that nobody holds a place by any more: a retreat given back, usually. */
+  unheld: WorkshopMoney
 }
 
 export type CancellationWindow = {
@@ -124,7 +130,8 @@ export function reportFacts(
 
   const names = new Map<string, Map<string, number>>()
   const add = (raw: string) => {
-    if (!raw || PT.test(raw)) return
+    // `Arrival` is Mindbody's word for somebody checked in at the desk with no class.
+    if (!raw || PT.test(raw) || /^arrival$/i.test(raw.trim())) return
     const k = normaliseClassName(raw)
     const m = names.get(k) ?? new Map<string, number>()
     m.set(raw, (m.get(raw) ?? 0) + 1)
@@ -189,7 +196,7 @@ export function reportFacts(
     everySold,
     classWindow: cancellationWindow(r.cancellations),
     paymentMethods,
-    workshops: workshopFacts(r, asOf),
+    workshops: workshopFacts(r, asOf, PT),
   }
 }
 
@@ -227,8 +234,10 @@ function titleOfRun(descriptions: string[]): string | null {
   return title.split(' ').length >= 2 ? title : null
 }
 
-function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
+function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): WorkshopFact[] {
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+  const onRoster = rosterWorkshopNames(given, asOf, pt)
+  const r = withRosterWorkshops(given, [...onRoster].map(([category, classNames]) => ({ category, classNames })), asOf)
   const today = dayNumber(asOf)
   const spelled = new Map<string, string>()
   const note = (category: string) => {
@@ -329,6 +338,8 @@ function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
       days: new Set(days.map(s => `${dayNumber(s.date)} ${s.start.hour}:${s.start.minute}`)).size,
       capacity: Math.max(mostInARun, holders.size),
       tiers,
+      classNames: onRoster.get(spelled.get(k)!) ?? [],
+      unheld: moneyAgainst(spelled.get(k)!, new Set(), r.sales, new Set(categoriesOf.keys())),
     }
   })
 }

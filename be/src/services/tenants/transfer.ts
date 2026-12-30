@@ -15,7 +15,8 @@ import { studioTables } from './transfer-tables'
 import { upgradeArchiveRows } from './transfer-upgrade'
 import { ARCHIVE_VERSION, type ArchivedPasswords, type TenantArchive, type TenantManifest } from './transfer-shape'
 import { forgetCachedMailIdentity } from './mail-identity'
-import { loadTenantById } from './tenants'
+import { copyStudioLogo, discardLogo, readStudioLogo } from './logo'
+import { forgetCachedTenants, loadTenantById } from './tenants'
 import { currentZoneName } from './time-zone'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { DEFAULT_RECEIPT_PREFIX } from '../receipts/snapshot'
@@ -322,7 +323,12 @@ type ImportSummary = {
   /** True when the rows were given fresh ids because the source studio is still
    *  on this platform — a copy rather than a restore. */
   remapped: boolean
+  /** What the operator has to do where the archive's logo could not be brought; null where it was, or it has none. */
+  logoLeftOut: string | null
 }
+
+const LOGO_LEFT_OUT =
+  'The studio’s logo could not be copied from the archive: upload it by hand on the studio’s Business details page.'
 
 /**
  * Columns an archive may still carry that the schema has since dropped, per
@@ -407,7 +413,8 @@ const ACCOUNT_TABLES = { clients: 'client', staff_users: 'staff' } as const
  * the studio is the archive's people, and nobody else can still sign in to it.
  *
  * What a replace does not touch is everything else the archive cannot supply:
- * the `tenant_settings` row (the archive's is not applied), the payment
+ * the `tenant_settings` row (the archive's is not applied, but for its logo where
+ * the studio has none), the payment
  * credentials, PayNow settings and ClassPass address (`KEPT_ON_REPLACE`), the
  * Tenant row and its former Slugs. It is recorded in the studio's own audit log, written after the rows so the
  * archive's own log does not take it with it.
@@ -520,6 +527,22 @@ export async function importTenant(
     processed += by
     onProgress({ phase, processed, total })
   }
+
+  // The archive's logo, for a restore, or a replace of a studio with none of its
+  // own. One in another studio's folder is copied into this one's here, before
+  // the transaction: it is two calls to storage, and rows would be held locked
+  // behind them.
+  const archivedLogo = rows.tenant_settings?.[0]?.logo_url
+  const wantsLogo =
+    typeof archivedLogo === 'string' &&
+    archivedLogo.trim() !== '' &&
+    !(replace && (await withTenant(targetTenantId, () => readStudioLogo(targetTenantId))))
+  const copied =
+    wantsLogo && inAnotherTenantsFolder(targetTenantId, archivedLogo) ? await copyStudioLogo(targetTenantId, archivedLogo) : null
+  const bringLogo = !wantsLogo ? null : inAnotherTenantsFolder(targetTenantId, archivedLogo) ? (copied?.url ?? null) : archivedLogo
+  /** Whether the studio came to have `bringLogo`: a copy it did not is deleted. */
+  let logoSet = false
+  let hasLogo = false
 
   await withTenant(targetTenantId, async () => {
     if (replace) {
@@ -705,10 +728,13 @@ export async function importTenant(
         ? await db.execute<Record<string, unknown>>(sql`SELECT * FROM current_tenant_settings()`)
         : []
       const kept = (column: string) => settings[column] ?? current?.[column] ?? null
-      // A logo uploaded at the studio the archive came from is that studio's file,
-      // gone when it is deleted. Its initials stand in until one is uploaded here.
-      const logo = kept('logo_url')
+      // The archive's own, or the copy of it made above. Never another studio's
+      // file, which goes when that studio is deleted: with neither, its initials
+      // stand in until a logo is uploaded here.
+      const logo = bringLogo ?? current?.logo_url ?? null
       const logoUrl = typeof logo === 'string' && inAnotherTenantsFolder(targetTenantId, logo) ? null : logo
+      logoSet = bringLogo !== null
+      hasLogo = Boolean(logoUrl)
       await db.execute(sql`
         SELECT write_current_tenant_settings(
           ${kept('display_name')},
@@ -744,6 +770,19 @@ export async function importTenant(
       }
       written.tenant_settings = 1
       step('settings', 1)
+    }
+
+    // A replace keeps the studio's settings, and the logo is the one it may lack.
+    // Asked again under the write: one uploaded since the look above stands.
+    if (replace && bringLogo !== null) {
+      const set = await db.execute(sql`
+        INSERT INTO tenant_settings (tenant_id, business_name, logo_url) VALUES (${targetTenantId}, '', ${bringLogo})
+        ON CONFLICT (tenant_id) DO UPDATE SET logo_url = excluded.logo_url, updated_at = now()
+        WHERE coalesce(btrim(tenant_settings.logo_url), '') = ''
+        RETURNING tenant_id
+      `)
+      logoSet = set.length > 0
+      hasLogo = true
     }
 
     // The lasting record of a replace, in the studio's own trail and inside the
@@ -795,14 +834,20 @@ export async function importTenant(
     // Everything is written; what is left is the commit, which for a large
     // studio is not instant.
     step('committing')
+  }).catch(async err => {
+    // Nothing was written, so nothing points at the copy.
+    if (copied) await discardLogo(targetTenantId, copied.key)
+    throw err
   })
+  if (copied && !logoSet) await discardLogo(targetTenantId, copied.key)
+  if (logoSet) forgetCachedTenants()
 
   // The switches arrived as rows, and are read from this process's cache: load
   // them now, or an imported studio's waitlist would stay off until a restart.
   await withTenant(targetTenantId, loadFeatureFlags)
   // So is the mail identity, and the archive may have written the Business
   // name that signs the studio's email: forget it now it has committed.
-  if (settings) forgetCachedMailIdentity(targetTenantId)
+  if (settings || logoSet) forgetCachedMailIdentity(targetTenantId)
 
   return {
     mode: replace ? 'replace' : 'restore',
@@ -813,6 +858,7 @@ export async function importTenant(
     total: Object.values(written).reduce((a, b) => a + b, 0),
     sourceTenant: archive.manifest.tenant,
     remapped: identity.size > 0,
+    logoLeftOut: wantsLogo && !hasLogo ? LOGO_LEFT_OUT : null,
   }
 }
 

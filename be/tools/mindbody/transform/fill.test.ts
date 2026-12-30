@@ -210,7 +210,7 @@ test('the logo and Business details in the answers reach the studio\'s settings;
     })(),
     tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a',
   })
-  assert.ok(JSON.stringify(preflight).includes('uploaded at another Tenant'), 'a logo the importer will leave out is said in the preflight')
+  assert.ok(JSON.stringify(preflight).includes('uploaded at another Tenant'), 'a logo the importer has to copy is said in the preflight')
 
   await assert.rejects(settingsOf({ businessDetails: { receiptPrefix: 'NW 1' } }), /receiptPrefix.*up to 10 letters or digits/)
   await assert.rejects(settingsOf({ businessDetails: { uen: '1' } as never }), /businessDetails/, 'a misspelt field is refused, not dropped')

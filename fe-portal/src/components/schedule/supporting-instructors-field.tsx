@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo } from "react";
-import { Input, Label, Select } from "@/components/ui";
+import { Label, Select } from "@/components/ui";
+import { PayInput } from "@/components/schedule/pay-input";
 import { InstructorOption, type InstructorLeave } from "@/components/schedule/instructor-leave";
 import type { CatalogInstructor } from "@/lib/catalog";
 
@@ -111,25 +112,15 @@ export function SupportingInstructorsField({
                   />
                 ))}
               </Select>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  inputMode="decimal"
+              <div className="flex items-start gap-2">
+                <PayInput
                   // Blank leaves them Unpriced, priced later from Finance.
                   placeholder="Pay (S$) · optional"
                   aria-label={`${name} pay (S$) · optional`}
                   value={s.pay}
                   disabled={disabled || saving || payLockedFor.includes(s.instructorId)}
-                  onChange={(e) =>
-                    onChange(
-                      value.map((row) =>
-                        row.instructorId === s.instructorId
-                          ? { ...row, pay: e.target.value }
-                          : row,
-                      ),
-                    )
+                  onChange={(pay) =>
+                    onChange(value.map((row) => (row.instructorId === s.instructorId ? { ...row, pay } : row)))
                   }
                 />
                 <button
