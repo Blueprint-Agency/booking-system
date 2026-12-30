@@ -109,7 +109,7 @@ test("PT-194 a session is not scheduled until an admin picks who runs it, and th
   assert.strictEqual(ptScheduleProblem({ ...picked, instructorId: "" }, "instructor"), null);
 });
 
-test("PT-212a proposed slot reads as a day and a time, not a raw date", () => {
+test("PT-212 a proposed slot reads as a day and a time, not a raw date", () => {
   assert.strictEqual(ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null }), "Sun 3 Jan, 10:00");
   assert.strictEqual(
     ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: "11:00:00" }),
