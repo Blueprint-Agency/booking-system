@@ -214,6 +214,10 @@ function completeWorkshops(c: Json, answers: StudioAnswers, facts: ReportFacts, 
   for (const w of c.workshops) {
     if (w.migrate !== true) continue
     const f = factOf.get(nameKey(w.category))
+    if (!w.classNames?.length && f?.classNames?.length) {
+      w.classNames = f.classNames
+      notes?.push(`workshop ${w.category}: not on the Staff Schedule; its days are read from the roster, where everyone holding a place on it was on "${f.classNames.join('", "')}"`)
+    }
     // The category's own name is cut short in Mindbody; its days carry the whole one.
     if ((w.name == null || w.name === w.category) && f?.title && !names.has(nameKey(f.title))) w.name = f.title
     if (w.name == null || names.has(nameKey(w.name))) w.name = w.category
@@ -313,6 +317,12 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
     if (categoryKeys.has(nameKey(cat))) continue
     categoryKeys.add(nameKey(cat))
     c.workshopCategories.push(cat)
+  }
+  // One the Staff Schedule has dropped and the roster still shows (`./roster-workshops.ts`).
+  for (const f of facts.workshops ?? []) {
+    if (!f.classNames?.length || categoryKeys.has(nameKey(f.category)) || classLike.test(f.category.trim())) continue
+    categoryKeys.add(nameKey(f.category))
+    c.workshopCategories.push(f.category)
   }
   for (const w of c.workshops) if (w.migrate == null) w.migrate = answers.workshopsMigrate
 

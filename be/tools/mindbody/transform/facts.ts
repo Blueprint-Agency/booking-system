@@ -2,6 +2,7 @@ import { proposeCatalogue } from './catalogue'
 import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
+import { rosterWorkshopNames, withRosterWorkshops } from './roster-workshops'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
 
 /**
@@ -62,6 +63,8 @@ export type WorkshopFact = {
    * the commonest paid for one (Sales), else the commonest paid for a holding.
    */
   tiers: { name: string; mindbodyNames: string[]; priceSgd: number; held: number }[]
+  /** The class it ran as on the roster, where the Staff Schedule no longer lists it (`./roster-workshops.ts`). */
+  classNames: string[]
 }
 
 export type CancellationWindow = {
@@ -227,8 +230,10 @@ function titleOfRun(descriptions: string[]): string | null {
   return title.split(' ').length >= 2 ? title : null
 }
 
-function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
+function workshopFacts(given: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+  const onRoster = rosterWorkshopNames(given, asOf)
+  const r = withRosterWorkshops(given, [...onRoster].map(([category, classNames]) => ({ category, classNames })), asOf)
   const today = dayNumber(asOf)
   const spelled = new Map<string, string>()
   const note = (category: string) => {
@@ -329,6 +334,7 @@ function workshopFacts(r: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
       days: new Set(days.map(s => `${dayNumber(s.date)} ${s.start.hour}:${s.start.minute}`)).size,
       capacity: Math.max(mostInARun, holders.size),
       tiers,
+      classNames: onRoster.get(k) ?? [],
     }
   })
 }

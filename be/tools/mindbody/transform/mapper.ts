@@ -36,6 +36,7 @@ import type {
   ScheduledClassRow,
   WaitlistRow,
 } from './readers'
+import { withRosterWorkshops } from './roster-workshops'
 import { bookingCoder } from './booking-codes'
 import { joinSales } from './sales'
 import { checkSales, salesTable, type SalesCheck } from './sales-check'
@@ -184,12 +185,13 @@ const noHistory = (): MappedHistory => ({
   notes: [],
 })
 
-export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenantId: string): Transformed {
+export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId: string): Transformed {
   const id = idsFor(tenantId)
   const ids: IdMapping = { locations: {}, rooms: {}, class_types: {}, clients: {}, staff_users: {} }
   const asOf = new Date(config.asOf)
   const slug = config.studio.slug
   const tz = config.studio.timezone
+  const reports = withRosterWorkshops(given, config.workshops, localDateOf(asOf, tz))
   const instant = (local: LocalDateTime) => zonedToInstant(local, tz).toISOString()
   const placeholder = (kind: string, key: string) =>
     `${kind}-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.${slug}@${PLACEHOLDER_DOMAIN}`
