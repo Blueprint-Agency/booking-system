@@ -27,16 +27,37 @@ export interface RefundReversal {
   id: string
   reason: 'refund_failed' | 'dispute_won'
   amount_sgd: string
-  /** When it had gone back, ISO; null where we never recorded that it did, so there is nothing to undo. */
+  /** When it had gone back, ISO; null where nothing on record says it did, so Finance has nothing to undo. */
   refunded_at: string | null
   /** When it came back, ISO. */
   reversed_at: string
+  /** When the provider made the refund that failed, ISO; absent on a Dispute, and where the event did not say. */
+  made_at?: string
 }
 
 type ReversiblePayment = Pick<
   typeof stripePayments.$inferSelect,
   'paymentIntentId' | 'amountSgd' | 'status' | 'refundedAt' | 'partRefunds' | 'refundReversals'
 >
+
+/** One return on a payment to undo. `madeAt` is when the provider made the refund, where it said. */
+export interface Undo {
+  id: string
+  reason: RefundReversal['reason']
+  cents: number | null
+  at: Date
+  madeAt?: Date
+}
+
+type HoldingAgain = Pick<ReversiblePayment, 'status' | 'refundedAt' | 'partRefunds' | 'refundReversals'> & {
+  refundRequestedAt: null
+}
+
+/** What a refunded payment's last return gave back, as the part it becomes once the payment holds money again. */
+const lastReturn = (payment: ReversiblePayment): PartRefund | null =>
+  payment.status === 'refunded' && payment.refundedAt
+    ? { amount_sgd: toSgd(remainingCents(payment)), at: payment.refundedAt.toISOString() }
+    : null
 
 /**
  * A payment once one return on it is undone. The return leaves `part_refunds`
@@ -46,14 +67,8 @@ type ReversiblePayment = Pick<
  * A failed refund is matched by its amount: the last of the money if that is
  * what it was, else a part of the same size, never one a Dispute took.
  */
-export function reverseReturn(
-  payment: ReversiblePayment,
-  undo: { id: string; reason: RefundReversal['reason']; cents: number | null; at: Date },
-): Pick<ReversiblePayment, 'status' | 'refundedAt' | 'partRefunds' | 'refundReversals'> & { refundRequestedAt: null } {
-  const last =
-    payment.status === 'refunded' && payment.refundedAt
-      ? { amount_sgd: toSgd(remainingCents(payment)), at: payment.refundedAt.toISOString() }
-      : null
+export function reverseReturn(payment: ReversiblePayment, undo: Undo): HoldingAgain {
+  const last = lastReturn(payment)
   const sameSize = (p: PartRefund) => !p.dispute_id && toCents(p.amount_sgd) === undo.cents
   const undone =
     last && (undo.cents === null || toCents(last.amount_sgd) === undo.cents)
@@ -73,14 +88,60 @@ export function reverseReturn(
         amount_sgd: undone?.amount_sgd ?? toSgd(undo.cents ?? 0),
         refunded_at: undone?.at ?? null,
         reversed_at: undo.at.toISOString(),
+        ...(undo.madeAt ? { made_at: undo.madeAt.toISOString() } : {}),
       },
     ],
   }
 }
 
-/** Whether a return made at `at` has since been undone: a late or repeated event about it changes nothing. */
-export const reversedSince = (reversals: readonly RefundReversal[], at: Date): boolean =>
-  reversals.some(r => new Date(r.reversed_at) >= at)
+/**
+ * A refunded payment once a part of it lost to a Dispute is won back: the loss
+ * is off the books, as it is on a payment still held, and what the studio itself
+ * refunded stays, at its own amount and day. The reversal is what tells an Admin
+ * that the studio holds the part again; dated by nothing, it is no row in Finance.
+ */
+export function winBackPart(payment: ReversiblePayment, disputeId: string, at: Date): HoldingAgain {
+  const last = lastReturn(payment)
+  const won = payment.partRefunds.filter(p => p.dispute_id === disputeId)
+  return {
+    status: 'succeeded',
+    refundedAt: null,
+    refundRequestedAt: null,
+    partRefunds: [...payment.partRefunds.filter(p => p.dispute_id !== disputeId), ...(last ? [last] : [])],
+    refundReversals: [
+      ...payment.refundReversals,
+      {
+        id: disputeId,
+        reason: 'dispute_won',
+        amount_sgd: toSgd(partRefundedCents(won)),
+        refunded_at: null,
+        reversed_at: at.toISOString(),
+      },
+    ],
+  }
+}
+
+/**
+ * What the provider counted as returned on the charge at `at` that has failed
+ * since. An event states the charge's running total on its own day, so one that
+ * comes late still counts a refund already undone here, which is not to be
+ * recorded again; the rest of the total is.
+ *
+ * A refund made after `at` was in no such total. `from` is `at`, moved up to the
+ * day the sale settled where the return was recorded no earlier than that. One
+ * whose own day nobody said is taken to have been in it.
+ */
+export function failedSinceCents(reversals: readonly RefundReversal[], at: Date, from: Date): number {
+  // To the second, as the provider dates its events (`unwindPayment` can record one 1ms later).
+  const second = (iso: string) => Math.floor(new Date(iso).getTime() / 1000) * 1000
+  return reversals
+    .filter(r => r.reason === 'refund_failed' && new Date(r.reversed_at) >= at)
+    .filter(r => {
+      const made = r.made_at ?? r.refunded_at
+      return made === null || second(made) <= from.getTime()
+    })
+    .reduce((total, r) => total + toCents(r.amount_sgd), 0)
+}
 
 /** Everything that went back in parts. */
 export const partRefundedCents = (parts: readonly PartRefund[]): number =>

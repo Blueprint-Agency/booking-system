@@ -454,6 +454,15 @@ async function ticketsOfDeletedMembers(tenantId: string, filter: FinanceFilter) 
     .filter(r => inWindow(r.bookedAt, filter))
 }
 
+/**
+ * What a plan's own sale charged for the Add-On in it, whatever the amount reads
+ * since: the sale's total less the plan's price. Null where it charged for none,
+ * which is every sale made before the studio came to the platform.
+ */
+const chargedAddOnSgd = sql<string | null>`case
+  when ${purchases.sourceSaleId} is null and ${purchases.totalSgd} > ${clientPackages.amountPaidSgd}
+  then (${purchases.totalSgd} - ${clientPackages.amountPaidSgd})::text end`
+
 async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<MoneyEvent[]> {
   // A class-type or instructor filter is a question about teaching, and no
   // money-in row answers it. Returning nothing beats returning rows that
@@ -493,12 +502,15 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ptPackageName: ptPackages.name,
       purchaseId: clientPackages.purchaseId,
       complimentary: clientPackages.complimentary,
+      saleStatus: purchases.status,
+      chargedAddOnSgd,
       // A plan names no Entity of its own: it reads its source package's, so
       // moving the package moves what was sold from it.
       entityId: heldPackageEntityId,
     })
     .from(clientPackages)
     .leftJoin(clients, eq(clients.id, clientPackages.clientId))
+    .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
     .leftJoin(promoCodes, eq(promoCodes.id, clientPackages.appliedPromoCodeId))
     .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
     .leftJoin(ptPackages, eq(ptPackages.id, clientPackages.sourcePtPackageId))
@@ -803,9 +815,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     // Bought with the plan, it is part of the plan's sale: its date, its Refund,
     // how it was paid. One given with a comped plan was given too, at $0. Off the
     // plan since, `soldAddOnSgd` says what it was sold at: staff removing it
-    // changes what the plan covers, not what was sold.
+    // changes what the plan covers, not what was sold. At what staff corrected it
+    // to, until the plan is refunded: then what was charged, which went back.
     const onThePlan = r.crossLocationPaidSgd != null && addOnIsThePlans(r.id)
-    const withThePlan = r.soldAddOnSgd ?? (onThePlan ? r.crossLocationPaidSgd : null)
+    const recorded = r.soldAddOnSgd ?? (onThePlan ? r.crossLocationPaidSgd : null)
+    const withThePlan = recorded != null && r.saleStatus === 'refunded' ? (r.chargedAddOnSgd ?? recorded) : recorded
     if (withThePlan != null) {
       addOns.push({
         soldAt: r.purchasedAt,
@@ -826,7 +840,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     for (const s of own) {
       addOns.push({
         soldAt: s.soldAt,
-        amountSgd: (s.refundedAt ? null : s.correctedSgd) ?? onceCorrected ?? s.totalSgd,
+        amountSgd: s.refundedAt ? s.totalSgd : (s.correctedSgd ?? onceCorrected ?? s.totalSgd),
         purchaseId: s.purchaseId,
         locationId: s.soldLocationId ?? r.homeLocationId,
         complimentary: false,

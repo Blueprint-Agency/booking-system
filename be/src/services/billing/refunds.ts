@@ -70,7 +70,7 @@ import {
   type RefundProgress,
 } from './balance'
 import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
-import { newPartRefund, partsReturnedCents, remainingCents, reversedSince, setPartRefunds } from './part-refunds'
+import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
   markPurchaseAbandoned,
   markPurchaseRefunded,
@@ -755,7 +755,8 @@ export async function issueSaleRefund(args: {
  * moment the Workshop was cancelled left the provider's dashboard as the only
  * way to do it. A refunded booking (`stripe_refunded`, its Purchase zeroed)
  * drops off, as a Voided package does — there is nothing left here to hang a
- * second refund on.
+ * second refund on — and is listed again when that refund failed and its
+ * Purchase holds the money once more (`failed-refunds.ts`).
  */
 export interface WorkshopPurchase {
   bookingId: string
@@ -766,7 +767,7 @@ export interface WorkshopPurchase {
   amountPaidSgd: string
   listPriceSgd: string
   purchasedAt: Date
-  /** The place is gone — its Workshop was cancelled — and the money has not come back. */
+  /** The place is gone — its Workshop was cancelled, or its Refund ended it — and the studio holds the money. */
   cancelled: boolean
   refundable: boolean
   refundNotice: string | null
@@ -782,9 +783,14 @@ export interface WorkshopPurchase {
   byHand: boolean
 }
 
-/** A place in a cancelled Workshop whose money has not come back: the Purchase still holds money. */
-const cancelledAndUnrefunded = () =>
-  and(eq(bookings.state, 'cancelled'), eq(bookings.refundOutcome, 'n_a'), gt(purchases.amountPaidSgd, '0'))
+/** A cancelled place whose Purchase still holds money: never refunded (`n_a`), or refunded and the refund failed. */
+const cancelledHoldingMoney = () => and(eq(bookings.state, 'cancelled'), gt(purchases.amountPaidSgd, '0'))
+
+/**
+ * A place in a cancelled Workshop that nobody has refunded. Not one whose refund
+ * failed: the bell tells of that itself (`refund_returned_to_studio`).
+ */
+const cancelledAndUnrefunded = () => and(cancelledHoldingMoney(), eq(bookings.refundOutcome, 'n_a'))
 
 /**
  * A paid place in a cancelled Workshop that nobody has refunded, one per
@@ -896,7 +902,7 @@ export async function listWorkshopPurchases(
         eq(bookings.kind, 'workshop'),
         or(
           eq(bookings.state, 'confirmed'),
-          cancelledAndUnrefunded(),
+          and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
         ),
       ),
     )
@@ -1447,6 +1453,8 @@ export async function unwindRefund(
   claimedTenantId?: string | null,
   /** When the provider returned it, which for an event delivered late is not now. */
   at?: Date,
+  /** What the provider said had gone back on the charge by then; without it, all of it. */
+  returnedCents?: number,
 ): Promise<void> {
   // Route first, then work. The provider's event names an intent and nothing
   // else; with the tenant policies live, the application role cannot read across
@@ -1458,7 +1466,11 @@ export async function unwindRefund(
   // One that is recorded later is checked then, and never granted against
   // (`settleAndMayGrant` in webhook-handler.ts).
   if (!tenantId) return
-  return withTenant(tenantId, () => unwindRefundForTenant(paymentIntentId, { at }))
+  return withTenant(tenantId, () =>
+    returnedCents === undefined || !at
+      ? unwindRefundForTenant(paymentIntentId, { at })
+      : recordReturn(tenantId, paymentIntentId, returnedCents, at, true),
+  )
 }
 
 /**
@@ -1475,14 +1487,47 @@ export async function recordPartRefund(
 ): Promise<void> {
   const tenantId = await tenantForPaymentIntent(paymentIntentId, claimedTenantId)
   if (!tenantId) return
-  await withTenant(tenantId, async () => {
+  await withTenant(tenantId, () => recordReturn(tenantId, paymentIntentId, returnedCents, at, false))
+}
+
+/**
+ * What a `charge.refunded` adds: a Part Refund, the unwind when it is the last
+ * of the money, or nothing. The event states the charge's total on its own day,
+ * so one delivered late is read against what was gone that day: a refund that
+ * has failed since is taken off it (`failedSinceCents`), and any other in it
+ * still counts.
+ */
+function recordReturn(
+  tenantId: string,
+  paymentIntentId: string,
+  returnedCents: number,
+  at: Date,
+  inFull: boolean,
+): Promise<void> {
+  // One unit with the unwind, so a deadlock in it lets go of the Purchase too.
+  return retryingTransaction('Refund unwind', async () => {
     const payment = await paymentWithPurchaseHeld(tenantId, paymentIntentId)
-    if (!payment || payment.status === 'refunded' || reversedSince(payment.refundReversals, at)) return
-    const part = newPartRefund(payment.partRefunds, returnedCents, at)
+    if (!payment) return
+    const purchase = await purchaseById(tenantId, payment.purchaseId)
+    const failed = failedSinceCents(payment.refundReversals, at, returnedOn(purchase, at))
+    if (inFull && failed === 0) return unwindRefundForTenant(paymentIntentId, { at })
+    if (payment.status === 'refunded') return
+    const part = newPartRefund(payment.partRefunds, returnedCents - failed, at)
     if (!part) return
     if (toCents(part.amount_sgd) >= remainingCents(payment)) return unwindRefundForTenant(paymentIntentId, { at })
     await setPartRefunds(tenantId, payment, [...payment.partRefunds, part])
   })
+}
+
+/**
+ * The day a return is recorded on: never before the sale it returns. Finance
+ * reads money that went back before its Purchase settled as no part of the sale
+ * (`refundOfRevenue`), and a Purchase settled before its date was the provider's
+ * own may be dated later.
+ */
+function returnedOn(purchase: Pick<PurchaseRow, 'status' | 'settledAt'> | null, at: Date): Date {
+  const settledAt = purchase?.status === 'open' ? null : purchase?.settledAt
+  return settledAt && at < settledAt ? settledAt : at
 }
 
 /**
@@ -1528,18 +1573,12 @@ async function unwindPayment(tx: Tx, paymentIntentId: string, emailMember: boole
   // neither decides on a copy the other has since changed (RFD-23). Before the
   // payment row, as every path that holds both takes them.
   const purchase = await purchaseById(tenantId, payment.purchaseId, { lock: true })
-  // The refund this tells of may have failed since, and its event come late or again.
   const [held] = await db
-    .select({ reversals: stripePayments.refundReversals, parts: stripePayments.partRefunds })
+    .select({ parts: stripePayments.partRefunds })
     .from(stripePayments)
     .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId)))
     .limit(1)
-  if (held && reversedSince(held.reversals, at)) return
-  // Never before the sale it returns: Finance reads money that went back before
-  // its Purchase settled as no part of the sale (`refundOfRevenue`), and a
-  // Purchase settled before its date was the provider's own may be dated later.
-  const settledAt = purchase?.status === 'open' ? null : purchase?.settledAt
-  const from = settledAt && at < settledAt ? settledAt : at
+  const from = returnedOn(purchase, at)
   // The provider dates its events to the second, so the last of the money can
   // carry the same time as a part before it. It went back after.
   const afterPart = held?.parts.some(p => new Date(p.at).getTime() === from.getTime())

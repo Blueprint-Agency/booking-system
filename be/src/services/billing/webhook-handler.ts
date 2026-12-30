@@ -1233,6 +1233,6 @@ async function deliver(
     if (!isRefundedInFull(charge)) {
       return recordPartRefund(paymentIntentId, claimed, charge.amount_refunded ?? 0, delivery.at)
     }
-    await unwindRefund(paymentIntentId, claimed, delivery.at)
+    await unwindRefund(paymentIntentId, claimed, delivery.at, charge.amount_refunded ?? undefined)
   }
 }

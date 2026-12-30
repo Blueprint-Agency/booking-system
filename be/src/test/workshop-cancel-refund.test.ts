@@ -266,4 +266,37 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
     assert.equal(stillListed?.bookingId, waiting.bookingId)
     assert.equal(stillListed?.refundable, true)
   })
+
+  test('RFD-76 a workshop refund the member’s bank could not take puts the place back on their page, to be refunded once more and no more than once', async () => {
+    const m = await paidMember(3)
+    const refund = () =>
+      refundsSvc.issueWorkshopRefund({ tenantId, clientId: m.clientId, bookingId: m.bookingId, reason: 'cannot come', actorStaffId: staffId })
+    const listed = () => refundsSvc.listWorkshopPurchases(tenantId, m.clientId)
+    const asks = () =>
+      fake.callsTo('refunds.create').filter(call => (call.args[0] as { payment_intent: string }).payment_intent === m.intent)
+
+    await refund()
+    await refundsSvc.unwindRefund(m.intent, tenantId, new Date(Date.now() - 2 * HOUR))
+    assert.deepEqual(await listed(), [])
+
+    const { recordFailedRefund } = await import('../services/billing/failed-refunds')
+    const failed = { id: `re_${NAME_PREFIX}`, status: 'failed', amount: 12_000, payment_intent: m.intent }
+    await recordFailedRefund(failed as unknown as Parameters<typeof recordFailedRefund>[0], tenantId, new Date(Date.now() - HOUR))
+    const [again] = await listed()
+    assert.deepEqual(
+      [again?.bookingId, again?.cancelled, again?.refundable, again?.refundAmountSgd, again?.progress],
+      [m.bookingId, true, true, '120.00', 'none'],
+    )
+
+    await refund()
+    await assert.rejects(refund(), { message: 'refund_processing' })
+    const keys = asks().map(call => (call.args[1] as { idempotencyKey: string }).idempotencyKey)
+    assert.equal(keys.length, 2, 'the third press reached nobody')
+    assert.notEqual(keys[0], keys[1], 'a new refund, not the failed one replayed')
+
+    await refundsSvc.unwindRefund(m.intent, tenantId, new Date())
+    assert.deepEqual(await listed(), [])
+    await assert.rejects(refund(), { message: 'already_refunded' })
+    assert.equal(asks().length, 2)
+  })
 })
