@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, max, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import {
   workshops,
@@ -49,6 +49,31 @@ export async function listDays(tenantId: string, workshopId: string): Promise<Wo
     .orderBy(workshopDays.ord)
 }
 
+/**
+ * A workshop whose last day is over was held, and takes no further day: one
+ * still to come would take its instructors' pay out of the month it was settled
+ * in, and make it one that can be cancelled again (./cancel.ts, the same rule).
+ */
+export async function refuseDayOnceEnded(tenantId: string, workshopId: string): Promise<void> {
+  const [last] = await db
+    .select({ endsAt: max(workshopDays.endsAt) })
+    .from(workshopDays)
+    .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.workshopId, workshopId)))
+  if (last?.endsAt && clockNow() > last.endsAt) {
+    throw new ConflictError('workshop_ended', {
+      message: 'This workshop has ended, so no day can be added to it. Create a new workshop for the new day.',
+    })
+  }
+}
+
+/** One day added on its own, to a workshop that has not ended. */
+export async function addDay(tenantId: string, workshopId: string, input: CreateDayInput): Promise<WorkshopDayRow> {
+  await ensureWorkshop(tenantId, workshopId, { lock: true })
+  await refuseDayOnceEnded(tenantId, workshopId)
+  return createDay(tenantId, workshopId, input)
+}
+
+/** A day as part of a save that has asked `refuseDayOnceEnded` itself; on its own, `addDay`. */
 export async function createDay(
   tenantId: string,
   workshopId: string,

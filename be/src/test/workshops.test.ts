@@ -2435,6 +2435,65 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     }
   })
 
+  test('WSP-55 a workshop whose last day has ended takes no further day, alone or in a whole save, and stays ended; between its days it still does', async () => {
+    const [first, second] = [nextStart(), nextStart()]
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Held, no more days',
+      days: [
+        { capacity: 10, startsAt: first },
+        { capacity: 10, startsAt: second },
+      ],
+      tiers: [{ name: 'Free', price: '0.00', days: [0, 1] }],
+    })
+    const path = `/api/v1/portal/admin/workshops/${w.id}`
+    const detail = async () => {
+      const res = await call(path, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return res.body.days as { id: string; starts_at: string; ends_at: string }[]
+    }
+    const before = await detail()
+    const later = () => {
+      const startsAt = new Date(nextStart().getTime() + 30 * DAY)
+      return {
+        room_id: one.roomId,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        capacity_online: 10,
+      }
+    }
+    const add = () => call(`${path}/days`, adminAtOne.headers, { method: 'POST', body: { ord: 3, ...later() } })
+    /** The whole save: the days given, by reference, and the one tier over them all. */
+    const save = (days: Record<string, unknown>[]) =>
+      call(`${path}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: { days, tiers: [{ id: w.tierIds[0], name: 'Free', regular_price_sgd: '0.00', day_refs: days.map(d => d.ref) }] },
+      })
+    const kept = before.map(d => ({ id: d.id, ref: d.id, room_id: one.roomId, starts_at: d.starts_at, ends_at: d.ends_at, capacity_online: 10 }))
+    try {
+      harness.clock.set(new Date(second.getTime() + 2 * HOUR + 1000))
+      for (const refused of [
+        await add(),
+        await save([...kept, { ref: 'new', ...later() }]),
+        // The held days swapped for one to come.
+        await save([{ ref: 'new', ...later() }]),
+      ]) {
+        assert.equal(refused.status, 409, refused.text)
+        assert.equal(refused.body.error, 'workshop_ended')
+        assert.ok(refused.body.message)
+      }
+      assert.deepEqual(await detail(), before)
+      assert.equal((await call(`${path}/cancel`, adminAtOne.headers, { method: 'POST' })).body.error, 'workshop_ended')
+      // Its record can still be saved as it is.
+      assert.equal((await save(kept)).status, 200)
+
+      harness.clock.set(new Date(first.getTime() + 2 * HOUR + 1000))
+      const added = await add()
+      assert.equal(added.status, 201, added.text)
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
   test('WSP-50 a workshop day that has started keeps its date and time, alone or in a whole save, while its room, the instructors and their pay can still be corrected and a day to come still moves, though never into the past', async () => {
     const [first, second] = [nextStart(), nextStart()]
     const w = await workshop(one, adminAtOne, teacherAtOne, {

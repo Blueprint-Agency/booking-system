@@ -12,7 +12,7 @@ import {
   type UpdateWorkshopInput,
   type WorkshopRow,
 } from './publish'
-import { createDay, deleteDay, listDays, updateDay, type CreateDayInput, type WorkshopDayRow } from './days'
+import { createDay, deleteDay, listDays, refuseDayOnceEnded, updateDay, type CreateDayInput, type WorkshopDayRow } from './days'
 import { tellingAttendees } from './tell-attendees'
 import { createTier, deleteTier, listTiers, updateTier, type CreateTierInput, type TierWithDays } from './tiers'
 
@@ -154,6 +154,9 @@ async function writeSchedule(
   told?: { mainId: string | null; instructorIds: string[] },
 ): Promise<{ days: WorkshopDayRow[]; tiers: TierWithDays[] }> {
   const storedTiers = await listTiers(tenantId, workshopId)
+
+  // Asked before any day is deleted, or the days held could be swapped for one to come.
+  if (input.days.some(d => !d.id)) await refuseDayOnceEnded(tenantId, workshopId)
 
   const keptDays = new Set(input.days.map(d => d.id))
   for (const day of await listDays(tenantId, workshopId)) {
