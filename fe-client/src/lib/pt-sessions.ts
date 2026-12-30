@@ -79,8 +79,11 @@ export interface RawPtRequest {
   // Its lines, as the server's cancellation summary words them. Null while live.
   who_line?: string | null;
   outcome_line?: string | null;
-  // Is the caller the requester (owns the credit, can cancel) or the 2on1 partner (read-only)?
+  // Is the caller the requester or the 2on1 partner?
   role?: "requester" | "partner";
+  // Theirs to cancel, the PT window aside; absent from an older server. Read it
+  // through `mayCancelPt`.
+  can_cancel?: boolean;
   // The requester's name — shown on partner cards ("hosted by …").
   host_name?: string | null;
   // Both null when the member asked for "any" class type.
@@ -120,7 +123,8 @@ export interface ListPtRequestsResult {
 /** What a cancel did: whether the sessions it held came back, and how many. */
 export interface CancelPtRequestResult {
   ok: true;
-  status: "cancelled_before_scheduled" | "cancelled_after_scheduled" | "noop";
+  /** `seat_cancelled`: they left a session that goes on for the other member. */
+  status: "cancelled_before_scheduled" | "cancelled_after_scheduled" | "seat_cancelled" | "noop";
   refundedSessions: number;
   refundOutcome: "session_returned" | "forfeited" | "n_a";
 }

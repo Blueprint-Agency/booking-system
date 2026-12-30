@@ -13,8 +13,8 @@ function counter() {
 }
 const nth = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-test('every row id gets a fresh id, in table order', () => {
-  const map = buildIdentityMap(
+test('every row id gets a fresh id, in table order', async () => {
+  const map = await buildIdentityMap(
     ['locations', 'rooms'],
     { locations: [{ id: A }], rooms: [{ id: B }] },
     counter(),
@@ -24,15 +24,15 @@ test('every row id gets a fresh id, in table order', () => {
   assert.equal(map.size, 2)
 })
 
-test('a table with no rows, and one absent from the archive, contribute nothing', () => {
-  const map = buildIdentityMap(['locations', 'rooms'], { locations: [] }, counter())
+test('a table with no rows, and one absent from the archive, contribute nothing', async () => {
+  const map = await buildIdentityMap(['locations', 'rooms'], { locations: [] }, counter())
   assert.equal(map.size, 0)
 })
 
-test('a row with no id column is skipped — its key is other tables ids', () => {
+test('a row with no id column is skipped — its key is other tables ids', async () => {
   // `workshop_instructors` is keyed by (workshop_id, instructor_id). It needs no
   // entry: rewriting those two columns is what moves it.
-  const map = buildIdentityMap(
+  const map = await buildIdentityMap(
     ['workshop_instructors'],
     { workshop_instructors: [{ workshop_id: A, instructor_id: B }] },
     counter(),
@@ -76,10 +76,10 @@ test('an empty map returns the row unchanged, and never the same object', () => 
   assert.notEqual(out, row)
 })
 
-test('a self-reference is rewritten to the row s own new id', () => {
+test('a self-reference is rewritten to the row s own new id', async () => {
   // The three self-referencing tables `transfer-order.ts` defers: the row points
   // at itself, so both ends have to land on the same new id.
-  const map = buildIdentityMap(['class_types'], { class_types: [{ id: A, parent_id: A }] }, counter())
+  const map = await buildIdentityMap(['class_types'], { class_types: [{ id: A, parent_id: A }] }, counter())
   assert.deepEqual(remapRow({ id: A, parent_id: A }, map), {
     id: nth(1),
     parent_id: nth(1),

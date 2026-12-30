@@ -7,7 +7,7 @@ import {
   workshops,
   ptSessions,
 } from '../../db/schema/schedule'
-import { rooms } from '../../db/schema/catalog'
+import { classTypes, rooms } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { leaveRequests } from '../../db/schema/leave'
 import { leaveWindow, OCCUPYING_STATUSES, type LeaveHalfDay, type PlainDate } from '../leave/rules'
@@ -184,8 +184,11 @@ export function leaveDaysPhrase(
  *
  * Leave gets its own phrasing: somebody who is away is on leave, not booked, and
  * a whole day has no clock time worth showing.
+ *
+ * `title` is what the first event is called, where it has a name of its own
+ * (`eventTitle`): "a class (Vinyasa) on 1 Jan".
  */
-export function conflictMessage(who: string, conflicts: OccupancyConflict[], timezone: string): string {
+export function conflictMessage(who: string, conflicts: OccupancyConflict[], timezone: string, title?: string): string {
   const first = conflicts[0]
   if (!first) return `${who} is not available at that time.`
   const from = new Date(first.starts_at)
@@ -195,7 +198,7 @@ export function conflictMessage(who: string, conflicts: OccupancyConflict[], tim
     return `${who} is on leave ${leaveDaysPhrase(first, timezone)}${more}.`
   }
   return (
-    `${who} is already booked — a ${KIND_LABEL[first.kind]} on ${studioDate(timezone).format(from)}, ` +
+    `${who} is already booked — a ${KIND_LABEL[first.kind]}${title ? ` (${title})` : ''} on ${studioDate(timezone).format(from)}, ` +
     `${studioTime(timezone).format(from)}–${studioTime(timezone).format(to)}${more}.`
   )
 }
@@ -409,6 +412,27 @@ async function subjectLabel(tenantId: string, subject: OccupancySubject, tx?: Tx
   return staff?.name ?? 'That instructor'
 }
 
+/** What the event in the way is called: a class's type, a workshop's name. Failure path only. */
+async function eventTitle(tenantId: string, conflict: OccupancyConflict, tx?: Tx): Promise<string | undefined> {
+  if (conflict.kind === 'class') {
+    const [row] = await exec(tx)
+      .select({ name: classTypes.name })
+      .from(classes)
+      .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, conflict.id)))
+    return row?.name
+  }
+  if (conflict.kind === 'workshop_day') {
+    const [row] = await exec(tx)
+      .select({ name: workshops.name })
+      .from(workshopDays)
+      .innerJoin(workshops, eq(workshops.id, workshopDays.workshopId))
+      .where(and(eq(workshopDays.tenantId, tenantId), eq(workshopDays.id, conflict.id)))
+    return row?.name
+  }
+  return undefined
+}
+
 /** A busy subject: the `schedule_conflict` error payload. Serialised as-is — do not rename. */
 export interface SubjectClash {
   subject: OccupancySubject['kind']
@@ -428,9 +452,12 @@ export async function findClash(
   window: TimeWindow,
   exclude?: EventRef,
   tx?: Tx,
+  ignoreLeave = false,
 ): Promise<SubjectClash | null> {
   const subject = canonical(asked)
-  const conflicts = await findOccupancyConflicts(tenantId, subject, window, exclude, tx)
+  const conflicts = (await findOccupancyConflicts(tenantId, subject, window, exclude, tx)).filter(
+    c => !(ignoreLeave && c.kind === 'leave'),
+  )
   if (conflicts.length === 0) return null
   return {
     subject: subject.kind,
@@ -439,6 +466,7 @@ export async function findClash(
       await subjectLabel(tenantId, subject, tx),
       conflicts,
       await tenantTimezone(tenantId),
+      await eventTitle(tenantId, conflicts[0]!, tx),
     ),
     conflicts,
   }
@@ -485,6 +513,11 @@ export async function lockOccupancy(tx: Tx, tenantId: string, subjects: readonly
  * and the conflicting events.
  *
  * Pass `exclude` when rescheduling so a row doesn't clash with itself.
+ *
+ * `alreadyOn` is who was on that event at that same time before the edit
+ * (`stillOn`). Their leave refuses nothing: medical leave leaves the sessions an
+ * instructor holds as they are, so an admin must be able to edit one, and take
+ * them off it, while they are away. Whoever the edit puts on it is asked about.
  */
 export async function assertAvailable(
   tx: Tx,
@@ -492,12 +525,20 @@ export async function assertAvailable(
   subjects: readonly OccupancySubject[],
   window: TimeWindow,
   exclude?: EventRef,
+  alreadyOn: readonly string[] = [],
 ): Promise<void> {
   await lockOccupancy(tx, tenantId, subjects)
+  const held = new Set(alreadyOn.map(id => id.toLowerCase()))
   for (const subject of subjects) {
-    const clash = await findClash(tenantId, subject, window, exclude, tx)
+    const ignoreLeave = subject.kind === 'instructor' && held.has(subject.id.toLowerCase())
+    const clash = await findClash(tenantId, subject, window, exclude, tx, ignoreLeave)
     if (clash) throw new ConflictError('schedule_conflict', { ...clash })
   }
+}
+
+/** Who is on the event now, where the edit keeps its time; nobody, where it moves. For `assertAvailable`. */
+export async function stillOn(tenantId: string, ref: RosterRef, movesTime: boolean): Promise<string[]> {
+  return movesTime ? [] : plannedInstructorIds(tenantId, ref)
 }
 
 /**

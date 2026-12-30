@@ -300,6 +300,8 @@ export interface ImportSummary {
   logins_removed?: { client: number; staff: number };
   /** Sign-ins given the password the archive carried for them. Absent on jobs finished before it was added. */
   passwords_applied?: { client: number; staff: number };
+  /** What to do by hand where the archive's logo could not be brought. Absent on jobs finished before it was added. */
+  logo_left_out?: string | null;
 }
 
 /**
@@ -330,6 +332,7 @@ export function exportTenant(
 export type ImportStatus = "uploading" | "processing" | "succeeded" | "failed";
 export type ImportPhase =
   | "uploading"
+  | "waiting"
   | "unpacking"
   | "checking"
   | "clearing"

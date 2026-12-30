@@ -65,6 +65,8 @@ export interface ScheduleEntryRow {
    * corporate session is not filed by one on the schedule.
    */
   entityId: string | null
+  /** A private session's members by full name; its label has first names only. */
+  members?: string[]
 }
 
 interface ListScheduleOptions {
@@ -371,7 +373,7 @@ export async function listSchedule(
     const namesBySession = new Map<string, string[]>()
     for (const r of clientLinks) {
       const list = namesBySession.get(r.ptSessionId) ?? []
-      list.push(firstNameOf(r.name))
+      list.push(r.name)
       namesBySession.set(r.ptSessionId, list)
     }
 
@@ -382,7 +384,8 @@ export async function listSchedule(
         entityId: null,
         id: r.id,
         workshopId: null,
-        label: `Private · ${names.join(' + ') || 'Unknown'}`,
+        label: `Private · ${names.map(firstNameOf).join(' + ') || 'Unknown'}`,
+        members: names,
         classTypeId: null,
         mainInstructorId: null,
         supportingInstructorIds: [],

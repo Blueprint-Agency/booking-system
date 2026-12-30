@@ -57,6 +57,10 @@ _Avoid_: archive (a status, which retains data), purge, remove tenant
 The audit trails of deleted Tenants, in `audit_log_archive` (`docs/adr/0008-audit-rows-are-archived-not-deleted.md`). **Tenant deletion** moves a Tenant's `audit_log` rows here in its own transaction, each as it was, with the Tenant named by value (`former_tenant_id`, `former_tenant_slug`, `former_tenant_name`, `former_tenant_deleted_at`) rather than by `tenant_id`, so no studio sweep reaches it. Platform data: readable only outside every Tenant context (the super portal), written only from the deleted Tenant's own context, never edited or deleted. Audit rows are never deleted; a member's permanent deletion anonymises the rows that named them instead (`member-data-retention.md`).
 _Avoid_: studio archive (the export file), archived Tenant (a status)
 
+**New from archive**:
+Making a Tenant and restoring a studio archive into it in one step, from the super portal's Studios page. The form reads the name, Slug and zone out of the zip's `manifest.json` in the browser (`fe-portal/src/lib/studio-archive.ts`), creates the Tenant with no first admin, then starts an ordinary restore job; the API has no route of its own for it. The zone is always the archive's, and so is the Slug of an archive built outside the platform (`ensureAccounts`), because the import refuses any other. A restore that fails leaves the empty, suspended Tenant, and is tried again from its row. Imports run one at a time across the platform (`services/tenants/import-jobs.ts`): a second waits for the first.
+_Avoid_: clone, import studio
+
 **Replace from archive**:
 Writing a studio archive over a Tenant that already has rows, from the super portal (#339; `importTenant` with `mode: 'replace'` in `services/tenants/transfer.ts`). The operator repeats the Tenant's current Slug (`confirmation_mismatch`), from any status. One transaction: every studio table is emptied children first, then the archive is written exactly as a **restore** would write it (ids kept when the archive was built for this Tenant, else renumbered). Logins in the `staff` and `client` pools follow the archive's people: each archive `clients` / `staff_users` row is linked to the login the Tenant already has for its email, so that person's password, second factor and open sessions carry on; a newcomer gets a login with no password; and every other login at the Tenant — with or without a password — is deleted with its sessions, credentials, second factor and verifications. What the archive cannot supply is kept: `tenant_settings`, payment credentials, PayNow settings (the QR with them), the ClassPass address, the `tenants` row (Slug, name, status, Term) and Former slugs. It never opens a suspended Tenant. Recorded in the Tenant's own `audit_log` (`tenant.replaced_from_archive`, a `system` actor with the operator's email). Not a merge: rows made since the archive was built are gone. A **restore** (the default mode) still refuses a Tenant with rows.
 
@@ -284,7 +288,7 @@ Less than the whole of a payment gone back to the member. The app never makes on
 _Avoid_: partial refund, goodwill refund, adjustment
 
 **Dispute**:
-A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund.
+A member's bank asking for a card payment back on their word, over the studio's head. The studio answers in the provider's dashboard by a deadline, never here. While one is open the package the payment bought pays for nothing new (`package_payment_disputed`), exactly as one being refunded does, and what it already paid for stands; the bell tells Admins until the studio has answered. Won or withdrawn, the hold comes off. Lost, the bank has already given the member the money: a loss of the whole payment does what a Refund does, Void and all, and a loss of part is a Part Refund. The bank may still turn a loss into a win: the studio has the money again from that day, the package stays Voided, and the bell asks an Admin to settle it with the member. A Refund the member's bank could not take comes back the same way.
 _Avoid_: chargeback, claim, complaint, inquiry
 
 **Void**:
@@ -382,7 +386,7 @@ The one person a Money Event is with — the member who paid, or the instructor 
 _Avoid_: client, customer, payee, recipient, both parties
 
 **Variant**:
-Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund, a Corporate package, a Cross-Location Add-On.
+Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund (which names what it returned apart, `refund_of`), a Cross-Location Add-On.
 _Avoid_: description, label, item, product name, SKU
 
 **Sale Category**:
@@ -484,7 +488,7 @@ The ordered line of members waiting for an Online Seat on one full class (`waitl
 _Avoid_: queue entry as a booking, waitlisted booking, standby
 
 **Promotion** (waitlist):
-Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
+Booking the head of a class's Waitlist into a freed Online Seat, automatically, inside the cancel that freed it or the edit that added it (a class's online seats raised) — only outside the Cancellation Window, so the promoted member can always still cancel free. The **Default payer** is chosen at that moment, exactly as for a booking nobody picked a package for; a member with nothing **Eligible** is skipped and stays in line. The promoted booking is an ordinary booking. A freed Buffer or Overbook seat never promotes. Not to be confused with a **Promotion** in § Discounts (a price offer).
 _Avoid_: offer, claim, auto-book
 
 **ClassPass booking**:
@@ -574,7 +578,7 @@ One optional file a staff member attaches to a medical or study Leave Request �
 _Avoid_: medical certificate, MC, attachment, proof
 
 **Occupying**:
-The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Leave occupies a person, never a room.
+The property that makes an instructor unschedulable on a date. Pending and approved Leave Requests both occupy; everything else does not. Medical leave may be filed over sessions the instructor already holds: those stay theirs until an admin finds a substitute, and only new ones are refused. Leave occupies a person, never a room.
 _Avoid_: blocking, unavailable, busy
 
 **Leave Conflict**:

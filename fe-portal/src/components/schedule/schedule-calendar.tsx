@@ -640,9 +640,9 @@ function SlotLayer({ day, onPick }: { day: string; onPick: (slot: Slot) => void 
         const slot: Slot = {
           date: dateIso,
           start: minutesToHhmm(minutes),
-          // The late slots would run past midnight — clamp so the prefilled end
-          // stays a real `HH:MM` the form's time input accepts.
-          end: minutesToHhmm(Math.min(minutes + 60, 24 * 60 - 1)),
+          // The late slots end at midnight, written `00:00`: the form reads it
+          // as the end of the day (`sessionTimes`).
+          end: minutesToHhmm(Math.min(minutes + 60, 24 * 60) % (24 * 60)),
         };
         return (
           <button

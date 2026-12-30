@@ -43,6 +43,7 @@ import {
   ptCancelResult,
 } from "@/lib/cancellation-copy";
 import { makePtSessionsApi, ptCancelFailure, type RawPtRequest } from "@/lib/pt-sessions";
+import { mayCancelPt } from "@/lib/my-bookings";
 import { settleOptional } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
 import { MissingBookingsNote } from "@/components/account/missing-bookings-note";
@@ -245,7 +246,7 @@ function ComingUpTicket({
   }
 
   // Cancel is offered only where the server would take it: a class until it
-  // starts; a PT session the member requested, outside the studio's window.
+  // starts; a PT session that is the member's to cancel, outside the studio's window.
   // A workshop is never self-cancelled — the studio arranges that.
   let onCancel: (() => void) | undefined;
   if (next && "booking" in next && canCancelClass(next.booking.starts_at)) {
@@ -254,7 +255,7 @@ function ComingUpTicket({
   } else if (
     next &&
     "pt" in next &&
-    next.pt.role !== "partner" &&
+    mayCancelPt(next.pt) &&
     policy &&
     canStillCancel(next.ticket.starts_at, policy.pt_window_hours)
   ) {

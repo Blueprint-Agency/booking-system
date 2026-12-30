@@ -14,6 +14,7 @@ import {
   clients,
   bookings,
   cancellations,
+  checkIns,
   clientPackages,
   classPackages,
   ptPackages,
@@ -26,7 +27,8 @@ import { ptSeats, sessionCheckInState, type SessionCheckInState } from '../booki
 import { attendanceCapacity, countSeats, type SeatCounts } from '../bookings/seats'
 import { waitlistEnabled } from '../waitlist/line'
 import { waitlistPanel, type WaitlistPanelRow } from '../waitlist/staff'
-import { staffCancelPreview, type StaffCancelPreview } from '../bookings/staff-cancel-preview'
+import { packageEndedBy } from '../bookings/refund-outcome'
+import { staffCancelPreview,type StaffCancelPreview } from '../bookings/staff-cancel-preview'
 import { cancellationRecord, summarizeCancellation, type CancellationSummary } from '../bookings/cancellation-summary'
 import { classCancelWindow } from '../policy/cancel-window'
 import { now as clockNow } from '../../lib/clock'
@@ -60,6 +62,8 @@ export interface ClassCancelledBooking {
   bookingId: string
   client: NamedRef
   creditsUsed: number
+  /** When they had been checked in, on a class cancelled while they were there. */
+  checkedInAt: Date | null
   cancellation: CancellationSummary
 }
 
@@ -301,9 +305,13 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       wasWithinCap: cancellations.wasWithinCap,
       cancelledAt: cancellations.cancelledAt,
       staffName: staffUsers.name,
+      checkedInAt: checkIns.checkedInAt,
+      packageExpiresAt: clientPackages.expiresAt,
     })
     .from(bookings)
     .innerJoin(clients, eq(clients.id, bookings.clientId))
+    .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
+    .leftJoin(checkIns, and(eq(checkIns.tenantId, bookings.tenantId), eq(checkIns.bookingId, bookings.id)))
     .leftJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
     .leftJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, cancellations.cancelledByStaffId)))
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, classId), eq(bookings.state, 'cancelled')))
@@ -312,10 +320,12 @@ async function classCancelledBookings(tenantId: string, classId: string): Promis
       bookingId: r.bookingId,
       client: { id: r.clientId, name: r.clientName ?? 'Member' },
       creditsUsed: r.creditsUsed ?? 0,
+      checkedInAt: r.checkedInAt,
       cancellation: summarizeCancellation({
         kind: 'class',
         refundOutcome: r.refundOutcome,
         creditsUsed: r.creditsUsed ?? 0,
+        packageEnded: packageEndedBy(r.packageExpiresAt, r.bookingCancelledAt),
         bookingCancelledAt: r.bookingCancelledAt,
         record: cancellationRecord(r),
       }),

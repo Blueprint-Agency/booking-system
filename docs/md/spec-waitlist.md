@@ -82,7 +82,7 @@ Resolves #152 ("Class waitlist: no join, no promotion — build it for v1 or kee
 Add `bookings.seat` enum `online | buffer | overbook`, `NOT NULL`, default `online` for the backfill (every existing class booking came through `POST /me/bookings/class`).
 
 - Member self-booking and promotion insert `seat = 'online'`.
-- Staff booking ("Add member", and "Add to class" from the waitlist, §7) inserts `seat = 'online'` while `online_used < capacity_online` — whether or not members are waiting — else `seat = 'buffer'` while `buffer_used < capacity_buffer`, else `seat = 'overbook'` when the caller is an admin who passed `overbook: true`, else 409 `class_full` with `waitlist_open` in the body so the portal can offer the waitlist instead. The buffer is spent only once the class is full online, so a walk-in at a full class still finds it (Mindbody: online capacity sits below total capacity, and the gap is staff's once online is full). Bookings already in a `buffer` seat keep it.
+- Staff booking ("Add member", and "Add to class" from the waitlist, §7) inserts `seat = 'online'` while `online_used < capacity_online` — whether or not members are waiting — else `seat = 'buffer'` while `buffer_used < capacity_buffer`, else `seat = 'overbook'` when the caller is an admin who passed `overbook: true`, else 409 `class_full` with `waitlist_open` in the body so the portal can offer the waitlist instead. The buffer is spent only once the class is full online, so a walk-in at a full class still finds it (Mindbody: online capacity sits below total capacity, and the gap is staff's once online is full). Bookings already in a `buffer` seat keep it, except that an edit raising `capacity_online` or lowering `capacity_buffer` first moves into the free online seats whoever has no seat of their own (`services/bookings/reseat.ts`): overbooked members, then buffer holders past the new `capacity_buffer`, each oldest booking first, before anyone is promoted (§7). Only the seat changes, and the edit's audit row lists the moves (`detail.reseated`); a ClassPass booking in an overbook seat stays, as the bell lists its class by it.
 - Counts, all over `state IN ('confirmed', 'no_show')`: a no-show keeps the seat they were booked in (`be/CONTEXT.md` § Online Seat / Buffer Seat). A private session's booked count follows the same rule.
   - `online_used` = seats `online`
   - `buffer_used` = seats `buffer`
@@ -135,12 +135,12 @@ The join check that the class starts outside the window is Mindbody's reason and
 
 ### 5. Promotion
 
-`promoteFromWaitlist(tx, tenantId, classId, now)` is called from `cancelBookingInTx` (which `cancelBooking` wraps) after the booking flips to `cancelled`, inside the same transaction, holding the class lock it already takes. It also runs after a staff "Remove" of a confirmed booking and after a refund- or complimentary-driven cancel, which already go through `cancelBooking` (`cancelFutureBookings` in `services/billing/refunds.ts`, `cancelFutureBookingsOn` in `services/packages/complimentary.ts`).
+`promoteFromWaitlist(tx, tenantId, classId, now)` is called from a class edit that raises `capacity_online` (§7) and from `cancelBookingInTx` (which `cancelBooking` wraps) after the booking flips to `cancelled`, inside the same transaction, holding the class lock it already takes. It also runs after a staff "Remove" of a confirmed booking and after a refund- or complimentary-driven cancel, which already go through `cancelBooking` (`cancelFutureBookings` in `services/billing/refunds.ts`, `cancelFutureBookingsOn` in `services/packages/complimentary.ts`).
 
 1. If `now ≥ starts_at − window`, return. (Mindbody's default: no auto-add inside the window. Its "First to Claim" / "Continue auto-add" modes are SMS features and out of scope.)
 2. While `online_used < capacity_online`:
    - Take the first `waiting` entry in order that has not been tried in this call.
-   - Run `sweepExpired` and `selectPackage` for it, with no package named — so the member's **Default payer** pays (`be/docs/adr/0010-several-packages-run-per-family.md`: running soonest-ending first, then Dormant with Unlimited Plans before credits). The same holds for the join check (§4), staff Add to class (§7) and the panel's "Pending: <package>" (§10). If refused, leave it `waiting` and try the next (Mindbody: "Invalid" clients stay on the list and are re-checked when the next spot opens). A member who has since booked something at an overlapping time is skipped the same way (`time_clash`): nobody is there to say "book anyway", and cancelling the other booking puts them back in contention. So is a member under a Booking ban, until it ends.
+   - Run `sweepExpired` and `selectPackage` for it, with no package named — so the member's **Default payer** pays (`be/docs/adr/0010-several-packages-run-per-family.md`: running soonest-ending first, then Dormant with Unlimited Plans before credits). The same holds for the join check (§4), staff Add to class (§7) and the panel's "Pending: <package>" (§10). If refused, leave it `waiting` and try the next (Mindbody: "Invalid" clients stay on the list and are re-checked when the next spot opens). A member who has since booked something at an overlapping time is skipped the same way (`time_clash`): nobody is there to say "book anyway", and cancelling the other booking puts them back in contention. So is a member under a Booking ban, until it ends, and one the studio has blocked, until they are unblocked (`client_blocked`; staff Add to class is refused `409 client_blocked` for them too).
    - Otherwise create the booking through `payAndBook`, the same code path as `bookClass` (debit, dormant activation, QR token, `seat = 'online'`), and set the entry `promoted` with `booking_id`. The caller sends the `class_waitlist_promoted` email once the transaction has committed (`sendPromotionEmails`).
 3. Stop when the seats are full or the line is exhausted.
 
@@ -170,7 +170,7 @@ The promoted booking is a normal booking: it cancels under the normal policy and
 | Automatic promotion | Online seat only |
 | ClassPass booking (§7a) | Online seat → buffer seat → else a ClassPass waiting entry. Never overbook |
 
-Raising `capacity_online` on an existing class does **not** auto-promote (Mindbody: "expanding the capacity … does not automatically add people from the waitlist"). Staff use Add to class. Lowering `capacity_waitlist` below the line length is allowed; it only blocks new joins. Lowering `capacity_online` below `online_used` stays refused as today (`capacity_below_bookings`).
+Raising `capacity_online` on an existing class **promotes** (owner's decision, 2026-12-30; Mindbody does not): the same save books the line into the new seats through `promoteFromWaitlist`, last, with every rule of §5 — outside the window only, skipping who is banned, blocked, clashing or cannot pay — and each is emailed `class_waitlist_promoted` once it commits. The join toast promises exactly that. An edit never books past attendance capacity (online + buffer, less everyone attending): turning a full buffer into online seats, or adding a seat an overbooked member already fills, promotes nobody. Inside the window nobody is moved: staff use Add to class, and the member app tells each member in line that a spot is free and lets them book it (§9). Lowering `capacity_waitlist` below the line length is allowed; it only blocks new joins. Lowering `capacity_online` below `online_used` stays refused as today (`capacity_below_bookings`).
 
 ### 7a. ClassPass waiting entries
 
@@ -198,14 +198,14 @@ No count reaches the member: not the class's seats, not the line's length or cap
 | State | Button |
 |---|---|
 | `is_booked` | "Booked" (as today) |
-| `my_entry` | "On waitlist · #N" with a secondary "Leave" |
-| `has_seats` | "Book Now" (as today) |
+| `my_entry`, and not `has_seats` | "On waitlist · #N" with a secondary "Leave" |
+| `has_seats` | "Book Now" (as today). With `my_entry` too, a note under the row: "A spot is free, but you're not booked in: you're #N on the waitlist." and "Leave waitlist" |
 | not `has_seats`, and `waitlist.open` | "Join waitlist" — outlined, warning tone, per `fe-client-features.md` §Booking Rules |
 | not `has_seats` otherwise | "Full" (as today) |
 
 Join toast: *"Class is full — you're #N on the waitlist. We'll book you in and email you if a seat opens."* No email on join (Mindbody sends none for classes). Errors map as booking errors do; `waitlist_closed` → "This class starts within N hours, so the waitlist has closed."; `waitlist_full` → "The waitlist for this class is full."
 
-My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: class, time, "#N in line", "Leave waitlist". `GET /me/bookings/upcoming` returns the member's `waiting` entries alongside bookings, or a sibling `GET /me/waitlist` — whichever keeps the payload shape simplest; the page needs both in one fetch.
+My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: class, time, "#N in line", "Leave waitlist", and the same free-spot note with "Book this spot" when the entry's `has_seats` is true. `GET /me/bookings/upcoming` returns the member's `waiting` entries alongside bookings, or a sibling `GET /me/waitlist` — whichever keeps the payload shape simplest; the page needs both in one fetch.
 
 ### 10. What the portal shows
 
@@ -223,6 +223,7 @@ The instructor session page gets the same roster, Add member (online, then buffe
 ### 11. Notifications
 
 - New slug `class_waitlist_promoted`, variables `client_name, class_name, date, location, instructor_name, cancel_by` (the moment that class's window closes). It says they are booked off the waitlist, the class, time, place and instructor, that their package paid, and the time to cancel by before a credit is no longer returned. Copy in `be/src/services/notifications/email-copy.ts`.
+- **A class that moves tells its line too**: when an edit changes the start time or the Location, each member still waiting after the save gets `class_changed`, once, worded for a place in line: the new time or place beside the old, that nothing has been taken, and that they may leave the waitlist from their bookings, since a spot that opens would book them into the class as it now is. One the same save promotes gets the promotion email alone; a ClassPass waiting entry's member gets neither.
 - No email on join, withdraw, expiry, or skip, or when staff remove one member from the line. A whole-class cancel is the one removal that emails: each member still waiting gets the class-cancelled email (§6). A skipped member sees "Can't pay" only through what the app already tells them when they try to book.
 - No workshop waitlist email exists: workshops are §12, and the `workshop_waitlist_promoted` template that was seeded for them, and never sent, is deleted (migration 0138).
 

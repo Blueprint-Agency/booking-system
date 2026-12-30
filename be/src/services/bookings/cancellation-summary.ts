@@ -68,6 +68,8 @@ export interface CancellationFacts {
   kind: CancelKind
   refundOutcome: RefundOutcome | null
   creditsUsed: number
+  /** The package was over by the cancel (`packageEndedBy`): a credit returned to it is no use. Classes only. */
+  packageEnded?: boolean
   /** The booking's own cancel time (a request's resolve time). */
   bookingCancelledAt: Date | null
   /** Its `cancellations` row, when there is one. */
@@ -133,7 +135,16 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
   else outcome = 'credit_kept'
   const { actor, staffName } = actorOf(f)
   const expired = f.request === 'expired'
-  const s = { kind: f.kind, credits: f.creditsUsed, actor, late, expired, request: !!f.request, outcome }
+  const s = {
+    kind: f.kind,
+    credits: f.creditsUsed,
+    packageEnded: f.packageEnded === true,
+    actor,
+    late,
+    expired,
+    request: !!f.request,
+    outcome,
+  }
   return {
     cancelledAt: f.record?.cancelledAt ?? f.bookingCancelledAt,
     cancelledBy: expired ? null : actor === 'member' || actor === 'host' ? actor : 'studio',
@@ -150,6 +161,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
 type Said = {
   kind: CancelKind
   credits: number
+  packageEnded: boolean
   actor: CancelActor
   late: boolean
   expired: boolean
@@ -194,9 +206,7 @@ function outcomeLine(s: Said, whose: 'your' | 'their'): string {
   // nothing: their line says only who cancelled.
   const what =
     s.outcome === 'credit_returned'
-      ? s.credits > 1
-        ? `${s.credits} ${unit}s returned`
-        : `${unit} returned`
+      ? `${s.credits > 1 ? `${s.credits} ${unit}s` : unit} returned${s.packageEnded ? ', but the package has ended' : ''}`
       : s.outcome === 'nothing_to_return' || s.outcome === 'refunded'
         ? s.kind === 'pt'
           ? null

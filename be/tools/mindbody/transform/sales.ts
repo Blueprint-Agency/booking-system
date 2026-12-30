@@ -1,7 +1,7 @@
 import { ConfigError, OFFLINE_METHODS, type CatalogueEntry, type OfflineMethod, type StudioConfig } from './config'
 import { fold, type ConfigLookups } from './lookups'
 import { optionHome, planHome } from './packages'
-import type { MemberListRow, OptionSaleRow, PromotionRow, SaleMethodRow, SaleRow } from './readers'
+import type { HoldingRow, MemberListRow, OptionSaleRow, PromotionRow, SaleMethodRow, SaleRow } from './readers'
 import { registerCandidates } from './register'
 import {
   dayNumber,
@@ -24,8 +24,10 @@ import {
  * joined to the register row it created: the same member (the register row
  * could be theirs by name, and by phone where a name is shared), the same
  * option after folding, activated on or after the sale — the latest such sale,
- * the price it was sold for first. The member always comes from the sale; the
- * register only lends its dates.
+ * the price it was sold for first. A sale paid two ways is two lines here and one
+ * register row, whose price is their sum; and a purchase whose start was put
+ * back to before the day it was paid for is joined to the sale inside its run.
+ * The member always comes from the sale; the register only lends its dates.
  *
  * A return (quantity −1) is joined to the sale it reverses: the same member and
  * option, sold no later than the return, not already reversed, the same amount
@@ -57,8 +59,8 @@ export type JoinedSales = {
   noClient: SaleRow[]
   /** Register rows whose sale was returned: refunded, so never live. */
   refunded: Set<OptionSaleRow>
-  /** Register row → the sale that created it. */
-  saleOf: Map<OptionSaleRow, JoinedSale>
+  /** Register row → the sale lines that created it: one, or one per payment of a sale paid several ways. */
+  salesOf: Map<OptionSaleRow, JoinedSale[]>
 }
 
 /**
@@ -70,6 +72,37 @@ const promotionKey = (saleId: string, item: string) => `${shownSaleNumber(saleId
 
 const bySale = (a: SaleRow, b: SaleRow) =>
   dayNumber(a.soldAt) - dayNumber(b.soldAt) || Number(a.saleId) - Number(b.saleId) || a.description.localeCompare(b.description)
+
+/**
+ * Big Spenders has a line per payment, so one item paid three ways is three
+ * lines. The lines of one item in one sale are put back together where they add
+ * up to what one cost (`itemPrices`), in the order they come; two of the item
+ * are two lines still. Lines that make no whole number of items are left alone.
+ */
+export function mergePayments(sales: SaleRow[], itemPrices: Record<string, number>): SaleRow[] {
+  const keyOf = (s: SaleRow) => `${s.saleId}/${normaliseOptionName(s.description)}`
+  const lines = new Map<string, SaleRow[]>()
+  for (const s of sales) lines.set(`${s.clientId}/${keyOf(s)}`, [...(lines.get(`${s.clientId}/${keyOf(s)}`) ?? []), s])
+  return [...lines.values()].flatMap(mine => {
+    const price = itemPrices[keyOf(mine[0]!)]
+    if (mine.length < 2 || !price) return mine
+    const cents = (n: number) => Math.round(n * 100)
+    const whole = mine.filter(s => cents(s.total) === cents(price))
+    const items: SaleRow[] = [...whole]
+    let part: SaleRow | null = null
+    for (const s of mine) {
+      if (whole.includes(s)) continue
+      const sum: SaleRow = part ? { ...part, total: (cents(part.total) + cents(s.total)) / 100 } : { ...s }
+      if (Math.abs(cents(sum.total)) > Math.abs(cents(price))) return mine
+      part = sum
+      if (cents(sum.total) === cents(price)) {
+        items.push(sum)
+        part = null
+      }
+    }
+    return part ? mine : items
+  })
+}
 
 export function joinSales(input: {
   sales: SaleRow[]
@@ -111,8 +144,10 @@ export function joinSales(input: {
   // option, to a member it could be, on or before the day it started. Asked
   // from the register's side, because a sale the register never recorded (a
   // pack sold years ago, or one it lost) must not reach forward and take a
-  // later purchase's row. Twice over: first at the price it was sold for, then
-  // at any price.
+  // later purchase's row. The surest answer first: the price it was sold for,
+  // then a sale paid several ways whose lines add up to that price, then either
+  // of those sold after the start (Mindbody lets the desk put a start date back)
+  // but inside the run, then any price.
   const salesFor = new Map<string, JoinedSale[]>()
   for (const j of sold) {
     const key = `${j.sale.clientId}/${normaliseOptionName(j.sale.description)}`
@@ -121,20 +156,55 @@ export function joinSales(input: {
   const register = [...input.optionSales].sort(
     (a, b) => dayNumber(a.activation) - dayNumber(b.activation) || a.client.localeCompare(b.client) || a.paid - b.paid,
   )
-  const taken = new Set<OptionSaleRow>()
-  for (const samePrice of [true, false]) {
-    for (const r of register) {
-      if (taken.has(r)) continue
-      const option = normaliseOptionName(r.option)
-      const start = dayNumber(r.activation)
-      const created = candidatesOf(r)
-        .flatMap(clientId => salesFor.get(`${clientId}/${option}`) ?? [])
-        .filter(j => !j.register && dayNumber(j.sale.soldAt) <= start && (!samePrice || money(j.sale.total) === money(r.paid)))
-        .sort((a, b) => bySale(b.sale, a.sale))[0]
-      if (!created) continue
-      created.register = r
-      taken.add(r)
+  const salesOf = new Map<OptionSaleRow, JoinedSale[]>()
+  const give = (r: OptionSaleRow, lines: JoinedSale[]) => {
+    for (const j of lines) j.register = r
+    salesOf.set(r, lines)
+  }
+  /** The member's sales of this option no register row has yet, latest first. */
+  const unclaimed = (r: OptionSaleRow) =>
+    candidatesOf(r)
+      .flatMap(clientId => salesFor.get(`${clientId}/${normaliseOptionName(r.option)}`) ?? [])
+      .filter(j => !j.register)
+      .sort((a, b) => bySale(b.sale, a.sale))
+  const onOrBefore = (r: OptionSaleRow) => (j: JoinedSale) => dayNumber(j.sale.soldAt) <= dayNumber(r.activation)
+  const atItsPrice = (r: OptionSaleRow) => (j: JoinedSale) => money(j.sale.total) === money(r.paid)
+  /** The sales among these whose several lines — one per payment — add up to the row's price. */
+  const paidInParts = (r: OptionSaleRow, lines: JoinedSale[]) => {
+    const bySaleId = new Map<string, JoinedSale[]>()
+    for (const j of lines) {
+      const key = `${j.sale.clientId}/${j.sale.saleId}`
+      bySaleId.set(key, [...(bySaleId.get(key) ?? []), j])
     }
+    return [...bySaleId.values()].filter(
+      parts => parts.length > 1 && parts.every(j => j.sale.total > 0) && money(parts.reduce((sum, j) => sum + j.sale.total, 0)) === money(r.paid),
+    )
+  }
+  const unjoined = () => register.filter(r => !salesOf.has(r))
+
+  for (const r of unjoined()) {
+    const created = unclaimed(r).filter(onOrBefore(r)).find(atItsPrice(r))
+    if (created) give(r, [created])
+  }
+  for (const r of unjoined()) {
+    const parts = paidInParts(r, unclaimed(r).filter(onOrBefore(r)))[0]
+    if (parts) give(r, parts)
+  }
+  // Nearest pair first, so a sale goes to the purchase that started closest before it.
+  const late = unjoined()
+    .flatMap(r => {
+      const inRun = unclaimed(r).filter(j => !onOrBefore(r)(j) && dayNumber(j.sale.soldAt) <= dayNumber(r.expiration))
+      return [...inRun.filter(atItsPrice(r)).map(j => [j]), ...paidInParts(r, inRun)].map(lines => ({
+        r,
+        lines,
+        gap: dayNumber(lines[0]!.sale.soldAt) - dayNumber(r.activation),
+      }))
+    })
+    .sort((a, b) => a.gap - b.gap)
+  for (const { r, lines } of late) if (!salesOf.has(r) && lines.every(j => !j.register)) give(r, lines)
+  for (const r of unjoined()) {
+    const created = unclaimed(r).find(onOrBefore(r))
+    if (created) give(r, [created])
   }
 
   for (const back of lines) {
@@ -159,13 +229,8 @@ export function joinSales(input: {
   }
 
   const refunded = new Set<OptionSaleRow>()
-  const saleOf = new Map<OptionSaleRow, JoinedSale>()
-  for (const j of sold) {
-    if (!j.register) continue
-    saleOf.set(j.register, j)
-    if (j.returnedBy) refunded.add(j.register)
-  }
-  return { sold, unreversed, noClient, refunded, saleOf }
+  for (const j of sold) if (j.register && j.returnedBy) refunded.add(j.register)
+  return { sold, unreversed, noClient, refunded, salesOf }
 }
 
 /**
@@ -242,6 +307,7 @@ type PastSlot = {
   home: string | null
   id: string
   kind: string
+  sold: number
   from: number
   to: number
 }
@@ -276,9 +342,13 @@ export function pastPackages(input: {
   workshopOptions: Set<string>
   /** Sale lines that are on a workshop place already (`./workshops.ts`): placed, so neither a package nor a loss. */
   onWorkshops?: Set<JoinedSale>
+  /** Sale lines a live package or a spent trial already carries (`./packages.ts`): their money is there, so never here too. */
+  onPackages: Set<JoinedSale>
   /** Members who already came across holding a trial, live or spent: a member has one, ever. */
   hasTrial: Set<string>
-}): { clientPackages: Row[]; purchases: Row[]; slots: PastSlot[]; notes: string[] } {
+  /** What Visits Remaining says each member held: when a purchase the register has dropped ran. */
+  holdings: HoldingRow[]
+}): { clientPackages: Row[]; purchases: Row[]; slots: PastSlot[]; carried: Map<string, JoinedSale[]>; notes: string[] } {
   const { joined, from, today, config, tenantId, id, ids, memberNames } = input
   const tz = config.studio.timezone
   const endOfDay = (d: CalendarDate) => zonedToInstant({ ...d, hour: 23, minute: 59, second: 59 }, tz).toISOString()
@@ -290,9 +360,30 @@ export function pastPackages(input: {
   const clientPackages: Row[] = []
   const purchases: Row[] = []
   const slots: PastSlot[] = []
+  const carried = new Map<string, JoinedSale[]>()
   const notes: string[] = []
   const taken = new Set<string>()
   const trials = new Set(input.hasTrial)
+
+  /**
+   * When a purchase no register row lends its dates to ran: the member's holding
+   * of the option in Visits Remaining. That row is all their purchases of it
+   * together, so only where the one sale is all of them.
+   */
+  const slotKey = (clientId: string, option: string) => `${clientId}/${normaliseOptionName(option)}`
+  const boughtOnce = new Map<string, Set<string>>()
+  for (const { sale } of joined.sold) {
+    const key = slotKey(sale.clientId, sale.description)
+    boughtOnce.set(key, (boughtOnce.get(key) ?? new Set()).add(sale.saleId))
+  }
+  const holdingsOf = new Map<string, HoldingRow[]>()
+  for (const h of input.holdings) holdingsOf.set(slotKey(h.clientId, h.option), [...(holdingsOf.get(slotKey(h.clientId, h.option)) ?? []), h])
+  const heldAs = (sale: SaleRow & { clientId: string }) => {
+    const key = slotKey(sale.clientId, sale.description)
+    const [held, ...others] = holdingsOf.get(key) ?? []
+    if (!held?.firstActivation || !held.lastExpiration || others.length > 0 || boughtOnce.get(key)!.size > 1) return null
+    return { activation: held.firstActivation, expiration: held.lastExpiration }
+  }
 
   /** Why a line was not placed → the lines, and their money. */
   const unplaced = new Map<string, { n: number; total: number }>()
@@ -320,7 +411,7 @@ export function pastPackages(input: {
   let locationsDropped = 0
   for (const j of joined.sold) {
     const { sale, register, returnedBy } = j
-    if (input.onWorkshops?.has(j)) continue
+    if (input.onWorkshops?.has(j) || input.onPackages.has(j)) continue
     if (!inWindow(sale)) {
       // Its sale is before the cutoff and did not come across, so there is nothing here to refund.
       if (returnedBy && inWindow(returnedBy)) miss(returnedBy, `returns a sale from before ${from}, which did not come across`)
@@ -338,10 +429,19 @@ export function pastPackages(input: {
       continue
     }
     // Still live at the download, by the same test the live packages use:
-    // something left and not expired. It came across as a running package. A
-    // returned one is refunded, and is history whatever the register says.
+    // something left and not expired. No live package took it (`onPackages`),
+    // and it is not history either: the member is owed it, so they are named.
+    // A returned one is refunded, and is history whatever the register says.
     const left = register?.remaining != null && (register.remaining.unlimited || register.remaining.count > 0)
-    if (!returnedBy && register && left && dayNumber(register.expiration) >= dayNumber(today)) continue
+    // One that books no class (`classes: false`) is history too, however much Mindbody shows left.
+    if (!returnedBy && entry.classes !== false && register && left && dayNumber(register.expiration) >= dayNumber(today)) {
+      miss(sale, 'still live in the register, and on no package that came across')
+      notes.push(
+        `history purchases: ${memberNames.get(sale.clientId)} (${sale.clientId}) — "${sale.description}" sold ${isoDay(sale.soldAt)} for ${money(sale.total)} is still live in the register ` +
+          `(${isoDay(register.activation)} to ${isoDay(register.expiration)}) and came across on no package: add it by hand`,
+      )
+      continue
+    }
 
     // A member has one trial, ever — the platform holds them to it — so a
     // second is not written; the money it took is named instead.
@@ -357,7 +457,10 @@ export function pastPackages(input: {
     for (let n = 2; taken.has(key); n++) key = `past/${sale.clientId}/${day}/${entry.name}#${n}`
     taken.add(key)
 
-    const expiry = register?.expiration ?? lastDay(sale.soldAt, entry)
+    const run = register ?? heldAs(sale)
+    const ends = run?.expiration ?? lastDay(sale.soldAt, entry)
+    // Nothing of it can be used here, so it does not run past the download.
+    const expiry = entry.classes === false && dayNumber(ends) > dayNumber(today) ? today : ends
     const catalogueId = catalogueIds[entry.name] ?? null
     const soldAt = zonedToInstant(sale.soldAt, tz).toISOString()
     // A sale that took money is a Purchase: provider-less, because it never
@@ -392,6 +495,7 @@ export function pastPackages(input: {
       purchase_id: purchaseId,
     }
     clientPackages.push(row)
+    carried.set(row.id as string, [j])
     ids.client_packages![key] = row.id as string
     if (entry.kind !== 'unlimited' && input.lookups.locations.has(fold(sale.location))) locationsDropped++
     slots.push({
@@ -400,7 +504,8 @@ export function pastPackages(input: {
       home,
       id: row.id as string,
       kind: entry.kind,
-      from: dayNumber(register?.activation ?? sale.soldAt),
+      sold: dayNumber(sale.soldAt),
+      from: dayNumber(run?.activation ?? sale.soldAt),
       to: dayNumber(expiry),
     })
 
@@ -482,7 +587,7 @@ export function pastPackages(input: {
   if (split > 0) {
     notes.push(`history purchases: ${split} past purchase(s) were paid more than one way: every Mindbody method is in the label, and the method is "other" unless they are all one method here`)
   }
-  return { clientPackages, purchases, slots, notes }
+  return { clientPackages, purchases, slots, carried, notes }
 }
 
 /** The last day a package bought that day was good for, where no register row says: its validity from the sale. */

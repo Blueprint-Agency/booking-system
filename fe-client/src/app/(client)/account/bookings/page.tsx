@@ -31,6 +31,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { CorporateRequestSent } from "@/components/corporate/corporate-request-sent";
 import {
   bookingItems,
+  openingPhase,
   sortForPhase,
   type BookingPhase,
   type BookingSources,
@@ -86,9 +87,10 @@ function YourBookings() {
     const t = params.get("type");
     return isType(t) ? t : "all";
   });
-  const [phase, setPhase] = useState<BookingPhase>(() => {
+  // The tab the member chose, or the address named; until then, `openingPhase`.
+  const [chosenPhase, setPhase] = useState<BookingPhase | null>(() => {
     const w = params.get("when");
-    return isPhase(w) ? w : "upcoming";
+    return isPhase(w) ? w : null;
   });
   const submitted = params.get("submitted") === "pt" ? PT_REQUEST_SENT : null;
   // A corporate package just bought: the celebration and the WhatsApp button (§6.2).
@@ -133,6 +135,7 @@ function YourBookings() {
     () => items.filter((i) => type === "all" || i.type === type),
     [items, type],
   );
+  const phase = chosenPhase ?? openingPhase(ofType);
   const counts = useMemo(() => {
     const c: Record<BookingPhase, number> = { upcoming: 0, ongoing: 0, past: 0, cancelled: 0 };
     for (const i of ofType) c[i.phase] += 1;

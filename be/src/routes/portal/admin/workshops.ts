@@ -6,6 +6,8 @@ import * as daysSvc from '../../../services/workshops/days'
 import * as tiersSvc from '../../../services/workshops/tiers'
 import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
+import { getWorkshopAttendees, workshopAttendeesJson } from '../../../services/workshops/attendees'
+import { firstPay, payEdits } from '../../../services/payroll/history'
 import { workshopDescription } from '../../../services/workshops/description'
 import { tenantId } from '../../../middleware/tenant'
 import { dateTime } from '../../../shared/date-time'
@@ -308,6 +310,7 @@ const app = new Hono()
       createdByStaffId: staffId,
     })
     c.set('auditTarget', { table: 'workshops', id: row.id })
+    c.set('auditAlso', await firstPay(tenantId(c), 'workshop', [row.id]))
     return c.json(workshopRow(row), 201)
   })
   .patch('/:id', zValidator('param', idParam), zValidator('json', saveWorkshopSchema), async c => {
@@ -337,6 +340,7 @@ const app = new Hono()
         ? { supportingInstructorIds: body.supporting_instructor_ids }
         : {}),
       ...(body.image_r2_keys !== undefined ? { imageR2Keys: body.image_r2_keys } : {}),
+      onPay: moves => c.set('auditAlso', payEdits('workshop', id, moves)),
     }
     const staffId = c.get('staffUserId')
     // A basics-only save stays what it was; one carrying a schedule or promotions is the one save.
@@ -354,6 +358,9 @@ const app = new Hono()
     c.set('auditTarget', { table: 'workshops', id })
     return c.json(workshopRow(row))
   })
+  .get('/:id/attendees', zValidator('param', idParam), async c =>
+    c.json(workshopAttendeesJson(await getWorkshopAttendees(tenantId(c), c.req.valid('param').id))),
+  )
   .post('/:id/cancel', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')
@@ -379,7 +386,7 @@ const app = new Hono()
   .post('/:id/days', zValidator('param', idParam), zValidator('json', dayCreateSchema), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
-    const row = await daysSvc.createDay(tenantId(c), id, {
+    const row = await daysSvc.addDay(tenantId(c), id, {
       ord: body.ord,
       roomId: body.room_id,
       startsAt: new Date(body.starts_at),

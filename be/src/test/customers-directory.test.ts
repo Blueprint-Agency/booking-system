@@ -302,6 +302,34 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     assert.equal(body.clients[0]!.name, `${PREFIX} Member 03`)
   })
 
+  test('CUS-46 a phone is found however it is typed or stored, with or without the country code, in Customers and in Add member', async () => {
+    const n = String(Date.now()).slice(-7)
+    const spaced = await member(one.id, 901, { phone: `+65 9${n.slice(0, 3)} ${n.slice(3)}` })
+    const bare = await member(one.id, 902, { phone: `8${n}` })
+    const trunk = await member(one.id, 903, { phone: `(07${n.slice(0, 2)}) ${n.slice(2)}-55` })
+    const found = async (q: string) => {
+      const list = await get<ListBody>(`?q=${encodeURIComponent(q)}`, adminOne.headers)
+      const add = await harness.app.request(`/api/v1/portal/instructor/clients?q=${encodeURIComponent(q)}`, { headers: adminOne.headers })
+      const customers = list.body.clients.map(c => c.id).sort()
+      assert.deepEqual(((await add.json()) as { clients: { id: string }[] }).clients.map(c => c.id).sort(), customers, q)
+      return customers
+    }
+
+    for (const q of [`9${n}`, `9${n.slice(0, 3)} ${n.slice(3)}`, `9${n.slice(0, 3)}-${n.slice(3)}`, `+659${n}`, `(65) 9${n}`, `00 65 9${n}`]) {
+      assert.deepEqual(await found(q), [spaced], q)
+    }
+    // Stored without its country code, typed with one.
+    for (const q of [`8${n}`, `+65 8${n.slice(0, 3)} ${n.slice(3)}`]) assert.deepEqual(await found(q), [bare], q)
+    // Stored with a local leading 0, typed in the international form.
+    assert.deepEqual(await found(`+44 7${n}55`), [trunk])
+    // The last few digits, as before.
+    assert.ok((await found(n.slice(-5))).includes(spaced))
+    // Another number is nobody.
+    assert.deepEqual(await found(`+65 6${n}`), [])
+    // Text is not read as a number.
+    assert.deepEqual(await found(`nobody 9${n}`), [])
+  })
+
   test('refuses a page size past the cap', async () => {
     const { status } = await get<unknown>(`?page_size=500`, adminOne.headers)
     assert.equal(status, 400)

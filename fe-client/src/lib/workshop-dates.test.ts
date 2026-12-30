@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatWorkshopDates } from "./workshop-dates.ts";
+import { formatWorkshopDates, workshopBookingWhen } from "./workshop-dates.ts";
 import { instantAt } from "./studio-time.ts";
 
 const SG = "Asia/Singapore";
@@ -10,6 +10,20 @@ const SYDNEY = "Australia/Sydney";
 const sg9am = (date: string) => new Date(`${date}T01:00:00Z`).toISOString();
 // 09:00 Sydney on a date, as the API sends it.
 const sydney9am = (date: string) => new Date(instantAt(SYDNEY, date, "09:00")).toISOString();
+
+test("WSP-54 a booking for a workshop of several days says when it starts as well as its dates", () => {
+  assert.equal(
+    workshopBookingWhen({ starts_at: sg9am("2027-03-05"), ends_at: "2027-03-07T10:00:00.000Z" }, SG).replace(/\u202f/g, " "),
+    "Fri, 5 Mar – Sun, 7 Mar · starts 9:00 am",
+  );
+  // One day, and a day whose end is not known, as before.
+  assert.equal(
+    workshopBookingWhen({ starts_at: sg9am("2027-03-05"), ends_at: "2027-03-05T03:00:00.000Z" }, SG).replace(/\u202f/g, " "),
+    "9:00 am – 11:00 am",
+  );
+  assert.equal(workshopBookingWhen({ starts_at: sg9am("2027-03-05"), ends_at: null }, SG).replace(/\u202f/g, " "), "9:00 am");
+  assert.equal(workshopBookingWhen({ starts_at: null, ends_at: null }, SG), "Dates to be announced");
+});
 
 test("a workshop with no date reads TBA", () => {
   assert.equal(formatWorkshopDates(null, null, SG), "TBA");

@@ -675,7 +675,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual(await snapshot(jo, bookingId), untouched)
   })
 
-  test('CHK-09 a workshop booking is not check-in tracked: every way in refuses it', async () => {
+  test('CHK-09, CHK-37 a workshop booking is not check-in tracked: every way in refuses it, and the desk is told whose it is and which workshop', async () => {
     const ky = await member(one, 'Ky Workshop')
     const [workshop] = await harness.db
       .insert(schema.workshops)
@@ -713,6 +713,25 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     }
     assert.deepEqual(await bookingRow(booking!.id), untouched)
     assert.equal((await checkInsOf(booking!.id)).length, 0)
+
+    // CHK-37: the desk is told what the code is, and an instructor who does not
+    // teach the workshop only that it is one.
+    const said = async (who: Staff, audience: 'admin' | 'instructor') =>
+      (await scan(who, { code: booking!.code }, audience)).body.message
+    assert.equal(
+      await said(adminAtOne, 'admin'),
+      `This is Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}. Workshops aren’t checked in here.`,
+    )
+    assert.equal(await said(teacherAtOne, 'instructor'), 'This is a workshop booking. Workshops aren’t checked in here.')
+    await harness.db
+      .insert(schema.workshopInstructors)
+      .values({ tenantId: one.id, workshopId: workshop!.id, instructorId: teacherAtOne.staffId, role: 'main' })
+    assert.match(await said(teacherAtOne, 'instructor'), /^This is Ky Workshop’s booking/)
+    await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, booking!.id))
+    assert.equal(
+      await said(adminAtOne, 'admin'),
+      `This was Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}, and it has been cancelled. Workshops aren’t checked in here.`,
+    )
   })
 
   test("CHK-10 an instructor is refused check-in on another instructor's class or PT session", async () => {

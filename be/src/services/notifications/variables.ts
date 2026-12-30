@@ -43,7 +43,8 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // `kind` is `class` or `pt`; `title` the class's name, or the instructor's.
   booking_cancelled_by_studio: ['client_name', 'kind', 'title', 'date', 'refund_line'],
   // `cancel_line` is `./send-notices.ts:movedClassCancelLine`, empty where there is nothing true to add.
-  class_changed: [...MOVED, 'cancel_line'],
+  // `waiting` is `yes` for a member in the class's waitlist, empty for one booked on it.
+  class_changed: [...MOVED, 'cancel_line', 'waiting'],
 
   // `starts_at` is every time the member proposed, on the two emails about a request.
   pt_request_submitted: ['client_name', 'starts_at'],
@@ -79,7 +80,7 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // `recipient_name` is the reader: `emailEveryAdmin` fills it per admin.
   checkin_nag: ['recipient_name','instructor_name', 'session_label', 'date', 'pending_count', 'checkin_url'],
   instructor_cancel_class: ['recipient_name', 'class_name', 'date', 'instructor_name', 'reason', 'refunded_count'],
-  leave_request_submitted: ['recipient_name', 'instructor_name', 'leave_type', 'dates', 'short_dates', 'days', 'reason', 'cap_warning'],
+  leave_request_submitted: ['recipient_name', 'instructor_name', 'leave_type', 'dates', 'short_dates', 'days', 'reason', 'cap_warning', 'to_cover'],
   // The applicant's own leave page, by role.
   leave_approved: ['instructor_name', 'leave_type', 'dates', 'days', 'leave_url'],
   leave_rejected: ['instructor_name', 'leave_type', 'dates', 'days', 'reason', 'leave_url'],

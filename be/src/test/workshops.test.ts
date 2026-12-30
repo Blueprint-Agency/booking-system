@@ -2052,6 +2052,96 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal((await bookingsOf(ana, w)).length, 1)
   })
 
+  test('WSP-52 an admin, and an instructor who teaches it, see who is coming to a workshop: name, ticket and whether it is paid; nobody else does, and no amount is sent', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Who is coming',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full pass', price: '120.00', days: [0] },
+        { name: 'Single', price: '80.00', days: [0] },
+      ],
+    })
+    const helper = await staff(one, `Helper ${randomUUID().slice(0, 6)}`, 'instructor')
+    const stranger = await staff(one, `Stranger ${randomUUID().slice(0, 6)}`, 'instructor')
+    await harness.db
+      .insert(schema.workshopInstructors)
+      .values({ tenantId: one.id, workshopId: w.id, instructorId: helper.staffId, role: 'supporting' })
+
+    const sale = async (who: Member, status: 'open' | 'paid' | 'refunded', paid: string, tier = 0) => {
+      const [p] = await harness.db
+        .insert(schema.purchases)
+        .values({
+          tenantId: one.id,
+          clientId: who.clientId,
+          kind: 'workshop',
+          totalSgd: '120.00',
+          amountPaidSgd: paid,
+          status,
+          metadata: { workshop_id: w.id, workshop_tier_id: w.tierIds[tier]! },
+        })
+        .returning({ id: schema.purchases.id })
+      return p!.id
+    }
+    const place = async (who: Member, purchaseId: string | null, over: Partial<typeof schema.bookings.$inferInsert> = {}) =>
+      harness.db.insert(schema.bookings).values({
+        tenantId: one.id,
+        clientId: who.clientId,
+        kind: 'workshop',
+        workshopId: w.id,
+        workshopTierId: w.tierIds[0]!,
+        purchaseId,
+        listPriceSgd: '120.00',
+        amountPaidSgd: '120.00',
+        qrToken: randomUUID(),
+        code: `RT-${randomUUID().slice(0, 8).toUpperCase()}`,
+        ...over,
+      })
+    const [ana, ben, cat, dan, eve, fay] = await Promise.all(['Ana', 'Ben', 'Cat', 'Dan', 'Eve', 'Fay'].map(n => member(one, `${n} coming`)))
+    await place(ana!, await sale(ana!, 'paid', '120.00'))
+    await place(ben!, await sale(ben!, 'paid', '0.00', 1), { amountPaidSgd: '0.00', workshopTierId: w.tierIds[1]! })
+    await place(cat!, await sale(cat!, 'refunded', '120.00'), { state: 'cancelled', refundOutcome: 'stripe_refunded', cancelledAt: new Date() })
+    // Dan has paid part. Eve says she has sent a PayNow, which nobody has confirmed. Fay opened a checkout and left.
+    await sale(dan!, 'open', '50.00', 1)
+    const waiting = await sale(eve!, 'open', '0.00')
+    await sale(fay!, 'open', '0.00')
+    await harness.db
+      .insert(schema.paynowPayments)
+      .values({ tenantId: one.id, purchaseId: waiting, amountSgd: '120.00', status: 'submitted', submittedAt: new Date() })
+
+    try {
+      const asAdmin = await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, adminAtOne.headers)
+      assert.equal(asAdmin.status, 200, asAdmin.text)
+      const lines = (body: any) => body.attendees.map((a: any) => [a.client.name, a.ticket, a.payment, a.has_place])
+      const expected = [
+        ['Ana coming', 'Full pass', 'paid', true],
+        ['Ben coming', 'Single', 'free', true],
+        ['Dan coming', 'Single', 'unpaid', false],
+        ['Eve coming', 'Full pass', 'unpaid', false],
+        ['Cat coming', 'Full pass', 'refunded', false],
+      ]
+      assert.deepEqual(lines(asAdmin.body), expected)
+      assert.equal(asAdmin.body.attending, 2)
+
+      for (const who of [teacherAtOne, helper]) {
+        const mine = await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, who.headers)
+        assert.equal(mine.status, 200, mine.text)
+        assert.deepEqual(lines(mine.body), expected)
+        assert.equal(mine.body.days.length, 1)
+        assert.doesNotMatch(mine.text, /sgd|120\.00|50\.00|pay_/i, 'an instructor is sent no money')
+      }
+
+      const notMine = await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, stranger.headers)
+      assert.equal(notMine.status, 403, notMine.text)
+      assert.equal(notMine.body.error, 'not_your_session')
+      assert.equal((await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, teacherAtOne.headers)).status, 403)
+      const elsewhere = await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, adminAtTwo.headers)
+      assert.equal(elsewhere.status, 404, elsewhere.text)
+      assert.equal((await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, teacherAtTwo.headers)).status, 404)
+    } finally {
+      await harness.db.delete(schema.paynowPayments).where(eq(schema.paynowPayments.purchaseId, waiting))
+    }
+  })
+
   test('WSP-14 a cancelled workshop cannot be bought', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Called off',
@@ -2310,5 +2400,180 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     }
     assert.equal(stripe.callsTo('checkout.sessions.create').length, before)
     assert.equal((await bookingsOf(ana, w)).length, 0)
+  })
+
+  test('WSP-49 a workshop whose last day has ended cannot be cancelled, by either route, and its instructors’ pay stands; between its days it still can', async () => {
+    const [first, second] = [nextStart(), nextStart()]
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Held and settled',
+      days: [
+        { capacity: 10, startsAt: first },
+        { capacity: 10, startsAt: second },
+      ],
+      tiers: [{ name: 'Free', price: '0.00', days: [0, 1] }],
+    })
+    const stored = async () =>
+      (await harness.db.select().from(schema.workshops).where(eq(schema.workshops.id, w.id)))[0]!
+    const cancel = (path: string) =>
+      call(`/api/v1/portal/admin/${path}/${w.id}/cancel`, adminAtOne.headers, { method: 'POST' })
+    try {
+      harness.clock.set(new Date(second.getTime() + 2 * HOUR + 1000))
+      for (const path of ['workshops', 'schedule/workshops']) {
+        const refused = await cancel(path)
+        assert.equal(refused.status, 409, refused.text)
+        assert.equal(refused.body.error, 'workshop_ended')
+        assert.ok(refused.body.message)
+      }
+      assert.equal((await stored()).lifecycle, 'active')
+
+      harness.clock.set(new Date(first.getTime() + 2 * HOUR + 1000))
+      const cancelled = await cancel('workshops')
+      assert.equal(cancelled.status, 200, cancelled.text)
+      assert.equal((await stored()).lifecycle, 'cancelled')
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('WSP-55 a workshop whose last day has ended takes no further day, alone or in a whole save, and stays ended; between its days it still does', async () => {
+    const [first, second] = [nextStart(), nextStart()]
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Held, no more days',
+      days: [
+        { capacity: 10, startsAt: first },
+        { capacity: 10, startsAt: second },
+      ],
+      tiers: [{ name: 'Free', price: '0.00', days: [0, 1] }],
+    })
+    const path = `/api/v1/portal/admin/workshops/${w.id}`
+    const detail = async () => {
+      const res = await call(path, adminAtOne.headers)
+      assert.equal(res.status, 200, res.text)
+      return res.body.days as { id: string; starts_at: string; ends_at: string }[]
+    }
+    const before = await detail()
+    const later = () => {
+      const startsAt = new Date(nextStart().getTime() + 30 * DAY)
+      return {
+        room_id: one.roomId,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        capacity_online: 10,
+      }
+    }
+    const add = () => call(`${path}/days`, adminAtOne.headers, { method: 'POST', body: { ord: 3, ...later() } })
+    /** The whole save: the days given, by reference, and the one tier over them all. */
+    const save = (days: Record<string, unknown>[]) =>
+      call(`${path}/schedule`, adminAtOne.headers, {
+        method: 'PUT',
+        body: { days, tiers: [{ id: w.tierIds[0], name: 'Free', regular_price_sgd: '0.00', day_refs: days.map(d => d.ref) }] },
+      })
+    const kept = before.map(d => ({ id: d.id, ref: d.id, room_id: one.roomId, starts_at: d.starts_at, ends_at: d.ends_at, capacity_online: 10 }))
+    try {
+      harness.clock.set(new Date(second.getTime() + 2 * HOUR + 1000))
+      for (const refused of [
+        await add(),
+        await save([...kept, { ref: 'new', ...later() }]),
+        // The held days swapped for one to come.
+        await save([{ ref: 'new', ...later() }]),
+      ]) {
+        assert.equal(refused.status, 409, refused.text)
+        assert.equal(refused.body.error, 'workshop_ended')
+        assert.ok(refused.body.message)
+      }
+      assert.deepEqual(await detail(), before)
+      assert.equal((await call(`${path}/cancel`, adminAtOne.headers, { method: 'POST' })).body.error, 'workshop_ended')
+      // Its record can still be saved as it is.
+      assert.equal((await save(kept)).status, 200)
+
+      harness.clock.set(new Date(first.getTime() + 2 * HOUR + 1000))
+      const added = await add()
+      assert.equal(added.status, 201, added.text)
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('WSP-50 a workshop day that has started keeps its date and time, alone or in a whole save, while its room, the instructors and their pay can still be corrected and a day to come still moves, though never into the past', async () => {
+    const [first, second] = [nextStart(), nextStart()]
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Half held',
+      days: [
+        { capacity: 10, startsAt: first },
+        { capacity: 10, startsAt: second },
+      ],
+      tiers: [{ name: 'Full', price: '0.00', days: [0, 1] }],
+    })
+    const stand = await staff(one, `Stand In ${run}`, 'instructor')
+    const [spare] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: one.id, locationId: one.locationId, name: `Spare ${run}`, capacity: 10 })
+      .returning({ id: schema.rooms.id })
+    const days = async () => {
+      const rows = await harness.db.select().from(schema.workshopDays).where(eq(schema.workshopDays.workshopId, w.id))
+      return w.dayIds.map(id => rows.find(r => r.id === id)!)
+    }
+    const times = (startsAt: Date) => ({
+      starts_at: startsAt.toISOString(),
+      ends_at: new Date(startsAt.getTime() + 2 * HOUR).toISOString(),
+    })
+    const patchDay = (n: number, body: unknown) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/days/${w.dayIds[n]}`, adminAtOne.headers, { method: 'PATCH', body })
+    const save = (body: unknown) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers, { method: 'PATCH', body })
+    const dayBody = (n: number, startsAt: Date, roomId = one.roomId) => ({
+      id: w.dayIds[n],
+      ref: `d${n}`,
+      room_id: roomId,
+      ...times(startsAt),
+      capacity_online: 10,
+    })
+    const tiers = [{ id: w.tierIds[0], name: 'Full', regular_price_sgd: '0.00', day_refs: ['d0', 'd1'] }]
+    const before = await days()
+    try {
+      for (const into of [HOUR, 3 * HOUR]) {
+        harness.clock.set(new Date(first.getTime() + into - 30 * 60_000))
+        for (const by of [-DAY, 20 * DAY]) {
+          const moved = times(new Date(first.getTime() + by))
+          const alone = await patchDay(0, moved)
+          assert.equal(alone.status, 409, alone.text)
+          assert.equal(alone.body.error, 'workshop_day_started')
+          assert.ok(alone.body.message)
+          const whole = await save({
+            main_instructor_pay_sgd: 5,
+            days: [{ ...dayBody(0, first), ...moved }, dayBody(1, second)],
+            tiers,
+          })
+          assert.equal(whole.status, 409, whole.text)
+          assert.equal(whole.body.error, 'workshop_day_started')
+        }
+      }
+      assert.deepEqual(await days(), before)
+
+      // Day two starts right after: by now only day one has begun.
+      harness.clock.set(new Date(first.getTime() + HOUR))
+      const past = await patchDay(1, times(new Date(first.getTime() - DAY)))
+      assert.equal(past.status, 400, past.text)
+      assert.equal(past.body.error, 'starts_at_in_past')
+
+      const later = new Date(second.getTime() + 20 * DAY)
+      const corrected = await save({
+        main_instructor_id: stand.staffId,
+        main_instructor_pay_sgd: 80,
+        days: [dayBody(0, first, spare!.id), dayBody(1, later)],
+        tiers,
+      })
+      assert.equal(corrected.status, 200, corrected.text)
+      const [one1, two2] = await days()
+      assert.deepEqual([one1!.startsAt.getTime(), one1!.roomId], [first.getTime(), spare!.id])
+      assert.equal(two2!.startsAt.getTime(), later.getTime())
+      const roster = await harness.db
+        .select()
+        .from(schema.workshopInstructors)
+        .where(eq(schema.workshopInstructors.workshopId, w.id))
+      assert.deepEqual(roster.map(r => [r.instructorId, r.role, r.paySgd]), [[stand.staffId, 'main', '80.00']])
+    } finally {
+      harness.clock.reset()
+    }
   })
 })

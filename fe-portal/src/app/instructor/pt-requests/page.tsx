@@ -8,7 +8,7 @@ import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePage
 import { useWorkspace } from "@/lib/workspace-context";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import { formatRelative } from "@/lib/formatters";
-import { type PtProposedSlot, ptClassTypeName, ptSlotTime } from "@/lib/pt-requests";
+import { type PtProposedSlot, ptClassTypeName, ptSlotLabel } from "@/lib/pt-requests";
 import { ScheduleFromRequestDialog } from "@/components/pt-requests/schedule-from-request-dialog";
 
 interface InstructorPtRequest {
@@ -128,7 +128,7 @@ function InstructorPtRequestsView() {
                     {r.message && <p className="mt-1 break-words text-xs text-ink/80">“{r.message}”</p>}
                     {r.slots.length > 0 && (
                       <div className="mt-1 break-words text-xs text-muted">
-                        Prefers: {r.slots.map((s) => `${s.proposed_date} ${ptSlotTime(s)}`).join(", ")}
+                        Prefers: {r.slots.map(ptSlotLabel).join("; ")}
                       </div>
                     )}
                   </div>

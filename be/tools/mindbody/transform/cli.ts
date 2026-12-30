@@ -36,6 +36,7 @@ import { reportFacts, staffFacts } from './facts'
 import type { Figures } from './figures'
 import { fillConfigs, unmappedPaymentMethods, type StudioAnswers } from './fill'
 import { WAITLIST_FLAG } from './mapper'
+import { salesTable } from './sales-check'
 import { companionPaths, readReports, transformMindbody, verifyImport } from './transform'
 import { isoDay, localDateOf } from './values'
 
@@ -194,6 +195,14 @@ async function main() {
       for (const [year, y] of years) {
         console.log(`  ${year}: ${y.classes} classes, ${y.attended} attended, ${y.noShows} no-shows`)
       }
+    }
+    console.log('Sales by month, not less refunds (the last 12; every month is in the preflight):')
+    const recent = Object.fromEntries(Object.entries(result.expected.salesByMonth ?? {}).slice(-12))
+    for (const line of salesTable(recent, result.expected.revenueByMonth)) console.log(`  ${line}`)
+    for (const problem of result.preflight.sales.problems) console.error(`  WRONG: ${problem}`)
+    for (const w of result.preflight.workshopMoney) console.error(`DECIDE FIRST: ${w}`)
+    if (result.preflight.heldNoClasses.length > 0) {
+      console.error(`DECIDE FIRST: ${result.preflight.heldNoClasses.length} course(s), workshop(s) or ticket(s) with no day in Mindbody are still held, and came across as past purchases only: see the preflight`)
     }
     console.log(
       `Preflight: ${result.preflight.noEmail.length} members with no email, ` +

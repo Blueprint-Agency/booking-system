@@ -1,4 +1,15 @@
-import { AppError } from '../../shared/errors'
+import { AppError, BadRequestError } from '../../shared/errors'
+
+/**
+ * A private session is put, or moved, only to a time still to come. From one
+ * already past there is no way back: neither staff nor the member can cancel it,
+ * its sessions read as used and its instructor is owed the pay.
+ */
+export function startAlreadyPast(): BadRequestError {
+  return new BadRequestError('starts_at_in_past', {
+    message: 'That time has already passed. Pick a date and start time still to come.',
+  })
+}
 
 /**
  * Staff give a private session back only before it starts (pt-session-lifecycle

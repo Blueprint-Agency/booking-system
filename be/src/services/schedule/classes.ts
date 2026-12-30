@@ -1,11 +1,13 @@
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, gt, gte, lt, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
-import { bookings, classes } from '../../db/schema'
+import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
+import { resetEarlyCheckIns } from '../bookings/check-in'
+import { reseatIntoOnline, type Reseat } from '../bookings/reseat'
 import { countSeats } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
-import { assertAvailable, eventSubjects, plannedInstructorIds } from './occupancy'
+import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from './occupancy'
 import { computeEventState } from '../policy/event-state'
 import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
@@ -13,14 +15,17 @@ import {
   ensureInstructors,
   readRoster,
   replaceRoster,
+  type OnPay,
   type RosterAssignment,
   type RosterPatch,
+  type Tx,
 } from './roster'
 import { mergeRoster, type RosterEntry } from './roster-merge'
 
 import { ACCEPTS_ALL, validateRule, writeClassRule, type PackageRule } from './package-rules'
 import { applyRuleChange, previewRuleChange, sendRuleCancelledEmails } from './package-rule-change'
-import { sendPromotionEmails } from '../waitlist/promote'
+import { waitingLine } from '../waitlist/line'
+import { promoteFromWaitlist,sendPromotionEmails } from '../waitlist/promote'
 import { sendClassChangedEmails } from '../notifications/send-notices'
 import { classSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
 import { rerunReviewAfterClassesCreated } from '../classpass/review-items'
@@ -81,6 +86,14 @@ export function assertHasCapacity(p: Places): void {
 export async function createClass(tenantId: string, input: CreateClassInput): Promise<ClassRow> {
   assertEndsAfterStart(input.startsAt, input.endsAt)
   assertHasCapacity(input)
+  // One already running can be put on the timetable — the form opens on the
+  // current hour. One already over is a mistyped time: nobody could book it, and
+  // its instructor would be owed for it.
+  if (input.endsAt <= clockNow()) {
+    throw new BadRequestError('starts_at_in_past', {
+      message: 'That class would already have ended. Pick a date and start time still to come.',
+    })
+  }
   // The room gate doubles as the location gate: a room only passes if it is this
   // tenant's and sits in the location named, so neither can be borrowed.
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
@@ -186,6 +199,19 @@ export interface UpdateClassInput {
   packageRule?: PackageRule
 }
 
+/** How an edit is made, as against what it changes. */
+export interface UpdateClassOptions {
+  /**
+   * Staff were shown whose package ends before the new time
+   * (`packages_end_before_class`) and moved the class anyway.
+   */
+  allowEndedPackages?: boolean
+  /** Told whose pay the edit changed (`replaceRoster`). */
+  onPay?: OnPay
+  /** Told whose seats the edit moved, none included: a retried edit says it again. */
+  onReseat?: (moved: Reseat[]) => void
+}
+
 /**
  * How many bookings setting this rule on the class would cancel. Validates the
  * rule as saving it would, and writes nothing.
@@ -227,16 +253,68 @@ function repricesWhoStays(before: RosterEntry[], patch: RosterPatch): boolean {
   )
 }
 
+/**
+ * The members whose credits this move would strand: they paid for a seat with a
+ * package that covers the class where it is and ends before the new start, so a
+ * credit given back afterwards is one they can't use. A plan spends none, and a
+ * package already past its end by an earlier move is not asked about again.
+ *
+ * Asked, not refused as a private session's move is (pt-sessions/schedule.ts): a
+ * class has many members, and one short package must not pin it to its time.
+ */
+async function refuseUnaskedStranding(
+  tx: Tx,
+  tenantId: string,
+  classId: string,
+  from: Date,
+  to: Date,
+): Promise<void> {
+  const stranded = await tx
+    .select({ clientId: clients.id, clientName: clients.name, endsAt: clientPackages.expiresAt })
+    .from(bookings)
+    .innerJoin(
+      clientPackages,
+      and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)),
+    )
+    .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.classId, classId),
+        eq(bookings.state, 'confirmed'),
+        gt(bookings.creditsOrSessionsUsed, 0),
+        gte(clientPackages.expiresAt, from),
+        lt(clientPackages.expiresAt, to),
+      ),
+    )
+    .orderBy(clients.name, clients.id)
+  if (stranded.length === 0) return
+  const names = stranded.slice(0, 3).map(s => s.clientName || 'A member')
+  const who = stranded.length > 3 ? `${names.join(', ')} and ${stranded.length - 3} more` : names.join(', ')
+  throw new ConflictError('packages_end_before_class', {
+    message:
+      `The package that paid for this class ends before the new time for: ${who}. ` +
+      'They keep their seat, but a credit returned after that package ends can’t be used.',
+    members: stranded.map(s => ({
+      client_id: s.clientId,
+      client_name: s.clientName,
+      package_ends_at: s.endsAt!.toISOString(),
+    })),
+  })
+}
+
 export async function updateClass(
   tenantId: string,
   id: string,
   patch: UpdateClassInput,
   /** Who made the edit — named on the refunds a rule change makes. */
   actorStaffId?: string,
+  { allowEndedPackages = false, onPay, onReseat }: UpdateClassOptions = {},
 ): Promise<ClassRow> {
-  // A rule change cancels bookings and promotes from their lines, so it can
-  // deadlock with a member's cancel as a promotion can (`cancelBooking`).
-  const { row, ruleChange, movedFrom } = await retryingTransaction('Package rule change', async tx => {
+  // A rule change cancels bookings and promotes from their lines, and more
+  // online seats promote too, so it can deadlock with a member's cancel as a
+  // promotion can (`cancelBooking`).
+  const { row, promotions, cancellations, movedFrom } = await retryingTransaction('Package rule change', async tx => {
     // The lock booking takes (bookings/book.ts `lockClass`), before anything is
     // read: a booking made meanwhile is counted below, and one made after
     // waits and is judged by the edit.
@@ -346,6 +424,11 @@ export async function updateClass(
         ),
         { startsAt: newStartsAt, endsAt: newEndsAt },
         { kind: 'class', id },
+        await stillOn(
+          tenantId,
+          { kind: 'class', id },
+          newStartsAt.getTime() !== existing.startsAt.getTime() || newEndsAt.getTime() !== existing.endsAt.getTime(),
+        ),
       )
     }
     const rule = patch.packageRule ? await validateRule(tx, tenantId, patch.packageRule) : undefined
@@ -365,12 +448,16 @@ export async function updateClass(
     // change below can promote someone who never knew the old time.
     const movesStart = newStartsAt.getTime() !== existing.startsAt.getTime()
     const movesClass = movesStart || newLocationId !== existing.locationId
+    if (newStartsAt > existing.startsAt && !allowEndedPackages) {
+      await refuseUnaskedStranding(tx, tenantId, id, existing.startsAt, newStartsAt)
+    }
     const bookedBefore = movesClass
       ? await tx
           .select({ id: bookings.id })
           .from(bookings)
           .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), eq(bookings.state, 'confirmed')))
       : []
+    const waitingBefore = movesClass ? await waitingLine(tx, tenantId, id, now) : []
 
     // Who taught it before the edit, for the Updates it may owe them.
     const instructorsBefore = await readInstructors(tenantId, 'class', id)
@@ -390,6 +477,7 @@ export async function updateClass(
     // it promotes is booked for the new time. This is the one place a class's
     // start time changes. A ClassPass booking is ClassPass's to cancel.
     if (movesStart) {
+      await resetEarlyCheckIns(tx, tenantId, { kind: 'class', id, from: existing.startsAt, to: newStartsAt }, actorStaffId)
       await tx
         .update(bookings)
         .set({ classMovedAt: now })
@@ -404,7 +492,7 @@ export async function updateClass(
     }
 
     if (touchesRoster) {
-      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch, actorStaffId ? { actorStaffId } : undefined)
+      await replaceRoster(tx, tenantId, { kind: 'class', id }, rosterPatch, actorStaffId ? { actorStaffId } : undefined, onPay)
       // main_instructor_id / instructor_pay_sgd may have moved under us.
       const [fresh] = await tx
         .select()
@@ -414,6 +502,15 @@ export async function updateClass(
       if (fresh) row = fresh
     }
 
+    // With more online seats, or a smaller buffer, whoever is already coming with
+    // no seat to hold them takes the free online ones. Before the rule change and
+    // the promotion below: both fill what is left.
+    const reseats =
+      row.capacityOnline > existing.capacityOnline || row.capacityBuffer < existing.capacityBuffer
+        ? await reseatIntoOnline(tx, tenantId, id, row)
+        : []
+    onReseat?.(reseats)
+
     // Last: a booking made meanwhile is waiting on the class row locked above,
     // and is then judged by the new rule.
     let ruleChange: Awaited<ReturnType<typeof applyRuleChange>> | null = null
@@ -421,6 +518,17 @@ export async function updateClass(
       ruleChange = await applyRuleChange(tx, tenantId, id, rule, actorStaffId ?? null)
       row = { ...row, packageRuleMode: rule.mode }
     }
+
+    // More online seats go to the line first, by the rules a freed seat follows
+    // (spec-waitlist.md §7). After everything else the edit changes: whoever is
+    // booked is booked for the class as it now stands. Never past attendance
+    // capacity: members in buffer and overbook seats are in the room too.
+    const promotions = [
+      ...(ruleChange?.promotions ?? []),
+      ...(row.capacityOnline > existing.capacityOnline
+        ? await promoteFromWaitlist(tx, tenantId, id, now, { withinAttendance: true })
+        : []),
+    ]
 
     // The instructors are told when someone else moved the class or changed who teaches it.
     const instructorsAfter = await readInstructors(tenantId, 'class', id)
@@ -434,23 +542,26 @@ export async function updateClass(
     })
     return {
       row,
-      ruleChange,
+      promotions,
+      cancellations: ruleChange?.cancellations ?? [],
       movedFrom: movesClass
-        ? { startsAt: existing.startsAt, locationId: existing.locationId, bookingIds: bookedBefore.map(b => b.id) }
+        ? {
+            startsAt: existing.startsAt,
+            locationId: existing.locationId,
+            bookingIds: bookedBefore.map(b => b.id),
+            waitlistEntryIds: waitingBefore.map(e => e.id),
+          }
         : null,
     }
   })
 
-  // Its booked members are told when it moved to another time or place.
+  // Its booked members, and those in its waitlist, are told when it moved to another time or place.
   if (movedFrom) afterCommit(() => sendClassChangedEmails(tenantId, id, movedFrom))
 
   // Once the request's transaction has committed (`afterCommit`), never inside
   // it: this transaction is only a savepoint of the request's.
-  if (ruleChange) {
-    const { promotions, cancellations } = ruleChange
-    if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
-    if (cancellations.length) afterCommit(() => sendRuleCancelledEmails(tenantId, cancellations))
-  }
+  if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
+  if (cancellations.length) afterCommit(() => sendRuleCancelledEmails(tenantId, cancellations))
   return row
 }
 

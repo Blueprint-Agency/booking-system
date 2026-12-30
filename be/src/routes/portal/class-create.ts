@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import * as classesSvc from '../../services/schedule/classes'
+import { firstPay } from '../../services/payroll/history'
 import { tenantId } from '../../middleware/tenant'
 import { dateTime } from '../../shared/date-time'
 import { classPackageRuleJson, packageRuleSchema, toPackageRule } from './class-package-rule'
@@ -122,6 +123,7 @@ function classCreateFor<Body extends z.infer<z.ZodObject<typeof classType & type
       createdByStaffId: self,
     })
     c.set('auditTarget', { table: 'classes', id: row.id })
+    c.set('auditAlso', await firstPay(tenantId(c), 'class', [row.id]))
     return c.json(await spec.json(tenantId(c), row), 201)
   })
 }

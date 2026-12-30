@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   classAction,
+  freeSeatNote,
   joinedToast,
   waitlistRefusal,
   type ClassActionInput,
@@ -24,6 +25,15 @@ test("a booked class shows Booked and no waitlist control, whatever the line say
 test("a member in line sees their place before anything else", () => {
   assert.equal(classAction(row({ myEntry: { id: "e", position: 2 }, waitlistOpen: true })), "waitlisted");
   assert.equal(classAction(row({ myEntry: { id: "e", position: 2 }, waitlistOpen: false })), "waitlisted");
+});
+
+test("WTL-58 a member in line while a spot is free is offered the spot, and told they are not booked into it", () => {
+  const myEntry = { id: "e", position: 1 };
+  assert.equal(classAction(row({ myEntry, hasSeats: true, waitlistOpen: false })), "book");
+  assert.equal(classAction(row({ myEntry, hasSeats: true, clash: true })), "clash");
+  assert.equal(classAction(row({ myEntry, hasSeats: true, notCovered: true })), "not_covered");
+  assert.equal(classAction(row({ myEntry, hasSeats: true, booked: true })), "booked");
+  assert.equal(freeSeatNote(1), "A spot is free, but you're not booked in: you're #1 on the waitlist.");
 });
 
 test("a free seat is booked, not queued for", () => {

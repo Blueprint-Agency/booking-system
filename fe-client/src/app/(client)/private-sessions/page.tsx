@@ -29,7 +29,7 @@ import {
   withAnotherTime,
 } from "@/lib/pt-booking-window";
 import { refusalSentence } from "@/lib/refusal-sentence";
-import { datePlus, localClock } from "@/lib/studio-time";
+import { datePlus } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { usePtBookingWindow } from "@/lib/use-pt-booking-window";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -56,17 +56,9 @@ function apiErrorCode(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-// The next hour as `HH:00`, so a new slot starts on a time the picker offers.
-// In studio time, as the slot's date is (`datePlus`): the runtime's own zone
-// is UTC on the server and the member's wherever they are.
-function nextHourTime(timezone: string) {
-  const hour = Number(localClock(timezone, Date.now()).slice(0, 2));
-  return `${String((hour + 1) % 24).padStart(2, "0")}:00`;
-}
-
-function emptySlot(timezone: string): Slot {
-  return { proposedDate: "", startTime: nextHourTime(timezone) };
-}
+// A time a studio is open and the picker offers. Not the hour it is now: the day
+// asked for is another one, and asking in the evening would propose 11 pm.
+const emptySlot = (): Slot => ({ proposedDate: "", startTime: "10:00" });
 
 /** No package can pay for this kind of session, so the request cannot be sent. */
 function NoPackageNotice({ sessionType }: { sessionType: "1on1" | "2on1" }) {
@@ -100,7 +92,7 @@ export default function PrivateSessionsPage() {
   // Null is "Any" — the default; the member may narrow it to one class type.
   const [classTypeId, setClassTypeId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState<string>("");
-  const [slots, setSlots] = useState<Slot[]>(() => [emptySlot(tz)]);
+  const [slots, setSlots] = useState<Slot[]>(() => [emptySlot()]);
   const [message, setMessage] = useState<string>("");
   // The confirm sheet, where the member picks which package pays: it decides
   // the instructor too, so it is theirs to choose and not ours to guess.
@@ -139,7 +131,7 @@ export default function PrivateSessionsPage() {
     setSlots((prev) => prev.map((s, j) => (i === j ? { ...s, ...patch } : s)));
   }
   function addSlot() {
-    setSlots((prev) => withAnotherTime(prev, emptySlot(tz)));
+    setSlots((prev) => withAnotherTime(prev, emptySlot()));
   }
   function removeSlot(i: number) {
     setSlots((prev) => prev.filter((_, j) => j !== i));

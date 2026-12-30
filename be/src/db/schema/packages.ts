@@ -392,6 +392,13 @@ export const clientPackages = pgTable(
     // exist without a plan, booking needs no join to see it, and Add-On revenue
     // separates from plan revenue for free.
     crossLocationPaidSgd: numeric('cross_location_paid_sgd', { precision: 10, scale: 2 }),
+    // What was sold, once the plan no longer says it. Both are written only by
+    // the edit that would otherwise lose it (`packages/adjust.ts`), and null
+    // means the live column beside it still speaks for the sale:
+    //   - the Location the plan was sold at, once its Home Location has moved;
+    //   - what the Add-On bought with the plan was sold at, once it came off.
+    soldLocationId: uuid('sold_location_id').references(() => locations.id, { onDelete: 'restrict' }),
+    soldAddOnSgd: numeric('sold_add_on_sgd', { precision: 10, scale: 2 }),
     creditsOrSessionsRemaining: integer('credits_or_sessions_remaining'),
     // Null means **Dormant** — bought, paid for, clock not started — and nothing
     // else. Every kind is Dormant at purchase; the first booking a package pays
@@ -448,6 +455,7 @@ export const clientPackages = pgTable(
     appliedPromotionIdFkIdx: index('client_packages_applied_promotion_id_fk_idx').on(table.appliedPromotionId),
     boundInstructorIdFkIdx: index('client_packages_bound_instructor_id_fk_idx').on(table.boundInstructorId),
     locationIdFkIdx: index('client_packages_location_id_fk_idx').on(table.locationId),
+    soldLocationIdFkIdx: index('client_packages_sold_location_id_fk_idx').on(table.soldLocationId),
     purchaseIdFkIdx: index('client_packages_purchase_id_fk_idx').on(table.purchaseId),
     sourceClassPackageIdFkIdx: index('client_packages_source_class_package_id_fk_idx').on(table.sourceClassPackageId),
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),

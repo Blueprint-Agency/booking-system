@@ -12,8 +12,9 @@
 // Error copy is NOT duplicated here: a pay edit fails the same four ways it
 // always has, so `payrollErrorMessage`/`payrollNeedsReload` are imported from
 // ./payroll rather than restated.
-import type { Api } from "@/lib/api";
+import { ApiError, type Api } from "@/lib/api";
 import { rangeToParams, type DateRange } from "@/lib/date-range";
+import { ERROR_CODES } from "@/lib/error-codes";
 import { atLocalTime } from "@/lib/local-day";
 import { downloadFile } from "@/lib/download";
 import { ALL_ENTITIES } from "@/lib/entities";
@@ -149,6 +150,11 @@ export interface FinanceRow {
   ends_at: string | null;
   /** Which one of the type — "Bundle of 10", the class's name. */
   variant: string | null;
+  /**
+   * On a Refund, the name of what was refunded. Optional because the portal and
+   * the backend deploy apart: absent or null, the screen says nothing of it.
+   */
+  refund_of?: string | null;
   /** The member who paid, or the instructor being paid. */
   user_name: string | null;
   location_id: string | null;
@@ -224,12 +230,28 @@ export interface FinanceResponse {
   instructor_totals: FinanceInstructorTotal[];
   /** Sessions with no pay set. Counted, excluded from every total. */
   unpriced_count: number;
+  /**
+   * What the filtered rows brought in (sales) and sent out (refunds and pay).
+   * Absent, like `edited_pay`, from a backend that has not been deployed yet.
+   */
+  in_sgd?: number;
+  out_sgd?: number;
+  /** On the `pay` side: the rows whose amount was changed, so have a history to open. */
+  edited_pay?: { pay_kind: string; id: string; instructor_id: string | null }[];
 }
 
+/**
+ * One side of the money. Mirrors `LEDGER_SIDES` in
+ * be/src/services/finance/ledger.ts: `discounted` is the sales money came off.
+ */
+export type LedgerSide = "sales" | "discounted" | "refunds" | "pay";
+
 export interface FinanceFilters {
+  /** One side of the money, or empty for all of it. */
+  side?: LedgerSide | "";
   /** One transaction type, or empty for every type. */
   type?: string;
-  /** Free text over the member's or the instructor's name. */
+  /** Free text over the member's or the instructor's name, and what the row was for. */
   q?: string;
   /** A Location id, or UNATTRIBUTED. Empty means every Location. */
   location?: string;
@@ -265,10 +287,23 @@ export function parseFinanceSearch(
   return { needsPay, range: fallback };
 }
 
-/** The query string for `parseFinanceSearch` to read back. */
-export function financeSearch(state: { needsPay: boolean; range: DateRange }): string {
+/** The page's tabs, in order. Each reads the same period and Entity. */
+export const FINANCE_TABS = ["summary", "pay", "transactions"] as const;
+export type FinanceTab = (typeof FINANCE_TABS)[number];
+
+/** The tab an address opens on. A bell link names none: Needs pay is on Instructor pay. */
+export function parseFinanceTab(search: string): FinanceTab {
+  const p = new URLSearchParams(search);
+  if (p.get("needs_pay") === "1") return "pay";
+  return FINANCE_TABS.find((t) => t === p.get("tab")) ?? "summary";
+}
+
+/** The query string for `parseFinanceSearch` and `parseFinanceTab` to read back. */
+export function financeSearch(state: { needsPay: boolean; range: DateRange; tab?: FinanceTab }): string {
   const p = new URLSearchParams();
   if (state.needsPay) p.set("needs_pay", "1");
+  // Left out where it says nothing: the first tab, and the one Needs pay names.
+  else if (state.tab && state.tab !== "summary") p.set("tab", state.tab);
   p.set("from", state.range?.from ?? "");
   p.set("to", state.range?.to ?? "");
   return `?${p.toString()}`;
@@ -283,6 +318,7 @@ const toParams = (timezone: string, f: FinanceFilters) => ({
   ...rangeToParams(timezone, f.range),
   ...(f.method ? { method: f.method } : {}),
   ...(f.entity ? { entity: f.entity } : {}),
+  ...(f.side ? { side: f.side } : {}),
 });
 
 /** `timezone` is the studio's: the period's days become its midnights. */
@@ -333,6 +369,8 @@ export interface FinanceOverview {
    * not a flow measured over the period.
    */
   held_on_open_purchases_sgd: number;
+  /** How many sales Gross adds up. Absent from a backend not deployed yet. */
+  sales_count?: number;
   sales_by_category: CategorySales[];
   by_instructor: FinanceInstructorTotal[];
   members: { active: number; joined: number };
@@ -357,6 +395,31 @@ export function fetchFinanceOverview(
     ...rangeToParams(timezone, range),
     ...(entity ? { entity } : {}),
   });
+}
+
+/**
+ * What in the studio's money waits on an admin, as of now and for the whole
+ * studio, whatever period and Entity are chosen. Mirrors
+ * be/src/services/finance/attention.ts.
+ */
+export interface FinanceAttention {
+  paynow: { count: number; amount_sgd: number };
+  cancelled_workshops: {
+    count: number;
+    amount_sgd: number;
+    customer_count: number;
+    workshops: {
+      workshop_id: string;
+      workshop_name: string;
+      amount_sgd: number;
+      places: { client_id: string; client_name: string; purchase_id: string; amount_sgd: number }[];
+    }[];
+  };
+  part_payments: { count: number; held_sgd: number };
+}
+
+export function fetchFinanceAttention(api: Api): Promise<FinanceAttention> {
+  return api.get<FinanceAttention>("/portal/admin/finance/attention");
 }
 
 /**
@@ -391,17 +454,49 @@ export function downloadFinanceCsv(
  * with supporting instructors so the write doesn't fall through to the
  * main-instructor back-compat path. Pass the row, not its id, so it can't be
  * left off.
+ *
+ * `shown` is the amount the admin was looking at. When another is stored by now
+ * the backend refuses with it (`payChangedTo`) instead of writing over it.
  */
 export function saveInstructorPay(
   api: Api,
   row: FinanceRow,
   paySgd: number | null,
+  shown?: number | null,
 ): Promise<unknown> {
   if (!row.pay_kind) throw new Error(`row ${row.kind} carries no pay to edit`);
   return api.patch(`/portal/admin/finance/pay/${row.pay_kind}/${row.id}`, {
     instructor_pay_sgd: paySgd,
     instructor_id: row.instructor_id,
+    ...(shown === undefined ? {} : { expected_pay_sgd: shown }),
   });
+}
+
+/** The amount now stored, when a save was refused because somebody else changed it; undefined for any other failure. */
+export function payChangedTo(err: unknown): number | null | undefined {
+  if (!(err instanceof ApiError) || err.status !== 409) return undefined;
+  const body = err.body as { error?: string; current_pay_sgd?: number | null } | null;
+  return body?.error === ERROR_CODES.pay_changed ? (body.current_pay_sgd ?? null) : undefined;
+}
+
+/** One change of a row's pay. Mirrors `PayChange` in be/src/services/payroll/history.ts. */
+export interface PayChange {
+  /** `added` is the first amount: a manual entry's own, or a session's set while scheduling it. */
+  event: "added" | "changed";
+  at: string;
+  /** Null when whoever did it is not on the studio's staff list. */
+  by: string | null;
+  from_sgd: number | null;
+  to_sgd: number | null;
+}
+
+/** Who changed this row's amount, newest first. */
+export async function fetchPayHistory(api: Api, row: FinanceRow): Promise<PayChange[]> {
+  const { changes } = await api.get<{ changes: PayChange[] }>(
+    `/portal/admin/finance/pay/${row.pay_kind}/${row.id}/history`,
+    { instructor_id: row.instructor_id },
+  );
+  return changes;
 }
 
 /** `day` is a YYYY-MM-DD from a date input; the API wants the studio's midnight of it, as an instant. */

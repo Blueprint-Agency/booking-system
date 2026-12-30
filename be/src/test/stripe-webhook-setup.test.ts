@@ -16,6 +16,7 @@ const HANDLED_EVENTS = [
   'charge.dispute.closed',
   'charge.dispute.created',
   'charge.dispute.updated',
+  'charge.refund.updated',
   'charge.refunded',
   'checkout.session.async_payment_succeeded',
   'checkout.session.completed',

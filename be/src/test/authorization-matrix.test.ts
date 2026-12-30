@@ -420,6 +420,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   // The Instructor's session pages: the class and private session roster reads, and the member search.
   'GET /api/v1/portal/instructor/sessions/class/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/sessions/pt/:id/roster': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/sessions/workshop/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/clients': { gate: STUDIO_STAFF },
 }
 

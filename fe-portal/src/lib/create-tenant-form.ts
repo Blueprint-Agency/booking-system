@@ -1,3 +1,24 @@
+import { ApiError } from "@/lib/api";
+import { SLUG_REASONS } from "@/lib/platform";
+import { zoneRefusalMessage } from "@/lib/studio-time-zones";
+
+/** Why a studio could not be created, for either form that makes one. The backend is atomic: nothing was left behind. */
+export function createStudioProblem(err: unknown, timezone: string, zoneTyped: boolean): string {
+  const body =
+    err instanceof ApiError && err.body && typeof err.body === "object"
+      ? (err.body as { error?: string; message?: string })
+      : {};
+  const code = body.error;
+  if (code && SLUG_REASONS[code]) return SLUG_REASONS[code];
+  if (code === "admin_email_invalid") return "That admin email doesn’t look like an address.";
+  return (
+    zoneRefusalMessage(code, timezone, zoneTyped) ??
+    (code === "invalid_request" && body.message
+      ? body.message
+      : "Could not create the studio. Nothing was left half-created — try again.")
+  );
+}
+
 /**
  * Whether the New studio form may be submitted. Kept apart from the dialog so
  * the rule can be tried without rendering it.

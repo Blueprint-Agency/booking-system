@@ -1,5 +1,6 @@
 // Wire shape for the admin PT-request triage queue.
 // Mirrors be/src/routes/portal/pt-request-routes.ts `ptRequestJson()`.
+import { formatPlainDay } from "./formatters";
 
 export type PtStatus =
   | "pending"
@@ -25,6 +26,11 @@ const hhmm = (t: string) => t.slice(0, 5);
 /** "09:00", or "09:00–10:00" on an older request that proposed an end. */
 export function ptSlotTime(s: PtProposedSlot): string {
   return s.end_time ? `${hhmm(s.start_time)}–${hhmm(s.end_time)}` : hhmm(s.start_time);
+}
+
+/** "Thu 3 Apr, 09:00": a proposed slot as staff read it. */
+export function ptSlotLabel(s: PtProposedSlot): string {
+  return `${formatPlainDay(s.proposed_date)}, ${ptSlotTime(s)}`;
 }
 
 /** Start as HH:MM, for prefilling a scheduling form. */

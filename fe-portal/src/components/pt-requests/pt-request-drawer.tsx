@@ -13,7 +13,7 @@ import {
   ptRefundLabel,
   ptStatusLabel,
   ptClassTypeName,
-  ptSlotTime,
+  ptSlotLabel,
 } from "@/lib/pt-requests";
 import { scheduledCancelOffer } from "@/lib/pt-manual";
 
@@ -96,7 +96,7 @@ export function PtRequestDrawer({
               <ul className="space-y-0.5">
                 {request.slots.map((s, i) => (
                   <li key={i} className="text-ink">
-                    {s.proposed_date} · {ptSlotTime(s)}
+                    {ptSlotLabel(s)}
                   </li>
                 ))}
               </ul>

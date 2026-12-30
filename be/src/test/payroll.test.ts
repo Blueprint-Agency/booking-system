@@ -3,6 +3,7 @@ import { after, before, describe, test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { inFlightTogether } from './in-flight'
 
 const run = Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)
 const DOMAIN = `${run}.payroll.test`
@@ -175,7 +176,7 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     who: Staff | Record<string, string>,
     kind: string,
     id: string,
-    body: { instructor_pay_sgd: number | null; instructor_id?: string },
+    body: { instructor_pay_sgd: number | null; instructor_id?: string; expected_pay_sgd?: number | null },
   ) {
     const headers = 'headers' in who ? (who as Staff).headers : (who as Record<string, string>)
     const res = await harness.app.request(`/api/v1/portal/admin/finance/pay/${kind}/${id}`, {
@@ -823,6 +824,174 @@ describe('payroll over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     await edit(priced, { supporting_instructors: [{ instructor_id: tara.staffId, pay_sgd: 12 }] })
     assert.deepEqual((await seen(priced)).tara, { pay: 12 })
     assert.deepEqual((await seen(priced)).omar, { pay: 45 }, 'the main instructor keeps theirs')
+  })
+
+  // -- what a pay edit records, and two people editing one amount ---------------
+
+  type Change = { event: string; at: string; by: string | null; from_sgd: number | null; to_sgd: number | null }
+
+  async function history(who: Staff, kind: string, id: string, instructorId?: string) {
+    const res = await harness.app.request(
+      `/api/v1/portal/admin/finance/pay/${kind}/${id}/history${instructorId ? `?instructor_id=${instructorId}` : ''}`,
+      { headers: who.headers },
+    )
+    return { status: res.status, body: (await res.json()) as any }
+  }
+
+  async function changesOf(who: Staff, kind: string, id: string, instructorId?: string): Promise<Change[]> {
+    const res = await history(who, kind, id, instructorId)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    return res.body.changes
+  }
+
+  const supportingPay = async (id: string) =>
+    (
+      await harness.db
+        .select({ pay: schema.classSupportingInstructors.paySgd })
+        .from(schema.classSupportingInstructors)
+        .where(eq(schema.classSupportingInstructors.classId, id))
+    )[0]?.pay
+
+  test('PAYR-23 each pay edit records whose pay it was, the old amount and the new, and an admin reads one person’s changes on a session, newest first', async () => {
+    const id = await addClass(one, tara, at(70), { pay: '40.00' })
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: one.id, classId: id, instructorId: omar.staffId, paySgd: null })
+    const started = Date.now()
+
+    for (const amount of [55.5, null, 55.5, 55.5]) {
+      const res = await patchPay(adminAtOne, 'class', id, { instructor_pay_sgd: amount, instructor_id: tara.staffId })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      assert.equal(res.body.instructor_pay_sgd, amount)
+    }
+    const omars = await patchPay(adminAtOne, 'class', id, { instructor_pay_sgd: 20, instructor_id: omar.staffId })
+    assert.equal(omars.body.previous_pay_sgd, null)
+
+    const taras = await changesOf(adminAtOne, 'class', id, tara.staffId)
+    assert.deepEqual(
+      taras.map(c => [c.event, c.by, c.from_sgd, c.to_sgd]),
+      [
+        ['changed', adminAtOne.name, null, 55.5],
+        ['changed', adminAtOne.name, 55.5, null],
+        ['changed', adminAtOne.name, 40, 55.5],
+      ],
+      'the save that changed nothing is not a change',
+    )
+    assert.ok(taras.every(c => Date.parse(c.at) >= started - MINUTE))
+    assert.deepEqual(
+      (await changesOf(adminAtOne, 'class', id, omar.staffId)).map(c => [c.from_sgd, c.to_sgd]),
+      [[null, 20]],
+      'the other instructor’s changes are their own',
+    )
+
+    // The list says which rows have changes to show.
+    const res = await harness.app.request(
+      `/api/v1/portal/admin/finance?${new URLSearchParams({ from: at(70, 0).toISOString(), to: at(70, 23).toISOString(), side: 'pay', q: run })}`,
+      { headers: adminAtOne.headers },
+    )
+    const { edited_pay } = (await res.json()) as { edited_pay: { pay_kind: string; id: string; instructor_id: string }[] }
+    const rows = edited_pay.filter(e => e.id === id)
+    assert.deepEqual(rows.map(e => e.instructor_id).sort(), [tara.staffId, omar.staffId].sort())
+    assert.ok(rows.every(e => e.pay_kind === 'class'))
+  })
+
+  test('PAYR-24 a pay edit made against an amount somebody has since changed is refused with the amount now stored, for every kind of pay', async () => {
+    const id = await addClass(one, tara, at(71), { pay: '40.00' })
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: one.id, classId: id, instructorId: omar.staffId, paySgd: '20.00' })
+    const manual = await postManual(adminAtOne, {
+      instructor_id: tara.staffId,
+      amount_sgd: 9,
+      label: `Contested ${run}`,
+      entry_date: at(71).toISOString(),
+    })
+    const save = (kind: string, target: string, amount: number | null, expected: number | null, who = tara) =>
+      patchPay(adminAtOne, kind, target, { instructor_pay_sgd: amount, instructor_id: who.staffId, expected_pay_sgd: expected })
+
+    for (const [res, stored] of [
+      [await save('class', id, 60, 30), 40],
+      [await save('class', id, 60, null), 40],
+      [await save('class', id, null, 41), 40],
+      [await save('class', id, 60, 30, omar), 20],
+      [await save('pt', ids.p1, 60, null), 30],
+      [await save('manual', manual.body.id, 60, 8), 9],
+    ] as const) {
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'pay_changed')
+      assert.equal(res.body.current_pay_sgd, stored)
+      assert.ok(res.body.message)
+    }
+    assert.equal(await classPay(id), '40.00')
+    assert.equal(await supportingPay(id), '20.00')
+    assert.equal((await manualRow(manual.body.id))?.amountSgd, '9.00')
+    assert.deepEqual(await changesOf(adminAtOne, 'class', id, tara.staffId), [], 'a refused edit is no change')
+
+    // The amount shown is the amount stored: saved. Sent twice: saved once, and not refused.
+    assert.equal((await save('class', id, 60, 40)).status, 200)
+    assert.equal((await save('class', id, 60, 40)).status, 200)
+    assert.equal((await save('manual', manual.body.id, 10.5, 9)).status, 200)
+    assert.equal(await classPay(id), '60.00')
+    assert.equal((await changesOf(adminAtOne, 'class', id, tara.staffId)).length, 1)
+
+    // A portal from before it sends no expected amount, and saves as it always did.
+    assert.equal((await patchPay(adminAtOne, 'class', id, { instructor_pay_sgd: 12, instructor_id: tara.staffId })).status, 200)
+    assert.equal(await classPay(id), '12.00')
+  })
+
+  test('PAYR-25 adding, changing and deleting a Manual Entry each record its amount, words, instructor and date', async () => {
+    const label = `Recorded ${run}`
+    const entryDate = at(72).toISOString()
+    const created = await postManual(adminAtOne, { instructor_id: tara.staffId, amount_sgd: 30, label, entry_date: entryDate })
+    const id = created.body.id as string
+    assert.equal((await patchPay(adminAtOne, 'manual', id, { instructor_pay_sgd: 35 })).status, 200)
+    assert.deepEqual(
+      (await changesOf(adminAtOne, 'manual', id, tara.staffId)).map(c => [c.event, c.from_sgd, c.to_sgd]),
+      [
+        ['changed', 30, 35],
+        ['added', null, 30],
+      ],
+    )
+
+    assert.equal((await deleteManual(adminAtOne, id)).status, 200)
+    const trail = await harness.db.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, id))
+    const entries = trail
+      .map(a => ({ action: a.action.split(' ')[0], entry: (a.payload as any).detail.manual_entry }))
+      .filter(a => a.entry)
+    const recorded = { instructor_id: tara.staffId, label, entry_date: entryDate }
+    assert.deepEqual(entries.find(e => e.action === 'POST')?.entry, { ...recorded, amount_sgd: 30 })
+    assert.deepEqual(entries.find(e => e.action === 'DELETE')?.entry, { ...recorded, amount_sgd: 35 })
+    assert.equal(entries.length, 2)
+  })
+
+  test('PAYR-26 pay saved for the main instructor while someone else puts another in their place is refused, and the new one keeps their own pay', async () => {
+    const id = await addClass(one, tara, at(73), { pay: '40.00' })
+    const [res] = await inFlightTogether(
+      harness.db,
+      sql`SELECT id FROM classes WHERE id = ${id}`,
+      [
+        async holder => {
+          await holder
+            .update(schema.classes)
+            .set({ mainInstructorId: omar.staffId, instructorPaySgd: '70.00' })
+            .where(eq(schema.classes.id, id))
+          return patchPay(adminAtOne, 'class', id, { instructor_pay_sgd: 99, instructor_id: tara.staffId })
+        },
+      ],
+    )
+    assert.equal(res!.status, 409, JSON.stringify(res!.body))
+    assert.equal(res!.body.error, 'instructor_not_assigned')
+    assert.equal(await classPay(id), '70.00')
+  })
+
+  test('PAYR-27 a pay row’s history is its own studio’s admins’ to read', async () => {
+    const id = await addClass(one, tara, at(74), { pay: '40.00' })
+    assert.equal((await patchPay(adminAtOne, 'class', id, { instructor_pay_sgd: 41 })).status, 200)
+    assert.equal((await changesOf(adminAtOne, 'class', id)).length, 1)
+    assert.deepEqual(await changesOf(adminAtTwo, 'class', id), [])
+    assert.deepEqual(await changesOf(adminAtTwo, 'class', id, tara.staffId), [])
+    assert.equal((await history(tara, 'class', id)).status, 403)
+    assert.equal((await history(adminAtOne, 'class', 'not-an-id')).status, 400)
   })
 
   // -- who may call what --------------------------------------------------------

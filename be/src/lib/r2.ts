@@ -89,6 +89,30 @@ export async function putObject(key: string, body: Uint8Array, contentType: stri
 }
 
 /**
+ * One object's bytes, or null for one larger than `maxBytes`, of which no more
+ * than that is ever held. The whole read, body included, is inside the storage
+ * deadline. Reads the bucket itself, never an address.
+ */
+export async function readObject(key: string, maxBytes: number): Promise<Buffer | null> {
+  return outbound('storage', 'getObject', async abortSignal => {
+    const object = await r2.send(new GetObjectCommand({ Bucket: r2Bucket(), Key: key }), { abortSignal })
+    const body = object.Body as (AsyncIterable<Uint8Array> & { destroy?: () => void }) | undefined
+    if ((object.ContentLength ?? 0) > maxBytes) {
+      body?.destroy?.()
+      return null
+    }
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of body ?? []) {
+      size += chunk.byteLength
+      if (size > maxBytes) return null
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  })
+}
+
+/**
  * Delete one object of `tenantId`'s. A key outside that studio's folder is
  * refused rather than trusted, as `deleteObjectsUnder` refuses a prefix that
  * is not a folder; a key from before the prefix is refused too.

@@ -9,7 +9,7 @@ import {
   type SchedulableRequest,
 } from "@/components/pt-requests/schedule-from-request-dialog";
 import { ManualPtSessionDialog } from "@/components/schedule/manual-pt-session-dialog";
-import { type ApiPtRequest, ptClassTypeName, ptSlotTime } from "@/lib/pt-requests";
+import { type ApiPtRequest, ptClassTypeName, ptSlotLabel } from "@/lib/pt-requests";
 import type { StaffRole } from "@/lib/class-seats";
 import type { Slot } from "@/lib/schedule";
 
@@ -141,7 +141,7 @@ export function PtRequestPickerDialog({
                       {namesLocation && `${r.location.name} · `}
                       {r.session_type.toUpperCase()} ·{ptClassTypeName(r.class_type)}
                       {first
-                        ? ` · ${first.proposed_date} ${ptSlotTime(first)}`
+                        ? ` · ${ptSlotLabel(first)}`
                         : ""}
                     </div>
                   </button>

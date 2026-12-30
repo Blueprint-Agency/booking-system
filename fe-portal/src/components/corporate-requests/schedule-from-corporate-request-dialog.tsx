@@ -8,7 +8,7 @@ import {
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { todayIso, currentHourTime } from "@/lib/formatters";
-import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -124,10 +124,9 @@ export function ScheduleFromCorporateRequestDialog({
     if (!date || !startTime || !endTime) return;
 
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setSubmitError("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setSubmitError(END_BEFORE_START);
       return;
     }
 
@@ -146,8 +145,8 @@ export function ScheduleFromCorporateRequestDialog({
                 location_id: locationId,
                 ...(roomId ? { room_id: roomId } : {}),
               }),
-          starts_at: startsAt.toISOString(),
-          ends_at: endsAt.toISOString(),
+          starts_at: times.startsAt.toISOString(),
+          ends_at: times.endsAt.toISOString(),
         },
       );
       onScheduled();

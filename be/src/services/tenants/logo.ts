@@ -9,8 +9,9 @@ import { afterCommit, db } from '../../db'
 import { tenantSettings } from '../../db/schema/tenancy'
 import { IMAGE_EXTENSIONS } from '../../lib/image-types'
 import { tenantKey } from '../../lib/object-key'
-import { deleteUnreferencedObject, publicObjectUrl, putObject, r2Bucket } from '../../lib/r2'
+import { deleteUnreferencedObject, publicObjectUrl, putObject, r2Bucket, readObject } from '../../lib/r2'
 import { AppError, BadRequestError } from '../../shared/errors'
+import { logger } from '../../shared/logger'
 import { drawableLogo, LOGO_MAX_BYTES } from '../receipts/logo'
 import { forgetCachedMailIdentity } from './mail-identity'
 import { forgetCachedTenants } from './tenants'
@@ -54,6 +55,28 @@ export async function setStudioLogo(
   tenantId: string,
   file: { contentType: string; bytes: Uint8Array },
 ): Promise<string> {
+  const { key, url } = await storeLogo(tenantId, file)
+  try {
+    await saveLogoUrl(tenantId, url)
+  } catch (err) {
+    await discardLogo(tenantId, key)
+    throw err
+  }
+  return url
+}
+
+/** Delete a stored logo no row came to point at. */
+export const discardLogo = (tenantId: string, key: string): Promise<void> =>
+  deleteUnreferencedObject(tenantId, key, {
+    message: 'studio logo: removing an upload whose save failed',
+    context: { key },
+  })
+
+/** Check a picture as a logo and store it in the studio's own folder. Nothing points at it yet. */
+async function storeLogo(
+  tenantId: string,
+  file: { contentType: string; bytes: Uint8Array },
+): Promise<{ key: string; url: string }> {
   if (!LOGO_TYPES.has(file.contentType)) {
     throw new BadRequestError('image_type_not_allowed', { message: 'A logo must be a PNG or JPG picture.' })
   }
@@ -74,16 +97,35 @@ export async function setStudioLogo(
   }
 
   await putObject(key, file.bytes, file.contentType)
+  return { key, url }
+}
+
+/** A logo's own key in its studio's folder, and nothing else that studio keeps there. */
+const LOGO_KEY = /^t\/[0-9a-f-]{36}\/branding\/[\w-]+\.(png|jpe?g)$/i
+
+/**
+ * Copy a logo out of another studio's folder into this one's, for an archive
+ * being imported: that file goes when that studio is deleted. The picture is
+ * read from our own bucket by its key, never fetched from the address, so an
+ * archive cannot send this server anywhere; an address on any other host, or of
+ * any other file, is not read at all. It is held to an upload's rules.
+ *
+ * Null for whatever cannot be copied. The import goes on without a logo.
+ */
+export async function copyStudioLogo(tenantId: string, from: string): Promise<{ key: string; url: string } | null> {
+  const host = publicObjectUrl('t/')?.slice(0, -'t/'.length)
+  if (!host || !r2Bucket() || !from.startsWith(host)) return null
+  const source = from.slice(host.length)
+  if (!LOGO_KEY.test(source)) return null
   try {
-    await saveLogoUrl(tenantId, url)
+    const bytes = await readObject(source, LOGO_MAX_BYTES)
+    if (!bytes) return null
+    // What it is, by its own first byte: `storeLogo` checks the rest of it.
+    return await storeLogo(tenantId, { contentType: bytes[0] === 0xff ? 'image/jpeg' : 'image/png', bytes })
   } catch (err) {
-    await deleteUnreferencedObject(tenantId, key, {
-      message: 'studio logo: removing an upload whose save failed',
-      context: { key },
-    })
-    throw err
+    logger.warn({ tenantId, err }, 'tenant import: the logo could not be copied')
+    return null
   }
-  return url
 }
 
 /** Take the studio's logo down: its initials and name stand in again. */

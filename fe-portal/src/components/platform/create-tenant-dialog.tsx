@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label, Select, Textarea } from "@/components/ui";
-import { ApiError, type Api } from "@/lib/api";
+import type { Api } from "@/lib/api";
 import {
   RECEIPT_DETAIL_LIMITS,
   emptyReceiptDetailsDraft,
@@ -16,14 +16,13 @@ import {
 import {
   SLUG_REASONS,
   TERM_MONTHS,
-  checkSlug,
   createTenant,
   suggestSlug,
-  type SlugVerdict,
   type TermMonths,
 } from "@/lib/platform";
-import { canCreateStudio } from "@/lib/create-tenant-form";
-import { browserTimeZone, studioZoneChoices, zoneRefusalMessage } from "@/lib/studio-time-zones";
+import { canCreateStudio, createStudioProblem } from "@/lib/create-tenant-form";
+import { browserTimeZone, studioZoneChoices } from "@/lib/studio-time-zones";
+import { useSlugCheck } from "@/lib/use-slug-check";
 import { StudioZoneField } from "./studio-zone-field";
 
 /**
@@ -69,8 +68,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
   const [termMonths, setTermMonths] = useState<string>(DEFAULT_TERM);
   /** The studio's Business details from its first Receipt; all optional. */
   const [receipt, setReceipt] = useState<ReceiptDetailsDraft>(emptyReceiptDetailsDraft);
-  const [verdict, setVerdict] = useState<SlugVerdict | null>(null);
-  const [checking, setChecking] = useState(false);
+  const { verdict, checking, unchecked, usable } = useSlugCheck(api, open, slug);
   const [submitting, setSubmitting] = useState(false);
 
   // Read in the browser when the form opens: the server has a zone of its own,
@@ -90,36 +88,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
     setAdminName("");
     setTermMonths(DEFAULT_TERM);
     setReceipt(emptyReceiptDetailsDraft());
-    setVerdict(null);
   }, [open]);
-
-  // Debounced availability check. The dependency is the slug alone, so typing in
-  // any other field does not re-ask.
-  useEffect(() => {
-    if (!open || !slug) {
-      setVerdict(null);
-      return;
-    }
-    let cancelled = false;
-    setChecking(true);
-    const timer = setTimeout(async () => {
-      try {
-        const result = await checkSlug(api, slug);
-        if (!cancelled) setVerdict(result);
-      } catch {
-        // A failed check must not block the form — the create itself is the
-        // authority and refuses the same slugs for the same reasons.
-        if (!cancelled) setVerdict(null);
-      } finally {
-        if (!cancelled) setChecking(false);
-      }
-    }, 300);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      setChecking(false);
-    };
-  }, [api, open, slug]);
 
   function onNameChange(value: string) {
     setName(value);
@@ -136,7 +105,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
     name,
     slug,
     timezone,
-    slugAvailable: verdict?.available === true,
+    slugAvailable: usable,
     prefixError,
   });
   const receiptField = (key: keyof ReceiptDetailsDraft) => ({
@@ -167,28 +136,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
       );
       onCreated();
     } catch (err) {
-      // The backend is atomic: a failure here left no studio behind. Say what
-      // went wrong and let them try again.
-      const code =
-        err instanceof ApiError && err.body && typeof err.body === "object"
-          ? (err.body as { error?: string }).error
-          : undefined;
-      const message =
-        err instanceof ApiError && err.body && typeof err.body === "object"
-          ? (err.body as { message?: string }).message
-          : undefined;
-      const zoneMessage = zoneRefusalMessage(code, timezone.trim(), zoneChoices.freeText);
-      toast.error(
-        code && SLUG_REASONS[code]
-          ? SLUG_REASONS[code]
-          : code === "admin_email_invalid"
-            ? "That admin email doesn’t look like an address."
-            : zoneMessage
-              ? zoneMessage
-              : code === "invalid_request" && message
-                ? message
-                : "Could not create the studio. Nothing was left half-created — try again.",
-      );
+      toast.error(createStudioProblem(err, timezone.trim(), zoneChoices.freeText));
     } finally {
       setSubmitting(false);
     }
@@ -268,6 +216,8 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
               // environment, and the created studio's real URLs come back on the
               // response rather than being guessed here.
               <span className="text-sage">“{slug}” is free.</span>
+            ) : unchecked ? (
+              "Could not check this address. It is checked again when you create the studio."
             ) : (
               "Becomes the studio’s two hostnames. Renaming later is possible, but old links then redirect for 90 days."
             )}

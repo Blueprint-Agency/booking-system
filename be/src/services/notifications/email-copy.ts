@@ -86,10 +86,10 @@ const sessionCancelled = (v: Vars, { clientUrl }: EmailBrand, extra: { line?: st
 
 /** A booked class, private session or workshop day moved. The booking stands. */
 const moved =
-  (what: { thing: string; label: string; stands: string; path: string }): Copy =>
+  (what: { thing: string; label: string; stands: string; path: string; heading?: string; button?: string }): Copy =>
   (v, { studio, clientUrl }) => ({
     subject: v.was_when ? `${v.title} has moved to ${v.when}` : `${v.title} on ${v.when} has moved to ${v.where}`,
-    heading: `Your ${what.thing} has moved`,
+    heading: what.heading ?? `Your ${what.thing} has moved`,
     name: v.client_name,
     line: `${studio} has changed its ${[v.was_when && 'time', v.was_where && 'place'].filter(Boolean).join(' and ')}.`,
     details: [
@@ -100,7 +100,7 @@ const moved =
       ['Was at', v.was_where!],
     ],
     outcome: what.stands,
-    button: { label: 'See your bookings', url: `${clientUrl}${what.path}` },
+    button: { label: what.button ?? 'See your bookings', url: `${clientUrl}${what.path}` },
   })
 
 const leaveDetails = (v: Vars): Array<[string, string]> => [
@@ -266,12 +266,24 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     }
   },
   class_changed: (v, brand) =>
-    moved({
-      thing: 'class',
-      label: 'Class',
-      stands: ["Your booking stands. If you can't make it, cancel from your bookings.", v.cancel_line].filter(Boolean).join(' '),
-      path: '/account/bookings?type=class',
-    })(v, brand),
+    // A member in its waitlist holds no booking to stand or cancel: a spot that
+    // opens books them into the new time, so the way out is to leave the line.
+    v.waiting
+      ? moved({
+          thing: 'class',
+          label: 'Class',
+          heading: "A class you're waiting for has moved",
+          stands:
+            "You're still on its waitlist, and nothing has been taken from your package. If a spot opens we may book you into the class as it is now, so if that no longer suits you, leave the waitlist from your bookings.",
+          path: '/account/bookings?type=class&when=upcoming',
+          button: 'Keep or leave your place',
+        })(v, brand)
+      : moved({
+          thing: 'class',
+          label: 'Class',
+          stands: ["Your booking stands. If you can't make it, cancel from your bookings.", v.cancel_line].filter(Boolean).join(' '),
+          path: '/account/bookings?type=class',
+        })(v, brand),
 
   /* Private sessions */
 
@@ -527,7 +539,8 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     subject: `Leave request: ${v.instructor_name}, ${v.short_dates}`,
     heading: 'A leave request needs a decision',
     name: v.recipient_name,
-    details: [['From', v.instructor_name!], ...leaveDetails(v), ['Reason', v.reason!]],
+    // `to_cover`: the sessions an instructor on medical leave is still on, empty for any other leave.
+    details: [['From', v.instructor_name!], ...leaveDetails(v), ['Reason', v.reason!], ['Needs a substitute', v.to_cover!]],
     outcome: v.cap_warning,
     button: { label: 'Review the request', url: `${portalUrl}/admin/leave` },
   }),

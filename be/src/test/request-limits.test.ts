@@ -365,18 +365,30 @@ describe('request limits', { skip: integrationTestsEnabled ? false : SKIP_REASON
       const { one, two } = harness.tenants
       let letGo!: () => void
       const holding = new Promise<void>(resolve => (letGo = resolve))
+      let taken!: () => void
+      const lockTaken = new Promise<void>(resolve => (taken = resolve))
       // The owner's lock on the row the studio's requests all have to read: each
       // one holds its connection until it is let go, as a flood of slow ones would.
       const locked = harness.db.transaction(async tx => {
         await tx.execute(sql`lock table locations in access exclusive mode`)
+        taken()
         await holding
       })
       try {
-        await new Promise(resolve => setTimeout(resolve, 100))
+        await Promise.race([lockTaken, locked])
         const flood = Array.from({ length: 40 }, () =>
           harness.app.request('/api/v1/public/locations', { headers: publicHeaders(one) }),
         )
-        await new Promise(resolve => setTimeout(resolve, 200))
+        // Waited for, not timed: a busy machine takes longer to get here.
+        let answered = 0
+        for (const call of flood) void Promise.resolve(call).then(() => answered++, () => {})
+        const answeredReaches = async (count: number) => {
+          const until = Date.now() + 10_000
+          while (answered < count && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20))
+          assert.ok(answered >= count, `${answered} of the flood answered while the rest hold their connections, not ${count}`)
+        }
+        // Those with no room to wait are refused at once.
+        await answeredReaches(40 - admission.runningPerTenant - admission.waitingPerTenant)
 
         const other = await harness.app.request('/api/v1/public/class-types', { headers: publicHeaders(two) })
         assert.equal(other.status, 200)
@@ -388,7 +400,8 @@ describe('request limits', { skip: integrationTestsEnabled ? false : SKIP_REASON
         })
         assert.equal(webhook.status, 400, 'read, and refused for its signature')
 
-        await new Promise(resolve => setTimeout(resolve, 600))
+        // Those that waited have given up, with the connections still held.
+        await answeredReaches(40 - admission.runningPerTenant)
         letGo()
         await locked
         const answers = await Promise.all(flood)

@@ -9,15 +9,17 @@
  * send fault is a failed `email_log` row (`./send.ts`), and a failed read is
  * reported (shared/logger.ts) rather than thrown.
  */
-import { and, asc, eq, inArray, ne } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '../../db'
-import { bookings } from '../../db/schema/bookings'
+import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { classes, corporateRequests, ptSessions, workshopDays, workshops, workshopTierDays } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
+import { clientPackages } from '../../db/schema/packages'
 import type { RefundOutcome } from '../../db/enums'
+import { packageEndedBy } from '../bookings/refund-outcome'
 import { now as clockNow } from '../../lib/clock'
 import { NotFoundError } from '../../shared/errors'
 import { reportError } from '../../shared/logger'
@@ -46,6 +48,8 @@ export async function sendStudioCancelledBookingEmail(
         kind: bookings.kind,
         source: bookings.source,
         used: bookings.creditsOrSessionsUsed,
+        cancelledAt: bookings.cancelledAt,
+        packageExpiresAt: clientPackages.expiresAt,
         clientId: clients.id,
         clientName: clients.name,
         clientEmail: clients.email,
@@ -56,6 +60,7 @@ export async function sendStudioCancelledBookingEmail(
       })
       .from(bookings)
       .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+      .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
       .leftJoin(classes, eq(classes.id, bookings.classId))
       .leftJoin(classTypes, eq(classTypes.id, classes.classTypeId))
       .leftJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
@@ -77,7 +82,14 @@ export async function sendStudioCancelledBookingEmail(
         title: isClass ? (row.className ?? 'Your class') : row.ptInstructorName || 'your instructor',
         date: startsAt ? (await sessionTimeFormat(tenantId)).format(startsAt) : '',
         refund_line:
-          row.source === 'classpass' ? CLASSPASS_CANCEL_LINE : studioCancelLine(row.kind, input.refundOutcome, row.used ?? 0),
+          row.source === 'classpass'
+            ? CLASSPASS_CANCEL_LINE
+            : studioCancelLine(
+                row.kind,
+                input.refundOutcome,
+                row.used ?? 0,
+                isClass && packageEndedBy(row.packageExpiresAt, row.cancelledAt),
+              ),
       },
     })
   } catch (err) {
@@ -93,9 +105,10 @@ interface TimeAndPlace {
   locationId: string
 }
 
-/** A class as it stood before an edit: its time and place, and the confirmed bookings on it. */
+/** A class as it stood before an edit: its time and place, the confirmed bookings on it and the places in its waitlist. */
 export interface ClassBefore extends TimeAndPlace {
   bookingIds: readonly string[]
+  waitlistEntryIds: readonly string[]
 }
 
 async function locationNames(tenantId: string, ids: readonly string[]): Promise<(id: string) => string> {
@@ -138,13 +151,16 @@ function movedClassCancelLine(classMovedAt: Date | null, startMoved: boolean): s
  * confirmed booking on it before the edit, and still holding it, is told, once
  * each. One the same edit promoted from the waitlist is not: their promotion
  * email gives the time and place as they now are, the only ones they were booked
- * for. A ClassPass booking's member is not either: they are ClassPass's, as on
- * a waitlist promotion. An edit that moved
+ * for. Everyone who was in its waitlist and still is gets the same email, saying
+ * they may leave the line: a spot that opens would book them into the new time.
+ * One the studio has blocked or removed since they joined is not told: the line
+ * passes them over. A ClassPass booking's or waiting entry's member is not told: they are
+ * ClassPass's, as on a waitlist promotion. An edit that moved
  * nothing a member sees (the room, the capacity, the instructor) sends
  * nothing. One member's failure does not stop the rest.
  */
 export async function sendClassChangedEmails(tenantId: string, classId: string, before: ClassBefore): Promise<void> {
-  if (before.bookingIds.length === 0) return
+  if (before.bookingIds.length + before.waitlistEntryIds.length === 0) return
   let shared
   try {
     const [cls] = await db
@@ -156,7 +172,7 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
     if (!cls) throw new NotFoundError('class_not_found', { classId })
     if (sameTimeAndPlace(before, cls)) return
 
-    const members = await db
+    const booked = await db
       .select({ clientId: clients.id, name: clients.name, email: clients.email, classMovedAt: bookings.classMovedAt })
       .from(bookings)
       .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
@@ -169,6 +185,28 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
           ne(bookings.source, 'classpass'),
         ),
       )
+    const waiting = await db
+      .select({ clientId: clients.id, name: clients.name, email: clients.email })
+      .from(waitlistEntries)
+      .innerJoin(clients, and(eq(clients.tenantId, waitlistEntries.tenantId), eq(clients.id, waitlistEntries.clientId)))
+      .where(
+        and(
+          eq(waitlistEntries.tenantId, tenantId),
+          eq(waitlistEntries.classId, classId),
+          inArray(waitlistEntries.id, [...before.waitlistEntryIds]),
+          eq(waitlistEntries.status, 'waiting'),
+          isNull(waitlistEntries.classpassReservationId),
+          // Blocked since they joined: they can't sign in to leave the line, nor
+          // be booked from it (`blockedMember`).
+          eq(clients.status, 'active'),
+          isNull(clients.deletedAt),
+        ),
+      )
+    const isBooked = new Set(booked.map(m => m.clientId))
+    const members = [
+      ...booked.map(m => ({ ...m, waiting: false })),
+      ...waiting.filter(m => !isBooked.has(m.clientId)).map(m => ({ ...m, classMovedAt: null, waiting: true })),
+    ]
     shared = { members, variables: { title: cls.name, ...(await movedVariables(tenantId, before, cls)) } }
   } catch (err) {
     reportError(err, 'class changed email failed', { scope: 'booking-email', tenantId, classId })
@@ -183,7 +221,8 @@ export async function sendClassChangedEmails(tenantId: string, classId: string, 
         variables: {
           client_name: m.name,
           ...shared.variables,
-          cancel_line: movedClassCancelLine(m.classMovedAt, shared.variables.was_when !== ''),
+          cancel_line: m.waiting ? '' : movedClassCancelLine(m.classMovedAt, shared.variables.was_when !== ''),
+          waiting: m.waiting ? 'yes' : '',
         },
       })
     } catch (err) {

@@ -170,6 +170,48 @@ describe('importing a studio archive as a job', { skip: integrationTestsEnabled 
     assert.equal((await settled(target)).status, 'succeeded')
   })
 
+  test('SUP-51 imports into two studios run one after the other, and a failed one does not hold up the next', { timeout: 90_000 }, async () => {
+    const first = await emptyTenant('queue-a')
+    const second = await emptyTenant('queue-b')
+    const broken = Buffer.from('not a zip at all')
+    const jobA = (await json(await start(first, zip.length), 201)).job
+    const jobB = (await json(await start(second, zip.length), 201)).job
+    let release!: () => void
+    const released = new Promise<void>(resolve => (release = resolve))
+    const holding = harness.db.transaction(async tx => {
+      await tx.execute(sql`LOCK TABLE bookings IN ACCESS EXCLUSIVE MODE`)
+      await json(await upload(first, jobA.id, zip), 202)
+      await json(await upload(second, jobB.id, zip), 202)
+      await released
+    })
+    try {
+      const deadline = Date.now() + 15_000
+      const reached = async (tenantId: string, phase: string) => {
+        while ((await latest(tenantId)).phase !== phase && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        assert.equal((await latest(tenantId)).phase, phase)
+      }
+      await reached(first, 'checking')
+      await reached(second, 'waiting')
+      assert.equal((await latest(second)).status, 'processing')
+    } finally {
+      release()
+      await holding
+    }
+    assert.equal((await settled(first)).status, 'succeeded')
+    assert.equal((await settled(second)).status, 'succeeded')
+
+    const third = await emptyTenant('queue-c')
+    const fourth = await emptyTenant('queue-d')
+    const jobC = (await json(await start(third, broken.length), 201)).job
+    const jobD = (await json(await start(fourth, zip.length), 201)).job
+    await json(await upload(third, jobC.id, broken), 202)
+    await json(await upload(fourth, jobD.id, zip), 202)
+    assert.equal((await settled(third)).status, 'failed')
+    assert.equal((await settled(fourth)).status, 'succeeded')
+  })
+
   test('a second import is refused while one is running, and an abandoned upload reads back as interrupted', async () => {
     const target = await emptyTenant('busy')
     const first = (await json(await start(target, zip.length), 201)).job

@@ -3,7 +3,9 @@ import { isLive } from './catalogue'
 import { ConfigError, type StudioConfig } from './config'
 import { outcomeOf, SETTLEMENT, type Outcome } from './history'
 import type { AttendanceRow, HoldingRow, PayrollRow, ScheduledClassRow } from './readers'
+import { titleOfRun } from './roster-workshops'
 import type { JoinedSale, JoinedSales } from './sales'
+import { describeMoney, moneyAgainst } from './workshop-money'
 import {
   dayNumber,
   isoClock,
@@ -76,8 +78,12 @@ type MappedWorkshops = {
   instructors: Row[]
   /** Sale lines that are on a place: history's past purchases leave them alone. */
   placedSales: Set<JoinedSale>
+  /** A place's booking id → the sale lines whose money it carries. */
+  carried: Map<string, JoinedSale[]>
   /** Payroll lines that are a past Workshop's pay: history makes no Manual Entry of them. */
   placedPayroll: Set<PayrollRow>
+  /** One line per workshop nothing of which comes across that has sales or returns against it. */
+  moneyLeftOut: string[]
   /** What a person should look at: a workshop with no days left, a member who paid for two tiers. */
   notes: string[]
 }
@@ -111,6 +117,8 @@ type Occurrence = {
   staff: Set<string>
   /** Its class names, normalised: how a visit or a payroll line is known to be on it. */
   names: Set<string>
+  /** The same as Mindbody writes them. */
+  titles: string[]
 }
 
 /**
@@ -181,6 +189,7 @@ export function mapWorkshops(input: {
   const bookings: Row[] = []
   const checkIns: Row[] = []
   const placedSales = new Set<JoinedSale>()
+  const carried = new Map<string, JoinedSale[]>()
   const placedPayroll = new Set<PayrollRow>()
   const workshopIds: Record<string, string> = (ids.workshops = {})
   const tierIds: Record<string, string> = (ids.workshop_tiers = {})
@@ -203,10 +212,11 @@ export function mapWorkshops(input: {
         continue
       }
       const key = occurrenceKey(r)
-      const day = occurrences.get(key) ?? { date: r.date, start: r.start, end: r.end, rooms: [], staff: new Set(), names: new Set() }
+      const day = occurrences.get(key) ?? { date: r.date, start: r.start, end: r.end, rooms: [], staff: new Set(), names: new Set(), titles: [] }
       if (r.room) day.rooms.push(r.room)
       day.staff.add(r.staff)
       day.names.add(normaliseClassName(r.description))
+      day.titles.push(r.description)
       occurrences.set(key, day)
     }
     return occurrences
@@ -412,8 +422,9 @@ export function mapWorkshops(input: {
     j.register !== null && dayNumber(j.register.expiration) - lastDay > RUN_GAP_DAYS
   const firstSale = (sold: JoinedSale[]) => [...sold].sort((a, b) => soldAt(a).getTime() - soldAt(b).getTime())[0]
 
-  const booking = (workshopId: string, clientId: string, tier: Tier, fields: Row): Row => {
-    const key = `${workshopId}/${clientId}`
+  /** `nth` is which of a member's places on the one workshop it is, where they bought more than one. */
+  const booking = (workshopId: string, clientId: string, tier: Tier, fields: Row, nth = 1): Row => {
+    const key = `${workshopId}/${clientId}${nth > 1 ? `#${nth}` : ''}`
     const made = input.codes(key)
     const row: Row = {
       id: id('booking', key),
@@ -453,7 +464,26 @@ export function mapWorkshops(input: {
     // download — its last past day within a run's gap of a day to come — is the
     // workshop to come, not a past one: its places are the holdings' and not
     // its sales' twice over.
-    const heldRuns = runsOf(occurrencesOf(w.category, w.name, startsAt => startsAt <= asOf))
+    // Read off the roster, a category may be a teacher's own: days with no name in common were different workshops.
+    const heldRuns = runsOf(occurrencesOf(w.category, w.name, startsAt => startsAt <= asOf)).flatMap(run => {
+      if (w.classNames.length < 2 || titleOfRun([...run.values()].flatMap(d => d.titles)) !== null) return [run]
+      const byTitle = new Map<string, Map<string, Occurrence>>()
+      for (const [key, day] of run) {
+        const title = titleOfRun(day.titles) ?? ''
+        byTitle.set(title, (byTitle.get(title) ?? new Map<string, Occurrence>()).set(key, day))
+      }
+      return [...byTitle.values()]
+    })
+    // What each run's visits were paid by, to tell which of them a sale was for.
+    const paidOn = new Map(
+      w.classNames.length < 2
+        ? []
+        : heldRuns.map(run => {
+            const days = new Set([...run.values()].flatMap(d => [...d.names].map(n => visitKey(d.date, d.start, n))))
+            return [run, new Set(input.attendance.filter(v => days.has(visitKey(v.date, v.start, v.description))).map(v => normaliseOptionName(v.option)))] as const
+          }),
+    )
+    const onAnother = (run: Map<string, Occurrence>, option: string) => [...paidOn].some(([other, options]) => other !== run && options.has(option))
     const lastOf = (run: Map<string, Occurrence>) => Math.max(...[...run.values()].map(d => dayNumber(d.date)))
     const going =
       heldRuns.at(-1) && firstToCome !== null && firstToCome - lastOf(heldRuns.at(-1)!) <= RUN_GAP_DAYS ? heldRuns.pop()! : null
@@ -478,7 +508,9 @@ export function mapWorkshops(input: {
       const days = [...run.values()].sort((a, b) => occurrenceKey(a).localeCompare(occurrenceKey(b)))
       const first = isoDay(days[0]!.date)
       const lastDay = dayNumber(days.at(-1)!.date)
-      const name = several ? `${w.name} (${first})` : w.name
+      // A category read off the roster may have been a teacher's own, whose runs were each another workshop.
+      const own = w.classNames.length > 1 && w.name === w.category ? titleOfRun(days.flatMap(d => d.titles)) : null
+      const name = own && !(own in workshopIds) ? own : several ? `${w.name} (${first})` : w.name
       const made = writeWorkshop(w, `${w.category}/${first}`, name, run, true)
       pastIds.add(made.workshopId)
       const startOf = (day: Occurrence) => instant(day.date, day.start)
@@ -503,11 +535,18 @@ export function mapWorkshops(input: {
       const salesOf = (clientId: string) =>
         input.sales.sold.filter(j => {
           const sold = dayNumber(j.sale.soldAt)
+          const option = normaliseOptionName(j.sale.description)
+          const paidHere = paidOn.get(run)?.has(option) ?? false
+          if (!paidHere && onAnother(run, option)) return false
+          // An option only this run was paid by is this run's, however long before it was sold.
+          const onlyHere = paidHere && !onAnother(run, option)
           return (
             j.sale.clientId === clientId &&
+            // An option two workshops were sold by: its sale is on one place, once.
+            !placedSales.has(j) &&
             made.tierOf.has(normaliseOptionName(j.sale.description)) &&
             sold <= lastDay &&
-            (heldBefore === null || sold > heldBefore) &&
+            (heldBefore === null || onlyHere || sold > heldBefore) &&
             !(later && forLater(j, lastDay))
           )
         })
@@ -529,7 +568,9 @@ export function mapWorkshops(input: {
         const mine = visits.get(clientId) ?? []
         const sold = salesOf(clientId)
         // A buyer of none of this run's places, or one who was given all of it back.
-        if (mine.length === 0 && (sold.length === 0 || sold.every(j => j.returnedBy))) continue
+        // Part of it back (a retreat called off, less its deposit) leaves a place for what the studio kept.
+        const keptCents = sold.reduce((sum, j) => sum + Math.round((j.sale.total + (j.returnedBy?.total ?? 0)) * 100), 0)
+        if (mine.length === 0 && (sold.length === 0 || (sold.every(j => j.returnedBy) && keptCents <= 0))) continue
         if (!memberNames.has(clientId)) {
           notes.push(`${clientId}: ${mine.length > 0 ? 'came to' : 'paid for a place on'} ${name} and is not in the member list`)
           continue
@@ -562,6 +603,7 @@ export function mapWorkshops(input: {
           booked_at: (bought ? soldAt(bought) : firstDay).toISOString(),
           cancelled_at: outcome === 'late_cancel' ? firstDay.toISOString() : null,
         })
+        carried.set(row.id as string, sold)
         if (came) {
           checkIns.push({
             id: id('check-in', `${made.workshopId}/${clientId}`),
@@ -648,7 +690,7 @@ export function mapWorkshops(input: {
       held.set(h.clientId, [...(held.get(h.clientId) ?? []), { tier, holding: h }])
     }
 
-    let undated = 0
+    const undated: string[] = []
     for (const clientId of [...held.keys()].sort()) {
       const mine = held.get(clientId)!
       const paid = mine.reduce((sum, h) => sum + h.holding.totalPaid, 0)
@@ -682,20 +724,50 @@ export function mapWorkshops(input: {
           soldAt(j) <= asOf,
       )
       for (const j of sold) placedSales.add(j)
+      // The same room type bought again at its full price is a second place, not
+      // an instalment. Mindbody's holding shows the money of one: the sales have both.
+      const kept = sold.filter(j => !j.returnedBy)
+      const whole = kept.filter(
+        j => tier.priceSgd > 0 && j.sale.total >= tier.priceSgd && made.tierOf.get(normaliseOptionName(j.sale.description))!.id === tier.id,
+      )
+      const theirPlaces = [...new Map(whole.map(j => [j.sale.saleId, j])).values()].sort((a, b) => soldAt(a).getTime() - soldAt(b).getTime())
+      if (theirPlaces.length > 1) {
+        const usable = mine.reduce((n, h) => n + (h.tier.id === tier.id && h.holding.remaining && !h.holding.remaining.unlimited ? h.holding.remaining.count : 0), 0)
+        notes.push(
+          `${clientId} ${nameOf(clientId)}: bought ${theirPlaces.length} places on ${w.name} (${theirPlaces.map(j => `${money(j.sale.total)} on ${isoDay(j.sale.soldAt)}`).join(', ')}), ` +
+            `and Mindbody shows ${usable} still to use: ${theirPlaces.length === 2 ? 'both' : 'all'} came across, so ask the studio who the other is for`,
+        )
+        theirPlaces.forEach((place, i) => {
+          // Anything else they paid towards it (a top-up) goes with the first.
+          const lines = i === 0 ? kept.filter(j => !theirPlaces.includes(j) || j === place) : [place]
+          const cost = lines.reduce((sum, j) => sum + Math.round(j.sale.total * 100), 0) / 100
+          const row = booking(
+            made.workshopId,
+            clientId,
+            tier,
+            { list_price_sgd: money(Math.max(tier.priceSgd, cost)), amount_paid_sgd: money(cost), booked_at: soldAt(firstSale(lines)!).toISOString() },
+            i + 1,
+          )
+          carried.set(row.id as string, lines)
+        })
+        continue
+      }
       const bought = firstSale(sold)
-      if (!bought) undated++
-      booking(made.workshopId, clientId, tier, {
+      if (!bought) undated.push(`${clientId} ${nameOf(clientId)}: ${tier.name}, ${money(paid)}`)
+      const row = booking(made.workshopId, clientId, tier, {
         // A place paid for in instalments can have cost more than the tier's
         // price, and a List Price below what was paid reads as a negative discount.
         list_price_sgd: money(Math.max(tier.priceSgd, paid)),
         amount_paid_sgd: money(paid),
         booked_at: (bought ? soldAt(bought) : asOf).toISOString(),
       })
+      carried.set(row.id as string, sold)
     }
-    if (undated > 0) {
+    if (undated.length > 0) {
       notes.push(
-        `workshop ${w.name}: ${undated} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then`,
+        `workshop ${w.name}: ${undated.length} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then, which is not when they were sold: find each sale in Mindbody`,
       )
+      for (const line of undated) notes.push(`workshop ${w.name}: no sale found, dated on the download — ${line}`)
     }
   }
 
@@ -705,6 +777,42 @@ export function mapWorkshops(input: {
     for (const category of config.workshopCategories) {
       if (!entries.has(fold(category))) leftBehind(category, category, new Set(), '(no workshops entry)')
     }
+  }
+
+  // Money against a workshop nothing of which comes across, returns and all.
+  // Said apart from the other notes: whether it should come is the studio's to decide.
+  const moneyLeftOut: string[] = []
+  const lines = [
+    ...input.sales.sold.flatMap(j => (placedSales.has(j) ? [] : [j.sale, ...(j.returnedBy ? [j.returnedBy] : [])])),
+    ...input.sales.unreversed,
+  ]
+  const elsewhere = new Set([
+    ...config.catalogue.filter(e => e.migrate !== 'skip').flatMap(e => e.mindbodyNames),
+    ...config.workshops.flatMap(w => w.tiers.flatMap(t => t.mindbodyNames)),
+  ].map(normaliseOptionName))
+  const inEntries = new Set(config.workshops.map(w => fold(w.category)))
+  const written = new Set(workshops.map(w => String(w.name)))
+  const said = new Set<string>()
+  for (const w of [
+    ...config.workshops,
+    ...config.workshopCategories.filter(c => !inEntries.has(fold(c))).map(c => ({ category: c, name: c, migrate: false, tiers: [] })),
+  ]) {
+    const came = [...written].some(n => n === w.name || n.startsWith(`${w.name} (`))
+    // An option two workshops were sold by is said once.
+    const options = new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName).filter(o => !said.has(o)))
+    const m = moneyAgainst(w.category, options, lines, elsewhere)
+    if (m.sold === 0 && m.returned === 0) continue
+    // One that came across is only short where the studio kept money for a place it does not have.
+    if (came && money(m.sold) === money(m.returned)) continue
+    for (const o of options) said.add(o)
+    moneyLeftOut.push(
+      `${w.name ?? w.category}: ${describeMoney(m)}, so ${money(m.sold - m.returned)} is kept — ` +
+        (came
+          ? 'migrated, but on no place that came across'
+          : w.migrate
+            ? 'migrated, but Mindbody has no day of it to import'
+            : 'not migrated (migrate: false)'),
+    )
   }
 
   if (problems.length > 0) throw new ConfigError(problems)
@@ -725,7 +833,9 @@ export function mapWorkshops(input: {
     checkIns,
     instructors: [...extraInstructors].sort().map(staffId => ({ staff_user_id: staffId, tenant_id: tenantId })),
     placedSales,
+    carried,
     placedPayroll,
+    moneyLeftOut,
     notes,
   }
 

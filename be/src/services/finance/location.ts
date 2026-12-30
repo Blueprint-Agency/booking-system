@@ -5,13 +5,13 @@
  *
  * Read from the same columns the sale's own row reads (list.ts), so the two can
  * never sit under different Locations:
- *   - a plan, and an Add-On bought with it → the plan's Home Location
- *   - an Add-On bought on its own          → the plan its payment names
+ *   - a plan, and an Add-On bought with it → the Home Location it was sold with
+ *   - an Add-On sold on its own            → the plan's Home Location that day
  *   - a workshop ticket                    → the workshop's Location, off the
  *     booking or, once its member is deleted, off the ticket kept on the Purchase
  *   - everything else                      → none, as its sale has none
  */
-import { and, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings } from '../../db/schema/bookings'
 import { locations } from '../../db/schema/catalog'
@@ -26,6 +26,15 @@ export interface SaleLocation {
 
 const NOWHERE: SaleLocation = { locationId: null, locationName: null }
 
+/** Where a plan was sold: its Home Location, or the one it had before staff first moved it. */
+export const planSoldAt = sql<string | null>`coalesce(${clientPackages.soldLocationId}, ${clientPackages.locationId})`
+
+/** Every Location of the studio by id, archived and deleted ones too: history still names them. */
+export async function locationNames(tenantId: string): Promise<Map<string, string>> {
+  const rows = await db.select({ id: locations.id, name: locations.name }).from(locations).where(eq(locations.tenantId, tenantId))
+  return new Map(rows.map(r => [r.id, r.name]))
+}
+
 /** The Refunds to place: each one's Purchase, and the plan its payment names, if any. */
 export async function saleLocations(
   tenantId: string,
@@ -38,15 +47,16 @@ export async function saleLocations(
   const byPurchase = new Map<string, SaleLocation>()
   const byPlan = new Map<string, SaleLocation>()
 
+  const names = await locationNames(tenantId)
+  const at = (id: string | null): SaleLocation => (id == null ? NOWHERE : { locationId: id, locationName: names.get(id) ?? null })
   const plans = await db
     .select({
       id: clientPackages.id,
       purchaseId: clientPackages.purchaseId,
-      locationId: locations.id,
-      locationName: locations.name,
+      soldAt: planSoldAt,
+      nowAt: clientPackages.locationId,
     })
     .from(clientPackages)
-    .innerJoin(locations, eq(locations.id, clientPackages.locationId))
     .where(
       and(
         eq(clientPackages.tenantId, tenantId),
@@ -56,10 +66,16 @@ export async function saleLocations(
         ),
       ),
     )
-  for (const { id, purchaseId, ...location } of plans) {
-    byPlan.set(id, location)
-    if (purchaseId != null) byPurchase.set(purchaseId, location)
+  for (const p of plans) {
+    // An Add-On sold for the plan and not moved since was sold where the plan is now.
+    byPlan.set(p.id, at(p.nowAt))
+    if (p.purchaseId != null) byPurchase.set(p.purchaseId, at(p.soldAt))
   }
+  const movedAddOns = await db
+    .select({ purchaseId: purchases.id, soldAt: purchases.soldLocationId })
+    .from(purchases)
+    .where(and(eq(purchases.tenantId, tenantId), inArray(purchases.id, purchaseIds), isNotNull(purchases.soldLocationId)))
+  for (const a of movedAddOns) byPurchase.set(a.purchaseId, at(a.soldAt))
 
   const tickets = await db
     .select({ purchaseId: bookings.purchaseId, locationId: locations.id, locationName: locations.name })

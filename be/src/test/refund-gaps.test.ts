@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { inFlightTogether } from './in-flight'
 import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
 
@@ -618,6 +619,32 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal(await dispute('closed', { ...d, status: 'won' }), 200)
     assert.equal(await dispute('closed', { ...d, status: 'lost' }), 200)
     assert.deepEqual(await moneyOut(rowId), [])
+  })
+
+  test('RFD-78 staff editing an Add-On, or moving its plan, while it is refunded wait their turn: neither side is aborted', async () => {
+    const elsewhere = (await fixtures.insertRow('locations', one.id, { name: `Elsewhere ${run}` })).id as string
+    const edits = [
+      ['cross-location', { paid_sgd: 90, reason: 'Counter' }],
+      ['location', { location_id: elsewhere, reason: 'Wrong studio' }],
+    ] as const
+    for (const [path, body] of edits) {
+      const who = await member()
+      const planId = await plan(who, { cross_location_paid_sgd: '100.00' })
+      const purchaseId = (await sale(who, 'cross_location_add_on')).id as string
+      await payment(who, purchaseId, 'class_package', { client_package_id: planId })
+      const [edited] = await inFlightTogether(
+        harness.db,
+        // What a Refund of the Add-On holds first.
+        sql`SELECT id FROM purchases WHERE id = ${purchaseId}`,
+        [() => call('POST', admin.headers, `/portal/admin/clients/${who.clientId}/packages/${planId}/${path}`, body)],
+        {
+          // And what it takes next: free, or the edit holds it while waiting for the Refund.
+          beforeLettingGo: holder =>
+            holder.execute(sql`SELECT id FROM client_packages WHERE id = ${planId} FOR UPDATE NOWAIT`).then(() => undefined),
+        },
+      )
+      expect(edited!, 200)
+    }
   })
 
   test("RFD-63 a dispute another studio's endpoint delivers, or one over a charge never taken here, changes nothing", async () => {

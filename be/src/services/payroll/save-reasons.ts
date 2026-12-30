@@ -33,13 +33,32 @@ export type PayrollSaveReason =
   | 'invalid_amount'
   /** A workshop pays each instructor separately — one must be named. */
   | 'instructor_required'
+  /** Somebody else set another amount since the admin's screen was read. */
+  | 'pay_changed'
 
-export type PayrollSaveResult = { ok: true } | { ok: false; reason: PayrollSaveReason }
+export type PayrollSaveFailure =
+  | { ok: false; reason: Exclude<PayrollSaveReason, 'pay_changed'> }
+  /** `currentSgd` is what is stored, so the admin is shown it and can decide. */
+  | { ok: false; reason: 'pay_changed'; currentSgd: number | null }
+
+/** A pay amount that was written: whose, what it was, and what it is. Null is Unpriced. */
+export interface PaySaved {
+  ok: true
+  instructorId: string
+  fromSgd: number | null
+  toSgd: number | null
+}
 
 /** Shorthand for the failure arm — the callers below are all one-liners. */
-export const payrollSaveFailed = (reason: PayrollSaveReason): PayrollSaveResult => ({
+export const payrollSaveFailed = (reason: Exclude<PayrollSaveReason, 'pay_changed'>): PayrollSaveFailure => ({
   ok: false,
   reason,
+})
+
+export const payChanged = (currentSgd: number | null): PayrollSaveFailure => ({
+  ok: false,
+  reason: 'pay_changed',
+  currentSgd,
 })
 
 /**
@@ -52,6 +71,7 @@ export const payrollSaveStatus: Record<PayrollSaveReason, 400 | 404 | 409> = {
   instructor_not_assigned: 409,
   invalid_amount: 400,
   instructor_required: 400,
+  pay_changed: 409,
 }
 
 const KIND_LABEL: Record<PayrollKind, string> = {
@@ -79,5 +99,7 @@ export function payrollSaveMessage(reason: PayrollSaveReason, kind: PayrollKind)
         : 'Enter an amount of zero or more, or clear the field to unset the pay.'
     case 'instructor_required':
       return `A ${label} pays each instructor separately — pick whose pay to change.`
+    case 'pay_changed':
+      return `Someone else changed the pay for this ${label} since you opened it.`
   }
 }

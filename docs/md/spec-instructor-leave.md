@@ -34,6 +34,11 @@ Status: ready for agent. Source: grilling session 2026-08-10.
 > one mount for both roles, `/api/v1/portal/leave`. `be/docs/adr/0009-leave-belongs-to-a-staff-member.md`
 > is the authority. The sections below are corrected where they said otherwise.
 
+> **Further superseded (2026-12-30, owner's decision): medical leave is not refused for
+> sessions still held.** Annual and study leave keep the clash rule below. Medical leave is
+> filed, and approved, over sessions already in the instructor's name. See "Medical leave
+> over sessions still held" for what happens to them.
+
 ## Problem Statement
 
 Instructors have no way to tell the studio, inside the system, that they will be away.
@@ -48,7 +53,7 @@ Meanwhile the system already knows how to answer "is this instructor busy" — i
 
 Instructors apply for leave in the portal. Two types, annual and medical, each drawn from that instructor's own **Pool** of days for the Leave Year. An admin approves or rejects. Approved leave is not a note on a calendar — it makes the instructor genuinely unavailable, enforced by the same rule that already stops an instructor being booked into two places at once, so every scheduling screen refuses him for those dates without any screen having to know that leave exists.
 
-The guarantee runs both ways. Leave cannot be requested for a date the instructor is already assigned to teach — the request is refused and names the events in the way. To clear them he cancels his own classes, which he can now do.
+The guarantee runs both ways, medical leave aside (see "Medical leave over sessions still held"). Leave cannot be requested for a date the instructor is already assigned to teach — the request is refused and names the events in the way. To clear them he cancels his own classes, which he can now do.
 
 From each person's side:
 
@@ -165,6 +170,17 @@ This is the load-bearing decision, and it reuses machinery that already exists.
 - Only conflicts that end in the future block a submission. Backdated medical leave therefore records the absence and draws down the Pool without being obstructed by classes that already happened, and without disturbing them.
 - **Known gap, inherited:** the workshop write paths never adopted the occupancy module — they do not call it today for double-booking either. Leave will therefore not block assigning an instructor to a workshop until those paths adopt the seam. Bringing workshops into occupancy is the natural fix and is called out in Out of Scope; if it is done, leave enforcement follows for free.
 
+### Medical leave over sessions still held
+
+Added 2026-12-30. Refusing it steered a sick instructor to cancel classes people were booked on, when an admin might have found a substitute.
+
+- A medical request is accepted whatever sessions the applicant is on over those days, leading or supporting: classes, private sessions, workshop days, corporate sessions. Leave over their own pending or approved leave is still refused, medical included.
+- **The sessions stay exactly as they are**, in the instructor's name, when it is filed and when it is approved. Approval asks nothing about them.
+- **The admins are told which need a substitute**: the submission email lists them, and the bell lists one **Needs a substitute** row per session (`session_needs_substitute`, `services/leave/held-sessions.ts`). The row is derived, not stored: it stands while somebody on the session has pending or approved leave over it, and goes when they come off it, it is cancelled or moved, or the leave is rejected, withdrawn, cancelled or revoked. A workshop's instructors are the whole workshop's, so one day of a workshop of several cannot be given a substitute on its own: its row alone has a **Covered** button, the bell's ordinary dismissal, which holds for the leave it was said of. More leave over that day lists it again.
+- **The instructor is told too**: the form keeps the list on screen, and says the admins know.
+- **Leave still occupies him for anything new.** Nobody can put him on another session while he is away, move one he holds to another time inside the leave, or put him back on one he has come off. But someone already on a session, at the time it already has, is not asked about: otherwise the leave would lock every save of a session he still holds, the one handing it to a substitute included (`assertAvailable`'s `alreadyOn`).
+- The refusal of any other leave carries every session in the way by name (`sessions: [{ kind, id, title, starts_at, ends_at }]`), and the form keeps it on screen rather than in a toast.
+
 ### Study leave, the Leave Cap and Leave Conflicts
 
 **Superseded content (2026-08-17).** Full detail and rationale live in `docs/md/spec-pre-launch-batch.md` §16–§17; this is the summary needed so the rest of this document reads correctly. The **Cover Group** and its cap, described in earlier revisions of this section, were retired the same day and replaced by declared pairs — see §17 and `docs/archive/research-cover-group-ux.md`.
@@ -278,7 +294,7 @@ This is the load-bearing decision, and it reuses machinery that already exists.
 ## Further Notes
 
 - **The hard-block decision has a cost, and it was taken deliberately.** Requiring an instructor to clear his own clashes means the only way to take a day off that already has a class on it is to cancel that class — which refunds every booked member and loses the studio that session. Reassigning the class to another qualified instructor would usually be the better outcome, and the qualification data to support it already exists. The alternative considered was allowing submission with clashes attached and making the admin resolve each one at approval, which would have permitted reassignment. It was rejected in favour of the stronger invariant that approved leave and an assignment can never coexist. If cancellations start costing real revenue, that is the decision to revisit first, and it is a change to the submission path only — the occupancy enforcement is unaffected either way.
-- The two guarantees together are airtight and worth stating explicitly: no leave request can be submitted while a future assignment exists on those dates, and no assignment can be created while a pending or approved leave request exists on those dates. Neither alone is sufficient — the first without the second leaves a window between submission and approval in which an admin could schedule the instructor and make his own pending request un-approvable.
+- The two guarantees together are airtight for annual and study leave (medical was let go of the first on 2026-12-30) and worth stating explicitly: no leave request can be submitted while a future assignment exists on those dates, and no assignment can be created while a pending or approved leave request exists on those dates. Neither alone is sufficient — the first without the second leaves a window between submission and approval in which an admin could schedule the instructor and make his own pending request un-approvable.
 - Because Taken and Committed are derived, cancelling or revoking leave restores days with no code: the row simply stops matching the filter and the sum changes. Storing the Pool did not give that up — a Pool is a stored *grant*, and nothing is ever written to it when a request changes status. This remains the main reason to resist a stored counter later, and the ADR restates it as the property the Pool was designed to preserve.
 - Backdated medical leave is the only path that records leave over dates with completed classes. It intentionally changes nothing about those classes — attendance, check-ins and pay all stand.
 - The instructor cancel endpoint is independently useful and has no dependency on the leave work. It can land first, and probably should, since it is small and it is the only thing a sick instructor can currently do nothing about.

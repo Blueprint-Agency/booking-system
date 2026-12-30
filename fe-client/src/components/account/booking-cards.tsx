@@ -29,7 +29,7 @@ import type { ApiWorkshopBooking } from "@/components/account/workshop-bookings"
 import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BTN_CANCEL } from "@/components/ui/styles";
 import { cn } from "@/lib/utils";
-import { firstSlotAt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
+import { firstSlotAt, mayCancelPt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
 import {
   formatSlotRange,
   ptCancelFailure,
@@ -49,6 +49,7 @@ import {
   ptCancelPrompt,
 } from "@/lib/cancellation-copy";
 import { formatClassTime, formatDate, formatPlainDate } from "@/lib/studio-time";
+import { workshopBookingWhen } from "@/lib/workshop-dates";
 
 /** What a cancelled booking's read sends of its cancellation: the server's own lines. */
 interface CancelledLines {
@@ -339,13 +340,11 @@ export function PtBookingCard({
   const slot0 = r.slots[0];
   const isPartner = r.role === "partner";
   const kind = r.session_type === "1on1" ? "1-on-1" : "2-on-1";
-  const live = r.status === "pending" || r.status === "scheduled";
-  // Only the requester (who owns the debited sessions) can cancel. A scheduled
-  // session closes to members at the studio's PT window — the server refuses
-  // after that, so the button goes before it would.
+  // A scheduled session closes to members at the studio's PT window — the server
+  // refuses after that, so the button goes before it would.
   const windowClosed =
     r.status === "scheduled" && !!scheduled && !!policy && !canStillCancel(scheduled.starts_at, policy.pt_window_hours);
-  const canCancel = !isPartner && live;
+  const canCancel = mayCancelPt(r);
 
   const when = scheduled ? (
     timeRange(scheduled.starts_at, scheduled.ends_at, tz)
@@ -503,14 +502,6 @@ function PtCancel({
 
 // ── Workshop ─────────────────────────────────────────────────────────────────
 
-function workshopWhen(b: ApiWorkshopBooking, tz: string): string {
-  if (!b.starts_at) return "Dates to be announced";
-  if (b.ends_at && formatDate(tz, b.starts_at) !== formatDate(tz, b.ends_at)) {
-    return `${formatDate(tz, b.starts_at)} – ${formatDate(tz, b.ends_at)}`;
-  }
-  return b.ends_at ? timeRange(b.starts_at, b.ends_at, tz) : formatClassTime(tz, b.starts_at);
-}
-
 export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorkshopBooking; phase: BookingPhase }) {
   const tz = useStudioZone();
   const cancelled = b.state === "cancelled";
@@ -534,9 +525,9 @@ export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorksho
       stubTone={past ? "muted" : phase === "ongoing" ? "accent" : "default"}
       status={status}
       title={b.workshop_name}
-      when={workshopWhen(b, tz)}
+      when={workshopBookingWhen(b, tz)}
       chips={[b.tier_name && { icon: Tag, label: b.tier_name }, b.location && { icon: MapPin, label: b.location.name }]}
-      qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopWhen(b, tz)} · ${b.code}` }}
+      qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopBookingWhen(b, tz)} · ${b.code}` }}
       code={past ? null : b.code}
       open={{ label: `Workshop: ${b.workshop_name}`, href: `/workshops/${b.workshop_id}` }}
     >

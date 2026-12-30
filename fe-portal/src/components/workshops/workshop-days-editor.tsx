@@ -5,6 +5,7 @@ import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
 import { addDays } from "@/lib/studio-time";
+import { dayStarted, dayTimesOk } from "@/lib/workshop-form";
 import type { Capacity, WorkshopDay } from "@/types";
 
 type Mode = "range" | "individual";
@@ -91,6 +92,8 @@ export function WorkshopDaysEditor({
   }
 
   const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  // A range redraws its days from the start date, so one that has begun keeps it.
+  const heldDates = sorted.filter((d) => dayStarted(d)).map((d) => d.date);
 
   return (
     <div className="space-y-4">
@@ -122,6 +125,7 @@ export function WorkshopDaysEditor({
               type="date"
               min={todayIso(timezone)}
               value={rangeStart}
+              disabled={heldDates.length > 0}
               onChange={(e) => {
                 const start = e.target.value;
                 // Keep end on/after start.
@@ -137,7 +141,7 @@ export function WorkshopDaysEditor({
             <Input
               id="ws-range-end"
               type="date"
-              min={rangeStart || todayIso(timezone)}
+              min={heldDates.at(-1) ?? (rangeStart || todayIso(timezone))}
               value={rangeEnd}
               onChange={(e) => regenerateFromRange(rangeStart, e.target.value)}
             />
@@ -169,6 +173,9 @@ export function WorkshopDaysEditor({
                 </button>
               )}
             </div>
+            {dayStarted(d) && (
+              <p className="text-xs text-muted">This day has started, so its date and time can no longer change.</p>
+            )}
             {/* Below md the date takes its own row and the two times share the
                 next: a native date picker squeezed into half a card clipped. */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -181,7 +188,7 @@ export function WorkshopDaysEditor({
                   type="date"
                   min={todayIso(timezone)}
                   value={d.date}
-                  disabled={mode === "range"}
+                  disabled={mode === "range" || dayStarted(d)}
                   onChange={(e) => updateDay(d.id, { date: e.target.value })}
                 />
               </div>
@@ -193,6 +200,7 @@ export function WorkshopDaysEditor({
                   id={`${d.id}-start`}
                   type="time"
                   value={d.startTime}
+                  disabled={dayStarted(d)}
                   onChange={(e) => updateDay(d.id, { startTime: e.target.value })}
                 />
               </div>
@@ -203,12 +211,12 @@ export function WorkshopDaysEditor({
                 <Input
                   id={`${d.id}-end`}
                   type="time"
-                  min={d.startTime || undefined}
                   value={d.endTime}
-                  aria-invalid={!!d.endTime && !!d.startTime && d.endTime <= d.startTime}
+                  disabled={dayStarted(d)}
+                  aria-invalid={!dayTimesOk(timezone, d)}
                   onChange={(e) => updateDay(d.id, { endTime: e.target.value })}
                 />
-                {d.endTime && d.startTime && d.endTime <= d.startTime && (
+                {!dayTimesOk(timezone, d) && (
                   <p className="text-xs text-error">End must be after start.</p>
                 )}
               </div>

@@ -160,6 +160,30 @@ test('a phone is formatted with the member s country: its calling code, the trun
   assert.deepEqual(formatPhone('91234567', 'ZZ'), { phone: '', ok: false }, 'a country with no calling code known here')
 })
 
+test('a phone the member s Country cannot explain is read as another country s only where it can be nothing else', () => {
+  // The studio's own numbers, on profiles left at Mindbody's default Country.
+  assert.deepEqual(formatPhone('91234567', 'US', 'SG'), { phone: '+6591234567', ok: true, country: 'SG' })
+  assert.deepEqual(formatPhone('6123 4567', 'US', 'SG'), { phone: '+6561234567', ok: true, country: 'SG' })
+  assert.deepEqual(formatPhone('6591234567', 'US', 'SG'), { phone: '+6591234567', ok: true, country: 'SG' }, 'not +1 659 123 4567')
+  assert.deepEqual(formatPhone('91234567', 'HK', 'SG'), { phone: '+85291234567', ok: true }, 'eight digits are a Hong Kong number too, so the Country stands')
+  assert.deepEqual(formatPhone('12345678', 'US', 'SG'), { phone: '', ok: false }, 'eight digits no Singapore number starts with')
+  assert.deepEqual(formatPhone('12345678', 'SG', 'SG'), { phone: '', ok: false }, 'nor is it one under Singapore')
+
+  // Another country's mobile, its code written without the +.
+  assert.deepEqual(formatPhone('60123456789', 'SG', 'SG'), { phone: '+60123456789', ok: true, country: 'MY' })
+  assert.deepEqual(formatPhone('6281234567890', 'SG', 'SG'), { phone: '+6281234567890', ok: true, country: 'ID' })
+  assert.deepEqual(formatPhone('447700900123', 'SG', 'SG'), { phone: '+447700900123', ok: true, country: 'GB' })
+  assert.deepEqual(formatPhone('12025550123', 'SG', 'SG'), { phone: '+12025550123', ok: true, country: 'US' })
+
+  // Two readings, or none: left out, never guessed.
+  assert.deepEqual(formatPhone('15552345678', 'SG', 'SG'), { phone: '', ok: false }, 'a US number with its code, or a Chinese mobile without one')
+  assert.deepEqual(formatPhone('18602345678', 'US', 'SG'), { phone: '', ok: false }, 'nor under the US, which is only the Country nobody changed')
+  assert.deepEqual(formatPhone('12025550123', 'US', 'SG'), { phone: '+12025550123', ok: true }, 'no Chinese mobile starts 120')
+  assert.deepEqual(formatPhone('01012345678', 'SG', 'SG'), { phone: '', ok: false }, 'a trunk 0 names no country')
+  assert.deepEqual(formatPhone('37061234567', 'SG', 'SG'), { phone: '', ok: false }, 'a code not known here')
+  assert.deepEqual(formatPhone('2025550123', 'US', 'SG'), { phone: '+12025550123', ok: true }, 'a real US number stays one')
+})
+
 test('referral types: the creation date per member, across group, subtotal and blank rows', () => {
   const rows = readReferralTypes(`
     <table>

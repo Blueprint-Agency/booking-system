@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, lte, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { afterCommit, db } from '../../db'
 import { leavePools, leaveRequests } from '../../db/schema/leave'
 import { instructors, leaveConflicts } from '../../db/schema/catalog'
 import { globalPolicy } from '../../db/schema/policy'
 import { staffUsers } from '../../db/schema/identity'
-import { conflictMessage, findOccupancyConflicts, leaveDaysPhrase, lockOccupancy } from '../schedule/occupancy'
+import { classes, ptSessions } from '../../db/schema/schedule'
+import {
+  conflictMessage,
+  findOccupancyConflicts,
+  leaveDaysPhrase,
+  lockOccupancy,
+  type OccupancyConflict,
+} from '../schedule/occupancy'
 import type { Tx } from '../schedule/roster'
 import { formatDateRange } from '../attention/format'
 import { recordUpdate } from '../attention/updates'
@@ -26,6 +33,7 @@ import { localDate } from '../../lib/studio-time'
 import { emailWhen } from '../notifications/email-dates'
 import { requireTenantUrl } from '../tenants/urls'
 import { tenantTimezone } from '../tenants/tenants'
+import { sessionsHeldOver, type HeldSession } from './held-sessions'
 import * as rules from './rules'
 
 /** Today on the studio's clock, at the app's own instant. */
@@ -563,6 +571,61 @@ export interface SubmitLeaveInput {
 }
 
 /**
+ * What a refused submission tells them to do about the sessions in the way. The
+ * sentence before it names the first, and "it" is that one: theirs to cancel, or
+ * an admin's. What an instructor may cancel is a class they lead
+ * (bookings/cancel-class.ts) and a private session they run that has not
+ * started (pt-sessions/cancel.ts), each with its Instructor Permission — never
+ * one they only support, a workshop or a corporate session.
+ */
+async function whatToDoAbout(
+  tx: Tx,
+  tenantId: string,
+  staffUserId: string,
+  events: readonly OccupancyConflict[],
+  now: Date,
+): Promise<string> {
+  const idsOf = (kind: OccupancyConflict['kind']) => events.filter(e => e.kind === kind).map(e => e.id)
+  const [profile] = await tx
+    .select({ permissions: instructors.permissions })
+    .from(instructors)
+    .where(and(eq(instructors.tenantId, tenantId), eq(instructors.staffUserId, staffUserId)))
+    .limit(1)
+  const mine = new Set<string>()
+  if (profile?.permissions.includes('schedule_classes')) {
+    const led = await tx
+      .select({ id: classes.id })
+      .from(classes)
+      .where(
+        and(eq(classes.tenantId, tenantId), inArray(classes.id, idsOf('class')), eq(classes.mainInstructorId, staffUserId)),
+      )
+    for (const c of led) mine.add(c.id)
+  }
+  if (profile?.permissions.includes('take_pt_bookings')) {
+    const run = await tx
+      .select({ id: ptSessions.id })
+      .from(ptSessions)
+      .where(
+        and(
+          eq(ptSessions.tenantId, tenantId),
+          inArray(ptSessions.id, idsOf('pt_session')),
+          eq(ptSessions.instructorId, staffUserId),
+          gt(ptSessions.startsAt, now),
+          // Cancelled through its request, so not once that went with a deleted member.
+          isNotNull(ptSessions.ptRequestId),
+        ),
+      )
+    for (const s of run) mine.add(s.id)
+  }
+  if (!mine.has(events[0]!.id)) {
+    return 'Ask an admin to move it, cancel it or take you off it before requesting leave.'
+  }
+  return events.every(e => mine.has(e.id))
+    ? 'Cancel it before requesting leave.'
+    : 'Cancel it before requesting leave. Ask an admin about the ones you can’t cancel yourself.'
+}
+
+/**
  * The Pool read, the clash check and the insert are one transaction,
  * serialised per person by locking that person's OWN staff row (inside
  * `leavePoolsFor`). Without that, two requests that each fit the remaining
@@ -583,7 +646,12 @@ export interface SubmitLeaveInput {
 export async function submitLeaveRequest(
   tenantId: string,
   input: SubmitLeaveInput,
-): Promise<LeaveRequestRow> {
+): Promise<
+  LeaveRequestRow & {
+    /** Medical leave only: what they are still on over those days, which an admin has to cover. */
+    sessionsToCover: HeldSession[]
+  }
+> {
   // The app's clock, and the studio's zone: read before the transaction opens, so
   // nothing inside it needs a second connection.
   const now = clockNow()
@@ -773,29 +841,31 @@ export async function submitLeaveRequest(
     // Runs on THIS transaction's connection, not the pool. A transaction that
     // awaits a second connection deadlocks the pool once enough of them are in
     // flight at once, and a wedged pool takes down every route, not just leave.
+    const window = rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay)
     const conflicts = rules.futureConflicts(
-      await findOccupancyConflicts(
-        tenantId,
-        { kind: 'instructor', id: input.staffUserId },
-        rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay),
-        undefined,
-        tx,
-      ),
+      await findOccupancyConflicts(tenantId, { kind: 'instructor', id: input.staffUserId }, window, undefined, tx),
       now,
     )
-    if (conflicts.length > 0) {
-      // Leave occupies a person, so their OWN pending/approved leave comes back
-      // here too. That is not a booking to cancel, so it gets its own sentence —
-      // and a real event, being the actionable one, wins when both turn up.
-      const events = conflicts.filter(c => c.kind !== 'leave')
-      const first = conflicts[0]!
+    // Leave occupies a person, so their OWN pending/approved leave comes back
+    // here too. That is not a booking to cancel, so it gets its own sentence —
+    // and a real event, being the actionable one, wins when both turn up.
+    const events = conflicts.filter(c => c.kind !== 'leave')
+    // Each of them by name, for the refusal, the applicant and the admins.
+    const held = events.length > 0 ? await sessionsHeldOver(tenantId, { staffId: input.staffUserId, ...window }, now, tx) : []
+    // Being ill is never refused for sessions still held: they stay on the
+    // schedule, and the admins are told which need a substitute. Leave filed
+    // twice over the same days still is.
+    const ill = input.type === 'medical'
+    if (ill ? conflicts.length > events.length : conflicts.length > 0) {
+      const first = (ill ? conflicts.find(c => c.kind === 'leave') : conflicts[0])!
       throw new ConflictError('leave_clash', {
         message:
-          events.length > 0
-            ? `${conflictMessage('Your schedule', events, timezone)} Cancel it before requesting leave.`
+          events.length > 0 && !ill
+            ? `${conflictMessage('Your schedule', events, timezone)} ${await whatToDoAbout(tx, tenantId, input.staffUserId, events, now)}`
             : `You already have leave ${leaveDaysPhrase(first, timezone)}. Withdraw or cancel that ` +
               `request before filing another over the same dates.`,
         conflicts,
+        sessions: ill ? [] : held.map(heldSessionJson),
       })
     }
 
@@ -814,12 +884,21 @@ export async function submitLeaveRequest(
       })
       .returning()
     if (!inserted) throw new BadRequestError('leave_request_not_created')
-    return { inserted, capWarning }
+    return { inserted, capWarning, held }
   })
 
-  afterCommit(() => emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning))
-  return filed.inserted
+  afterCommit(() => emailAdminsOfSubmission(tenantId, filed.inserted, filed.capWarning, filed.held))
+  return { ...filed.inserted, sessionsToCover: filed.held }
 }
+
+/** A session still held, as the refusal and the filed request name it. */
+export const heldSessionJson = (s: HeldSession) => ({
+  kind: s.kind,
+  id: s.id,
+  title: s.title,
+  starts_at: s.startsAt.toISOString(),
+  ends_at: s.endsAt.toISOString(),
+})
 
 /** Withdraw a pending request, or cancel an approved one that hasn't started.
  *  Both give the days back with no arithmetic: Committed is a sum over rows. */
@@ -1343,7 +1422,12 @@ async function emailAdminsOfSubmission(
   tenantId: string,
   row: LeaveRequestRow,
   capWarning: string,
+  held: readonly HeldSession[],
 ): Promise<void> {
+  const toCover = async () => {
+    const when = emailWhen(await tenantTimezone(tenantId))
+    return held.map(s => `${s.title}, ${when.format(s.startsAt)}`).join('; ')
+  }
   await emailEveryAdmin(
     tenantId,
     'leave_request_submitted',
@@ -1357,6 +1441,7 @@ async function emailAdminsOfSubmission(
       days: String(Number(row.days)),
       reason: row.reason,
       cap_warning: capWarning,
+      to_cover: await toCover(),
     }),
     { leaveRequestId: row.id },
     { exceptStaffId: row.staffUserId },

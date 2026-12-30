@@ -69,7 +69,8 @@ import {
   refundProgress,
   type RefundProgress,
 } from './balance'
-import { newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
+import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
+import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
   markPurchaseAbandoned,
   markPurchaseRefunded,
@@ -172,6 +173,7 @@ export async function refundStatesFor(
       complimentary: clientPackages.complimentary,
       packagePaidSgd: clientPackages.amountPaidSgd,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
+      soldAddOnSgd: clientPackages.soldAddOnSgd,
       count: sql<number>`count(${bookings.id})::int`,
       since: sql<string | null>`min(coalesce(${classes.startsAt}, ${ptSessions.startsAt}))`,
     })
@@ -192,6 +194,7 @@ export async function refundStatesFor(
       clientPackages.purchaseId,
       clientPackages.amountPaidSgd,
       clientPackages.crossLocationPaidSgd,
+      clientPackages.soldAddOnSgd,
       clientPackages.complimentary,
       purchases.amountPaidSgd,
       purchases.status,
@@ -223,7 +226,10 @@ export async function refundStatesFor(
     // the package says was paid, its Add-On too when that came with it.
     const elsewhereSgd =
       r.purchaseTotalSgd ??
-      toSgd(toCents(r.packagePaidSgd) + (separateAddOns.has(r.id) ? 0 : toCents(r.crossLocationPaidSgd ?? 0)))
+      toSgd(
+        toCents(r.packagePaidSgd) +
+          toCents(r.soldAddOnSgd ?? (separateAddOns.has(r.id) ? 0 : (r.crossLocationPaidSgd ?? 0))),
+      )
     out[r.id] = {
       purchaseId: r.purchaseId,
       refundable: holdsMoney(r.amountPaidSgd) || paidElsewhere || (r.complimentary && r.purchaseStatus === 'paid'),
@@ -749,7 +755,8 @@ export async function issueSaleRefund(args: {
  * moment the Workshop was cancelled left the provider's dashboard as the only
  * way to do it. A refunded booking (`stripe_refunded`, its Purchase zeroed)
  * drops off, as a Voided package does — there is nothing left here to hang a
- * second refund on.
+ * second refund on — and is listed again when that refund failed and its
+ * Purchase holds the money once more (`failed-refunds.ts`).
  */
 export interface WorkshopPurchase {
   bookingId: string
@@ -760,7 +767,7 @@ export interface WorkshopPurchase {
   amountPaidSgd: string
   listPriceSgd: string
   purchasedAt: Date
-  /** The place is gone — its Workshop was cancelled — and the money has not come back. */
+  /** The place is gone — its Workshop was cancelled, or its Refund ended it — and the studio holds the money. */
   cancelled: boolean
   refundable: boolean
   refundNotice: string | null
@@ -776,9 +783,14 @@ export interface WorkshopPurchase {
   byHand: boolean
 }
 
-/** A place in a cancelled Workshop whose money has not come back: the Purchase still holds money. */
-const cancelledAndUnrefunded = () =>
-  and(eq(bookings.state, 'cancelled'), eq(bookings.refundOutcome, 'n_a'), gt(purchases.amountPaidSgd, '0'))
+/** A cancelled place whose Purchase still holds money: never refunded (`n_a`), or refunded and the refund failed. */
+const cancelledHoldingMoney = () => and(eq(bookings.state, 'cancelled'), gt(purchases.amountPaidSgd, '0'))
+
+/**
+ * A place in a cancelled Workshop that nobody has refunded. Not one whose refund
+ * failed: the bell tells of that itself (`refund_returned_to_studio`).
+ */
+const cancelledAndUnrefunded = () => and(cancelledHoldingMoney(), eq(bookings.refundOutcome, 'n_a'))
 
 /**
  * A paid place in a cancelled Workshop that nobody has refunded, one per
@@ -890,7 +902,7 @@ export async function listWorkshopPurchases(
         eq(bookings.kind, 'workshop'),
         or(
           eq(bookings.state, 'confirmed'),
-          cancelledAndUnrefunded(),
+          and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
         ),
       ),
     )
@@ -1007,17 +1019,22 @@ export async function issueWorkshopRefund(args: {
  * intent belongs to one account and the key is scoped to that account — which
  * is now true across the migration boundary as well, since the account the key
  * is scoped to is the one this call is made on.
+ *
+ * `undone` is how many returns on it have since come back to the studio. Asking
+ * again after one is a new refund, which the old key would answer with the
+ * failed one.
  */
 export async function refundAtProvider(
   tenantId: string,
   paymentIntentId: string,
   providerAccountId: string | null,
+  undone = 0,
 ): Promise<void> {
   const stripe = await stripeForProviderAccount(tenantId, providerAccountId)
   await outbound('stripe', 'refunds.create', () =>
     stripe.refunds.create(
       { payment_intent: paymentIntentId },
-      { idempotencyKey: `refund:${paymentIntentId}` },
+      { idempotencyKey: `refund:${paymentIntentId}${undone > 0 ? `:${undone}` : ''}` },
     ),
   )
 }
@@ -1105,7 +1122,7 @@ async function returnEveryPayment(
       continue
     }
     try {
-      await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId)
+      await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId, payment.refundReversals.length)
     } catch (err) {
       if (alreadyAsked + paymentIntentIds.length === 0) throw err
       reportError(err, 'refund stopped part-way — some payments returned, some not', {
@@ -1434,6 +1451,10 @@ export async function returnLatePayment(
 export async function unwindRefund(
   paymentIntentId: string,
   claimedTenantId?: string | null,
+  /** When the provider returned it, which for an event delivered late is not now. */
+  at?: Date,
+  /** What the provider said had gone back on the charge by then; without it, all of it. */
+  returnedCents?: number,
 ): Promise<void> {
   // Route first, then work. The provider's event names an intent and nothing
   // else; with the tenant policies live, the application role cannot read across
@@ -1445,7 +1466,11 @@ export async function unwindRefund(
   // One that is recorded later is checked then, and never granted against
   // (`settleAndMayGrant` in webhook-handler.ts).
   if (!tenantId) return
-  return withTenant(tenantId, () => unwindRefundForTenant(paymentIntentId))
+  return withTenant(tenantId, () =>
+    returnedCents === undefined || !at
+      ? unwindRefundForTenant(paymentIntentId, { at })
+      : recordReturn(tenantId, paymentIntentId, returnedCents, at, true),
+  )
 }
 
 /**
@@ -1462,14 +1487,47 @@ export async function recordPartRefund(
 ): Promise<void> {
   const tenantId = await tenantForPaymentIntent(paymentIntentId, claimedTenantId)
   if (!tenantId) return
-  await withTenant(tenantId, async () => {
+  await withTenant(tenantId, () => recordReturn(tenantId, paymentIntentId, returnedCents, at, false))
+}
+
+/**
+ * What a `charge.refunded` adds: a Part Refund, the unwind when it is the last
+ * of the money, or nothing. The event states the charge's total on its own day,
+ * so one delivered late is read against what was gone that day: a refund that
+ * has failed since is taken off it (`failedSinceCents`), and any other in it
+ * still counts.
+ */
+function recordReturn(
+  tenantId: string,
+  paymentIntentId: string,
+  returnedCents: number,
+  at: Date,
+  inFull: boolean,
+): Promise<void> {
+  // One unit with the unwind, so a deadlock in it lets go of the Purchase too.
+  return retryingTransaction('Refund unwind', async () => {
     const payment = await paymentWithPurchaseHeld(tenantId, paymentIntentId)
-    if (!payment || payment.status === 'refunded') return
-    const part = newPartRefund(payment.partRefunds, returnedCents, at)
+    if (!payment) return
+    const purchase = await purchaseById(tenantId, payment.purchaseId)
+    const failed = failedSinceCents(payment.refundReversals, at, returnedOn(purchase, at))
+    if (inFull && failed === 0) return unwindRefundForTenant(paymentIntentId, { at })
+    if (payment.status === 'refunded') return
+    const part = newPartRefund(payment.partRefunds, returnedCents - failed, at)
     if (!part) return
-    if (toCents(part.amount_sgd) >= remainingCents(payment)) return unwindRefundForTenant(paymentIntentId)
+    if (toCents(part.amount_sgd) >= remainingCents(payment)) return unwindRefundForTenant(paymentIntentId, { at })
     await setPartRefunds(tenantId, payment, [...payment.partRefunds, part])
   })
+}
+
+/**
+ * The day a return is recorded on: never before the sale it returns. Finance
+ * reads money that went back before its Purchase settled as no part of the sale
+ * (`refundOfRevenue`), and a Purchase settled before its date was the provider's
+ * own may be dated later.
+ */
+function returnedOn(purchase: Pick<PurchaseRow, 'status' | 'settledAt'> | null, at: Date): Date {
+  const settledAt = purchase?.status === 'open' ? null : purchase?.settledAt
+  return settledAt && at < settledAt ? settledAt : at
 }
 
 /**
@@ -1480,7 +1538,8 @@ export async function recordPartRefund(
  *
  * `emailMember: false` is for a caller that tells the member itself, because no
  * money is going back to them (`paynow/undo.ts`). `at` is for one that knows the
- * money went on another day than this (a Dispute's loss, delivered late).
+ * money went on another day than this: whatever the provider told us of, which
+ * may be delivered days late.
  */
 export function unwindRefundForTenant(
   paymentIntentId: string,
@@ -1513,13 +1572,23 @@ async function unwindPayment(tx: Tx, paymentIntentId: string, emailMember: boole
   // from the provider's dashboard — waits for this unwind, or this for it, and
   // neither decides on a copy the other has since changed (RFD-23). Before the
   // payment row, as every path that holds both takes them.
-  await purchaseById(tenantId, payment.purchaseId, { lock: true })
+  const purchase = await purchaseById(tenantId, payment.purchaseId, { lock: true })
+  const [held] = await db
+    .select({ parts: stripePayments.partRefunds })
+    .from(stripePayments)
+    .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.paymentIntentId, paymentIntentId)))
+    .limit(1)
+  const from = returnedOn(purchase, at)
+  // The provider dates its events to the second, so the last of the money can
+  // carry the same time as a part before it. It went back after.
+  const afterPart = held?.parts.some(p => new Date(p.at).getTime() === from.getTime())
+  const returnedAt = afterPart ? new Date(from.getTime() + 1) : from
 
   // This payment is back. Stamped before the Purchase's status is read, and NOT as
   // the gate for the unwind: the gate is the Purchase's own status, stamped
   // last. A redelivery that arrives after this write still walks the whole
   // unwind, which is what makes a pass that died halfway simply get redone.
-  await stampPaymentRefunded(tenantId, paymentIntentId, at)
+  await stampPaymentRefunded(tenantId, paymentIntentId, returnedAt)
   await unwindPurchase(tx, tenantId, payment.purchaseId, emailMember)
 }
 
@@ -1543,9 +1612,15 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string, emai
   const purchase = await purchaseById(tenantId, purchaseId)
   // Already refunded or already abandoned means a redelivery of an event that
   // completed.
-  if (!purchase || purchase.status === 'refunded' || purchase.status === 'abandoned') return
-
+  if (!purchase) return
   const payments = await paymentsForPurchase(tenantId, purchaseId)
+  if (purchase.status === 'refunded' || purchase.status === 'abandoned') {
+    // Or the second return of money that came back to the studio after the first
+    // (`failed-refunds.ts`), which leaves only the Balance to put right.
+    if (payments.some(p => p.refundReversals.length > 0)) await restateBalanceOnPartRefund(tenantId, purchaseId, payments)
+    return
+  }
+
   const outstanding = heldPayments(payments)
   if (outstanding.length > 0) {
     await restateBalanceOnPartRefund(tenantId, purchaseId, payments)
@@ -1738,9 +1813,16 @@ async function unwindPurchase(tx: Tx, tenantId: string, purchaseId: string, emai
  * Only where this Purchase is what the plan's Add-On is: not while the plan
  * carries the one it was bought with (at that amount), nor where another Add-On
  * sale still stands, which is what a plan paid for twice (PAY-102) looked like
- * before the second was returned by itself.
+ * before the second was returned by itself. A sale staff took off the plan since
+ * stands for nothing there: refunding it takes off nothing, and refunding the
+ * one sold after it does.
  */
 async function takeOffAddOn(tenantId: string, purchaseId: string): Promise<void> {
+  const takenOffSince = (sale: SQL) => sql`exists (
+    select 1 from manual_adjustments a
+    where a.tenant_id = ${tenantId} and a.client_package_id = ${clientPackages.id}
+      and a.reason like ${`${ADD_ON_REMOVED_REASON}%`} and a.created_at > coalesce(${sale}.settled_at, ${sale}.created_at)
+  )`
   await db
     .update(clientPackages)
     .set({ crossLocationPaidSgd: null })
@@ -1761,6 +1843,11 @@ async function takeOffAddOn(tenantId: string, purchaseId: string): Promise<void>
           join purchases sale on sale.id = other.purchase_id
           where other.tenant_id = ${tenantId} and other.client_package_id = ${clientPackages.id}
             and sale.id <> ${purchaseId} and sale.kind = 'cross_location_add_on' and sale.status = 'paid'
+            and coalesce(sale.corrected_sgd, sale.total_sgd) > 0 and not ${takenOffSince(sql.raw('sale'))}
+        )`,
+        sql`not exists (
+          select 1 from purchases mine
+          where mine.tenant_id = ${tenantId} and mine.id = ${purchaseId} and ${takenOffSince(sql.raw('mine'))}
         )`,
       ),
     )

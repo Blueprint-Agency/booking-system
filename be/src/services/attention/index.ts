@@ -257,7 +257,7 @@ export async function attentionLines(
 
 function view(provider: AttentionProvider, item: ProviderItem): AttentionItemView {
   // A row that stands for several is dealt with one by one, so only what is behind it can be dismissed.
-  const dismissLabel = item.lines ? null : (provider.dismissLabel ?? null)
+  const dismissLabel = item.lines || item.notDismissable ? null : (provider.dismissLabel ?? null)
   return {
     id: `${provider.kind}:${item.subjectId}`,
     kind: provider.kind,

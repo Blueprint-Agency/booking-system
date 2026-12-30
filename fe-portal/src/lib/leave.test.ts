@@ -1,11 +1,33 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { instructorOptionLabel, supportingDocumentAction, type LeaveStatus, type LeaveType } from "./leave";
+import { ApiError } from "./api";
+import {
+  clashingSessions,
+  heldSessionLine,
+  instructorOptionLabel,
+  supportingDocumentAction,
+  type LeaveStatus,
+  type LeaveType,
+} from "./leave";
 
 const request = (type: LeaveType, status: LeaveStatus, has_supporting_document = false) => ({
   type,
   status,
   has_supporting_document,
+});
+
+test("LEV-153 a refused leave request names every session in the way, with its day and time on the studio's clock", () => {
+  const sessions = [
+    { id: "c1", title: "Vinyasa", starts_at: "2027-01-05T11:00:00.000Z" },
+    { id: "p1", title: "Private session", starts_at: "2027-01-06T01:30:00.000Z" },
+  ];
+  const refused = new ApiError(409, { error: "leave_clash", message: "…", sessions });
+  assert.deepEqual(
+    clashingSessions(refused).map((s) => heldSessionLine("Asia/Singapore", s)),
+    ["Vinyasa, Tue 5 Jan, 7:00pm", "Private session, Wed 6 Jan, 9:30am"],
+  );
+  assert.deepEqual(clashingSessions(new ApiError(409, { error: "leave_conflict" })), []);
+  assert.deepEqual(clashingSessions(new Error("offline")), []);
 });
 
 test("LEV-142 Attach document is offered on a pending or approved medical or study request, and on no closed one", () => {

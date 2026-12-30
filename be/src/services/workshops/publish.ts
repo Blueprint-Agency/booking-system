@@ -10,7 +10,7 @@ import {
 } from '../../db/schema/schedule'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { assertOwnObjectKeys } from '../../lib/object-key'
-import { readRoster, readRosters, replaceRoster, type RosterAssignment } from '../schedule/roster'
+import { readRoster, readRosters, replaceRoster, type OnPay, type RosterAssignment } from '../schedule/roster'
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { readInstructors, recordSessionChanged, workshopFacts } from '../attention/session-updates'
 import { workshopDescription } from './description'
@@ -129,6 +129,8 @@ export interface UpdateWorkshopInput {
   imageR2Keys?: string[]
   /** Who made the edit: the instructors are told of a change by anyone else, and one it adds is told, unless it was them. */
   actorStaffId?: string
+  /** Told whose pay the edit changed (`replaceRoster`). */
+  onPay?: OnPay
 }
 
 export async function getWorkshop(
@@ -227,6 +229,7 @@ async function writeWorkshop(
             : {}),
         },
         patch.actorStaffId && opts.announceAdded !== false ? { actorStaffId: patch.actorStaffId } : undefined,
+        patch.onPay,
       )
       // A workshop with no main row is a broken row, not a state to save into.
       if (!roster.some(r => r.role === 'main')) {

@@ -42,6 +42,8 @@ function serializeRequest(r: Awaited<ReturnType<typeof listClientPtRequests>>[nu
     session_type: r.sessionType,
     status: r.status,
     role: r.role,
+    // Theirs to cancel, the PT window aside. An app without it goes by `role`.
+    can_cancel: r.canCancel,
     host_name: r.requesterName,
     message: r.message,
     schedule_note: r.scheduleNote,

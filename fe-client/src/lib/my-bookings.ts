@@ -148,6 +148,24 @@ export function ptStanding(r: RawPtRequest): PtStanding {
 }
 
 /**
+ * Whether cancelling a PT request or session is this member's to do, the
+ * studio's PT window aside. The server says (`can_cancel`): on a session the
+ * studio added by hand each member paid for their own seat, so the second one
+ * may cancel theirs. A server that does not say yet is read by `role`: the
+ * requester's alone.
+ */
+export function mayCancelPt(r: Pick<RawPtRequest, "status" | "role" | "can_cancel">): boolean {
+  return (r.status === "pending" || r.status === "scheduled") && (r.can_cancel ?? r.role !== "partner");
+}
+
+/**
+ * The tab the list opens on: Ongoing while something is running, so a member
+ * arriving late finds its QR, else Upcoming.
+ */
+export const openingPhase = (items: readonly Pick<BookingItem, "phase">[]): BookingPhase =>
+  items.some((i) => i.phase === "ongoing") ? "ongoing" : "upcoming";
+
+/**
  * Soonest first while it is still to come; most recent first once it is over;
  * newest cancellation first on Cancelled (a cancelled item is `at` its cancel).
  */

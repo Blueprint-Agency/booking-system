@@ -28,7 +28,7 @@ import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
-import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, seriesTimesProblem, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { PERMISSION_REFUSED, permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
@@ -173,8 +173,7 @@ function InstructorNewClassForm() {
   function buildSeries(): OwnSeriesInput | string {
     if (!classTypeId || !locationId || !roomId) return "Pick a class type, location and room.";
     if (!date || !lastDate) return "Pick a first and a last date.";
-    if (endTime <= startTime) return "End time must be after start time.";
-    const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    const problem = seriesTimesProblem(startTime, endTime) ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
     if (problem) return problem;
     return {
       class_type_id: classTypeId,
@@ -210,10 +209,9 @@ function InstructorNewClassForm() {
     if (!date || !startTime || !endTime) return;
 
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setSubmitError("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setSubmitError(END_BEFORE_START);
       return;
     }
     const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
@@ -229,8 +227,8 @@ function InstructorNewClassForm() {
         class_type_id: classTypeId,
         location_id: locationId,
         room_id: roomId,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+        starts_at: times.startsAt.toISOString(),
+        ends_at: times.endsAt.toISOString(),
         capacity_online: capacity.onlineBooking,
         capacity_waitlist: capacity.waitlist,
         capacity_buffer: capacity.buffer,

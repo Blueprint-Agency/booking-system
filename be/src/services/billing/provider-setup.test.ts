@@ -77,6 +77,7 @@ describe('the webhook URL a studio is shown', () => {
       'checkout.session.completed',
       'checkout.session.async_payment_succeeded',
       'charge.refunded',
+      'charge.refund.updated',
       'charge.dispute.created',
       'charge.dispute.updated',
       'charge.dispute.closed',

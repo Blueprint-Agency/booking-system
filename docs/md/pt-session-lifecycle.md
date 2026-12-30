@@ -199,6 +199,14 @@ and unifies PT with the class cancellation policy (shared cap, `ptWindowHours` w
 `pending` cancel branch with `source='system'` (refund, `resolved_by_staff_id=NULL`), and after
 commit email the requester `pt_request_expired` (NTF-59). Every 5 min, as `be-client.md §4d`.
 
+`expires_at` is the end of the Book in advance window, or the end of the package that paid if that
+comes first (PT-207): past it the request could not be scheduled, and would only hold sessions
+until they were no use. The sessions still go back on the books, in case staff extend the package,
+but the email does not say they came back when the package has ended (NTF-84), and nor does the
+member's or staff's booking history, which reads "Request expired" until the package is extended
+(PT-211). Lapsing it a little before the end would not help: a member may propose no time sooner than
+`min_book_in_advance_days`, so sessions back that late could not be used.
+
 ### 3.4 2-on-1 credit correctness (P3)
 
 Parameterise the debit/refund amount: `amount = sessionType === '2on1' ? 2 : 1`. Apply in
@@ -211,6 +219,26 @@ Once P1 lands, replace `fe-portal/admin/pt-requests` seed data with the live lis
 delete the location-UUID bridge. For P8, when a 2on1 request arrives with `co_client_id=null`,
 surface a "create partner account" affordance (inbox row or queue badge) so the schedule 409 is
 pre-empted rather than hit.
+
+### 3.6 A session's time against the clock
+
+A started session can't be cancelled, so nothing may put a session in the past by mistake.
+
+| Act | Rule |
+|---|---|
+| Schedule a request | The start must be still to come: `400 starts_at_in_past` (PT-203) |
+| Create a manual session | It must not be over already: `400 starts_at_in_past`. One already running is allowed: a walk-in, and the form opens on the current hour (PT-203) |
+| Add a member to a manual session | Until it ends, then `409 session_ended` (PT-205) |
+| Move an upcoming session | Not to a start already past: `400 starts_at_in_past` (PT-200) |
+| Correct who taught a started session, its room or its pay | Always; clashes and leave are not asked about, as for a class (PT-204) |
+| Correct a held session's recorded time to another past time | Allowed, mailing nobody (NTF-74); a clash at that time is refused |
+| Move a held session to a time still to come | Allowed (NTF-74): it was marked held in error. The request the completion job had marked `attended` goes back to `scheduled`, so the member sees it and either side can cancel it (PT-201). Refused `409 session_already_marked` when a member on it was marked attended or no-show (PT-202) |
+
+A request found `attended` beside an active session still to come was left by such a move before
+this rule. Staff cancel it as the scheduled one it is (PT-209).
+
+A permanently deleted member's sessions still to come are cancelled first
+(`member-data-retention.md`).
 
 ---
 

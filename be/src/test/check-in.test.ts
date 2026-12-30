@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { inFlightTogether } from './in-flight'
 
@@ -9,6 +9,7 @@ const DOMAIN = `${run}.checkin.test`
 // Not ending in "Flow" / "Bundle": isolation.test.ts purges by those suffixes.
 const CLASS_TYPE_NAME = `Check-in class type ${run}`
 const PACKAGE_NAME = `Check-in pass ${run}`
+const MOVED_ROOM = `Check-in moved room ${run}`
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
@@ -253,6 +254,7 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name = ${PACKAGE_NAME}`)
     await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE scheduled_by_staff_id IN (${staffIds})`)
+    await harness.db.execute(sql`DELETE FROM rooms WHERE name LIKE ${`${MOVED_ROOM}%`}`)
     await harness.db.execute(sql`DELETE FROM class_types WHERE name = ${CLASS_TYPE_NAME}`)
     await harness.db.execute(sql`DELETE FROM instructors WHERE staff_user_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM staff_users WHERE email LIKE ${ours}`)
@@ -444,6 +446,133 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.equal((await checkInsOf(bookingId)).length, 1)
   })
 
+  /** What an edit that moved a session recorded of the check-ins it took back. */
+  const resetsOf = async (sessionId: string) =>
+    (
+      await harness.db
+        .select()
+        .from(schema.auditLog)
+        .where(and(eq(schema.auditLog.targetId, sessionId), eq(schema.auditLog.action, 'check_ins_reset')))
+    ).map(a => ({ actor: a.actorStaffId, table: a.targetTable, payload: a.payload as any }))
+
+  /** A room and an instructor of a moved session's own, so no other test's session is in its way. */
+  async function apart(): Promise<{ roomId: string; teacher: Staff }> {
+    const [room] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: one.id, locationId: one.locationId, name: `${MOVED_ROOM} ${++rooms}`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    return { roomId: room!.id, teacher: await staff(one, `mover-${rooms}`, 'instructor') }
+  }
+  let rooms = 0
+
+  const movedTo = (startsIn: number) => {
+    const startsAt = new Date(Date.now() + startsIn)
+    return { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + HOUR).toISOString() }
+  }
+  const patch = async (path: string, body: unknown) => {
+    const res = await harness.app.request(`/api/v1/portal/admin/${path}`, {
+      method: 'PATCH',
+      headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal(res.status, 200, await res.clone().text())
+  }
+
+  test('CHK-38 a class moved to a time its check-in is not open for takes back the early check-ins, on record, and its members can cancel; a short delay keeps them', async () => {
+    const [uma, vic] = [await member(one, 'Uma Moved'), await member(one, 'Vic Not Yet')]
+    const { roomId, teacher } = await apart()
+    const classId = await addClass({ ...one, roomId }, 10 * MINUTE, teacher)
+    const [early, absent] = [await book(uma, classId), await book(vic, classId)]
+    assert.equal((await scan(adminAtOne, { code: early.code })).status, 200)
+    const [row] = await checkInsOf(early.bookingId)
+
+    // Ten minutes late: she is still here for it.
+    await patch(`schedule/classes/${classId}`, movedTo(20 * MINUTE))
+    assert.equal((await bookingRow(early.bookingId)).checkInState, 'attended')
+    assert.deepEqual(await resetsOf(classId), [])
+
+    await patch(`schedule/classes/${classId}`, movedTo(2 * DAY))
+    assert.equal((await bookingRow(early.bookingId)).checkInState, 'pending')
+    assert.equal((await checkInsOf(early.bookingId)).length, 0)
+    const [reset, ...more] = await resetsOf(classId)
+    assert.equal(more.length, 0)
+    assert.equal(reset!.actor, adminAtOne.staffId)
+    assert.equal(reset!.table, 'classes')
+    assert.deepEqual(reset!.payload.check_ins, [
+      {
+        booking_id: early.bookingId,
+        checked_in_at: row!.checkedInAt.toISOString(),
+        checked_in_by_staff_id: adminAtOne.staffId,
+        method: 'code',
+      },
+    ])
+
+    for (const [who, bookingId] of [
+      [uma, early.bookingId],
+      [vic, absent.bookingId],
+    ] as const) {
+      const cancel = await harness.app.request(`/api/v1/me/bookings/${bookingId}`, { method: 'DELETE', headers: who.headers })
+      assert.equal(cancel.status, 200, await cancel.text())
+    }
+  })
+
+  test('CHK-38 a private session moved to a time its check-in is not open for takes back the early check-in too', async () => {
+    const wes = await member(one, 'Wes Private')
+    const { roomId, teacher } = await apart()
+    const startsAt = new Date(Date.now() + 5 * MINUTE)
+    const [session] = await harness.db
+      .insert(schema.ptSessions)
+      .values({
+        tenantId: one.id,
+        instructorId: teacher.staffId,
+        locationId: one.locationId,
+        roomId,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + HOUR),
+        sessionType: '1on1',
+        capacityOnline: 1,
+        scheduledAt: new Date(),
+        scheduledByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.ptSessions.id })
+    const [booking] = await harness.db
+      .insert(schema.bookings)
+      .values({
+        tenantId: one.id,
+        clientId: wes.clientId,
+        kind: 'pt',
+        ptSessionId: session!.id,
+        creditsOrSessionsUsed: 1,
+        qrToken: `pt-moved-${run}`,
+        code: `RT-M${run.slice(-5).toUpperCase()}`,
+      })
+      .returning({ id: schema.bookings.id })
+    assert.equal((await tick(adminAtOne, booking!.id, true)).status, 200)
+
+    await patch(`pt-sessions/sessions/${session!.id}`, movedTo(3 * DAY))
+    assert.equal((await bookingRow(booking!.id)).checkInState, 'pending')
+    assert.equal((await checkInsOf(booking!.id)).length, 0)
+    const [reset] = await resetsOf(session!.id)
+    assert.equal(reset!.table, 'pt_sessions')
+    assert.equal(reset!.payload.check_ins.length, 1)
+  })
+
+  test('CHK-39 staff can take a check-in back before the window opens, where making one is refused', async () => {
+    const xia = await member(one, 'Xia Stuck')
+    const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
+    const { bookingId } = await book(xia, classId)
+    assert.equal((await tick(teacherAtOne, bookingId, true, 'instructor')).status, 200)
+    // Left marked by a move made before moves took check-ins back.
+    await moveClass(classId, 3 * DAY)
+
+    const undone = await tick(teacherAtOne, bookingId, false, 'instructor')
+    assert.equal(undone.status, 200, JSON.stringify(undone.body))
+    assert.equal((await bookingRow(bookingId)).checkInState, 'pending')
+    assert.equal((await checkInsOf(bookingId)).length, 0)
+    const again = await tick(teacherAtOne, bookingId, true, 'instructor')
+    assert.equal(again.body.error, 'check_in_not_open')
+  })
+
   test('CHK-25 a PT session is checked in the same way, and listed with the day', async () => {
     const pia = await member(one, 'Pia Personal')
     const startsAt = new Date(Date.now() + 5 * MINUTE)
@@ -526,6 +655,94 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     const off = await scan(adminAtOne, { code: booked.code })
     assert.equal(off.status, 409)
     assert.equal(off.body.error, 'session_cancelled')
+  })
+
+  test('CXL-83 cancelling a class people are checked in to is refused until staff acknowledge it, and then who was checked in stays on record', async () => {
+    const cancel = async (who: Staff, audience: 'admin' | 'instructor', classId: string, body?: unknown) => {
+      const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/cancel`, {
+        method: 'POST',
+        headers: { ...who.headers, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      return { status: res.status, body: (await res.json()) as any }
+    }
+    for (const audience of ['admin', 'instructor'] as const) {
+      const actor = audience === 'admin' ? adminAtOne : teacherAtOne
+      const reason = audience === 'admin' ? {} : { reason: 'The aircon broke' }
+      const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
+      const here = await book(await member(one, `Here ${audience}`), classId)
+      const absent = await book(await member(one, `Absent ${audience}`), classId)
+      await moveClass(classId, -20 * MINUTE)
+      assert.equal((await tick(adminAtOne, here.bookingId, true)).status, 200)
+
+      const refused = await cancel(actor, audience, classId, reason)
+      assert.equal(refused.status, 409, JSON.stringify(refused.body))
+      assert.equal(refused.body.error, 'class_has_check_ins')
+      assert.equal(refused.body.checked_in, 1)
+      assert.match(refused.body.message, /1 member is checked in/)
+      const [still] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+      assert.equal(still?.lifecycle, 'active')
+      assert.equal((await bookingRow(here.bookingId)).checkInState, 'attended')
+      assert.equal((await bookingRow(absent.bookingId)).state, 'confirmed')
+
+      const done = await cancel(actor, audience, classId, { ...reason, allow_checked_in: true })
+      assert.equal(done.status, 200, JSON.stringify(done.body))
+      assert.equal(done.body.refunded_count, 2)
+      assert.equal((await bookingRow(here.bookingId)).refundOutcome, 'credit_returned')
+
+      const detail = await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, { headers: adminAtOne.headers })
+      const { cancelled_bookings } = (await detail.json()) as any
+      const row = (id: string) => cancelled_bookings.find((b: any) => b.booking_id === id)
+      assert.ok(row(here.bookingId).checked_in_at, 'the class still says who had been checked in')
+      assert.equal(row(absent.bookingId).checked_in_at, null)
+
+      const [audit] = await harness.db
+        .select()
+        .from(schema.auditLog)
+        .where(sql`${schema.auditLog.targetId} = ${classId} AND ${schema.auditLog.action} LIKE '%/cancel'`)
+      assert.deepEqual((audit?.payload as any).detail, { allow_checked_in: true, checked_in: 1 })
+    }
+
+    // Nobody checked in: nothing to acknowledge, started or not.
+    const empty = await addClass(one, 5 * MINUTE, teacherAtOne)
+    await book(await member(one, 'Nobody Ticked'), empty)
+    await moveClass(empty, -20 * MINUTE)
+    assert.equal((await cancel(adminAtOne, 'admin', empty)).status, 200)
+  })
+
+  test('CXL-85 cancelling anyway holds for the number staff were shown: with more checked in since, it is refused again with the new number, and the body is judged', async () => {
+    for (const audience of ['admin', 'instructor'] as const) {
+      const actor = audience === 'admin' ? adminAtOne : teacherAtOne
+      const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
+      const cancel = async (body: Record<string, unknown>) => {
+        const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/cancel`, {
+          method: 'POST',
+          headers: { ...actor.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...(audience === 'instructor' ? { reason: 'The aircon broke' } : {}), ...body }),
+        })
+        return { status: res.status, body: (await res.json()) as any }
+      }
+      const first = await book(await member(one, `First ${audience}`), classId)
+      const later = await book(await member(one, `Later ${audience}`), classId)
+      await moveClass(classId, -20 * MINUTE)
+      assert.equal((await tick(adminAtOne, first.bookingId, true)).status, 200)
+      assert.equal((await cancel({})).body.checked_in, 1)
+
+      assert.equal((await tick(adminAtOne, later.bookingId, true)).status, 200)
+      const again = await cancel({ allow_checked_in: true, checked_in: 1 })
+      assert.equal(again.status, 409, JSON.stringify(again.body))
+      assert.equal(again.body.error, 'class_has_check_ins')
+      assert.equal(again.body.checked_in, 2)
+      assert.equal((await bookingRow(first.bookingId)).state, 'confirmed')
+
+      for (const bad of [{ allow_checked_in: 'yes' }, { allow_checked_in: true, checked_in: -1 }]) {
+        assert.equal((await cancel(bad)).status, 400, JSON.stringify(bad))
+      }
+
+      const done = await cancel({ allow_checked_in: true, checked_in: 2 })
+      assert.equal(done.status, 200, JSON.stringify(done.body))
+      assert.equal(done.body.refunded_count, 2)
+    }
   })
 
   test("CHK-20 another studio's code resolves to nothing, and touches nothing", async () => {

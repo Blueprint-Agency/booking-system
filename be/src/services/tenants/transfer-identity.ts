@@ -30,6 +30,9 @@
  * that is gone still replays byte for byte.
  */
 import { randomUUID } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
+
+const ROWS_BETWEEN_PAUSES = 5_000
 
 /** Canonical uuid text, which is the only form Postgres hands back. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -43,15 +46,20 @@ type IdentityMap = ReadonlyMap<string, string>
  * `workshop_instructors`, `leave_pools` — needs no entry of its own: the columns
  * that make up its key are ids of other tables, and rewriting those is what
  * moves it.
+ *
+ * Gives way every few thousand rows: a studio with its history is hundreds of
+ * thousands of ids, and the process making them is answering requests.
  */
-export function buildIdentityMap(
+export async function buildIdentityMap(
   tables: readonly string[],
   rows: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>,
   freshId: () => string = randomUUID,
-): IdentityMap {
+): Promise<IdentityMap> {
   const map = new Map<string, string>()
+  let seen = 0
   for (const table of tables) {
     for (const row of rows[table] ?? []) {
+      if (++seen % ROWS_BETWEEN_PAUSES === 0) await setImmediate()
       const id = row.id
       if (typeof id === 'string' && UUID.test(id) && !map.has(id)) map.set(id, freshId())
     }

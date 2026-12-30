@@ -30,6 +30,7 @@ import {
 } from '../../db/schema/schedule'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { bookings } from '../../db/schema/bookings'
+import { staffUsers } from '../../db/schema/identity'
 import { loadTenantById } from '../tenants/tenants'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { assertRoomInLocation } from './room-conflicts'
@@ -50,6 +51,7 @@ import {
   type PackageRule,
 } from './package-rules'
 import {
+  END_OF_DAY,
   addDays,
   daysFrom,
   localDateOf,
@@ -158,7 +160,7 @@ export async function createSeries(
         roomId: input.roomId,
         weekday: input.weekday,
         startTime: input.startTime,
-        endTime: input.endTime,
+        endTime: endTimeToRow(input.endTime),
         capacityOnline: input.capacityOnline,
         capacityWaitlist: input.capacityWaitlist,
         capacityBuffer: input.capacityBuffer,
@@ -328,7 +330,31 @@ async function planExtend(
     excluded: excludedDates,
     timezone,
   }).filter(o => o.startsAt > now && !taken.has(o.date))
+  if (occurrences.length > 0) await refuseGoneInstructors(tenantId, series, tx)
   return { template: series, occurrences, lastDate, excludedDates }
+}
+
+/**
+ * Nobody no longer teaching here is put on new classes. `ensureInstructors`
+ * refuses them too, but only on the commit and without a name, and a series has
+ * no other instructor to pick.
+ */
+async function refuseGoneInstructors(tenantId: string, series: SeriesTemplate, tx?: Tx): Promise<void> {
+  const ids = [series.mainInstructorId, ...series.supportingInstructors.map(s => s.instructorId)]
+  const people = await exec(tx)
+    .select({ name: staffUsers.name, status: staffUsers.status, role: staffUsers.role, deletedAt: staffUsers.deletedAt })
+    .from(staffUsers)
+    .where(and(eq(staffUsers.tenantId, tenantId), inArray(staffUsers.id, ids)))
+    .orderBy(staffUsers.name)
+  const gone = people.filter(p => p.role !== 'instructor' || p.deletedAt !== null || p.status === 'archived')
+  if (gone.length === 0) return
+  const names = gone.map(p => p.name || 'An instructor').join(' and ')
+  const back = gone.every(p => p.role === 'instructor' && p.deletedAt === null) ? 'Unarchive them on the Staff page, or end' : 'End'
+  throw new BadRequestError('invalid_instructor_id', {
+    message:
+      `${names} ${gone.length > 1 ? 'no longer teach' : 'no longer teaches'} here, so this series can’t be extended. ` +
+      `${back} this series and start a new one with another instructor.`,
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -482,7 +508,7 @@ async function loadSeries(tenantId: string, seriesId: string, tx?: Tx): Promise<
     weekday: row.weekday as IsoWeekday,
     // Postgres hands `time` back as HH:MM:SS; a series is minute-grained.
     startTime: row.startTime.slice(0, 5),
-    endTime: row.endTime.slice(0, 5),
+    endTime: endTimeFromRow(row.endTime),
     capacityOnline: row.capacityOnline,
     capacityWaitlist: row.capacityWaitlist,
     capacityBuffer: row.capacityBuffer,
@@ -602,13 +628,27 @@ export function previewDateJson(d: PreviewDate) {
   }
 }
 
+/**
+ * Midnight at the end of the day is `24:00` in the row and `00:00` everywhere
+ * else: Postgres keeps the two apart, and the table's check that a series ends
+ * after it starts holds for the first.
+ */
+const END_OF_DAY_IN_ROW = '24:00'
+const endTimeToRow = (endTime: LocalTime) => (endTime === END_OF_DAY ? END_OF_DAY_IN_ROW : endTime)
+const endTimeFromRow = (endTime: string): LocalTime => {
+  const time = endTime.slice(0, 5)
+  return time === END_OF_DAY_IN_ROW ? END_OF_DAY : time
+}
+
 function assertTemplate(t: SeriesTemplate): void {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t.startTime) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.endTime)) {
     throw new BadRequestError('invalid_time')
   }
   // Same-day only: a class that runs past midnight is not something a weekly
   // timetable has, and allowing it would make "the date" of an occurrence ambiguous.
-  if (t.endTime <= t.startTime) throw new BadRequestError('end_time_before_start_time')
+  // Ending at midnight is still that day's class.
+  const endsAtMidnight = t.endTime === END_OF_DAY && t.startTime !== END_OF_DAY
+  if (t.endTime <= t.startTime && !endsAtMidnight) throw new BadRequestError('end_time_before_start_time')
   assertHasCapacity(t)
   const supporting = t.supportingInstructors.map(s => s.instructorId.toLowerCase())
   if (supporting.includes(t.mainInstructorId.toLowerCase())) {

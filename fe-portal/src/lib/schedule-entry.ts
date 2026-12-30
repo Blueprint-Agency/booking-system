@@ -32,6 +32,8 @@ export interface ApiScheduleEntry {
   day_count: number | null;
   /** The Class Series a class was created by; null for anything else, and absent on the Instructor's timetable. */
   series_id?: string | null;
+  /** A private session's members by full name; absent on a colleague's, in the Full studio schedule. */
+  members?: string[];
 }
 
 /**
@@ -79,7 +81,10 @@ export type ScheduleEntry =
   | {
       kind: "pt";
       id: string;
+      /** First names, for a calendar cell. */
       label: string;
+      /** Full names, for the List; the label where they were not sent. */
+      fullLabel: string;
       classTypeId: null;
       instructorIds: string[];
       locationId: string | null;
@@ -172,6 +177,7 @@ export function scheduleEntryFromApi(e: ApiScheduleEntry): ScheduleEntry {
     kind: "pt",
     id: e.id,
     label: e.label,
+    fullLabel: e.members?.length ? `Private · ${e.members.join(" + ")}` : e.label,
     classTypeId: null,
     instructorIds: e.instructor_ids,
     locationId: e.location_id,

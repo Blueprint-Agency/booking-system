@@ -24,7 +24,7 @@ import { ArchiveError, unpackArchive } from './transfer-archive'
  *      written back as they arrive. When the last byte lands the row turns
  *      `processing` and the request returns; the import carries on in this
  *      process with no browser attached.
- *   3. **Process** — unpack, then `importTenant`, whose progress listener
+ *   3. **Process** — wait for any other studio's import to end, unpack, then `importTenant`, whose progress listener
  *      advances `processed` of `total`. The row ends `succeeded` with the
  *      summary, or `failed` with a sentence the operator can act on.
  *
@@ -45,8 +45,8 @@ import { ArchiveError, unpackArchive } from './transfer-archive'
  */
 
 type ImportStatus = 'uploading' | 'processing' | 'succeeded' | 'failed'
-/** `uploading`, `unpacking`, then `importTenant`'s phases, then `finishing`. */
-type ImportJobPhase = 'uploading' | 'unpacking' | WritePhase | 'finishing' | 'done'
+/** `uploading`, `waiting` behind another import, `unpacking`, then `importTenant`'s phases, then `finishing`. */
+type ImportJobPhase = 'uploading' | 'waiting' | 'unpacking' | WritePhase | 'finishing' | 'done'
 
 /** The archive is held in memory while it is imported. Beyond this, refuse. */
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
@@ -117,6 +117,8 @@ interface RestoreSummary {
   logins_removed: { client: number; staff: number }
   /** Logins given the password the archive carried for them; zero when it carried none. */
   passwords_applied: { client: number; staff: number }
+  /** What to do by hand where the archive's logo could not be brought; null where nothing is needed. */
+  logo_left_out: string | null
 }
 
 function view(row: TenantImportRow): ImportJobView {
@@ -221,7 +223,7 @@ export async function importNow(input: {
   live.add(job.id)
   try {
     await patchJob(tenantId, job.id, { status: 'processing', phase: 'unpacking', receivedBytes: bytes.byteLength })
-    const summary = await restoreArchive(tenantId, bytes, { request, by: input.by })
+    const summary = await restoreInTurn(tenantId, bytes, { request, by: input.by })
     await patchJob(tenantId, job.id, { status: 'succeeded', phase: 'done', summary, finishedAt: new Date() })
     requestByJob.delete(job.id)
     return summary
@@ -409,7 +411,7 @@ async function runImport(
   const progress = new ProgressWriter(tenantId, jobId)
   const heartbeat = setInterval(() => progress.touch(), HEARTBEAT_MS)
   try {
-    const summary = await restoreArchive(tenantId, archive, { request, by }, p =>
+    const summary = await restoreInTurn(tenantId, archive, { request, by }, p =>
       progress.set({ phase: p.phase, processed: p.processed, total: p.total }),
     )
     clearInterval(heartbeat)
@@ -439,6 +441,28 @@ async function runImport(
   } finally {
     live.delete(jobId)
   }
+}
+
+/** Settles when the last import asked for has ended, whichever way. */
+let lastImport: Promise<unknown> = Promise.resolve()
+/** Imports asked for and not yet ended, the running one included. */
+let unfinished = 0
+
+/**
+ * `restoreArchive`, once every import asked for before it has ended.
+ *
+ * One at a time, whatever the studio: an unpacked archive is hundreds of
+ * megabytes, and this process also answers every studio's requests. A waiting
+ * import holds only its zip and no database connection, and its heartbeat
+ * keeps it alive.
+ */
+function restoreInTurn(...args: Parameters<typeof restoreArchive>): Promise<RestoreSummary> {
+  const onProgress = args[3]
+  if (unfinished > 0) onProgress?.({ phase: 'waiting', processed: 0, total: null })
+  unfinished++
+  const mine = lastImport.then(() => restoreArchive(...args)).finally(() => unfinished--)
+  lastImport = mine.catch(() => {})
+  return mine
 }
 
 /**
@@ -486,6 +510,7 @@ async function restoreArchive(
     remapped: summary.remapped,
     logins_removed: summary.loginsRemoved,
     passwords_applied: summary.passwordsApplied,
+    logo_left_out: summary.logoLeftOut,
     opened,
   }
 }

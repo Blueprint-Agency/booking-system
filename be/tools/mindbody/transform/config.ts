@@ -127,6 +127,12 @@ const workshopSchema = z.object({
   /** Seats per day. No report holds a workshop's capacity. */
   capacity: open(z.number().int().positive()),
   migrate: open(z.boolean()),
+  /**
+   * The class it ran as in Schedule at a Glance, where the Staff Schedule no
+   * longer lists it: its past days and who came are then read from there
+   * (`./roster-workshops.ts`). `fill` proposes it where it can be nothing else.
+   */
+  classNames: z.array(z.string().min(1)).default([]),
   tiers: z.array(workshopTierSchema).default([]),
 })
 
@@ -237,6 +243,14 @@ const catalogueSchema = z.object({
    * is used, and failing that `defaultLocation`.
    */
   location: z.string().nullable().default(null),
+  /**
+   * False on a pricing option that never paid for an ordinary class: a course,
+   * a workshop with no day in Mindbody, an event's ticket. A package here books
+   * any class, so nobody arrives holding one: its sales are past purchases, in
+   * the month they were made, and whoever still holds one is listed first in the
+   * preflight. `fill` proposes it where the visits say so.
+   */
+  classes: z.boolean().default(true),
 })
 
 /**
@@ -512,6 +526,7 @@ export type StudioConfig = {
     location: string
     capacity: number
     migrate: boolean
+    classNames: string[]
     tiers: { name: string; mindbodyNames: string[]; priceSgd: number; days?: number[] }[]
   }[]
   ptAppointmentNames: string[]
@@ -577,7 +592,7 @@ export type OtherEntity = {
   ))[]
 }
 
-type CatalogueCommon = { name: string; mindbodyNames: string[]; priceSgd: number | null }
+type CatalogueCommon = { name: string; mindbodyNames: string[]; priceSgd: number | null; classes?: boolean }
 
 /** A pricing option the config has settled: what it is here, with the fields that kind needs. */
 export type CatalogueEntry =
@@ -805,6 +820,8 @@ export function validateConfig(raw: unknown): StudioConfig {
       need(e.location, `${label}.location`)
       if (e.migrate === 'sell') problems.push(`${label}: an access pass is not sold here — the Cross-Location Add-On is. Mark it legacy`)
     }
+    if (!e.classes && e.migrate === 'sell') problems.push(`${label}: it pays for no class (classes: false), and a package sold here books any. Mark it legacy`)
+    if (!e.classes && (e.kind === 'trial' || e.kind === 'pt' || e.kind === 'access_pass')) problems.push(`${label}.classes: false is for a credit_bundle or an unlimited option`)
     if (e.migrate === 'sell') need(e.priceSgd, `${label}.priceSgd`)
     if (e.location && !locationKeys.has(e.location)) problems.push(`${label}.location "${e.location}" names no Location`)
   })
@@ -843,7 +860,8 @@ export function validateConfig(raw: unknown): StudioConfig {
       for (const spelling of t.mindbodyNames) {
         const k = normaliseOptionName(spelling)
         const twice = tierSpellings.get(k)
-        if (twice !== undefined) problems.push(`${tierLabel}: "${spelling}" is also a tier of workshops[${twice}]`)
+        // One read off the roster is past: which workshop a sale was for is told by its date.
+        if (twice !== undefined && w.classNames.length === 0 && c.workshops[twice]!.classNames.length === 0) problems.push(`${tierLabel}: "${spelling}" is also a tier of workshops[${twice}]`)
         tierSpellings.set(k, i)
         // A place on a workshop is not a package. Listed as one that comes
         // across, a member would arrive holding both the place and credits.

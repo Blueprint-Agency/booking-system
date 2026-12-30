@@ -348,6 +348,63 @@ describe('moving a studio between deployments', () => {
     assert.deepEqual([...rows].map(r => r.permissions), ['{schedule_classes,take_pt_bookings,manage_rosters}'])
   })
 
+  test('TEN-159 where a sale was sold and what it was travel in the archive onto the copy’s own rows, and an archive from before Finance kept them restores without', options, async () => {
+    const source = await studioWithData(`assoldsrc-${Date.now()}`)
+    const one = async (statement: ReturnType<typeof sql>) => (await harness.db.execute<{ id: string }>(statement))[0]!.id
+    const [member] = await harness.db.execute<{ id: string }>(sql`SELECT id FROM clients WHERE tenant_id = ${source} LIMIT 1`)
+    const [staff] = await harness.db.execute<{ id: string }>(sql`SELECT id FROM staff_users WHERE tenant_id = ${source} LIMIT 1`)
+    const [now] = await harness.db.execute<{ id: string }>(sql`SELECT id FROM locations WHERE tenant_id = ${source} LIMIT 1`)
+    const before = await one(sql`INSERT INTO locations (tenant_id, name) VALUES (${source}, 'Sold here') RETURNING id`)
+    const corporate = await one(sql`
+      INSERT INTO corporate_packages (tenant_id, name, price_sgd, created_by_staff_id) VALUES (${source}, 'Offsite', 500, ${staff!.id}) RETURNING id`)
+    const sale = await one(sql`
+      INSERT INTO purchases (tenant_id, client_id, kind, total_sgd, amount_paid_sgd, status, settled_at, corporate_package_id)
+      VALUES (${source}, ${member!.id}, 'corporate_package', 500, 500, 'paid', now(), ${corporate}) RETURNING id`)
+    await harness.db.execute(sql`
+      INSERT INTO stripe_payments (tenant_id, payment_intent_id, purchase_id, amount_sgd, kind, client_id, status, refund_reversals)
+      VALUES (${source}, ${`pi_${randomUUID()}`}, ${sale}, 500, 'corporate_package', ${member!.id}, 'succeeded',
+              '[{"id":"re_1","reason":"refund_failed","amount_sgd":"500.00","refunded_at":null,"reversed_at":"2026-01-01T00:00:00Z"}]')`)
+    await harness.db.execute(sql`
+      INSERT INTO client_packages (tenant_id, client_id, kind, location_id, sold_location_id, sold_add_on_sgd, duration_months, amount_paid_sgd, list_price_sgd)
+      VALUES (${source}, ${member!.id}, 'unlimited', ${now!.id}, ${before}, 60, 3, 300, 300)`)
+
+    const read = async (tenantId: string) => {
+      const [row] = await harness.db.execute<Record<string, unknown>>(sql`
+        SELECT sold.name AS sold_at, sold.tenant_id = p.tenant_id AS own_location, p.sold_add_on_sgd AS add_on,
+               c.name AS corporate, c.tenant_id = p.tenant_id AS own_package, jsonb_array_length(y.refund_reversals) AS reversals
+        FROM client_packages p
+        LEFT JOIN locations sold ON sold.id = p.sold_location_id
+        JOIN purchases s ON s.tenant_id = p.tenant_id
+        LEFT JOIN corporate_packages c ON c.id = s.corporate_package_id
+        JOIN stripe_payments y ON y.tenant_id = p.tenant_id
+        WHERE p.tenant_id = ${tenantId}`)
+      return row
+    }
+    const archive = await transfer.exportTenant(source)
+    const copy = await emptyTenant(`assoldcopy-${Date.now()}`)
+    await transfer.importTenant(copy, archive)
+    assert.deepEqual(await read(copy), {
+      sold_at: 'Sold here', own_location: true, add_on: '60.00', corporate: 'Offsite', own_package: true, reversals: 1,
+    })
+
+    const added: Record<string, string[]> = {
+      client_packages: ['sold_location_id', 'sold_add_on_sgd'],
+      purchases: ['corporate_package_id', 'corrected_sgd', 'sold_location_id'],
+      stripe_payments: ['refund_reversals'],
+    }
+    for (const [table, columns] of Object.entries(added)) {
+      archive.rows[table] = archive.rows[table]!.map(row => {
+        for (const column of columns) assert.ok(column in row, `${table}.${column} is exported`)
+        return Object.fromEntries(Object.entries(row).filter(([name]) => !columns.includes(name)))
+      })
+    }
+    const older = await emptyTenant(`assoldold-${Date.now()}`)
+    await transfer.importTenant(older, archive)
+    assert.deepEqual(await read(older), {
+      sold_at: null, own_location: null, add_on: null, corporate: null, own_package: null, reversals: 0,
+    })
+  })
+
   test('TEN-48 an archive taken while inbox_items, waiver and waiver_signatures existed restores without them, and the rest of the studio comes across', options, async () => {
     // Those three tables were dropped (#508). A backup taken the day before still
     // lists them in its manifest and carries their rows; it must restore as a
@@ -833,7 +890,7 @@ describe('moving a studio between deployments', () => {
     assert.equal(settings?.waiver_text, 'The studio’s own words.')
   })
 
-  test('TEN-149 a studio copied beside its source leaves the source’s uploaded logo behind, and keeps it restored in place', options, async () => {
+  test('TEN-149 a studio copied beside its source never points at the source’s logo file where it cannot be copied, and keeps it restored in place', options, async () => {
     const source = await studioWithData(`logosrc-${Date.now()}`)
     const uploaded = `https://cdn.example.test/t/${source}/branding/logo-1.png`
     await harness.db.execute(sql`UPDATE tenant_settings SET logo_url = ${uploaded} WHERE tenant_id = ${source}`)
@@ -870,6 +927,83 @@ describe('moving a studio between deployments', () => {
       read.rows.locations?.map(r => r.name),
       source.rows.locations?.map(r => r.name),
     )
+  })
+
+  test('SUP-52 a studio too big for one batch restores every row, link, list and default as it was', options, async () => {
+    const source = await studioWithData(`batches-${Date.now()}`)
+    // 1,200 members, each referred by the one 600 before or after: every link
+    // crosses a batch.
+    await harness.db.execute(sql`
+      INSERT INTO clients (tenant_id, auth_user_id, email, name, phone)
+      SELECT ${source}, gen_random_uuid()::text, 'many-' || n || '@restored.test', 'Member "' || n || '", {a,b} \\ é', '+658' || (1000000 + n)
+      FROM generate_series(1, 1200) n
+    `)
+    await harness.db.execute(sql`
+      UPDATE clients c SET referred_by_client_id = r.id
+      FROM generate_series(1, 1200) n
+      JOIN clients r ON r.tenant_id = ${source} AND r.email = 'many-' || (((n + 599) % 1200) + 1) || '@restored.test'
+      WHERE c.tenant_id = ${source} AND c.email = 'many-' || n || '@restored.test'
+    `)
+    await harness.db.execute(sql`
+      UPDATE staff_users SET languages = ARRAY['English', 'a,b', 'say "hi"'] WHERE tenant_id = ${source}
+    `)
+    await harness.db.execute(sql`
+      INSERT INTO audit_log (tenant_id, actor_type, action, target_table, target_id, payload)
+      VALUES (${source}, 'system', 'test.payload', 'tenants', ${source}, ${JSON.stringify({ n: 1.5, list: [1, null, 'x'], deep: { a: {} } })}::jsonb)
+    `)
+
+    const facts = async (tenantId: string) => ({
+      members: await harness.db.execute(sql`
+        SELECT c.email, c.name, c.phone, c.created_at, r.email AS referred_by
+        FROM clients c LEFT JOIN clients r ON r.id = c.referred_by_client_id AND r.tenant_id = c.tenant_id
+        WHERE c.tenant_id = ${tenantId} ORDER BY c.email
+      `),
+      staff: await harness.db.execute(sql`SELECT email, languages FROM staff_users WHERE tenant_id = ${tenantId}`),
+      payload: await harness.db.execute(sql`
+        SELECT payload FROM audit_log WHERE tenant_id = ${tenantId} AND action = 'test.payload'
+      `),
+    })
+    const archive = await transfer.exportTenant(source)
+    // One row in the middle from an older schema: a column it does not have
+    // takes the table's default, not NULL.
+    const older = archive.rows.clients![700]!
+    delete older.created_at
+    // Half an emoji, which only an archive written outside the platform can hold,
+    // beside the same letters typed out and a whole one.
+    const cut = archive.rows.clients!.find(r => r.email === 'member@restored.test')!
+    cut.name = 'Cut \ud83d here, \\ud83d typed, 😀 whole'
+    await harness.db.execute(sql`
+      UPDATE clients SET name = ${'Cut \ufffd here, \\ud83d typed, 😀 whole'}
+      WHERE tenant_id = ${source} AND email = 'member@restored.test'
+    `)
+
+    const target = await emptyTenant(`batches-copy-${Date.now()}`)
+    const steps: number[] = []
+    let total = 0
+    await transfer.importTenant(target, archive, p => {
+      steps.push(p.processed)
+      total = p.total
+    })
+    assert.equal(steps.at(-1), total, 'every step counted is taken')
+    assert.deepEqual(steps, [...steps].sort((a, b) => a - b), 'and progress only goes up')
+
+    const [before, after] = [await facts(source), await facts(target)]
+    assert.equal(after.members.length, 1202)
+    const isOlder = (m: { email?: unknown }) => m.email === older.email
+    assert.ok(after.members.find(isOlder)!.created_at, 'the missing column took its default')
+    const withoutOlder = (f: typeof before) => ({
+      ...f,
+      members: f.members.map(m => (isOlder(m) ? { ...m, created_at: null } : m)),
+    })
+    assert.deepEqual(withoutOlder(after), withoutOlder(before))
+
+    // Each member has a login of their own at the new studio.
+    const [logins] = await harness.db.execute<{ n: number }>(sql`
+      SELECT count(DISTINCT u.id)::int AS n FROM clients c
+      JOIN client_auth_users u ON u.id = c.auth_user_id AND u.tenant_id = c.tenant_id AND u.email = c.email
+      WHERE c.tenant_id = ${target}
+    `)
+    assert.equal(logins!.n, 1202)
   })
 
   test('a zip missing rows is refused, not half-restored', options, async () => {

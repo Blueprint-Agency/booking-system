@@ -6,6 +6,7 @@ import * as seriesSvc from '../../../services/schedule/series'
 import { getClassDetail, getPtSessionDetail } from '../../../services/schedule/detail'
 import { cancelClass } from '../../../services/bookings/cancel-class'
 import { cancelWorkshop } from '../../../services/workshops/cancel'
+import { firstPay, payEdits } from '../../../services/payroll/history'
 import { workshopRow } from './workshops'
 import { tenantId } from '../../../middleware/tenant'
 import { classWaitlistRoutes } from '../class-waitlist'
@@ -17,7 +18,15 @@ import { ptSessionDetailJson } from '../pt-session-detail'
 import { plainDate } from '../../../shared/plain-date'
 import { classSeriesCreateRoutes, explainSeries, previewJson, seriesRow } from '../class-series'
 import { dateTime } from '../../../shared/date-time'
-import { idParam, paySgdSchema, supportingInstructorSchema, toAssignments } from '../parse'
+import {
+  cancelAnyway,
+  cancelAnywayFields,
+  idParam,
+  optionalBody,
+  paySgdSchema,
+  supportingInstructorSchema,
+  toAssignments,
+} from '../parse'
 import { timetableRoutes } from '../timetable-read'
 
 /**
@@ -28,7 +37,7 @@ import { timetableRoutes } from '../timetable-read'
  * Those routes are written once, with the surface named where they mount (the
  * Instructor's mount is `../instructor/schedule.ts`, where each carries its
  * Instructor Permission). What stays in this file only an Admin may do: the class
- * and private session detail, editing a class, cancelling a class (no body: an
+ * and private session detail, editing a class, cancelling a class (no reason: an
  * Instructor's needs a reason), cancelling a workshop, and reading, extending,
  * ending and setting the Package rule of a Class Series.
  */
@@ -53,6 +62,9 @@ const updateClassSchema = z.object({
   // Omitted = unchanged. Saving one cancels the bookings paid by a package it
   // no longer accepts, so the portal previews first.
   package_rule: packageRuleSchema.optional(),
+  // "Move anyway" after `packages_end_before_class`: a package that paid for a
+  // seat ends before the new time.
+  allow_ended_packages: z.boolean().optional(),
   // Set: nothing is saved, and the answer is `{ would_cancel: n }` for the
   // `package_rule` sent.
   preview: z.boolean().optional(),
@@ -111,15 +123,31 @@ const app = new Hono()
       ...(body.instructor_pay_sgd !== undefined ? { instructorPaySgd: body.instructor_pay_sgd } : {}),
       ...(body.package_rule !== undefined ? { packageRule: toPackageRule(body.package_rule) } : {}),
     }
-    const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'))
+    let reseated: { booking_id: string; from: string; to: 'online' }[] = []
+    const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'), {
+      allowEndedPackages: body.allow_ended_packages === true,
+      onPay: moves => c.set('auditAlso', payEdits('class', id, moves)),
+      onReseat: moved => {
+        reseated = moved.map(m => ({ booking_id: m.bookingId, from: m.from, to: 'online' }))
+      },
+    })
     c.set('auditTarget', { table: 'classes', id })
+    if (body.allow_ended_packages || reseated.length > 0) {
+      c.set('auditDetail', {
+        ...(body.allow_ended_packages ? { allow_ended_packages: true } : {}),
+        ...(reseated.length > 0 ? { reseated } : {}),
+      })
+    }
     return c.json(await adminClassJson(tenantId(c), row))
   })
   .post('/classes/:id/cancel', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
     const staffId = c.get('staffUserId')
-    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId })
+    // The body is optional: a cancel nobody has to be asked about sends none.
+    const body = await optionalBody(c, z.object(cancelAnywayFields))
+    const res = await cancelClass(tenantId(c), { classId: id, actorStaffId: staffId, ...cancelAnyway(body) })
     c.set('auditTarget', { table: 'classes', id })
+    if (body.allow_checked_in)c.set('auditDetail', { allow_checked_in: true, checked_in: res.checkedInCount })
     return c.json({ total_bookings: res.totalBookings, refunded_count: res.refundedCount })
   })
   .post('/workshops/:id/cancel', zValidator('param', idParam), async c => {
@@ -155,6 +183,7 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
     })
     c.set('auditTarget', { table: 'class_series', id })
+    c.set('auditAlso', await firstPay(tenantId(c), 'class', res.classIds))
     return c.json({ series: seriesRow(res.series), class_ids: res.classIds })
   })
   // The rule every class the series makes from now on is given; its existing

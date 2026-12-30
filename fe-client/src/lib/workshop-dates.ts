@@ -9,7 +9,20 @@
  * Dates are the studio's, read on its zone, so a day starting just after
  * midnight there is the date its own calendar says, on any device.
  */
-import { localDate } from "./studio-time.ts";
+import { formatClassTime, formatDate, localDate } from "./studio-time.ts";
+
+/**
+ * When a booked workshop is, for its card in My bookings: the hours of one day,
+ * or the first and last day of several and the time the first starts. The
+ * other days' hours are on the workshop's page, which the card opens.
+ */
+export function workshopBookingWhen(b: { starts_at: string | null; ends_at: string | null }, timezone: string): string {
+  if (!b.starts_at) return "Dates to be announced";
+  const starts = formatClassTime(timezone, b.starts_at);
+  if (!b.ends_at) return starts;
+  const [first, last] = [formatDate(timezone, b.starts_at), formatDate(timezone, b.ends_at)];
+  return first === last ? `${starts} – ${formatClassTime(timezone, b.ends_at)}` : `${first} – ${last} · starts ${starts}`;
+}
 
 type PlainDate = { y: number; m: number; d: number };
 

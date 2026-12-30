@@ -17,6 +17,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { LATEST_DATE, currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
+import { PayInput } from "@/components/schedule/pay-input";
 import { PAY_OPTIONAL_HINT } from "@/lib/pay";
 import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
 import type { MemberMatch, StaffRole } from "@/lib/class-seats";
@@ -305,14 +306,10 @@ export function ManualPtSessionDialog({
           {role === "admin" ? (
             <div className="space-y-1.5">
               <Label htmlFor="manual-pt-pay">Instructor pay (S$) · optional</Label>
-              <Input
+              <PayInput
                 id="manual-pt-pay"
-                type="number"
-                min={0}
-                step="0.01"
-                inputMode="decimal"
                 value={pay}
-                onChange={(e) => setPay(e.target.value)}
+                onChange={setPay}
                 aria-describedby="manual-pt-pay-hint"
               />
               <p id="manual-pt-pay-hint" className="text-xs text-muted">
