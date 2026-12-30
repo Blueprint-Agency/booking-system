@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isAPIError } from 'better-auth/api'
-import { and, desc, eq, gt, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as schema from '../../db/schema'
 import { AppError } from '../../shared/errors'
@@ -52,32 +52,53 @@ export async function ensureAuthUser(
   pool: keyof typeof USERS,
   input: NewUser & { tenantId?: string },
 ): Promise<string> {
-  const email = input.email.trim().toLowerCase()
-  const values = { id: randomUUID(), email, name: input.name, emailVerified: true }
-
-  let row: { id: string } | undefined
-  if (pool === 'platform') {
-    const users = USERS.platform
-    await db.insert(users).values(values).onConflictDoNothing({ target: users.email })
-    ;[row] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
-  } else {
-    const users = USERS[pool]
+  if (pool !== 'platform') {
     // Invariant: the overloads above require a Tenant for the studio pools.
     if (!input.tenantId) throw new Error(`ensureAuthUser: a ${pool} user belongs to a studio, and none was named`)
-    const tenantId = input.tenantId
-    await db
-      .insert(users)
-      .values({ ...values, tenantId })
-      .onConflictDoNothing({ target: [users.tenantId, users.email] })
-    ;[row] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.tenantId, tenantId), eq(users.email, email)))
-      .limit(1)
+    const [id] = await ensureAuthUsers(db, pool, input.tenantId, [input])
+    return id!
   }
+  const email = loginEmail(input.email)
+  const users = USERS.platform
+  await db.insert(users).values(newUser(email, input.name)).onConflictDoNothing({ target: users.email })
+  const [row] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
   // Invariant: the insert above either wrote this address or found it already there.
-  if (!row) throw new Error(`ensureAuthUser: no ${pool} user for ${email} after insert`)
+  if (!row) throw new Error(`ensureAuthUser: no platform user for ${email} after insert`)
   return row.id
+}
+
+const loginEmail = (raw: string) => raw.trim().toLowerCase()
+const newUser = (email: string, name: string) => ({ id: randomUUID(), email, name, emailVerified: true })
+
+/**
+ * `ensureAuthUser` for many people at one studio, in two statements: their
+ * ids, in the order given. Two people on one address share a login, named
+ * after the first. The caller bounds how many it asks for at once.
+ */
+export async function ensureAuthUsers(
+  db: UserWriter,
+  pool: 'client' | 'staff',
+  tenantId: string,
+  people: readonly NewUser[],
+): Promise<string[]> {
+  if (people.length === 0) return []
+  const users = USERS[pool]
+  const emails = people.map(p => loginEmail(p.email))
+  await db
+    .insert(users)
+    .values(people.map((p, i) => ({ ...newUser(emails[i]!, p.name), tenantId })))
+    .onConflictDoNothing({ target: [users.tenantId, users.email] })
+  const rows = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(and(eq(users.tenantId, tenantId), inArray(users.email, emails)))
+  const idByEmail = new Map(rows.map(r => [r.email, r.id]))
+  return emails.map(email => {
+    const id = idByEmail.get(email)
+    // Invariant: the insert above either wrote this address or found it already there.
+    if (!id) throw new Error(`ensureAuthUsers: no ${pool} user for ${email} after insert`)
+    return id
+  })
 }
 
 /** The shortest and longest password every pool accepts — Better Auth's defaults. */

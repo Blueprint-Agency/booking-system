@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, EmptyState, LoadFailure, PageHeader, StatusBadge } from "@/components/ui";
+import { CreateFromArchiveDialog } from "@/components/platform/create-from-archive-dialog";
 import { CreateTenantDialog } from "@/components/platform/create-tenant-dialog";
 import { DeleteTenantDialog } from "@/components/platform/delete-tenant-dialog";
 import { ExportTenantDialog } from "@/components/platform/export-tenant-dialog";
@@ -89,6 +90,7 @@ export default function PlatformPage() {
   const [importsUnchecked, setImportsUnchecked] = useState(false);
   const [importsAttempt, setImportsAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [creatingFromArchive, setCreatingFromArchive] = useState(false);
   /** The studio the invite dialog is open for, or null. */
   const [inviting, setInviting] = useState<PlatformTenant | null>(null);
   /** The studio the rename dialog is open for, or null. */
@@ -397,10 +399,16 @@ export default function PlatformPage() {
       <PageHeader
         title="Studios"
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <Plus className="h-4 w-4" />
-            New studio
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setCreatingFromArchive(true)}>
+              <Upload className="h-4 w-4" />
+              New from archive
+            </Button>
+            <Button onClick={() => setCreating(true)}>
+              <Plus className="h-4 w-4" />
+              New studio
+            </Button>
+          </>
         }
       />
 
@@ -418,7 +426,7 @@ export default function PlatformPage() {
       {tenants.length === 0 ? (
         <EmptyState
           title="No studios yet"
-          description="Create the first one and its URLs will work straight away."
+          description="Create the first one, or bring one back from an archive."
         />
       ) : (
         <ul className="flex flex-col gap-2">
@@ -616,6 +624,19 @@ export default function PlatformPage() {
           void load();
         }}
       />
+
+      {creatingFromArchive && (
+        <CreateFromArchiveDialog
+          api={api}
+          onOpenChange={setCreatingFromArchive}
+          onCreated={(tenant, file) => {
+            setCreatingFromArchive(false);
+            // The row has to be there for the restore to show its progress in.
+            setTenants(rows => [...(rows ?? []).filter(row => row.id !== tenant.id), tenant]);
+            void uploadArchive(tenant, file, { mode: "restore" });
+          }}
+        />
+      )}
 
       <RenameTenantDialog
         // Keyed on the studio for the same reason as the invite dialog below.

@@ -730,6 +730,10 @@ rehearsal passed and the preflight has been answered.
    Provisioning *with* an admin email seeds templates and a staff row, and the import would
    refuse the Tenant as not empty.
 
+   **New from archive**, beside it, provisions and imports in one step. Do not use it for a launch:
+   the Tenant's id is not known until it exists, so the archive cannot have been built for it, the
+   rows get new ids, and `verify` in step 8 compares ids. It is for a local or throwaway copy.
+
    If the Tenant already exists on this environment — an earlier build went into it — do not
    delete it and provision again: copy its id and use **Replace from archive** in step 7. A
    delete takes every login with it; a replace keeps them.

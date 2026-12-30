@@ -872,6 +872,83 @@ describe('moving a studio between deployments', () => {
     )
   })
 
+  test('SUP-52 a studio too big for one batch restores every row, link, list and default as it was', options, async () => {
+    const source = await studioWithData(`batches-${Date.now()}`)
+    // 1,200 members, each referred by the one 600 before or after: every link
+    // crosses a batch.
+    await harness.db.execute(sql`
+      INSERT INTO clients (tenant_id, auth_user_id, email, name, phone)
+      SELECT ${source}, gen_random_uuid()::text, 'many-' || n || '@restored.test', 'Member "' || n || '", {a,b} \\ é', '+658' || (1000000 + n)
+      FROM generate_series(1, 1200) n
+    `)
+    await harness.db.execute(sql`
+      UPDATE clients c SET referred_by_client_id = r.id
+      FROM generate_series(1, 1200) n
+      JOIN clients r ON r.tenant_id = ${source} AND r.email = 'many-' || (((n + 599) % 1200) + 1) || '@restored.test'
+      WHERE c.tenant_id = ${source} AND c.email = 'many-' || n || '@restored.test'
+    `)
+    await harness.db.execute(sql`
+      UPDATE staff_users SET languages = ARRAY['English', 'a,b', 'say "hi"'] WHERE tenant_id = ${source}
+    `)
+    await harness.db.execute(sql`
+      INSERT INTO audit_log (tenant_id, actor_type, action, target_table, target_id, payload)
+      VALUES (${source}, 'system', 'test.payload', 'tenants', ${source}, ${JSON.stringify({ n: 1.5, list: [1, null, 'x'], deep: { a: {} } })}::jsonb)
+    `)
+
+    const facts = async (tenantId: string) => ({
+      members: await harness.db.execute(sql`
+        SELECT c.email, c.name, c.phone, c.created_at, r.email AS referred_by
+        FROM clients c LEFT JOIN clients r ON r.id = c.referred_by_client_id AND r.tenant_id = c.tenant_id
+        WHERE c.tenant_id = ${tenantId} ORDER BY c.email
+      `),
+      staff: await harness.db.execute(sql`SELECT email, languages FROM staff_users WHERE tenant_id = ${tenantId}`),
+      payload: await harness.db.execute(sql`
+        SELECT payload FROM audit_log WHERE tenant_id = ${tenantId} AND action = 'test.payload'
+      `),
+    })
+    const archive = await transfer.exportTenant(source)
+    // One row in the middle from an older schema: a column it does not have
+    // takes the table's default, not NULL.
+    const older = archive.rows.clients![700]!
+    delete older.created_at
+    // Half an emoji, which only an archive written outside the platform can hold,
+    // beside the same letters typed out and a whole one.
+    const cut = archive.rows.clients!.find(r => r.email === 'member@restored.test')!
+    cut.name = 'Cut \ud83d here, \\ud83d typed, 😀 whole'
+    await harness.db.execute(sql`
+      UPDATE clients SET name = ${'Cut \ufffd here, \\ud83d typed, 😀 whole'}
+      WHERE tenant_id = ${source} AND email = 'member@restored.test'
+    `)
+
+    const target = await emptyTenant(`batches-copy-${Date.now()}`)
+    const steps: number[] = []
+    let total = 0
+    await transfer.importTenant(target, archive, p => {
+      steps.push(p.processed)
+      total = p.total
+    })
+    assert.equal(steps.at(-1), total, 'every step counted is taken')
+    assert.deepEqual(steps, [...steps].sort((a, b) => a - b), 'and progress only goes up')
+
+    const [before, after] = [await facts(source), await facts(target)]
+    assert.equal(after.members.length, 1202)
+    const isOlder = (m: { email?: unknown }) => m.email === older.email
+    assert.ok(after.members.find(isOlder)!.created_at, 'the missing column took its default')
+    const withoutOlder = (f: typeof before) => ({
+      ...f,
+      members: f.members.map(m => (isOlder(m) ? { ...m, created_at: null } : m)),
+    })
+    assert.deepEqual(withoutOlder(after), withoutOlder(before))
+
+    // Each member has a login of their own at the new studio.
+    const [logins] = await harness.db.execute<{ n: number }>(sql`
+      SELECT count(DISTINCT u.id)::int AS n FROM clients c
+      JOIN client_auth_users u ON u.id = c.auth_user_id AND u.tenant_id = c.tenant_id AND u.email = c.email
+      WHERE c.tenant_id = ${target}
+    `)
+    assert.equal(logins!.n, 1202)
+  })
+
   test('a zip missing rows is refused, not half-restored', options, async () => {
     const source = await transfer.exportTenant(harness.tenants.one.id)
     // A truncated archive still opens as a zip. The manifest's count is the only

@@ -330,6 +330,7 @@ export function exportTenant(
 export type ImportStatus = "uploading" | "processing" | "succeeded" | "failed";
 export type ImportPhase =
   | "uploading"
+  | "waiting"
   | "unpacking"
   | "checking"
   | "clearing"
