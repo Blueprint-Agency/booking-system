@@ -4,7 +4,7 @@ import { joinName, splitName } from '../../../src/lib/name'
 import { inAnotherTenantsFolder } from '../../../src/lib/object-key'
 import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
-import { unconfirmedLengths } from './catalogue'
+import { unconfirmedTerms } from './catalogue'
 import type { StudioConfig } from './config'
 import { mapOtherEntities } from './entities'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
@@ -684,13 +684,14 @@ export function mapStudio(reports: MindbodyReports, config: StudioConfig, tenant
         packageRuns: packages.runs,
         workshopOptions,
         workshopSales: workshops.placedSales,
+        holdings: reports.holdings,
         packageSales: new Set([...packages.carried.values()].flat()),
         workshopPayroll: workshops.placedPayroll,
         codes,
       })
     : noHistory()
 
-  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedLengths(config.catalogue, reports.optionSales)]
+  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedTerms(config.catalogue, reports)]
   for (const [line, n] of renamed) preflight.schedule.push(`sales: ${n} sale line(s) ${line}, whom the Sales report names for them`)
   const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
   if (unjoined > 0) {

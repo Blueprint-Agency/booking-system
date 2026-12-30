@@ -9,6 +9,7 @@ import type {
   AttendanceRow,
   CancellationRow,
   GroupCancellationRow,
+  HoldingRow,
   PayrollRow,
   RosterRow,
   SaleMethodRow,
@@ -142,6 +143,8 @@ export function mapHistory(input: {
   workshopSales?: Set<JoinedSale>
   /** Sale lines already on a live package or a spent trial (`./packages.ts`): likewise. */
   packageSales: Set<JoinedSale>
+  /** Visits Remaining: when a purchase the register has dropped ran. */
+  holdings: HoldingRow[]
   /** Payroll lines already a past Workshop's pay (`./workshops.ts`): no class takes them, and no Manual Entry is made of them. */
   workshopPayroll?: Set<PayrollRow>
   codes: BookingCoder
@@ -229,6 +232,7 @@ export function mapHistory(input: {
       workshopOptions: input.workshopOptions,
       onWorkshops: input.workshopSales ?? new Set(),
       onPackages: input.packageSales,
+      holdings: input.holdings,
       hasTrial: new Set(input.clientPackages.filter(p => p.is_trial === true).map(p => barcodeOf.get(String(p.client_id))!)),
     })
     clientPackages.push(...past.clientPackages)

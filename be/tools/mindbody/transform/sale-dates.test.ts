@@ -270,7 +270,7 @@ test('a length no purchase in Mindbody ever ran is named in the preflight', asyn
   const single = { name: 'Single Visit', mindbodyNames: ['Single Visit'], migrate: 'sell', kind: 'credit_bundle', credits: 1, validityDays: 30, priceSgd: 25 }
   const visit = (runs: number): OptionSaleRow => bought(day(2026, 6, 1), 25, { option: 'Single Visit', expiration: day(2026, 6, runs), remaining: { unlimited: false, count: 0 } })
   const line = async (optionSales: OptionSaleRow[]) =>
-    (await adas({ ...none, optionSales }, c => c.catalogue.push(single))).preflight.schedule.filter(n => n.startsWith('catalogue: "Single Visit"'))
+    (await adas({ ...none, optionSales }, c => c.catalogue.push(single))).preflight.schedule.filter(n => n.startsWith('catalogue: "Single Visit"') && /good for/.test(n))
 
   assert.deepEqual(await line([visit(7), visit(7), visit(2)]), [
     'catalogue: "Single Visit" (on sale) is good for 30 day(s) here, and Mindbody most often gave it 7 (2 of 3 sold): that figure is a default or typed by hand — confirm it with the studio',

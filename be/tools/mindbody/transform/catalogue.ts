@@ -34,44 +34,68 @@ function commonest(values: number[]): number | null {
 const monthsIn = (days: number) => Math.max(1, Math.round(days / 30.44))
 
 /**
- * Lengths in the catalogue that no purchase in Mindbody ever ran, one line each.
- * Where the reports proposed none, `fill` writes the answers' `defaults`
- * (`./fill.ts`), which reads like any other length in the config: a package
- * then goes on sale at it unless somebody is told.
+ * Terms in the catalogue that no purchase in Mindbody shows, one line each: a
+ * length none ever ran, a number of credits none was ever bought with. Where the
+ * reports proposed none, `fill` writes the answers' `defaults` (`./fill.ts`),
+ * which reads like any other figure in the config: a package then goes on sale
+ * at it unless somebody is told.
  */
-export function unconfirmedLengths(catalogue: CatalogueEntry[], optionSales: OptionSaleRow[]): string[] {
-  const runs = new Map<string, number[]>()
-  for (const s of optionSales) {
-    const key = normaliseOptionName(s.option)
-    runs.set(key, [...(runs.get(key) ?? []), dayNumber(s.expiration) - dayNumber(s.activation) + 1])
-  }
+export function unconfirmedTerms(catalogue: CatalogueEntry[], reports: Pick<MindbodyReports, 'optionSales' | 'holdings'>): string[] {
   return catalogue.flatMap(e => {
     if (e.migrate === 'skip' || e.kind === 'access_pass') return []
-    const ran = e.mindbodyNames.flatMap(n => runs.get(normaliseOptionName(n)) ?? [])
+    const names = new Set(e.mindbodyNames.map(normaliseOptionName))
+    const holdings = reports.holdings.filter(h => names.has(normaliseOptionName(h.option)))
+    const lines: string[] = []
+    const say = (what: string, shown: string) =>
+      lines.push(
+        `catalogue: "${e.name}" (${e.migrate === 'sell' ? 'on sale' : 'not sold'}) ${what} here, and ${shown}: that figure is a default or typed by hand — confirm it with the studio`,
+      )
+
+    const ran = runsOf(names, reports.optionSales, holdings)
     const unlimited = e.kind === 'unlimited'
-    if (ran.some(days => (unlimited ? monthsIn(days) === e.durationMonths : days === e.validityDays))) return []
-    const usual = commonest(ran)
-    const shown =
-      usual === null
-        ? 'no report shows how long Mindbody gave it'
-        : `Mindbody most often gave it ${usual} (${ran.filter(days => days === usual).length} of ${ran.length} sold)`
-    return [
-      `catalogue: "${e.name}" (${e.migrate === 'sell' ? 'on sale' : 'not sold'}) is good for ${unlimited ? `${e.durationMonths} month(s)` : `${e.validityDays} day(s)`} here, ` +
-        `and ${shown}: that figure is a default or typed by hand — confirm it with the studio`,
-    ]
+    if (!ran.some(days => (unlimited ? monthsIn(days) === e.durationMonths : days === e.validityDays))) {
+      const usual = commonest(ran)
+      say(
+        `is good for ${unlimited ? `${e.durationMonths} month(s)` : `${e.validityDays} day(s)`}`,
+        usual === null
+          ? 'no report shows how long Mindbody gave it'
+          : `Mindbody most often gave it ${usual} (${ran.filter(days => days === usual).length} of ${ran.length} sold)`,
+      )
+    }
+    // How many it holds: what one was bought with, or its own name ("Bundle of 10").
+    if (e.kind !== 'unlimited' && !holdings.some(h => h.purchased && !h.purchased.unlimited && h.purchased.count > 0)) {
+      const named = [e.name, ...e.mindbodyNames].some(n => new RegExp(`\\b${e.credits}\\b`).test(n))
+      if (!named) say(`holds ${e.credits} credit(s) or session(s)`, 'no report shows how many Mindbody gave')
+    }
+    return lines
   })
+}
+
+/**
+ * How many days each purchase of an option ran, first and last both counted. The
+ * register has a row per purchase; an option it has dropped is read from Visits
+ * Remaining, where a member's purchases of it are one row.
+ */
+function runsOf(names: Set<string>, optionSales: OptionSaleRow[], holdings: HoldingRow[]): number[] {
+  const registered = optionSales.filter(s => names.has(normaliseOptionName(s.option)))
+  if (registered.length > 0) return registered.map(s => dayNumber(s.expiration) - dayNumber(s.activation) + 1)
+  return holdings.flatMap(h => (h.firstActivation && h.lastExpiration ? [dayNumber(h.lastExpiration) - dayNumber(h.firstActivation) + 1] : []))
 }
 
 type Proposal = NonNullable<StudioConfigInput['catalogue']>[number]
 
 const TRIAL = /\btrial\b/i
 const PT = /\bpt\b|personal training/i
+/** What a package is called, where only the sales still name it. */
+const PACKAGE = /\bunlimited\b|\bbundle\b|\bpacks?\b|\btrial\b/i
+/** What Mindbody writes for a visit nothing paid for. */
+const UNPAID = /^unpaid\b/i
 
 export function proposeCatalogue(
   reports: MindbodyReports,
   asOf: CalendarDate | null,
   /**
-   * `everySold`: also every option the register ever sold, held or not — what a
+   * `everySold`: also every option ever sold, held or not — what a
    * studio importing its past purchases needs, since a purchase of an option
    * with no catalogue entry cannot come across.
    */
@@ -84,14 +108,28 @@ export function proposeCatalogue(
       (asOf ? isLive(h, asOf) : h.remaining !== null && (h.remaining.unlimited || h.remaining.count > 0)) ||
       (TRIAL.test(h.option) && !PT.test(`${h.option} ${h.serviceCategory}`)),
   )
-  const keys = [
-    ...new Set([...wanted.map(h => h.option), ...(options.everySold ? reports.optionSales.map(s => s.option) : [])].map(normaliseOptionName)),
-  ].sort()
+  const listed = new Set([...wanted.map(h => h.option), ...(options.everySold ? reports.optionSales.map(s => s.option) : [])].map(normaliseOptionName))
+  // An option the studio retired is dropped from the register, and is still in
+  // Visits Remaining for whoever held it, and in the sales. One only the sales
+  // know is a package where a visit was paid from it or its name says so: the
+  // rest of what was sold is the shelf's.
+  const retired = new Set<string>()
+  if (options.everySold) {
+    const visited = new Set(reports.attendance.map(a => normaliseOptionName(a.option)))
+    for (const h of reports.holdings) retired.add(normaliseOptionName(h.option))
+    for (const s of reports.sales) {
+      const key = normaliseOptionName(s.description)
+      if (s.quantity > 0 && (visited.has(key) || PACKAGE.test(key) || PT.test(key))) retired.add(key)
+    }
+    for (const key of [...retired]) if (!key || listed.has(key) || UNPAID.test(key)) retired.delete(key)
+  }
+  const keys = [...listed, ...retired].sort()
 
   return keys.map(key => {
     const holdings = reports.holdings.filter(h => normaliseOptionName(h.option) === key)
     const sold = reports.optionSales.filter(s => normaliseOptionName(s.option) === key)
-    const written = [...holdings.map(h => h.option), ...(holdings.length ? [] : sold.map(s => s.option))]
+    const rung = holdings.length || sold.length ? [] : reports.sales.filter(s => normaliseOptionName(s.description) === key)
+    const written = [...holdings.map(h => h.option), ...(holdings.length ? [] : sold.map(s => s.option)), ...rung.map(s => s.description)]
     const spellings = [...new Set(written)].sort()
     const categories = holdings.map(h => h.serviceCategory).join(' ')
     const name = spellings
@@ -101,7 +139,9 @@ export function proposeCatalogue(
     // Held by nobody now: the register's own sentinel says whether it was unlimited.
     const unlimited = holdings.length
       ? holdings.filter(h => h.purchased?.unlimited).length * 2 > holdings.length
-      : sold.filter(s => s.remaining?.unlimited).length * 2 > sold.length
+      : sold.length
+        ? sold.filter(s => s.remaining?.unlimited).length * 2 > sold.length
+        : /\bunlimited\b/i.test(name)
     const about = `${name} ${categories}`
     const kind =
       unlimited && /\baccess\b/i.test(name)
@@ -117,10 +157,9 @@ export function proposeCatalogue(
     // One purchase at a time, from the register; a holding is several combined.
     // Both the activation day and the expiry day are days it can be used, so a
     // 60-day pack activated on the 1st expires on the 60th, not the 61st.
-    const spreads = reports.optionSales
-      .filter(s => normaliseOptionName(s.option) === key)
-      .map(s => dayNumber(s.expiration) - dayNumber(s.activation) + 1)
-      .filter(d => d > 1)
+    const spreads = (retired.has(key) ? runsOf(new Set([key]), [], holdings) : sold.map(s => dayNumber(s.expiration) - dayNumber(s.activation) + 1)).filter(
+      d => d > 1,
+    )
     const days = commonest(spreads)
     const prices = reports.sales
       .filter(s => normaliseOptionName(s.description) === key && s.quantity === 1 && s.total > 0)
@@ -134,8 +173,10 @@ export function proposeCatalogue(
       name,
       mindbodyNames: spellings,
       // Places on a workshop or a retreat, and things that are not classes at
-      // all, are not packages. ClassPass visits are, and nobody buys one here.
-      migrate: /workshop|retreat|storage/i.test(about) ? 'skip' : /^classpass$/i.test(name) ? 'legacy' : null,
+      // all, are not packages. ClassPass visits are, and nobody buys one here. A
+      // retired "workshop" was often one class on the ordinary timetable: `fill`
+      // knows which categories are workshops, so it is left to it.
+      migrate: (retired.has(key) ? /retreat|storage/i : /workshop|retreat|storage/i).test(about) ? 'skip' : /^classpass$/i.test(name) ? 'legacy' : null,
       kind,
       credits: dated ? credits : null,
       validityDays: dated ? days : null,

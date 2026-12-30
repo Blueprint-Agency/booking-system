@@ -397,9 +397,14 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
   }
   // Past purchases (history.purchases) need an entry for every option ever sold, held today or not.
   const listed = new Set<string>(c.catalogue.flatMap((e: Json) => e.mindbodyNames.map(optionKey)))
+  // One held under a workshop's category bought a place there, whether or not the workshop comes across.
+  const isWorkshop = new Set((c.workshopCategories as string[]).map(nameKey))
+  const places = new Set(
+    (facts.workshops ?? []).filter(w => isWorkshop.has(nameKey(w.category))).flatMap(w => w.tiers.flatMap(t => t.mindbodyNames.map(optionKey))),
+  )
   for (const e of facts.everySold) {
     if (e.mindbodyNames.some(n => listed.has(optionKey(n)))) continue
-    c.catalogue.push({ ...e, migrate: e.migrate === 'skip' ? 'skip' : null })
+    c.catalogue.push({ ...e, migrate: e.migrate === 'skip' || e.mindbodyNames.some(n => places.has(optionKey(n))) ? 'skip' : null })
     for (const n of e.mindbodyNames) listed.add(optionKey(n))
   }
   for (const e of c.catalogue) if (e.name == null) e.name = e.mindbodyNames[0]

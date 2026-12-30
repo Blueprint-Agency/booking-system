@@ -1,7 +1,7 @@
 import { ConfigError, OFFLINE_METHODS, type CatalogueEntry, type OfflineMethod, type StudioConfig } from './config'
 import { fold, type ConfigLookups } from './lookups'
 import { optionHome, planHome } from './packages'
-import type { MemberListRow, OptionSaleRow, PromotionRow, SaleMethodRow, SaleRow } from './readers'
+import type { HoldingRow, MemberListRow, OptionSaleRow, PromotionRow, SaleMethodRow, SaleRow } from './readers'
 import { registerCandidates } from './register'
 import {
   dayNumber,
@@ -314,6 +314,8 @@ export function pastPackages(input: {
   onPackages: Set<JoinedSale>
   /** Members who already came across holding a trial, live or spent: a member has one, ever. */
   hasTrial: Set<string>
+  /** What Visits Remaining says each member held: when a purchase the register has dropped ran. */
+  holdings: HoldingRow[]
 }): { clientPackages: Row[]; purchases: Row[]; slots: PastSlot[]; carried: Map<string, JoinedSale[]>; notes: string[] } {
   const { joined, from, today, config, tenantId, id, ids, memberNames } = input
   const tz = config.studio.timezone
@@ -330,6 +332,26 @@ export function pastPackages(input: {
   const notes: string[] = []
   const taken = new Set<string>()
   const trials = new Set(input.hasTrial)
+
+  /**
+   * When a purchase no register row lends its dates to ran: the member's holding
+   * of the option in Visits Remaining. That row is all their purchases of it
+   * together, so only where the one sale is all of them.
+   */
+  const slotKey = (clientId: string, option: string) => `${clientId}/${normaliseOptionName(option)}`
+  const boughtOnce = new Map<string, Set<string>>()
+  for (const { sale } of joined.sold) {
+    const key = slotKey(sale.clientId, sale.description)
+    boughtOnce.set(key, (boughtOnce.get(key) ?? new Set()).add(sale.saleId))
+  }
+  const holdingsOf = new Map<string, HoldingRow[]>()
+  for (const h of input.holdings) holdingsOf.set(slotKey(h.clientId, h.option), [...(holdingsOf.get(slotKey(h.clientId, h.option)) ?? []), h])
+  const heldAs = (sale: SaleRow & { clientId: string }) => {
+    const key = slotKey(sale.clientId, sale.description)
+    const [held, ...others] = holdingsOf.get(key) ?? []
+    if (!held?.firstActivation || !held.lastExpiration || others.length > 0 || boughtOnce.get(key)!.size > 1) return null
+    return { activation: held.firstActivation, expiration: held.lastExpiration }
+  }
 
   /** Why a line was not placed → the lines, and their money. */
   const unplaced = new Map<string, { n: number; total: number }>()
@@ -402,7 +424,8 @@ export function pastPackages(input: {
     for (let n = 2; taken.has(key); n++) key = `past/${sale.clientId}/${day}/${entry.name}#${n}`
     taken.add(key)
 
-    const expiry = register?.expiration ?? lastDay(sale.soldAt, entry)
+    const run = register ?? heldAs(sale)
+    const expiry = run?.expiration ?? lastDay(sale.soldAt, entry)
     const catalogueId = catalogueIds[entry.name] ?? null
     const soldAt = zonedToInstant(sale.soldAt, tz).toISOString()
     // A sale that took money is a Purchase: provider-less, because it never
@@ -446,7 +469,7 @@ export function pastPackages(input: {
       home,
       id: row.id as string,
       kind: entry.kind,
-      from: dayNumber(register?.activation ?? sale.soldAt),
+      from: dayNumber(run?.activation ?? sale.soldAt),
       to: dayNumber(expiry),
     })
 
