@@ -184,7 +184,7 @@ function workshopCanceller(r: Raw): CancellationFacts['by'] {
  * Private-session requests withdrawn or expired while pending: a pending
  * request holds its sessions but has no booking, so it reads as a cancellation
  * of its own. Pending returns the sessions it held, unless their package was
- * Voided first (`withheldPendingReturns`). Who, and whether it expired:
+ * Voided first, or had ended (`withheldPendingReturns`). Who, and whether it expired:
  * `pendingRequestEnd`.
  */
 async function withdrawnPtRequests(tenantId: string, clientId: string, limit: number): Promise<MemberCancelledRow[]> {
