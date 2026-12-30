@@ -26,8 +26,9 @@ const day = (month: number, d: number) => ({ year: 2026, month, day: d, hour: 0,
 
 const seat = (clientId: string, status = 'Completed'): RosterRow => ({
   date: day(7, 10),
-  start: { hour: 8, minute: 0 },
-  end: { hour: 8, minute: 15 },
+  // Mindbody keeps a retreat as a placeholder with no length.
+  start: { hour: 0, minute: 0 },
+  end: { hour: 0, minute: 0 },
   description: 'Hill Retreat (3 Days)',
   staff: 'Instructor, Ivy',
   room: '',
@@ -98,6 +99,10 @@ test('fill proposes a past retreat only the roster shows, by the class everybody
   )
   assert.ok(c.workshopCategories.includes('Hill Retreat 2026'))
 
+  // A PT appointment under a category of its own is no workshop.
+  const appointment = filled(await withRetreat([seat(JANE), seat(RICK)].map(s => ({ ...s, description: 'PT with a Guest' }))))
+  assert.ok(!appointment.workshops.some((x: { classNames?: string[] }) => (x.classNames ?? []).length > 0))
+
   // Somebody on it who holds no place, and the class could be anything: nothing is tied to it.
   const crowd = filled(await withRetreat([seat(JANE), seat(RICK), seat(KIM)]))
   assert.ok(!crowd.workshops.some((x: { classNames?: string[] }) => (x.classNames ?? []).length > 0))
@@ -118,7 +123,9 @@ test('its days, places, attendance and money come from the roster and the sales'
   })
   const { archive, ids, preflight } = mapStudio(await withRetreat(), validateConfig(config), TENANT)
   const retreat = archive.rows.workshops!.find(w => w.name === 'Hill Retreat')!
-  assert.deepEqual(archive.rows.workshop_days!.filter(d => d.workshop_id === retreat.id).map(d => d.starts_at), ['2026-07-10T00:00:00.000Z'])
+  assert.deepEqual(archive.rows.workshop_days!.filter(d => d.workshop_id === retreat.id).map(d => [d.starts_at, d.ends_at]), [
+    ['2026-07-09T16:00:00.000Z', '2026-07-09T17:00:00.000Z'],
+  ])
   const places = archive.rows.bookings!.filter(b => b.workshop_id === retreat.id)
   assert.deepEqual(
     places.map(b => [b.client_id === ids.clients![JANE] ? 'Jane' : 'Rick', b.amount_paid_sgd, b.check_in_state]).sort(),

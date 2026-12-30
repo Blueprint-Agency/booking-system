@@ -36,7 +36,11 @@ export function withRosterWorkshops<R extends Pick<MindbodyReports, 'schedule' |
         staff: r.staff,
         date: r.date,
         start: r.start,
-        end: r.end ?? { hour: Math.min(r.start.hour + 1, 23), minute: r.start.hour === 23 ? 59 : r.start.minute },
+        // A retreat kept as a midnight-to-midnight placeholder has no end of its own: an hour, as a past class with none.
+        end:
+          r.end && isoClock(r.end) > isoClock(r.start)
+            ? r.end
+            : { hour: Math.min(r.start.hour + 1, 23), minute: r.start.hour === 23 ? 59 : r.start.minute },
         description: r.description,
         substitute: false,
         location: r.location,
@@ -56,27 +60,35 @@ export function withRosterWorkshops<R extends Pick<MindbodyReports, 'schedule' |
  * only where it can be nothing else. The class is past and on neither the Staff
  * Schedule nor the attendance report, the category is on no timetable, and the
  * members on the class are exactly those who hold a place under the category.
+ * Never a PT appointment (`pt`), which has members and options of its own too.
  */
-export function rosterWorkshopNames(r: Pick<MindbodyReports, 'schedule' | 'attendance' | 'roster' | 'holdings'>, today: CalendarDate): Map<string, string[]> {
+export function rosterWorkshopNames(
+  r: Pick<MindbodyReports, 'schedule' | 'attendance' | 'roster' | 'holdings'>,
+  today: CalendarDate,
+  pt: RegExp,
+): Map<string, string[]> {
   const known = new Set([...r.schedule, ...r.attendance].map(x => normaliseClassName(x.description)))
   const onIt = new Map<string, { name: string; members: Set<string> }>()
   const past = (x: RosterRow) => dayNumber(x.date) < dayNumber(today) && !/cancel/i.test(x.status)
   for (const x of r.roster.filter(past)) {
     const name = normaliseClassName(x.description)
-    if (known.has(name)) continue
+    if (known.has(name) || pt.test(x.description)) continue
     const had = onIt.get(name) ?? { name: x.description.trim(), members: new Set<string>() }
     had.members.add(x.clientId)
     onIt.set(name, had)
   }
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
   const timetabled = new Set(r.schedule.map(s => fold(s.serviceCategory)))
-  const holders = new Map<string, Set<string>>()
+  const holders = new Map<string, { category: string; held: Set<string> }>()
   for (const h of r.holdings) {
-    const category = fold(h.serviceCategory)
-    if (category && !timetabled.has(category)) holders.set(category, (holders.get(category) ?? new Set()).add(h.clientId))
+    const k = fold(h.serviceCategory)
+    if (!k || timetabled.has(k)) continue
+    const had = holders.get(k) ?? { category: h.serviceCategory.trim(), held: new Set<string>() }
+    had.held.add(h.clientId)
+    holders.set(k, had)
   }
   const found = new Map<string, string[]>()
-  for (const [category, held] of holders) {
+  for (const { category, held } of holders.values()) {
     // One member proves nothing: anybody's lone class would match.
     if (held.size < 2) continue
     const names = [...onIt.values()].filter(c => c.members.size === held.size && [...held].every(m => c.members.has(m))).map(c => c.name)

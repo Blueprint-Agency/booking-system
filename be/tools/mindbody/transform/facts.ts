@@ -192,7 +192,7 @@ export function reportFacts(
     everySold,
     classWindow: cancellationWindow(r.cancellations),
     paymentMethods,
-    workshops: workshopFacts(r, asOf),
+    workshops: workshopFacts(r, asOf, PT),
   }
 }
 
@@ -230,9 +230,9 @@ function titleOfRun(descriptions: string[]): string | null {
   return title.split(' ').length >= 2 ? title : null
 }
 
-function workshopFacts(given: MindbodyReports, asOf: CalendarDate): WorkshopFact[] {
+function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): WorkshopFact[] {
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
-  const onRoster = rosterWorkshopNames(given, asOf)
+  const onRoster = rosterWorkshopNames(given, asOf, pt)
   const r = withRosterWorkshops(given, [...onRoster].map(([category, classNames]) => ({ category, classNames })), asOf)
   const today = dayNumber(asOf)
   const spelled = new Map<string, string>()
@@ -334,7 +334,7 @@ function workshopFacts(given: MindbodyReports, asOf: CalendarDate): WorkshopFact
       days: new Set(days.map(s => `${dayNumber(s.date)} ${s.start.hour}:${s.start.minute}`)).size,
       capacity: Math.max(mostInARun, holders.size),
       tiers,
-      classNames: onRoster.get(k) ?? [],
+      classNames: onRoster.get(spelled.get(k)!) ?? [],
     }
   })
 }
