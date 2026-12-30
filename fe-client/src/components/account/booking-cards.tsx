@@ -49,6 +49,7 @@ import {
   ptCancelPrompt,
 } from "@/lib/cancellation-copy";
 import { formatClassTime, formatDate, formatPlainDate } from "@/lib/studio-time";
+import { workshopBookingWhen } from "@/lib/workshop-dates";
 
 /** What a cancelled booking's read sends of its cancellation: the server's own lines. */
 interface CancelledLines {
@@ -501,14 +502,6 @@ function PtCancel({
 
 // ── Workshop ─────────────────────────────────────────────────────────────────
 
-function workshopWhen(b: ApiWorkshopBooking, tz: string): string {
-  if (!b.starts_at) return "Dates to be announced";
-  if (b.ends_at && formatDate(tz, b.starts_at) !== formatDate(tz, b.ends_at)) {
-    return `${formatDate(tz, b.starts_at)} – ${formatDate(tz, b.ends_at)}`;
-  }
-  return b.ends_at ? timeRange(b.starts_at, b.ends_at, tz) : formatClassTime(tz, b.starts_at);
-}
-
 export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorkshopBooking; phase: BookingPhase }) {
   const tz = useStudioZone();
   const cancelled = b.state === "cancelled";
@@ -532,9 +525,9 @@ export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorksho
       stubTone={past ? "muted" : phase === "ongoing" ? "accent" : "default"}
       status={status}
       title={b.workshop_name}
-      when={workshopWhen(b, tz)}
+      when={workshopBookingWhen(b, tz)}
       chips={[b.tier_name && { icon: Tag, label: b.tier_name }, b.location && { icon: MapPin, label: b.location.name }]}
-      qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopWhen(b, tz)} · ${b.code}` }}
+      qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopBookingWhen(b, tz)} · ${b.code}` }}
       code={past ? null : b.code}
       open={{ label: `Workshop: ${b.workshop_name}`, href: `/workshops/${b.workshop_id}` }}
     >
