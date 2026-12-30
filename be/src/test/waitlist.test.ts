@@ -663,6 +663,30 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal((await movedMails(second)).length, 2)
   })
 
+  test('WTL-61 a member blocked or removed while in line is not emailed that the class moved; the rest of the line is', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
+    const [blocked, removed, waiting] = [await member(one), await member(one), await member(one)]
+    for (const who of [blocked, removed, waiting]) await joined(who, classId)
+    await harness.db.update(schema.clients).set({ status: 'suspended' }).where(eq(schema.clients.id, blocked.clientId))
+    await harness.db.update(schema.clients).set({ deletedAt: new Date() }).where(eq(schema.clients.id, removed.clientId))
+    const [cls] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
+    const moved = await send('PATCH', `/portal/admin/schedule/classes/${classId}`, one.admin.headers, {
+      starts_at: new Date(cls!.startsAt.getTime() + 6 * HOUR).toISOString(),
+      ends_at: new Date(cls!.endsAt.getTime() + 6 * HOUR).toISOString(),
+    })
+    assert.equal(moved.status, 200, JSON.stringify(moved.body))
+    const told = await harness.db
+      .select({ to: schema.emailLog.recipientEmail })
+      .from(schema.emailLog)
+      .where(
+        and(
+          eq(schema.emailLog.templateSlug, 'class_changed'),
+          inArray(schema.emailLog.recipientEmail, [blocked.email, removed.email, waiting.email]),
+        ),
+      )
+    assert.deepEqual(told.map(m => m.to), [waiting.email])
+  })
+
   test('WTL-10 two cancels at once with one member waiting book them exactly once', async () => {
     const { classId, seated } = await fullClass(one, { online: 2, waitlist: 3 })
     const waiter = await member(one)

@@ -710,6 +710,41 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.equal((await cancel(adminAtOne, 'admin', empty)).status, 200)
   })
 
+  test('CXL-85 cancelling anyway holds for the number staff were shown: with more checked in since, it is refused again with the new number, and the body is judged', async () => {
+    for (const audience of ['admin', 'instructor'] as const) {
+      const actor = audience === 'admin' ? adminAtOne : teacherAtOne
+      const classId = await addClass(one, 5 * MINUTE, teacherAtOne)
+      const cancel = async (body: Record<string, unknown>) => {
+        const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/cancel`, {
+          method: 'POST',
+          headers: { ...actor.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...(audience === 'instructor' ? { reason: 'The aircon broke' } : {}), ...body }),
+        })
+        return { status: res.status, body: (await res.json()) as any }
+      }
+      const first = await book(await member(one, `First ${audience}`), classId)
+      const later = await book(await member(one, `Later ${audience}`), classId)
+      await moveClass(classId, -20 * MINUTE)
+      assert.equal((await tick(adminAtOne, first.bookingId, true)).status, 200)
+      assert.equal((await cancel({})).body.checked_in, 1)
+
+      assert.equal((await tick(adminAtOne, later.bookingId, true)).status, 200)
+      const again = await cancel({ allow_checked_in: true, checked_in: 1 })
+      assert.equal(again.status, 409, JSON.stringify(again.body))
+      assert.equal(again.body.error, 'class_has_check_ins')
+      assert.equal(again.body.checked_in, 2)
+      assert.equal((await bookingRow(first.bookingId)).state, 'confirmed')
+
+      for (const bad of [{ allow_checked_in: 'yes' }, { allow_checked_in: true, checked_in: -1 }]) {
+        assert.equal((await cancel(bad)).status, 400, JSON.stringify(bad))
+      }
+
+      const done = await cancel({ allow_checked_in: true, checked_in: 2 })
+      assert.equal(done.status, 200, JSON.stringify(done.body))
+      assert.equal(done.body.refunded_count, 2)
+    }
+  })
+
   test("CHK-20 another studio's code resolves to nothing, and touches nothing", async () => {
     const ivy = await member(one, 'Ivy Elsewhere')
     const { bookingId, qrToken, code } = await book(ivy, await addClass(one, 5 * MINUTE, teacherAtOne))

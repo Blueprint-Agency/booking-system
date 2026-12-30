@@ -49,6 +49,11 @@ interface CancelClassInput {
    * credits back, and the class owes no Instructor Pay.
    */
   allowCheckedIn?: boolean
+  /**
+   * How many they were told: more checked in since is asked about again. Left
+   * out, `allowCheckedIn` holds for any number.
+   */
+  checkedInShown?: number
 }
 
 interface CancelClassResult {
@@ -131,7 +136,8 @@ export async function cancelClassInTx(
     )
     .for('update')
   const checkedInCount = confirmed.filter(bk => bk.checkInState === 'attended').length
-  if (state === 'ongoing' && checkedInCount > 0 && !input.allowCheckedIn) {
+  const acknowledged = input.allowCheckedIn ? (input.checkedInShown ?? checkedInCount) : 0
+  if (state === 'ongoing' && checkedInCount > acknowledged) {
     throw new ConflictError('class_has_check_ins', {
       message:
         `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} checked in to this class. ` +
