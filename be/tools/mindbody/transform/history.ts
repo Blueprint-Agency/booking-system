@@ -482,7 +482,9 @@ export function mapHistory(input: {
   for (const c of input.cancellations) {
     if (c.method !== 'late' || !c.start) continue
     const key = `${personKey(c.client)} ${instant(c.date, c.start).toISOString()}`
-    const self = personKey(c.cancelledBy) === personKey(c.client) || /^client$/i.test(c.cancelledBy) || /classpass/i.test(c.cancelledBy)
+    // Mindbody cuts Cancelled By to 18 characters, and the client's own name beside it is whole.
+    const cutShort = c.cancelledBy.length >= 17 && c.client.toLowerCase().startsWith(c.cancelledBy.toLowerCase())
+    const self = cutShort || personKey(c.cancelledBy) === personKey(c.client) || /^client$/i.test(c.cancelledBy) || /classpass/i.test(c.cancelledBy)
     const by: 'client' | 'admin' = self ? 'client' : 'admin'
     const at = zonedToInstant(c.cancelledAt, tz)
     const had = lateCancels.get(key)

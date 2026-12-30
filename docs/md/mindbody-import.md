@@ -153,9 +153,11 @@ date range is computed from the run date:
 | Sales (Detail, Accrual; Reports → Sales), one `.xlsx` | history cutoff → today: each sale's payment method |
 | Class Waitlists (scraped: no report has it), one `.xlsx` | every class after the download on the Staff Schedule above: who waits on it, in order |
 
-Birthdays, addresses, emergency contacts, client notes and waiver status are in **no** Mindbody
-report: they come, if at all, from a client data export requested from Mindbody, by hand. The
-transform does not read them.
+A birthday comes across from Schedule at a Glance or Retention Management, where a member has a real
+one (`1/1/1900` is Mindbody's blank). An address is in the Mailing List and is **not** imported: the
+platform keeps one only as Billing details, which the member confirms, so the preflight counts them.
+Emergency contacts, client notes and waiver status are in **no** report: they come, if at all, from a
+client data export requested from Mindbody, by hand. The transform does not read them.
 
 **Sales: how each sale was paid.** None of the Clients or Staff reports records a sale's payment
 method. Reports → Sales → **Sales** (`/Report/Sales/Sales`) does, and the download fetches it as
@@ -374,9 +376,10 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   here runs forever: it does not come across, and is listed in the preflight instead of vanishing.
   Visits Remaining leaves some live purchases out altogether (a plan started the day before the
   download, one bought to start later) that Pricing Option Expirations still has: a live
-  purchase of something the member holds nothing of in Visits Remaining comes across from that
+  purchase of something the member holds nothing **live** of in Visits Remaining comes across from that
   register instead, its credits all counted as booked ahead so the imported bookings settle its
-  balance. A holding filed under a `workshopCategories` service category is a place on a workshop
+  balance. Where members share the register row's name and phone, the client id on its sale, at its
+  own price, says whose it is. A holding filed under a `workshopCategories` service category is a place on a workshop
   or retreat, never a package, even where the catalogue did not skip its option: it is listed in
   the preflight, never a package beside a member's plan.
 - **When a live package was sold.** Finance files a package's money on `purchased_at`, so a live
@@ -397,11 +400,18 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   a sale counted twice does not agree with itself. Such a month is marked **WRONG** in the preflight,
   and `verify` fails on it even where the studio matches its archive. A large "Left out" or "No sale
   found" is not a failure, but read it: each is itemised in the preflight.
-- **Lengths nobody confirmed.** Where the reports give an option no length, `fill` writes the answers'
-  `defaults`, and it then reads like any other. The preflight names every package whose length no
-  purchase in Mindbody ever ran, with the length Mindbody most often gave it. Settle those on sale
-  before the import. It also counts members with no creation date, who are shown as joined on the
-  download day.
+- **Terms nobody confirmed.** Where the reports give an option no length or number of credits, `fill`
+  writes the answers' `defaults`, and they then read like any other. The preflight names every package
+  whose length no purchase in Mindbody ever ran, with the length Mindbody most often gave it, and every
+  one whose credits no report shows. Settle those on sale before the import. It also counts members
+  with no creation date, who are shown as joined on the download day.
+- **Retired options.** Mindbody drops an option the studio stopped selling from Pricing Option
+  Expirations, but not from Visits Remaining or the sales. `fill` adds each as a `legacy` entry, never
+  on sale, with the terms it was held on, so its sales and the visits it paid for come across. One only
+  the sales know is added where a visit was paid from it or its name says it is a package. One held
+  under a `workshopCategories` category is `skip`. So an older config has to be filled again.
+- **A client id Mindbody replaced.** Big Spenders can link a sale to an id no member has. The Sales
+  report's Client ID for that same sale number then says whose it is, and the preflight counts them.
 - **The timetable to come** is every class on the all-teachers Staff Schedule ("Scheduled")
   that starts after `asOf`, whether or not anybody booked it. Its Class Type, Room and Location
   are matched through the config (`classTypes[].mindbodyNames`, `rooms[].mindbodyNames`,
@@ -509,6 +519,14 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   and not a Manual Payroll Entry, so Instructor Pay adds up to the same total. `verify` counts a
   workshop's pay on its first day, as Payroll does, and names a past attendee lost on the way in
   by member and by workshop.
+- **A past workshop the Staff Schedule has dropped** takes its days, and who came, from Schedule at a
+  Glance (`transform/roster-workshops.ts`), by the class names in the entry's `classNames`. `fill`
+  proposes one only where it can be nothing else: the class is on no other report, is not PT, and the
+  members on it are exactly those who hold a place under the category.
+- **Money against a workshop that does not come across** opens the preflight, as **DECIDE FIRST**:
+  what was sold and what was returned, for an entry with `migrate: false` or one with no day to
+  import. A retreat whose every place was given back has no holding left, so its sales are found by
+  its name. `transform` prints the same lines. Whether to bring it is the studio's decision.
 - Every Workshop seats at least its confirmed places: `capacity_online` is raised to that count
   where the config's is lower. A Workshop still to come whose capacity is its places is sold out to
   members until an admin raises it.
@@ -684,11 +702,14 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   purchase's price rather than the report's combined total.
 - Balances are Mindbody's Unbooked. Credits Mindbody set aside for future bookings that do not
   come across (the roster was not downloaded far enough ahead) are given back to the member's
-  package and named in the preflight, rather than lost.
+  package and named in the preflight, rather than lost. A credit a visit yesterday or today used is
+  not one of them: Mindbody takes it off Unbooked at once and off Remaining only overnight.
 - Phones are stored E.164 (`+65…`), as the member sign-up writes them, formatted with the
   member's Country in the Mailing List (`defaultCountry` where it is blank). Mindbody's dummy
-  phone is empty; a number that cannot be formatted is imported empty and listed in the
-  preflight. Proposed Validity counts both the activation and the expiry day. The transform can be pointed at the whole download
+  phone is empty. A number that Country does not fit is read as another country's only where it can be
+  nothing else (a Singapore number on a profile left at Mindbody's default Country, a foreign mobile
+  with its code and no `+`), and each is listed with what it became. Any other number that cannot be
+  formatted is imported empty and listed in the preflight. Proposed Validity counts both the activation and the expiry day. The transform can be pointed at the whole download
   folder: every other report and view in it is left alone.
 - `starter` names the Locations what the timetable calls them (oldest first, matched to the
   numbers Retention Management prints) and proposes each Room at the Location it holds most

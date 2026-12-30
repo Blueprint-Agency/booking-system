@@ -1797,7 +1797,19 @@ test('history: a late cancel carries its real time and who made it, from the Can
   assert.equal(frank.row.source, 'admin', 'the studio cancelled it')
   assert.equal(frank.row.cancelled_by_staff_id, frank.frankId, 'and it says who')
   assert.equal(run([cancel('Front Desk Login', day(2026, 7, 6, 18, 0))]).row.cancelled_by_staff_id, null, 'nobody coming across by that name')
-  assert.equal(run([cancel('_ClassPass API', day(2026, 7, 6, 18, 0))]).row.source, 'client', 'ClassPass, on the member s behalf')
+  // A long name, cut to 18 characters in the one column and whole in the other, is still the member's.
+  const long = { firstName: 'Jane Marguerite', lastName: 'Doe-Winterbourne' }
+  const { archive: cut } = mapStudio(
+    {
+      ...reports,
+      members: reports.members.map(m => (m.id === '100000001' ? { ...m, ...long } : m)),
+      cancellations: [{ ...cancel('Jane Marguerite Do', day(2026, 7, 6, 18, 0)), client: 'Jane Marguerite Doe-Winterbourne' }],
+    },
+    validateConfig(withHistory()),
+    TENANT,
+  )
+  assert.deepEqual(cut.rows.cancellations!.filter(c => c.cancelled_at === '2026-07-06T10:00:00.000Z').map(c => c.source), ['client'])
+  assert.equal(run([cancel('_ClassPass API',day(2026, 7, 6, 18, 0))]).row.source, 'client', 'ClassPass, on the member s behalf')
   assert.equal(run([]).row.cancelled_at, '2026-07-06T11:00:00.000Z', 'no report: dated at the class s start, as before')
 })
 

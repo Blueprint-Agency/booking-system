@@ -73,7 +73,7 @@ test('a visit whose time is written to the second is read, and named where no cl
   const rows = readAttendance(
     table([
       ['Date', 'Time', 'Type', 'Staff', 'Client ID', 'Pricing Option', 'Staff Paid', 'Late Cancel', 'No-show'],
-      ['46212','4:26:49 pm', 'Arrival', '', JANE, 'n/a', 'Yes', 'No', 'No'],
+      ['46213', '4:26:49 pm', 'Arrival', '', JANE, 'n/a', 'Yes', 'No', 'No'],
     ]),
   )
   assert.deepEqual(rows.map((r: AttendanceRow) => [r.description, r.start]), [['Arrival', { hour: 16, minute: 26 }]])
