@@ -420,6 +420,24 @@ portal). The backfill copies the studio's name, prefix and details onto each Rec
 when it runs, the same as a live sale. Receipts are never rewritten, so details set later reach only
 later Receipts.
 
+### The Finance as-sold release: migrations 0163 and 0164 (one-off)
+
+**Deploy it at a quiet hour**, to staging and to production. Three reasons:
+
+- 0163 alters `client_packages`, `purchases` and `stripe_payments`, and they stay locked until 0164's
+  backfill has finished: the migrator runs everything pending in one transaction. Requests that read
+  them wait that long.
+- It waits at most 5 seconds for each lock. **Timed out, the deploy stops there**: every migration
+  in that run is undone, the step exits non-zero before the smoke test and the swap, and the old
+  server goes on serving the old schema. Nothing retries it. Run the deploy again.
+- The old server serves on for a minute or so after the backfill. An Add-On staff attach, correct or
+  remove in that minute, between the migration and the swap, is written the old way and **is not
+  backfilled**. Ask the studios to leave Add-Ons alone until the deploy is done.
+
+**Never run 0164 again by hand**, for those edits or anything else. Run twice on the same rows it changes
+nothing, but it reads history as the old server wrote it, and the new server writes sales of its own. An
+Add-On edited in that minute is for a developer to put right, plan by plan.
+
 ### New Stripe events on endpoints that already exist (one-off)
 
 A studio's webhook endpoint is made with the events the handler acts on that day
@@ -686,7 +704,7 @@ The URL is the studio's own because its account signs with its own secret and th
 **Rolling out #293 (the platform account stops being used).** Before the deploy: confirm production has no payments recorded against the platform account (`stripe_payments.provider_account_id IS NULL` — the platform's live account was never activated, so there should be none; staging's are test payments and may be abandoned), and enter each selling studio's own credentials **first** — the moment it ships, a studio without them stops taking online payments. After the deploy: delete `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` from both GitHub Environments, and delete the platform account's webhook endpoints in the Stripe dashboard. A payment still recorded against the platform account is refused a Refund in the app (`payment_on_platform_account`) and has to be refunded from the Stripe dashboard.
 
 
-**Env changes must update `.github/workflows/deploy-be.yml`** whenever a BE env var is added, renamed, or removed. The workflow's required-settings comment block AND the `echo "FOO=..."` lines that write `.env.booking-be` must both match `be/src/env.ts` exactly — and `be/.env.example` should reflect the same shape, and the [Secret rotation](#secret-rotation) table should gain its row. Forgetting any of these makes prod boot fail Zod validation or silently miss a value. Same rule applies to fe-client/fe-portal env: if you add a `NEXT_PUBLIC_*` var, remember it also has to be set in the Vercel project dashboard.
+**Env changes must update `.github/workflows/deploy-be.yml`** whenever a BE env var is added, renamed, or removed. The workflow's required-settings comment block AND the `echo "FOO=..."` lines that write `.env.booking-be` must both match `be/src/env.ts` exactly, save the three no deployment sets: `DEV_MAIL_ALLOWLIST`, which only a developer's machine reads ([`mail-identity.md`](./mail-identity.md)), and `RUN_JOBS` and `STRIPE_API_URL` (listed below) — and `be/.env.example` should reflect the same shape, and the [Secret rotation](#secret-rotation) table should gain its row. Forgetting any of these makes prod boot fail Zod validation or silently miss a value. Same rule applies to fe-client/fe-portal env: if you add a `NEXT_PUBLIC_*` var, remember it also has to be set in the Vercel project dashboard.
 
 ### Secret rotation
 
