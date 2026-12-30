@@ -656,7 +656,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
   }
   schedule.notes.push(...packages.notes)
   if (config.studio.logoUrl && inAnotherTenantsFolder(tenantId, config.studio.logoUrl)) {
-    schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import leaves it out — upload it on this studio\'s Business details page')
+    schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import copies it into this studio\'s own folder (a replace keeps a logo the studio already has). If the import says it could not, upload it by hand on the Business details page')
   }
 
   /* ── Workshops and retreats, to come and held, and who has a place (`./workshops.ts`) ── */

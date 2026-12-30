@@ -833,7 +833,7 @@ describe('moving a studio between deployments', () => {
     assert.equal(settings?.waiver_text, 'The studio’s own words.')
   })
 
-  test('TEN-149 a studio copied beside its source leaves the source’s uploaded logo behind, and keeps it restored in place', options, async () => {
+  test('TEN-149 a studio copied beside its source never points at the source’s logo file where it cannot be copied, and keeps it restored in place', options, async () => {
     const source = await studioWithData(`logosrc-${Date.now()}`)
     const uploaded = `https://cdn.example.test/t/${source}/branding/logo-1.png`
     await harness.db.execute(sql`UPDATE tenant_settings SET logo_url = ${uploaded} WHERE tenant_id = ${source}`)

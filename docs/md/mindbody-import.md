@@ -33,7 +33,7 @@ the freeze — decisions 11 and 12 are fixed **in Mindbody**, so they have to be
 
 | # | Decision | What the studio provides | Default if they have no view |
 |---|---|---|---|
-| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`). Optionally its Business details, which its Receipts print (`answers.json` `studio.businessDetails`: `businessName`, `registrationNumber`, `address`, `footer`, `receiptPrefix`), and its logo (`studio.logoUrl`: where the picture is hosted). Both are read by a first import only: a **replace** keeps what the studio has, so change them on the portal's Business details page | — (required); a Business detail or logo not given leaves the studio's own as it is |
+| 1 | Studio identity | Slug, display name, timezone, owner's admin email, and anyone else who runs the portal from day one (`studio.admins`). Optionally its Business details, which its Receipts print (`answers.json` `studio.businessDetails`: `businessName`, `registrationNumber`, `address`, `footer`, `receiptPrefix`), and its logo (`studio.logoUrl`: where the picture is hosted). Business details are read by a first import only, and the logo also by a **replace** of a studio with none: otherwise a replace keeps what the studio has, so change them on the portal's Business details page | — (required); a Business detail or logo not given leaves the studio's own as it is |
 | 2 | Locations | Name, address, phone for each | — (required) |
 | 3 | Rooms | Which Mindbody room spellings are one Room; capacity of each; which "rooms" are really off-site venues | Off-site venues dropped from Rooms |
 | 4 | Class capacity | Seats per class, per Room, with exceptions per class name | Room capacity |
@@ -656,7 +656,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   them from the portal's staff page, which extends the link.
 - The import keeps the Tenant's branding. The archive says nothing of a theme, copy or mail-from,
   and whatever the super portal gave the Tenant stays. A first import writes the display name,
-  reply-to, logo and Business details the config gives; a replace writes none of them.
+  reply-to, logo and Business details the config gives; a replace writes none of them, except the
+  logo where the studio has none.
 - The email links are built from the config's `originPatterns`. A config whose patterns name
   `localhost` (or `127.x`) is refused unless `transform` is given `--local`, so a zip built
   with the local config cannot reach staging or production with links to the operator's machine.
@@ -665,8 +666,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   many cancels were on the wrong side of it; with no early or no late self-cancel, the config's
   own value stands. `studio.mailReplyTo`, `studio.emailFooter`,
   `studio.logoUrl` and `studio.businessDetails` come from `answers.json`. A logo uploaded
-  in the portal is one Tenant's file: an import into another Tenant (staging, a new studio) leaves
-  it out, the preflight says so, and it is uploaded there by hand.
+  in the portal is one Tenant's file, gone when that Tenant is deleted: an import into another Tenant
+  (staging, a new studio) copies the picture into that Tenant's own folder
+  (`services/tenants/logo.ts`). It is read from the backend's own bucket, never fetched from an
+  address, so it works between environments that share one: staging and production do
+  (`deployment.md`). Where the address is not on this backend's `R2_PUBLIC_URL`, or storage is not
+  set up or fails, the import goes ahead and its summary says to upload the logo by hand.
 - Same reports + same config + same Tenant id → the same zip, byte for byte. Row ids are
   UUID v5 of the Tenant id and the Mindbody key; invitation tokens are keyed by the config's
   `secret`, which `starter` writes once at random.
@@ -808,7 +813,7 @@ rehearsal passed and the preflight has been answered.
    keeps it, and their second factor; a person new in this build gets a login with no password, as
    on a first import. **Anyone not in the new build loses their login on the Tenant** — an account
    registered on it by hand for a test included — with its password and sessions.
-   Branding, settings, payment account, PayNow settings, ClassPass address and status are left as they were: a replace never opens a
+   Branding, settings, payment account, PayNow settings, ClassPass address and status are left as they were (a studio with no logo takes the archive's): a replace never opens a
    suspended Tenant, so reactivate it by hand if that is the next step. From a script, the same
    is `POST /api/v1/platform/tenants/<id>/import` with `mode=replace` and `confirm_slug=<slug>`
    beside the `archive` file.
