@@ -579,6 +579,51 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal((await promotedMails(waiter)).length, 0)
   })
 
+  test('CUS-47 permanently deleting a member holds no class while the payment provider is asked to forget them, and goes through when the provider fails', async () => {
+    const stripeFake = await import('./stripe-fake')
+    const stripe = stripeFake.installStripeFake()
+    stripe.ownAccount(one)
+    const other = postgres(TEST_DATABASE_URL!, { max: 1 })
+    try {
+      for (const provider of ['answers', 'fails'] as const) {
+        const { classId, seated } = await fullClass(one, { online: 1, waitlist: 2 })
+        const { who } = seated[0]!
+        const waiter = await member(one)
+        await joined(waiter, classId)
+        const customerId = `cus_waitlist_${provider}_${run}`
+        await harness.db.insert(schema.paymentCustomers).values({
+          tenantId: one.id,
+          clientId: who.clientId,
+          providerAccountId: stripeFake.ownAccountId(one),
+          customerId,
+        })
+        let classFree: boolean | undefined
+        stripe.reply('customers.del', async () => {
+          classFree = await other`select 1 from classes where id = ${classId} for update nowait`.then(
+            () => true,
+            () => false,
+          )
+          if (provider === 'fails') throw new Error('the provider is down')
+          return { id: customerId, deleted: true }
+        })
+
+        const res = await send('DELETE', `/portal/admin/clients/${who.clientId}/permanently`, one.admin.headers)
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        assert.equal(classFree, true, 'another booking of the class need not wait for the provider')
+        assert.deepEqual(stripe.callsTo('customers.del').at(-1)!.args, [customerId])
+        assert.equal((await harness.db.select().from(schema.clients).where(eq(schema.clients.id, who.clientId))).length, 0)
+        assert.equal((await confirmedOn(waiter, classId)).length, 1, 'their seat went to the line')
+      }
+    } finally {
+      stripe.restore()
+      await other.end()
+      // The packages stay as the studio's accounts, nobody's now.
+      await harness.db.execute(
+        sql`DELETE FROM client_packages WHERE client_id IS NULL AND source_class_package_id = ${one.classPackageId}`,
+      )
+    }
+  })
+
   test('WTL-59 a member in line is emailed once when the class moves, and told they can leave the line; one the same save books is told of the booking alone', async () => {
     const { classId } = await fullClass(one, { online: 1, waitlist: 5 })
     const [head, second, gone] = [await member(one), await member(one), await member(one)]

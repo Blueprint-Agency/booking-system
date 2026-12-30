@@ -130,30 +130,34 @@ export async function deleteMemberPermanently(input: {
   const key = { clientId: member.id, authUserId: member.authUserId, email: member.email }
   const erased = { ...key, name: member.name, phone: member.phone }
 
-  await endClientSessionsAt(db, tenantId, member.authUserId)
-
-  // First, while a refusal costs nothing outside the database.
-  const unnamedCancels = await cancelWhatIsStillToCome(tenantId, member.id, input.actorStaffId)
-
   // Their record at the payment provider, and the cards kept against it.
+  //
+  // **Before anything is locked.** The cancels below hold every class and
+  // private session the member was on until the request commits, and a provider
+  // slow to answer would hold everyone else booking them up with it.
   //
   // **Before the rows go, because the rows are how it is found.** Once
   // `payment_customers` is deleted there is nothing left that knows the member
   // was ever a Customer, and their cards would sit at the provider forever with
   // no way to reach them.
   //
-  // What that ordering costs: a transaction that rolls back after this point
-  // restores rows that now point at Customers the provider has deleted. That is
+  // What that ordering costs: a transaction that rolls back after this point,
+  // a cancel below refused included, keeps rows that now point at Customers the
+  // provider has deleted. That is
   // survivable rather than fatal — `createSessionSurvivingStaleCustomer` drops
   // a dead pointer on the next checkout and makes a fresh Customer — so the
-  // member loses their saved cards and nothing else. Against that, the other
-  // ordering risks a deleted member's cards being left at a third party with
-  // nothing pointing at them, which no later run could find or clean up.
+  // member loses their saved cards and nothing else. Against that, forgetting
+  // them after the commit risks a deleted member's cards being left at a third
+  // party with nothing pointing at them, should the server stop in between,
+  // which no later run could find or clean up.
   //
   // It never throws, including on its own read: a provider that is down, or a
   // query that fails, must not block a deletion the member asked for. Failures
   // are logged with the ids needed to finish by hand.
   await forgetProviderCustomers(tenantId, member.id)
+
+  await endClientSessionsAt(db, tenantId, member.authUserId)
+  const unnamedCancels = await cancelWhatIsStillToCome(tenantId, member.id, input.actorStaffId)
 
   // Before the loop takes the bookings: a workshop ticket with no Purchase gets
   // one, so its money has an accounts row to be kept on.
