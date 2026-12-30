@@ -1783,15 +1783,20 @@ test('history: a late cancel carries its real time and who made it, from the Can
     method: 'late',
   })
   const run = (cancellations: ReturnType<typeof cancel>[]) => {
-    const { archive } = mapStudio({ ...reports, cancellations }, validateConfig(withHistory()), TENANT)
+    const { archive, ids } = mapStudio({ ...reports, cancellations }, validateConfig(withHistory()), TENANT)
+    const frankId = ids.staff_users!['Frank Front']
     const row = archive.rows.cancellations!.find(c => c.client_id === archive.rows.clients!.find(m => m.email === 'jane.doe@example.test')!.id)!
     const booking = archive.rows.bookings!.find(b => b.id === row.booking_id)!
-    return { row, booking }
+    return { row, booking, frankId }
   }
   const self = run([cancel('Jane Doe', day(2026, 7, 6, 17, 30))])
   assert.deepEqual([self.row.cancelled_at, self.row.source, self.booking.cancelled_at], ['2026-07-06T09:30:00.000Z', 'client', '2026-07-06T09:30:00.000Z'])
   assert.ok(String(self.booking.booked_at) <= String(self.booking.cancelled_at), 'never cancelled before it was booked')
-  assert.equal(run([cancel('Frank Front', day(2026, 7, 6, 18, 0))]).row.source, 'admin', 'the studio cancelled it')
+  assert.equal(self.row.cancelled_by_staff_id, null, 'a member s own cancel names no staff')
+  const frank = run([cancel('Frank Front', day(2026, 7, 6, 18, 0))])
+  assert.equal(frank.row.source, 'admin', 'the studio cancelled it')
+  assert.equal(frank.row.cancelled_by_staff_id, frank.frankId, 'and it says who')
+  assert.equal(run([cancel('Front Desk Login', day(2026, 7, 6, 18, 0))]).row.cancelled_by_staff_id, null, 'nobody coming across by that name')
   assert.equal(run([cancel('_ClassPass API', day(2026, 7, 6, 18, 0))]).row.source, 'client', 'ClassPass, on the member s behalf')
   assert.equal(run([]).row.cancelled_at, '2026-07-06T11:00:00.000Z', 'no report: dated at the class s start, as before')
 })

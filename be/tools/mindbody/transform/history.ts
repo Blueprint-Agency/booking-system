@@ -455,6 +455,8 @@ export function mapHistory(input: {
   const unplaced = new Map<string, number>()
   /** Seats on a class that has been and gone that the studio never marked either way. */
   const unmarked = new Map<string, number>()
+  /** Rows saying a member came to a class they are already on as having come. */
+  let cameTwice = 0
 
   /**
    * A late cancel inside the current cap cycle is written as the *studio's*
@@ -567,6 +569,8 @@ export function mapHistory(input: {
         client_id: ids.clients![args.clientId],
         kind: args.kind,
         source: sourceOf(new Date(cancelledAt), cancel?.by ?? 'client'),
+        // Null for the member's own, and for a front-desk login that is nobody coming across.
+        cancelled_by_staff_id: cancel?.staffId ?? null,
         // Late by definition, and nothing was given back for it.
         was_within_window: false,
         was_within_cap: true,
@@ -647,7 +651,11 @@ export function mapHistory(input: {
     }
     const seats = seated.get(cls.id) ?? new Set<string>()
     seated.set(cls.id, seats)
-    if (seats.has(v.clientId)) continue
+    if (seats.has(v.clientId)) {
+      // The strongest row was taken first, so a second that came says the first did too.
+      if (outcome === 'attended') cameTwice++
+      continue
+    }
     seats.add(v.clientId)
     if (outcome === 'booked') count(unmarked, v.status || '(blank)')
     settle({
@@ -660,6 +668,11 @@ export function mapHistory(input: {
       on: cls.date,
       startsAt: instant(cls.date, cls.start),
     })
+  }
+  if (cameTwice > 0) {
+    notes.push(
+      `history: ${cameTwice} visit(s) are a second row for a member already on the class as having come (a guest, or signed in twice): the platform holds one place per member, so they are not in the attendance count`,
+    )
   }
   listed(unplaced, (w, n) => `history: ${n} visit(s) on ${w}, which is not among the classes that came across`)
   // The seat was real and comes across, but nobody was ever marked present or

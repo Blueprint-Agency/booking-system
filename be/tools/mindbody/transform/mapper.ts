@@ -17,6 +17,7 @@ import type {
   AccountBalanceRow,
   AttendanceRow,
   AutopayRow,
+  BirthdayRow,
   CancellationRow,
   GroupCancellationRow,
   HoldingRow,
@@ -108,6 +109,10 @@ export type MindbodyReports = {
   salesByMonth?: Record<string, SaleTotals> | null
   /** Sale number → the client id the Sales report gives it: who bought a sale Big Spenders links to an id no member has. */
   saleClients?: Record<string, string> | null
+  /** Members' birthdays, wherever a report gives one. */
+  birthdays?: BirthdayRow[]
+  /** How many members have an address, which is not imported. */
+  addresses?: number
 }
 
 export type Preflight = {
@@ -397,6 +402,16 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     preflight.sharedEmails.push({ email, keeper: { id: keeper.id, name: memberName(keeper) }, others })
   }
 
+  // One day per member, or none: two reports that disagree leave no way to say
+  // which is right, and a member born last year is a slip at the front desk.
+  const birthdays = new Map<string, Set<string>>()
+  for (const b of reports.birthdays ?? []) birthdays.set(b.clientId, (birthdays.get(b.clientId) ?? new Set()).add(b.birthday))
+  const lastYear = `${localDateOf(asOf, tz).year - 1}-01-01`
+  const born = (id: string) => {
+    const [day, ...others] = birthdays.get(id) ?? []
+    return day !== undefined && others.length === 0 && day < lastYear ? day : null
+  }
+
   const clients: Row[] = reports.members.map(m => {
     const joined = joinedOn(m.id)
     // Dialled from the country the member lives in; one that cannot be is none, and listed.
@@ -414,6 +429,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
       phone: phone.phone,
       // Female or male where Retention Management has it; none, not a default, otherwise.
       gender: retention.get(m.id)?.gender ?? null,
+      dob: born(m.id),
       status: 'active',
       joined_at: joined ? instant(joined) : asOf.toISOString(),
     }
@@ -703,6 +719,20 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
   const unjoined = reports.members.filter(m => !joinedOn(m.id)).length
   if (unjoined > 0) {
     preflight.schedule.push(`members: ${unjoined} have no creation date in Mindbody's reports, so each is shown as joined on the download day`)
+  }
+
+  const withBirthday = reports.members.filter(m => birthdays.has(m.id))
+  const wrong = withBirthday.filter(m => born(m.id) === null).map(m => m.id).sort()
+  if (withBirthday.length > 0) {
+    preflight.schedule.push(
+      `members: ${withBirthday.length - wrong.length} came across with a birthday` +
+        (wrong.length > 0 ? `; ${wrong.length} more have one that cannot be right (this year or last, or two different ones), so came across with none: ${wrong.join(', ')}` : ''),
+    )
+  }
+  if (reports.addresses) {
+    preflight.schedule.push(
+      `members: ${reports.addresses} have an address in Mindbody, which is not imported: the platform keeps one only as Billing details, which the member confirms. Keep the Mailing List report if the studio wants them`,
+    )
   }
 
   const barcodeOf = new Map(Object.entries(ids.clients!).map(([barcode, clientId]) => [clientId, barcode]))

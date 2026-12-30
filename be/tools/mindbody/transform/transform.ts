@@ -21,6 +21,8 @@ import {
   readReferralTypes,
   readRetentionManagement,
   readRoster,
+  countAddresses,
+  readBirthdays,
   readSaleClients,
   readSaleMethods,
   readSalesByMonth,
@@ -29,6 +31,7 @@ import {
   readVisitsRemaining,
   readWaitlists,
 } from './readers'
+import { readHtmlTable } from './html-table'
 import { readXlsxTable } from './xlsx'
 
 /**
@@ -159,7 +162,12 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
   const payRatesFile = optional('payRates')
 
   const roster = []
-  for (const file of pick('roster')) roster.push(...readRoster(await workbook(file)))
+  const birthdays = readBirthdays(readHtmlTable(await one('retention')))
+  for (const file of pick('roster')) {
+    const rows = await workbook(file)
+    roster.push(...readRoster(rows))
+    birthdays.push(...readBirthdays(rows))
+  }
 
   /** Every file of a report a studio may not have downloaded at all. */
   const optionalSet = (kind: keyof typeof REPORTS) => files.filter(f => REPORTS[kind].test(path.basename(f)))
@@ -187,6 +195,8 @@ export async function readReports(dir: string): Promise<MindbodyReports> {
     members: readMemberList(await one('members')),
     referrals,
     retention: readRetentionManagement(await one('retention')),
+    birthdays,
+    addresses: countAddresses(await one('members')),
     membership: membershipFile ? readMembership(await workbook(membershipFile)) : [],
     phoneBook: readPhoneBook(await one('phoneBook')),
     holdings: readVisitsRemaining(await workbook(holdingsFile)),

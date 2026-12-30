@@ -82,7 +82,8 @@ export function excelTime(raw: string): ClockTime | null {
   return { hour: Math.floor(minutes / 60), minute: minutes % 60 }
 }
 
-const CLOCK = /^(\d{1,2}):(\d{2})\s*([ap]m)$/i
+/** Seconds are written only where nobody chose the time: a visit rung in at the front desk. */
+const CLOCK = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)$/i
 
 /** `11:15 am`, `1:45 PM`. */
 export function parseClock(raw: string): ClockTime | null {

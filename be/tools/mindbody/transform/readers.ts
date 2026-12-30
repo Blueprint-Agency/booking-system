@@ -106,6 +106,36 @@ export function readMemberList(html: string): MemberListRow[] {
   return out
 }
 
+/** How many members have an address in the member list. Counted for the preflight; none is imported. */
+export function countAddresses(html: string): number {
+  const rows = readHtmlTable(html)
+  const { at, columns } = header(rows, 'Member list (Mailing Lists)', ['Last name', 'First name', 'ID', 'Email'])
+  return dataRows(rows, at).filter(row => clientId(row, columns, 'ID') && /[\p{L}\p{N}]/u.test(cell(row, columns, 'Address'))).length
+}
+
+/* ── Birthdays: Schedule at a Glance and Retention Management ─────────────── */
+
+/** `birthday` is a `date` column's own form, `YYYY-MM-DD`. */
+export type BirthdayRow = { clientId: string; birthday: string }
+
+/**
+ * Every birthday a report with that column gives, one per row that has one. Both
+ * write it day first, and `1/1/1900` where nobody typed one.
+ */
+export function readBirthdays(rows: TableRow[]): BirthdayRow[] {
+  const at = rows.findIndex(row => row.cells.some(c => c.toLowerCase() === 'birthday'))
+  if (at < 0) return []
+  const columns: Columns = {}
+  rows[at]!.cells.forEach((c, i) => {
+    if (!(c.toLowerCase() in columns)) columns[c.toLowerCase()] = i
+  })
+  return dataRows(rows, at).flatMap(row => {
+    const id = clientId(row, columns, 'Client ID') ?? clientId(row, columns, 'ID')
+    const born = parseMindbodyDate(cell(row, columns, 'Birthday'), 'DM')
+    return id && born && born.year > 1900 ? [{ clientId: id, birthday: isoDay(born) }] : []
+  })
+}
+
 /* ── 01 Membership — New Version Detail: the Location a membership is held at ─ */
 
 export type MembershipRow = {
