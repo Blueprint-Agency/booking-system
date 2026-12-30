@@ -40,7 +40,8 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
 import { LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
-import { atLocalTime, localDay } from "@/lib/local-day";
+import { localDay } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { localClock } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import {
@@ -364,10 +365,8 @@ function ClassEditor({
     // A started class sends its instructors alone, so nothing else is judged.
     if (!started) {
       if (!date || !startTime || !endTime) return;
-      const startsAt = atLocalTime(timezone, date, startTime);
-      const endsAt = atLocalTime(timezone, date, endTime);
-      if (endsAt <= startsAt) {
-        setErr("End time must be after start time.");
+      if (!sessionTimes(timezone, { date, startTime, endTime }, filledFrom)) {
+        setErr(END_BEFORE_START);
         return;
       }
       const problem = capacityProblem(capacity) ?? packageRuleProblem(packageRule);
@@ -818,10 +817,8 @@ function PtEditor({
     if (!api) return;
     if (!mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    if (!sessionTimes(timezone, { date, startTime, endTime }, data)) {
+      setErr(END_BEFORE_START);
       return;
     }
     const badPay = payProblem([mainPay, ...supporting.map((s) => s.pay)]);
@@ -1222,10 +1219,8 @@ function CorporateEditor({
     if (!api) return;
     if (!clientName.trim() || !mainInstructorId || !locationId || !roomId) return;
     if (!date || !startTime || !endTime) return;
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    if (!sessionTimes(timezone, { date, startTime, endTime }, session)) {
+      setErr(END_BEFORE_START);
       return;
     }
     setSaving(true);

@@ -9,6 +9,7 @@ import type { ErrorCode } from "@/lib/error-codes";
 import type { PackageOption, StaffRole } from "@/lib/class-seats";
 import { formatDate } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { payOrNull, payProblem } from "@/lib/pay";
 import { scheduleErrorMessage } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
@@ -253,10 +254,12 @@ export function manualSessionBody(
   if (!f.locationId || !f.roomId) return "Pick a location and room.";
   if (role === "admin" && !f.instructorId) return "Pick an instructor.";
   if (!f.date) return "Pick a date.";
-  const startsAt = atLocalTime(f.timezone, f.date, f.startTime);
-  const endsAt = atLocalTime(f.timezone, f.date, f.endTime);
-  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) return "Pick a valid date and time.";
-  if (endsAt <= startsAt) return "End time must be after start time.";
+  if ([f.startTime, f.endTime].some((t) => Number.isNaN(atLocalTime(f.timezone, f.date, t).getTime()))) {
+    return "Pick a valid date and time.";
+  }
+  const times = sessionTimes(f.timezone, f);
+  if (!times) return END_BEFORE_START;
+  const { startsAt, endsAt } = times;
   const badPay = role === "admin" ? payProblem([f.pay]) : null;
   if (badPay) return badPay;
 

@@ -21,7 +21,7 @@ import {
 } from "@/lib/catalog";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { refusalMessage } from "@/lib/refusal-message";
-import { dayFromApi, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
+import { dayFromApi, dayTimesOk, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
@@ -362,7 +362,7 @@ export function WorkshopEditor({
       if (!d.date) return setError(`${label}: date is required.`);
       if (!d.startTime || !d.endTime)
         return setError(`${label}: start and end time are required.`);
-      if (d.endTime <= d.startTime)
+      if (!dayTimesOk(timezone, d))
         return setError(`${label}: end time must be after start time.`);
       if (d.capacity.onlineBooking < 1)
         return setError(`${label}: online booking capacity must be at least 1.`);

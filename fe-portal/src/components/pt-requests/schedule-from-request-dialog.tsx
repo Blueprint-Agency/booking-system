@@ -5,6 +5,7 @@ import { Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/compo
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
@@ -219,14 +220,13 @@ export function ScheduleFromRequestDialog({
       return;
     }
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+    if ([startTime, endTime].some((t) => Number.isNaN(atLocalTime(timezone, date, t).getTime()))) {
       setErr("Pick a valid date and time.");
       return;
     }
-    if (endsAt <= startsAt) {
-      setErr("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setErr(END_BEFORE_START);
       return;
     }
     setSaving(true);
@@ -236,8 +236,8 @@ export function ScheduleFromRequestDialog({
       const placeAndTime = {
         location_id: locationId,
         room_id: roomId,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+        starts_at: times.startsAt.toISOString(),
+        ends_at: times.endsAt.toISOString(),
         // Only with a time the member did not propose: a note typed and then
         // left behind by picking one of their slots is not sent.
         note: offProposal ? ptNoteOrNull(note) : null,

@@ -7,6 +7,7 @@
  */
 import type { WorkshopDay } from "@/types";
 import { atLocalTime } from "./local-day";
+import { sessionTimes } from "./session-times";
 import { daysBetween, localClock, localDate } from "./studio-time";
 
 export type WorkshopMode = "range" | "individual";
@@ -35,10 +36,20 @@ export function dayToApi(timezone: string, d: Pick<WorkshopDay, "date" | "startT
       return { starts_at: startsAt, ends_at: endsAt };
     }
   }
-  return {
-    starts_at: atLocalTime(timezone, d.date, d.startTime).toISOString(),
-    ends_at: atLocalTime(timezone, d.date, d.endTime).toISOString(),
+  // The editor has refused times with no reading already (`dayTimesOk`).
+  const times = dayTimes(timezone, d) ?? {
+    startsAt: atLocalTime(timezone, d.date, d.startTime),
+    endsAt: atLocalTime(timezone, d.date, d.endTime),
   };
+  return { starts_at: times.startsAt.toISOString(), ends_at: times.endsAt.toISOString() };
+}
+
+const dayTimes = (timezone: string, d: Pick<WorkshopDay, "date" | "startTime" | "endTime" | "stored">) =>
+  sessionTimes(timezone, d, d.stored && { starts_at: d.stored.startsAt, ends_at: d.stored.endsAt });
+
+/** Whether a form day's end can follow its start; true while a time is still blank. */
+export function dayTimesOk(timezone: string, d: Pick<WorkshopDay, "date" | "startTime" | "endTime" | "stored">): boolean {
+  return !d.date || !d.startTime || !d.endTime || dayTimes(timezone, d) !== null;
 }
 
 /** A stored day's instants as the form's date and times, on the studio's clock. */

@@ -51,6 +51,7 @@ import {
   type PackageRule,
 } from './package-rules'
 import {
+  END_OF_DAY,
   addDays,
   daysFrom,
   localDateOf,
@@ -159,7 +160,7 @@ export async function createSeries(
         roomId: input.roomId,
         weekday: input.weekday,
         startTime: input.startTime,
-        endTime: input.endTime,
+        endTime: endTimeToRow(input.endTime),
         capacityOnline: input.capacityOnline,
         capacityWaitlist: input.capacityWaitlist,
         capacityBuffer: input.capacityBuffer,
@@ -507,7 +508,7 @@ async function loadSeries(tenantId: string, seriesId: string, tx?: Tx): Promise<
     weekday: row.weekday as IsoWeekday,
     // Postgres hands `time` back as HH:MM:SS; a series is minute-grained.
     startTime: row.startTime.slice(0, 5),
-    endTime: row.endTime.slice(0, 5),
+    endTime: endTimeFromRow(row.endTime),
     capacityOnline: row.capacityOnline,
     capacityWaitlist: row.capacityWaitlist,
     capacityBuffer: row.capacityBuffer,
@@ -627,13 +628,27 @@ export function previewDateJson(d: PreviewDate) {
   }
 }
 
+/**
+ * Midnight at the end of the day is `24:00` in the row and `00:00` everywhere
+ * else: Postgres keeps the two apart, and the table's check that a series ends
+ * after it starts holds for the first.
+ */
+const END_OF_DAY_IN_ROW = '24:00'
+const endTimeToRow = (endTime: LocalTime) => (endTime === END_OF_DAY ? END_OF_DAY_IN_ROW : endTime)
+const endTimeFromRow = (endTime: string): LocalTime => {
+  const time = endTime.slice(0, 5)
+  return time === END_OF_DAY_IN_ROW ? END_OF_DAY : time
+}
+
 function assertTemplate(t: SeriesTemplate): void {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t.startTime) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.endTime)) {
     throw new BadRequestError('invalid_time')
   }
   // Same-day only: a class that runs past midnight is not something a weekly
   // timetable has, and allowing it would make "the date" of an occurrence ambiguous.
-  if (t.endTime <= t.startTime) throw new BadRequestError('end_time_before_start_time')
+  // Ending at midnight is still that day's class.
+  const endsAtMidnight = t.endTime === END_OF_DAY && t.startTime !== END_OF_DAY
+  if (t.endTime <= t.startTime && !endsAtMidnight) throw new BadRequestError('end_time_before_start_time')
   assertHasCapacity(t)
   const supporting = t.supportingInstructors.map(s => s.instructorId.toLowerCase())
   if (supporting.includes(t.mainInstructorId.toLowerCase())) {

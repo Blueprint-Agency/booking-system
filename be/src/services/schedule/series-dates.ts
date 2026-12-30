@@ -66,6 +66,9 @@ export interface Occurrence {
   endsAt: Date
 }
 
+/** `00:00` as an end time: midnight at the end of the occurrence's own day. */
+export const END_OF_DAY: LocalTime = '00:00'
+
 /** `seriesDates`, each at `startTime`–`endTime` local time in `timezone`. */
 export function seriesOccurrences(opts: {
   weekday: IsoWeekday
@@ -79,6 +82,6 @@ export function seriesOccurrences(opts: {
   return seriesDates(opts).map(date => ({
     date,
     startsAt: zonedInstant(date, opts.startTime, opts.timezone),
-    endsAt: zonedInstant(date, opts.endTime, opts.timezone),
+    endsAt: zonedInstant(opts.endTime === END_OF_DAY ? addDays(date, 1) : date, opts.endTime, opts.timezone),
   }))
 }

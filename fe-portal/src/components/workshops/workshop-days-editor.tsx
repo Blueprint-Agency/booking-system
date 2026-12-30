@@ -5,7 +5,7 @@ import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
 import { addDays } from "@/lib/studio-time";
-import { dayStarted } from "@/lib/workshop-form";
+import { dayStarted, dayTimesOk } from "@/lib/workshop-form";
 import type { Capacity, WorkshopDay } from "@/types";
 
 type Mode = "range" | "individual";
@@ -211,13 +211,12 @@ export function WorkshopDaysEditor({
                 <Input
                   id={`${d.id}-end`}
                   type="time"
-                  min={d.startTime || undefined}
                   value={d.endTime}
                   disabled={dayStarted(d)}
-                  aria-invalid={!!d.endTime && !!d.startTime && d.endTime <= d.startTime}
+                  aria-invalid={!dayTimesOk(timezone, d)}
                   onChange={(e) => updateDay(d.id, { endTime: e.target.value })}
                 />
-                {d.endTime && d.startTime && d.endTime <= d.startTime && (
+                {!dayTimesOk(timezone, d) && (
                   <p className="text-xs text-error">End must be after start.</p>
                 )}
               </div>

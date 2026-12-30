@@ -90,6 +90,7 @@ import type { ClassWaitlist } from "@/lib/class-waitlist";
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
 import type { StaffCancellation } from "@/lib/cancellations";
 import { atLocalTime } from "@/lib/local-day";
+import { sessionTimes } from "@/lib/session-times";
 import { localClock, localDate } from "@/lib/studio-time";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import {
@@ -294,13 +295,20 @@ export function changedTimes(
   stored: { starts_at: string; ends_at: string },
   form: { date: string; startTime: string; endTime: string },
 ): { starts_at?: string; ends_at?: string } {
+  // The form has refused times with no reading already; read plainly, the server refuses them too.
+  const times = sessionTimes(timezone, form, stored) ?? {
+    startsAt: atLocalTime(timezone, form.date, form.startTime),
+    endsAt: atLocalTime(timezone, form.date, form.endTime),
+  };
   const sameDay = form.date === localDate(timezone, stored.starts_at);
   const out: { starts_at?: string; ends_at?: string } = {};
   if (!sameDay || form.startTime !== localClock(timezone, stored.starts_at)) {
-    out.starts_at = atLocalTime(timezone, form.date, form.startTime).toISOString();
+    out.starts_at = times.startsAt.toISOString();
   }
-  if (!sameDay || form.endTime !== localClock(timezone, stored.ends_at)) {
-    out.ends_at = atLocalTime(timezone, form.date, form.endTime).toISOString();
+  // Its day as well as its time: a start moved over midnight can take the end's day along.
+  const sameEndDay = localDate(timezone, times.endsAt) === localDate(timezone, stored.ends_at);
+  if (!sameDay || !sameEndDay || form.endTime !== localClock(timezone, stored.ends_at)) {
+    out.ends_at = times.endsAt.toISOString();
   }
   return out;
 }

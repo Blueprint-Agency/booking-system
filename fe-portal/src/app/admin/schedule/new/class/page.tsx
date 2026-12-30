@@ -36,7 +36,7 @@ import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
-import { atLocalTime } from "@/lib/local-day";
+import { END_BEFORE_START, seriesTimesProblem, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError } from "@/lib/api";
 import {
@@ -190,8 +190,7 @@ function NewClassForm() {
       return "Pick a class type, main instructor and room.";
     }
     if (!date || !lastDate) return "Pick a first and a last date.";
-    if (endTime <= startTime) return "End time must be after start time.";
-    const problem = badPay() ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
+    const problem = seriesTimesProblem(startTime, endTime) ?? badPay() ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
     if (problem) return problem;
     return {
       class_type_id: classTypeId,
@@ -234,10 +233,9 @@ function NewClassForm() {
     if (!date || !startTime || !endTime) return;
 
     // Wall times at the studio, whatever zone this browser is in.
-    const startsAt = atLocalTime(timezone, date, startTime);
-    const endsAt = atLocalTime(timezone, date, endTime);
-    if (endsAt <= startsAt) {
-      setSubmitError("End time must be after start time.");
+    const times = sessionTimes(timezone, { date, startTime, endTime });
+    if (!times) {
+      setSubmitError(END_BEFORE_START);
       return;
     }
     const problem = badPay() ?? capacityProblem(capacity) ?? packageRuleProblem(packageRule);
@@ -258,8 +256,8 @@ function NewClassForm() {
         })),
         location_id: locationId,
         room_id: roomId,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+        starts_at: times.startsAt.toISOString(),
+        ends_at: times.endsAt.toISOString(),
         capacity_online: capacity.onlineBooking,
         capacity_waitlist: capacity.waitlist,
         capacity_buffer: capacity.buffer,
