@@ -81,6 +81,9 @@ type MappedPackages = {
   notes: string[]
 }
 
+/** Given up in time, so nothing was charged for it: any cancel but a late one (as `outcomeOf` in `./history.ts`). */
+const outcomeIsEarlyCancel = (status: string) => /cancel/i.test(status) && !/late\s*cancel/i.test(status)
+
 const catalogueKey = (e: CatalogueEntry) => normaliseOptionName(e.name)
 
 /** A member's holding of one catalogue entry — one purchase, or several Mindbody combined — as one package. */
@@ -655,6 +658,22 @@ export function mapPackages(input: {
     const key = `${a.clientId}/${slotOf(entry, a.option)}`
     ptVisits.set(key, [...(ptVisits.get(key) ?? []), { trainer: normaliseStaffName(a.staff), day: dayNumber(a.date) }])
   }
+  /**
+   * Visits made yesterday or today, by member and catalogue entry. Mindbody takes
+   * a visit off a pack's *Remaining* overnight and off its *Unbooked* at once, so
+   * until then the difference between the two reads like a booking to come. Not
+   * counted for a pack read off the register, whose figure is already net of it.
+   */
+  const justVisited = new Map<string, number>()
+  const registerOnly = new Set(fromRegister.map(h => `${h.clientId}/${normaliseOptionName(h.option)}`))
+  for (const a of input.attendance) {
+    const entry = a.option ? entryOf.get(normaliseOptionName(a.option)) : undefined
+    if (!entry || entry.migrate === 'skip' || dayNumber(a.date) < dayNumber(today) - 1 || outcomeIsEarlyCancel(a.status)) continue
+    if (zonedToInstant({ ...a.date, hour: a.start.hour, minute: a.start.minute, second: 0 }, tz) > asOf) continue
+    if (registerOnly.has(`${a.clientId}/${normaliseOptionName(a.option)}`)) continue
+    const slot = `${a.clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
+    justVisited.set(slot, (justVisited.get(slot) ?? 0) + 1)
+  }
   const ptNames = new Set(config.ptAppointmentNames.map(normaliseClassName))
   const ptAhead = new Map<string, string[]>()
   for (const r of input.roster) {
@@ -783,7 +802,11 @@ export function mapPackages(input: {
       }
       clientPackages.push(row)
       ids.client_packages[key] = row.id
-      if (h.bookedAhead > 0) bookedAhead.set(row.id, h.bookedAhead)
+      // What of it a visit already made explains is spent, not a booking that could be lost.
+      const slot = `${clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
+      const visited = Math.min(h.bookedAhead, justVisited.get(slot) ?? 0)
+      if (visited > 0) justVisited.set(slot, justVisited.get(slot)! - visited)
+      if (h.bookedAhead > visited) bookedAhead.set(row.id, h.bookedAhead - visited)
       if (h.suffix || splitParts.has(h)) {
         purchaseRuns.set(row.id, { from: h.firstActivation ? dayNumber(h.firstActivation) : -Infinity, to: dayNumber(h.lastExpiration) })
       }

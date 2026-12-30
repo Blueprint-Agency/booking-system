@@ -1680,6 +1680,23 @@ test('credits Mindbody set aside for future bookings that did not come across ar
   assert.equal(again.credits_or_sessions_remaining, 7, '5 unbooked, 1 spent by the booking that came across, 2 given back')
 })
 
+test('a credit set aside for a visit already made is not given back: Mindbody takes the visit off overnight', async () => {
+  const reports = await readReports(REPORTS)
+  // Jane's pack has 8 left and 5 unbooked. Two visits since yesterday came off
+  // it, and one seat to come; none of the three is a booking that was lost.
+  const pack = (holdings = 8) =>
+    reports.holdings.map(h => (h.clientId === '100000001' && /bundle of 10/i.test(h.option) ? { ...h, remaining: { unlimited: false as const, count: holdings } } : h))
+  const visit = (d: number, status: string) => attended('100000001', { year: 2026, month: 9, day: d }, { status, option: 'Class Pack -  Bundle of 10' })
+  const left = (attendance: typeof reports.attendance, holdings = pack()) => {
+    const { archive, ids } = mapStudio({ ...reports, holdings, attendance }, validateConfig(fixtureConfig()), TENANT)
+    return archive.rows.client_packages!.find(r => r.id === ids.client_packages!['100000001/Class Pack - Bundle of 10'])!.credits_or_sessions_remaining
+  }
+  const others = reports.attendance.filter(a => a.clientId !== '100000001')
+  assert.equal(left([...others, visit(16, 'Signed in'), visit(16, 'No Show')]), 5, 'Mindbody s unbooked balance: nothing was lost')
+  assert.equal(left([...others, visit(16, 'Signed in')]), 6, 'one of the three is on no report, so its credit comes back')
+  assert.equal(left([...others, visit(16, 'Early Cancel'), visit(10, 'Signed in')]), 7, 'a visit never charged, or one long since taken off, accounts for none')
+})
+
 test('a holding Mindbody combined is split back into its purchases, each with its own expiry, credits and price', async () => {
   const reports = await readReports(REPORTS)
   // Jane's 6 credits (5 unbooked) are two purchases: 2 ending sooner, 4 later.
