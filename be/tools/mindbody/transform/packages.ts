@@ -77,6 +77,8 @@ type MappedPackages = {
   runs: Map<string, { from: number; to: number }>
   /** Package id → the sale lines whose money it carries. A line here is on no past package. */
   carried: Map<string, JoinedSale[]>
+  /** Package id → the sales of the access passes that are its Add-On: on no past package either. */
+  addOnSales: Map<string, JoinedSale[]>
   /** What a person should know: holdings split into purchases, prices taken from the register. */
   notes: string[]
 }
@@ -602,8 +604,72 @@ export function mapPackages(input: {
     homeSources.set(source, homeSources.get(source)! + 1)
     return bought ?? member?.location ?? plan ?? config.defaultLocation
   }
-  const passLocation = (h: HoldingRow) =>
-    (entryOf.get(normaliseOptionName(h.option)) as Extract<Migrated, { kind: 'access_pass' }>).location
+  /** An access pass as it was bought: which Location it opens, when, and what it cost. */
+  type Pass = { holding: HoldingRow; location: string; from: number; to: number; paid: number; sales: JoinedSale[] }
+  /** The register's access passes, by member and option: each purchase with its own run, where Visits Remaining has one row for them all. */
+  const passPurchases = new Map<string, OptionSaleRow[]>()
+  const passesOf = (clientId: string): Pass[] => {
+    const seen = new Set<string>()
+    return (passes.get(clientId) ?? []).flatMap(h => {
+      const key = `${clientId}/${normaliseOptionName(h.option)}`
+      const purchases = passPurchases.get(key) ?? []
+      if (purchases.length === 0) return [passOf(h)]
+      if (seen.has(key)) return []
+      seen.add(key)
+      return purchases.map(p => passOf({ ...h, option: p.option, firstActivation: p.activation, lastExpiration: p.expiration, totalPaid: p.paid }, salesOf(p)))
+    })
+  }
+  const passOf = (h: HoldingRow, sales: JoinedSale[] = []): Pass => ({
+    holding: h,
+    location: (entryOf.get(normaliseOptionName(h.option)) as Extract<Migrated, { kind: 'access_pass' }>).location,
+    from: h.firstActivation ? dayNumber(h.firstActivation) : -Infinity,
+    to: dayNumber(h.lastExpiration!),
+    paid: h.totalPaid,
+    sales,
+  })
+  const addOnSales = new Map<string, JoinedSale[]>()
+  /**
+   * The plan each pass is the Add-On of. A plan carries one, so it is the plan
+   * running while the pass does: the one it overlaps most, or one ending sooner
+   * that it overlaps nearly as much, since that is the first to pay for a class
+   * (`./schedule.ts`). A pass for the Location a plan is already homed at opens
+   * nothing; one that runs while no plan does goes with none.
+   */
+  const placePasses = (clientId: string, plans: { held: Held; home: string }[]): Map<Held, Pass[]> => {
+    const on = new Map<Held, Pass[]>()
+    for (const pass of passesOf(clientId)) {
+      const overlap = ({ held }: { held: Held }) =>
+        Math.min(pass.to, dayNumber(held.lastExpiration)) -
+        Math.max(pass.from, dayNumber(today), held.firstActivation ? dayNumber(held.firstActivation) : -Infinity) +
+        1
+      const elsewhere = plans.filter(p => p.home !== pass.location && overlap(p) > 0)
+      const most = Math.max(...elsewhere.map(overlap))
+      const plan = elsewhere
+        .filter(p => overlap(p) >= most * 0.9)
+        .sort((a, b) => dayNumber(a.held.lastExpiration) - dayNumber(b.held.lastExpiration))[0]
+      if (plan) {
+        on.set(plan.held, [...(on.get(plan.held) ?? []), pass])
+        continue
+      }
+      const run = `${Number.isFinite(pass.from) ? isoDay(pass.holding.firstActivation!) : 'no start'} to ${isoDay(pass.holding.lastExpiration!)}`
+      if (plans.some(p => p.home === pass.location && overlap(p) > 0)) {
+        // Covered by the plan as it is: nothing is lost but what was paid for it.
+        if (pass.paid > 0) {
+          notes.push(
+            `packages: ${clientId} ${nameOf(clientId)}: paid ${money(pass.paid)} for "${pass.holding.option.trim()}" (${run}), and their plan is already at that Location, so it opens nothing: ask the studio which Location was meant`,
+          )
+        }
+      } else {
+        leftBehind(
+          pass.holding,
+          plans.length === 0
+            ? 'an access pass with no Unlimited Plan at the other Location'
+            : `a pass for ${money(pass.paid)} from ${Number.isFinite(pass.from) ? isoDay(pass.holding.firstActivation!) : 'no start date'}, and no Unlimited Plan at the other Location runs while it does`,
+        )
+      }
+    }
+    return on
+  }
 
   const clientPackages: Row[] = []
   const hasTrial = new Set<string>()
@@ -620,12 +686,17 @@ export function mapPackages(input: {
   const expiredPurchases = new Map<string, OptionSaleRow[]>()
   for (const sale of input.optionSales) {
     const entry = entryOf.get(normaliseOptionName(sale.option))
-    if (!entry || entry.migrate === 'skip' || entry.kind === 'access_pass') continue
+    if (!entry || entry.migrate === 'skip') continue
     // Returned, so refunded: whatever the register says is left, nobody holds it.
     if (input.sales.refunded.has(sale)) continue
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
     const clientId = whoBought(sale)
     if (!clientId) continue
+    if (entry.kind === 'access_pass') {
+      const pass = `${clientId}/${normaliseOptionName(sale.option)}`
+      if (left && dayNumber(sale.expiration) >= dayNumber(today)) passPurchases.set(pass, [...(passPurchases.get(pass) ?? []), sale])
+      continue
+    }
     const key = `${clientId}/${slotOf(entry, sale.option)}`
     const to = dayNumber(sale.expiration) >= dayNumber(today) ? (left ? livePurchases : spentPurchases) : left ? expiredPurchases : null
     to?.set(key, [...(to.get(key) ?? []), sale])
@@ -798,7 +869,8 @@ export function mapPackages(input: {
           (a.home ?? '').localeCompare(b.home ?? '') ||
           a.suffix.localeCompare(b.suffix),
       )
-    let addOnTaken = false
+    const homes = new Map(held.flatMap(h => (h.entry.kind === 'unlimited' ? [[h, homeOf(clientId, h.entry, h.home)] as const] : [])))
+    const addOns = placePasses(clientId, [...homes].map(([plan, home]) => ({ held: plan, home })))
 
     for (const h of held) {
       const { entry } = h
@@ -813,21 +885,9 @@ export function mapPackages(input: {
           ? { duration_months: entry.durationMonths, validity_days: null }
           : { duration_months: null, validity_days: entry.validityDays }
 
-      let home: string | null = null
-      let addOn: string | null = null
-      if (entry.kind === 'unlimited') {
-        home = homeOf(clientId, entry, h.home)
-        // A pass into the Location the plan is homed at opens nothing the plan does not: it is covered, not left behind.
-        passes.set(clientId, (passes.get(clientId) ?? []).filter(p => passLocation(p) !== home))
-        const elsewhere = passes.get(clientId)!
-        // One Add-On per member, on the soonest-ending plan: the one the pass
-        // was bought beside, and the first to pay for a class (`./schedule.ts`).
-        if (!addOnTaken && elsewhere.length > 0) {
-          addOn = money(elsewhere.reduce((sum, p) => sum + p.totalPaid, 0))
-          addOnTaken = true
-          passes.set(clientId, (passes.get(clientId) ?? []).filter(p => !elsewhere.includes(p)))
-        }
-      }
+      const home = homes.get(h) ?? null
+      const withIt = addOns.get(h)
+      const addOn = withIt ? money(withIt.reduce((sum, p) => sum + p.paid, 0)) : null
 
       // A second or later purchase of a split holding is `…#2`: history finds it
       // by the name before the `#`. A plan sold once per Location is `…@<Location>`.
@@ -856,6 +916,8 @@ export function mapPackages(input: {
       }
       clientPackages.push(row)
       ids.client_packages[key] = row.id
+      const passSales = withIt?.flatMap(p => p.sales) ?? []
+      if (passSales.length > 0) addOnSales.set(row.id, passSales)
       // What of it a visit already made explains is spent, not a booking that could be lost.
       const slot = visitSlot(clientId, entry)
       const aside = h.bookedAhead + h.netted
@@ -889,10 +951,8 @@ export function mapPackages(input: {
     notes.push(`packages: ${pricedFromRegister} package(s) carry the price their one purchase was sold at (register), not Visits Remaining's combined total`)
   }
 
-  // A pass with no plan at the other Location beside it opens nothing here.
-  for (const clientId of [...passes.keys()].sort()) {
-    for (const p of passes.get(clientId)!) leftBehind(p, 'an access pass with no Unlimited Plan at the other Location')
-  }
+  // A pass of somebody holding no package at all opens nothing here.
+  for (const clientId of [...passes.keys()].sort()) if (!grouped.has(clientId)) placePasses(clientId, [])
 
   /* ── A trial already used stays used ───────────────────────────────────── */
 
@@ -968,5 +1028,5 @@ export function mapPackages(input: {
     .sort((a, b) => a.clientId.localeCompare(b.clientId))
 
   notMigrated.sort((a, b) => a.clientId.localeCompare(b.clientId) || a.option.localeCompare(b.option))
-  return { classPackages, ptPackages, clientPackages, notMigrated, balances, bookedAhead, runs: purchaseRuns, carried, notes }
+  return { classPackages, ptPackages, clientPackages, notMigrated, balances, bookedAhead, runs: purchaseRuns, carried, addOnSales, notes }
 }

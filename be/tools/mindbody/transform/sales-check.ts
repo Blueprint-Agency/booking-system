@@ -49,6 +49,8 @@ export function checkSales(input: {
   sold: JoinedSale[]
   /** Package or booking id → the sale lines whose money it carries. */
   carried: Map<string, JoinedSale[]>
+  /** Package id → the sales of the passes that are its Add-On. */
+  addOnSales: Map<string, JoinedSale[]>
   clientPackages: Row[]
   bookings: Row[]
   /** Platform client id → who, for the notes. */
@@ -82,6 +84,16 @@ export function checkSales(input: {
       addOns++
       addOnMoney += addOn
     }
+    const place = (j: JoinedSale) => {
+      const month = monthOf(j.sale.soldAt)
+      const total = cents(j.sale.total)
+      tally(placed, month, total)
+      tally(other, month, -total)
+      if (seen.has(j)) problems.push(`${who()} carries sale ${j.sale.saleId} (${dollars(total)}), which another package or place carries too`)
+      seen.add(j)
+    }
+    // An Add-On is on its plan's day, whenever its pass was sold.
+    for (const j of input.addOnSales.get(String(row.id)) ?? []) place(j)
     if (sales.length === 0) {
       tally(noSale, rowMonth, paid)
       tally(other, rowMonth, addOn)
@@ -90,14 +102,7 @@ export function checkSales(input: {
     // The sale's own month, never the row's: a row dated anywhere else is what this is here to find.
     const first = monthOf(sales[0]!.sale.soldAt)
     tally(other, first, paid + addOn)
-    for (const j of sales) {
-      const month = monthOf(j.sale.soldAt)
-      const total = cents(j.sale.total)
-      tally(placed, month, total)
-      tally(other, month, -total)
-      if (seen.has(j)) problems.push(`${who()} carries sale ${j.sale.saleId} (${dollars(total)}), which another package or place carries too`)
-      seen.add(j)
-    }
+    for (const j of sales) place(j)
     const cost = sales.reduce((sum, j) => sum + cents(j.sale.total), 0)
     const months = [...new Set(sales.map(j => monthOf(j.sale.soldAt)))]
     if (cost !== paid) notes.push(`${who()} is ${dollars(paid)} in Finance in ${first}, and its sale(s) come to ${dollars(cost)}`)
@@ -105,7 +110,8 @@ export function checkSales(input: {
   }
 
   for (const p of input.clientPackages) {
-    if (p.complimentary === true) count(p, p.purchased_at, 0, 0, 'a free package')
+    // An Add-On paid for on a plan given free is money all the same (spec-finance §Dates).
+    if (p.complimentary === true) count(p, p.purchased_at, 0, cents(p.cross_location_paid_sgd), 'a free package')
     else count(p, p.purchased_at, cents(p.amount_paid_sgd), cents(p.cross_location_paid_sgd), 'a package')
   }
   for (const b of input.bookings) if (b.kind === 'workshop') count(b, b.booked_at, cents(b.amount_paid_sgd), 0, 'a workshop place')

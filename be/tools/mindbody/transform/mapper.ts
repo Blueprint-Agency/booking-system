@@ -710,7 +710,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         workshopOptions,
         workshopSales: workshops.placedSales,
         holdings: reports.holdings,
-        packageSales: new Set([...packages.carried.values()].flat()),
+        packageSales: new Set([...packages.carried.values(), ...packages.addOnSales.values()].flat()),
         workshopPayroll: workshops.placedPayroll,
         codes,
       })
@@ -742,6 +742,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     report: reports.salesByMonth ?? null,
     sold: sales.sold,
     carried: new Map([...packages.carried, ...history.carried, ...workshops.carried]),
+    addOnSales: packages.addOnSales,
     clientPackages: [...packages.clientPackages, ...history.clientPackages],
     bookings: workshops.bookings,
     nameOf: clientId => `${barcodeOf.get(clientId)} ${memberNames.get(barcodeOf.get(clientId)!)}`,
