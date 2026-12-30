@@ -69,7 +69,7 @@ const holding = (firstActivation: HoldingRow['firstActivation'], totalPaid: numb
 })
 
 /** The fixture, with Ada holding a Bundle of 20 bought as each test says. */
-type More = Pick<MindbodyReports, 'sales' | 'optionSales' | 'holdings'> & Partial<Pick<MindbodyReports, 'members' | 'roster'>>
+type More = Pick<MindbodyReports, 'sales' | 'optionSales' | 'holdings'> & Partial<Pick<MindbodyReports, 'members' | 'roster' | 'attendance'>>
 async function adas(more: More, edit: (c: Record<string, any>) => void = () => {}) {
   const reports = await readReports(REPORTS)
   const c = config()
@@ -81,6 +81,7 @@ async function adas(more: More, edit: (c: Record<string, any>) => void = () => {
     holdings: [...reports.holdings, ...more.holdings],
     members: [...reports.members, ...(more.members ?? [])],
     roster: [...reports.roster, ...(more.roster ?? [])],
+    attendance: [...reports.attendance, ...(more.attendance ?? [])],
     // The fixture's Sales workbook is other sales; Big Spenders stands in for it.
     salesByMonth: null,
   }
@@ -221,6 +222,110 @@ test('a live plan the report leaves out goes to the member its sale names, where
   const booked = archive.rows.bookings!.find(b => b.client_id === ids.clients![ADA] && b.class_id === toCome)!
   assert.equal(booked.client_package_id, live[0]!.id, 'and it pays for the class she is booked on')
   assert.equal(live[0]!.credits_or_sessions_remaining, 19)
+})
+
+/** What Visits Remaining shows of a pack: left before tonight's count, and left once what is booked or just used is off. */
+const counted = (h: HoldingRow, remaining: number, unbooked: number): HoldingRow => ({
+  ...h,
+  remaining: { unlimited: false, count: remaining },
+  unbooked: { unlimited: false, count: unbooked },
+})
+const visitOn = (d: ReturnType<typeof day>, option = TWENTY) => ({
+  date: d,
+  start: { hour: 19, minute: 0 },
+  end: null,
+  description: 'Hatha',
+  staff: 'Instructor, Ivy',
+  room: '',
+  location: 'Main Hall',
+  clientId: ADA,
+  status: 'Signed in',
+  option,
+  saleLocation: '',
+})
+
+test('credits left on a purchase that has expired are not carried onto the one after it, and are named', async () => {
+  // Mindbody shows one holding of 21: 13 on the pack still running, 5 and 3 on two that ran out.
+  const expired = (end: ReturnType<typeof day>, n: number, paid: number) => bought(day(2026, 1, 1), paid, { expiration: end, remaining: { unlimited: false, count: n } })
+  const { live, preflight, expected } = await adas({
+    sales: [sale('9100', day(2026, 7, 1), 400)],
+    optionSales: [bought(day(2026, 7, 1), 400, { remaining: { unlimited: false, count: 13 } }), expired(day(2026, 3, 1), 5, 340), expired(day(2026, 6, 1), 3, 306)],
+    holdings: [holding(day(2026, 1, 1), 700, 21)],
+  })
+  assert.deepEqual(live.map(p => [p.credits_or_sessions_remaining, p.amount_paid_sgd, p.expires_at]), [[13, '400.00', '2090-06-01T15:59:59.000Z']])
+  const without = await adas({ sales: [], optionSales: [], holdings: [] })
+  assert.equal(expected.creditsLeft - without.expected.creditsLeft, 13)
+  assert.deepEqual(
+    preflight.notMigrated.filter(n => n.clientId === ADA && n.option === TWENTY).map(n => [n.left, n.expires, n.reason]),
+    [
+      ['5 left', '2026-03-01', 'expired in Mindbody, which still counts them in what the member has left: not carried over. Add them back by hand if the studio honours them'],
+      ['3 left', '2026-06-01', 'expired in Mindbody, which still counts them in what the member has left: not carried over. Add them back by hand if the studio honours them'],
+    ],
+  )
+})
+
+test('a holding whose every purchase has expired is no live package, whatever date the report gives it', async () => {
+  const { live, preflight } = await adas({
+    sales: [],
+    optionSales: [bought(day(2026, 1, 1), 400, { expiration: day(2026, 8, 1), remaining: { unlimited: false, count: 2 } })],
+    holdings: [holding(day(2026, 1, 1), 0, 2)],
+  })
+  assert.deepEqual(live, [])
+  assert.deepEqual(preflight.notMigrated.filter(n => n.clientId === ADA && n.option === TWENTY).map(n => [n.left, n.expires]), [['2 left', '2026-08-01']])
+})
+
+test('a holding with a visit Mindbody has not taken off yet is still split into its purchases, each with its own end and price', async () => {
+  // The register is net of last night's visit: 18 and 37 are the 55 unbooked, not the 56 remaining.
+  const { live } = await adas({
+    sales: [sale('9100', day(2026, 1, 6), 495), sale('9101', day(2026, 4, 22), 490)],
+    optionSales: [
+      bought(day(2026, 1, 7), 495, { expiration: day(2089, 1, 7), remaining: { unlimited: false, count: 18 } }),
+      bought(day(2026, 7, 7), 490, { remaining: { unlimited: false, count: 37 } }),
+    ],
+    holdings: [counted(holding(day(2026, 1, 7), 554, 100), 56, 55)],
+    attendance: [visitOn(day(2026, 9, 16))],
+  })
+  assert.deepEqual(
+    live.map(p => `${p.credits_or_sessions_remaining} ${p.amount_paid_sgd} ${p.purchased_at} ${String(p.expires_at).slice(0, 10)}`).sort(),
+    [`18 495.00 ${at(2026, 1, 6)} 2089-01-07`, `37 490.00 ${at(2026, 4, 22)} 2090-06-01`],
+  )
+})
+
+test('one purchase ends when the register says, not when a later one that was called off would have', async () => {
+  const { live } = await adas({
+    sales: [sale('9100', day(2026, 7, 1), 400), sale('9101', day(2026, 8, 1), 300)],
+    // The report's 2090 is the August one's, which has nothing on it.
+    optionSales: [bought(day(2026, 7, 1), 400, { expiration: day(2089, 7, 1) }), bought(day(2026, 8, 1), 300, { remaining: { unlimited: false, count: 0 } })],
+    holdings: [holding(day(2026, 7, 1), 400)],
+  })
+  assert.deepEqual(live.map(p => [p.amount_paid_sgd, p.expires_at]), [['400.00', '2089-07-01T15:59:59.000Z']])
+})
+
+test('a pack whose last credit went on yesterday s visit is used up, and its sale is counted once', async () => {
+  const { live, ada, expected } = await adas({
+    sales: [sale('9100', day(2026, 4, 3), 400)],
+    optionSales: [bought(day(2026, 4, 3), 400, { remaining: { unlimited: false, count: 0 } })],
+    holdings: [counted(holding(day(2026, 4, 3), 20, 1), 1, 0)],
+    attendance: [visitOn(day(2026, 9, 16))],
+  })
+  assert.deepEqual([live.length, ada.length], [0, 1])
+  assert.equal(expected.revenueByMonth['2026-04'], 40000)
+})
+
+test('a pack whose last credit is set aside for a class to come is live, at its own sale s price and day', async () => {
+  const { live, ada } = await adas({
+    sales: [sale('9100', day(2026, 4, 3), 400)],
+    optionSales: [bought(day(2026, 4, 5), 400, { remaining: { unlimited: false, count: 0 } })],
+    holdings: [counted(holding(day(2026, 4, 5), 20, 1), 1, 0)],
+  })
+  assert.equal(ada.length, 1)
+  assert.deepEqual([live[0]!.amount_paid_sgd, live[0]!.purchased_at, live[0]!.credits_or_sessions_remaining], ['400.00', at(2026, 4, 3), 1])
+})
+
+test('a holding the register has dropped is its own sale, where one adds up to what was paid', async () => {
+  const { ada, live } = await adas({ sales: [sale('9100', day(2026, 2, 3), 234)], optionSales: [], holdings: [holding(day(2026, 8, 19), 234, 2)] })
+  assert.equal(ada.length, 1, 'not history as well')
+  assert.equal(live[0]!.purchased_at, at(2026, 2, 3))
 })
 
 test('FIN-109 verify: a package filed on the download day is caught by the Sales report, though the studio matches its archive', async () => {

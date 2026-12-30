@@ -97,6 +97,8 @@ type Held = {
   balance: number | null
   /** Credits Mindbody had already set aside for future bookings (Remaining − Unbooked). */
   bookedAhead: number
+  /** The same, already off the register's own count and so off `balance` with nothing more to take: on a split holding's first purchase. */
+  netted: number
   /** `#2`, `#3`… for the second and later purchases of a holding split back into its purchases. */
   suffix: string
   /** What a promotion took off its one purchase (Promotions); 0 where none did, or it is several combined. */
@@ -128,6 +130,7 @@ function combine(clientId: string, entry: Sold, holdings: HoldingRow[], home: st
     paid: holdings.reduce((sum, h) => sum + h.totalPaid, 0),
     balance: unlimited ? null : holdings.reduce((sum, h) => sum + count(h.unbooked), 0),
     bookedAhead: unlimited ? 0 : holdings.reduce((sum, h) => sum + Math.max(0, count(h.remaining) - count(h.unbooked)), 0),
+    netted: 0,
     suffix: '',
     discount: 0,
     home,
@@ -142,22 +145,22 @@ function combine(clientId: string, entry: Sold, holdings: HoldingRow[], home: st
  * so an earlier pack's credits keep the earlier pack's expiry.
  *
  * Only where the register accounts for the holding exactly: its live purchases'
- * credits add up to the report's Remaining. The credits Mindbody set aside for
+ * credits add up to the report's Remaining, or to its Unbooked — the register
+ * is ahead of the report by whatever was just used or booked, and is then each
+ * purchase's balance as it stands. The credits Mindbody set aside for
  * future bookings come off the soonest-ending purchase first, the one a booking is paid by first.
  * Anything short of that and the holding stays combined, as Mindbody shows it.
  */
-function split(combined: Held, holdings: HoldingRow[], purchases: OptionSaleRow[], salesOf: (p: OptionSaleRow) => JoinedSale[]): Held[] | null {
+function split(combined: Held, purchases: OptionSaleRow[], salesOf: (p: OptionSaleRow) => JoinedSale[]): Held[] | null {
   if (purchases.length < 2 || combined.entry.kind === 'trial') return null
   const ordered = [...purchases].sort(
     (a, b) => dayNumber(a.expiration) - dayNumber(b.expiration) || dayNumber(a.activation) - dayNumber(b.activation),
   )
   const unlimited = combined.entry.kind === 'unlimited'
-  if (!unlimited) {
-    const registered = ordered.reduce((sum, p) => sum + count(p.remaining), 0)
-    const reported = holdings.reduce((sum, h) => sum + count(h.remaining), 0)
-    if (registered !== reported) return null
-  }
-  let toTake = combined.bookedAhead
+  const registered = ordered.reduce((sum, p) => sum + count(p.remaining), 0)
+  const net = !unlimited && registered === combined.balance
+  if (!unlimited && !net && registered !== combined.balance! + combined.bookedAhead) return null
+  let toTake = net ? 0 : combined.bookedAhead
   return ordered.map((p, i) => {
     const credits = count(p.remaining)
     const taken = Math.min(credits, toTake)
@@ -170,6 +173,7 @@ function split(combined: Held, holdings: HoldingRow[], purchases: OptionSaleRow[
       paid: p.paid,
       balance: unlimited ? null : credits - taken,
       bookedAhead: taken,
+      netted: net && i === 0 ? combined.bookedAhead : 0,
       suffix: i === 0 ? '' : `#${i + 1}`,
       discount: discountOn(salesOf(p)),
       home: combined.home,
@@ -507,7 +511,29 @@ export function mapPackages(input: {
       unbooked: sale.remaining!.unlimited ? sale.remaining : { unlimited: false, count: 0 },
     })
   }
-  const live = [...input.holdings.filter(h => isLive(h, today)), ...fromRegister].filter(h => !onAWorkshop(h))
+  /**
+   * Visits made yesterday or today, by member and catalogue entry. Mindbody takes
+   * a visit off a pack's *Remaining* overnight and off its *Unbooked* at once, so
+   * until then the difference between the two reads like a booking to come. Not
+   * counted for a pack read off the register, whose figure is already net of it.
+   */
+  const justVisited = new Map<string, number>()
+  const visitSlot = (clientId: string, entry: Migrated) => `${clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
+  const registerOnly = new Set(fromRegister.map(h => `${h.clientId}/${normaliseOptionName(h.option)}`))
+  for (const a of input.attendance) {
+    const entry = a.option ? entryOf.get(normaliseOptionName(a.option)) : undefined
+    if (!entry || entry.migrate === 'skip' || dayNumber(a.date) < dayNumber(today) - 1 || outcomeIsEarlyCancel(a.status)) continue
+    if (zonedToInstant({ ...a.date, hour: a.start.hour, minute: a.start.minute, second: 0 }, tz) > asOf) continue
+    if (registerOnly.has(`${a.clientId}/${normaliseOptionName(a.option)}`)) continue
+    justVisited.set(visitSlot(a.clientId, entry), (justVisited.get(visitSlot(a.clientId, entry)) ?? 0) + 1)
+  }
+  /** Its last credits went on a visit Mindbody has not taken off yet: used up, though the report still counts them. */
+  const usedUp = (h: HoldingRow) => {
+    const entry = entryOf.get(normaliseOptionName(h.option))
+    if (!entry || entry.migrate === 'skip' || !h.remaining || h.remaining.unlimited || !h.unbooked || h.unbooked.unlimited) return false
+    return h.unbooked.count <= 0 && (justVisited.get(visitSlot(h.clientId, entry)) ?? 0) >= h.remaining.count
+  }
+  const live = [...input.holdings.filter(h => isLive(h, today) && !usedUp(h)), ...fromRegister].filter(h => !onAWorkshop(h))
   const unlisted = new Map<string, number>()
   for (const h of live) {
     if (!entryOf.has(normaliseOptionName(h.option))) unlisted.set(h.option, (unlisted.get(h.option) ?? 0) + 1)
@@ -588,17 +614,21 @@ export function mapPackages(input: {
   // The register's live purchases, by member and catalogue entry: live by the
   // same test the holdings use — something left, and not expired on the day.
   const livePurchases = new Map<string, OptionSaleRow[]>()
+  // And, kept apart: those with nothing left that have not expired (the last credit is set aside for
+  // a booking), and those that expired with credits on them, which the report still counts.
+  const spentPurchases = new Map<string, OptionSaleRow[]>()
+  const expiredPurchases = new Map<string, OptionSaleRow[]>()
   for (const sale of input.optionSales) {
     const entry = entryOf.get(normaliseOptionName(sale.option))
     if (!entry || entry.migrate === 'skip' || entry.kind === 'access_pass') continue
     // Returned, so refunded: whatever the register says is left, nobody holds it.
     if (input.sales.refunded.has(sale)) continue
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
-    if (!left || dayNumber(sale.expiration) < dayNumber(today)) continue
     const clientId = whoBought(sale)
     if (!clientId) continue
     const key = `${clientId}/${slotOf(entry, sale.option)}`
-    livePurchases.set(key, [...(livePurchases.get(key) ?? []), sale])
+    const to = dayNumber(sale.expiration) >= dayNumber(today) ? (left ? livePurchases : spentPurchases) : left ? expiredPurchases : null
+    to?.set(key, [...(to.get(key) ?? []), sale])
   }
   const salesOf = (p: OptionSaleRow) => input.sales.salesOf.get(p) ?? []
 
@@ -607,6 +637,8 @@ export function mapPackages(input: {
   // combined, was still bought by these.
   const liveSales = new Map<string, JoinedSale[]>()
   const trialSales = new Map<string, JoinedSale[]>()
+  /** Sales the register has no row for: an option it has dropped. */
+  const unregistered = new Map<string, JoinedSale[]>()
   for (const j of input.sales.sold) {
     const entry = entryOf.get(normaliseOptionName(j.sale.description))
     if (!entry || entry.migrate === 'skip' || entry.kind === 'access_pass' || j.returnedBy) continue
@@ -614,6 +646,7 @@ export function mapPackages(input: {
     const left = register?.remaining != null && (register.remaining.unlimited || register.remaining.count > 0)
     const live = register !== null && left && dayNumber(register.expiration) >= dayNumber(today) && !input.sales.refunded.has(register)
     const key = `${sale.clientId}/${slotOf(entry, sale.description)}`
+    if (register === null) unregistered.set(key, [...(unregistered.get(key) ?? []), j])
     if (live) liveSales.set(key, [...(liveSales.get(key) ?? []), j])
     else if (entry.kind === 'trial') trialSales.set(sale.clientId, [...(trialSales.get(sale.clientId) ?? []), j])
   }
@@ -658,22 +691,6 @@ export function mapPackages(input: {
     const key = `${a.clientId}/${slotOf(entry, a.option)}`
     ptVisits.set(key, [...(ptVisits.get(key) ?? []), { trainer: normaliseStaffName(a.staff), day: dayNumber(a.date) }])
   }
-  /**
-   * Visits made yesterday or today, by member and catalogue entry. Mindbody takes
-   * a visit off a pack's *Remaining* overnight and off its *Unbooked* at once, so
-   * until then the difference between the two reads like a booking to come. Not
-   * counted for a pack read off the register, whose figure is already net of it.
-   */
-  const justVisited = new Map<string, number>()
-  const registerOnly = new Set(fromRegister.map(h => `${h.clientId}/${normaliseOptionName(h.option)}`))
-  for (const a of input.attendance) {
-    const entry = a.option ? entryOf.get(normaliseOptionName(a.option)) : undefined
-    if (!entry || entry.migrate === 'skip' || dayNumber(a.date) < dayNumber(today) - 1 || outcomeIsEarlyCancel(a.status)) continue
-    if (zonedToInstant({ ...a.date, hour: a.start.hour, minute: a.start.minute, second: 0 }, tz) > asOf) continue
-    if (registerOnly.has(`${a.clientId}/${normaliseOptionName(a.option)}`)) continue
-    const slot = `${a.clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
-    justVisited.set(slot, (justVisited.get(slot) ?? 0) + 1)
-  }
   const ptNames = new Set(config.ptAppointmentNames.map(normaliseClassName))
   const ptAhead = new Map<string, string[]>()
   for (const r of input.roster) {
@@ -682,6 +699,7 @@ export function mapPackages(input: {
     ptAhead.set(r.clientId, [...(ptAhead.get(r.clientId) ?? []), normaliseStaffName(r.staff)])
   }
   const staffName = new Map(config.staff.map(s => [normaliseStaffName(s.mindbodyName), s.mindbodyName.trim()]))
+  const leftExpired = { members: new Set<string>(), credits: 0 }
   let splitHoldings = 0
   let splitInto = 0
   let pricedFromRegister = 0
@@ -693,7 +711,27 @@ export function mapPackages(input: {
         const combined = combine(clientId, g.entry, g.holdings, g.home)
         const purchases = livePurchases.get(`${clientId}/${groupKey}`) ?? []
         const sold = liveSales.get(`${clientId}/${groupKey}`) ?? []
-        let parts = split(combined, g.holdings, purchases, salesOf)
+        // What is left on purchases that have expired is in the report's count, and nobody can use it.
+        // Only where the register accounts for all of it: what is live, and what expired.
+        const expired = combined.balance === null || g.entry.kind === 'trial' ? [] : (expiredPurchases.get(`${clientId}/${groupKey}`) ?? [])
+        const unexpired = purchases.reduce((sum, p) => sum + count(p.remaining), 0)
+        const over = combined.balance === null ? 0 : combined.balance - unexpired
+        if (expired.length > 0 && over > 0 && over <= expired.reduce((sum, p) => sum + count(p.remaining), 0)) {
+          for (const p of [...expired].sort((a, b) => dayNumber(a.expiration) - dayNumber(b.expiration))) {
+            leftBehind(
+              { ...g.holdings[0]!, option: p.option, remaining: p.remaining, lastExpiration: p.expiration },
+              'expired in Mindbody, which still counts them in what the member has left: not carried over. Add them back by hand if the studio honours them',
+            )
+          }
+          leftExpired.members.add(clientId)
+          leftExpired.credits += over
+          if (purchases.length === 0) return []
+          combined.balance = unexpired
+          const by = (pick: typeof Math.max, days: LocalDateTime[]) => days.find(d => dayNumber(d) === pick(...days.map(dayNumber)))!
+          combined.firstActivation = by(Math.min, purchases.map(p => p.activation))
+          combined.lastExpiration = by(Math.max, purchases.map(p => p.expiration))
+        }
+        let parts = split(combined, purchases, salesOf)
         if (parts) {
           const resplit = byTrainer(parts, ptVisits.get(`${clientId}/${groupKey}`) ?? [], ptAhead.get(clientId) ?? [], dayNumber(today))
           const who = `packages: ${clientId} ${nameOf(clientId)}: ${g.entry.name}`
@@ -725,12 +763,28 @@ export function mapPackages(input: {
         // combined (a trial under two spellings) are several purchases, whatever
         // the register still calls live.
         // Where the register's name could not say whose it is, the sale's client id does.
-        const known = purchases.length > 0 ? purchases : [...new Set(sold.map(j => j.register!))]
+        // Nothing left on it but what is set aside, it is the one the register has unexpired.
+        const known =
+          purchases.length > 0
+            ? purchases
+            : sold.length > 0
+              ? [...new Set(sold.map(j => j.register!))]
+              : (spentPurchases.get(`${clientId}/${groupKey}`) ?? [])
+        const dropped = known.length === 0 ? (unregistered.get(`${clientId}/${groupKey}`) ?? []) : []
         if (known.length === 1 && g.holdings.length === 1) {
           combined.paid = known[0]!.paid
           combined.sales = salesOf(known[0]!)
           combined.discount = discountOn(combined.sales)
+          // Its own end, too, where the report's is a later purchase's with nothing on it: one that was called off.
+          const calledOff = spentPurchases.get(`${clientId}/${groupKey}`) ?? []
+          if (calledOff.some(p => p !== known[0] && dayNumber(p.expiration) === dayNumber(combined.lastExpiration))) {
+            combined.lastExpiration = known[0]!.expiration
+          }
           pricedFromRegister++
+        } else if (dropped.length > 0 && money(dropped.reduce((sum, j) => sum + j.sale.total, 0)) === money(combined.paid)) {
+          // The register has dropped the option: the sales that add up to what was paid are what it was.
+          combined.sales = dropped
+          combined.discount = discountOn(dropped)
         } else {
           combined.sales = sold
         }
@@ -803,14 +857,20 @@ export function mapPackages(input: {
       clientPackages.push(row)
       ids.client_packages[key] = row.id
       // What of it a visit already made explains is spent, not a booking that could be lost.
-      const slot = `${clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
-      const visited = Math.min(h.bookedAhead, justVisited.get(slot) ?? 0)
+      const slot = visitSlot(clientId, entry)
+      const aside = h.bookedAhead + h.netted
+      const visited = Math.min(aside, justVisited.get(slot) ?? 0)
       if (visited > 0) justVisited.set(slot, justVisited.get(slot)! - visited)
-      if (h.bookedAhead > visited) bookedAhead.set(row.id, h.bookedAhead - visited)
+      if (aside > visited) bookedAhead.set(row.id, aside - visited)
       if (h.suffix || splitParts.has(h)) {
         purchaseRuns.set(row.id, { from: h.firstActivation ? dayNumber(h.firstActivation) : -Infinity, to: dayNumber(h.lastExpiration) })
       }
     }
+  }
+  if (leftExpired.credits > 0) {
+    notes.push(
+      `packages: ${leftExpired.credits} credit(s) or session(s) of ${leftExpired.members.size} member(s) are on purchases that have expired, and were not carried over: each is listed under what is not migrated, for the studio to honour or not`,
+    )
   }
   if (splitHoldings > 0) {
     notes.push(`packages: ${splitHoldings} holding(s) Mindbody combined were split back into their ${splitInto} purchases (register), each with its own expiry, credits and price`)
