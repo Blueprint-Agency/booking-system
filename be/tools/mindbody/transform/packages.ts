@@ -3,7 +3,7 @@ import { ConfigError, type CatalogueEntry, type StudioConfig } from './config'
 import type { AccountBalanceRow, AttendanceRow, HoldingRow, MemberListRow, MembershipRow, OptionSaleRow, RetentionRow, RosterRow } from './readers'
 import { fold, locationNamedIn } from './lookups'
 import { registerMatcher } from './register'
-import { packageMoney, type JoinedSales } from './sales'
+import { packageMoney, type JoinedSale, type JoinedSales } from './sales'
 import {
   dayNumber,
   isoDay,
@@ -32,6 +32,12 @@ import {
  *
  * Balances are the report's *unbooked* count: a booking here spends its credit
  * when it is made, so a visit already booked is a credit already spent.
+ *
+ * Each package is dated on the sale it came from (`./sales.ts`), because Finance
+ * files a sale on `purchased_at`: a plan renewed ahead was sold months before it
+ * starts. Only that date is the sale's; when it runs and ends is Mindbody's. One
+ * whose sale is not found is dated on the day it started, and one that has not
+ * started either on the download, each named in the preflight.
  *
  * One exception, for PT: purchases of one bundle a member trained on with more
  * than one trainer are re-split by trainer (`byTrainer`), each bound to its own.
@@ -69,9 +75,14 @@ type MappedPackages = {
   bookedAhead: Map<string, number>
   /** Package id → the days its own purchase ran (register), where a holding was split into purchases. */
   runs: Map<string, { from: number; to: number }>
+  /** Package id → the sale lines whose money it carries. A line here is on no past package. */
+  carried: Map<string, JoinedSale[]>
   /** What a person should know: holdings split into purchases, prices taken from the register. */
   notes: string[]
 }
+
+/** Given up in time, so nothing was charged for it: any cancel but a late one (as `outcomeOf` in `./history.ts`). */
+const outcomeIsEarlyCancel = (status: string) => /cancel/i.test(status) && !/late\s*cancel/i.test(status)
 
 const catalogueKey = (e: CatalogueEntry) => normaliseOptionName(e.name)
 
@@ -94,7 +105,12 @@ type Held = {
   home: string | null
   /** The **Bound Instructor**'s staff key (`normaliseStaffName`), where `byTrainer` bound this PT purchase; else null. */
   trainer: string | null
+  /** The sale lines it was bought by. Empty where none was found. */
+  sales: JoinedSale[]
 }
+
+/** What promotions took off these sale lines, in dollars. */
+const discountOn = (sales: JoinedSale[]) => sales.reduce((sum, j) => sum + j.discount, 0)
 
 const count = (s: HoldingRow['remaining']) => (s && !s.unlimited ? s.count : 0)
 
@@ -116,6 +132,7 @@ function combine(clientId: string, entry: Sold, holdings: HoldingRow[], home: st
     discount: 0,
     home,
     trainer: null,
+    sales: [],
   }
 }
 
@@ -129,7 +146,7 @@ function combine(clientId: string, entry: Sold, holdings: HoldingRow[], home: st
  * future bookings come off the soonest-ending purchase first, the one a booking is paid by first.
  * Anything short of that and the holding stays combined, as Mindbody shows it.
  */
-function split(combined: Held, holdings: HoldingRow[], purchases: OptionSaleRow[], discountOf: (p: OptionSaleRow) => number): Held[] | null {
+function split(combined: Held, holdings: HoldingRow[], purchases: OptionSaleRow[], salesOf: (p: OptionSaleRow) => JoinedSale[]): Held[] | null {
   if (purchases.length < 2 || combined.entry.kind === 'trial') return null
   const ordered = [...purchases].sort(
     (a, b) => dayNumber(a.expiration) - dayNumber(b.expiration) || dayNumber(a.activation) - dayNumber(b.activation),
@@ -154,9 +171,10 @@ function split(combined: Held, holdings: HoldingRow[], purchases: OptionSaleRow[
       balance: unlimited ? null : credits - taken,
       bookedAhead: taken,
       suffix: i === 0 ? '' : `#${i + 1}`,
-      discount: discountOf(p),
+      discount: discountOn(salesOf(p)),
       home: combined.home,
       trainer: null,
+      sales: salesOf(p),
     }
   })
 }
@@ -435,9 +453,23 @@ export function mapPackages(input: {
   // the day before the download, one bought to start later — where the
   // register still has them. A live purchase of something the member holds
   // nothing of in Visits Remaining is a holding of its own, read off the
-  // register. The register does not say how much of it is booked ahead, so all
-  // of it is: the mapper gives back whatever no imported booking accounts for.
-  const whoBought = registerMatcher(input.members)
+  // register — nothing live, that is: a used-up pack still listed there is no
+  // reason to lose the one bought after it. The register does not say how much
+  // of it is booked ahead, so all of it is: the mapper gives back whatever no
+  // imported booking accounts for.
+  const byNameAndPhone = registerMatcher(input.members)
+  /**
+   * Who bought a register row. Where members share its name and phone, the
+   * client id on its sale says which — only a sale at the row's own price,
+   * since any other could be the other member's.
+   */
+  const whoBought = (row: OptionSaleRow): string | null => {
+    const match = byNameAndPhone(row)
+    if (match.outcome === 'matched') return match.clientId
+    const sales = input.sales.salesOf.get(row) ?? []
+    const cost = sales.reduce((sum, j) => sum + j.sale.total, 0)
+    return sales.length > 0 && money(cost) === money(row.paid) ? sales[0]!.sale.clientId : null
+  }
   // A member's holdings of one catalogue entry are one group — every trial is
   // one — except a plan sold once per Location: each Location's is its own.
   const slotOf = (entry: CatalogueEntry, option: string) => {
@@ -450,16 +482,21 @@ export function mapPackages(input: {
     return entry ? slotOf(entry, option) : normaliseOptionName(option)
   }
   const categoryOf = new Map(input.holdings.map(h => [normaliseOptionName(h.option), h.serviceCategory]))
-  const heldInReport = new Set(input.holdings.map(h => `${h.clientId}/${groupOf(h.option)}`))
+  // One with no expiry date is held too: it is a preflight line, not a package.
+  const heldInReport = new Set(
+    input.holdings
+      .filter(h => isLive(h, today) || (h.lastExpiration === null && h.remaining !== null && (h.remaining.unlimited || h.remaining.count > 0)))
+      .map(h => `${h.clientId}/${groupOf(h.option)}`),
+  )
   const fromRegister: HoldingRow[] = []
   for (const sale of input.optionSales) {
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
     if (!left || dayNumber(sale.expiration) < dayNumber(today) || input.sales.refunded.has(sale)) continue
     if (!entryOf.has(normaliseOptionName(sale.option))) continue
-    const match = whoBought(sale)
-    if (match.outcome !== 'matched' || heldInReport.has(`${match.clientId}/${groupOf(sale.option)}`)) continue
+    const clientId = whoBought(sale)
+    if (!clientId || heldInReport.has(`${clientId}/${groupOf(sale.option)}`)) continue
     fromRegister.push({
-      clientId: match.clientId!,
+      clientId,
       serviceCategory: categoryOf.get(normaliseOptionName(sale.option)) ?? '',
       option: sale.option,
       firstActivation: sale.activation,
@@ -558,12 +595,58 @@ export function mapPackages(input: {
     if (input.sales.refunded.has(sale)) continue
     const left = sale.remaining !== null && (sale.remaining.unlimited || sale.remaining.count > 0)
     if (!left || dayNumber(sale.expiration) < dayNumber(today)) continue
-    const match = whoBought(sale)
-    if (match.outcome !== 'matched') continue
-    const key = `${match.clientId}/${slotOf(entry, sale.option)}`
+    const clientId = whoBought(sale)
+    if (!clientId) continue
+    const key = `${clientId}/${slotOf(entry, sale.option)}`
     livePurchases.set(key, [...(livePurchases.get(key) ?? []), sale])
   }
-  const discountOf = (p: OptionSaleRow) => input.sales.saleOf.get(p)?.discount ?? 0
+  const salesOf = (p: OptionSaleRow) => input.sales.salesOf.get(p) ?? []
+
+  // The same purchases from the sale's side, by the client id on the sale: a
+  // holding the register's name and phone could not place, or that stays
+  // combined, was still bought by these.
+  const liveSales = new Map<string, JoinedSale[]>()
+  const trialSales = new Map<string, JoinedSale[]>()
+  for (const j of input.sales.sold) {
+    const entry = entryOf.get(normaliseOptionName(j.sale.description))
+    if (!entry || entry.migrate === 'skip' || entry.kind === 'access_pass' || j.returnedBy) continue
+    const { register, sale } = j
+    const left = register?.remaining != null && (register.remaining.unlimited || register.remaining.count > 0)
+    const live = register !== null && left && dayNumber(register.expiration) >= dayNumber(today) && !input.sales.refunded.has(register)
+    const key = `${sale.clientId}/${slotOf(entry, sale.description)}`
+    if (live) liveSales.set(key, [...(liveSales.get(key) ?? []), j])
+    else if (entry.kind === 'trial') trialSales.set(sale.clientId, [...(trialSales.get(sale.clientId) ?? []), j])
+  }
+
+  const carried = new Map<string, JoinedSale[]>()
+  /** How each package and spent trial was dated, for the preflight. */
+  const dated = { sale: 0, several: 0, started: 0, startedPaid: [] as string[], download: [] as string[], trials: 0, trialsPaid: 0 }
+  /**
+   * When it was sold, which is the day Finance counts its money: its sale's day
+   * (the first, where it was several), else the day it started, else — neither
+   * known — the download, which is the latest it can have been.
+   */
+  const soldAt = (h: Held, packageId: string, spentTrial = false): string => {
+    if (h.sales.length > 0) {
+      carried.set(packageId, h.sales)
+      dated.sale++
+      const days = h.sales.map(j => j.sale.soldAt).sort((a, b) => dayNumber(a) - dayNumber(b))
+      if (dayNumber(days[0]!) !== dayNumber(days.at(-1)!)) dated.several++
+      return zonedToInstant(days[0]!, tz).toISOString()
+    }
+    const started = h.firstActivation && zonedToInstant(h.firstActivation, tz)
+    const line = `${h.clientId} ${nameOf(h.clientId)}: ${h.entry.name}, ${money(h.paid)}`
+    if (!started || started > asOf) {
+      dated.download.push(`${line}${h.firstActivation ? `, starts ${isoDay(h.firstActivation)}` : ', no start date'}`)
+      return asOf.toISOString()
+    }
+    if (spentTrial) {
+      dated.trials++
+      dated.trialsPaid += h.paid
+    } else if (h.paid > 0) dated.startedPaid.push(`${line}, started ${isoDay(h.firstActivation!)}`)
+    else dated.started++
+    return started.toISOString()
+  }
 
   // Who taught each member's PT, for `byTrainer`: every past visit the report
   // says came off a PT option (an early cancel gave its session back), by member
@@ -574,6 +657,22 @@ export function mapPackages(input: {
     if (!entry || entry.migrate === 'skip' || entry.kind !== 'pt' || /early cancel/i.test(a.status)) continue
     const key = `${a.clientId}/${slotOf(entry, a.option)}`
     ptVisits.set(key, [...(ptVisits.get(key) ?? []), { trainer: normaliseStaffName(a.staff), day: dayNumber(a.date) }])
+  }
+  /**
+   * Visits made yesterday or today, by member and catalogue entry. Mindbody takes
+   * a visit off a pack's *Remaining* overnight and off its *Unbooked* at once, so
+   * until then the difference between the two reads like a booking to come. Not
+   * counted for a pack read off the register, whose figure is already net of it.
+   */
+  const justVisited = new Map<string, number>()
+  const registerOnly = new Set(fromRegister.map(h => `${h.clientId}/${normaliseOptionName(h.option)}`))
+  for (const a of input.attendance) {
+    const entry = a.option ? entryOf.get(normaliseOptionName(a.option)) : undefined
+    if (!entry || entry.migrate === 'skip' || dayNumber(a.date) < dayNumber(today) - 1 || outcomeIsEarlyCancel(a.status)) continue
+    if (zonedToInstant({ ...a.date, hour: a.start.hour, minute: a.start.minute, second: 0 }, tz) > asOf) continue
+    if (registerOnly.has(`${a.clientId}/${normaliseOptionName(a.option)}`)) continue
+    const slot = `${a.clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
+    justVisited.set(slot, (justVisited.get(slot) ?? 0) + 1)
   }
   const ptNames = new Set(config.ptAppointmentNames.map(normaliseClassName))
   const ptAhead = new Map<string, string[]>()
@@ -593,7 +692,8 @@ export function mapPackages(input: {
       .flatMap(([groupKey, g]) => {
         const combined = combine(clientId, g.entry, g.holdings, g.home)
         const purchases = livePurchases.get(`${clientId}/${groupKey}`) ?? []
-        let parts = split(combined, g.holdings, purchases, discountOf)
+        const sold = liveSales.get(`${clientId}/${groupKey}`) ?? []
+        let parts = split(combined, g.holdings, purchases, salesOf)
         if (parts) {
           const resplit = byTrainer(parts, ptVisits.get(`${clientId}/${groupKey}`) ?? [], ptAhead.get(clientId) ?? [], dayNumber(today))
           const who = `packages: ${clientId} ${nameOf(clientId)}: ${g.entry.name}`
@@ -624,10 +724,15 @@ export function mapPackages(input: {
         // Only where the holding is that one row of the report too: several rows
         // combined (a trial under two spellings) are several purchases, whatever
         // the register still calls live.
-        if (purchases.length === 1 && g.holdings.length === 1) {
-          combined.paid = purchases[0]!.paid
-          combined.discount = discountOf(purchases[0]!)
+        // Where the register's name could not say whose it is, the sale's client id does.
+        const known = purchases.length > 0 ? purchases : [...new Set(sold.map(j => j.register!))]
+        if (known.length === 1 && g.holdings.length === 1) {
+          combined.paid = known[0]!.paid
+          combined.sales = salesOf(known[0]!)
+          combined.discount = discountOn(combined.sales)
           pricedFromRegister++
+        } else {
+          combined.sales = sold
         }
         return [combined]
       })
@@ -670,12 +775,12 @@ export function mapPackages(input: {
         }
       }
 
-      const started = h.firstActivation ? zonedToInstant(h.firstActivation, tz) : asOf
       // A second or later purchase of a split holding is `…#2`: history finds it
       // by the name before the `#`. A plan sold once per Location is `…@<Location>`.
       const key = `${clientId}/${entry.kind === 'trial' ? 'trial' : entry.name}${h.home ? `@${h.home}` : ''}${h.suffix}`
+      const packageId = id('client-package', key)
       const row = {
-        id: id('client-package', key),
+        id: packageId,
         tenant_id: tenantId,
         client_id: ids.clients![clientId],
         ...storedKind(entry.kind),
@@ -688,7 +793,7 @@ export function mapPackages(input: {
         bound_instructor_id: h.trainer ? input.staffIds.get(h.trainer)! : null,
         expires_at: runs ? endOfDay(h.lastExpiration) : null,
         active: true,
-        purchased_at: (started > asOf ? asOf : started).toISOString(),
+        purchased_at: soldAt(h, packageId),
         // What was paid, and a discount only where a promotion gave one: the
         // catalogue's price today says nothing about what this member was charged.
         ...packageMoney(entry, h.paid, h.discount),
@@ -697,7 +802,11 @@ export function mapPackages(input: {
       }
       clientPackages.push(row)
       ids.client_packages[key] = row.id
-      if (h.bookedAhead > 0) bookedAhead.set(row.id, h.bookedAhead)
+      // What of it a visit already made explains is spent, not a booking that could be lost.
+      const slot = `${clientId}/${entry.kind === 'trial' ? 'trial' : catalogueKey(entry)}`
+      const visited = Math.min(h.bookedAhead, justVisited.get(slot) ?? 0)
+      if (visited > 0) justVisited.set(slot, justVisited.get(slot)! - visited)
+      if (h.bookedAhead > visited) bookedAhead.set(row.id, h.bookedAhead - visited)
       if (h.suffix || splitParts.has(h)) {
         purchaseRuns.set(row.id, { from: h.firstActivation ? dayNumber(h.firstActivation) : -Infinity, to: dayNumber(h.lastExpiration) })
       }
@@ -739,10 +848,18 @@ export function mapPackages(input: {
   for (const clientId of [...spentTrials.keys()].sort()) {
     const { entry, holdings } = spentTrials.get(clientId)!
     const h = combine(clientId, entry, holdings)
-    const started = h.firstActivation ? zonedToInstant(h.firstActivation, tz) : asOf
+    // The trial's own sale: the only one, or all of them where they add up to
+    // what the report says was paid, or the one that alone cost that. One
+    // holding with one sale takes that sale's price, as a live package does.
+    const lines = trialSales.get(clientId) ?? []
+    const cost = lines.reduce((sum, j) => sum + j.sale.total, 0)
+    h.sales = lines.length === 1 || money(cost) === money(h.paid) ? lines : lines.filter(j => money(j.sale.total) === money(h.paid)).slice(0, 1)
+    if (lines.length === 1 && holdings.length === 1) h.paid = cost
+    h.discount = discountOn(h.sales)
     const key = `${clientId}/trial`
+    const packageId = id('client-package', key)
     const row = {
-      id: id('client-package', key),
+      id: packageId,
       tenant_id: tenantId,
       client_id: ids.clients![clientId],
       ...storedKind('trial'),
@@ -756,12 +873,33 @@ export function mapPackages(input: {
       bound_instructor_id: null,
       expires_at: endOfDay(h.lastExpiration),
       active: false,
-      purchased_at: (started > asOf ? asOf : started).toISOString(),
-      ...packageMoney(entry, h.paid),
+      purchased_at: soldAt(h, packageId, true),
+      ...packageMoney(entry, h.paid, h.discount),
       purchase_id: null,
     }
     clientPackages.push(row)
     ids.client_packages[key] = row.id
+  }
+
+  if (dated.sale > 0) {
+    notes.push(
+      `packages: ${dated.sale} live package(s) and spent trial(s) are dated on the day they were sold (Big Spenders)` +
+        (dated.several > 0 ? `; ${dated.several} of them were sold on more than one day and are dated on the first` : ''),
+    )
+  }
+  if (dated.startedPaid.length > 0) {
+    notes.push(`packages: ${dated.startedPaid.length} paid live package(s) have no sale in Big Spenders, so Finance shows each on the day it started: check when each was sold`)
+    for (const line of dated.startedPaid) notes.push(`packages: no sale found, dated on its start — ${line}`)
+  }
+  if (dated.started > 0) notes.push(`packages: ${dated.started} free live package(s) have no sale in Big Spenders, so are dated on the day they started`)
+  if (dated.trials > 0) {
+    notes.push(`packages: ${dated.trials} spent trial(s), ${money(dated.trialsPaid)} in all, have no sale in Big Spenders, so are dated on the day they started`)
+  }
+  if (dated.download.length > 0) {
+    notes.push(
+      `packages: ${dated.download.length} package(s) have no sale in Big Spenders and had not started, so Finance shows each on the download day (${isoDay(today)}), which is not when it was sold: find each sale in Mindbody`,
+    )
+    for (const line of dated.download) notes.push(`packages: no sale found, dated on the download — ${line}`)
   }
 
   const balances = input.balances
@@ -770,5 +908,5 @@ export function mapPackages(input: {
     .sort((a, b) => a.clientId.localeCompare(b.clientId))
 
   notMigrated.sort((a, b) => a.clientId.localeCompare(b.clientId) || a.option.localeCompare(b.option))
-  return { classPackages, ptPackages, clientPackages, notMigrated, balances, bookedAhead, runs: purchaseRuns, notes }
+  return { classPackages, ptPackages, clientPackages, notMigrated, balances, bookedAhead, runs: purchaseRuns, carried, notes }
 }

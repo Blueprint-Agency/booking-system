@@ -4,6 +4,7 @@ import { ConfigError, type StudioConfig } from './config'
 import { outcomeOf, SETTLEMENT, type Outcome } from './history'
 import type { AttendanceRow, HoldingRow, PayrollRow, ScheduledClassRow } from './readers'
 import type { JoinedSale, JoinedSales } from './sales'
+import { describeMoney, moneyAgainst } from './workshop-money'
 import {
   dayNumber,
   isoClock,
@@ -76,8 +77,12 @@ type MappedWorkshops = {
   instructors: Row[]
   /** Sale lines that are on a place: history's past purchases leave them alone. */
   placedSales: Set<JoinedSale>
+  /** A place's booking id → the sale lines whose money it carries. */
+  carried: Map<string, JoinedSale[]>
   /** Payroll lines that are a past Workshop's pay: history makes no Manual Entry of them. */
   placedPayroll: Set<PayrollRow>
+  /** One line per workshop nothing of which comes across that has sales or returns against it. */
+  moneyLeftOut: string[]
   /** What a person should look at: a workshop with no days left, a member who paid for two tiers. */
   notes: string[]
 }
@@ -181,6 +186,7 @@ export function mapWorkshops(input: {
   const bookings: Row[] = []
   const checkIns: Row[] = []
   const placedSales = new Set<JoinedSale>()
+  const carried = new Map<string, JoinedSale[]>()
   const placedPayroll = new Set<PayrollRow>()
   const workshopIds: Record<string, string> = (ids.workshops = {})
   const tierIds: Record<string, string> = (ids.workshop_tiers = {})
@@ -529,7 +535,9 @@ export function mapWorkshops(input: {
         const mine = visits.get(clientId) ?? []
         const sold = salesOf(clientId)
         // A buyer of none of this run's places, or one who was given all of it back.
-        if (mine.length === 0 && (sold.length === 0 || sold.every(j => j.returnedBy))) continue
+        // Part of it back (a retreat called off, less its deposit) leaves a place for what the studio kept.
+        const keptCents = sold.reduce((sum, j) => sum + Math.round((j.sale.total + (j.returnedBy?.total ?? 0)) * 100), 0)
+        if (mine.length === 0 && (sold.length === 0 || (sold.every(j => j.returnedBy) && keptCents <= 0))) continue
         if (!memberNames.has(clientId)) {
           notes.push(`${clientId}: ${mine.length > 0 ? 'came to' : 'paid for a place on'} ${name} and is not in the member list`)
           continue
@@ -562,6 +570,7 @@ export function mapWorkshops(input: {
           booked_at: (bought ? soldAt(bought) : firstDay).toISOString(),
           cancelled_at: outcome === 'late_cancel' ? firstDay.toISOString() : null,
         })
+        carried.set(row.id as string, sold)
         if (came) {
           checkIns.push({
             id: id('check-in', `${made.workshopId}/${clientId}`),
@@ -648,7 +657,7 @@ export function mapWorkshops(input: {
       held.set(h.clientId, [...(held.get(h.clientId) ?? []), { tier, holding: h }])
     }
 
-    let undated = 0
+    const undated: string[] = []
     for (const clientId of [...held.keys()].sort()) {
       const mine = held.get(clientId)!
       const paid = mine.reduce((sum, h) => sum + h.holding.totalPaid, 0)
@@ -683,19 +692,21 @@ export function mapWorkshops(input: {
       )
       for (const j of sold) placedSales.add(j)
       const bought = firstSale(sold)
-      if (!bought) undated++
-      booking(made.workshopId, clientId, tier, {
+      if (!bought) undated.push(`${clientId} ${nameOf(clientId)}: ${tier.name}, ${money(paid)}`)
+      const row = booking(made.workshopId, clientId, tier, {
         // A place paid for in instalments can have cost more than the tier's
         // price, and a List Price below what was paid reads as a negative discount.
         list_price_sgd: money(Math.max(tier.priceSgd, paid)),
         amount_paid_sgd: money(paid),
         booked_at: (bought ? soldAt(bought) : asOf).toISOString(),
       })
+      carried.set(row.id as string, sold)
     }
-    if (undated > 0) {
+    if (undated.length > 0) {
       notes.push(
-        `workshop ${w.name}: ${undated} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then`,
+        `workshop ${w.name}: ${undated.length} place(s) have no sale in Big Spenders, so they are dated on the download day — Finance shows their money then, which is not when they were sold: find each sale in Mindbody`,
       )
+      for (const line of undated) notes.push(`workshop ${w.name}: no sale found, dated on the download — ${line}`)
     }
   }
 
@@ -705,6 +716,38 @@ export function mapWorkshops(input: {
     for (const category of config.workshopCategories) {
       if (!entries.has(fold(category))) leftBehind(category, category, new Set(), '(no workshops entry)')
     }
+  }
+
+  // Money against a workshop nothing of which comes across, returns and all.
+  // Said apart from the other notes: whether it should come is the studio's to decide.
+  const moneyLeftOut: string[] = []
+  const lines = [
+    ...input.sales.sold.flatMap(j => (placedSales.has(j) ? [] : [j.sale, ...(j.returnedBy ? [j.returnedBy] : [])])),
+    ...input.sales.unreversed,
+  ]
+  const elsewhere = new Set([
+    ...config.catalogue.filter(e => e.migrate !== 'skip').flatMap(e => e.mindbodyNames),
+    ...config.workshops.flatMap(w => w.tiers.flatMap(t => t.mindbodyNames)),
+  ].map(normaliseOptionName))
+  const inEntries = new Set(config.workshops.map(w => fold(w.category)))
+  const written = new Set(workshops.map(w => String(w.name)))
+  for (const w of [
+    ...config.workshops,
+    ...config.workshopCategories.filter(c => !inEntries.has(fold(c))).map(c => ({ category: c, name: c, migrate: false, tiers: [] })),
+  ]) {
+    const came = [...written].some(n => n === w.name || n.startsWith(`${w.name} (`))
+    const m = moneyAgainst(w.category, new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName)), lines, elsewhere)
+    if (m.sold === 0 && m.returned === 0) continue
+    // One that came across is only short where the studio kept money for a place it does not have.
+    if (came && money(m.sold) === money(m.returned)) continue
+    moneyLeftOut.push(
+      `${w.name ?? w.category}: ${describeMoney(m)}, so ${money(m.sold - m.returned)} is kept — ` +
+        (came
+          ? 'migrated, but on no place that came across'
+          : w.migrate
+            ? 'migrated, but Mindbody has no day of it to import'
+            : 'not migrated (migrate: false)'),
+    )
   }
 
   if (problems.length > 0) throw new ConfigError(problems)
@@ -725,7 +768,9 @@ export function mapWorkshops(input: {
     checkIns,
     instructors: [...extraInstructors].sort().map(staffId => ({ staff_user_id: staffId, tenant_id: tenantId })),
     placedSales,
+    carried,
     placedPayroll,
+    moneyLeftOut,
     notes,
   }
 

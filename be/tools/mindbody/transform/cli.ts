@@ -36,6 +36,7 @@ import { reportFacts, staffFacts } from './facts'
 import type { Figures } from './figures'
 import { fillConfigs, unmappedPaymentMethods, type StudioAnswers } from './fill'
 import { WAITLIST_FLAG } from './mapper'
+import { salesTable } from './sales-check'
 import { companionPaths, readReports, transformMindbody, verifyImport } from './transform'
 import { isoDay, localDateOf } from './values'
 
@@ -195,6 +196,11 @@ async function main() {
         console.log(`  ${year}: ${y.classes} classes, ${y.attended} attended, ${y.noShows} no-shows`)
       }
     }
+    console.log('Sales by month, not less refunds (the last 12; every month is in the preflight):')
+    const recent = Object.fromEntries(Object.entries(result.expected.salesByMonth ?? {}).slice(-12))
+    for (const line of salesTable(recent, result.expected.revenueByMonth)) console.log(`  ${line}`)
+    for (const problem of result.preflight.sales.problems) console.error(`  WRONG: ${problem}`)
+    for (const w of result.preflight.workshopMoney) console.error(`DECIDE FIRST: ${w}`)
     console.log(
       `Preflight: ${result.preflight.noEmail.length} members with no email, ` +
         `${result.preflight.sharedEmails.length} shared emails, ` +

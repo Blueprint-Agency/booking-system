@@ -127,6 +127,12 @@ const workshopSchema = z.object({
   /** Seats per day. No report holds a workshop's capacity. */
   capacity: open(z.number().int().positive()),
   migrate: open(z.boolean()),
+  /**
+   * The class it ran as in Schedule at a Glance, where the Staff Schedule no
+   * longer lists it: its past days and who came are then read from there
+   * (`./roster-workshops.ts`). `fill` proposes it where it can be nothing else.
+   */
+  classNames: z.array(z.string().min(1)).default([]),
   tiers: z.array(workshopTierSchema).default([]),
 })
 
@@ -512,6 +518,7 @@ export type StudioConfig = {
     location: string
     capacity: number
     migrate: boolean
+    classNames: string[]
     tiers: { name: string; mindbodyNames: string[]; priceSgd: number; days?: number[] }[]
   }[]
   ptAppointmentNames: string[]

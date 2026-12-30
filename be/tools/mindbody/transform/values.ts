@@ -82,7 +82,8 @@ export function excelTime(raw: string): ClockTime | null {
   return { hour: Math.floor(minutes / 60), minute: minutes % 60 }
 }
 
-const CLOCK = /^(\d{1,2}):(\d{2})\s*([ap]m)$/i
+/** Seconds are written only where nobody chose the time: a visit rung in at the front desk. */
+const CLOCK = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)$/i
 
 /** `11:15 am`, `1:45 PM`. */
 export function parseClock(raw: string): ClockTime | null {
@@ -222,34 +223,64 @@ export function cleanPhone(raw: string): string {
  * Country. Where the lengths are not listed, any length from 6 to 12 is taken.
  * Grown as studios need it: a country missing here is a number listed in the
  * preflight, never one guessed at.
+ *
+ * `mobile` is what a mobile there looks like after the code. It is stricter than
+ * the lengths, and is asked only of a number whose member's Country does not
+ * explain it (`elsewhere`).
  */
-const CALLING: Record<string, { code: string; lengths?: number[] }> = {
-  SG: { code: '65', lengths: [8] },
-  MY: { code: '60', lengths: [9, 10] },
-  ID: { code: '62', lengths: [9, 10, 11, 12] },
-  TH: { code: '66', lengths: [8, 9] },
-  PH: { code: '63', lengths: [10] },
-  VN: { code: '84', lengths: [9, 10] },
-  HK: { code: '852', lengths: [8] },
-  MO: { code: '853', lengths: [8] },
-  TW: { code: '886', lengths: [8, 9] },
-  CN: { code: '86', lengths: [11] },
-  JP: { code: '81', lengths: [9, 10] },
-  KR: { code: '82', lengths: [9, 10] },
-  IN: { code: '91', lengths: [10] },
-  AU: { code: '61', lengths: [9] },
-  NZ: { code: '64', lengths: [8, 9, 10] },
-  US: { code: '1', lengths: [10] },
-  CA: { code: '1', lengths: [10] },
-  GB: { code: '44', lengths: [10] },
-  IE: { code: '353', lengths: [9] },
-  FR: { code: '33', lengths: [9] },
-  DE: { code: '49' },
-  NL: { code: '31', lengths: [9] },
-  CH: { code: '41', lengths: [9] },
-  IT: { code: '39' },
-  ES: { code: '34', lengths: [9] },
-  AE: { code: '971', lengths: [8, 9] },
+const CALLING: Record<string, { code: string; lengths?: number[]; mobile: RegExp }> = {
+  SG: { code: '65', lengths: [8], mobile: /^[89]\d{7}$/ },
+  MY: { code: '60', lengths: [9, 10], mobile: /^1(1\d{8}|[02-9]\d{7})$/ },
+  ID: { code: '62', lengths: [9, 10, 11, 12], mobile: /^8\d{8,11}$/ },
+  TH: { code: '66', lengths: [8, 9], mobile: /^[689]\d{8}$/ },
+  PH: { code: '63', lengths: [10], mobile: /^9\d{9}$/ },
+  VN: { code: '84', lengths: [9, 10], mobile: /^[35789]\d{8}$/ },
+  HK: { code: '852', lengths: [8], mobile: /^[4-9]\d{7}$/ },
+  MO: { code: '853', lengths: [8], mobile: /^6\d{7}$/ },
+  TW: { code: '886', lengths: [8, 9], mobile: /^9\d{8}$/ },
+  CN: { code: '86', lengths: [11], mobile: /^1[3-9]\d{9}$/ },
+  JP: { code: '81', lengths: [9, 10], mobile: /^[789]0\d{8}$/ },
+  KR: { code: '82', lengths: [9, 10], mobile: /^10\d{8}$/ },
+  IN: { code: '91', lengths: [10], mobile: /^[6-9]\d{9}$/ },
+  AU: { code: '61', lengths: [9], mobile: /^4\d{8}$/ },
+  NZ: { code: '64', lengths: [8, 9, 10], mobile: /^2\d{7,9}$/ },
+  // North America numbers its mobiles like its land lines.
+  US: { code: '1', lengths: [10], mobile: /^[2-9]\d{2}[2-9]\d{6}$/ },
+  CA: { code: '1', lengths: [10], mobile: /^[2-9]\d{2}[2-9]\d{6}$/ },
+  GB: { code: '44', lengths: [10], mobile: /^7\d{9}$/ },
+  IE: { code: '353', lengths: [9], mobile: /^8\d{8}$/ },
+  FR: { code: '33', lengths: [9], mobile: /^[67]\d{8}$/ },
+  DE: { code: '49', mobile: /^1[567]\d{8,9}$/ },
+  NL: { code: '31', lengths: [9], mobile: /^6\d{8}$/ },
+  CH: { code: '41', lengths: [9], mobile: /^7\d{8}$/ },
+  IT: { code: '39', mobile: /^3\d{8,9}$/ },
+  ES: { code: '34', lengths: [9], mobile: /^[67]\d{8}$/ },
+  AE: { code: '971', lengths: [8, 9], mobile: /^5\d{8}$/ },
+}
+
+/** Every Singapore number: a mobile (8, 9), a land line (6) or a call over the internet (3). */
+const SINGAPORE = /^[3689]\d{7}$/
+/** A Chinese mobile as dialled inside China: eleven digits, which read as a North American number with its code. */
+const CHINESE_MOBILE = /^1[3-9]\d{9}$/
+
+/**
+ * A number the member's Country does not explain, read as the one other country
+ * it can only belong to, or null. Two readings are certain enough:
+ *
+ *  - The studio's own country (`home`), where that is Singapore: a number with
+ *    Singapore's shape, with or without its 65. Mindbody leaves a profile nobody
+ *    set a Country on at its own default, so its Country is the weaker evidence.
+ *  - A country's code written without its `+`, and a mobile of that country
+ *    after it. No calling code starts another, so at most one can fit.
+ */
+function elsewhere(digits: string, home: string | undefined): { country: string; phone: string } | null {
+  if (home === 'SG') {
+    const national = digits.length === 10 && digits.startsWith('65') ? digits.slice(2) : digits
+    if (SINGAPORE.test(national)) return { country: 'SG', phone: `+65${national}` }
+  }
+  if (CHINESE_MOBILE.test(digits)) return null
+  const found = Object.entries(CALLING).find(([, c]) => digits.startsWith(c.code) && c.mobile.test(digits.slice(c.code.length)))
+  return found ? { country: found[0], phone: `+${digits}` } : null
 }
 
 /**
@@ -262,8 +293,14 @@ const CALLING: Record<string, { code: string; lengths?: number[] }> = {
  * country's code is put in front, after dropping the trunk `0` a national
  * number is dialled with — unless the number already starts with that code
  * and is too long to be a national number without it.
+ *
+ * With `home`, the studio's own country, a number that Country cannot explain is
+ * read as another country's where it can be nothing else (`elsewhere`), and
+ * `country` names it, so the preflight can list every one that was changed.
+ * One exception to the Country going first: `65` and a Singapore mobile on a US
+ * or Canadian profile is Singapore's, though 658 and 659 could be area codes.
  */
-export function formatPhone(raw: string, country: string): { phone: string; ok: boolean } {
+export function formatPhone(raw: string, country: string, home?: string): { phone: string; ok: boolean; country?: string } {
   const trimmed = raw.trim()
   const digits = trimmed.replace(/[^\d]/g, '')
   if (!digits || digits === PLACEHOLDER_PHONE) return { phone: '', ok: true }
@@ -271,14 +308,21 @@ export function formatPhone(raw: string, country: string): { phone: string; ok: 
   if (international !== null) {
     return international.length >= 8 && international.length <= 15 ? { phone: `+${international}`, ok: true } : { phone: '', ok: false }
   }
-  const calling = CALLING[country.trim().toUpperCase()]
-  if (!calling) return { phone: '', ok: false }
+  const lives = country.trim().toUpperCase()
+  const other = (): { phone: string; ok: boolean; country?: string } => {
+    const found = home === undefined ? null : elsewhere(digits, home)
+    return found ? { phone: found.phone, ok: true, country: found.country } : { phone: '', ok: false }
+  }
+  if (home === 'SG' && CALLING[lives]?.code === '1' && /^65[89]\d{7}$/.test(digits)) return other()
+  const calling = CALLING[lives]
+  if (!calling) return other()
   const fits = (n: number) => (calling.lengths ? calling.lengths.includes(n) : n >= 6 && n <= 12)
   const national =
     digits.startsWith(calling.code) && !fits(digits.length) && fits(digits.length - calling.code.length)
       ? digits.slice(calling.code.length)
       : digits.replace(/^0/, '')
-  return fits(national.length) ? { phone: `+${calling.code}${national}`, ok: true } : { phone: '', ok: false }
+  if (!fits(national.length) || (lives === 'SG' && !SINGAPORE.test(national))) return other()
+  return { phone: `+${calling.code}${national}`, ok: true }
 }
 
 /** Shallow on purpose, like the platform's own check: a bounce is the authority on deliverability. */

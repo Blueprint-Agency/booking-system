@@ -951,8 +951,10 @@ test('verify: an attendee lost on the way in is named by workshop', async () => 
 test('verify: the archive adds up to its own expected figures, and an altered balance is named by member', async () => {
   const { archive, expected, zip } = await run()
   assert.deepEqual(
-    { ...expected, perMember: undefined, perClass: undefined, perWorkshop: undefined, byYear: undefined, revenueByMonth: undefined, refunds: undefined },
+    { ...expected, perMember: undefined, perClass: undefined, perWorkshop: undefined, byYear: undefined, revenueByMonth: undefined, refunds: undefined, salesByMonth: undefined },
     {
+      // Finance against the Sales report has tests of its own (sale-dates.test.ts).
+      salesByMonth: undefined,
       members: 8,
       staffByRole: { admin: 2, instructor: 2 },
       livePackagesByKind: { credit_bundle: 3, unlimited: 1, pt: 1, trial: 1 },
@@ -1360,12 +1362,25 @@ test('history reaching back to a member s trial does not write them a second one
   const trials = archive.rows.client_packages!.filter(p => p.is_trial === true)
   assert.equal(new Set(trials.map(p => p.client_id)).size, trials.length, 'no member holds two trials')
   assert.equal(trials.filter(p => p.client_id === ids.clients!['100000001']).length, 1)
-  // The money it took is named, so it is not simply missing from Finance.
+  // The one she holds is that sale: its 10.00 is in Finance on the day it was sold, so nothing says it is missing.
+  const hers = trials.find(p => p.client_id === ids.clients!['100000001'])!
+  assert.deepEqual([hers.amount_paid_sgd, hers.purchased_at], ['10.00', '2023-04-23T16:00:00.000Z'])
+  assert.ok(!preflight.schedule.some(n => /Jane Doe .*a trial for a member who already/.test(n)), preflight.schedule.join(' | '))
+
+  // A second trial sold to her has no package to be on. The money it took is
+  // named, so it is not simply missing from Finance.
+  const reports = await readReports(REPORTS)
+  const first = reports.sales.find(s => s.saleId === '351')!
+  const twice = mapStudio(
+    { ...reports, sales: [...reports.sales, { ...first, saleId: '399', soldAt: day(2023, 6, 1), total: 15 }] },
+    validateConfig(withHistory(true, '2023-01-01')),
+    TENANT,
+  )
   assert.ok(
-    preflight.schedule.includes(
-      'history purchases: Jane Doe (100000001) — 2 Trial Classes for New Joiners, 10.00 — a trial for a member who already came across holding one, so the money is not in Finance; a member may hold only one trial ever',
+    twice.preflight.schedule.includes(
+      'history purchases: Jane Doe (100000001) — 2 Trial Classes for New Joiners, 15.00 — a trial for a member who already came across holding one, so the money is not in Finance; a member may hold only one trial ever',
     ),
-    preflight.schedule.join(' | '),
+    twice.preflight.schedule.join(' | '),
   )
 
   // A name Mindbody writes as ".,  Legacy" in the register is the member whose
@@ -1665,6 +1680,23 @@ test('credits Mindbody set aside for future bookings that did not come across ar
   assert.equal(again.credits_or_sessions_remaining, 7, '5 unbooked, 1 spent by the booking that came across, 2 given back')
 })
 
+test('a credit set aside for a visit already made is not given back: Mindbody takes the visit off overnight', async () => {
+  const reports = await readReports(REPORTS)
+  // Jane's pack has 8 left and 5 unbooked. Two visits since yesterday came off
+  // it, and one seat to come; none of the three is a booking that was lost.
+  const pack = (holdings = 8) =>
+    reports.holdings.map(h => (h.clientId === '100000001' && /bundle of 10/i.test(h.option) ? { ...h, remaining: { unlimited: false as const, count: holdings } } : h))
+  const visit = (d: number, status: string) => attended('100000001', { year: 2026, month: 9, day: d }, { status, option: 'Class Pack -  Bundle of 10' })
+  const left = (attendance: typeof reports.attendance, holdings = pack()) => {
+    const { archive, ids } = mapStudio({ ...reports, holdings, attendance }, validateConfig(fixtureConfig()), TENANT)
+    return archive.rows.client_packages!.find(r => r.id === ids.client_packages!['100000001/Class Pack - Bundle of 10'])!.credits_or_sessions_remaining
+  }
+  const others = reports.attendance.filter(a => a.clientId !== '100000001')
+  assert.equal(left([...others, visit(16, 'Signed in'), visit(16, 'No Show')]), 5, 'Mindbody s unbooked balance: nothing was lost')
+  assert.equal(left([...others, visit(16, 'Signed in')]), 6, 'one of the three is on no report, so its credit comes back')
+  assert.equal(left([...others, visit(16, 'Early Cancel'), visit(10, 'Signed in')]), 7, 'a visit never charged, or one long since taken off, accounts for none')
+})
+
 test('a holding Mindbody combined is split back into its purchases, each with its own expiry, credits and price', async () => {
   const reports = await readReports(REPORTS)
   // Jane's 6 credits (5 unbooked) are two purchases: 2 ending sooner, 4 later.
@@ -1751,16 +1783,33 @@ test('history: a late cancel carries its real time and who made it, from the Can
     method: 'late',
   })
   const run = (cancellations: ReturnType<typeof cancel>[]) => {
-    const { archive } = mapStudio({ ...reports, cancellations }, validateConfig(withHistory()), TENANT)
+    const { archive, ids } = mapStudio({ ...reports, cancellations }, validateConfig(withHistory()), TENANT)
+    const frankId = ids.staff_users!['Frank Front']
     const row = archive.rows.cancellations!.find(c => c.client_id === archive.rows.clients!.find(m => m.email === 'jane.doe@example.test')!.id)!
     const booking = archive.rows.bookings!.find(b => b.id === row.booking_id)!
-    return { row, booking }
+    return { row, booking, frankId }
   }
   const self = run([cancel('Jane Doe', day(2026, 7, 6, 17, 30))])
   assert.deepEqual([self.row.cancelled_at, self.row.source, self.booking.cancelled_at], ['2026-07-06T09:30:00.000Z', 'client', '2026-07-06T09:30:00.000Z'])
   assert.ok(String(self.booking.booked_at) <= String(self.booking.cancelled_at), 'never cancelled before it was booked')
-  assert.equal(run([cancel('Frank Front', day(2026, 7, 6, 18, 0))]).row.source, 'admin', 'the studio cancelled it')
-  assert.equal(run([cancel('_ClassPass API', day(2026, 7, 6, 18, 0))]).row.source, 'client', 'ClassPass, on the member s behalf')
+  assert.equal(self.row.cancelled_by_staff_id, null, 'a member s own cancel names no staff')
+  const frank = run([cancel('Frank Front', day(2026, 7, 6, 18, 0))])
+  assert.equal(frank.row.source, 'admin', 'the studio cancelled it')
+  assert.equal(frank.row.cancelled_by_staff_id, frank.frankId, 'and it says who')
+  assert.equal(run([cancel('Front Desk Login', day(2026, 7, 6, 18, 0))]).row.cancelled_by_staff_id, null, 'nobody coming across by that name')
+  // A long name, cut to 18 characters in the one column and whole in the other, is still the member's.
+  const long = { firstName: 'Jane Marguerite', lastName: 'Doe-Winterbourne' }
+  const { archive: cut } = mapStudio(
+    {
+      ...reports,
+      members: reports.members.map(m => (m.id === '100000001' ? { ...m, ...long } : m)),
+      cancellations: [{ ...cancel('Jane Marguerite Do', day(2026, 7, 6, 18, 0)), client: 'Jane Marguerite Doe-Winterbourne' }],
+    },
+    validateConfig(withHistory()),
+    TENANT,
+  )
+  assert.deepEqual(cut.rows.cancellations!.filter(c => c.cancelled_at === '2026-07-06T10:00:00.000Z').map(c => c.source), ['client'])
+  assert.equal(run([cancel('_ClassPass API',day(2026, 7, 6, 18, 0))]).row.source, 'client', 'ClassPass, on the member s behalf')
   assert.equal(run([]).row.cancelled_at, '2026-07-06T11:00:00.000Z', 'no report: dated at the class s start, as before')
 })
 
@@ -2032,6 +2081,13 @@ test('phones are formatted with the member s country; the dummy is empty; a numb
   assert.match(preflightText, /## Phones that could not be formatted \(1\)/)
   assert.match(preflightText, /100000003 Pat Poe: "0412 345 678" \(SG\)/)
 
+  // A Singapore number on a profile left at Mindbody's own default Country: read as what it is, and listed.
+  const american = reports.members.map(m => (m.id === '100000003' ? { ...m, mobile: '9123 4567', country: 'US' } : m))
+  const moved = mapStudio({ ...reports, members: american }, validateConfig(fixtureConfig()), TENANT)
+  assert.equal(moved.archive.rows.clients!.find(r => r.id === moved.ids.clients!['100000003'])!.phone, '+6591234567')
+  assert.deepEqual(moved.preflight.badPhones, [])
+  assert.match(renderPreflight(moved.preflight), /## Phones read as another country's \(1\)[\s\S]*100000003 Pat Poe: "9123 4567" \(US\) → \+6591234567 \(SG\)/)
+
   const config = fixtureConfig()
   config.defaultCountry = 'AU'
   const australian = mapStudio({ ...reports, members }, validateConfig(config), TENANT)
@@ -2096,8 +2152,8 @@ test('a holding Mindbody had not started waits Dormant with its whole validity b
   const dormant = pkg('Class Pack - Bundle of 20')
   assert.deepEqual(
     [dormant.expires_at, dormant.active, dormant.validity_days, dormant.credits_or_sessions_remaining, dormant.purchased_at],
-    [null, true, 120, 20, '2026-09-16T18:00:00.000Z'],
-    'Dormant with the whole of its validity, bought on the day of the download at the latest',
+    [null, true, 120, 20, '2026-08-19T16:00:00.000Z'],
+    'Dormant with the whole of its validity, dated on 20 August, the day it was sold',
   )
 
   const classOn = (at: string) => archive.rows.classes!.find(c => c.starts_at === at)!.id

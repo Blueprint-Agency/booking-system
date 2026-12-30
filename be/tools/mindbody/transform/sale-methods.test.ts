@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { readSaleMethods } from './readers'
+import { validateConfig } from './config'
+import { mapStudio } from './mapper'
+import { readSaleClients, readSaleMethods } from './readers'
 import { readReports } from './transform'
 import { readXlsxTable } from './xlsx'
 
@@ -58,6 +60,36 @@ test('sale methods: a paid line with no method is refused, not read as some meth
 test('sale methods: a workbook that is not the Sales report is refused by name', () => {
   const table = [['Client', 'Total']].map(cells => ({ cells, links: cells.map(() => null) }))
   assert.throws(() => readSaleMethods(table), /Sales \(detail\).*Payment Method/)
+})
+
+test('sale clients: each sale number with the one client the report names; a sale it names two for is left out', async () => {
+  assert.deepEqual(readSaleClients(await readXlsxTable(readFileSync(WORKBOOK))), {
+    15001: '100000001',
+    15002: '100000002',
+    25003: '100000003',
+    25004: '100000004',
+    35005: '100000001',
+    35006: '100000002',
+    35007: '100000005',
+  })
+  const rows = [['Sale ID', 'Client ID', 'Total Paid w/ Payment Method', 'Payment Method'], ['7', '100000001', '5', 'Cash'], ['7', '100000002', '5', 'Cash']]
+  assert.deepEqual(readSaleClients(rows.map(cells => ({ cells, links: cells.map(() => null) }))), {})
+})
+
+test('a sale linked to a client id no member has is the member s whom the Sales report names for that sale number', async () => {
+  const reports = await readReports(FIXTURES)
+  // Kim's July pack, under an id Mindbody has since replaced.
+  const sales = reports.sales.map(s => (s.saleId === '7700' ? { ...s, clientId: '100000077' } : s))
+  const config = JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'config.json'), 'utf8')) as Record<string, any>
+  config.history = { from: '2026-06-01', purchases: true }
+  const kims = (saleClients: Record<string, string> | null) => {
+    const { archive, ids, preflight } = mapStudio({ ...reports, sales, saleClients }, validateConfig(config), '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a')
+    return { bought: archive.rows.client_packages!.filter(p => p.client_id === ids.clients!['100000005']).map(p => p.amount_paid_sgd), notes: preflight.schedule }
+  }
+  assert.deepEqual(kims(null).bought, [])
+  const found = kims({ 7700: '100000005', 7500: '100000005' })
+  assert.deepEqual(found.bought, ['250.00'], 'only hers: a sale whose own client is a member stays with them')
+  assert.ok(found.notes.includes('sales: 1 sale line(s) under client 100000077, whom no member is, are on 100000005 Kim Lee, whom the Sales report names for them'), found.notes.join(' | '))
 })
 
 test('sale methods: a download folder holding the report reads it', async () => {
