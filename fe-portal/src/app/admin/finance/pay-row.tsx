@@ -126,7 +126,8 @@ export function PayRow({
     if (e.key === "Escape" && box.text !== null && box.status !== "saving") put(RESTING);
     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
-    if (leave(true)) boxAfter(e.currentTarget, onlyUnset)?.focus();
+    // Selected, as Tab would: the next digits typed are its amount, not added to it.
+    if (leave(true)) boxAfter(e.currentTarget, onlyUnset)?.select();
   }
 
   const undo = () => {
@@ -172,7 +173,7 @@ export function PayRow({
             <button type="button" className={LINK} onClick={() => put(RESTING)}>
               Keep theirs
             </button>{" "}
-            <button type="button" className={LINK} onClick={() => leave(true)}>
+            <button type="button" className={cn(LINK, "ml-2")} onClick={() => leave(true)}>
               Save mine
             </button>
           </span>
@@ -191,7 +192,7 @@ export function PayRow({
       <span className="col-span-2 row-start-1 min-w-0 @[760px]:col-span-1 @[760px]:col-start-2">
         <span className="block break-words text-sm font-semibold text-ink">{what}</span>
         <span className="block break-words text-sm text-muted">
-          {[typeLabel(row), row.location_name, row.entity_name].filter(Boolean).join(" · ")}
+          {[typeLabel(row), row.location_name].filter(Boolean).join(" · ")}
         </span>
       </span>
       <span className="col-span-2 row-start-3 text-right text-sm @[760px]:col-span-1 @[760px]:col-start-3 @[760px]:row-start-1">

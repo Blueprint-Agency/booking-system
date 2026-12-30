@@ -201,6 +201,7 @@ function FinanceScreen() {
     <div>
       <PageHeader
         title="Finance"
+        overTabs
         actions={
           <>
             <PeriodSelect value={range} onChange={setRange} />
@@ -328,7 +329,8 @@ function TabBar({ tab, onTab, unpriced }: { tab: FinanceTab; onTab: (t: FinanceT
       role="tablist"
       aria-label="Finance"
       onKeyDown={onKeyDown}
-      className="no-scrollbar mb-5 flex gap-6 overflow-x-auto border-b border-border sm:mb-6"
+      // Out by the first tab's own margin, so its focus ring is not cut off.
+      className="no-scrollbar -ml-2 mb-5 flex gap-6 overflow-x-auto pl-2 shadow-[inset_0_-1px_0_var(--color-border)] sm:mb-6"
     >
       {FINANCE_TABS.map((t) => (
         <button
@@ -341,8 +343,9 @@ function TabBar({ tab, onTab, unpriced }: { tab: FinanceTab; onTab: (t: FinanceT
           tabIndex={t === tab ? 0 : -1}
           onClick={() => onTab(t)}
           className={cn(
-            "inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
-            t === tab ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink",
+            // The underline is as wide as the words; the focus ring has room around them.
+            "relative -mx-2 inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-semibold after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+            t === tab ? "text-ink after:bg-accent" : "text-muted hover:text-ink",
           )}
         >
           {TAB_LABEL[t]}

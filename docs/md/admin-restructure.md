@@ -1068,12 +1068,13 @@ The following sections are out of scope for this phase and will be defined in th
 
 ## 20. Finance (`/admin/finance`)
 
-The studio's money in one place, replacing the admin Payroll surface. Full behaviour, and the reasoning behind the layout, live in `docs/md/spec-finance.md` and `be/docs/adr/0003-finance-reads-as-a-general-ledger.md`; what matters for the nav is:
+The studio's money in one place, replacing the admin Payroll surface. Full behaviour, and the reasoning behind the layout, live in `docs/md/spec-finance.md` and `be/docs/adr/0017-finance-has-three-tabs.md`; what matters for the nav is:
 
 - **First in the sidebar's Money group**, with the PayNow, Partial payments and Receipts pages. Not Packages (it is not a catalogue) and not Settings (it is not config).
 - **Admin.** Admins read the records and edit instructor pay.
 - **Workspace-agnostic.** Most purchases record no Location at all, so filtering the ledger by the switcher would silently drop them; the Location filter on the page carries an explicit **Unattributed** bucket instead.
-- **The overview reads a period and an Entity, and nothing else.** The other filters narrow the table below them and never the figures above — a headline that moved because of a control the reader has scrolled past reads as a fact. The **Entity** filter (All entities, each Entity, **No entity**) is the exception and sits beside the period for that reason: it narrows the tiles, Active Members, Class Popularity, the table and the CSV together. It is shown only when the studio has two or more Entities. Every row, and the CSV, carries an **Entity** column (a faint "No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen the Active Members tile says whose members it counts; Joined and Held on partial payments stay studio-wide and say so.
+- **Three tabs over one period**: **Summary** (Net and the statement it comes from, what needs attention, what sold, and studio activity at the foot), **Instructor pay** (amounts typed in place, grouped by instructor; its tab carries the number of sessions with no amount) and **Transactions** (search, filters, and a panel per row). The bell's `?needs_pay=1&from=&to=` opens Instructor pay on the sessions that need an amount.
+- **The header is what the whole page is about**: the period, and the **Entity** filter (All entities, each Entity, **No entity**), shown only when the studio has two or more. Both narrow every tab and the CSV together. What narrows the transactions is on their own tab, where no headline figure is in sight for it to seem to move. Each transaction's panel, and the CSV, names its Entity ("No entity" for workshops, merch, manual entries and sales whose package names none). With an Entity chosen Active Members says whose members it counts; Members joined says it is studio-wide, and what waits on an admin always is.
 - The trial funnel is **not** here; it is the Customers page's Trials filter (§15a).
 
 ---
