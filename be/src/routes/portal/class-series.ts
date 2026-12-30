@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import * as seriesSvc from '../../services/schedule/series'
+import { firstPay } from '../../services/payroll/history'
 import { packageRuleSchema, toPackageRule } from './class-package-rule'
 import { namedRuleJson } from '../../services/schedule/package-rules'
 import { tenantId } from '../../middleware/tenant'
@@ -137,6 +138,7 @@ function seriesCreateFor<Body extends TemplateBody>(spec: {
         createdByStaffId: self,
       })
       c.set('auditTarget', { table: 'class_series', id: res.series.id })
+      c.set('auditAlso', await firstPay(tenantId(c), 'class', res.classIds))
       return c.json({ series: seriesRow(res.series), class_ids: res.classIds }, 201)
     })
 }

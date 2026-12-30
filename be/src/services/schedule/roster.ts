@@ -45,9 +45,11 @@ import { staffUsers } from '../../db/schema/identity'
 import type { ErrorCode } from '../../shared/error-codes'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { recordSessionAssigned } from '../attention/session-assigned'
-import { mergeRoster, type RosterEntry, type RosterPatch } from './roster-merge'
+import { mergeRoster, payMoves, type PayMove, type RosterEntry, type RosterPatch } from './roster-merge'
 
-export type { RosterAssignment, RosterPatch } from './roster-merge'
+export type { PayMove, RosterAssignment, RosterPatch } from './roster-merge'
+
+export type OnPay = (moves: PayMove[]) => void
 
 /** The handle `db.transaction(async tx => …)` hands its callback. */
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -338,7 +340,15 @@ export async function replaceRoster(
   patch: RosterPatch,
   /** Who made the change: the instructors it adds are told (`session_assigned`), unless it was them. */
   announceFor?: { actorStaffId: string },
+  /**
+   * Told whose pay this changed, for the history Finance shows. Again if the
+   * caller's transaction is retried, so keep the last answer only.
+   */
+  onPay?: OnPay,
 ): Promise<RosterEntry[]> {
+  // As pay set in Finance does, so the amounts told to `onPay` are the ones replaced.
+  if (ref.kind !== 'corporate_session') await lockEvent(tx, tenantId, ref)
+
   // An event belonging to another tenant reads back as absent, so this is also
   // the "not yours" refusal — indistinguishable from "no such event", as it
   // should be.
@@ -348,6 +358,7 @@ export async function replaceRoster(
   const merged = mergeRoster(existing, patch)
   if (!merged.ok) throw new BadRequestError(merged.refusal)
   const roster = merged.roster
+  onPay?.(payMoves(existing, roster))
 
   // Told once the write below is done, so the session they link to reads as it now stands.
   const announce = async () => {

@@ -6,6 +6,7 @@ import * as seriesSvc from '../../../services/schedule/series'
 import { getClassDetail, getPtSessionDetail } from '../../../services/schedule/detail'
 import { cancelClass } from '../../../services/bookings/cancel-class'
 import { cancelWorkshop } from '../../../services/workshops/cancel'
+import { firstPay, payEdits } from '../../../services/payroll/history'
 import { workshopRow } from './workshops'
 import { tenantId } from '../../../middleware/tenant'
 import { classWaitlistRoutes } from '../class-waitlist'
@@ -116,6 +117,7 @@ const app = new Hono()
     }
     const row = await classesSvc.updateClass(tenantId(c), id, patch, c.get('staffUserId'), {
       allowEndedPackages: body.allow_ended_packages === true,
+      onPay: moves => c.set('auditAlso', payEdits('class', id, moves)),
     })
     c.set('auditTarget', { table: 'classes', id })
     if (body.allow_ended_packages) c.set('auditDetail', { allow_ended_packages: true })
@@ -161,6 +163,7 @@ const app = new Hono()
       actorStaffId: c.get('staffUserId'),
     })
     c.set('auditTarget', { table: 'class_series', id })
+    c.set('auditAlso', await firstPay(tenantId(c), 'class', res.classIds))
     return c.json({ series: seriesRow(res.series), class_ids: res.classIds })
   })
   // The rule every class the series makes from now on is given; its existing

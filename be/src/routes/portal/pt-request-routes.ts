@@ -8,6 +8,7 @@ import {
   type ListPtRequestsForAdminOpts,
 } from '../../services/pt-sessions/list'
 import { schedulePtRequest } from '../../services/pt-sessions/schedule'
+import { firstPay } from '../../services/payroll/history'
 import { cancelPtRequest } from '../../services/pt-sessions/cancel'
 import {
   addManualPtSessionMember,
@@ -169,13 +170,14 @@ function ptRequestsFor<
     .post('/manual', zValidator('json', spec.manual.body), async c => {
       const body = c.req.valid('json')
       const self = c.get('staffUserId')
-      const { ptRequestId } = await createManualPtSession(tenantId(c), {
+      const { ptRequestId, ptSessionId } = await createManualPtSession(tenantId(c), {
         ...manualSessionFields(body),
         instructorId: spec.manual.instructorId(body, self),
         actorStaffId: self,
         actorIsAdmin: spec.actor.actorIsAdmin,
       })
       c.set('auditTarget', { table: 'pt_requests', id: ptRequestId })
+      c.set('auditAlso', await firstPay(tenantId(c), 'pt', [ptSessionId]))
       if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
       const row = await getPtRequestForAdmin(tenantId(c), ptRequestId)
       return c.json({ pt_request: row ? ptRequestJson(row) : null }, 201)
@@ -198,6 +200,7 @@ function ptRequestsFor<
       })
       if (!result.ok) return c.json({ error: result.error }, statusForScheduleError(result.error))
       c.set('auditTarget', { table: 'pt_requests', id })
+      c.set('auditAlso', await firstPay(tenantId(c), 'pt', [result.ptSessionId]))
       if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
       const row = await getPtRequestForAdmin(tenantId(c), id)
       return c.json({ pt_request: row ? ptRequestJson(row) : null }, 201)

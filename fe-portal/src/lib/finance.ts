@@ -481,7 +481,7 @@ export function payChangedTo(err: unknown): number | null | undefined {
 
 /** One change of a row's pay. Mirrors `PayChange` in be/src/services/payroll/history.ts. */
 export interface PayChange {
-  /** `added` is a manual entry's first amount. */
+  /** `added` is the first amount: a manual entry's own, or a session's set while scheduling it. */
   event: "added" | "changed";
   at: string;
   /** Null when whoever did it is not on the studio's staff list. */

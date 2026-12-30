@@ -173,6 +173,10 @@ describe('optional instructor pay', { skip: integrationTestsEnabled ? false : SK
     await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE scheduled_by_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
+    const packs = sql`SELECT id FROM client_packages WHERE client_id IN (${clients})`
+    await harness.db.execute(sql`DELETE FROM credit_movements WHERE client_package_id IN (${packs})`)
+    await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_package_id IN (${packs})`)
+    await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM class_supporting_instructors WHERE class_id IN (${ourClasses})`)
     await harness.db.execute(sql`DELETE FROM classes WHERE class_type_id = ${classTypeId}`)
     await harness.db.execute(sql`DELETE FROM class_series WHERE class_type_id = ${classTypeId}`)
@@ -431,6 +435,226 @@ describe('optional instructor pay', { skip: integrationTestsEnabled ? false : SK
         .where(eq(schema.workshopInstructors.workshopId, w.id))
       assert.ok(pays.every(p => p.pay === null), JSON.stringify(pays))
     }
+  })
+
+  /** One person's changes on one session as Finance shows them, newest first, all made by our admin. */
+  const historyOf = async (kind: 'class' | 'pt' | 'workshop', id: string, instructorId: string) => {
+    const { changes } = await json(
+      await api(`/finance/pay/${kind}/${id}/history?instructor_id=${instructorId}`, admin.headers),
+      200,
+    )
+    assert.ok((changes as any[]).every(c => c.by === `admin ${run}`), JSON.stringify(changes))
+    return (changes as any[]).map(c => [c.event, c.from_sgd, c.to_sgd])
+  }
+
+  /** A pending request for a private session, and what scheduling it at `startsAt` sends. */
+  const requestAt = async (startsAt: Date) => {
+    const [request] = await harness.db
+      .insert(schema.ptRequests)
+      .values({ tenantId: one.id, clientId, classTypeId, locationId, sessionType: '1on1', status: 'pending', expiresAt: startsAt })
+      .returning({ id: schema.ptRequests.id })
+    const place = { location_id: locationId, room_id: roomId }
+    const time = { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + HOUR).toISOString() }
+    return { id: request!.id, body: { instructor_id: tara.id, ...place, ...time } }
+  }
+  const sessionOf = async (requestId: string) =>
+    (
+      await harness.db
+        .select({ id: schema.ptSessions.id })
+        .from(schema.ptSessions)
+        .where(eq(schema.ptSessions.ptRequestId, requestId))
+    )[0]!.id
+
+  test('PAYR-34 pay changed on a class’s own form is in the history Finance shows, for each person it changed for, and a save that changed no pay is not', async () => {
+    const { id } = await json(
+      await api('/schedule/classes', admin.headers, 'POST', classBody(at(20), {
+        supporting_instructors: [{ instructor_id: omar.id }],
+      })),
+      201,
+    )
+    const edit = async (body: unknown) => json(await api(`/schedule/classes/${id}`, admin.headers, 'PATCH', body), 200)
+
+    await edit({ instructor_pay_sgd: 40, supporting_instructors: [{ instructor_id: omar.id, pay_sgd: 15.5 }] })
+    await edit({ instructor_pay_sgd: 40, supporting_instructors: [{ instructor_id: omar.id }] })
+    await edit({ capacity_online: 12 })
+    assert.deepEqual(await historyOf('class', id, tara.id), [['changed', null, 40]])
+    assert.deepEqual(await historyOf('class', id, omar.id), [['changed', null, 15.5]])
+
+    // Cleared on the form, then priced on Finance: one history, whichever screen it was.
+    await edit({ instructor_pay_sgd: null })
+    await json(
+      await api(`/finance/pay/class/${id}`, admin.headers, 'PATCH', { instructor_pay_sgd: 45, instructor_id: tara.id }),
+      200,
+    )
+    assert.deepEqual(await historyOf('class', id, tara.id), [
+      ['changed', null, 45],
+      ['changed', 40, null],
+      ['changed', null, 40],
+    ])
+
+    // Somebody else taught it, for the same amount: it is no longer owed to the first, and is to the second.
+    await edit({ supporting_instructors: [] })
+    await edit({ main_instructor_id: omar.id, instructor_pay_sgd: 45 })
+    assert.deepEqual((await historyOf('class', id, tara.id))[0], ['changed', 45, null])
+    assert.deepEqual((await historyOf('class', id, omar.id)).slice(0, 2), [
+      ['changed', null, 45],
+      ['changed', 15.5, null],
+    ])
+
+    harness.clock.set(HELD)
+    const listed = await json(
+      await api(`/finance?${new URLSearchParams({ ...WINDOW, side: 'pay', q: `${TAG} Hatha` })}`, admin.headers),
+      200,
+    )
+    assert.deepEqual(
+      (listed.edited_pay as any[]).filter(e => e.id === id).map(e => e.instructor_id),
+      [omar.id],
+      'the row offers its changes',
+    )
+  })
+
+  test('PAYR-34 pay changed on a private session’s and a workshop’s own form is in the history Finance shows', async () => {
+    const request = await requestAt(at(21))
+    await json(await api(`/pt-sessions/${request.id}/schedule`, admin.headers, 'POST', request.body), 201)
+    const session = await sessionOf(request.id)
+    await json(
+      await api(`/pt-sessions/sessions/${session}`, admin.headers, 'PATCH', {
+        instructor_pay_sgd: 60,
+        supporting_instructors: [{ instructor_id: omar.id, pay_sgd: 0 }],
+      }),
+      200,
+    )
+    await json(await api(`/pt-sessions/sessions/${session}`, admin.headers, 'PATCH', { instructor_pay_sgd: 60 }), 200)
+    assert.deepEqual(await historyOf('pt', session, tara.id), [['changed', null, 60]])
+    assert.deepEqual(await historyOf('pt', session, omar.id), [['changed', null, 0]])
+
+    const workshop = await json(
+      await api('/workshops', admin.headers, 'POST', {
+        name: WORKSHOP_NAME,
+        location_id: locationId,
+        main_instructor_id: tara.id,
+      }),
+      201,
+    )
+    const save = async (body: unknown) => json(await api(`/workshops/${workshop.id}`, admin.headers, 'PATCH', body), 200)
+    await save({ main_instructor_pay_sgd: 200, supporting_instructors: [{ instructor_id: omar.id, pay_sgd: 80 }] })
+    await save({ name: WORKSHOP_NAME })
+    // The editor's one save, with its promotions beside the roster.
+    await save({ main_instructor_pay_sgd: 220, promotions: [] })
+    assert.deepEqual(await historyOf('workshop', workshop.id, tara.id), [
+      ['changed', 200, 220],
+      ['changed', null, 200],
+    ])
+    assert.deepEqual(await historyOf('workshop', workshop.id, omar.id), [['changed', null, 80]])
+  })
+
+  test('PAYR-35 pay set while scheduling is where a row’s history starts, for a class, every class of a series, a private session and a workshop', async () => {
+    const paidClass = await json(
+      await api('/schedule/classes', admin.headers, 'POST', classBody(at(22), {
+        instructor_pay_sgd: 50,
+        supporting_instructors: [{ instructor_id: omar.id }],
+      })),
+      201,
+    )
+    assert.deepEqual(await historyOf('class', paidClass.id, tara.id), [['added', null, 50]])
+    assert.deepEqual(await historyOf('class', paidClass.id, omar.id), [], 'nothing was set')
+    await json(await api(`/schedule/classes/${paidClass.id}`, admin.headers, 'PATCH', { instructor_pay_sgd: 55 }), 200)
+    assert.deepEqual(await historyOf('class', paidClass.id, tara.id), [
+      ['changed', 50, 55],
+      ['added', null, 50],
+    ])
+
+    const start = at(23).toISOString().slice(0, 10)
+    const monday = addDays(start, (1 - isoWeekday(start) + 7) % 7)
+    const series = await json(
+      await api('/schedule/series', admin.headers, 'POST', {
+        class_type_id: classTypeId,
+        main_instructor_id: tara.id,
+        instructor_pay_sgd: 30,
+        supporting_instructors: [{ instructor_id: omar.id, pay_sgd: 12 }],
+        location_id: locationId,
+        room_id: roomId,
+        weekday: 1,
+        start_time: '06:00',
+        end_time: '07:00',
+        capacity_online: 10,
+        credit_cost: 1,
+        first_date: monday,
+        last_date: addDays(monday, 7),
+      }),
+      201,
+    )
+    const extended = await json(
+      await api(`/schedule/series/${series.series.id}/extend`, admin.headers, 'POST', { last_date: addDays(monday, 14) }),
+      200,
+    )
+    const made = [...series.class_ids, ...extended.class_ids] as string[]
+    assert.equal(made.length, 3)
+    for (const id of made) {
+      assert.deepEqual(await historyOf('class', id, tara.id), [['added', null, 30]])
+      assert.deepEqual(await historyOf('class', id, omar.id), [['added', null, 12]])
+    }
+
+    const request = await requestAt(at(24))
+    await json(
+      await api(`/pt-sessions/${request.id}/schedule`, admin.headers, 'POST', { ...request.body, instructor_pay_sgd: 70 }),
+      201,
+    )
+    assert.deepEqual(await historyOf('pt', await sessionOf(request.id), tara.id), [['added', null, 70]])
+
+    // One added by hand, with no request before it.
+    const [pack] = await harness.db
+      .insert(schema.clientPackages)
+      .values({
+        tenantId: one.id,
+        clientId,
+        kind: 'pt',
+        creditsOrSessionsRemaining: 5,
+        validityDays: 2000,
+        listPriceSgd: '500.00',
+        amountPaidSgd: '500.00',
+      })
+      .returning({ id: schema.clientPackages.id })
+    const { starts_at, ends_at } = (await requestAt(at(25))).body
+    const byHand = await json(
+      await api('/pt-sessions/manual', admin.headers, 'POST', {
+        session_type: '1on1',
+        instructor_id: tara.id,
+        location_id: locationId,
+        room_id: roomId,
+        starts_at,
+        ends_at,
+        instructor_pay_sgd: 75,
+        members: [{ client_id: clientId, client_package_id: pack!.id }],
+        // The pack names no catalogue package, so it is warned about as another type's.
+        override: true,
+      }),
+      201,
+    )
+    assert.deepEqual(await historyOf('pt', await sessionOf(byHand.pt_request.id), tara.id), [['added', null, 75]])
+
+    const workshop = await json(
+      await api('/workshops', admin.headers, 'POST', {
+        name: WORKSHOP_NAME,
+        location_id: locationId,
+        main_instructor_id: tara.id,
+        main_instructor_pay_sgd: 200,
+      }),
+      201,
+    )
+    assert.deepEqual(await historyOf('workshop', workshop.id, tara.id), [['added', null, 200]])
+    // The SCH-06 and PAYR-20 workshop tests read every workshop of this name as Unpriced.
+    await harness.db.execute(sql`DELETE FROM workshop_instructors WHERE workshop_id = ${workshop.id}`)
+
+    // Set once and never changed is not an edit, so the row offers no "see changes".
+    harness.clock.set(HELD)
+    const listed = await json(
+      await api(`/finance?${new URLSearchParams({ ...WINDOW, side: 'pay', q: `${TAG} Hatha` })}`, admin.headers),
+      200,
+    )
+    const edited = new Set((listed.edited_pay as any[]).map(e => e.id))
+    assert.equal(edited.has(paidClass.id), true)
+    for (const id of made) assert.equal(edited.has(id), false)
   })
 
   test('SCH-06 an explicit 0 is a price: the class is priced at zero and does not show under Needs pay', async () => {

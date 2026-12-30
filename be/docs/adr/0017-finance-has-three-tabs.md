@@ -34,8 +34,9 @@ the Entity, Export and Add pay entry.
 
 The audit log already had a row for each pay edit, with who and when but no amounts. The amounts go on
 that row, and a row's history is read back from there. A `pay_changes` table would hold the same who and
-when a second time and could disagree with it. The cost: only edits made on Finance are in the history.
-Pay typed on a session's own form is part of that session's edit, and its audit row names no amounts.
+when a second time and could disagree with it. Pay set or changed on a session's own form is recorded
+the same way: one audit row for each instructor whose pay moved, beside the row for the edit itself. The
+cost: pay written before the amounts were recorded is not in the history.
 
 ## A stale edit is refused, by value
 

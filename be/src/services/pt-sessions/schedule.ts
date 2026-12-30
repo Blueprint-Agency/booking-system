@@ -36,6 +36,7 @@ import { assertAvailable, eventSubjects, plannedInstructorIds } from '../schedul
 import {
   ensureInstructors,
   replaceRoster,
+  type OnPay,
   type RosterAssignment,
   type RosterPatch,
 } from '../schedule/roster'
@@ -336,6 +337,8 @@ export interface UpdatePtSessionInput {
   instructorPaySgd?: number | null
   /** When provided, REPLACES the full supporting-instructor roster for this session. */
   supportingInstructors?: PtSupportingInstructorPatch[]
+  /** Told whose pay the edit changed (`replaceRoster`). */
+  onPay?: OnPay
 }
 
 /**
@@ -804,7 +807,7 @@ export async function updatePtSession(
     }
 
     if (touchesRoster) {
-      await replaceRoster(tx, tenantId, { kind: 'pt_session', id }, rosterPatch, { actorStaffId: patch.actorStaffId })
+      await replaceRoster(tx, tenantId, { kind: 'pt_session', id }, rosterPatch, { actorStaffId: patch.actorStaffId }, patch.onPay)
       // instructor_id / instructor_pay_sgd may have moved under us.
       const [fresh] = await tx
         .select()
