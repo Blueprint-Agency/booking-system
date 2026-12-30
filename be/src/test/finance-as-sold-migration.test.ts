@@ -3,9 +3,12 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
+import postgres from 'postgres'
+import { TEST_DATABASE_URL } from './environment'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
 
+const COLUMNS_MIGRATION = path.resolve(process.cwd(), 'src/db/migrations/0163_finance_as_sold.sql')
 const MIGRATION = path.resolve(process.cwd(), 'src/db/migrations/0164_finance_as_sold_backfill.sql')
 
 /**
@@ -219,4 +222,81 @@ describe('migration 0164: what was sold, read back from what is on record', { sk
     await migrate()
     await check()
     assert.deepEqual(await manual(), recorded, 'a second run records nothing more')  })
+
+  test('FIN-110 an Add-On staff removed and put back at the same amount within the hour is one sale on its own day; another amount, a longer gap or a Refund between makes it two', async () => {
+    const MINUTE = 1 / (24 * 60)
+    const reAdded = async (planId: string, sgd: string, minutes: number) => {
+      await removed(planId, 40)
+      await attached(planId, 40 + minutes * MINUTE, sgd)
+    }
+    const withPlan = await plan('60.00', { withPlan: '60.00' })
+    await reAdded(withPlan, '60.00', 30)
+    const own = await plan('100.00')
+    await ownSale(own, '100.00', 20)
+    await reAdded(own, '100.00', 60)
+    const ownCorrected = await plan('90.00')
+    await ownSale(ownCorrected, '100.00', 20)
+    await attached(ownCorrected, 21, '90.00')
+    await reAdded(ownCorrected, '90.00', 5)
+    const staffs = await plan('40.00')
+    await attached(staffs, 30, '40.00')
+    await reAdded(staffs, '40.00', 5)
+    // Put back, and then taken off for good: still sold once.
+    const offAgain = await plan(null, { withPlan: '60.00' })
+    await reAdded(offAgain, '60.00', 5)
+    await removed(offAgain, 50)
+
+    const otherAmount = await plan('90.00')
+    await ownSale(otherAmount, '100.00', 20)
+    await reAdded(otherAmount, '90.00', 5)
+    const later = await plan('60.00', { withPlan: '60.00' })
+    await reAdded(later, '60.00', 61)
+    const refundedBetween = await plan('100.00')
+    const returned = await ownSale(refundedBetween, '100.00', 20)
+    await removed(refundedBetween, 40)
+    await harness.db.update(schema.purchases).set({ status: 'refunded', amountPaidSgd: '0.00' }).where(eq(schema.purchases.id, returned))
+    await harness.db
+      .update(schema.stripePayments)
+      .set({ status: 'refunded', refundedAt: on(40 + 5 * MINUTE) })
+      .where(eq(schema.stripePayments.purchaseId, returned))
+    await attached(refundedBetween, 40 + 10 * MINUTE, '100.00')
+
+    for (const pass of ['first', 'second']) {
+      await migrate()
+      assert.deepEqual(await addOns(withPlan), [[0, 60, 'Card']], `${pass} run`)
+      assert.deepEqual(await addOns(own), [[20, 100, 'Card']], `${pass} run`)
+      assert.deepEqual(await addOns(ownCorrected), [[20, 90, 'Card']], `${pass} run`)
+      assert.deepEqual(await addOns(staffs), [[30, 40, null]], `${pass} run`)
+      assert.deepEqual(await addOns(offAgain), [[0, 60, 'Card']], `${pass} run`)
+      assert.deepEqual(await addOns(otherAmount), [[20, 100, 'Card'], [40, 90, null]], `${pass} run`)
+      assert.deepEqual(await addOns(later), [[0, 60, 'Card'], [40, 60, null]], `${pass} run`)
+      assert.deepEqual(await addOns(refundedBetween), [[20, 100, 'Card'], [40, 100, null]], `${pass} run`)
+    }
+  })
+
+  test('FIN-111 the columns are added only if their tables come free within 5 seconds; else the migration gives up having changed nothing', async () => {
+    const statements = readFileSync(COLUMNS_MIGRATION, 'utf8').split('--> statement-breakpoint')
+    const connect = () => postgres(TEST_DATABASE_URL!, { max: 1 })
+    const [busy, migrator] = [connect(), connect()]
+    try {
+      // A request that holds the table for as long as this takes.
+      await busy.unsafe('BEGIN; LOCK TABLE client_packages IN ACCESS SHARE MODE')
+      const started = Date.now()
+      const gaveUp = await migrator
+        .begin(async tx => {
+          // Only a guard against waiting forever, for a migration that does not limit itself.
+          await tx.unsafe("SET LOCAL statement_timeout = '15s'")
+          for (const statement of statements) await tx.unsafe(statement)
+        })
+        .then(() => null, (err: { code?: string }) => err.code)
+      assert.equal(gaveUp, '55P03', 'lock_not_available, and not a wait')
+      assert.ok(Date.now() - started < 10_000)
+    } finally {
+      await Promise.all([busy.end({ timeout: 1 }), migrator.end({ timeout: 1 })])
+    }
+    // The order of README rule 0: the new indexes before what else locks.
+    const kinds = statements.map(s => /^\s*(SET LOCAL lock_timeout|ALTER TABLE "\w+" ADD (?:COLUMN|CONSTRAINT)|CREATE INDEX)/m.exec(s)?.[1]?.replace(/"\w+" /, ''))
+    assert.deepEqual([...new Set(kinds)], ['SET LOCAL lock_timeout', 'ALTER TABLE ADD COLUMN', 'CREATE INDEX', 'ALTER TABLE ADD CONSTRAINT'])
+    assert.equal(kinds[0], 'SET LOCAL lock_timeout')
+  })
 })
