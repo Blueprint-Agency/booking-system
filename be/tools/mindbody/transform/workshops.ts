@@ -768,15 +768,19 @@ export function mapWorkshops(input: {
   ].map(normaliseOptionName))
   const inEntries = new Set(config.workshops.map(w => fold(w.category)))
   const written = new Set(workshops.map(w => String(w.name)))
+  const said = new Set<string>()
   for (const w of [
     ...config.workshops,
     ...config.workshopCategories.filter(c => !inEntries.has(fold(c))).map(c => ({ category: c, name: c, migrate: false, tiers: [] })),
   ]) {
     const came = [...written].some(n => n === w.name || n.startsWith(`${w.name} (`))
-    const m = moneyAgainst(w.category, new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName)), lines, elsewhere)
+    // An option two workshops were sold by is said once.
+    const options = new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName).filter(o => !said.has(o)))
+    const m = moneyAgainst(w.category, options, lines, elsewhere)
     if (m.sold === 0 && m.returned === 0) continue
     // One that came across is only short where the studio kept money for a place it does not have.
     if (came && money(m.sold) === money(m.returned)) continue
+    for (const o of options) said.add(o)
     moneyLeftOut.push(
       `${w.name ?? w.category}: ${describeMoney(m)}, so ${money(m.sold - m.returned)} is kept — ` +
         (came

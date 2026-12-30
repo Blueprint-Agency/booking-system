@@ -289,6 +289,19 @@ function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): 
     const k = commonest(ks)!
     optionsOf.set(k, [...(optionsOf.get(k) ?? []), o])
   }
+  // One a workshop off the timetable was sold by, that also paid for days of a
+  // workshop still on it ("1 Day" was both): a room type of that one too.
+  const alsoOf = new Map<string, Map<string, Set<string>>>()
+  for (const a of r.attendance) {
+    const day = dayOf.get(visitKey(a.date, a.start, a.description))
+    const o = normaliseOptionName(a.option)
+    if (!day || !categoriesOf.has(o)) continue
+    const k = day.split('\n')[0]!
+    const own = commonest(categoriesOf.get(o)!)!
+    if (own === k || !onRoster.has(spelled.get(own)!) || onRoster.has(spelled.get(k)!)) continue
+    const mine = alsoOf.get(k) ?? new Map<string, Set<string>>()
+    alsoOf.set(k, mine.set(o, (mine.get(o) ?? new Set()).add(a.clientId)))
+  }
   const salePrices = new Map<string, number[]>()
   for (const s of r.sales) {
     if (s.quantity !== 1 || s.total <= 0) continue
@@ -308,6 +321,12 @@ function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): 
         held: held.length,
       }
     })
+    const lastDayOf = Math.max(...days.map(s => dayNumber(s.date)))
+    for (const [o, who] of [...(alsoOf.get(k) ?? [])].sort(([a], [b]) => a.localeCompare(b))) {
+      const written = r.holdings.filter(h => normaliseOptionName(h.option) === o).map(h => h.option)
+      const paid = r.sales.filter(s => normaliseOptionName(s.description) === o && s.clientId && who.has(s.clientId) && s.total > 0 && dayNumber(s.soldAt) <= lastDayOf).map(s => s.total)
+      tiers.push({ name: commonest(written)!, mindbodyNames: [...new Set(written)].sort(), priceSgd: commonest(paid) ?? 0, held: who.size })
+    }
     const options = new Set(optionsOf.get(k) ?? [])
     const holders = new Set(
       r.holdings

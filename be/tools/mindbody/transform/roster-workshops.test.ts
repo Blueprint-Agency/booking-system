@@ -161,6 +161,22 @@ test('a class off the schedule that only one category s own options paid for is 
   assert.deepEqual(mixed.workshops.find((x: { category: string }) => x.category === 'Teacher Ivy').classNames, ['Happy Hips Workshop'])
 })
 
+test('an option of a workshop off the schedule that also paid for one still on it is a room type of both', async () => {
+  const reports = await withTeachersOwn()
+  const lake = { ...reports.schedule[0]!, serviceCategory: 'Lake Workshop', description: 'Lake Workshop', date: day(4, 11), start: { hour: 9, minute: 0 }, end: { hour: 10, minute: 0 } }
+  const came = { ...reports.attendance.find(a => a.option === 'Back Care')!, clientId: KIM, date: lake.date, start: lake.start, end: lake.end, description: 'Lake Workshop' }
+  const c = filled({
+    ...reports,
+    schedule: [...reports.schedule, lake],
+    attendance: [...reports.attendance, came],
+    sales: [...reports.sales, { ...sale(KIM, '9505', 80), description: 'Back Care', soldAt: day(4, 2) }],
+  })
+  const tiersOf = (category: string) =>
+    c.workshops.find((w: { category: string }) => w.category === category).tiers.map((t: { name: string; priceSgd: number }) => [t.name, t.priceSgd])
+  assert.deepEqual(tiersOf('Lake Workshop'), [['Back Care', 80]])
+  assert.deepEqual(tiersOf('Teacher Ivy'), [['Back Care', 60], ['Hips (1 Day)', 45]])
+})
+
 test('an option two past workshops were sold by puts each sale on one place, by its date', async () => {
   const reports = await withTeachersOwn()
   const one = { ...reports, sales: reports.sales.map(s => (s.description === 'Back Care' ? { ...s, description: 'Hips (1 Day)' } : s)) }
