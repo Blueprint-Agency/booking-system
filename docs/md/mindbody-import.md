@@ -350,7 +350,19 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   live or past, keeps the Location named by the option they bought (`optionHome`); a member
   holding both keeps two plans, one per Location. `transform` refuses a live holding whose option is not listed. `kind:
   "access_pass"` is no catalogue row: beside an Unlimited Plan homed elsewhere it becomes that
-  plan's Cross-Location Add-On, and alone it is listed in the preflight.
+  plan's Cross-Location Add-On, and alone it is listed in the preflight. A member with several plans
+  has each pass on the plan it runs beside (the one its days overlap most), at that pass's own price
+  from the register. A pass no plan runs beside is listed with its money, and so is one paid for at
+  the Location the plan is already homed at: ask the studio which Location was meant.
+- **An option that books no class** (`classes: false`) is a course, a workshop with no day in
+  Mindbody, or an event's ticket. A package here books any class, so nobody arrives holding one:
+  its sales are past purchases, in their own months, and whoever still holds one is listed under
+  **DECIDE FIRST**, to be given their place by hand. `fill` flags a held option where nothing sold
+  under its service category paid for visits on more than 7 days ever, nor for any in the last 90
+  (it prints them); one that does book classes needs `"classes": true` in the starter.
+- **Credits left on a purchase that has expired** are still counted in Visits Remaining. They are not
+  carried over: the register says which purchase each is on. The preflight names the member, how many
+  and when they expired, for the studio to honour by hand or not.
 - **Live packages** come from Visits Remaining (Detail): something left, and not expired on the
   day of `asOf`. The balance is the report's *Unbooked*. A member may hold any number at once, in
   either Family, as they could in Mindbody: every one Mindbody had started by `asOf` runs, beside
@@ -521,8 +533,15 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   by member and by workshop.
 - **A past workshop the Staff Schedule has dropped** takes its days, and who came, from Schedule at a
   Glance (`transform/roster-workshops.ts`), by the class names in the entry's `classNames`. `fill`
-  proposes one only where it can be nothing else: the class is on no other report, is not PT, and the
-  members on it are exactly those who hold a place under the category.
+  proposes one only where it can be nothing else: the class is not on the Staff Schedule and is not PT,
+  and either the members on it are exactly those who hold a place under the category, or every visit
+  to it was paid for by an option of the category, whose options paid for visits on 7 days at most. A
+  category the answers call no workshop (`notWorkshopCategories`) stays one of classes. An option also
+  used on a workshop still on the Staff Schedule is a room type of both, and each sale is on one place.
+- **Two places for one member.** On a workshop to come, a room type bought twice, each time at its full
+  price and neither returned, is two places, each dated on its own sale. The preflight asks the studio
+  who the second is for. The platform itself sells a member one place per workshop, so a second can
+  only arrive this way.
 - **Money against a workshop that does not come across** opens the preflight, as **DECIDE FIRST**:
   what was sold and what was returned, for an entry with `migrate: false` or one with no day to
   import. A retreat whose every place was given back has no holding left, so its sales are found by
@@ -535,7 +554,9 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   window. Its payroll still arrives, as Manual Payroll Entries.
 - **Class Series** are proposed by `starter` from the timetable's recurring pattern: what ran at
   the same weekday, time, Room and name in each of the four weeks up to `asOf`, taught by the
-  latest week's own teacher (not a substitute). A slot that stopped is not proposed. A person
+  latest week's own teacher (not a substitute). A slot that stopped is not proposed. `fill` reads them
+  again from the download it is filling for, so an old starter's timetable is not carried forward, and
+  keeps a person's `migrate` on a slot that still runs. A person
   sets `migrate` on each; a confirmed one is written as a series whose imported classes are
   linked to it and whose last date is the last class that came across — or, where none is still
   to come (the published timetable runs only days past the download), its last class before
@@ -566,8 +587,11 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   `check_ins` row (manual, by the owner), *absent* or *no-show* is `no_show`/`forfeited`, a
   *late cancel* is `cancelled`/`forfeited` with a `cancellations` row, a seat the studio never
   marked comes across `confirmed` with its check-in still pending, and an **early cancellation is
-  not imported** — it is a booking nobody kept and nobody was charged for. The visit's pricing
-  option names the package that paid for it, and only where that package came across. Past PT is
+  not imported** — it is a booking nobody kept and nobody was charged for. Where a member has two
+  roster rows at one minute, each class takes its own, and two on one class are the one they came to.
+  The visit's pricing option names the package that paid for it, and only where that package came
+  across: the one whose run covers the day, else one already sold and not yet ended (pausing a plan
+  moves its start in Mindbody). Past PT is
   the future-PT shape with the request `attended` or `cancelled_after_scheduled`.
 - An imported late cancel inside the **current cancellation cycle** is written with source
   `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
@@ -581,7 +605,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   the same option, the latest sale on or before the row's activation, its own price first), which
   lends it its expiry; a line the register never lists (a day pass, a promo bundle) runs its
   validity from the sale date. A sale paid two ways is a line per payment in Big Spenders and one
-  register row, joined where the lines add up to its price. A purchase whose start the desk put back
+  register row, joined where the lines add up to its price. One item paid in parts is one package at
+  the whole price, by the item's own total in the Sales report; two items on one sale stay two. A purchase whose start the desk put back
   to before its sale is joined to the sale at its price inside its run. A line a live package or a
   spent trial already carries is not written again. One the register still calls live — something
   left *and* not expired — that no package took is a preflight line naming the member, to add by hand.
@@ -635,7 +660,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   the download where the cap could have left somebody out.
 - A past visit points at the package that paid for it only where the attendance report's pricing
   option is one the member's own history or live holdings actually hold, and where that holding's
-  run covered the day. Anything else and the seat names no package: a wrong package would read
+  run covered the day, or it was already sold and had not ended. Anything else and the seat names no package: a wrong package would read
   worse than none.
 - History is never a refusal. A class name nobody teaches any more, a room that closed, a teacher
   left out of the config: each is a preflight line and its classes stay behind, so a studio can
@@ -713,7 +738,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   member's Country in the Mailing List (`defaultCountry` where it is blank). Mindbody's dummy
   phone is empty. A number that Country does not fit is read as another country's only where it can be
   nothing else (a Singapore number on a profile left at Mindbody's default Country, a foreign mobile
-  with its code and no `+`), and each is listed with what it became. Any other number that cannot be
+  with its code and no `+`), and each is listed with what it became. Eleven digits that are as good a
+  Chinese mobile as an American number are neither. Any other number that cannot be
   formatted is imported empty and listed in the preflight. Proposed Validity counts both the activation and the expiry day. The transform can be pointed at the whole download
   folder: every other report and view in it is left alone.
 - `starter` names the Locations what the timetable calls them (oldest first, matched to the
