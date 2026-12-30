@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { WorkshopDay } from "@/types";
-import { cutoffFromInput, cutoffInputValue, dayFromApi, dayToApi, inferMode } from "./workshop-form";
+import { cutoffFromInput, cutoffInputValue, dayFromApi, dayStarted, dayToApi, inferMode, workshopEnded } from "./workshop-form";
 
 const SYDNEY = "Australia/Sydney";
 const SINGAPORE = "Asia/Singapore";
@@ -72,4 +72,28 @@ test("TEN-132 consecutive days are a Date range and any gap is Individual dates,
   assert.equal(inferMode([day("2026-12-31"), day("2027-01-01")]), "range");
   assert.equal(inferMode([day("2026-10-03"), day("2026-10-04"), day("2026-10-05")]), "range");
   assert.equal(inferMode([day("2026-08-12"), day("2026-08-14")]), "individual");
+});
+
+const saved = (startsAt: string, endsAt: string) => ({ stored: { startsAt, endsAt } });
+
+test("WSP-51 the workshop form locks a saved day from its start, and offers Cancel workshop until its last day is over", () => {
+  const first = saved("2026-08-12T01:00:00.000Z", "2026-08-12T04:00:00.000Z");
+  const second = saved("2026-08-13T01:00:00.000Z", "2026-08-13T04:00:00.000Z");
+  const at = (iso: string) => new Date(iso);
+  assert.equal(dayStarted(first, at("2026-08-12T00:59:59.000Z")), false);
+  assert.equal(dayStarted(first, at("2026-08-12T01:00:00.000Z")), true);
+  assert.equal(dayStarted({}, at("2030-01-01T00:00:00.000Z")), false, "a day added in the form");
+
+  assert.equal(workshopEnded([first, second], at("2026-08-12T12:00:00.000Z")), false, "between its days");
+  assert.equal(workshopEnded([first, second], at("2026-08-13T04:00:00.000Z")), false);
+  assert.equal(workshopEnded([first, second], at("2026-08-13T04:00:01.000Z")), true);
+  assert.equal(workshopEnded([], at("2030-01-01T00:00:00.000Z")), false);
+});
+
+test("WSP-51 a saved day left as it was read is sent back at the instants it was stored at", () => {
+  // 02:30 on 5 April 2026 happens twice in Sydney; stored at the second one, with seconds the form can't show.
+  const stored = { startsAt: "2026-04-04T16:30:20.000Z", endsAt: "2026-04-04T18:00:00.000Z" };
+  const d = { ...dayFromApi(SYDNEY, stored.startsAt, stored.endsAt), stored };
+  assert.deepEqual(dayToApi(SYDNEY, d), { starts_at: stored.startsAt, ends_at: stored.endsAt });
+  assert.equal(dayToApi(SYDNEY, { ...d, startTime: "03:00" }).starts_at, "2026-04-04T17:00:00.000Z");
 });

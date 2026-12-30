@@ -21,8 +21,20 @@ export function inferMode(days: WorkshopDay[]): WorkshopMode {
   return "range";
 }
 
-/** A form day's date and times as the instants the API takes. */
-export function dayToApi(timezone: string, d: Pick<WorkshopDay, "date" | "startTime" | "endTime">) {
+/**
+ * A form day's date and times as the instants the API takes. A saved day left at
+ * the times it was read with goes back as those very instants: re-derived, one
+ * in an hour the clocks repeat could come back an hour off, and a day that has
+ * started may not move at all.
+ */
+export function dayToApi(timezone: string, d: Pick<WorkshopDay, "date" | "startTime" | "endTime" | "stored">) {
+  if (d.stored) {
+    const { startsAt, endsAt } = d.stored;
+    const read = dayFromApi(timezone, startsAt, endsAt);
+    if (read.date === d.date && read.startTime === d.startTime && read.endTime === d.endTime) {
+      return { starts_at: startsAt, ends_at: endsAt };
+    }
+  }
   return {
     starts_at: atLocalTime(timezone, d.date, d.startTime).toISOString(),
     ends_at: atLocalTime(timezone, d.date, d.endTime).toISOString(),
@@ -36,6 +48,16 @@ export function dayFromApi(timezone: string, startsAt: string, endsAt: string) {
     startTime: localClock(timezone, startsAt),
     endTime: localClock(timezone, endsAt),
   };
+}
+
+/** A saved day that has started: the backend refuses to move it (`workshop_day_started`). */
+export function dayStarted(d: Pick<WorkshopDay, "stored">, now: Date = new Date()): boolean {
+  return !!d.stored && new Date(d.stored.startsAt) <= now;
+}
+
+/** Every saved day is over: the backend refuses to cancel the workshop (`workshop_ended`). */
+export function workshopEnded(days: Pick<WorkshopDay, "stored">[], now: Date = new Date()): boolean {
+  return days.length > 0 && days.every((d) => !!d.stored && new Date(d.stored.endsAt) < now);
 }
 
 /** The value a `datetime-local` input holds for a stored cutoff: the studio's wall time, `YYYY-MM-DDTHH:mm`. */

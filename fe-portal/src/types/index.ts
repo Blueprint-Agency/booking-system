@@ -126,6 +126,8 @@ export interface WorkshopDay {
   endTime: string;     // HH:mm
   roomId: string;      // physical room this day runs in (required when scheduling)
   capacity: Capacity;
+  /** The instants a saved day was read with; absent on one added in the form. */
+  stored?: { startsAt: string; endsAt: string };
 }
 
 export interface WorkshopTier {

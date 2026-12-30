@@ -6,6 +6,7 @@ import {
   workshopTierDays,
 } from '../../db/schema/schedule'
 import { bookings } from '../../db/schema/bookings'
+import { now as clockNow } from '../../lib/clock'
 import { ConflictError, NotFoundError, BadRequestError } from '../../shared/errors'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
 import { assertAvailable, eventSubjects } from '../schedule/occupancy'
@@ -127,6 +128,22 @@ export async function updateDay(
   if (nextEnds <= nextStarts) {
     throw new BadRequestError('ends_at_must_be_after_starts_at')
   }
+  // A day that has started is a record of when it was held. Its room, and who
+  // taught the workshop for what pay, can still be put right; the save re-sends
+  // the times of every day, so only a changed one is refused.
+  const now = clockNow()
+  const started = existing.startsAt <= now
+  const movesStart = nextStarts.getTime() !== existing.startsAt.getTime()
+  if (started && (movesStart || nextEnds.getTime() !== existing.endsAt.getTime())) {
+    throw new ConflictError('workshop_day_started', {
+      message: 'A day of this workshop has already started, so its date and time can no longer change.',
+    })
+  }
+  if (movesStart && nextStarts <= now) {
+    throw new BadRequestError('starts_at_in_past', {
+      message: "A workshop day can't be moved to a time that has already passed. Pick a date and start time still to come.",
+    })
+  }
   assertDayHasCapacity({
     capacityOnline: patch.capacityOnline ?? existing.capacityOnline,
     capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
@@ -141,13 +158,16 @@ export async function updateDay(
   if (movedRoom) await assertRoomInLocation(tenantId, movedRoom, w.locationId)
 
   return db.transaction(async tx => {
-    await assertAvailable(
-      tx,
-      tenantId,
-      eventSubjects(movedRoom, []),
-      { startsAt: nextStarts, endsAt: nextEnds },
-      { kind: 'workshop_day', id: dayId },
-    )
+    // Where a day that has started was held is a fact, whatever else is in the room.
+    if (!started) {
+      await assertAvailable(
+        tx,
+        tenantId,
+        eventSubjects(movedRoom, []),
+        { startsAt: nextStarts, endsAt: nextEnds },
+        { kind: 'workshop_day', id: dayId },
+      )
+    }
     const [row] = await tx
       .update(workshopDays)
       .set({
