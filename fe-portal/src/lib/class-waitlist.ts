@@ -10,8 +10,8 @@ import { ApiError, type Api } from "@/lib/api";
 import { NOT_ACCEPTED_REASON } from "@/lib/package-rule";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import {
+  refusalReason,
   staffBookingRefusal,
-  staffRefusalCopy,
   type StaffBookingResult,
   type StaffRole,
 } from "@/lib/class-seats";
@@ -42,6 +42,8 @@ export interface WaitlistRow {
   payment_status: WaitlistPaymentStatus;
   /** Credits Add to class would spend now; 0 on an Unlimited plan, null when no package can pay. */
   credits_to_spend: number | null;
+  /** The studio has blocked them since they joined: Add to class is refused. Absent from an older backend. */
+  blocked?: boolean;
 }
 
 /** The waitlist fields of a class's session read. */
@@ -69,14 +71,19 @@ export function paymentStatusLine(p: WaitlistPaymentStatus): string {
     : `Can't pay: ${CANNOT_PAY[p.reason] ?? p.reason}`;
 }
 
+/** The row's badge: that the member is blocked, before whether they could pay. */
+export function waitlistRowStatus(row: Pick<WaitlistRow, "payment_status" | "blocked">): string {
+  return row.blocked ? "Blocked: can't be added" : paymentStatusLine(row.payment_status);
+}
+
 /**
  * What Add to class would cost the member, read beside the button before staff
- * press it. Null when there is nothing to say: no package can pay, which the
- * row already says, or ClassPass paid.
+ * press it. Null when there is nothing to say: no package can pay or they are
+ * blocked, which the row already says, or ClassPass paid.
  */
-export function addToClassCost(row: Pick<WaitlistRow, "payment_status" | "credits_to_spend">): string | null {
+export function addToClassCost(row: Pick<WaitlistRow, "payment_status" | "credits_to_spend" | "blocked">): string | null {
   const { payment_status: p, credits_to_spend: n } = row;
-  if (p.status !== "pending" || n == null) return null;
+  if (row.blocked || p.status !== "pending" || n == null) return null;
   if (n === 0) return `Adding them spends no credit: ${p.package_name} covers it.`;
   return `Adding them spends ${n} ${n === 1 ? "credit" : "credits"} from ${p.package_name}.`;
 }
@@ -161,7 +168,7 @@ export function staffJoinRefusal(err: unknown, timezone: string): string {
   const code = body?.error;
   return (
     (code ? JOIN_REFUSAL_COPY[code] : undefined) ??
-    staffRefusalCopy(code) ??
+    refusalReason(err) ??
     `Couldn't add the member to the waitlist (HTTP ${err.status}).`
   );
 }

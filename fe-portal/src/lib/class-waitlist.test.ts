@@ -12,6 +12,7 @@ import {
   waitingTag,
   waitlistCanPay,
   waitlistFieldLabel,
+  waitlistRowStatus,
   waitlistStat,
 } from "./class-waitlist";
 
@@ -160,6 +161,44 @@ test("WTL-18 Add to class for a member who can't pay shows the selection reason 
     kind: "error",
     message: "This member has no package that can pay for this class.",
   });
+});
+
+test("WTL-62 Add to class says why it was refused: the server's sentence, or ours for a code it words nothing for, never a bare HTTP status", () => {
+  const blocked = "This member has been blocked, so they can’t be added to the class. Unblock them first, or remove them from the waitlist.";
+  const said = (body: Record<string, unknown>) => addToClassRefusal(new ApiError(409, body), "admin", SG).message;
+  assert.strictEqual(said({ error: "client_blocked", message: blocked }), blocked);
+  assert.strictEqual(said({ error: "client_blocked" }), "This member is blocked. Unblock them first.");
+  // A code newer than this tab, worded by the server.
+  assert.strictEqual(said({ error: "something_new", message: "Not on a Sunday." }), "Not on a Sunday.");
+  // Every other code the server can answer Add to class with.
+  for (const error of [
+    "already_booked",
+    "class_already_started",
+    "class_not_found",
+    "classpass_reservation_taken",
+    "client_package_not_found",
+    "insufficient_credits",
+    "location_not_covered",
+    "not_accepted",
+    "not_your_session",
+    "package_payment_disputed",
+    "package_refund_in_progress",
+    "plan_expires_before_class",
+    "waitlist_entry_not_found",
+  ]) {
+    assert.doesNotMatch(said({ error }), /HTTP/, error);
+  }
+  // Putting a member in the line words an unknown refusal the same way.
+  assert.strictEqual(staffJoinRefusal(new ApiError(409, { error: "something_new", message: "Not on a Sunday." }), SG), "Not on a Sunday.");
+});
+
+test("WTL-63 a blocked member's row says so in place of what adding them would spend", () => {
+  const row = { payment_status: { status: "pending", package_name: "10-Class Pack" }, credits_to_spend: 1 } as const;
+  assert.strictEqual(addToClassCost({ ...row, blocked: true }), null);
+  assert.strictEqual(waitlistRowStatus({ ...row, blocked: true }), "Blocked: can't be added");
+  assert.strictEqual(waitlistRowStatus({ ...row, blocked: false }), "Pending: 10-Class Pack");
+  // A backend that does not send it yet.
+  assert.strictEqual(waitlistRowStatus(row), "Pending: 10-Class Pack");
 });
 
 test("WTL-19 Add to class into a full room asks an admin to overbook, and tells an instructor no", () => {

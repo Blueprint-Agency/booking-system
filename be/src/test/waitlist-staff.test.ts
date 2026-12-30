@@ -666,6 +666,23 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(added.status, 201, JSON.stringify(added.body))
   })
 
+  test('WTL-63 the class page marks a blocked member in its line, for an Admin and its Instructor, until they are unblocked', async () => {
+    const { classId } = await fullClass(one, { online: 1, waitlist: 3 })
+    const [blocked, other] = [await member(one), await member(one)]
+    for (const who of [blocked, other]) await joined(who, classId)
+    const marks = async (by: Staff, path: string) =>
+      (await send('GET', path, by.headers)).body.waitlist.map((w: any) => [w.client.id, w.blocked])
+    await setBlocked(blocked, new Date())
+    for (const [by, path] of [
+      [one.admin, `/portal/admin/schedule/classes/${classId}`],
+      [one.instructor, `/portal/instructor/sessions/class/${classId}/roster`],
+    ] as const) {
+      assert.deepEqual(await marks(by, path), [[blocked.clientId, true], [other.clientId, false]], path)
+    }
+    await setBlocked(blocked, null)
+    assert.deepEqual((await marks(one.admin, `/portal/admin/schedule/classes/${classId}`))[0], [blocked.clientId, false])
+  })
+
   test('CUS-44 permanently deleting a member with a seat on an upcoming class promotes the next in line, who is debited and emailed as after any cancel; a class already started promotes nobody', async () => {
     const { classId, seated } = await fullClass(one, { online: 1, waitlist: 3 })
     const leaver = seated[0]!.who

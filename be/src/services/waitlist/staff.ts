@@ -69,6 +69,8 @@ export interface WaitlistPanelRow {
   paymentStatus: WaitlistPaymentStatus
   /** Credits Add to class would spend now: 0 on an Unlimited Plan or a ClassPass entry, null when no package can pay. */
   creditsToSpend: number | null
+  /** Blocked since they joined, so Add to class refuses them. Never a ClassPass entry, which it still books. */
+  blocked: boolean
 }
 
 /**
@@ -92,6 +94,7 @@ export async function waitlistPanel(
         position: e.position,
         client: { id: e.clientId, name: e.clientName || 'Member' },
         joinedAt: e.joinedAt,
+        blocked: e.blocked && e.classpassReservationId === null,
       }
       if (e.classpassReservationId) {
         rows.push({ ...row, source: 'classpass', paymentStatus: { status: 'classpass' }, creditsToSpend: 0 })

@@ -259,11 +259,11 @@ export async function listForClass(
   tenantId: string,
   classId: string,
   now: Date = clockNow(),
-): Promise<ClassWaitlistEntry[]> {
+): Promise<(ClassWaitlistEntry & { blocked: boolean })[]> {
   const line = await waitingLine(db, tenantId, classId, now)
   if (line.length === 0) return []
-  const names = await db
-    .select({ id: clients.id, name: clients.name })
+  const members = await db
+    .select({ id: clients.id, name: clients.name, status: clients.status, deletedAt: clients.deletedAt })
     .from(clients)
     .where(
       and(
@@ -274,15 +274,20 @@ export async function listForClass(
         ),
       ),
     )
-  const nameOf = new Map(names.map(n => [n.id, n.name]))
-  return line.map((e, i) => ({
-    id: e.id,
-    clientId: e.clientId,
-    clientName: nameOf.get(e.clientId) ?? '',
-    joinedAt: e.joinedAt,
-    position: i + 1,
-    classpassReservationId: e.classpassReservationId,
-  }))
+  const memberOf = new Map(members.map(m => [m.id, m]))
+  return line.map((e, i) => {
+    const member = memberOf.get(e.clientId)
+    return {
+      id: e.id,
+      clientId: e.clientId,
+      clientName: member?.name ?? '',
+      joinedAt: e.joinedAt,
+      position: i + 1,
+      classpassReservationId: e.classpassReservationId,
+      // `blockedMember`'s test, for the whole line in one read.
+      blocked: member !== undefined && (member.deletedAt !== null || member.status !== 'active'),
+    }
+  })
 }
 
 /* ── Status writes other services make ─────────────────────────────── */
