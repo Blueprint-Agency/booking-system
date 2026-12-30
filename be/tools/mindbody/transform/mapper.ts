@@ -140,6 +140,8 @@ export type Preflight = {
   membersWithGender: number
   /** Every member imported, for the count above to be read against. */
   members: number
+  /** Workshops nothing of which comes across that have sales or returns against them (`./workshop-money.ts`). */
+  workshopMoney: string[]
   /** Finance against the Sales report, month by month (`./sales-check.ts`). */
   sales: SalesCheck
   /** Autopays still live in Mindbody. The platform charges none of them: each is stopped there and re-signed here. */
@@ -365,6 +367,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     balances: [],
     schedule: [],
     staffWithoutLogin: [],
+    workshopMoney: [],
     sales: { months: {}, problems: [], notes: [] },
     autopays: liveAutopays(reports.autopay),
   }
@@ -659,6 +662,8 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     ownerId,
     codes,
   })
+  preflight.workshopMoney = workshops.moneyLeftOut
+
   /* ── The studio's past, if the config asks for it (`./history.ts`) ─────── */
 
   const history = config.history
@@ -888,6 +893,12 @@ function keeperOf(
 /** The preflight report, for a person: what the studio should fix in Mindbody before the final download. */
 export function renderPreflight(p: Preflight): string {
   const lines = ['# Preflight', '']
+  if (p.workshopMoney.length > 0) {
+    lines.push(`## DECIDE FIRST: money against a workshop that does not come across (${p.workshopMoney.length})`, '')
+    lines.push('Members paid for these, and nothing of them is imported: no place, and no money in Finance. Decide with the studio whether each should be.', '')
+    for (const w of p.workshopMoney) lines.push(`- ${w}`)
+    lines.push('')
+  }
   lines.push(`## Members with no email (${p.noEmail.length})`, '')
   lines.push('Imported under a placeholder address nobody receives. Add a real email in Mindbody before the final download, or have an admin set it after launch.', '')
   for (const m of p.noEmail) lines.push(`- ${m.id} ${m.name} → ${m.placeholder}`)

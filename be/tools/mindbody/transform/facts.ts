@@ -3,6 +3,7 @@ import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
 import { rosterWorkshopNames, withRosterWorkshops } from './roster-workshops'
+import { moneyAgainst, type WorkshopMoney } from './workshop-money'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
 
 /**
@@ -65,6 +66,8 @@ export type WorkshopFact = {
   tiers: { name: string; mindbodyNames: string[]; priceSgd: number; held: number }[]
   /** The class it ran as on the roster, where the Staff Schedule no longer lists it (`./roster-workshops.ts`). */
   classNames: string[]
+  /** Sales of options named after it that nobody holds a place by any more: a retreat given back, usually. */
+  unheld: WorkshopMoney
 }
 
 export type CancellationWindow = {
@@ -335,6 +338,7 @@ function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): 
       capacity: Math.max(mostInARun, holders.size),
       tiers,
       classNames: onRoster.get(spelled.get(k)!) ?? [],
+      unheld: moneyAgainst(spelled.get(k)!, new Set(), r.sales, new Set(categoriesOf.keys())),
     }
   })
 }

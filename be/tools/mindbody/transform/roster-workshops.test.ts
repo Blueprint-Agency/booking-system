@@ -5,7 +5,7 @@ import path from 'node:path'
 import { starterConfig, validateConfig } from './config'
 import { reportFacts, staffFacts } from './facts'
 import { fillConfigs, type StudioAnswers } from './fill'
-import { mapStudio, type MindbodyReports } from './mapper'
+import { mapStudio, renderPreflight, type MindbodyReports } from './mapper'
 import type { HoldingRow, RosterRow, SaleRow } from './readers'
 import { readReports } from './transform'
 import { dateOfIso } from './values'
@@ -106,6 +106,40 @@ test('fill proposes a past retreat only the roster shows, by the class everybody
   // Somebody on it who holds no place, and the class could be anything: nothing is tied to it.
   const crowd = filled(await withRetreat([seat(JANE), seat(RICK), seat(KIM)]))
   assert.ok(!crowd.workshops.some((x: { classNames?: string[] }) => (x.classNames ?? []).length > 0))
+})
+
+test('a workshop that does not come across and has money against it is the first thing the preflight says, returns and all', async () => {
+  const reports = await readReports(REPORTS)
+  // Sold, and mostly given back: Mindbody's holdings show nothing of it any more.
+  const lake = (saleId: string, clientId: string, total: number) => ({ ...sale(clientId, saleId, total), description: 'Lake Hill Retreat - Twin', quantity: total < 0 ? -1 : 1 })
+  const sales = [...reports.sales, lake('9401', JANE, 900), lake('9402', RICK, 900), lake('9403', RICK, -400)]
+  const scheduled = { ...reports.schedule[0]!, serviceCategory: 'Lake Hill Yoga Retreat', description: 'Lake Hill', date: day(9, 1) }
+  const given = { ...reports, sales, schedule: [...reports.schedule, scheduled] }
+
+  const notes: string[] = []
+  const asOf = dateOfIso('2026-09-17')
+  const c = fillConfigs(starterConfig(given, '2026-09-17T02:00:00+08:00'), answers, reportFacts(given, asOf, { offSiteVenues: [] }), staffFacts(given, asOf), notes).local!
+  assert.equal(c.workshops.find((w: { category: string }) => w.category === 'Lake Hill Yoga Retreat').migrate, false, 'the studio decides, not fill')
+  assert.ok(
+    notes.some(n => n.startsWith('workshop Lake Hill: MONEY AGAINST IT, AND NOT MIGRATED — 3 sale line(s) of "Lake Hill Retreat - Twin", 1800.00 sold and 400.00 returned')),
+    notes.join(' | '),
+  )
+
+  const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  config.workshopCategories.push('Lake Hill Yoga Retreat')
+  config.workshops.push({ category: 'Lake Hill Yoga Retreat', name: 'Lake Hill', location: 'location-1', capacity: 1, migrate: false, tiers: [] })
+  const { preflight } = mapStudio(given, validateConfig(config), TENANT)
+  assert.deepEqual(preflight.workshopMoney, [
+    'Lake Hill: 3 sale line(s) of "Lake Hill Retreat - Twin", 1800.00 sold and 400.00 returned, so 1400.00 is kept — not migrated (migrate: false)',
+  ])
+  const text = renderPreflight(preflight)
+  assert.ok(text.indexOf('## DECIDE FIRST: money against a workshop that does not come across (1)') < text.indexOf('## Members with no email'))
+
+  // Coming across with no day left to book is no better for whoever paid.
+  config.workshops.at(-1).migrate = true
+  config.workshops.at(-1).tiers = [{ name: 'Twin', mindbodyNames: ['Lake Hill Retreat - Twin'], priceSgd: 900 }]
+  const undated = mapStudio({ ...given, schedule: reports.schedule }, validateConfig(config), TENANT)
+  assert.match(undated.preflight.workshopMoney.join(), /^Lake Hill: 3 sale line\(s\).*— migrated, but Mindbody has no day of it to import$/)
 })
 
 test('its days, places, attendance and money come from the roster and the sales', async () => {

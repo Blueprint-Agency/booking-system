@@ -3,6 +3,7 @@ import type { OfflineMethod, StudioConfig } from './config'
 import type { ReportFacts, StaffFact } from './facts'
 import { locationNamedIn, type LocationSpelling } from './lookups'
 import { normaliseClassName, normaliseStaffName, paymentMethodKey } from './values'
+import { describeMoney } from './workshop-money'
 
 /**
  * Fill a starter config (`mindbody starter`) with a studio's answers, by rule.
@@ -240,7 +241,11 @@ function completeWorkshops(c: Json, answers: StudioAnswers, facts: ReportFacts, 
     })
     if (w.tiers.length === 0) {
       w.migrate = false
-      notes?.push(`workshop ${w.name}: nothing was ever sold under "${w.category}", so it has no room type to book and is not migrated`)
+      notes?.push(
+        f?.unheld?.lines
+          ? `workshop ${w.name}: MONEY AGAINST IT, AND NOT MIGRATED — ${describeMoney(f.unheld)}. Nobody holds a place under "${w.category}" now, so it has no room type to book: decide with the studio, and to bring it give its tiers in the starter`
+          : `workshop ${w.name}: nothing was ever sold under "${w.category}", so it has no room type to book and is not migrated`,
+      )
     }
   }
 

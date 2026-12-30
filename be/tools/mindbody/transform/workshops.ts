@@ -4,6 +4,7 @@ import { ConfigError, type StudioConfig } from './config'
 import { outcomeOf, SETTLEMENT, type Outcome } from './history'
 import type { AttendanceRow, HoldingRow, PayrollRow, ScheduledClassRow } from './readers'
 import type { JoinedSale, JoinedSales } from './sales'
+import { describeMoney, moneyAgainst } from './workshop-money'
 import {
   dayNumber,
   isoClock,
@@ -80,6 +81,8 @@ type MappedWorkshops = {
   carried: Map<string, JoinedSale[]>
   /** Payroll lines that are a past Workshop's pay: history makes no Manual Entry of them. */
   placedPayroll: Set<PayrollRow>
+  /** One line per workshop nothing of which comes across that has sales or returns against it. */
+  moneyLeftOut: string[]
   /** What a person should look at: a workshop with no days left, a member who paid for two tiers. */
   notes: string[]
 }
@@ -713,6 +716,32 @@ export function mapWorkshops(input: {
     }
   }
 
+  // Money against a workshop nothing of which comes across, returns and all.
+  // Said apart from the other notes: whether it should come is the studio's to decide.
+  const moneyLeftOut: string[] = []
+  const lines = [
+    ...input.sales.sold.flatMap(j => (placedSales.has(j) ? [] : [j.sale, ...(j.returnedBy ? [j.returnedBy] : [])])),
+    ...input.sales.unreversed,
+  ]
+  const elsewhere = new Set([
+    ...config.catalogue.filter(e => e.migrate !== 'skip').flatMap(e => e.mindbodyNames),
+    ...config.workshops.flatMap(w => w.tiers.flatMap(t => t.mindbodyNames)),
+  ].map(normaliseOptionName))
+  const inEntries = new Set(config.workshops.map(w => fold(w.category)))
+  const written = new Set(workshops.map(w => String(w.name)))
+  for (const w of [
+    ...config.workshops,
+    ...config.workshopCategories.filter(c => !inEntries.has(fold(c))).map(c => ({ category: c, name: c, migrate: false, tiers: [] })),
+  ]) {
+    if ([...written].some(n => n === w.name || n.startsWith(`${w.name} (`))) continue
+    const m = moneyAgainst(w.category, new Set(w.tiers.flatMap(t => t.mindbodyNames).map(normaliseOptionName)), lines, elsewhere)
+    if (m.sold === 0 && m.returned === 0) continue
+    moneyLeftOut.push(
+      `${w.name ?? w.category}: ${describeMoney(m)}, so ${money(m.sold - m.returned)} is kept — ` +
+        (w.migrate ? 'migrated, but Mindbody has no day of it to import' : 'not migrated (migrate: false)'),
+    )
+  }
+
   if (problems.length > 0) throw new ConfigError(problems)
 
   // A workshop seats at least everyone who has a place on it: the config's
@@ -733,6 +762,7 @@ export function mapWorkshops(input: {
     placedSales,
     carried,
     placedPayroll,
+    moneyLeftOut,
     notes,
   }
 

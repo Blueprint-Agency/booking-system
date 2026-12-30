@@ -200,6 +200,7 @@ async function main() {
     const recent = Object.fromEntries(Object.entries(result.expected.salesByMonth ?? {}).slice(-12))
     for (const line of salesTable(recent, result.expected.revenueByMonth)) console.log(`  ${line}`)
     for (const problem of result.preflight.sales.problems) console.error(`  WRONG: ${problem}`)
+    for (const w of result.preflight.workshopMoney) console.error(`DECIDE FIRST: ${w}`)
     console.log(
       `Preflight: ${result.preflight.noEmail.length} members with no email, ` +
         `${result.preflight.sharedEmails.length} shared emails, ` +
