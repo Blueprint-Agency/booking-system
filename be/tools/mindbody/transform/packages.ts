@@ -66,6 +66,8 @@ type MappedPackages = {
   ptPackages: Row[]
   clientPackages: Row[]
   notMigrated: NotMigrated[]
+  /** A line per option held that books no class here (`classes: false`): who holds it, and what they paid. */
+  heldNoClasses: string[]
   balances: AccountBalance[]
   /**
    * Package id → credits Mindbody had already set aside for future bookings
@@ -581,12 +583,21 @@ export function mapPackages(input: {
   // trial, ever, and two spellings of it must not arrive as two.
   const grouped = new Map<string, Map<string, { entry: Sold; holdings: HoldingRow[]; home: string | null }>>()
   const passes = new Map<string, HoldingRow[]>()
+  /** What is held of each option that books no class, by the option. */
+  const noClasses = new Map<string, { members: Map<string, string>; paid: number }>()
   for (const h of live) {
     const entry = entryOf.get(normaliseOptionName(h.option))!
     if (!memberNames.has(h.clientId)) leftBehind(h, 'the client is not in the member list')
     else if (entry.migrate === 'skip') leftBehind(h, 'not a package here (skipped in the catalogue)')
     else if (inAWorkshopCategory(h)) leftBehind(h, `a place on a workshop or retreat (${h.serviceCategory}), not a package`)
-    else if (entry.kind === 'access_pass') passes.set(h.clientId, [...(passes.get(h.clientId) ?? []), h])
+    else if (entry.classes === false) {
+      // A package here books any class, and this never did: its money is history's, and the holder is named.
+      leftBehind(h, 'a course, workshop or event ticket (classes: false), not a package that books classes')
+      const mine = noClasses.get(entry.name) ?? { members: new Map<string, string>(), paid: 0 }
+      mine.members.set(h.clientId, `${nameOf(h.clientId)} (${h.clientId})`)
+      mine.paid += h.totalPaid
+      noClasses.set(entry.name, mine)
+    } else if (entry.kind === 'access_pass') passes.set(h.clientId, [...(passes.get(h.clientId) ?? []), h])
     else {
       const mine = grouped.get(h.clientId) ?? new Map<string, { entry: Sold; holdings: HoldingRow[]; home: string | null }>()
       const key = slotOf(entry, h.option)
@@ -1034,5 +1045,8 @@ export function mapPackages(input: {
     .sort((a, b) => a.clientId.localeCompare(b.clientId))
 
   notMigrated.sort((a, b) => a.clientId.localeCompare(b.clientId) || a.option.localeCompare(b.option))
-  return { classPackages, ptPackages, clientPackages, notMigrated, balances, bookedAhead, runs: purchaseRuns, carried, addOnSales, notes }
+  const heldNoClasses = [...noClasses]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, { members, paid }]) => `${name}: ${members.size} member(s), ${money(Math.round(paid * 100) / 100)} paid — ${[...members.values()].sort().join(', ')}`)
+  return { classPackages, ptPackages, clientPackages, notMigrated, heldNoClasses, balances, bookedAhead, runs: purchaseRuns, carried, addOnSales, notes }
 }

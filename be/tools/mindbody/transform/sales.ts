@@ -433,7 +433,8 @@ export function pastPackages(input: {
     // and it is not history either: the member is owed it, so they are named.
     // A returned one is refunded, and is history whatever the register says.
     const left = register?.remaining != null && (register.remaining.unlimited || register.remaining.count > 0)
-    if (!returnedBy && register && left && dayNumber(register.expiration) >= dayNumber(today)) {
+    // One that books no class (`classes: false`) is history too, however much Mindbody shows left.
+    if (!returnedBy && entry.classes !== false && register && left && dayNumber(register.expiration) >= dayNumber(today)) {
       miss(sale, 'still live in the register, and on no package that came across')
       notes.push(
         `history purchases: ${memberNames.get(sale.clientId)} (${sale.clientId}) — "${sale.description}" sold ${isoDay(sale.soldAt)} for ${money(sale.total)} is still live in the register ` +
@@ -457,7 +458,9 @@ export function pastPackages(input: {
     taken.add(key)
 
     const run = register ?? heldAs(sale)
-    const expiry = run?.expiration ?? lastDay(sale.soldAt, entry)
+    const ends = run?.expiration ?? lastDay(sale.soldAt, entry)
+    // Nothing of it can be used here, so it does not run past the download.
+    const expiry = entry.classes === false && dayNumber(ends) > dayNumber(today) ? today : ends
     const catalogueId = catalogueIds[entry.name] ?? null
     const soldAt = zonedToInstant(sale.soldAt, tz).toISOString()
     // A sale that took money is a Purchase: provider-less, because it never

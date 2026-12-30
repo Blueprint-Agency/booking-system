@@ -149,6 +149,8 @@ export type Preflight = {
   members: number
   /** Workshops nothing of which comes across that have sales or returns against them (`./workshop-money.ts`). */
   workshopMoney: string[]
+  /** Courses, workshops with no day and event tickets still held, which are no package here: who holds each, and what they paid. */
+  heldNoClasses: string[]
   /** Finance against the Sales report, month by month (`./sales-check.ts`). */
   sales: SalesCheck
   /** Autopays still live in Mindbody. The platform charges none of them: each is stopped there and re-signed here. */
@@ -375,6 +377,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     schedule: [],
     staffWithoutLogin: [],
     workshopMoney: [],
+    heldNoClasses: [],
     sales: { months: {}, problems: [], notes: [] },
     autopays: liveAutopays(reports.autopay),
   }
@@ -591,6 +594,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     staffIds,
   })
   preflight.notMigrated = packages.notMigrated
+  preflight.heldNoClasses = packages.heldNoClasses
   preflight.balances = packages.balances
 
   /* ── The timetable to come, and who is booked on it (`./schedule.ts`) ───── */
@@ -944,6 +948,16 @@ export function renderPreflight(p: Preflight): string {
     lines.push(`## DECIDE FIRST: money against a workshop that does not come across (${p.workshopMoney.length})`, '')
     lines.push('Members paid for these, and nothing of them is imported: no place, and no money in Finance. Decide with the studio whether each should be.', '')
     for (const w of p.workshopMoney) lines.push(`- ${w}`)
+    lines.push('')
+  }
+  if (p.heldNoClasses.length > 0) {
+    lines.push(`## DECIDE FIRST: courses, workshops and event tickets still held (${p.heldNoClasses.length})`, '')
+    lines.push(
+      'Mindbody has no day for these, and they never paid for an ordinary class, so nobody holds them here: as a package they would book any class. ' +
+        'Their sales are past purchases, so the money is in Finance in the month it was taken. Give each member their place by hand once the course or workshop is set up.',
+      '',
+    )
+    for (const h of p.heldNoClasses) lines.push(`- ${h}`)
     lines.push('')
   }
   lines.push(`## Members with no email (${p.noEmail.length})`, '')

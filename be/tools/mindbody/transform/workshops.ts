@@ -3,6 +3,7 @@ import { isLive } from './catalogue'
 import { ConfigError, type StudioConfig } from './config'
 import { outcomeOf, SETTLEMENT, type Outcome } from './history'
 import type { AttendanceRow, HoldingRow, PayrollRow, ScheduledClassRow } from './readers'
+import { titleOfRun } from './roster-workshops'
 import type { JoinedSale, JoinedSales } from './sales'
 import { describeMoney, moneyAgainst } from './workshop-money'
 import {
@@ -116,6 +117,8 @@ type Occurrence = {
   staff: Set<string>
   /** Its class names, normalised: how a visit or a payroll line is known to be on it. */
   names: Set<string>
+  /** The same as Mindbody writes them. */
+  titles: string[]
 }
 
 /**
@@ -209,10 +212,11 @@ export function mapWorkshops(input: {
         continue
       }
       const key = occurrenceKey(r)
-      const day = occurrences.get(key) ?? { date: r.date, start: r.start, end: r.end, rooms: [], staff: new Set(), names: new Set() }
+      const day = occurrences.get(key) ?? { date: r.date, start: r.start, end: r.end, rooms: [], staff: new Set(), names: new Set(), titles: [] }
       if (r.room) day.rooms.push(r.room)
       day.staff.add(r.staff)
       day.names.add(normaliseClassName(r.description))
+      day.titles.push(r.description)
       occurrences.set(key, day)
     }
     return occurrences
@@ -484,7 +488,9 @@ export function mapWorkshops(input: {
       const days = [...run.values()].sort((a, b) => occurrenceKey(a).localeCompare(occurrenceKey(b)))
       const first = isoDay(days[0]!.date)
       const lastDay = dayNumber(days.at(-1)!.date)
-      const name = several ? `${w.name} (${first})` : w.name
+      // A category read off the roster may have been a teacher's own, whose runs were each another workshop.
+      const own = w.classNames.length > 1 && w.name === w.category ? titleOfRun(days.flatMap(d => d.titles)) : null
+      const name = own && !(own in workshopIds) ? own : several ? `${w.name} (${first})` : w.name
       const made = writeWorkshop(w, `${w.category}/${first}`, name, run, true)
       pastIds.add(made.workshopId)
       const startOf = (day: Occurrence) => instant(day.date, day.start)
@@ -511,6 +517,8 @@ export function mapWorkshops(input: {
           const sold = dayNumber(j.sale.soldAt)
           return (
             j.sale.clientId === clientId &&
+            // An option two workshops were sold by: its sale is on one place, once.
+            !placedSales.has(j) &&
             made.tierOf.has(normaliseOptionName(j.sale.description)) &&
             sold <= lastDay &&
             (heldBefore === null || sold > heldBefore) &&

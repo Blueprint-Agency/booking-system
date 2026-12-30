@@ -1,9 +1,9 @@
-import { proposeCatalogue } from './catalogue'
+import { isLive, proposeCatalogue } from './catalogue'
 import type { OfflineMethod } from './config'
 import type { MindbodyReports } from './mapper'
 import type { CancellationRow } from './readers'
 import { proposeSchedule } from './schedule-proposal'
-import { rosterWorkshopNames, withRosterWorkshops } from './roster-workshops'
+import { rosterWorkshopNames, titleOfRun, withRosterWorkshops } from './roster-workshops'
 import { moneyAgainst, type WorkshopMoney } from './workshop-money'
 import { dayNumber, normaliseClassName, normaliseOptionName, normaliseStaffName, type CalendarDate } from './values'
 
@@ -44,6 +44,38 @@ export type ReportFacts = {
   workshops: WorkshopFact[]
   /** The classes that ran weekly in the four weeks up to this download (`proposeSchedule`). */
   series: ReturnType<typeof proposeSchedule>['series']
+  /**
+   * Options still held that book no ordinary class, normalised: nothing sold
+   * under their service category paid for visits on more than a few days ever,
+   * nor for any lately. A course, a workshop, an event's ticket.
+   */
+  noClasses: string[]
+}
+
+/** An event runs on a handful of days; what books the timetable is used on many. */
+const EVENT_DAYS = 7
+const LATELY_DAYS = 90
+
+function noClassOptions(r: MindbodyReports, asOf: CalendarDate, pt: RegExp): string[] {
+  const today = dayNumber(asOf)
+  const categories = new Map<string, string[]>()
+  for (const h of r.holdings) {
+    const o = normaliseOptionName(h.option)
+    categories.set(o, [...(categories.get(o) ?? []), h.serviceCategory.replace(/\s+/g, ' ').trim().toLowerCase()])
+  }
+  const categoryOf = new Map([...categories].map(([o, all]) => [o, commonest(all)!]))
+  const usedOn = new Map<string, Set<number>>()
+  for (const a of r.attendance) {
+    const category = categoryOf.get(normaliseOptionName(a.option))
+    if (category !== undefined) usedOn.set(category, (usedOn.get(category) ?? new Set()).add(dayNumber(a.date)))
+  }
+  const live = r.holdings.filter(h => h.serviceCategory.trim() && isLive(h, asOf) && !pt.test(`${h.option} ${h.serviceCategory}`))
+  return [...new Set(live.map(h => normaliseOptionName(h.option)))]
+    .filter(o => {
+      const days = [...(usedOn.get(categoryOf.get(o)!) ?? [])]
+      return days.length <= EVENT_DAYS && days.every(d => d < today - LATELY_DAYS)
+    })
+    .sort()
 }
 
 /**
@@ -201,6 +233,8 @@ export function reportFacts(
     paymentMethods,
     workshops: workshopFacts(r, asOf, PT),
     series: proposeSchedule(r, asOf).series,
+    // With no visits downloaded, nothing says what an option books.
+    noClasses: r.attendance.length > 0 ? noClassOptions(r, asOf, PT) : [],
   }
 }
 
@@ -209,33 +243,6 @@ function commonest<T extends string | number>(values: T[]): T | null {
   const counts = new Map<T, number>()
   for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1)
   return [...counts].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : a > b ? 1 : 0))[0]?.[0] ?? null
-}
-
-/** A day's class name as a workshop's title: plain letters, no "Day 1", "Session 2:" or "Batch 1", no stray separators. */
-function titleOfDay(description: string): string {
-  return description
-    .normalize('NFKC')
-    .replace(/\b(day|session|batch)\s*\d+\w*\s*:?/gi, ' ')
-    .replace(/\s*[|:–—-]\s*(?=[|:–—-]|$)/g, ' ')
-    .replace(/^[\s|:–—-]+|[\s|:–—-]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/**
- * A run's title: what its days are all called, or the words they all begin
- * with (two at least) — "Hip Opening" and "Arm Balance" days of one
- * "Enhanced Practice Workshop". Null where they share nothing.
- */
-function titleOfRun(descriptions: string[]): string | null {
-  const titles = [...new Set(descriptions.map(titleOfDay).filter(Boolean))]
-  if (titles.length === 0) return null
-  if (titles.length === 1) return titles[0]!
-  const words = titles.map(t => t.split(' '))
-  const shared: string[] = []
-  for (let i = 0; words.every(w => i < w.length && w[i]!.toLowerCase() === words[0]![i]!.toLowerCase()); i++) shared.push(words[0]![i]!)
-  const title = shared.join(' ').replace(/[\s|:–—&+-]+$/, '')
-  return title.split(' ').length >= 2 ? title : null
 }
 
 function workshopFacts(given: MindbodyReports, asOf: CalendarDate, pt: RegExp): WorkshopFact[] {

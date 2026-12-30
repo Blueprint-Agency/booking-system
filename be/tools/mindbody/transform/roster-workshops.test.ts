@@ -108,6 +108,76 @@ test('fill proposes a past retreat only the roster shows, by the class everybody
   assert.ok(!crowd.workshops.some((x: { classNames?: string[] }) => (x.classNames ?? []).length > 0))
 })
 
+/** Two workshops a teacher ran under one category of their own, off the schedule since; the attendance report has who came, and by what. */
+async function withTeachersOwn(): Promise<MindbodyReports> {
+  const reports = await readReports(REPORTS)
+  const ran = (clientId: string, date: ReturnType<typeof day>, description: string) => ({ ...seat(clientId), date, start: { hour: 14, minute: 0 }, end: { hour: 16, minute: 0 }, description, status: 'Signed in' })
+  const roster = [
+    ...[JANE, RICK].map(c => ran(c, day(3, 7), 'Back Care Workshop')),
+    ...[JANE, KIM].map(c => ran(c, day(6, 6), 'Happy Hips Workshop')),
+  ]
+  const by = (name: string) => (name === 'Back Care Workshop' ? 'Back Care' : 'Hips (1 Day)')
+  const bought = (clientId: string, saleId: string, option: string, soldAt: ReturnType<typeof day>, total: number) => ({ ...sale(clientId, saleId, total), description: option, soldAt })
+  return {
+    ...reports,
+    roster: [...reports.roster, ...roster],
+    attendance: [...reports.attendance, ...roster.map(r => ({ ...r, option: by(r.description), saleLocation: '' }))],
+    holdings: [...reports.holdings, ...roster.map(r => ({ ...place(r.clientId), serviceCategory: 'Teacher Ivy', option: by(r.description) }))],
+    sales: [
+      ...reports.sales,
+      bought(JANE, '9501', 'Back Care', day(3, 1), 60),
+      bought(RICK, '9502', 'Back Care', day(3, 2), 60),
+      bought(JANE, '9503', 'Hips (1 Day)', day(6, 1), 45),
+      bought(KIM, '9504', 'Hips (1 Day)', day(6, 2), 45),
+    ],
+    salesByMonth: null,
+  }
+}
+
+test('a class off the schedule that only one category s own options paid for is that category s workshop, each run by its own name', async () => {
+  const reports = await withTeachersOwn()
+  const c = filled(reports)
+  const w = c.workshops.find((x: { category: string }) => x.category === 'Teacher Ivy')
+  assert.deepEqual([w.migrate, w.classNames, w.tiers.map((t: { name: string }) => t.name).sort()], [true, ['Back Care Workshop', 'Happy Hips Workshop'], ['Back Care', 'Hips (1 Day)']])
+  for (const option of ['Back Care', 'Hips (1 Day)']) assert.equal(c.catalogue.find((e: { name: string }) => e.name === option)?.migrate, 'skip')
+
+  const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  config.history = { from: '2026-01-01', purchases: true }
+  config.workshopCategories.push('Teacher Ivy')
+  config.workshops.push(w)
+  const { archive, ids, preflight } = mapStudio(reports, validateConfig(config), TENANT)
+  const on = (name: string) => {
+    const row = archive.rows.workshops!.find(x => x.name === name)!
+    return archive.rows.bookings!.filter(b => b.workshop_id === row.id).map(b => [b.client_id, b.amount_paid_sgd, b.check_in_state]).sort()
+  }
+  const client = (id: string) => ids.clients![id]
+  assert.deepEqual(on('Back Care Workshop'), [[client(JANE), '60.00', 'attended'], [client(RICK), '60.00', 'attended']].sort())
+  assert.deepEqual(on('Happy Hips Workshop'), [[client(JANE), '45.00', 'attended'], [client(KIM), '45.00', 'attended']].sort())
+  assert.deepEqual(preflight.sales.problems, [])
+
+  // One visit on it paid by an ordinary pack, and it was a class.
+  const walkIn = { ...reports.attendance.find(a => a.option === 'Back Care')!, clientId: '100000006', option: 'Class Pack - Bundle of 20' }
+  const mixed = filled({ ...reports, attendance: [...reports.attendance, walkIn] })
+  assert.deepEqual(mixed.workshops.find((x: { category: string }) => x.category === 'Teacher Ivy').classNames, ['Happy Hips Workshop'])
+})
+
+test('an option two past workshops were sold by puts each sale on one place, by its date', async () => {
+  const reports = await withTeachersOwn()
+  const one = { ...reports, sales: reports.sales.map(s => (s.description === 'Back Care' ? { ...s, description: 'Hips (1 Day)' } : s)) }
+  const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8')) as Record<string, any>
+  config.history = { from: '2026-01-01', purchases: true }
+  const tiers = [{ name: 'A day', mindbodyNames: ['Hips (1 Day)', 'Back Care'], priceSgd: 60 }]
+  config.workshopCategories.push('Back', 'Hips')
+  config.workshops.push(
+    { category: 'Back', name: 'Back', location: 'location-1', capacity: 9, migrate: true, classNames: ['Back Care Workshop'], tiers },
+    { category: 'Hips', name: 'Hips', location: 'location-1', capacity: 9, migrate: true, classNames: ['Happy Hips Workshop'], tiers },
+  )
+  const { archive, ids } = mapStudio(one, validateConfig(config), TENANT)
+  const jane = archive.rows.bookings!.filter(b => b.workshop_id && b.client_id === ids.clients![JANE])
+  const paidFor = (name: string) => jane.find(b => b.workshop_id === archive.rows.workshops!.find(w => w.name === name)!.id)!.amount_paid_sgd
+  assert.deepEqual([paidFor('Back'), paidFor('Hips')], ['60.00', '45.00'])
+})
+
 test('a workshop that does not come across and has money against it is the first thing the preflight says, returns and all', async () => {
   const reports = await readReports(REPORTS)
   // Sold, and mostly given back: Mindbody's holdings show nothing of it any more.
