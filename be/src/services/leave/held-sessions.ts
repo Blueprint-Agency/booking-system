@@ -12,6 +12,7 @@ import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { leaveRequests } from '../../db/schema/leave'
 import { staffUsers } from '../../db/schema/identity'
+import { workshopDays } from '../../db/schema/schedule'
 import { localDate } from '../../lib/studio-time'
 import type { EventKind } from '../schedule/occupancy'
 import { exec, type Tx } from '../schedule/roster'
@@ -110,6 +111,20 @@ export async function sessionsHeldOver(tenantId: string, away: Away, now: Date, 
 export interface SessionToCover extends HeldSession {
   /** Who is away, by name: usually one. */
   away: string[]
+  /** The leave requests they are away on. */
+  leaveIds: string[]
+}
+
+/** Which of these workshops run over more than one day. */
+export async function workshopsOfSeveralDays(tenantId: string, workshopIds: string[]): Promise<Set<string>> {
+  if (workshopIds.length === 0) return new Set()
+  const rows = await db
+    .select({ id: workshopDays.workshopId })
+    .from(workshopDays)
+    .where(and(eq(workshopDays.tenantId, tenantId), inArray(workshopDays.workshopId, workshopIds)))
+    .groupBy(workshopDays.workshopId)
+    .having(sql`count(*) > 1`)
+  return new Set(rows.map(r => r.id))
 }
 
 /** Every session of the studio still to finish that somebody on it is away for. */
@@ -117,6 +132,7 @@ export async function sessionsToCover(tenantId: string, now: Date): Promise<Sess
   const timezone = await tenantTimezone(tenantId)
   const leave = await db
     .select({
+      id: leaveRequests.id,
       staffId: leaveRequests.staffUserId,
       name: staffUsers.name,
       startDate: leaveRequests.startDate,
@@ -134,13 +150,14 @@ export async function sessionsToCover(tenantId: string, now: Date): Promise<Sess
     )
   const held = await heldBy(
     tenantId,
-    leave.map(l => ({ staffId: l.staffId, name: l.name, ...leaveWindow(timezone, l.startDate, l.endDate, l.halfDay) })),
+    leave.map(l => ({ id: l.id, staffId: l.staffId, name: l.name, ...leaveWindow(timezone, l.startDate, l.endDate, l.halfDay) })),
     now,
   )
   const byId = new Map<string, SessionToCover>()
   for (const { away, session } of held) {
-    const row = byId.get(session.id) ?? { ...session, away: [] }
+    const row = byId.get(session.id) ?? { ...session, away: [], leaveIds: [] }
     if (!row.away.includes(away.name)) row.away.push(away.name)
+    if (!row.leaveIds.includes(away.id)) row.leaveIds.push(away.id)
     byId.set(session.id, row)
   }
   return [...byId.values()]
