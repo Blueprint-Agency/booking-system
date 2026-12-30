@@ -15,6 +15,7 @@ import { purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
 import { toCents } from '../../shared/money'
 import { notDismissed } from '../attention/dismissed-subjects'
+import { heldOnOpenPurchases } from '../billing/open-purchases'
 import { listUnrefundedWorkshopPlaces } from '../billing/refunds'
 import { pendingPaynowWhere } from '../paynow/payments'
 
@@ -36,7 +37,7 @@ export interface FinanceAttention {
 }
 
 export async function financeAttention(tenantId: string): Promise<FinanceAttention> {
-  const [[paynow], places, [partPaid]] = await Promise.all([
+  const [[paynow], places, [partPaid], heldSgd] = await Promise.all([
     db
       .select({ n: count(), total: sql<string | null>`sum(${paynowPayments.amountSgd})` })
       .from(paynowPayments)
@@ -45,9 +46,11 @@ export async function financeAttention(tenantId: string): Promise<FinanceAttenti
       .where(pendingPaynowWhere(tenantId)),
     listUnrefundedWorkshopPlaces(tenantId, notDismissed(tenantId, 'workshop_cancelled_unrefunded', bookings.id)),
     db
-      .select({ n: count(), total: sql<string | null>`sum(${purchases.amountPaidSgd})` })
+      .select({ n: count() })
       .from(purchases)
       .where(and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'open'), gt(purchases.amountPaidSgd, '0'))),
+    // The overview's own figure, less what has gone back in parts.
+    heldOnOpenPurchases(tenantId),
   ])
 
   places.sort((a, b) => a.cancelledAt.getTime() - b.cancelledAt.getTime() || a.clientName.localeCompare(b.clientName))
@@ -73,6 +76,6 @@ export async function financeAttention(tenantId: string): Promise<FinanceAttenti
         })),
       })),
     },
-    part_payments: { count: Number(partPaid?.n ?? 0), held_sgd: Number(partPaid?.total ?? 0) },
+    part_payments: { count: Number(partPaid?.n ?? 0), held_sgd: heldSgd },
   }
 }

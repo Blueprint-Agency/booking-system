@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { byDay, byInstructor, manualEntryAdded, pastMonthNotice, signedSgd, spanOf, whatFor } from "./finance-view";
+import { amountOf, byDay, byInstructor, cameBack, manualEntryAdded, pastMonthNotice, refundsLine, signedSgd, spanOf, whatFor } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -79,6 +79,23 @@ test("FIN-91 a refund says what was refunded, and nothing where the backend does
   assert.equal(whatFor(pay("1", "Mia", null, { kind: "refund", variant: null, refund_of: "Bundle of 10" })), "Bundle of 10");
   assert.equal(whatFor(pay("1", "Mia", null, { kind: "refund", variant: "Part refund", refund_of: "Bundle of 10" })), "Part refund, Bundle of 10");
   assert.equal(whatFor(pay("1", "Mia", null, { kind: "refund", variant: null })), null);
+});
+
+test("FIN-107 a refund reads as money out, and one that came back to the studio as money in", () => {
+  const refund = (paidSgd: number, variant: string | null) =>
+    pay("1", "Mia", null, { kind: "refund", type: "refund", variant, refund_of: "Bundle of 10", paid_sgd: paidSgd, pay_kind: null });
+  const went = refund(-100, null);
+  const back = refund(100, "Refund failed");
+  assert.deepEqual([amountOf(went), cameBack(went)], [-100, false]);
+  assert.deepEqual([amountOf(back), cameBack(back)], [100, true]);
+  assert.equal(whatFor(back), "Refund failed, Bundle of 10");
+  assert.deepEqual([amountOf(pay("2", "Anya", 40)), cameBack(pay("2", "Anya", 40))], [-40, false]);
+  assert.equal(amountOf(pay("2", "Anya", null)), null);
+});
+
+test("FIN-107 the statement's Refunds line adds to Net in a month more came back than went", () => {
+  assert.deepEqual(refundsLine(80), { amount: -80, hint: "On the day the money went back" });
+  assert.deepEqual(refundsLine(-100), { amount: 100, hint: "More came back to you than you returned" });
 });
 
 test("PAYR-30 pay in a month that is over comes with a notice that its figures will change", () => {

@@ -28,9 +28,9 @@ const onSide: Record<LedgerSide, (r: FinanceLine) => boolean> = {
   pay: r => r.kind === 'instructor_pay' || r.kind === 'manual',
 }
 
-/** Case-insensitive, over the person and what the row was for ("Bundle of 10", a class's name). */
+/** Case-insensitive, over the person and what the row was for ("Bundle of 10", a class's name, what a Refund was of). */
 const says = (needle: string) => (r: FinanceLine) =>
-  [r.user_name, r.variant].some(text => text?.toLowerCase().includes(needle))
+  [r.user_name, r.variant, r.refund_of].some(text => text?.toLowerCase().includes(needle))
 
 export type LedgerFilter = FinanceFilter & { side?: LedgerSide }
 

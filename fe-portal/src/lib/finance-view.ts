@@ -84,6 +84,25 @@ export function whatFor(row: FinanceRow): string | null {
   return [row.variant, row.refund_of].filter(Boolean).join(", ") || null;
 }
 
+/** What the row did to the studio's money: a sale in, a refund or pay out. Null where pay is not set. */
+export function amountOf(row: FinanceRow): number | null {
+  if (row.pay_kind !== null) return row.pay_sgd === null ? null : 0 - row.pay_sgd;
+  return row.paid_sgd;
+}
+
+/**
+ * A Refund whose money is with the studio again: one the bank could not take, or
+ * a dispute lost and then won. The backend lists it as a second Refund row with
+ * a positive amount, whose Variant says which.
+ */
+export const cameBack = (row: FinanceRow) => row.kind === "refund" && (row.paid_sgd ?? 0) > 0;
+
+/** The statement's Refunds line. The total is below zero in a month more came back than went. */
+export const refundsLine = (refundsSgd: number) => ({
+  amount: -refundsSgd,
+  hint: refundsSgd < 0 ? "More came back to you than you returned" : "On the day the money went back",
+});
+
 /** "1 to 30 Dec", "28 Nov to 4 Dec", "14 Dec"; with the year when it is not `today`'s. Null for All time. */
 export function spanOf(range: DateRange, today: string): string | null {
   if (!range) return null;

@@ -266,7 +266,11 @@ export function summarizeLines(rows: FinanceLine[]): FinanceSummary {
   }
 }
 
-/** What the rows brought in and sent out: in is what sales took, out is Refunds and Instructor Pay. */
+/**
+ * What the rows brought in and sent out: in is what sales took, out is Refunds
+ * and Instructor Pay. A Refund that came back is money that never went, not a
+ * sale, so it comes off out, which is below zero where nothing else went.
+ */
 export function moneyFlow({ totals }: Pick<FinanceSummary, 'totals'>): { in_sgd: number; out_sgd: number } {
   return {
     in_sgd: fromCents(toCents(totals.gross_sgd) - toCents(totals.discounts_sgd)),

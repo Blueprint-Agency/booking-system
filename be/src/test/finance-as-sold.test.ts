@@ -464,6 +464,27 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     assert.equal((await harness.db.select().from(schema.purchases).where(eq(schema.purchases.id, held.purchaseId)))[0]!.amountPaidSgd, '0.00')
   })
 
+  test('FIN-106 a refund that came back is among the Refunds, takes its amount off Out, and is found by what was refunded', async () => {
+    const { on, first, second } = scenario()
+    const who = await member()
+    const held = await bundle(who, on(3))
+    await refunded(held.intent, on(10), 10_000)
+    await refundUpdate(held.intent, on(33), { id: `re_${randomUUID()}`, amount: 10_000, status: 'failed' })
+
+    type Flow = Ledger & { in_sgd: number; out_sgd: number }
+    const flow = async (query: Record<string, string>) => {
+      const l = (await ledger(query)) as Flow
+      return [l.in_sgd, l.out_sgd, l.rows.map(r => r.paid_sgd)]
+    }
+    assert.deepEqual(await flow(first), [100, 100, [-100, 100]])
+    const queries: Record<string, string>[] = [{}, { side: 'refunds' }, { q: BUNDLE.toUpperCase() }, { q: 'refund failed' }]
+    for (const query of queries) {
+      assert.deepEqual(await flow({ ...second, ...query }), [0, -100, [100]], JSON.stringify(query))
+    }
+    assert.deepEqual(await flow({ ...first, to: second.to, q: BUNDLE }), [100, 0, [100, -100, 100]], 'the sale and both halves')
+    assert.deepEqual((await ledger({ ...second, side: 'sales' })).rows, [], 'it is no sale')
+  })
+
   test('RFD-73 a part refund that fails puts the money back on its day, and one that fails before we ever heard of it moves nothing but tells an Admin', async () => {
     const { on, second, third } = scenario()
     const who = await member()
@@ -486,7 +507,12 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
 
   test('FIN-95 money held on unfinished purchases is less what went back in parts', async () => {
     const { on, first } = scenario()
-    const held = async () => (await overview(first)).held_on_open_purchases_sgd as number
+    const held = async () => {
+      const figure = (await overview(first)).held_on_open_purchases_sgd as number
+      const { part_payments } = await call('GET', '/portal/admin/finance/attention')
+      assert.equal(part_payments.held_sgd, figure, 'what needs attention says the same amount')
+      return figure
+    }
     const before = await held()
     const who = await member()
     const open = await sale(who, 'class_package', '300.00', on(3), { status: 'open', settled_at: null, amount_paid_sgd: '100.00' })

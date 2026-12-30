@@ -20,7 +20,7 @@ import {
   type FinanceOverview,
   type LedgerSide,
 } from "@/lib/finance";
-import { plural, signedSgd } from "@/lib/finance-view";
+import { plural, refundsLine, signedSgd } from "@/lib/finance-view";
 import { formatSgd } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -71,7 +71,7 @@ export function Summary({
 function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpenSide: (side: LedgerSide) => void }) {
   const { totals, unpriced_count: unpriced, sales_count: sales } = overview;
   // Each deduction as it moves Net. Pay is below zero when a period's deductions
-  // outweigh it, which adds to Net.
+  // outweigh it, and Refunds when more came back than went: both add to Net.
   const lines: { side: LedgerSide; label: string; hint: string; amount: number }[] = [
     {
       side: "sales",
@@ -80,7 +80,7 @@ function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpen
       amount: totals.gross_sgd,
     },
     { side: "discounted", label: "Discounts", hint: "Promotions and promo codes", amount: -totals.discounts_sgd },
-    { side: "refunds", label: "Refunds", hint: "On the day the money went back", amount: -totals.refunds_sgd },
+    { side: "refunds", label: "Refunds", ...refundsLine(totals.refunds_sgd) },
     { side: "pay", label: "Instructor pay", hint: "What you owe, not what you have paid out", amount: -totals.instructor_pay_sgd },
   ];
   return (

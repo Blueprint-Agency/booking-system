@@ -31,7 +31,7 @@ import {
   type FinanceRow,
   type LedgerSide,
 } from "@/lib/finance";
-import { byDay, plural, rowKey, signedSgd, whatFor } from "@/lib/finance-view";
+import { amountOf, byDay, cameBack, plural, rowKey, signedSgd, whatFor } from "@/lib/finance-view";
 import { formatDate, formatDateTime, formatPlainDay, formatSgd } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { useRead } from "@/lib/use-read";
@@ -343,11 +343,8 @@ function Filter({
 
 /* ----------------------------------- Rows ---------------------------------- */
 
-/** What the row did to the studio's money: a sale in, a refund or pay out. Null where pay is not set. */
-function amountOf(row: FinanceRow): number | null {
-  if (row.pay_kind !== null) return row.pay_sgd === null ? null : 0 - row.pay_sgd;
-  return row.paid_sgd;
-}
+/** A refund is red while the money is gone; one that came back is not. */
+const isGone = (row: FinanceRow) => row.kind === "refund" && !cameBack(row);
 
 /** 1-on-1 and 2-on-1 cost the studio different amounts, so the type says which. */
 const typeOf = (row: FinanceRow) =>
@@ -372,14 +369,14 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
         </span>
       </span>
       <span className="hidden @[680px]:block">
-        <Badge tone={row.type === "refund" ? "error" : "neutral"}>{typeOf(row)}</Badge>
+        <Badge tone={isGone(row) ? "error" : "neutral"}>{typeOf(row)}</Badge>
       </span>
       <span className="hidden min-w-0 break-words text-sm text-muted @[680px]:block">{row.method_label ?? row.location_name}</span>
       <span className="text-right">
         {amount === null ? (
           <Badge tone="warning">Needs pay</Badge>
         ) : (
-          <span className={cn("block whitespace-nowrap text-base font-semibold tabular-nums", row.kind === "refund" ? "text-error" : "text-ink")}>
+          <span className={cn("block whitespace-nowrap text-base font-semibold tabular-nums", isGone(row) ? "text-error" : "text-ink")}>
             {signedSgd(amount)}
           </span>
         )}
@@ -421,14 +418,16 @@ function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClos
       open
       onOpenChange={(open) => !open && onClose()}
       title={row.user_name ?? "No name"}
-      description={[typeOf(row), row.variant].filter(Boolean).join(", ")}
+      // "Refund failed" and "Dispute won" say it alone.
+      description={[!cameBack(row) && typeOf(row), row.variant].filter(Boolean).join(", ")}
       dirty={false}
       // Down the right side on a wide screen, so the list it came from stays in view.
       className="sm:ml-auto sm:h-full sm:max-w-md"
     >
-      <p className={cn("text-3xl font-bold tracking-tight tabular-nums", row.kind === "refund" ? "text-error" : "text-ink")}>
+      <p className={cn("text-3xl font-bold tracking-tight tabular-nums", isGone(row) ? "text-error" : "text-ink")}>
         {amount === null ? "No amount yet" : signedSgd(amount)}
       </p>
+      {cameBack(row) && <p className="mt-1 text-sm text-muted">Back with you from this day, so it comes off your refunds</p>}
       {row.kind !== "refund" && row.refunded && <p className="mt-1 text-sm text-error">Refunded since</p>}
       {row.complimentary && <p className="mt-1 text-sm text-muted">Given free, and counted in no total</p>}
       <dl className="mt-5">
