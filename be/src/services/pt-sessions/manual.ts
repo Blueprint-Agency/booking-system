@@ -48,7 +48,7 @@ import { ensureInstructors } from '../schedule/roster'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
 import { SEAT_HOLDING_STATES } from '../bookings/seats'
 import { ptSessionCost, type PtSessionType } from './cost'
-import { refuseOnceStarted, refuseTypeChangeOnceStarted } from './started'
+import { refuseOnceStarted, refuseTypeChangeOnceStarted, startAlreadyPast } from './started'
 import {
   mayPayForSeat,
   orderSeatCandidates,
@@ -337,6 +337,9 @@ export async function createManualPtSession(
   // member in two cases is a duplicate, not two attendees.
   const input = { ...named, members: named.members.map(m => ({ ...m, clientId: m.clientId.toLowerCase() })) }
   if (input.endsAt <= input.startsAt) throw new BadRequestError('bad_time_range')
+  // One already running can be put on the calendar — a walk-in, and the form opens
+  // on the current hour. One already over is a mistyped time, with no way to undo it.
+  if (input.endsAt <= clockNow()) throw startAlreadyPast()
   const capacity = ptSessionCost(input.sessionType) // 1on1 → 1 seat, 2on1 → 2
   if (input.members.length === 0) throw new BadRequestError('invalid_request')
   const ids = input.members.map(m => m.clientId)
@@ -440,6 +443,8 @@ export async function addManualPtSessionMember(
     // Locked, as class booking locks the class: two adds for the last seat
     // are decided one after the other.
     const { session, req } = await lockManualSession(tx, tenantId, input.ptSessionId, input.requireOwnInstructorId)
+    // Nobody can be taken off it any more, so nobody is debited onto it either.
+    assertSeatsStillOpen(session, req, [], clockNow())
     const seated = await seatMember(tx, tenantId, session, input, input)
     await followRoster(tx, tenantId, session.id, req)
     return seated
@@ -500,7 +505,7 @@ async function lockManualSession(tx: Tx, tenantId: string, ptSessionId: string, 
 }
 
 /**
- * A seat is only given back while the session is still to come: once it has
+ * A seat is only given back, or filled, while the session is not over: once it has
  * ended (the attended sweep may not have run yet) its sessions were used, and
  * a seat someone was checked in on is their attendance, not a refund.
  */
@@ -736,6 +741,8 @@ export async function cancelManualSessionInTx(
     now: Date
     /** Where the emails this cancel owes are gathered, to be sent after commit. */
     mail?: PtCancelMail
+    /** The member being permanently deleted, whose email goes with them: not mailed. */
+    leavingClientId?: string
   },
 ): Promise<ManualCancelResult> {
   const { req, session, now } = input
@@ -805,7 +812,7 @@ export async function cancelManualSessionInTx(
     refundedSessions += refunded
     // A person on staff cancelled it (NTF-10); the studio's machinery — a
     // Refund's Void, a Complimentary Package's Remove — tells the member its own way.
-    if (input.source === 'admin' || input.source === 'instructor') {
+    if ((input.source === 'admin' || input.source === 'instructor') && seat.clientId !== input.leavingClientId) {
       input.mail?.studio.push({ bookingId: seat.id, returned: refunded })
     }
   }

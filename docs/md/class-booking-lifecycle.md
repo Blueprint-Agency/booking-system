@@ -234,6 +234,19 @@ An admin moving or lengthening a **class** is not refused for its booked members
 bookings. The member app shows each overlapping class as a clash before the tap (`clash` on
 `GET /me/classes`, `fe-client-features.md` §3.1).
 
+### 3.7 A class's time, its members' packages and the clock
+
+- **Moved past a package's end.** A member who paid for a seat with credits keeps it when the class
+  moves later than the package's end, but a credit given back after that end can't be used. So the
+  move is refused once, `409 packages_end_before_class { message, members: [{ client_id,
+  client_name, package_ends_at }] }`, and staff may "Move it anyway" (`allow_ended_packages: true`,
+  recorded on the audit row). A private session's move is refused outright
+  (`package_expires_before_session`): it has one or two members to agree a time with, where one
+  short package must not pin a full class to its time. An Unlimited Plan's booking spent no credit,
+  and a package already ended before the class is not asked about again (SCH-95).
+- **Created in the past.** A class that would already have ended is `400 starts_at_in_past`. One
+  that has started and is still running can be created (SCH-96).
+
 ---
 
 ## 4. Build order

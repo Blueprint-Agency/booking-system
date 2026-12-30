@@ -763,7 +763,8 @@ function PtEditor({
   const [endTime, setEndTime] = useState(toHHMM(timezone, data.ends_at));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const onLeave = useInstructorsOnLeave(date);
+  // Who taught a session that has started is a fact, whatever their leave says.
+  const onLeave = useInstructorsOnLeave(canCancelSession(data) ? date : "");
 
   const storedPlace = { locationId: data.location?.id ?? "", roomId: data.room?.id ?? "" };
   const stored = {

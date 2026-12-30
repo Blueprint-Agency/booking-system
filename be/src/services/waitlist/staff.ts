@@ -28,6 +28,7 @@ import { now as clockNow } from '../../lib/clock'
 import { beforeWindow } from './rules'
 import { lineState, listForClass, waitingLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
+import { blockedMember } from '../clients/blocked'
 import { sendPromotionEmails } from './promote'
 import { sendClassBookingEmail } from '../notifications/send-booking-email'
 
@@ -190,6 +191,11 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
       if (!booked) throw new ConflictError('classpass_reservation_taken')
       booking = booked
     } else {
+      if (await blockedMember(tx, tenantId, entry.clientId)) {
+        throw new ConflictError('client_blocked', {
+          message: 'This member has been blocked, so they can’t be added to the class. Unblock them first, or remove them from the waitlist.',
+        })
+      }
       // Nobody is there to pick, so the Default payer pays.
       const paid = await payAndBook(tx, tenantId, cls, {
         clientId: entry.clientId,

@@ -396,4 +396,75 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
     assert.equal(cancelled.body.error, 'class_cancelled')
     assert.equal((await classRow(other.id)).mainInstructorId, busy.id)
   })
+
+  test('SCH-95 moving a class past the end of a package that paid for a seat is refused once, naming who, and goes through when the admin says so; the seat stands', async () => {
+    const cls = await addClass()
+    const [short, long] = [await member(), await member()]
+    for (const who of [short, long]) {
+      const booked = await send('POST', '/me/bookings/class', who.headers, { class_id: cls.id })
+      assert.equal(booked.status, 201, JSON.stringify(booked.body))
+    }
+    const endsAt = new Date(cls.startsAt.getTime() + 2 * DAY)
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ expiresAt: endsAt })
+      .where(eq(schema.clientPackages.clientId, short.clientId))
+    const to = (days: number) => ({
+      starts_at: new Date(cls.startsAt.getTime() + days * DAY).toISOString(),
+      ends_at: new Date(cls.endsAt.getTime() + days * DAY).toISOString(),
+    })
+
+    assert.equal((await editClass(cls.id, to(1))).status, 200, 'a move the packages all outlast asks nothing')
+
+    const warned = await editClass(cls.id, to(3))
+    assert.equal(warned.status, 409, JSON.stringify(warned.body))
+    assert.equal(warned.body.error, 'packages_end_before_class')
+    assert.deepEqual(warned.body.members.map((m: any) => [m.client_id, m.package_ends_at]), [
+      [short.clientId, endsAt.toISOString()],
+    ])
+    assert.ok(warned.body.message.includes(warned.body.members[0].client_name))
+    assert.equal((await classRow(cls.id)).startsAt.toISOString(), to(1).starts_at)
+
+    const moved = await editClass(cls.id, { ...to(3), allow_ended_packages: true })
+    assert.equal(moved.status, 200, JSON.stringify(moved.body))
+    const seats = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.classId, cls.id))
+    assert.deepEqual(seats.map(b => b.state), ['confirmed', 'confirmed'])
+    // Already past that package's end: a later move strands nobody new.
+    assert.equal((await editClass(cls.id, to(4))).status, 200)
+  })
+
+  test('SCH-96 a class cannot be created at a time it would already have ended, by an Admin or an Instructor; one already running can be', async () => {
+    // A teacher and a room nothing else in this file is running in right now.
+    const walkIn = await staff('walk-in', 'instructor')
+    const [spare] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: tenant.id, locationId, name: `${TAG} spare`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const create = (by: Staff, role: 'admin' | 'instructor', startsAt: Date) =>
+      send('POST', `/portal/${role}/schedule/classes`, by.headers, {
+        class_type_id: classTypeId,
+        main_instructor_id: walkIn.id,
+        location_id: locationId,
+        room_id: spare!.id,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        capacity_online: 5,
+        credit_cost: 1,
+      })
+    for (const minutesAgo of [61, 24 * 60]) {
+      for (const [by, role] of [
+        [admin, 'admin'],
+        [walkIn, 'instructor'],
+      ] as const) {
+        const refused = await create(by, role, new Date(Date.now() - minutesAgo * MINUTE))
+        assert.equal(refused.status, 400, JSON.stringify(refused.body))
+        assert.equal(refused.body.error, 'starts_at_in_past')
+        assert.ok(refused.body.message)
+      }
+    }
+    const running = await create(admin, 'admin', new Date(Date.now() - 20 * MINUTE))
+    assert.equal(running.status, 201, JSON.stringify(running.body))
+    await harness.db.delete(schema.classes).where(eq(schema.classes.id, running.body.id))
+    await harness.db.delete(schema.rooms).where(eq(schema.rooms.id, spare!.id))
+  })
 })

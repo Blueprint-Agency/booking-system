@@ -66,6 +66,16 @@ These are not the member's, so they stay; only the reference to the member goes.
 |---|---|---|
 | Another member's 2-on-1 request that named this member as partner | `pt_requests` | `co_client_id` |
 | A PT session scheduled from the member's request — the instructor's session, which their pay and any partner's booking hang off | `pt_sessions` | `pt_request_id` |
+| A 2-on-1 session staff added by hand, with another member on it | `pt_requests` | `client_id` or `co_client_id`: the request passes to the other member, whose app still shows the session |
+
+## What they still had to come
+
+Cancelled first, by the ordinary cancel paths, in the same transaction as the deletion (`member-delete.ts`), since deleting the rows alone would strand other people:
+
+- **A class seat**, before the class starts. The freed seat is offered to the waitlist as after any cancel, and whoever is promoted is debited and emailed.
+- **A private session** they asked for, or hold a paid seat on, before it starts. It is cancelled whole, as staff cancel one: the coach and room are free, a 2-on-1's other member gets back what they paid and is emailed, and the coach is told without the member's name. A session they only joined as the partner on someone else's request goes on; the requester can still cancel it.
+
+Nothing is emailed to the member being deleted. What has started, or was held, is not cancelled: its instructor is owed for it (PAYR-19).
 
 ## Across studios
 

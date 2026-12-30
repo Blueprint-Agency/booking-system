@@ -19,7 +19,8 @@ import {
   type CatalogRoom,
 } from "@/lib/catalog";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { dayFromApi, dayToApi, inferMode } from "@/lib/workshop-form";
+import { refusalMessage } from "@/lib/refusal-message";
+import { dayFromApi, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
@@ -149,6 +150,7 @@ function fromApiWorkshop(d: ApiWorkshopDetail, timezone: string): Workshop {
             onlineBooking: day.capacity_online,
             buffer: day.capacity_buffer,
           },
+          stored: { startsAt: day.starts_at, endsAt: day.ends_at },
         } satisfies WorkshopDay;
       }),
     tiers: d.tiers
@@ -436,7 +438,7 @@ export function WorkshopEditor({
       unsaved.saved();
       onSave(initial.id);
     } catch (err) {
-      toast.error(err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed.");
+      toast.error(refusalMessage(err, err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed."));
     }
   }
 
@@ -453,9 +455,12 @@ export function WorkshopEditor({
           title={initial ? "Edit workshop" : "New workshop"}
           actions={
             !initial ? undefined : initial.lifecycle === "active" ? (
-              <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
-                <Ban className="h-3.5 w-3.5" /> Cancel workshop
-              </Button>
+              // One that has ended can't be cancelled, as an ended class can't.
+              workshopEnded(initial.days) ? undefined : (
+                <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
+                  <Ban className="h-3.5 w-3.5" /> Cancel workshop
+                </Button>
+              )
             ) : (
               // Opened straight from the timetable, the editor is where a cancelled workshop says so.
               <StatusBadge status="cancelled" />

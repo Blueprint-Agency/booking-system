@@ -1,6 +1,12 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gt, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { clientAuthUsers } from '../../db/schema/auth'
+import { bookings } from '../../db/schema/bookings'
+import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
+import { now as clockNow } from '../../lib/clock'
+import { ptSubject, recordPtSessionCancelled } from '../attention/session-updates'
+import { cancelBooking } from '../bookings/cancel'
+import { cancelPtRequest } from '../pt-sessions/cancel'
 import { endClientSessionsAt } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
 import { forgetProviderCustomers } from '../billing/payment-customers'
@@ -8,6 +14,84 @@ import { forgetPicture } from '../profile-pictures/pictures'
 import { openPurchasesForBareTickets } from './kept-workshop-ticket'
 import { getClientById } from './manage'
 import { MEMBER_TABLES, eraseSteps } from './member-tables'
+
+/**
+ * Cancel, by the ordinary cancel paths, what the member still had to come: rows
+ * simply deleted would free a class seat without its waitlist being asked, and
+ * leave a private session holding its coach and room with no request left to
+ * cancel it by.
+ *
+ * - A class seat, before the class starts: the freed seat promotes the line.
+ * - A private session, before it starts, that they asked for or hold a paid
+ *   seat on: cancelled whole, as staff cancel one. The other member of a 2-on-1
+ *   gets back what they paid and is told. One they only join as the partner on
+ *   someone else's request stays: it is the requester's, who can still cancel it.
+ *
+ * What has started is kept as it is held to be: nothing comes back, and the
+ * instructor's pay hangs off the session (PAYR-19).
+ *
+ * Returns the cancelled sessions whose Update to the instructor names the
+ * member: the ones they were alone on.
+ */
+async function cancelWhatIsStillToCome(tenantId: string, clientId: string, actorStaffId: string): Promise<string[]> {
+  const now = clockNow()
+
+  const seats = await db
+    .select({ id: bookings.id })
+    .from(bookings)
+    .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.clientId, clientId),
+        eq(bookings.state, 'confirmed'),
+        // Checked in early: in the room, and no seat to give away.
+        ne(bookings.checkInState, 'attended'),
+        eq(classes.lifecycle, 'active'),
+        gt(classes.startsAt, now),
+      ),
+    )
+    .orderBy(classes.id)
+  for (const { id } of seats) await cancelBooking(tenantId, { bookingId: id, source: 'system', actorStaffId, credit: 'return' })
+
+  const sessions = await db
+    .select({ id: ptSessions.id, requestId: ptRequests.id })
+    .from(ptSessions)
+    .innerJoin(ptRequests, and(eq(ptRequests.tenantId, ptSessions.tenantId), eq(ptRequests.id, ptSessions.ptRequestId)))
+    .where(
+      and(
+        eq(ptSessions.tenantId, tenantId),
+        eq(ptSessions.lifecycle, 'active'),
+        gt(ptSessions.startsAt, now),
+        or(
+          eq(ptRequests.clientId, clientId),
+          and(eq(ptRequests.origin, 'portal'), eq(ptRequests.coClientId, clientId)),
+        ),
+      ),
+    )
+    .orderBy(ptRequests.id)
+  const alone: string[] = []
+  for (const { id, requestId } of sessions) {
+    if ((await ptSubject(tenantId, id)).subjectClientId === clientId) alone.push(id)
+    await cancelPtRequest(tenantId, { ptRequestId: requestId, source: 'admin', actorStaffId, leavingClientId: clientId })
+  }
+
+  // A manual session's request is as much the other member's: it passes to them,
+  // as it does when a seat is left (pt-sessions/manual.ts: followRoster), so
+  // their app still shows the session, held or cancelled.
+  await db
+    .update(ptRequests)
+    .set({ clientId: sql`${ptRequests.coClientId}`, coClientId: null })
+    .where(
+      and(
+        eq(ptRequests.tenantId, tenantId),
+        eq(ptRequests.origin, 'portal'),
+        eq(ptRequests.clientId, clientId),
+        isNotNull(ptRequests.coClientId),
+      ),
+    )
+  return alone
+}
 
 /**
  * Permanently delete a member at this studio, on their request. Beside
@@ -47,6 +131,9 @@ export async function deleteMemberPermanently(input: {
   const erased = { ...key, name: member.name, phone: member.phone }
 
   await endClientSessionsAt(db, tenantId, member.authUserId)
+
+  // First, while a refusal costs nothing outside the database.
+  const unnamedCancels = await cancelWhatIsStillToCome(tenantId, member.id, input.actorStaffId)
 
   // Their record at the payment provider, and the cards kept against it.
   //
@@ -117,6 +204,12 @@ export async function deleteMemberPermanently(input: {
   await db
     .delete(clientAuthUsers)
     .where(and(eq(clientAuthUsers.tenantId, tenantId), eq(clientAuthUsers.id, member.authUserId)))
+
+  // The Update the cancel wrote named them, so it went with them. The instructor
+  // is still told their session is off, with nobody named.
+  for (const ptSessionId of unnamedCancels) {
+    await recordPtSessionCancelled(tenantId, { ptSessionId, source: 'admin', actorStaffId: input.actorStaffId })
+  }
 
   await recordStaffAct({
     tenantId,

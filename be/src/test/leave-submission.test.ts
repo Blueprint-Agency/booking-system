@@ -566,6 +566,38 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
     assert.match(res.body.message, new RegExp(`a class on ${firstDay}, 09:30`))
     assert.match(res.body.message, /\(and 2 more\)/)
     assert.match(res.body.message, /Cancel it before requesting leave\./)
+    // The other two are not theirs to cancel, and the sentence does not say they are.
+    assert.match(res.body.message, /Ask an admin/)
+  })
+
+  test('LEV-150 a clash with a session the instructor cannot cancel themselves tells them to ask an admin, not to cancel it', async () => {
+    const lead = await instructor(one, 'Lia Lead')
+    const vin = await instructor(one, 'Vin Told')
+    const corp = await addCorporateSession(one, vin, sgAt(dayOf(140), '10:00'))
+    const supported = await addClass(one, lead, sgAt(dayOf(141), '10:00'))
+    await harness.db
+      .insert(schema.classSupportingInstructors)
+      .values({ tenantId: one.id, classId: supported.id, instructorId: vin.staffId })
+    const own = await addClass(one, vin, sgAt(dayOf(142), '10:00'))
+
+    for (const [day, event] of [
+      [140, corp],
+      [141, supported],
+    ] as const) {
+      const res = await submit(vin, { type: 'annual', start_date: dayOf(day) })
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.conflicts[0].id, event.id)
+      assert.match(res.body.message, /Ask an admin to move it, cancel it or take you off it before requesting leave\./)
+      assert.doesNotMatch(res.body.message, /Cancel it before requesting leave/)
+    }
+
+    const mine = await submit(vin, { type: 'annual', start_date: dayOf(142) })
+    assert.match(mine.body.message, /Cancel it before requesting leave\.$/)
+    // Without Schedule classes, cancelling their own class is not theirs either.
+    await harness.db.update(schema.instructors).set({ permissions: [] }).where(eq(schema.instructors.staffUserId, vin.staffId))
+    const without = await submit(vin, { type: 'annual', start_date: dayOf(142) })
+    assert.equal(without.body.conflicts[0].id, own.id)
+    assert.match(without.body.message, /Ask an admin to move it/)
   })
 
   test('LEV-49 a cancelled class on the dates does not block the leave', async () => {

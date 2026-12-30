@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { CLASS_CANCEL_CONFIRM, changedTimes, classCancelLines, scheduleErrorMessage, fetchCorporateSession } from "./schedule";
+import { CLASS_CANCEL_CONFIRM, changedTimes, classCancelLines, scheduleErrorMessage, fetchCorporateSession, patchClass } from "./schedule";
 import { atLocalTime } from "./local-day";
 import { seriesErrorMessage } from "./series";
 import { manualSessionErrorMessage } from "./pt-manual";
@@ -125,6 +125,33 @@ test("CXL-72 the cancel-class dialog counts who is booked and waiting, and says 
   assert.strictEqual(classCancelLines("instructor", 1, 0).at(-1), "This can't be undone. All admins are told.");
   // Nobody booked: no credits to speak of.
   assert.deepStrictEqual(classCancelLines("admin", 0, 0), ["Nobody is booked on it.", "This can't be undone."]);
+});
+
+test("SCH-95 moving a class past the end of a package that paid for a seat asks staff once, and saves again only on yes", async () => {
+  const sent: unknown[] = [];
+  const refused = new ApiError(409, { error: "packages_end_before_class", message: "It ends before the new time for: Ana." });
+  const api = {
+    patch: async (_path: string, body: { allow_ended_packages?: boolean }) => {
+      sent.push(body);
+      if (!body.allow_ended_packages) throw refused;
+      return "saved";
+    },
+  } as unknown as Api;
+  const move = { starts_at: "2031-05-01T09:00:00.000Z" };
+
+  const asked: string[] = [];
+  assert.strictEqual(await patchClass(api, "c1", move, (m) => asked.push(m) > 0), "saved");
+  assert.deepStrictEqual(asked, ["It ends before the new time for: Ana. Move it anyway?"]);
+  assert.deepStrictEqual(sent, [move, { ...move, allow_ended_packages: true }]);
+
+  sent.length = 0;
+  await assert.rejects(patchClass(api, "c1", move, () => false), (e) => e === refused);
+  assert.strictEqual(sent.length, 1);
+
+  // Any other refusal is nobody's to wave through.
+  const other = new ApiError(409, { error: "class_ongoing" });
+  const failing = { patch: async () => Promise.reject(other) } as unknown as Api;
+  await assert.rejects(patchClass(failing, "c1", move, () => assert.fail("asked")), (e) => e === other);
 });
 
 test("a thrown non-response is a network error", () => {

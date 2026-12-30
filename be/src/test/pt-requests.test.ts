@@ -5489,4 +5489,363 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     const mine = wallet.client_packages.find((p: any) => p.id === held)
     assert.equal(mine.entity_id, fx.pilates)
   })
+
+  // ── A session's time against the clock ───────────────────────────────────
+
+  /** `startsAt` for an hour, as the session edit takes it. */
+  const hourFrom = (startsAt: Date) => ({
+    starts_at: startsAt.toISOString(),
+    ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+  })
+
+  const adminCancelBody = (requestId: string) =>
+    harness.app.request(`/api/v1/portal/admin/pt-sessions/${requestId}/cancel`, {
+      method: 'POST',
+      headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+
+  /** Held an hour ago, and marked attended by the completion job, as the job leaves it. */
+  async function held(requestId: string, sessionId: string) {
+    await startedAgo(sessionId, 180)
+    await jobs.scheduledJobs.completeEndedPtSessions()
+    assert.equal((await requestRow(requestId)).status, 'attended')
+  }
+
+  test('PT-200 moving an upcoming private session to a start already past is refused, member-requested or manual, and the session stays where it was and cancellable', async () => {
+    const ann = await member(one, 'Ann Typo')
+    const packageId = await givePt(one, ann, '1on1')
+    const requestId = await requestOk(one, ann, { sessionType: '1on1', clientPackageId: packageId })
+    const requested = { requestId, sessionId: await scheduled(requestId) }
+    const pair = await fullPair('Abe Typo')
+
+    for (const { requestId, sessionId } of [requested, pair]) {
+      const before = await sessionRow(sessionId)
+      for (const startsAt of [new Date(before.startsAt.getTime() - 365 * DAY), new Date(Date.now() - MINUTE)]) {
+        const refused = await expectStatus(await retype(sessionId, hourFrom(startsAt)), 400)
+        assert.equal(refused.error, 'starts_at_in_past')
+      }
+      assert.deepEqual(await sessionRow(sessionId), before)
+      await jobs.scheduledJobs.completeEndedPtSessions()
+      assert.equal((await requestRow(requestId)).status, 'scheduled')
+      assert.equal((await expectStatus(await adminCancelBody(requestId), 200)).result.status, 'cancelled_after_scheduled')
+    }
+    assert.equal(await sessionsLeft(packageId), 10)
+  })
+
+  test('PT-201 a held private session the completion job marked attended, moved to a time still to come, is scheduled again: its member sees it upcoming, and they or staff can cancel it for the session back', async () => {
+    for (const by of ['member', 'staff', 'manual'] as const) {
+      const who = await member(one, `Bea Again ${by}`)
+      const packageId = await givePt(one, who, '1on1')
+      let requestId: string
+      let sessionId: string
+      if (by === 'manual') {
+        ;({ requestId, sessionId } = await manualSession(await adminManual(adminAtOne, [{ client_id: who.clientId }])))
+      } else {
+        requestId = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+        sessionId = await scheduled(requestId)
+      }
+      await held(requestId, sessionId)
+
+      const startsAt = far()
+      await expectStatus(await retype(sessionId, hourFrom(startsAt)), 200)
+
+      assert.equal((await requestRow(requestId)).status, 'scheduled', by)
+      const [mine] = await myRequests(who)
+      assert.equal(mine.status, 'scheduled')
+      assert.equal(mine.session.starts_at, startsAt.toISOString())
+      await expectStatus(by === 'staff' ? await adminCancelBody(requestId) : await memberCancel(who, requestId), 200)
+      assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled', by)
+      assert.equal(await sessionsLeft(packageId), 10, by)
+    }
+  })
+
+  test('PT-202 a held private session with a member marked attended or no-show cannot be moved to a time still to come; its past time can still be corrected', async () => {
+    for (const mark of ['attended', 'no_show'] as const) {
+      const who = await member(one, `Cat Marked ${mark}`)
+      const packageId = await givePt(one, who, '1on1')
+      const requestId = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+      const sessionId = await scheduled(requestId, { instructor: await staff(one, `coach-marked-${mark}`, 'instructor') })
+      await held(requestId, sessionId)
+      await harness.db
+        .update(schema.bookings)
+        .set(mark === 'attended' ? { checkInState: mark } : { checkInState: mark, state: mark })
+        .where(eq(schema.bookings.ptSessionId, sessionId))
+      const before = await sessionRow(sessionId)
+
+      const refused = await expectStatus(await retype(sessionId, hourFrom(far())), 409)
+      assert.equal(refused.error, 'session_already_marked', mark)
+      assert.ok(refused.message)
+      assert.deepEqual(await sessionRow(sessionId), before)
+      assert.equal((await requestRow(requestId)).status, 'attended')
+
+      const earlier = new Date(before.startsAt.getTime() - (mark === 'attended' ? 300 : 400) * DAY)
+      await expectStatus(await retype(sessionId, hourFrom(earlier)), 200)
+      assert.equal((await sessionRow(sessionId)).startsAt.getTime(), earlier.getTime())
+      assert.equal((await requestRow(requestId)).status, 'attended', 'still held')
+    }
+  })
+
+  test('PT-203 a request cannot be scheduled at a start already past, nor a manual session created once it would have ended; a manual session already running can be', async () => {
+    const coach = await staff(one, 'coach-past', 'instructor')
+    const dan = await member(one, 'Dan Past')
+    const packageId = await givePt(one, dan, '1on1')
+    const requestId = await requestOk(one, dan, { sessionType: '1on1', clientPackageId: packageId })
+    const at = { instructor: coach, place: one.places[1]! }
+
+    for (const minutesAgo of [1, 60 * 24]) {
+      const startsAt = new Date(Date.now() - minutesAgo * MINUTE)
+      const refused = await expectStatus(await adminSchedule(one, adminAtOne, requestId, { ...at, startsAt }), 400)
+      assert.equal(refused.error, 'starts_at_in_past')
+      const byCoach = await expectStatus(await instructorSchedule(one, coach, requestId, { ...at, startsAt }), 400)
+      assert.equal(byCoach.error, 'starts_at_in_past')
+    }
+    assert.equal((await requestRow(requestId)).status, 'pending')
+    assert.equal((await sessionsFor(requestId)).length, 0)
+
+    const over = await expectStatus(
+      await adminManual(adminAtOne, [{ client_id: dan.clientId }], { ...at, startsAt: new Date(Date.now() - 61 * MINUTE) }),
+      400,
+    )
+    assert.equal(over.error, 'starts_at_in_past')
+    assert.equal(await sessionsLeft(packageId), 9, 'only the request’s own session is held')
+
+    await manualSession(
+      await adminManual(adminAtOne, [{ client_id: dan.clientId }], { ...at, startsAt: new Date(Date.now() - 20 * MINUTE) }),
+    )
+    assert.equal(await sessionsLeft(packageId), 8)
+  })
+
+  test('PT-204 who taught a private session that has started, its room and its pay are corrected whatever the calendar says of them; its time still is not free of a clash', async () => {
+    const taught = await staff(one, 'coach-really-taught', 'instructor')
+    const gil = await member(one, 'Gil Correct')
+    const make = async () => {
+      const packageId = await givePt(one, gil, '1on1')
+      const requestId = await requestOk(one, gil, { sessionType: '1on1', clientPackageId: packageId })
+      return scheduled(requestId)
+    }
+    const sessionId = await make()
+    const other = await make()
+    const startsAt = new Date(Date.now() - 200 * DAY)
+    for (const id of [sessionId, other]) {
+      await harness.db
+        .update(schema.ptSessions)
+        .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR), ...(id === other ? { instructorId: taught.staffId } : {}) })
+        .where(eq(schema.ptSessions.id, id))
+    }
+
+    // As the portal's form sends it: every field, the times left out.
+    await expectStatus(
+      await retype(sessionId, {
+        instructor_id: taught.staffId,
+        instructor_pay_sgd: 75,
+        supporting_instructors: [],
+        location_id: one.places[0]!.locationId,
+        room_id: one.places[0]!.roomId,
+      }),
+      200,
+    )
+    const row = await sessionRow(sessionId)
+    assert.deepEqual([row.instructorId, row.instructorPaySgd], [taught.staffId, '75.00'])
+
+    // The same times, sent, are no move.
+    await expectStatus(await retype(sessionId, { instructor_id: coachA.staffId, ...hourFrom(startsAt) }), 200)
+    const clash = await expectStatus(await retype(sessionId, hourFrom(new Date(startsAt.getTime() + 10 * MINUTE))), 409)
+    assert.equal(clash.error, 'schedule_conflict')
+  })
+
+  test('PT-205 a member cannot be added to a manual session that has ended, and is not debited; they can while it runs', async () => {
+    const { sessionId } = await openPair('Hal Late')
+    const late = await member(one, 'Hal Joins Late')
+    const packageId = await givePt(one, late, '2on1')
+
+    await startedAgo(sessionId, 61)
+    const refused = await expectStatus(await adminAddMember(adminAtOne, sessionId, { client_id: late.clientId }), 409)
+    assert.equal(refused.error, 'session_ended')
+    const byCoach = await expectStatus(await instructorAddMember(coachA, sessionId, { client_id: late.clientId }), 409)
+    assert.equal(byCoach.error, 'session_ended')
+    assert.equal(await sessionsLeft(packageId), 10)
+    assert.equal(await bookingOf(sessionId, late), undefined)
+
+    await startedAgo(sessionId, 20)
+    await expectStatus(await adminAddMember(adminAtOne, sessionId, { client_id: late.clientId }), 201)
+    assert.equal(await sessionsLeft(packageId), 9)
+  })
+
+  test('PT-206 a request whose requester or partner has been blocked cannot be scheduled, by an Admin or an Instructor; unblocked, it can', async () => {
+    for (const blocked of ['requester', 'partner'] as const) {
+      const host = await member(one, `Ivy Host ${blocked}`)
+      const guest = await member(one, `Ivy Guest ${blocked}`)
+      const requestId = await requestOk(one, host, {
+        sessionType: '2on1',
+        clientPackageId: await givePt(one, host, '2on1'),
+        partner: { kind: 'existing', coClientId: guest.clientId },
+      })
+      const who = blocked === 'requester' ? host : guest
+      const setBlocked = (deletedAt: Date | null) =>
+        harness.db.update(schema.clients).set({ deletedAt }).where(eq(schema.clients.id, who.clientId))
+      await setBlocked(new Date())
+
+      for (const res of [await adminSchedule(one, adminAtOne, requestId), await instructorSchedule(one, coachB, requestId)]) {
+        const refused = await expectStatus(res, 409)
+        assert.equal(refused.error, 'client_blocked', blocked)
+        assert.ok(refused.message.includes(who.name))
+      }
+      assert.equal((await requestRow(requestId)).status, 'pending')
+      assert.equal((await sessionsFor(requestId)).length, 0)
+
+      await setBlocked(null)
+      await scheduled(requestId)
+    }
+  })
+
+  test('PT-207 a request waits no longer than the package it holds a session of: it lapses when the package ends, and a longer package or a Dormant one leaves it the studio’s own window', async () => {
+    const [config] = await harness.db.select().from(schema.ptBookingConfig).where(eq(schema.ptBookingConfig.tenantId, one.id))
+    const jan = await member(one, 'Jan Ends Soon')
+    const slots = [{ proposedDate, startTime: '09:00', endTime: '10:00' }]
+    const lifeOn = async (expiresAt: Date | null) => {
+      const packageId = await givePt(one, jan, '1on1')
+      await harness.db.update(schema.clientPackages).set({ expiresAt }).where(eq(schema.clientPackages.id, packageId))
+      const row = await requestRow(await requestOk(one, jan, { sessionType: '1on1', clientPackageId: packageId, slots }))
+      await expectStatus(await memberCancel(jan, row.id), 200)
+      return row.expiresAt!.getTime()
+    }
+
+    const soon = new Date(Date.now() + 6 * DAY)
+    assert.ok(config!.bookInAdvanceDays > 6, 'the window outlasts the package')
+    assert.equal(await lifeOn(soon), soon.getTime())
+    const window = Date.now() + config!.bookInAdvanceDays * DAY
+    assert.ok(Math.abs((await lifeOn(null)) - window) < 5 * MINUTE)
+    assert.ok(Math.abs((await lifeOn(new Date(window + 30 * DAY))) - window) < 5 * MINUTE)
+  })
+
+  test('PT-208 a member’s own read says which private sessions they may cancel: each seat on a manual 2on1, but not a partner’s place on the host’s request', async () => {
+    const { first, second, secondPackage, requestId, sessionId } = await fullPair('Kay Seats')
+    const mine = async (who: Member) => (await myRequests(who)).find(r => r.id === requestId)
+    assert.deepEqual([(await mine(first)).role, (await mine(first)).can_cancel], ['requester', true])
+    assert.deepEqual([(await mine(second)).role, (await mine(second)).can_cancel], ['partner', true])
+
+    await expectStatus(await memberCancel(second, requestId), 200)
+    assert.equal(await sessionsLeft(secondPackage), 10)
+    assert.equal((await mine(second)).can_cancel, false, 'the seat is gone')
+    assert.equal((await mine(first)).can_cancel, true)
+    await startedAgo(sessionId, 180)
+    await jobs.scheduledJobs.completeEndedPtSessions()
+    assert.equal((await mine(first)).can_cancel, false, 'held')
+
+    const host = await member(one, 'Kit Host')
+    const guest = await member(one, 'Kit Guest')
+    const requested = await requestOk(one, host, {
+      sessionType: '2on1',
+      clientPackageId: await givePt(one, host, '2on1'),
+      partner: { kind: 'existing', coClientId: guest.clientId },
+    })
+    for (const step of ['pending', 'scheduled']) {
+      if (step === 'scheduled') await scheduled(requested)
+      assert.equal((await myRequests(host))[0].can_cancel, true, step)
+      assert.equal((await myRequests(guest))[0].can_cancel, false, step)
+    }
+    await expectStatus(await memberCancel(guest, requested), 403)
+  })
+
+  test('PT-209 a request left attended beside a session still to come, as a move once left it, is cancelled by staff with the session back', async () => {
+    const lea = await member(one, 'Lea Stranded')
+    const packageId = await givePt(one, lea, '1on1')
+    const requestId = await requestOk(one, lea, { sessionType: '1on1', clientPackageId: packageId })
+    const sessionId = await scheduled(requestId)
+    await harness.db.update(schema.ptRequests).set({ status: 'attended' }).where(eq(schema.ptRequests.id, requestId))
+
+    await expectStatus(await adminCancelBody(requestId), 200)
+    assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
+    assert.equal((await requestRow(requestId)).status, 'cancelled_after_scheduled')
+    assert.equal(await sessionsLeft(packageId), 10)
+  })
+
+  // ── A member permanently deleted ─────────────────────────────────────────
+
+  const deletePermanently = (who: Member) =>
+    harness.app.request(`/api/v1/portal/admin/clients/${who.clientId}/permanently`, {
+      method: 'DELETE',
+      headers: adminAtOne.headers,
+    })
+
+  const mailTo = async (who: Member) =>
+    (
+      await harness.db
+        .select({ slug: schema.emailLog.templateSlug })
+        .from(schema.emailLog)
+        .where(eq(schema.emailLog.recipientEmail, who.email))
+    ).map(m => m.slug)
+
+  test('CUS-45 permanently deleting a member cancels the private sessions they still had to come, freeing the coach and room and telling a 2-on-1 partner with their session back, and keeps the ones held', async () => {
+    const kept: string[] = []
+    try {
+      // Their own request: 1on1, and a 2on1 whose partner paid nothing.
+      const max = await member(one, 'Max Leaves')
+      const guest = await member(one, 'Max Guest')
+      const own = await requestOk(one, max, { sessionType: '1on1', clientPackageId: await givePt(one, max, '1on1') })
+      const ownAt = far()
+      const ownSession = await scheduled(own, { startsAt: ownAt })
+      const pairs = await givePt(one, max, '2on1')
+      const askPair = () =>
+        requestOk(one, max, { sessionType: '2on1', clientPackageId: pairs, partner: { kind: 'existing', coClientId: guest.clientId } })
+      const pairSession = await scheduled(await askPair())
+      const heldRequest = await askPair()
+      const heldSession = await scheduled(heldRequest)
+      await held(heldRequest, heldSession)
+      kept.push(ownSession, pairSession, heldSession)
+      await expectStatus(await deletePermanently(max), 200)
+
+      for (const id of [ownSession, pairSession]) assert.equal((await sessionRow(id)).lifecycle, 'cancelled')
+      assert.deepEqual((await bookingsOn(pairSession)).map(b => [b.clientId, b.state]), [[guest.clientId, 'cancelled']])
+      const heldRow = await sessionRow(heldSession)
+      assert.deepEqual([heldRow.lifecycle, heldRow.instructorPaySgd], ['active', '60.00'], 'its instructor is still owed')
+      assert.equal((await mailTo(guest)).filter(s => s === 'pt_request_cancelled').length, 1)
+      assert.ok(!(await mailTo(max)).includes('pt_request_cancelled'), 'nothing is sent to the address deleted')
+      // The coach is told, without the member's name.
+      const told = await harness.db
+        .select()
+        .from(schema.staffUpdates)
+        .where(and(eq(schema.staffUpdates.recipientStaffId, coachA.staffId), eq(schema.staffUpdates.kind, 'session_cancelled_by_admin')))
+      for (const id of [ownSession, pairSession]) {
+        const updates = told.filter(u => (u.payload as { sessionId?: string }).sessionId === id)
+        assert.equal(updates.length, 1)
+        assert.ok(!JSON.stringify(updates[0]).includes(max.name))
+      }
+      // The slot is free again.
+      const nia = await member(one, 'Nia Takes Slot')
+      await scheduled(await requestOk(one, nia, { sessionType: '1on1', clientPackageId: await givePt(one, nia, '1on1') }), {
+        startsAt: ownAt,
+      })
+
+      // A manual 2on1, each seat paid on its own: whichever of the two is deleted.
+      for (const leaver of ['first', 'second'] as const) {
+        const pair = await fullPair(`Oz Deleted ${leaver}`)
+        kept.push(pair.sessionId)
+        const [gone, stays, staysOn] =
+          leaver === 'first' ? [pair.first, pair.second, pair.secondPackage] : [pair.second, pair.first, pair.firstPackage]
+        await expectStatus(await deletePermanently(gone), 200)
+
+        assert.equal((await sessionRow(pair.sessionId)).lifecycle, 'cancelled', leaver)
+        assert.equal(await sessionsLeft(staysOn), 10, leaver)
+        assert.equal((await bookingOf(pair.sessionId, stays))?.refundOutcome, 'session_returned')
+        assert.ok((await mailTo(stays)).includes('admin_cancel_pt'), leaver)
+        const [mine] = await myRequests(stays)
+        assert.equal(mine?.status, 'cancelled_after_scheduled', 'their app still says what became of it')
+      }
+    } finally {
+      // Kept without the request this file's cleanup finds a session by.
+      for (const id of kept) {
+        await harness.db.execute(sql`UPDATE pt_requests SET scheduled_pt_session_id = NULL WHERE scheduled_pt_session_id = ${id}`)
+        await harness.db.execute(sql`DELETE FROM cancellations WHERE booking_id IN (SELECT id FROM bookings WHERE pt_session_id = ${id})`)
+        await harness.db.execute(sql`DELETE FROM bookings WHERE pt_session_id = ${id}`)
+        await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE pt_session_id = ${id}`)
+        await harness.db.execute(sql`DELETE FROM pt_sessions WHERE id = ${id}`)
+      }
+      // The packages stay as the studio's accounts, nobody's now.
+      await harness.db.execute(
+        sql`DELETE FROM client_packages WHERE client_id IS NULL AND source_pt_package_id IN (${one.pt['1on1']}, ${one.pt['2on1']})`,
+      )
+    }
+  })
 })

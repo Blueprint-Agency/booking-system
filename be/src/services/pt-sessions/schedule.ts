@@ -16,7 +16,7 @@
  *
  * See docs/md/be-portal.md §3c for the full contract.
  */
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { sendPtSessionApprovedEmail } from '../notifications/send-pt-request-email'
 import { sendPtSessionEditedEmails } from '../notifications/send-notices'
@@ -41,7 +41,8 @@ import {
 } from '../schedule/roster'
 import { planPtTypeChange, ptSessionCost } from './cost'
 import { retypeManualSessionInTx } from './manual'
-import { refuseTypeChangeOnceStarted } from './started'
+import { refuseTypeChangeOnceStarted, startAlreadyPast } from './started'
+import { blockedMember } from '../clients/blocked'
 import { maySchedulePtRequest } from './binding'
 import { assertPartnerEligible } from './request'
 import { ptSubject, readInstructors, recordSessionChanged } from '../attention/session-updates'
@@ -146,6 +147,7 @@ export async function schedulePtRequest(
     actorIsAdmin: input.actorIsAdmin,
   })
   if (!allowed.ok) return { ok: false, error: allowed.error }
+  if (input.startsAt <= clockNow()) throw startAlreadyPast()
 
   // Room must belong to the location (throws AppError on mismatch — surfaces 4xx).
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
@@ -164,6 +166,7 @@ export async function schedulePtRequest(
       .for('update')
       .limit(1)
     if (locked?.status !== 'pending') return null
+    await assertNobodyBlocked(tx, tenantId, [req.clientId, ...(req.coClientId ? [req.coClientId] : [])])
 
     await assertAvailable(tx, tenantId, eventSubjects(input.roomId, [input.instructorId]), {
       startsAt: input.startsAt,
@@ -527,6 +530,42 @@ async function assertSeatsCoverStart(tx: Tx, tenantId: string, ptSessionId: stri
   for (const pkg of paying) assertPackageCoversSession(pkg, startsAt, now, timezone)
 }
 
+/**
+ * A held session moved to a time still to come must have nobody marked attended
+ * or no-show on it: they would read as having come, or not, to a session that has
+ * not happened, and an attended seat can't be cancelled.
+ */
+async function assertNobodyMarked(tx: Tx, tenantId: string, ptSessionId: string): Promise<void> {
+  const seats = await tx
+    .select({ state: bookings.state, checkInState: bookings.checkInState })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.ptSessionId, ptSessionId),
+        inArray(bookings.state, ['confirmed', 'no_show']),
+      ),
+    )
+    .for('update')
+  if (!seats.some(s => s.state === 'no_show' || s.checkInState === 'attended')) return
+  throw new ConflictError('session_already_marked', {
+    message:
+      'A member on this session has been marked attended or no-show, so it was held and can’t move to a time still to come. Undo a mistaken check-in first, or schedule a new session.',
+  })
+}
+
+/** Neither the requester nor a partner has been blocked since they asked. */
+async function assertNobodyBlocked(tx: Tx, tenantId: string, clientIds: string[]): Promise<void> {
+  for (const clientId of clientIds) {
+    const blocked = await blockedMember(tx, tenantId, clientId)
+    if (blocked) {
+      throw new ConflictError('client_blocked', {
+        message: `${blocked.name} has been blocked, so this request can't be scheduled. Unblock them first, or cancel the request.`,
+      })
+    }
+  }
+}
+
 export async function updatePtSession(
   tenantId: string,
   id: string,
@@ -564,6 +603,16 @@ export async function updatePtSession(
 
     if (newEndsAt <= newStartsAt) throw new BadRequestError('bad_time_range')
 
+    // A held session's recorded time can be corrected, and one marked held in
+    // error moved to when it will be (NTF-74). An upcoming one is never made held
+    // by an edit, and one a member was marked on stays held.
+    const now = clockNow()
+    const started = existing.startsAt <= now
+    const movesStart = newStartsAt.getTime() !== existing.startsAt.getTime()
+    const movesTime = movesStart || newEndsAt.getTime() !== existing.endsAt.getTime()
+    if (!started && movesStart && newStartsAt <= now) throw startAlreadyPast()
+    if (started && newStartsAt > now) await assertNobodyMarked(tx, tenantId, id)
+
     const movesRoom =
       patch.roomId !== undefined ||
       patch.locationId !== undefined ||
@@ -591,19 +640,27 @@ export async function updatePtSession(
     }
 
     // A new roster, or the same roster at a new time, can put someone in two
-    // places at once. Ask about whoever the session will END UP with.
+    // places at once. Ask about whoever the session will END UP with. Not once it
+    // has started and keeps its time: who taught it and where is then a fact,
+    // whatever the rota or their leave says, as for a class (updateClass).
+    const correctsRecord = started && !movesTime
     const movesRoster = touchesRoster || patch.startsAt !== undefined || patch.endsAt !== undefined
-    const movesOrGrows = patch.startsAt !== undefined || patch.endsAt !== undefined || patch.sessionType === '2on1'
-    await assertAvailable(
-      tx,
-      tenantId,
-      eventSubjects(
-        movesRoom ? newRoomId : null,
-        movesRoster ? await plannedInstructorIds(tenantId, { kind: 'pt_session', id }, rosterPatch) : [],
-      ),
-      { startsAt: newStartsAt, endsAt: newEndsAt },
-      { kind: 'pt_session', id },
-    )
+    // The portal re-sends the type with every save, so a correction of a 2on1 grows nothing.
+    const movesOrGrows = correctsRecord
+      ? patch.sessionType === '2on1' && existing.sessionType !== '2on1'
+      : patch.startsAt !== undefined || patch.endsAt !== undefined || patch.sessionType === '2on1'
+    if (!correctsRecord) {
+      await assertAvailable(
+        tx,
+        tenantId,
+        eventSubjects(
+          movesRoom ? newRoomId : null,
+          movesRoster ? await plannedInstructorIds(tenantId, { kind: 'pt_session', id }, rosterPatch) : [],
+        ),
+        { startsAt: newStartsAt, endsAt: newEndsAt },
+        { kind: 'pt_session', id },
+      )
+    }
     if (movesOrGrows) {
       const seatedNow = await tx
         .select({ clientId: bookings.clientId })
@@ -691,9 +748,7 @@ export async function updatePtSession(
       }
     }
 
-    if (patch.startsAt !== undefined && patch.startsAt.getTime() !== existing.startsAt.getTime()) {
-      await assertSeatsCoverStart(tx, tenantId, id, patch.startsAt)
-    }
+    if (movesStart) await assertSeatsCoverStart(tx, tenantId, id, newStartsAt)
 
     const set: Partial<typeof ptSessions.$inferInsert> = {}
     if (patch.locationId !== undefined) set.locationId = patch.locationId
@@ -725,15 +780,27 @@ export async function updatePtSession(
     // A note from scheduling explains the time it was scheduled at. Moved to
     // another start, the note no longer describes the session, so it goes
     // rather than tell the member something that is not so.
-    if (
-      existing.ptRequestId &&
-      patch.startsAt !== undefined &&
-      patch.startsAt.getTime() !== existing.startsAt.getTime()
-    ) {
+    if (existing.ptRequestId && movesStart) {
       await tx
         .update(ptRequests)
         .set({ scheduleNote: null })
         .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, existing.ptRequestId)))
+    }
+
+    // A session the completion job marked attended, given an end still to come,
+    // is scheduled again: or it would be upcoming on the calendar and over to
+    // everyone who could cancel it. The job completes it anew once it ends.
+    if (existing.ptRequestId && started && newEndsAt > now) {
+      await tx
+        .update(ptRequests)
+        .set({ status: 'scheduled' })
+        .where(
+          and(
+            eq(ptRequests.tenantId, tenantId),
+            eq(ptRequests.id, existing.ptRequestId),
+            eq(ptRequests.status, 'attended'),
+          ),
+        )
     }
 
     if (touchesRoster) {

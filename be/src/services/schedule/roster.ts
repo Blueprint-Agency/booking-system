@@ -27,7 +27,7 @@
  * joins, the completed-window filter and the name lookups, which are its own
  * business.
  */
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { anyOf } from '../../db/any-of'
 import { db } from '../../db'
 import {
@@ -79,9 +79,17 @@ const money = (paySgd: number | null): string | null => (paySgd == null ? null :
 const sgd = (paySgd: string | null): number | null => (paySgd == null ? null : Number(paySgd))
 
 /**
- * Assert every id belongs to an active instructor, and heal a missing
- * `instructors` profile row (orphans exist from before the invite flow created
- * them — see 0008_backfill_instructor_profiles.sql).
+ * Assert every id belongs to an instructor who can be assigned — this studio's,
+ * and not archived — and heal a missing `instructors` profile row (orphans exist
+ * from before the invite flow created them — see
+ * 0008_backfill_instructor_profiles.sql).
+ *
+ * `archivedToo` is for what is not a new assignment: someone already on the
+ * event, or a one-off pay line for someone who has left.
+ *
+ * The rows are read `FOR KEY SHARE`, so an archive of one of them and this
+ * assignment take turns: whichever is second sees the other
+ * (auth/staff-archive.ts). No stronger: a leave submission holds the same row.
  *
  * Exported because an event row's own main-instructor FK points at
  * `instructors.staff_user_id`, so a create has to satisfy it before there is an
@@ -91,6 +99,7 @@ export async function ensureInstructors(
   tenantId: string,
   instructorIds: string[],
   tx?: Tx,
+  { archivedToo = false }: { archivedToo?: boolean } = {},
 ): Promise<void> {
   if (instructorIds.length === 0) return
   const unique = Array.from(new Set(instructorIds.map(id => id.toLowerCase())))
@@ -107,8 +116,11 @@ export async function ensureInstructors(
         inArray(staffUsers.id, unique),
         eq(staffUsers.role, 'instructor'),
         isNull(staffUsers.deletedAt),
+        ...(archivedToo ? [] : [ne(staffUsers.status, 'archived')]),
       ),
     )
+    .orderBy(staffUsers.id)
+    .for('key share')
   if (valid.length !== unique.length) throw new BadRequestError('invalid_instructor_id')
   await exec(tx)
     .insert(instructors)
@@ -360,16 +372,17 @@ export async function replaceRoster(
 
   // Only ids the CALLER named: an instructor already on the event has a valid FK
   // by construction, and re-validating them would make a pay-only edit fail on a
-  // class whose instructor was archived after it was scheduled.
-  await ensureInstructors(
-    tenantId,
-    [
-      ...(patch.main?.instructorId !== undefined ? [patch.main.instructorId] : []),
-      ...(patch.supporting?.map(s => s.instructorId) ?? []),
-      ...(patch.supportingInstructorIds ?? []),
-    ],
-    tx,
-  )
+  // class whose instructor was archived after it was scheduled. A form re-sends
+  // whoever is on it with every save, so the caller naming one of them again is
+  // no new assignment; anyone else named has to be assignable.
+  const named = [
+    ...(patch.main?.instructorId !== undefined ? [patch.main.instructorId] : []),
+    ...(patch.supporting?.map(s => s.instructorId) ?? []),
+    ...(patch.supportingInstructorIds ?? []),
+  ].map(id => id.toLowerCase())
+  const already = new Set(existing.map(r => r.instructorId))
+  await ensureInstructors(tenantId, named.filter(id => !already.has(id)), tx)
+  await ensureInstructors(tenantId, named.filter(id => already.has(id)), tx, { archivedToo: true })
 
   if (ref.kind === 'workshop') {
     // Main and supporting are rows in one table, so one rewrite covers both.

@@ -321,6 +321,18 @@ test("PT-111 a seat is free to fill only on an active manual session with fewer 
   assert.strictEqual(isManual({ origin: null }), false);
 });
 
+test("PT-205 Add member is offered while a manual session runs and gone once it has ended", () => {
+  const session = {
+    origin: "portal" as const,
+    lifecycle: "active" as const,
+    session_type: "2on1" as const,
+    clients: [attendee("c1", true)],
+    ends_at: "2031-05-01T10:00:00.000Z",
+  };
+  assert.strictEqual(canAddMember(session, new Date("2031-05-01T09:59:59.000Z")), true);
+  assert.strictEqual(canAddMember(session, new Date("2031-05-01T10:00:00.000Z")), false);
+});
+
 test("PT-112 a downgrade to 1-on-1 names the partner it takes off; the request's client stays", () => {
   const both = [attendee("c1", false), attendee("c2", true)];
   assert.deepStrictEqual(downgradeLeaving(both).map((c) => c.id), ["c1"]);

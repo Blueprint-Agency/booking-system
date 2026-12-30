@@ -56,6 +56,12 @@ export interface ClientPtRequestView {
   refundOutcome: RefundOutcome | null
   /** How it ended, on a cancelled or expired request or a seat the member left; null while live. */
   cancellation: CancellationSummary | null
+  /**
+   * Whether cancelling it is this member's to do, the PT window aside: their own
+   * live request, or on a manual session the seat they paid for themselves,
+   * whichever of the two the request names first (`cancelPtRequest`).
+   */
+  canCancel: boolean
 }
 
 /** A `cancellations` row on a booking of the session, as the summary reads it. */
@@ -216,6 +222,7 @@ export async function listClientPtRequests(
       locationName: locations.name,
       sessionType: ptRequests.sessionType,
       status: ptRequests.status,
+      origin: ptRequests.origin,
       message: ptRequests.message,
       scheduleNote: ptRequests.scheduleNote,
       cancelNote: ptRequests.cancelNote,
@@ -415,6 +422,7 @@ export async function listClientPtRequests(
       booking,
       refundOutcome,
       cancellation,
+      canCancel: (status === 'pending' || status === 'scheduled') && (role === 'requester' || r.origin === 'portal'),
     }
   })
 }
