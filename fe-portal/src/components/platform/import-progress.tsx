@@ -23,7 +23,7 @@ const PHASE_LABELS: Record<ImportPhase, string> = {
 const SUMMARY_TABLES: [table: string, label: string][] = [
   ["clients", "members"],
   ["staff_users", "staff"],
-  ["class_sessions", "classes"],
+  ["classes", "classes"],
   ["bookings", "bookings"],
   ["purchases", "purchases"],
   ["client_packages", "member packages"],
@@ -197,7 +197,7 @@ export function ImportProgress({
         <p className="text-xs text-muted">
           {s.mode === "replace" ? replacedSignIns(s) : ""}
           {carriedPasswords(s)}
-          {s.remapped && s.mode !== "replace" ? `${s.from.name} is untouched. ` : ""}
+          {s.remapped && s.mode !== "replace" ? "Its records have new ids. " : ""}
           {s.opened ? `${studioName} is now open.` : ""}
           {job.finished_at ? ` Finished ${new Date(job.finished_at).toLocaleString()}.` : ""}
         </p>

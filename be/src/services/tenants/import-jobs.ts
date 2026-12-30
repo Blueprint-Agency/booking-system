@@ -441,11 +441,28 @@ async function runImport(
   }
 }
 
+/** Settles when the last import asked for has ended, whichever way. */
+let lastImport: Promise<unknown> = Promise.resolve()
+
+/**
+ * `restoreArchiveNow`, once every import asked for before it has ended.
+ *
+ * One at a time, whatever the studio: an unpacked archive is hundreds of
+ * megabytes, and this process also answers every studio's requests. A waiting
+ * import holds only its zip and no database connection, and its heartbeat
+ * keeps it alive.
+ */
+function restoreArchive(...args: Parameters<typeof restoreArchiveNow>): Promise<RestoreSummary> {
+  const mine = lastImport.then(() => restoreArchiveNow(...args))
+  lastImport = mine.catch(() => {})
+  return mine
+}
+
 /**
  * Unpack an archive, write it into the studio and — for a restore — open the
  * studio if it brought staff: what both the job and the synchronous route do.
  */
-async function restoreArchive(
+async function restoreArchiveNow(
   tenantId: string,
   bytes: Buffer,
   { request, by }: { request: ImportRequest; by: string },

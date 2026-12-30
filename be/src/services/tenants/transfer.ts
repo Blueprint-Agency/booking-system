@@ -6,7 +6,7 @@ import { tenants } from '../../db/schema/tenancy'
 import { isUniqueViolation } from '../../db/unique-violation'
 import { now as clockNow } from '../../lib/clock'
 import { inAnotherTenantsFolder } from '../../lib/object-key'
-import { ensureAuthUser } from '../auth/auth-users'
+import { ensureAuthUsers } from '../auth/auth-users'
 import { INVITE_TTL_MS } from '../auth/invitations'
 import { loadFeatureFlags } from '../feature-flags'
 import { buildIdentityMap, remapRow } from './transfer-identity'
@@ -260,7 +260,7 @@ export type ImportPhase = 'checking' | 'clearing' | 'accounts' | 'writing' | 'li
 type ImportProgress = { phase: ImportPhase; processed: number; total: number }
 /**
  * Called synchronously from inside the import's transaction, often — once per
- * batch and once per row in the per-row phases. A listener must be cheap and
+ * batch of every table. A listener must be cheap and
  * must not reach the database through `db`, which is the import's own
  * transaction here: anything it writes there is invisible until the commit.
  */
@@ -500,15 +500,13 @@ export async function importTenant(
   }
   // A replace keeps the studio's own branding, copy and mail identity.
   const settings = replace ? undefined : rows.tenant_settings?.[0]
-  const columnKinds = await columnKindsByTable()
-  const plain: ColumnKinds = new Map()
 
   // Copy or restore? See the note on this function. Restoring in place is the
   // one case where the archive's ids are provably free, because the emptiness
   // check below (or, for a replace, the delete) establishes that this studio
   // holds none of them.
   const inPlace = archive.manifest.tenant.id === targetTenantId
-  const identity = inPlace ? new Map<string, string>() : buildIdentityMap(order, rows)
+  const identity = inPlace ? new Map<string, string>() : await buildIdentityMap(order, rows)
 
   // One count across every step below, so a listener can draw a single bar that
   // only moves forward: the tables a replace clears, the accounts ensured, every
@@ -578,14 +576,16 @@ export async function importTenant(
     step('accounts')
     for (const [table, pool] of Object.entries(ACCOUNT_TABLES)) {
       const linked: Record<string, unknown>[] = []
-      for (const row of rows[table] ?? []) {
-        if (typeof row.email !== 'string' || !row.email.trim()) {
-          throw new Error(`a ${table} row in this archive has no email, so no account can be ensured for it`)
-        }
-        const name = typeof row.name === 'string' && row.name ? row.name : row.email
-        const authUserId = await ensureAuthUser(db, pool, { tenantId: targetTenantId, email: row.email, name })
-        linked.push({ ...row, auth_user_id: authUserId })
-        step('accounts', 1)
+      for (const batch of batches(rows[table] ?? [])) {
+        const people = batch.map(row => {
+          if (typeof row.email !== 'string' || !row.email.trim()) {
+            throw new Error(`a ${table} row in this archive has no email, so no account can be ensured for it`)
+          }
+          return { email: row.email, name: typeof row.name === 'string' && row.name ? row.name : row.email }
+        })
+        const ids = await ensureAuthUsers(db, pool, targetTenantId, people)
+        batch.forEach((row, i) => linked.push({ ...row, auth_user_id: ids[i] }))
+        step('accounts', batch.length)
       }
       rows[table] = linked
     }
@@ -613,12 +613,8 @@ export async function importTenant(
     step('writing')
     for (const table of order) {
       const tableRows = rows[table] ?? []
-      if (tableRows.length === 0) {
-        written[table] = 0
-        continue
-      }
       const hold = deferred[table] ?? []
-      const prepared = tableRows.map(row => {
+      const prepare = (row: Record<string, unknown>) => {
         // `tenant_id` last: it is set, never remapped, and the archive's own
         // value for it must not survive into another studio.
         const values: Record<string, unknown> = remapRow(row, identity)
@@ -637,11 +633,13 @@ export async function importTenant(
         }
         for (const column of hold) values[column] = null
         return values
-      })
+      }
       try {
-        await insertRows(table, prepared, columnKinds.get(table) ?? plain, written =>
-          step('writing', written),
-        )
+        // Prepared a batch at a time, so a table's rows are never all copied at once.
+        for (const batch of batches(tableRows)) {
+          await insertRows(table, batch.map(prepare))
+          step('writing', batch.length)
+        }
       } catch (err) {
         throw duplicateExplained(err, table, archive.manifest.tenant.slug)
       }
@@ -652,29 +650,35 @@ export async function importTenant(
     // point at exists.
     step('linking')
     for (const [table, columns] of Object.entries(deferred)) {
-      for (const source of rows[table] ?? []) {
-        step('linking', 1)
-        const row = remapRow(source, identity)
-        const fill = columns.filter(c => row[c] != null)
-        if (fill.length === 0) continue
-        // Pass two addresses a row by its id, so a deferred column on a table
-        // keyed by its foreign keys instead — a join table — has nothing to
-        // address. None exist today; say so rather than emit `WHERE id = NULL`
-        // and silently fill nothing in.
-        if (row.id == null) {
-          // Invariant: every table with a deferred column has an `id` — a schema bug if not, whatever the archive holds.
-          throw new Error(
-            `${table} has a deferred column (${columns.join(', ')}) but no id to fill it in by`,
-          )
+      for (const batch of batches(rows[table] ?? [])) {
+        const links: Record<string, unknown>[] = []
+        for (const source of batch) {
+          if (columns.every(c => source[c] == null)) continue
+          // Pass two addresses a row by its id, so a deferred column on a table
+          // keyed by its foreign keys instead — a join table — has nothing to
+          // address. None exist today; say so rather than emit `WHERE id = NULL`
+          // and silently fill nothing in.
+          if (source.id == null) {
+            // Invariant: every table with a deferred column has an `id` — a schema bug if not, whatever the archive holds.
+            throw new Error(
+              `${table} has a deferred column (${columns.join(', ')}) but no id to fill it in by`,
+            )
+          }
+          links.push(remapRow(Object.fromEntries(['id', ...columns].map(c => [c, source[c]])), identity))
         }
-        await db.execute(sql`
-          UPDATE ${sql.identifier(table)}
-          SET ${sql.join(
-            fill.map(c => sql`${sql.identifier(c)} = ${row[c]}`),
-            sql`, `,
-          )}
-          WHERE id = ${row.id}
-        `)
+        if (links.length > 0) {
+          // A column a row leaves null is null already, from pass one.
+          await db.execute(sql`
+            UPDATE ${sql.identifier(table)} AS t
+            SET ${sql.join(
+              columns.map(c => sql`${sql.identifier(c)} = link.${sql.identifier(c)}`),
+              sql`, `,
+            )}
+            FROM ${recordset(table, links)} AS link
+            WHERE t.id = link.id
+          `)
+        }
+        step('linking', batch.length)
       }
     }
 
@@ -984,33 +988,40 @@ function asJsonb(value: unknown): string | null {
 }
 
 /**
- * Postgres takes at most 65535 parameters in one statement, and a batch is
- * sized by parameters rather than by rows because a wide table spends them
- * faster. Well under the limit, because a JSON or array value can render as
- * more than one.
+ * How many rows one statement carries. The import shares its process and its
+ * one CPU core with every studio's requests, which are answered between
+ * batches: this many are few enough to prepare in a few milliseconds, and
+ * enough that round trips are not what the import spends its time on.
  */
-const MAX_PARAMETERS = 20_000
+const ROWS_PER_BATCH = 500
 
 /**
- * A table's rows, written by column name, in as few statements as the
- * parameter limit allows.
+ * A batch of rows as one parameter, which Postgres reads back as rows of
+ * `table`: `json_populate_recordset` casts each value by its column's own type.
  *
- * Identifiers come from the catalogue and the values are parameters, so the
+ * One JSON text rather than a parameter per value. Building and sending a
+ * hundred thousand rows' values one by one was most of the import's time, all
+ * of it on the thread that answers requests. It also needs no list of which
+ * columns are `jsonb` or arrays, and an array the driver handed back as
+ * Postgres's own text (a `date[]`, `{2026-12-25}`) is read as that text.
+ *
+ * Identifiers come from the catalogue and the rows are a parameter, so the
  * archive's *content* never reaches the query as text — a studio whose class is
  * called `'); drop table clients; --` restores like any other.
- *
- * In batches because a studio importing its whole history brings hundreds of
- * thousands of rows, and a round trip each would be most of the import. Rows
- * are grouped by their column set first: every row of a table written by an
- * export or by the transform has the same one, but nothing in the archive
- * format promises it, and a batch of two shapes would write the wrong columns.
  */
-async function insertRows(
-  table: string,
-  rows: readonly Record<string, unknown>[],
-  kinds: ColumnKinds,
-  onBatch: (written: number) => void = () => {},
-) {
+const recordset = (table: string, rows: readonly Record<string, unknown>[]) =>
+  sql`json_populate_recordset(NULL::${sql.identifier(table)}, ${JSON.stringify(rows)}::json)`
+
+/**
+ * One batch of a table's rows, written by column name.
+ *
+ * Grouped by their column set first: every row of a table written by an export
+ * or by the transform has the same one, but nothing in the archive format
+ * promises it. A column a row does not have takes the table's default, and
+ * naming it in the insert would write NULL there instead. A column the table
+ * does not have is refused by name.
+ */
+async function insertRows(table: string, rows: readonly Record<string, unknown>[]) {
   const shapes = new Map<string, Record<string, unknown>[]>()
   for (const row of rows) {
     const shape = Object.keys(row).join('\u0000')
@@ -1020,52 +1031,17 @@ async function insertRows(
   }
 
   for (const [shape, group] of shapes) {
-    const columns = shape.split('\u0000')
-    const perBatch = Math.max(1, Math.floor(MAX_PARAMETERS / Math.max(1, columns.length)))
-    const names = sql.join(columns.map(c => sql.identifier(c)), sql`, `)
-    for (let at = 0; at < group.length; at += perBatch) {
-      const batch = group.slice(at, at + perBatch)
-      const tuples = batch.map(
-        row => sql`(${sql.join(columns.map(c => literal(row[c], kinds.get(c))), sql`, `)})`,
-      )
-      await db.execute(sql`
-        INSERT INTO ${sql.identifier(table)} (${names})
-        VALUES ${sql.join(tuples, sql`, `)}
-      `)
-      onBatch(batch.length)
-    }
+    const names = sql.join(shape.split('\u0000').map(c => sql.identifier(c)), sql`, `)
+    await db.execute(sql`
+      INSERT INTO ${sql.identifier(table)} (${names})
+      SELECT ${names} FROM ${recordset(table, group)}
+    `)
   }
 }
 
-/**
- * One value, in the form its column will take it.
- *
- * Two column shapes need saying explicitly, and both are read from the
- * catalogue rather than guessed from the value:
- *
- *  - **`json`/`jsonb`.** The driver hands one back already parsed and refuses to
- *    take a plain object in, because it cannot tell JSON from a composite type.
- *  - **Arrays.** The `sql` template renders an array parameter as a value list —
- *    `(a, b)`, which is an `IN` clause and not an array — and an *empty* one as
- *    `()`, which is not valid SQL at all. `staff_users.languages` is empty on
- *    most rows, so this is the common path rather than an edge.
- *
- * Guessing from the value would get both wrong in the same direction: a JSON
- * array would be sent as a Postgres array, and would restore as the wrong type.
- */
-function literal(value: unknown, kind: ColumnKind | undefined) {
-  if (kind?.type === 'json') return sql`${asJsonb(value)}::jsonb`
-  if (kind?.type === 'array') {
-    if (value == null) return sql`${null}`
-    // The driver parses the arrays of the types it knows (`text[]`) and hands
-    // the rest back as Postgres's own array text — a `date[]` such as
-    // `class_series.excluded_dates` arrives as `{}` or `{2026-12-25}`. That is
-    // already the literal; wrapping it as one element would make `{"{}"}`.
-    if (typeof value === 'string' && value.startsWith('{')) return sql`${value}::${sql.raw(kind.element)}[]`
-    const items = Array.isArray(value) ? value : [value]
-    return sql`${pgArray(items)}::${sql.raw(kind.element)}[]`
-  }
-  return sql`${value}`
+/** `items`, `ROWS_PER_BATCH` at a time. */
+function* batches<T>(items: readonly T[]): Generator<T[]> {
+  for (let at = 0; at < items.length; at += ROWS_PER_BATCH) yield items.slice(at, at + ROWS_PER_BATCH)
 }
 
 /** `{"a","b"}` — Postgres's own array literal, quoted so a comma is safe. */
@@ -1075,36 +1051,4 @@ function pgArray(items: readonly unknown[]): string {
     return `"${String(item).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
   })
   return `{${parts.join(',')}}`
-}
-
-type ColumnKind = { type: 'json' } | { type: 'array'; element: string }
-type ColumnKinds = ReadonlyMap<string, ColumnKind>
-
-/** The columns that need a cast, per table, read once per import. */
-async function columnKindsByTable(): Promise<Map<string, Map<string, ColumnKind>>> {
-  const rows = await db.execute<{
-    table_name: string
-    column_name: string
-    data_type: string
-    udt_name: string
-  }>(sql`
-    SELECT table_name, column_name, data_type, udt_name
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND (data_type IN ('json', 'jsonb') OR data_type = 'ARRAY')
-  `)
-
-  const map = new Map<string, Map<string, ColumnKind>>()
-  for (const r of rows) {
-    const columns = map.get(r.table_name) ?? new Map<string, ColumnKind>()
-    columns.set(
-      r.column_name,
-      r.data_type === 'ARRAY'
-        ? // `udt_name` for a `uuid[]` column is `_uuid`.
-          { type: 'array', element: r.udt_name.replace(/^_/, '') }
-        : { type: 'json' },
-    )
-    map.set(r.table_name, columns)
-  }
-  return map
 }
