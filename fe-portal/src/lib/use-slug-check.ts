@@ -5,13 +5,17 @@ import { checkSlug, type SlugVerdict } from "@/lib/platform";
 
 /**
  * Whether a new studio may have this slug, asked of the backend as it is typed.
- * Debounced, and null while there is nothing to ask or no answer.
+ * Debounced; `verdict` is null while there is nothing to ask or no answer, and
+ * `unchecked` is true when the asking failed. `usable` is whether the form may
+ * be sent.
  */
 export function useSlugCheck(api: Api, open: boolean, slug: string) {
   const [verdict, setVerdict] = useState<SlugVerdict | null>(null);
   const [checking, setChecking] = useState(false);
+  const [unchecked, setUnchecked] = useState(false);
 
   useEffect(() => {
+    setUnchecked(false);
     if (!open || !slug) {
       setVerdict(null);
       return;
@@ -25,7 +29,10 @@ export function useSlugCheck(api: Api, open: boolean, slug: string) {
       } catch {
         // A failed check must not block the form — the create itself is the
         // authority and refuses the same slugs for the same reasons.
-        if (!cancelled) setVerdict(null);
+        if (!cancelled) {
+          setVerdict(null);
+          setUnchecked(true);
+        }
       } finally {
         if (!cancelled) setChecking(false);
       }
@@ -37,5 +44,5 @@ export function useSlugCheck(api: Api, open: boolean, slug: string) {
     };
   }, [api, open, slug]);
 
-  return { verdict, checking };
+  return { verdict, checking, unchecked, usable: verdict ? verdict.available : unchecked };
 }

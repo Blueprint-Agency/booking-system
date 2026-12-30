@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label, Select } from "@/components/ui";
@@ -33,7 +33,6 @@ import { StudioZoneField } from "./studio-zone-field";
  */
 export interface CreateFromArchiveDialogProps {
   api: Api;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (tenant: PlatformTenant, file: File) => void;
 }
@@ -44,8 +43,8 @@ const DEFAULT_TERM = "12";
 /** A field the archive decides: readable and focusable, but plainly not for typing in. */
 const FIXED_FIELD = "bg-paper text-muted";
 
-export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: CreateFromArchiveDialogProps) {
-  // Mounted only while open by the parent, so each opening starts empty.
+export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: CreateFromArchiveDialogProps) {
+  // Mounted by the parent only while it is open, so each opening starts empty.
   const [file, setFile] = useState<File | null>(null);
   const [archive, setArchive] = useState<StudioArchiveInfo | null>(null);
   const [fileProblem, setFileProblem] = useState<string | null>(null);
@@ -56,7 +55,9 @@ export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: 
   const [submitting, setSubmitting] = useState(false);
   /** The latest file chosen: an earlier one still being read must not fill the form. */
   const latest = useRef<File | null>(null);
-  const { verdict, checking } = useSlugCheck(api, open, slug);
+  const { verdict, checking, unchecked, usable } = useSlugCheck(api, true, slug);
+  /** Only for an archive that names no zone. */
+  const zoneChoices = useMemo(() => studioZoneChoices(""), []);
 
   async function choose(chosen: File) {
     latest.current = chosen;
@@ -84,13 +85,13 @@ export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: 
       name,
       slug,
       timezone,
-      slugAvailable: verdict?.available === true,
+      slugAvailable: usable,
       prefixError: null,
     });
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSubmit || !file) return;
+    if (!canSubmit || !file || !archive) return;
     setSubmitting(true);
     try {
       // No first admin: the archive brings the staff, and the import refuses a
@@ -103,14 +104,14 @@ export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: 
       });
       onCreated(tenant, file);
     } catch (err) {
-      toast.error(createStudioProblem(err, timezone.trim(), false));
+      toast.error(createStudioProblem(err, timezone.trim(), !archive.timezone && zoneChoices.freeText));
       setSubmitting(false);
     }
   }
 
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={onOpenChange}
       title="New studio from archive"
       busy={submitting}
@@ -189,6 +190,8 @@ export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: 
                   "Checking…"
                 ) : slugProblem ? (
                   <span className="text-error">{SLUG_REASONS[slugProblem] ?? "Not usable."}</span>
+                ) : unchecked ? (
+                  "Could not check this address. It is checked again when you create the studio."
                 ) : archive.slugFixed ? (
                   "Fixed by the archive: the links in its emails name this address."
                 ) : verdict?.available ? (
@@ -214,7 +217,7 @@ export function CreateFromArchiveDialog({ api, open, onOpenChange, onCreated }: 
                 </p>
               </div>
             ) : (
-              <StudioZoneField zone={timezone} onChange={setTimezone} choices={studioZoneChoices("")} />
+              <StudioZoneField zone={timezone} onChange={setTimezone} choices={zoneChoices} />
             )}
 
             <div className="flex flex-col gap-1.5">

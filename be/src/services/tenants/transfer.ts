@@ -579,7 +579,7 @@ export async function importTenant(
       for (const batch of batches(rows[table] ?? [])) {
         const people = batch.map(row => {
           if (typeof row.email !== 'string' || !row.email.trim()) {
-            throw new Error(`a ${table} row in this archive has no email, so no account can be ensured for it`)
+            throw importRefused(`a ${table} row in this archive has no email, so no account can be ensured for it`)
           }
           return { email: row.email, name: typeof row.name === 'string' && row.name ? row.name : row.email }
         })
@@ -675,7 +675,7 @@ export async function importTenant(
               sql`, `,
             )}
             FROM ${recordset(table, links)} AS link
-            WHERE t.id = link.id
+            WHERE t.id = link.id AND t.tenant_id = ${targetTenantId}
           `)
         }
         step('linking', batch.length)
@@ -999,18 +999,29 @@ const ROWS_PER_BATCH = 500
  * A batch of rows as one parameter, which Postgres reads back as rows of
  * `table`: `json_populate_recordset` casts each value by its column's own type.
  *
- * One JSON text rather than a parameter per value. Building and sending a
- * hundred thousand rows' values one by one was most of the import's time, all
- * of it on the thread that answers requests. It also needs no list of which
- * columns are `jsonb` or arrays, and an array the driver handed back as
- * Postgres's own text (a `date[]`, `{2026-12-25}`) is read as that text.
+ * One JSON text rather than a parameter per value: a studio's history is
+ * millions of values, and each parameter costs time on the thread that answers
+ * requests. An array the driver handed back as Postgres's own text (a `date[]`,
+ * `{2026-12-25}`) is read as that text.
  *
  * Identifiers come from the catalogue and the rows are a parameter, so the
  * archive's *content* never reaches the query as text — a studio whose class is
  * called `'); drop table clients; --` restores like any other.
  */
 const recordset = (table: string, rows: readonly Record<string, unknown>[]) =>
-  sql`json_populate_recordset(NULL::${sql.identifier(table)}, ${JSON.stringify(rows)}::json)`
+  sql`json_populate_recordset(NULL::${sql.identifier(table)}, ${wellFormedJson(rows)}::json)`
+
+/**
+ * JSON that Postgres will read. Half of a surrogate pair (an emoji cut in two
+ * by whatever wrote the archive) is a string to JavaScript and is refused by
+ * Postgres, which would lose the import over one name; it is written as the
+ * replacement character. `JSON.stringify` escapes only a lone half, as
+ * `\udXXX`; the same letters typed as text have their backslash doubled.
+ */
+function wellFormedJson(value: unknown): string {
+  const text = JSON.stringify(value)
+  return text.includes('\\ud') ? text.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, m => (m.startsWith('\\ud') ? '\ufffd' : m)) : text
+}
 
 /**
  * One batch of a table's rows, written by column name.

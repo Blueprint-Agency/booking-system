@@ -4,7 +4,7 @@ import { Select } from "@/components/ui/select";
 import type { StudioZoneChoices } from "@/lib/studio-time-zones";
 
 /**
- * The New studio form's time zone: a select over the runtime's IANA zones, or
+ * A new studio's time zone: a select over the runtime's IANA zones, or
  * a text field where the browser has no such list (the API then checks what is
  * typed). Its help text is tied to it for screen readers.
  */

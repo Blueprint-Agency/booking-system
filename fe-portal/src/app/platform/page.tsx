@@ -628,7 +628,6 @@ export default function PlatformPage() {
       {creatingFromArchive && (
         <CreateFromArchiveDialog
           api={api}
-          open
           onOpenChange={setCreatingFromArchive}
           onCreated={(tenant, file) => {
             setCreatingFromArchive(false);

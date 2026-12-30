@@ -34,7 +34,11 @@ export class ArchiveFileError extends Error {}
 const NOT_A_ZIP = "That file is not a zip archive.";
 const NOT_AN_EXPORT = "This zip has no readable manifest.json, so it is not a studio archive.";
 
+/** The largest archive the import takes; the backend's `MAX_ARCHIVE_BYTES`. */
+const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
+
 export async function readStudioArchive(file: Blob): Promise<StudioArchiveInfo> {
+  if (file.size > MAX_ARCHIVE_BYTES) throw new ArchiveFileError("That file is over 1 GB, the most an archive can be.");
   const text = await readZipEntry(file, "manifest.json");
   let manifest: Record<string, unknown>;
   try {

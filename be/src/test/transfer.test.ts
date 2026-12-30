@@ -911,6 +911,14 @@ describe('moving a studio between deployments', () => {
     // takes the table's default, not NULL.
     const older = archive.rows.clients![700]!
     delete older.created_at
+    // Half an emoji, which only an archive written outside the platform can hold,
+    // beside the same letters typed out and a whole one.
+    const cut = archive.rows.clients!.find(r => r.email === 'member@restored.test')!
+    cut.name = 'Cut \ud83d here, \\ud83d typed, 😀 whole'
+    await harness.db.execute(sql`
+      UPDATE clients SET name = ${'Cut \ufffd here, \\ud83d typed, 😀 whole'}
+      WHERE tenant_id = ${source} AND email = 'member@restored.test'
+    `)
 
     const target = await emptyTenant(`batches-copy-${Date.now()}`)
     const steps: number[] = []

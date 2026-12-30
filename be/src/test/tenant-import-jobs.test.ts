@@ -186,15 +186,15 @@ describe('importing a studio archive as a job', { skip: integrationTestsEnabled 
     })
     try {
       const deadline = Date.now() + 15_000
-      while ((await latest(first)).phase !== 'checking' && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 100))
+      const reached = async (tenantId: string, phase: string) => {
+        while ((await latest(tenantId)).phase !== phase && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        assert.equal((await latest(tenantId)).phase, phase)
       }
-      assert.equal((await latest(first)).phase, 'checking')
-      // Long enough for an unqueued import of this small archive to have got as far.
-      await new Promise(resolve => setTimeout(resolve, 1_500))
-      const waiting = await latest(second)
-      assert.equal(waiting.status, 'processing')
-      assert.equal(waiting.phase, 'unpacking', 'the second has not started on its archive')
+      await reached(first, 'checking')
+      await reached(second, 'waiting')
+      assert.equal((await latest(second)).status, 'processing')
     } finally {
       release()
       await holding

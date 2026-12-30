@@ -89,6 +89,11 @@ test("SUP-50 a file that is not a studio archive is refused before a studio is m
   await assert.rejects(readStudioArchive(zip(archive({ version: 2 }))), refusedAs(/different version/));
 });
 
+test("SUP-50 a file too big for the import is refused without being read", async () => {
+  const huge = { size: 1024 ** 3 + 1, slice: () => assert.fail("the file was read") } as unknown as Blob;
+  await assert.rejects(readStudioArchive(huge), refusedAs(/over 1 GB/));
+});
+
 test("SUP-50 a zip cut short is refused", async () => {
   const whole = zip(archive());
   await assert.rejects(readStudioArchive(whole.slice(40)), ArchiveFileError);

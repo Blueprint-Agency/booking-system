@@ -68,7 +68,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
   const [termMonths, setTermMonths] = useState<string>(DEFAULT_TERM);
   /** The studio's Business details from its first Receipt; all optional. */
   const [receipt, setReceipt] = useState<ReceiptDetailsDraft>(emptyReceiptDetailsDraft);
-  const { verdict, checking } = useSlugCheck(api, open, slug);
+  const { verdict, checking, unchecked, usable } = useSlugCheck(api, open, slug);
   const [submitting, setSubmitting] = useState(false);
 
   // Read in the browser when the form opens: the server has a zone of its own,
@@ -105,7 +105,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
     name,
     slug,
     timezone,
-    slugAvailable: verdict?.available === true,
+    slugAvailable: usable,
     prefixError,
   });
   const receiptField = (key: keyof ReceiptDetailsDraft) => ({
@@ -216,6 +216,8 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
               // environment, and the created studio's real URLs come back on the
               // response rather than being guessed here.
               <span className="text-sage">“{slug}” is free.</span>
+            ) : unchecked ? (
+              "Could not check this address. It is checked again when you create the studio."
             ) : (
               "Becomes the studio’s two hostnames. Renaming later is possible, but old links then redirect for 90 days."
             )}

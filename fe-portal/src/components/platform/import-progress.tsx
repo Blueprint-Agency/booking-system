@@ -7,6 +7,7 @@ import type { ImportJob, ImportPhase, ImportSummary } from "@/lib/platform";
 /** What each phase is doing, in the operator's words. */
 const PHASE_LABELS: Record<ImportPhase, string> = {
   uploading: "Receiving the file",
+  waiting: "Waiting for another studio’s import to finish",
   unpacking: "Reading the archive",
   checking: "Checking the studio is empty",
   clearing: "Deleting the studio’s current records",
