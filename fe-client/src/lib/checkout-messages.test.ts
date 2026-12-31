@@ -99,6 +99,15 @@ test("PRM-26 an item that is already free says so instead of taking a promo code
   assert.equal(promoCodeNotNeeded(Number.NaN), null);
 });
 
+test("PAY-25 an ended workshop, a corporate package off sale and an instructor who has left are refused in words", () => {
+  const said = (error: string) => checkoutErrorMessage({ error }, FALLBACK, SG);
+  assert.match(said("workshop_ended"), /has ended/);
+  assert.match(said("workshop_not_active"), /no longer open/);
+  assert.match(said("corporate_package_not_found"), /couldn't find this package/);
+  assert.match(said("corporate_package_not_active"), /isn't on sale/);
+  assert.match(said("instructor_not_active"), /Choose another/);
+});
+
 test("PAY-25 a message that is itself a code is not printed", () => {
   assert.equal(
     checkoutErrorMessage({ message: "workshop_full" }, FALLBACK, SG),
