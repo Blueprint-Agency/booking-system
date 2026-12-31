@@ -362,6 +362,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 | Available, free | "Register" |
 | Full | "Fully Enrolled" (disabled) |
 | Past | "Workshop Ended" (disabled) |
+| Cancelled | "Workshop Cancelled" (disabled), on the detail page: the list leaves it out |
 
 **Waitlist enrollment UX** — _not built._ A workshop has no "Join waitlist" button, no waitlist toast, and no email or in-app offer when a seat frees (`spec-waitlist.md` §12); a full workshop is "Fully Enrolled".
 

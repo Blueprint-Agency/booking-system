@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupWorkshops, isHappeningNow } from "./workshop-groups.ts";
+import { groupWorkshops, isHappeningNow, workshopClosed } from "./workshop-groups.ts";
 
 const SG = "Asia/Singapore";
 const SYDNEY = "Australia/Sydney";
@@ -73,6 +73,16 @@ test("a workshop with no date yet goes last", () => {
     ["October", ["oct"]],
     ["Dates to be announced", ["tba"]],
   ]);
+});
+
+test("WSP-70 a workshop's page sells it until its last day ends, and never once cancelled", () => {
+  const running = { ...w("a", "2026-09-26T01:00:00Z", "2026-09-28T04:00:00Z"), lifecycle: "active" as const };
+  const over = { ...w("b", "2026-09-20T01:00:00Z", "2026-09-21T04:00:00Z"), lifecycle: "active" as const };
+  assert.equal(workshopClosed(running, NOW), null);
+  assert.equal(workshopClosed({ ...w("tba", null), lifecycle: "active" }, NOW), null);
+  assert.equal(workshopClosed(over, NOW), "Workshop Ended");
+  assert.equal(workshopClosed({ ...running, lifecycle: "cancelled" }, NOW), "Workshop Cancelled");
+  assert.equal(workshopClosed({ ...over, lifecycle: "cancelled" }, NOW), "Workshop Cancelled");
 });
 
 test("a workshop is happening now from its start until its end", () => {

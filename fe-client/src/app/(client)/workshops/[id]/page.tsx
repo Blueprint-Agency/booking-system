@@ -16,6 +16,7 @@ import { BTN_BOOK, BTN_PRIMARY, CARD } from "@/components/ui/styles";
 import { BuyButton } from "@/components/checkout/buy-button";
 import { MembersOnly } from "@/components/auth/members-only";
 import { cn } from "@/lib/utils";
+import { workshopClosed } from "@/lib/workshop-groups";
 import {
   type ApiWorkshopTier,
   formatSgd,
@@ -127,6 +128,8 @@ export default function WorkshopDetailPage() {
         ? formatSgd(priceForSelected.amount)
         : null;
 
+  // Off sale whatever places are left: its last day is over, or the studio cancelled it.
+  const closed = workshopClosed(workshop, Date.now());
   const isFree = Number(priceForSelected?.amount) <= 0;
   // Said here, before checkout, rather than found at Pay: the server's
   // `has_room` is the same rule the purchase gate refuses `workshop_full` by.
@@ -172,9 +175,9 @@ export default function WorkshopDetailPage() {
                   <p className="text-xs text-muted">{sortedTiers.length} options</p>
                 )}
               </div>
-              {allFull ? (
+              {closed || allFull ? (
                 <span className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-ink/5 px-5 text-sm font-semibold text-muted">
-                  Fully booked
+                  {closed ?? "Fully booked"}
                 </span>
               ) : (
                 <a href="#book" className={cn(BTN_PRIMARY, "min-h-[44px] shrink-0")}>
@@ -328,18 +331,20 @@ export default function WorkshopDetailPage() {
                 </div>
               )}
 
-              {selectedFull ? (
+              {closed || selectedFull ? (
                 <>
                   <button
                     type="button"
                     disabled
                     className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-ink/5 px-5 text-sm font-semibold text-muted"
                   >
-                    Fully booked
+                    {closed ?? "Fully booked"}
                   </button>
-                  <p className="text-xs leading-relaxed text-muted text-center">
-                    {allFull ? "Every place in this workshop has been taken." : "This option has no places left."}
-                  </p>
+                  {!closed && (
+                    <p className="text-xs leading-relaxed text-muted text-center">
+                      {allFull ? "Every place in this workshop has been taken." : "This option has no places left."}
+                    </p>
+                  )}
                 </>
               ) : (
                 <>
