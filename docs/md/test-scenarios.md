@@ -1130,6 +1130,7 @@ one entry point, `receiveClassPassEmail`, driven in tests with fixture emails fr
 | PKG-102 | PKG | admin | **Given** an Add package request that was recorded but whose reply was lost **When** the Admin changes the price, note, method or package and sends it again **Then** it is refused, saying what was already added, and nothing more is recorded _(be-portal § clients)_ | money | integration | `be/src/test/staff-sale.test.ts` | covered |
 | PKG-103 | PKG | admin | **Given** a trial an Admin added that the member came to, missed, used for a class nobody marked, or lost a credit of to a late cancel **When** it is taken back **Then** it still counts as their one trial _(be/CONTEXT.md § Staff Sale)_ | money | integration | `be/src/test/staff-sale.test.ts` | covered |
 | PKG-104 | PKG | admin | **Given** a percent Promotion with no percent, or a special-price one with no price **When** an Admin creates or edits a class package or private session package with it **Then** it is refused `400 invalid_request` with a sentence and nothing is saved _(be-portal § promotions.ts)_ | UX | integration | `be/src/test/impossible-dates.test.ts` | covered |
+| PKG-105 | PKG | admin | **Given** a class package or private session package with a Promotion **When** an edit carries only `promotions` **Then** it answers 200, the Promotions are replaced and the package itself is unchanged _(#530)_ | UX | integration | `be/src/test/impossible-dates.test.ts` | covered |
 
 ## CRD — Credit ledger
 
