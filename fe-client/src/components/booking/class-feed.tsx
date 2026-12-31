@@ -11,7 +11,7 @@ import { SegmentedTabs } from "@/components/account/segmented-tabs";
 import { useMemberSession } from "@/lib/member-auth";
 import { useClasses, useLocations, useCanBookClass, type ApiClassCard } from "@/lib/classes";
 import { dayHeaderLabel, feedDays, feedWindow } from "@/lib/schedule-days";
-import { useStudioZone } from "@/components/brand/brand-provider";
+import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BookingSurface } from "@/components/booking/booking-surface";
 import { PageHeader } from "@/components/booking/page-header";
 import { ClassRow, FilterSelect } from "@/components/booking/class-row";
@@ -28,7 +28,7 @@ import { StickyFilters } from "@/components/ui/sticky-filters";
 import { planHomeLocationId } from "@/lib/package-picker";
 import { cn } from "@/lib/utils";
 import { useCancellationPolicyRead } from "@/lib/cancellation-policy";
-import { classPolicyPoints } from "@/lib/cancellation-copy";
+import { classPolicyPoints, PURCHASES_COPY_KEY } from "@/lib/cancellation-copy";
 
 /** Today and the nine days after it. */
 const WINDOW_DAYS = 10;
@@ -132,6 +132,7 @@ export function ClassFeed() {
   // The policy notice sits above the rows: the feed waits for it rather than
   // be pushed down when it lands.
   const { policy, settled: policySettled } = useCancellationPolicyRead();
+  const purchasesRule = useBrandCopy(PURCHASES_COPY_KEY, "");
 
   // The feed is read without the instructor filter and narrowed here, so the
   // instructor choice lists everyone teaching in the window (at the picked
@@ -213,7 +214,7 @@ export function ClassFeed() {
 
       {/* The rules a member agrees to by booking, stated before they do. Left
           out rather than guessed while the studio's policy is still loading. */}
-      {policy && <PolicyNotice title="Cancellation policy" points={classPolicyPoints(policy)} className="mb-6" />}
+      {policy && <PolicyNotice title="Studio policy" points={classPolicyPoints(policy, purchasesRule)} className="mb-6" />}
 
       {loading || !policySettled ? (
         <ContentLoading label="Loading schedule" />
