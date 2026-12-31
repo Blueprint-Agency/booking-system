@@ -269,9 +269,7 @@ export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
         </Button>
       )}
       {on && (
-        <p className="mt-2 text-center text-xs text-muted">
-          Scanning — the camera stays on between members.
-        </p>
+        <p className="mt-2 text-center text-xs text-muted">Scanning</p>
       )}
     </div>
   );

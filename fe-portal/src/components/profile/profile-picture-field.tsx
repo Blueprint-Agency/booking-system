@@ -76,8 +76,7 @@ export function ProfilePictureField() {
       <Avatar name={currentStaff.name} src={photoUrl} size={80} className="text-lg" />
       <div className="min-w-0 flex-1 space-y-2">
         <p className="text-xs text-muted">
-          Everyone at the studio sees it wherever you appear. JPG, PNG or WebP; you can
-          frame it before it uploads.
+          JPG, PNG or WebP.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => input.current?.click()}>
@@ -164,7 +163,7 @@ function FramePictureDialog({
       open
       onOpenChange={o => !o && onClose()}
       title="Frame your picture"
-      description="Drag to move it, and zoom to fit. The circle is what everyone sees."
+      description="Drag to move it, and zoom to fit."
       // Dragging the picture is not a form field, so the dialog can't see it.
       dirty={!sameValue(framing, centred)}
       busy={uploading}

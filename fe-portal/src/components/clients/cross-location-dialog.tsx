@@ -60,11 +60,11 @@ export function CrossLocationDialog({
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
           />
-          <p className="text-xs text-muted">
-            The plan covers both studios while this is set. It expires with the plan.
-            {isCorrection(currentPaidSgd) &&
-              " Changing the amount corrects this sale. To record another payment, remove the Add-On first, then add it again."}
-          </p>
+          {isCorrection(currentPaidSgd) && (
+            <p className="text-xs text-muted">
+              Changing the amount corrects this sale. To record another payment, remove the Add-On first, then add it again.
+            </p>
+          )}
         </div>
         {needsMethod(form) && (
           <div className="space-y-1.5">
@@ -76,9 +76,6 @@ export function CrossLocationDialog({
               options={ADD_ON_METHODS}
               className="grid grid-cols-3 gap-2 space-y-0"
             />
-            <p className="text-xs text-muted">
-              No card is charged here. It is recorded as a sale today, and the receipt goes in the customer’s account.
-            </p>
           </div>
         )}
         <div className="space-y-1.5">

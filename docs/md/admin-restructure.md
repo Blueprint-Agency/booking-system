@@ -282,7 +282,7 @@ Single source of truth for client-initiated class and PT cancellation. Workshops
 
 ### 5a. Trials (a tick on a package, once per member per type)
 
-A trial is not a kind of package (`be/CONTEXT.md` § Trial). The class package form (Credit bundle / Unlimited) and the PT package form (1-on-1 / 2-on-1) each carry a **Trial** checkbox under the type choice, with a line saying who it is for ("For members new to group classes in this Entity…", "…new to 1-on-1 sessions…"). It is taken on create only (`is_trial`): editing a saved package shows the tick disabled, with "Set when the package is created; it can't be changed after." A trial needs a description, as the old Trial Pass did. Its card carries a **Trial** badge, on the Classes page and on Private Sessions alike, and a member's held Unlimited or PT trial shows a Trial badge beside its kind on their profile.
+A trial is not a kind of package (`be/CONTEXT.md` § Trial). The class package form (Credit bundle / Unlimited) and the PT package form (1-on-1 / 2-on-1) each carry a **Trial** checkbox under the type choice. It is taken on create only (`is_trial`): editing a saved package shows the tick disabled, with "Can't be changed once the package is created." A trial needs a description, as the old Trial Pass did. Its card carries a **Trial** badge, on the Classes page and on Private Sessions alike, and a member's held Unlimited or PT trial shows a Trial badge beside its kind on their profile.
 
 The rule the server keeps: a member may buy one trial of each Trial Type (group, 1on1, 2on1) per Entity, ever, and only while new to that type there. An Admin may still comp a trial to a member who has held other packages, but not a second one of the same type in the same Entity.
 

@@ -116,7 +116,7 @@ export default function EntitiesPage() {
       ) : failed ? (
         <LoadFailure what="the entities" onRetry={reload} className="mt-6 rounded-xl border border-border bg-card" />
       ) : entities.length === 0 ? (
-        <EmptyState title="No entities" description="Add an entity to start." />
+        <EmptyState title="No entities" />
       ) : (
         <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
           {entities.map((entity, index) => (
@@ -226,11 +226,7 @@ function EntityDialog({
             onChange={(e) => setSlug(e.target.value)}
             placeholder={suggested || "pilates"}
           />
-          <p className="text-xs text-muted">
-            {entity
-              ? "Used in the member page's web address. Renaming an entity does not change it."
-              : "Used in the member page's web address. Leave blank to use the one made from the name."}
-          </p>
+          {!entity && <p className="text-xs text-muted">Blank uses the name.</p>}
         </div>
 
         <DialogFooter>

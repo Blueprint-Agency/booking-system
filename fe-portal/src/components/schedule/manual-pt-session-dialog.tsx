@@ -18,7 +18,6 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { LATEST_DATE, currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
 import { PayInput } from "@/components/schedule/pay-input";
-import { PAY_OPTIONAL_HINT } from "@/lib/pay";
 import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
 import type { MemberMatch, StaffRole } from "@/lib/class-seats";
 import type { Slot } from "@/lib/schedule";
@@ -278,7 +277,8 @@ export function ManualPtSessionDialog({
               onChange={(e) => setEndTime(e.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
+          {/* No pay field beside it for an instructor, so it takes the row. */}
+          <div className={role === "admin" ? "space-y-1.5" : "col-span-full space-y-1.5"}>
             <Label htmlFor="manual-pt-instructor">Instructor</Label>
             {role === "admin" ? (
               <select
@@ -303,21 +303,16 @@ export function ManualPtSessionDialog({
               </div>
             )}
           </div>
-          {role === "admin" ? (
+          {role === "admin" && (
             <div className="space-y-1.5">
               <Label htmlFor="manual-pt-pay">Instructor pay (S$) · optional</Label>
               <PayInput
                 id="manual-pt-pay"
+                placeholder="Set later in Finance"
                 value={pay}
                 onChange={setPay}
-                aria-describedby="manual-pt-pay-hint"
               />
-              <p id="manual-pt-pay-hint" className="text-xs text-muted">
-                {PAY_OPTIONAL_HINT}
-              </p>
             </div>
-          ) : (
-            <p className="self-end text-xs text-muted">Pay is left for an admin to set later.</p>
           )}
           <LocationRoomFields
             idPrefix="manual-pt"

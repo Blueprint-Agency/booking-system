@@ -27,7 +27,6 @@ import {
 } from "@/components/schedule/schedule-calendar";
 import { ScheduleListView } from "@/components/schedule/schedule-list-view";
 import {
-  ADD_TIP,
   AddKindButtons,
   FilterPill,
   FiltersButton,
@@ -393,7 +392,7 @@ export default function InstructorSchedulePage() {
         </div>
       </div>
 
-      <Legend tip={addKinds.length > 0 && !list ? ADD_TIP : undefined} />
+      <Legend />
 
       {addMode === "pt" && pickedSlot && (
         <PtRequestPickerDialog

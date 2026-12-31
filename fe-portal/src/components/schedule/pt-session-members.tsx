@@ -174,7 +174,7 @@ export function PtSessionMembers({
             startsAt={data.starts_at}
             exclude={onIt}
             submitLabel="Change to 2-on-1"
-            hint="Add the partner who joins. They pay one session from their own package; nobody else's balance moves."
+            hint="The partner pays one session from their own package."
             build={(seat) => retypeBody("2on1", seat)}
             send={(body) => retypeSession(api, timezone, data.id, body)}
             onDone={async () => {

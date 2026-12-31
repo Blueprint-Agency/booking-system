@@ -9,7 +9,6 @@ import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   ACCEPTS_ALL_DRAFT,
-  SERIES_RULE_HINT,
   packageRuleBody,
   packageRuleProblem,
   type PackageRuleDraft,
@@ -337,7 +336,6 @@ function InstructorNewClassForm() {
             role="instructor"
             value={packageRule}
             onChange={setPackageRule}
-            {...(repeat ? { hint: SERIES_RULE_HINT } : {})}
           />
         </FormSection>
 

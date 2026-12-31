@@ -103,7 +103,6 @@ function InstructorPtRequestsView() {
       ) : newestFirst.length === 0 ? (
         <EmptyState
           title="No pending requests"
-          description="When a member requests a private session, it shows up here for any instructor to pick up."
         />
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">

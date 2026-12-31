@@ -203,11 +203,6 @@ export default function RoomsPage() {
         active.length === 0 ? (
           <EmptyState
             title="No rooms yet"
-            description={
-              activeLocationName
-                ? `Add the first room at ${activeLocationName} to start scheduling.`
-                : "Add your first room to start scheduling."
-            }
           />
         ) : (
           <RoomList
@@ -371,9 +366,6 @@ function RoomDialog({
           <div className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted">
             {locationName || "—"}
           </div>
-          <p className="text-xs text-muted">
-            To add a room somewhere else, close this and switch location first.
-          </p>
         </div>
 
         <div className="space-y-1.5">
@@ -400,10 +392,6 @@ function RoomDialog({
             value={capacity}
             onChange={(e) => setCapacity(e.target.value)}
           />
-          <p className="text-xs text-muted">
-            How many people the room holds. Reference only — it does not cap a session&apos;s
-            booking capacity.
-          </p>
         </div>
 
         <DialogFooter>

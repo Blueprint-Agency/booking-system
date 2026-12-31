@@ -178,6 +178,3 @@ export function PickSlotBanner({ what, onCancel }: { what: string; onCancel: () 
     </div>
   );
 }
-
-/** The tip under the legend on a timetable with "+ …" buttons. */
-export const ADD_TIP = "Tip: hit a “+” button above, then click the slot it belongs in.";

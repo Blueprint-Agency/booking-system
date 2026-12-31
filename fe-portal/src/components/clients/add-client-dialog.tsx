@@ -99,7 +99,6 @@ export function AddClientDialog({
       onOpenChange={onOpenChange}
       title="Add customer"
       busy={saving}
-      description="Creates the member's account. They set their own password the first time they sign in."
     >
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">
@@ -171,14 +170,7 @@ export function AddClientDialog({
             checked={sendInvite}
             onChange={(e) => setSendInvite(e.target.checked)}
           />
-          <span>
-            <span className="font-medium text-ink">Email them an invite</span>
-            <span className="block text-xs text-muted">
-              {sendInvite
-                ? "They get a welcome email with a link to sign in."
-                : "Nothing is emailed. When they sign in with this email, we'll send them a link to set a password."}
-            </span>
-          </span>
+          <span className="font-medium text-ink">Email them an invite</span>
         </label>
         {error && (
           <div className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">

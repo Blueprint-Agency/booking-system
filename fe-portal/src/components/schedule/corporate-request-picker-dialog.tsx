@@ -97,8 +97,7 @@ export function CorporateRequestPickerDialog({
       ) : pending.length === 0 ? (
         <div className="space-y-3">
           <p className="text-sm text-muted">
-            No pending corporate requests. They appear here automatically when a
-            member buys a corporate package.
+            No pending corporate requests.
           </p>
           <div className="flex justify-end">
             <Button variant="ghost" onClick={onClose}>

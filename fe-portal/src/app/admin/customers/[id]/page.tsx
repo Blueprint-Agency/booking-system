@@ -666,8 +666,7 @@ export default function ClientProfilePage({
                   Blocked {formatRelative(profile.deleted_at)}
                 </div>
                 <div className="mt-0.5 text-xs text-muted">
-                  This customer cannot sign in. Bookings, packages, and credit
-                  history are preserved. Admins can unblock them.
+                  This customer cannot sign in.
                 </div>
               </div>
               {canEdit && (
@@ -711,10 +710,11 @@ export default function ClientProfilePage({
                 <div className="font-medium text-ink">
                   Banned from booking until {banEnd(timezone, profile.booking_ban.until)}
                 </div>
-                <div className="mt-0.5 text-xs break-words text-muted">
-                  {profile.booking_ban.reason ? `Reason: ${profile.booking_ban.reason}. ` : ""}
-                  They can still sign in and cancel. Staff can still book them in.
-                </div>
+                {profile.booking_ban.reason && (
+                  <div className="mt-0.5 text-xs break-words text-muted">
+                    Reason: {profile.booking_ban.reason}
+                  </div>
+                )}
               </div>
               {canEdit && (
                 <Button
@@ -971,7 +971,6 @@ export default function ClientProfilePage({
                       icon={Download}
                       busy={exporting}
                       label="Download data"
-                      hint="Everything the studio holds, as a .zip"
                       onClick={downloadData}
                     />
                   )}
@@ -985,11 +984,6 @@ export default function ClientProfilePage({
                         <ActionRow
                           icon={CalendarX}
                           label={profile.booking_ban ? "Change booking ban" : "Ban from booking"}
-                          hint={
-                            profile.booking_ban
-                              ? "Sets a new number of days, counted from now"
-                              : "For a number of days. Keeps their account and bookings"
-                          }
                           onClick={() => setBanOpen(true)}
                         />
                       )}
@@ -998,7 +992,6 @@ export default function ClientProfilePage({
                           icon={ShieldOff}
                           danger
                           label="Block"
-                          hint="Stops them signing in. Their history is kept"
                           onClick={() => setDeleteOpen(true)}
                         />
                       )}
@@ -1006,7 +999,6 @@ export default function ClientProfilePage({
                         icon={Trash2}
                         danger
                         label="Delete permanently"
-                        hint="Removes them for good. Cannot be undone"
                         onClick={() => setPermanentDeleteOpen(true)}
                       />
                     </div>
@@ -1889,7 +1881,7 @@ function DeleteClientDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Delete ${name} permanently?`}
-      description="Everything this studio holds about them is deleted and cannot be restored. Payments, refunds and package sales stay in your accounts with their name removed. If they only want to stop booking, block them instead."
+      description="This can’t be undone. Payments stay in your accounts."
       dirty={false}
       busy={busy}
     >
@@ -1974,7 +1966,7 @@ function BlockClientDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Block ${name}?`}
-      description="The customer will be locked out of the booking app and hidden from the directory. Bookings, packages, and credit history are kept. An admin can unblock them later."
+      description="They won’t be able to sign in."
       dirty={false}
       busy={busy}
     >
@@ -2047,7 +2039,6 @@ function AdjustmentDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Manual adjustment — ${pkg.package_name}`}
       busy={busy}
-      description="Use a signed integer (e.g. +3 or −1). Audit-logged with your name."
     >
       <form
         className="space-y-4"
@@ -2076,14 +2067,13 @@ function AdjustmentDialog({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="reason">Reason</Label>
+          <Label htmlFor="reason">Reason (required)</Label>
           <Textarea
             id="reason"
             required
             maxLength={2000}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Free text — required for the audit log."
           />
         </div>
         <DialogFooter>
@@ -2334,7 +2324,7 @@ function PaymentsPanel({
     <>
       <div ref={top} className={LIST_TOP} />
       {payments.length === 0 ? (
-        <EmptyLine>No payments. Imported packages and gifts show what was paid under Packages.</EmptyLine>
+        <EmptyLine>No payments. Imported packages and gifts are under Packages.</EmptyLine>
       ) : (
         <>
           <CutShort count={payments.length} className="border-b border-border px-4 py-2.5 sm:px-5" />

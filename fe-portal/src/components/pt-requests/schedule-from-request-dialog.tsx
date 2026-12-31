@@ -21,7 +21,7 @@ import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
 import { PayInput } from "@/components/schedule/pay-input";
-import { PAY_OPTIONAL_HINT, payOrNull, payProblem } from "@/lib/pay";
+import { payOrNull, payProblem } from "@/lib/pay";
 import {
   InstructorOption,
   useInstructorsOnLeave,
@@ -425,13 +425,10 @@ export function ScheduleFromRequestDialog({
             <Label htmlFor="pt-instructor-pay">Instructor pay (S$) · optional</Label>
             <PayInput
               id="pt-instructor-pay"
+              placeholder="Set later in Finance"
               value={instructorPay}
               onChange={setInstructorPay}
-              aria-describedby="pt-instructor-pay-hint"
             />
-            <p id="pt-instructor-pay-hint" className="text-xs text-muted">
-              {PAY_OPTIONAL_HINT}
-            </p>
           </div>
           </>
           )}

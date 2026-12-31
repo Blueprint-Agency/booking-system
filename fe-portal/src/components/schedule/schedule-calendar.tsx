@@ -1085,7 +1085,7 @@ function formatHour(h: number): string {
 
 /* ---------- Legend ---------- */
 
-export function Legend({ tip }: { tip?: string }) {
+export function Legend() {
   return (
     <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-muted">
       {(Object.keys(KIND) as Entry["kind"][]).map((k) => (
@@ -1100,7 +1100,6 @@ export function Legend({ tip }: { tip?: string }) {
         <span className="inline-block h-0.5 w-4 bg-error" />
         Now
       </div>
-      {tip && <div className="ml-auto text-xs text-muted">{tip}</div>}
     </div>
   );
 }

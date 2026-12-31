@@ -137,7 +137,6 @@ export function AddPackageDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Add a package — ${memberName}`}
       busy={busy}
-      description="Records a package you have already been paid for, or a gift. No card is charged here. The receipt goes in the customer’s account."
     >
       <form
         className="space-y-4"
@@ -175,7 +174,6 @@ export function AddPackageDialog({
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted">It starts at the customer&apos;s first booking.</p>
         </div>
 
         {chosen?.unlimited && (
@@ -224,7 +222,6 @@ export function AddPackageDialog({
                 </option>
               ))}
             </select>
-            <p className="text-xs text-muted">This package&apos;s sessions go to one instructor.</p>
           </div>
         )}
 
@@ -257,7 +254,6 @@ export function AddPackageDialog({
           {chosen && totalSgd === null && price.trim() !== "" && (
             <p className="text-xs text-error">Enter an amount in dollars, like 120.00.</p>
           )}
-          {gift && <p className="text-xs text-muted">S$0 is recorded as a gift and not counted in your sales.</p>}
         </div>
 
         <div className="space-y-1.5">
@@ -269,13 +265,6 @@ export function AddPackageDialog({
             required={noteRequired}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={
-              !noteRequired
-                ? "For staff only, such as a payment reference."
-                : gift
-                  ? "Why this is free. Only staff see it."
-                  : "Why the price is different. Only staff see it."
-            }
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>

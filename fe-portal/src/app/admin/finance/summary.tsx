@@ -72,16 +72,16 @@ function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpen
   const { totals, unpriced_count: unpriced, sales_count: sales } = overview;
   // Each deduction as it moves Net. Pay is below zero when a period's deductions
   // outweigh it, and Refunds when more came back than went: both add to Net.
-  const lines: { side: LedgerSide; label: string; hint: string; amount: number }[] = [
+  const lines: { side: LedgerSide; label: string; hint?: string; amount: number }[] = [
     {
       side: "sales",
       label: "Sales at list price",
       hint: sales === undefined ? "Before discounts" : plural(sales, "sale"),
       amount: totals.gross_sgd,
     },
-    { side: "discounted", label: "Discounts", hint: "Promotions and promo codes", amount: -totals.discounts_sgd },
+    { side: "discounted", label: "Discounts", amount: -totals.discounts_sgd },
     { side: "refunds", label: "Refunds", ...refundsLine(totals.refunds_sgd) },
-    { side: "pay", label: "Instructor pay", hint: "What you owe, not what you have paid out", amount: -totals.instructor_pay_sgd },
+    { side: "pay", label: "Instructor pay", amount: -totals.instructor_pay_sgd },
   ];
   return (
     <section className={CARD} aria-label="Net">
@@ -104,7 +104,7 @@ function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpen
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-ink">{l.label}</span>
-                <span className="block text-sm text-muted">{l.hint}</span>
+                {l.hint && <span className="block text-sm text-muted">{l.hint}</span>}
               </span>
               <span className="shrink-0 text-base font-semibold tabular-nums text-ink">
                 {/* A deduction of nothing is not a debt of nothing. */}

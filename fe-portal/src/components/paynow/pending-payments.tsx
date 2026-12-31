@@ -146,9 +146,7 @@ function ConfirmDialog({
           proof.
         </p>
       </div>
-      <p className="mt-3 text-sm text-muted">
-        Confirming records the payment and adds the purchase and its receipt to their account.
-      </p>
+      <p className="mt-3 text-sm text-muted">Confirming adds the purchase to their account.</p>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
           Cancel

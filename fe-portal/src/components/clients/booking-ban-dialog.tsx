@@ -38,7 +38,7 @@ export function BookingBanDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={current ? `Change ${name}'s booking ban` : `Ban ${name} from booking?`}
-      description="They can still sign in, and see and cancel what they've booked. They can't book classes, workshops or private sessions, or join a waitlist, until the ban ends. Staff can still book them in."
+      description="They can’t book until the ban ends."
       busy={busy}
     >
       <form
@@ -62,11 +62,11 @@ export function BookingBanDialog({
             value={days}
             onChange={(e) => setDays(e.target.value)}
           />
-          <p className="text-xs text-muted">
-            {current
-              ? `Counted from now. It replaces the ban that ends ${banEnd(timezone, current.until)}.`
-              : "Starts now and ends by itself."}
-          </p>
+          {current && (
+            <p className="text-xs text-muted">
+              Replaces the ban that ends {banEnd(timezone, current.until)}.
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="ban-reason">Reason (optional)</Label>
@@ -79,7 +79,7 @@ export function BookingBanDialog({
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
           <p className="text-xs text-muted">
-            The member app never shows it. It is in the file &ldquo;Download data&rdquo; makes, if they ask for theirs.
+            Hidden from the member, but included in their data download.
           </p>
         </div>
         <DialogFooter>

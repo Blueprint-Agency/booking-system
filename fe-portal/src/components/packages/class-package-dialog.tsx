@@ -98,7 +98,6 @@ export function ClassPackageDialog({
           checked={isTrial}
           onChange={setIsTrial}
           locked={pkg !== null}
-          hint="For members new to group classes in this Entity. Each member can buy one group trial here, once."
         />
 
         <EntityPicker

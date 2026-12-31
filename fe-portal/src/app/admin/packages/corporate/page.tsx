@@ -96,7 +96,6 @@ export default function CorporatePackagesListPage() {
       ) : packages.length === 0 ? (
         <EmptyState
           title="No corporate packages yet"
-          description="Create one to start scheduling corporate sessions against it."
           cta={{ href: "/admin/packages/corporate/new", label: "New corporate package" }}
         />
       ) : (
