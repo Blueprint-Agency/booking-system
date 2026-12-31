@@ -1061,7 +1061,7 @@ export default function ClientProfilePage({
           onAdd={(payload) =>
             runEdit(
               () => api!.post(`/portal/admin/clients/${id}/packages`, payload),
-              "Package added. The customer has been emailed a receipt.",
+              "Package added. The receipt is in the customer’s account.",
             )
           }
           onClose={() => setAddOpen(false)}

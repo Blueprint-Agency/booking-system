@@ -550,7 +550,7 @@ The dead `/checkout` page from the earlier spec is gone. `/checkout` is now a re
 
 **The blocked class is a nudge, not an ad.** On `/classes`, a class outside a member's plan coverage is shown, not hidden — the row dims, takes a "Not in your plan" lock chip where the Book button was, and carries one line under a hairline: "Your plan covers **Harbour Studio** only. [Add Parkside Studio for $30/month]". The link is weighted below the class itself — a louder treatment was tried and rejected because this state repeats on every wrong-Location class in the week's schedule, and at that density an accent border and a filled button read as an ad break. Coverage is read across **every** plan the member holds (`entitlements.unlimited_plans`), not one; a member who also holds credits, or a second plan homed at that Location, pays with it by picking it on the Book sheet (§3.1). *(The "· or [use 1 credit]" link that used to follow is gone with `use_credits` — `be/docs/adr/0010-several-packages-run-per-family.md`.)* A blocked class never silently spends a credit.
 
-**One confirmation email per completed purchase**, a package staff add for the member included, gift or paid. Merch and an Add-On bought on its own grant no package, so their email is the Receipt itself (#388):
+**One confirmation email per completed purchase, off by default** (§11.3; the member reads the Receipt in the app), a package staff add for the member included, gift or paid. Merch and an Add-On bought on its own grant no package, so their email is the Receipt itself (#388):
 
 | Purchase | Slug |
 |---|---|
@@ -573,7 +573,7 @@ Every purchase succeeds even if the email fails to send — the send is a fire-a
 1. User arrives from a Buy Now (packages) or Purchase (workshops) flow, or from an Add-On nudge on a blocked class / a plan card.
 2. **Review step** (this page, above) → Pay.
 3. **Payment step**: enters card details (mocked) → "Pay S$XX". Skipped entirely when a Promo Code takes the total to $0.
-4. Loading state → success → confirmation page with QR (bookings) or receipt link, and a confirmation email lands separately.
+4. Loading state → success → confirmation page with QR (bookings) or receipt link. The confirmation email is off by default (§11.3).
 
 **Where admin comes in**
 - Admin sees every transaction — package purchases and workshop purchases both have their own row on the client detail page — and issues a Refund from either, always the full amount, always the same operation whether triggered from the portal button or from the payment provider's own dashboard (`backend-architecture.md` § Purchase Refunds). Refunding cancels every future booking the purchase paid for and hands any Promo Code back to the member and the code's pool; classes already attended stand as history.
@@ -737,13 +737,13 @@ The studio's own **Receipt** for each completed purchase (be/CONTEXT.md § Money
 - **Detail** `/account/receipts/[id]`: the Receipt is the `html` the backend draws (`components/receipts/receipt-document.tsx` frames it, sandboxed, with no script), the one design the PDF, the confirmation email and the studio portal share, so this page lays nothing out itself: the studio (with its logo, Business name, registration number and address where the studio has set them) beside the number; the amount paid with a **PAID** or **REFUNDED** chip and how it was paid (`Paid by Apple Pay · Visa •••• 4242 on 9 Oct 2026`, **Refunded on {date}** once refunded, or "No payment: nothing was due."); Issued to, Issued on and Paid with; each line with its Qty, Unit price (List Price) and Amount, each discount (Promotion, or "Promo code {code}") under its line; Subtotal, Discount, **Total paid**; the studio's footer note; "Powered by ReserveToday". Under it, **Download PDF** saves the same Receipt as `R-000123.pdf` (`GET /me/receipts/:id/pdf`, fetched with the member's session, #386); while it is fetched the button reads "Preparing PDF…", and a failure says so under the button and leaves the page as it was. Amounts are always to the cent, `S$150.00`, the form the confirmation emails use. Another member's Receipt, or one at another studio, reads "We couldn't find that receipt on your account".
 - **No tax line, no GST**: the total is exactly what the member was charged. A Receipt is never edited or voided, and nothing on it changes when a package is renamed or the member changes their name.
 - **The confirmation page links to it**: after a paid package, the "Your purchase" panel carries **View receipt R-000123** once the payment is confirmed.
-- Every purchase has one once it is paid in full, a free one included (S$0.00, no payments); a part-paid one has none until its last payment. A package staff add has one too, a gift's at S$0.00; a free package with no sale behind it (given before gifts were sales, or imported) has none. The emailed receipt follows (#387).
+- Every purchase has one once it is paid in full, a free one included (S$0.00, no payments); a part-paid one has none until its last payment. A package staff add has one too, a gift's at S$0.00; a free package with no sale behind it (given before gifts were sales, or imported) has none.
 
 **User journey**
 - Pay for a package → "View receipt" on the confirmation → the Receipt → Download PDF. Later: Account → Receipts → pick the dates → open one.
 
 **Where admin comes in**
-- Admin sees every Receipt in the studio, can open, download and resend one, and exports the list (#389, #390). There is no void and no editing of a Receipt.
+- Admin sees every Receipt in the studio, can open and download one, and exports the list (#389, #390). There is no void and no editing of a Receipt.
 
 ### 8.6a Billing details `/account/billing-details` (as built, #399)
 
@@ -834,10 +834,10 @@ For every fe-client feature above, admin must own at least the **write side** of
 | Account dashboard | Membership ops on user profile (extend / pause / cancel / contact) |
 | Account profile | User detail editor |
 | My Classes / Workshops / Private Sessions | Per-user booking history; attendance overrides |
-| Receipts | Every Receipt in the studio; open, download, resend, CSV; receipt details and prefix (no void, no editing) |
+| Receipts | Every Receipt in the studio; open, download, CSV; receipt details and prefix (no void, no editing) |
 | Referral | Referral graph, attribution audit, reward config |
 | Layout / branding | Studio settings: branding, locations, marketing copy, footer |
-| Notifications & messages | Per-email on/off switches (the Emails page), send audit log |
+| Notifications & messages | Per-email on/off switches (admin API only, no page), send audit log |
 | Cross-cutting | Reports, feature flags |
 
 Anything in the right column without strong representation in `fe-portal` today is a candidate for the next planning pass.
@@ -857,7 +857,7 @@ These are the in-app and channel touchpoints triggered by booking and payment ev
 | Class cancelled by user (in time, over the cap) | Banner | "Booking cancelled · the credit wasn't returned, because you've used up your cancellations this cycle." |
 | Class cancelled by user (inside the window — a late cancellation) | Banner | "Booking cancelled · a late cancellation, so the credit wasn't returned." |
 | Class cancel refused (the class has started) | Banner | "This class has already started, so it can no longer be cancelled." |
-| Workshop purchased | Confirmation page | "You're registered for [workshop]. We've emailed your receipt." |
+| Workshop purchased | Confirmation page | "You're registered for [workshop]." The receipt is under Account → Receipts. |
 | Package purchased | Confirmation page | "[Package name] is now active. Start booking from /classes." |
 | Private session requested | Confirmation page | "Your request is pending. We will update you within 12 hours." |
 | Class waitlist join | Toast | "Class is full — you're #N on the waitlist. We'll book you in and email you if a seat opens." No email is sent on join; this toast and My Bookings are the only feedback. |
@@ -868,7 +868,7 @@ These are the in-app and channel touchpoints triggered by booking and payment ev
 
 ### 11.2 Out-of-session events (push to email / WhatsApp / in-app inbox)
 
-A studio may switch some of these emails off (§11.3); a member of that studio then gets no email for that event.
+Several of these emails are off by default (§11.3): booking confirmations, purchase receipts and expiry reminders among them. The member then gets no email for that event and reads it in the app.
 
 | Event | Channel(s) | Notes |
 |---|---|---|
@@ -886,10 +886,10 @@ A studio may switch some of these emails off (§11.3); a member of that studio t
 ### 11.3 Where admin comes in
 
 - The wording of each email is the studio's seeded copy; nobody edits it (#467).
-- An admin switches individual emails on or off for the whole studio (`admin-restructure.md` §16). Every switch starts on. Of the member emails, only the booking confirmation, the own-cancel confirmations (credit or session returned) and the credit expiry reminder can be switched off; sign-in and account mail, purchase confirmations, receipts, refunds, and anything staff or the system did to a member's booking (a studio cancellation, a waitlist promotion, a booking staff made for the member) always go out.
+- Every email can be switched on or off for the whole studio, through the admin API only (`admin-restructure.md` §16, which lists each one's default). Booking and own-cancel confirmations, purchase confirmations, receipts and the expiry reminder are off by default; sign-in and account mail, refunds, and what the studio or the system did to a member's booking are on.
 - A member has no email settings, now or later.
 - A switched-off email is not sent and is logged `skipped` in the studio's email log (`email_log`), beside what was sent, to whom, when and with what result, so support can answer "I never got the email".
-- Admin can resend a Receipt from the studio's Receipts list (support recovery).
+- A member who needs a Receipt opens it under Account → Receipts; an admin can download its PDF from the studio's Receipts list.
 
 ---
 

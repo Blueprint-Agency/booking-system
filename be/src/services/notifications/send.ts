@@ -38,11 +38,6 @@ export interface SendInput {
    * (`services/receipts/email.ts:withReceipt`). Trusted HTML.
    */
   appendixHtml?: string
-  /**
-   * Staff did this to the member, so the email is sent whatever the studio's
-   * switch says: anything staff did to a member's booking always sends.
-   */
-  staffAction?: boolean
 }
 
 const REDACTED = '[redacted]'
@@ -66,7 +61,7 @@ const REDACTED = '[redacted]'
  * by a member, so nothing is sent.
  */
 export async function sendTemplatedEmail(input: SendInput): Promise<boolean> {
-  return sendTemplated(input, input.staffAction === true || (await emailEnabled(input.tenantId, input.slug)))
+  return sendTemplated(input, await emailEnabled(input.tenantId, input.slug))
 }
 
 /** `sendTemplatedEmail` once the studio's switch has been read. */

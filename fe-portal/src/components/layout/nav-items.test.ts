@@ -22,13 +22,9 @@ test("INV-54 the sidebar offers Receipts under Money to an admin, and never to a
   assert.equal(visibleToRole(receipts, "instructor"), false);
 });
 
-test("NTF-47 the sidebar offers Emails under Settings to an admin, and never to an instructor", () => {
-  const emails = NAV_ITEMS.find((item) => item.href === "/admin/emails");
-  assert.ok(emails, "Emails is in the nav");
-  assert.equal(emails.label, "Emails");
-  assert.equal(emails.group, "Settings");
-  assert.equal(visibleToRole(emails, "admin"), true);
-  assert.equal(visibleToRole(emails, "instructor"), false);
+// Which emails go out is the platform's choice while it is on Resend Free.
+test("NTF-47 the sidebar offers no Emails screen", () => {
+  assert.equal(NAV_ITEMS.find((item) => item.href === "/admin/emails"), undefined);
 });
 
 test("SCH-65 the sidebar offers Entities under Settings to an admin, and never to an instructor", () => {
@@ -62,7 +58,6 @@ test("ADM-14 the location's pages and the everyday ones are always in view and e
     "Global Policy",
     "Business details",
     "PayNow settings",
-    "Emails",
   ]);
   // No item is in a place the menu doesn't draw.
   const drawn = new Set<string>(["Location", "Studio", ...NAV_GROUPS.map((g) => g.group)]);

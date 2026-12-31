@@ -7,7 +7,7 @@ import { listStudioEmails, setEmailSwitch } from '../../../services/notification
 /**
  * The studio's emails and their switches (be-portal.md § emails.ts): every
  * email it sends, to members and to staff, each on or off for the whole
- * studio. A locked one is listed, and refused a change.
+ * studio. The portal has no page for it: a switch is changed here.
  */
 const slugParam = z.object({ slug: z.string().min(1).max(64) })
 const patchBody = z.object({ enabled: z.boolean({ message: 'Say whether the email is on or off.' }) })

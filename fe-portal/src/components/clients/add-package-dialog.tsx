@@ -137,7 +137,7 @@ export function AddPackageDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Add a package — ${memberName}`}
       busy={busy}
-      description="Records a package you have already been paid for, or a gift. No card is charged here. The customer is emailed a receipt."
+      description="Records a package you have already been paid for, or a gift. No card is charged here. The receipt goes in the customer’s account."
     >
       <form
         className="space-y-4"

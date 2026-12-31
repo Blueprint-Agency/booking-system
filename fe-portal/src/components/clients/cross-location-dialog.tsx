@@ -77,7 +77,7 @@ export function CrossLocationDialog({
               className="grid grid-cols-3 gap-2 space-y-0"
             />
             <p className="text-xs text-muted">
-              No card is charged here. It is recorded as a sale today, and the customer is emailed a receipt.
+              No card is charged here. It is recorded as a sale today, and the receipt goes in the customer’s account.
             </p>
           </div>
         )}

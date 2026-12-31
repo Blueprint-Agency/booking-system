@@ -565,6 +565,7 @@ async function seedAll(db: PostgresJsDatabase<typeof schema>): Promise<void> {
   const { seedEntities } = await import('../db/seed/entities')
   const { seedEmailTemplates } = await import('../db/seed/email-templates')
   const { seedMarketing } = await import('../db/seed/marketing')
+  const { switchOnEveryEmail } = await import('./email-switches')
   for (const tenant of seededTenants()) {
     await seedLocations(db, tenant)
     await seedRooms(db, tenant)
@@ -576,5 +577,8 @@ async function seedAll(db: PostgresJsDatabase<typeof schema>): Promise<void> {
     // about the wrong thing.
     await seedEmailTemplates(db, tenant)
     await seedMarketing(db, tenant)
+    // Many emails are off by default; the tests of what they say need them sent.
+    const [studio] = await db.select({ id: schema.tenants.id }).from(schema.tenants).where(eq(schema.tenants.slug, tenant.slug))
+    await switchOnEveryEmail(db, studio!.id)
   }
 }

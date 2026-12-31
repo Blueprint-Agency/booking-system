@@ -139,11 +139,13 @@ export const discardedMail: OutboundMessage[] = []
 const DISCARDED_MAIL_KEPT = 50
 
 /**
- * Sent rows across every tenant since midnight UTC. Through migration 0057's
- * function, because Row-Level Security shows the application role one tenant's
- * `email_log` at most.
+ * What today's quota has been spent on since midnight UTC, across every tenant:
+ * mail sent, and ClassPass mail received, which Resend counts the same. Super
+ * portal mail and the other deployment's are not in it, so Resend's own count
+ * can be a little higher. Through migration 0165's function, because Row-Level
+ * Security shows the application role one tenant's rows at most.
  */
-async function sentTodayAcrossTenants(): Promise<number> {
+async function usedTodayAcrossTenants(): Promise<number> {
   // In its own savepoint: this runs inside the caller's Tenant transaction, and
   // a failed count must not abort the transaction the `email_log` update and
   // the business action still need.
@@ -158,7 +160,7 @@ async function sentTodayAcrossTenants(): Promise<number> {
 const loggingReporter: MailReporter = {
   warn: (code, context) => logger.warn({ code, ...context }, `mail: ${code}`),
   alert: (code, err, context) => reportError(err, `mail: ${code}`, { code, ...context }),
-  usage: context => logger.info(context, 'mail: resend monthly usage'),
+  usage: context => logger.info(context, 'mail: resend usage'),
 }
 
 /**
@@ -172,7 +174,7 @@ export function createResendTransport(
   const gate: SendGate = createSendGate({
     client,
     report: loggingReporter,
-    sentToday: sentTodayAcrossTenants,
+    usedToday: usedTodayAcrossTenants,
     ...options,
   })
   return {

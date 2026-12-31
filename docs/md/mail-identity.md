@@ -96,10 +96,13 @@ Every message leaves through one in-process send gate (`be/src/lib/send-gate.ts`
 - **Idempotent.** Every send carries a key — the `email_log` row id, or a
   generated one for super portal mail — reused on every retry.
 - **Tagged** with `kind`, `template` and `tenant` (no tenant on super portal mail).
-- **Watches headroom.** Resend's `x-resend-monthly-quota` header is logged, with
-  `mail_quota_monthly_high` past 80% of the month; today's `sent` rows across
-  every tenant (`email_log_sent_today()`, migration 0057) raise
-  `mail_quota_daily_high` at 80 of Free's 100.
+- **Watches headroom.** Every send logs `mail: resend usage`: the month's use
+  from Resend's `x-resend-monthly-quota` header (`mail_quota_monthly_high` past
+  80%), and the day's from `email_log_sent_today()` (migration 0165), which
+  raises `mail_quota_daily_high` at 85 of Free's 100. The day is what every
+  tenant sent plus the ClassPass emails received, which Resend counts the same.
+  Super portal mail and staging's are not in it, so Resend can be a little
+  ahead. What to do on either alert: `observability-runbook.md` §5.
 
 One process only: a second backend instance would double the pace.
 

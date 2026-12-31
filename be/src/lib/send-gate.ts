@@ -44,7 +44,8 @@ const MAX_SEND_ATTEMPTS = 5
 /** Resend Free's caps. A paid plan has no daily cap and a larger month. */
 const DAILY_QUOTA = 100
 const MONTHLY_QUOTA = 3000
-const HEADROOM_WARNING = 0.8
+const DAILY_WARNING_AT = 85
+const MONTHLY_WARNING_AT = MONTHLY_QUOTA * 0.8
 const BACKOFF_BASE_MS = 1000
 const BACKOFF_CAP_MS = 30_000
 
@@ -91,7 +92,7 @@ export interface ResendClient {
 export interface MailReporter {
   warn(code: MailAlertCode, context: Record<string, unknown>): void
   alert(code: MailAlertCode, err: Error, context: Record<string, unknown>): void
-  /** Resend's own count of this month's sends, logged on every delivery. */
+  /** What is used of the day's and the month's quota, logged on every delivery. */
   usage(context: Record<string, unknown>): void
 }
 
@@ -114,8 +115,8 @@ export interface SendGate {
 export interface SendGateDeps {
   client: ResendClient
   report: MailReporter
-  /** `sent` rows in `email_log` since midnight UTC, across every tenant. */
-  sentToday: () => Promise<number>
+  /** Emails counted against today's quota since midnight UTC, across every tenant: sent before this one, and received for ClassPass. */
+  usedToday: () => Promise<number>
   ratePerSecond?: number
   maxAttempts?: number
   now?: () => number
@@ -143,7 +144,7 @@ export function createSendGate(deps: SendGateDeps): SendGate {
   const {
     client,
     report,
-    sentToday,
+    usedToday,
     ratePerSecond = SEND_RATE_PER_SECOND,
     maxAttempts = MAX_SEND_ATTEMPTS,
     now = Date.now,
@@ -256,24 +257,29 @@ export function createSendGate(deps: SendGateDeps): SendGate {
    */
   async function checkHeadroom(headers: Record<string, string> | null) {
     const stamp = new Date(now()).toISOString()
+    const usage: Record<string, unknown> = {}
+
     const monthlyHeader = headers?.['x-resend-monthly-quota']
     if (monthlyHeader !== undefined) {
       const used = Number(monthlyHeader)
-      report.usage({ monthlyUsed: used, monthlyQuota: MONTHLY_QUOTA })
-      if (used >= MONTHLY_QUOTA * HEADROOM_WARNING && warnedMonth !== stamp.slice(0, 7)) {
+      Object.assign(usage, { monthlyUsed: used, monthlyQuota: MONTHLY_QUOTA })
+      if (used >= MONTHLY_WARNING_AT && warnedMonth !== stamp.slice(0, 7)) {
         warnedMonth = stamp.slice(0, 7)
         report.warn('mail_quota_monthly_high', { used, quota: MONTHLY_QUOTA })
       }
     }
     try {
-      const sent = await sentToday()
-      if (sent >= DAILY_QUOTA * HEADROOM_WARNING && warnedDay !== stamp.slice(0, 10)) {
+      // And this one: its caller files it as sent only once `send` answers.
+      const used = (await usedToday()) + 1
+      Object.assign(usage, { dailyUsed: used, dailyQuota: DAILY_QUOTA })
+      if (used >= DAILY_WARNING_AT && warnedDay !== stamp.slice(0, 10)) {
         warnedDay = stamp.slice(0, 10)
-        report.warn('mail_quota_daily_high', { sentToday: sent, quota: DAILY_QUOTA })
+        report.warn('mail_quota_daily_high', { used, quota: DAILY_QUOTA })
       }
     } catch (err) {
       report.warn('mail_usage_unreadable', { err })
     }
+    report.usage(usage)
   }
 
   return {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
+import { switchEmails, switchOnEveryEmail } from './email-switches'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 
 const run = Date.now().toString(36)
@@ -10,8 +11,8 @@ const EMAILS_PATH = '/api/v1/portal/admin/emails'
 /**
  * A studio switches individual emails off and on: the admin API that
  * lists and changes them, and the one send path that honours them. A
- * switched-off email is not sent and leaves a `skipped` row in `email_log`; a
- * locked one is sent whatever is stored.
+ * switched-off email is not sent and leaves a `skipped` row in `email_log`; one
+ * the studio never switched is at its default.
  */
 describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   let harness!: TestApp
@@ -22,7 +23,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
 
   type Tenant = { id: string; slug: string }
   type Staff = { id: string; email: string; headers: Record<string, string> }
-  type Email = { slug: string; name: string; audience: 'member' | 'staff'; locked: boolean; enabled: boolean }
+  type Email = { slug: string; name: string; audience: 'member' | 'staff'; enabled: boolean }
 
   const json = { 'Content-Type': 'application/json' }
   async function expectStatus(res: Response, status: number, error?: string): Promise<Record<string, any>> {
@@ -72,9 +73,11 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     return { mailed, statuses: logged.map(r => r.status), slugs: logged.map(r => r.slug) }
   }
 
-  async function clearSwitches() {
+  /** Both studios as the harness leaves them: every email on. */
+  async function everyEmailOn() {
     const { one, two } = harness.tenants
-    await harness.db.execute(sql`DELETE FROM email_switches WHERE tenant_id IN (${one.id}, ${two.id})`)
+    await switchOnEveryEmail(harness.db, one.id)
+    await switchOnEveryEmail(harness.db, two.id)
   }
 
   let admin!: Staff
@@ -88,7 +91,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     mailer = await import('../lib/mailer')
     send = await import('../services/notifications/send')
     ;({ withTenant } = await import('../db'))
-    await clearSwitches()
+    await everyEmailOn()
     admin = await staffAt(harness.tenants.one, 'admin')
     otherAdmin = await staffAt(harness.tenants.one, 'admin')
     instructor = await staffAt(harness.tenants.one, 'instructor')
@@ -100,7 +103,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     try {
       const ours = `%@${DOMAIN}`
       const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
-      await clearSwitches()
+      await everyEmailOn()
       await harness.db.execute(sql`DELETE FROM email_log WHERE recipient_email LIKE ${ours}`)
       await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
       await harness.db.execute(sql`DELETE FROM instructors WHERE staff_user_id IN (${staff})`)
@@ -110,7 +113,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     }
   })
 
-  test('NTF-39 an admin lists every email the studio sends, grouped by who receives it, each locked or not and every one on', async () => {
+  test('NTF-39 an admin lists every email the studio sends, grouped by who receives it, each by its name and as it is switched', async () => {
     const { STUDIO_EMAILS } = await import('../services/notifications/switches')
     const body = await expectStatus(await list(admin), 200)
     for (const audience of ['member', 'staff'] as const) {
@@ -122,13 +125,10 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
       )
       for (const email of group) {
         assert.equal(email.audience, audience)
-        assert.equal(email.enabled, true, `${email.slug} starts on`)
+        assert.equal(email.enabled, true, `${email.slug} is switched on here`)
       }
     }
     const byslug = new Map<string, Email>([...body.member, ...body.staff].map((e: Email) => [e.slug, e]))
-    assert.equal(byslug.get('class_booking_confirmed')?.locked, false)
-    assert.equal(byslug.get('sign_in_code')?.locked, true)
-    assert.equal(byslug.get('checkin_nag')?.locked, false)
     assert.equal(byslug.get('welcome'), undefined, 'an email no sender sends is not listed')
     assert.equal(byslug.get('classpass_overbooked'), undefined, 'an email no sender sends is not listed')
     assert.equal(byslug.get('class_booking_confirmed')?.name, 'Class booking confirmed')
@@ -139,7 +139,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
   test('NTF-40 a switched-off email is not sent and its log row is skipped; switched back on, it sends', async () => {
     const { one } = harness.tenants
     const off = await expectStatus(await change(admin, 'class_booking_confirmed', false), 200)
-    assert.deepEqual(off, { slug: 'class_booking_confirmed', name: 'Class booking confirmed', audience: 'member', locked: false, enabled: false })
+    assert.deepEqual(off, { slug: 'class_booking_confirmed', name: 'Class booking confirmed', audience: 'member', enabled: false })
     const listed = await expectStatus(await list(admin), 200)
     assert.equal(listed.member.find((e: Email) => e.slug === 'class_booking_confirmed').enabled, false)
 
@@ -159,25 +159,14 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     await expectStatus(await change(admin, 'leave_request_submitted', true), 200)
   })
 
-  test('NTF-42 a locked email is sent whatever its stored switch says, and an admin cannot switch it', async () => {
+  test('NTF-42 any email can be switched off, a sign-in code, a refund and a studio cancellation included, and is then not sent', async () => {
     const { one } = harness.tenants
-    const refused = await expectStatus(await change(admin, 'sign_in_code', false), 409, 'email_locked')
-    assert.match(String(refused.message), /\.$/, 'refused with a sentence')
-
-    await harness.db.insert(schema.emailSwitches).values([
-      { tenantId: one.id, slug: 'admin_cancel_class', enabled: false },
-      { tenantId: one.id, slug: 'staff_email_changed_notice', enabled: false },
-    ])
-    assert.deepEqual(await sendTo(one, 'admin_cancel_class'), { mailed: 1, statuses: ['sent'], slugs: ['admin_cancel_class'] })
-
-    assert.deepEqual(await sendTo(one, 'staff_email_changed_notice', 'staff'), {
-      mailed: 1,
-      statuses: ['sent'],
-      slugs: ['staff_email_changed_notice'],
-    })
-    await harness.db
-      .delete(schema.emailSwitches)
-      .where(and(eq(schema.emailSwitches.tenantId, one.id), inArray(schema.emailSwitches.slug, ['admin_cancel_class', 'staff_email_changed_notice'])))
+    for (const slug of ['sign_in_code', 'purchase_refunded', 'admin_cancel_class'] as const) {
+      await expectStatus(await change(admin, slug, false), 200)
+      assert.deepEqual(await sendTo(one, slug), { mailed: 0, statuses: ['skipped'], slugs: [slug] })
+      await expectStatus(await change(admin, slug, true), 200)
+      assert.deepEqual(await sendTo(one, slug), { mailed: 1, statuses: ['sent'], slugs: [slug] })
+    }
   })
 
   test("NTF-43 one studio's switch does not reach another studio", async () => {
@@ -234,22 +223,48 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     return row!.id
   }
 
-  test("NTF-46 a studio's archive carries its switches, and restoring it switches the same emails off", async () => {
+  test("NTF-46 a studio's archive carries its switches, and restoring it switches the same emails off and on", async () => {
     const transfer = await import('../services/tenants/transfer')
     const { listStudioEmails } = await import('../services/notifications/switch-state')
     const source = await emptyStudio('source')
-    await harness.db.insert(schema.emailSwitches).values([
-      { tenantId: source, slug: 'checkin_nag', enabled: false },
-      { tenantId: source, slug: 'class_booking_confirmed', enabled: true },
-    ])
+    // Each against its default, so a restore that dropped one would show.
+    await switchEmails(harness.db, source, ['instructor_cancel_class'], false)
+    await switchEmails(harness.db, source, ['class_booking_confirmed'], true)
 
     const archive = await transfer.exportTenant(source)
     const target = await emptyStudio('target')
     await transfer.importTenant(target, archive)
 
     const restored = await withTenant(target, () => listStudioEmails(target))
-    const off = [...restored.member, ...restored.staff].filter(e => !e.enabled).map(e => e.slug)
-    assert.deepEqual(off, ['checkin_nag'])
+    const { STUDIO_EMAILS } = await import('../services/notifications/switches')
+    const changed = [...restored.member, ...restored.staff].filter(e => e.enabled !== STUDIO_EMAILS[e.slug].onByDefault)
+    assert.deepEqual(changed.map(e => [e.slug, e.enabled]), [['class_booking_confirmed', true], ['instructor_cancel_class', false]])
+  })
+
+  test('NTF-85 a studio that has switched nothing sends what is on by default and skips the rest, and its first change is audited from the default', async () => {
+    const studio = { id: await emptyStudio('defaults'), slug: '' }
+    const { listStudioEmails, setEmailSwitch } = await import('../services/notifications/switch-state')
+    const { STUDIO_EMAILS } = await import('../services/notifications/switches')
+    const listed = await withTenant(studio.id, () => listStudioEmails(studio.id))
+    for (const email of [...listed.member, ...listed.staff]) {
+      assert.equal(email.enabled, STUDIO_EMAILS[email.slug].onByDefault, email.slug)
+    }
+    assert.deepEqual(await sendTo(studio, 'purchase_receipt'), { mailed: 0, statuses: ['skipped'], slugs: ['purchase_receipt'] })
+
+    const { staffId } = await withTenant(studio.id, async () => {
+      const [row] = await harness.db
+        .insert(schema.staffUsers)
+        .values({ tenantId: studio.id, email: address('switcher'), name: 'Admin', role: 'admin', status: 'active', authUserId: `defaults-${run}` })
+        .returning({ staffId: schema.staffUsers.id })
+      await setEmailSwitch(studio.id, 'purchase_receipt', false, row!.staffId)
+      await setEmailSwitch(studio.id, 'class_booking_confirmed', true, row!.staffId)
+      return row!
+    })
+    const rows = await harness.db
+      .select({ actor: schema.auditLog.actorStaffId, payload: schema.auditLog.payload })
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.tenantId, studio.id), eq(schema.auditLog.action, 'email_switch_changed')))
+    assert.deepEqual(rows, [{ actor: staffId, payload: { slug: 'class_booking_confirmed', from: false, to: true } }])
   })
 
   test('NTF-50 a switched-off email is logged skipped and never built, at a studio with nothing but its settings', async () => {

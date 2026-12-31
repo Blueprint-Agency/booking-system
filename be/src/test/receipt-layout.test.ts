@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
+import { switchOnEveryEmail } from './email-switches'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { withEnv } from './with-env'
@@ -118,6 +119,8 @@ describe('a Receipt laid out as a business receipt', { skip: integrationTestsEna
       .values({ tenantId: id, name: `${NAME} ten pack`, kind: 'credit_bundle', credits: 10, validityDays: 90, priceSgd: '150.00' })
       .returning({ id: schema.classPackages.id })
     fake.ownAccount({ id, slug })
+    // The Receipt is read out of the confirmation too, which is off by default.
+    await switchOnEveryEmail(harness.db, id)
     return { id, slug, admin, packageId: pack!.id, businessName, replyTo }
   }
 

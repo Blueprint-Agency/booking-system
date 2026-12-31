@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { switchEmails } from './email-switches'
 import { withEnv } from './with-env'
+import type { StudioEmailSlug } from '../services/notifications/switches'
 import type { MailTransport, OutboundMessage } from '../lib/mailer'
 
 const run = Date.now().toString(36)
@@ -203,11 +205,9 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
       .from(schema.emailLog)
       .where(eq(schema.emailLog.recipientEmail, email))
 
-  async function switchOff(slug: string): Promise<() => Promise<void>> {
-    await harness.db.insert(schema.emailSwitches).values({ tenantId: one.id, slug, enabled: false })
-    return async () => {
-      await harness.db.delete(schema.emailSwitches).where(and(eq(schema.emailSwitches.tenantId, one.id), eq(schema.emailSwitches.slug, slug)))
-    }
+  async function switchOff(slug: StudioEmailSlug): Promise<() => Promise<void>> {
+    await switchEmails(harness.db, one.id, [slug], false)
+    return () => switchEmails(harness.db, one.id, [slug], true)
   }
 
   before(async () => {
@@ -361,7 +361,7 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     assert.deepEqual(drain(), [], 'a schedule that clashes with the first session mails nobody')
   })
 
-  test('NTF-58 the confirmation is sent whatever the studio\'s switch says, because staff did it to the member\'s request', async () => {
+  test('NTF-58 the confirmation is not sent once the studio switches it off, and is logged skipped', async () => {
     const restore = await switchOff('pt_session_approved')
     try {
       const ivy = await member(one, 'Ivy')
@@ -369,7 +369,8 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
       drain()
 
       await expectStatus(await adminSchedule(one, requestId), 201)
-      assert.deepEqual(pairs(drain()), [[ivy.email, 'pt_session_approved']])
+      assert.deepEqual(pairs(drain()), [])
+      assert.ok((await logRows(ivy.email)).some(r => r.slug === 'pt_session_approved' && r.status === 'skipped'))
     } finally {
       await restore()
     }
@@ -563,9 +564,8 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     harness.clock.reset()
   })
 
-  test('NTF-59 the expiry email is sent whatever the switch says, and a member cancelling their own pending request gets the cancelled email, not the expired one', async () => {
+  test('NTF-59 a request that lapses sends the expiry email, and a member cancelling their own pending request gets the cancelled email, not the expired one', async () => {
     harness.clock.set(new Date())
-    const restore = await switchOff('pt_request_expired')
     try {
       const lee = await member(one, 'Lee')
       const mia = await member(one, 'Mia')
@@ -578,7 +578,6 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
 
       assert.deepEqual(pairs(await expireAfter(leeRequest, [lee, mia])), [[lee.email, 'pt_request_expired']])
     } finally {
-      await restore()
       harness.clock.reset()
     }
   })
