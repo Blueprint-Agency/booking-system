@@ -1,11 +1,9 @@
 "use client";
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { MAX_PACKAGE_BALANCE, typedBalance } from "@/lib/package-balance";
 import { useBusy } from "@/lib/use-busy";
 import type { ClientPackage } from "@/types";
-
-/** The most a package may hold after a staff edit, as the backend refuses past it. */
-export const MAX_PACKAGE_BALANCE = 10_000;
 
 export function PackageSetBalanceDialog({
   pkg,
@@ -22,8 +20,8 @@ export function PackageSetBalanceDialog({
   const [reason, setReason] = useState("");
   const [busy, run] = useBusy();
   const current = pkg.creditsOrSessionsRemaining ?? 0;
-  const newVal = Math.max(0, Number(balance) || 0);
-  const delta = newVal - current;
+  const newVal = typedBalance(balance);
+  const delta = newVal === null ? null : newVal - current;
   return (
     <Dialog
       open
@@ -35,7 +33,7 @@ export function PackageSetBalanceDialog({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (delta === 0 || !reason.trim()) return;
+          if (newVal === null || delta === 0 || !reason.trim()) return;
           void run(() => onSave(newVal, reason.trim()));
         }}
       >
@@ -53,7 +51,7 @@ export function PackageSetBalanceDialog({
             onChange={(e) => setBalance(e.target.value)}
           />
           <div className="text-xs text-muted">
-            Delta: {delta >= 0 ? `+${delta}` : delta}
+            Delta: {delta === null ? "—" : delta >= 0 ? `+${delta}` : delta}
           </div>
         </div>
         <div className="space-y-1.5">
@@ -72,7 +70,7 @@ export function PackageSetBalanceDialog({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={busy || delta === 0 || !reason.trim()}>
+          <Button type="submit" disabled={busy || newVal === null || delta === 0 || !reason.trim()}>
             Save
           </Button>
         </DialogFooter>
