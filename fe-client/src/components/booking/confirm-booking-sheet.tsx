@@ -58,6 +58,7 @@ export function ConfirmBookingSheet({
   booking,
   addOnRateSgd,
   onConfirm,
+  onGone,
   onClose,
 }: {
   cls: ApiClassCard;
@@ -66,6 +67,8 @@ export function ConfirmBookingSheet({
   addOnRateSgd: string | null;
   /** Book, paid by the picked package. `choices` is how many packages the sheet listed. */
   onConfirm: (clientPackageId: string, choices: number) => void;
+  /** The class is off the schedule. Keep its identity stable: the packages are read again when it changes. */
+  onGone: () => void;
   onClose: () => void;
 }) {
   const tz = useStudioZone();
@@ -88,16 +91,11 @@ export function ConfirmBookingSheet({
         setLoad({ state: "ready", packages: detail.my_packages, rule: detail.package_rule });
       } catch (err) {
         if (isCancelled()) return;
-        setLoad({
-          state: "error",
-          msg:
-            apiErrorCode(err) === ERROR_CODES.class_not_found
-              ? "This class is no longer running."
-              : "We couldn't load your packages. Please try again.",
-        });
+        if (apiErrorCode(err) === ERROR_CODES.class_not_found) onGone();
+        else setLoad({ state: "error", msg: "We couldn't load your packages. Please try again." });
       }
     },
-    [api, cls.id],
+    [api, cls.id, onGone],
   );
 
   useEffect(() => {

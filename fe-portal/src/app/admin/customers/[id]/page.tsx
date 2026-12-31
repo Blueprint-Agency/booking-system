@@ -41,14 +41,12 @@ import { PackageExpiryDialog } from "@/components/clients/package-expiry-dialog"
 import { CrossLocationDialog } from "@/components/clients/cross-location-dialog";
 import { HomeLocationDialog } from "@/components/clients/home-location-dialog";
 import { BoundInstructorDialog } from "@/components/clients/bound-instructor-dialog";
-import {
-  MAX_PACKAGE_BALANCE,
-  PackageSetBalanceDialog,
-} from "@/components/clients/package-set-balance-dialog";
+import { PackageSetBalanceDialog } from "@/components/clients/package-set-balance-dialog";
 import { RefundDialog } from "@/components/clients/refund-dialog";
 import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
 import type { PaynowPayment } from "@/lib/paynow";
-import { REFUND_REFUSALS } from "@/lib/refund-refusals";
+import { customerEditFailure } from "@/lib/customer-refusals";
+import { MAX_PACKAGE_BALANCE } from "@/lib/package-balance";
 import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
@@ -78,6 +76,7 @@ import {
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
+  unfinishedRefundSgd,
   type PaymentStanding,
   type RefundKind,
   type RefundProgress,
@@ -291,6 +290,8 @@ interface ApiOpenPurchase {
   grants_nothing: boolean;
   /** How many returns one press of Refund will put on the statement. */
   refund_payment_count: number;
+  /** What the Refund gives back. Optional: a server not yet redeployed does not send it. */
+  refund_amount_sgd?: string;
   refund_progress: RefundProgress;
 }
 
@@ -339,36 +340,6 @@ interface ApiProfile {
   /** Optional: a backend not yet redeployed does not send it. */
   paynow_pending?: PaynowPayment[];
 }
-
-/**
- * The backend's refusals for this page, in words an admin can act on. Every one
- * of them names a rule they can satisfy — which package, which member, which
- * address — and none of them re-derives the rule here: the backend decides, and
- * this only says so. Anything not listed falls back to the status code.
- */
-const REFUSALS: Record<string, string> = {
-  package_touched:
-    "A class this package paid for has already been held, so it cannot be removed. Adjust the balance or the expiry instead.",
-  package_has_live_bookings:
-    "This package still has a booking on it. Cancel that booking, then remove the package.",
-  not_complimentary:
-    "Only a free package with no sale behind it can be removed. Refund this one instead.",
-  trial_already_used: "This member has already had this kind of trial, so another can't be added.",
-  unlimited_requires_location: "An unlimited plan needs a home studio.",
-  pt_bound_requires_instructor:
-    "This PT package's sessions go to one instructor — pick who.",
-  email_in_use: "Another member of this studio already uses that email.",
-  email_unchanged: "That is already this member's email.",
-  client_blocked: "This member is blocked. Unblock them first.",
-  name_required: "A name is required.",
-  phone_required: "A phone number is required.",
-  balance_too_large: `A package can hold at most ${MAX_PACKAGE_BALANCE.toLocaleString("en-SG")} credits or sessions.`,
-  package_voided: "This package has been refunded, so it can no longer be changed.",
-  booking_attended:
-    "They have already been checked in to this class. Untick them on the roster first if that was a mistake.",
-  not_cancellable: "This booking is no longer booked — it may already have been cancelled.",
-  ...REFUND_REFUSALS,
-};
 
 /** The purchase the bell linked to (`?purchase=`): ringed so the eye lands on it. */
 const WANTED_RING = "ring-2 ring-accent ring-offset-2 ring-offset-background";
@@ -570,17 +541,7 @@ export default function ClientProfilePage({
       setOpenPurchaseRefundFor(null);
       await load();
     } catch (err) {
-      const body =
-        err instanceof ApiError && err.body && typeof err.body === "object"
-          ? (err.body as { error?: unknown; message?: unknown })
-          : {};
-      const code = body.error !== undefined ? String(body.error) : "";
-      const msg =
-        REFUSALS[code] ??
-        // A refusal the page has no sentence for may carry the server's own.
-        (body.message !== undefined ? String(body.message) : null) ??
-        (err instanceof ApiError ? `Update failed (HTTP ${err.status}).` : "Update failed.");
-      toast.error(msg);
+      toast.error(customerEditFailure(err));
     }
   }
 
@@ -1268,7 +1229,7 @@ export default function ClientProfilePage({
       {canEdit && openPurchaseRefundFor && (
         <RefundDialog
           packageName={openPurchaseRefundFor.item_name}
-          facts={{ kind: "unfinished", amountSgd: openPurchaseRefundFor.paid_sgd }}
+          facts={{ kind: "unfinished", amountSgd: unfinishedRefundSgd(openPurchaseRefundFor) }}
           notice={null}
           paymentCount={openPurchaseRefundFor.refund_payment_count}
           onConfirm={(reason) =>
@@ -1777,7 +1738,7 @@ function OpenPurchaseList({
                   onClick={() => onRefund(p)}
                   className="text-error hover:bg-error/10 hover:text-error"
                 >
-                  Refund S${p.paid_sgd}
+                  Refund S${unfinishedRefundSgd(p)}
                 </Button>
               </div>
             )}

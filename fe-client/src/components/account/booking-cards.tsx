@@ -30,9 +30,9 @@ import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BTN_CANCEL } from "@/components/ui/styles";
 import { cn } from "@/lib/utils";
 import { firstSlotAt, mayCancelPt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
+import { ptCancelFailure } from "@/lib/pt-cancel-failure";
 import {
   formatSlotRange,
-  ptCancelFailure,
   usePtSessionsApi,
   type CancelPtRequestResult,
   type RawPtRequest,
@@ -242,8 +242,8 @@ export function ClassBookingCard({
   const attended = b.check_in_state === "attended";
   // Only staff marking the member absent makes a No-show.
   const noShow = b.check_in_state === "no_show";
-  // Cancellable until it starts; inside its window it is a late cancel. One
-  // booked on ClassPass is cancelled on ClassPass.
+  // Cancellable until it starts or they check in; inside its window it is a
+  // late cancel. One booked on ClassPass is cancelled on ClassPass.
   const open = memberCanCancel(b);
   const onClassPass = !cancelled && b.source === "classpass" && canCancelClass(b.starts_at);
   const deadline = `${formatDate(tz, b.cancel_deadline)} · ${formatClassTime(tz, b.cancel_deadline)}`;
@@ -464,14 +464,26 @@ function PtCancel({
     await onCancelled(result);
   }
 
-  if (cancelError) return <span className="text-xs text-error">{cancelError}</span>;
-
   if (!confirming) {
     return (
-      <button type="button" onClick={() => setConfirming(true)} className={cn(BTN_CANCEL, "-mr-1")}>
-        <X className="h-4 w-4" aria-hidden />
-        {label}
-      </button>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        {cancelError && (
+          <span role="alert" className="min-w-0 text-xs text-error">
+            {cancelError}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setCancelError(null);
+            setConfirming(true);
+          }}
+          className={cn(BTN_CANCEL, "-mr-1")}
+        >
+          <X className="h-4 w-4" aria-hidden />
+          {label}
+        </button>
+      </div>
     );
   }
 

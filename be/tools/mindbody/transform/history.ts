@@ -141,6 +141,8 @@ export function mapHistory(input: {
   clientPackages: Row[]
   /** Their id → the sale lines whose money each carries. */
   packagesCarried: Map<string, JoinedSale[]>
+  /** Plan id → the sales of the access passes that are its Add-On, for the plan's Purchase. */
+  addOnSales: Map<string, JoinedSale[]>
   /** Live package id → the days its own purchase ran, where a holding was split into purchases. */
   packageRuns?: Map<string, { from: number; to: number }>
   /** Live package id → the past visits Mindbody took off it: its size, less what is left and what is booked ahead. */
@@ -258,7 +260,7 @@ export function mapHistory(input: {
     })
     clientPackages.push(...past.clientPackages)
     carried = past.carried
-    notes.push(...past.notes, ...heldPurchases({ clientPackages: input.clientPackages, carried: input.packagesCarried, id, book }), ...book.finish())
+    notes.push(...past.notes, ...heldPurchases({ clientPackages: input.clientPackages, carried: input.packagesCarried, addOnSales: input.addOnSales, id, book }), ...book.finish())
     purchases.push(...book.rows)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)

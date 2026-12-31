@@ -138,7 +138,8 @@ test('a sale paid two ways is one live package, and no part of it is history as 
   })
   assert.equal(ada.length, 1)
   assert.deepEqual([live[0]!.amount_paid_sgd, live[0]!.purchased_at], ['400.00', at(2026, 4, 3)])
-  assert.equal(archive.rows.purchases!.filter(p => p.source_sale_id === '9100').length, 0)
+  // One Purchase, the live package's own: no part of the sale has a second.
+  assert.deepEqual(archive.rows.purchases!.filter(p => p.source_sale_id === '9100').map(p => p.id), [live[0]!.purchase_id])
   assert.equal(expected.revenueByMonth['2026-04'], 40000, 'counted once')
 })
 

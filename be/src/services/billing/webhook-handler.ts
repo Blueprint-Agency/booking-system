@@ -24,7 +24,7 @@ import { stripePayments } from '../../db/schema/ledger'
 import { clients } from '../../db/schema/identity'
 import { and, eq, ne } from 'drizzle-orm'
 import { type RetryPolicy } from '../../lib/outbound'
-import { latestCharge, methodPatch } from './payment-methods'
+import { isRefundedInFull, latestCharge, methodPatch } from './payment-methods'
 import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
 import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
 import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
@@ -57,7 +57,7 @@ import {
   sendWorkshopPurchaseEmail,
 } from '../notifications/send-purchase-email'
 import { logger, reportError } from '../../shared/logger'
-import { ConflictError, NotFoundError } from '../../shared/errors'
+import { AppError, ConflictError, NotFoundError } from '../../shared/errors'
 
 /** The provider's own receipt for a payment (§13), off its latest charge. */
 const receiptOf = (charge: Stripe.Charge | null): { receiptUrl?: string } =>
@@ -391,24 +391,19 @@ function reportCorruptTerms(err: unknown, context: Record<string, string>): void
 }
 
 /**
- * Has the provider given this charge back in full? A **Part Refund** does not
- * count (§14): it touches no entitlement, so there is nothing to unwind.
- */
-function isRefundedInFull(charge: Stripe.Charge): boolean {
-  const captured = charge.amount_captured ?? charge.amount ?? 0
-  return captured > 0 && (charge.amount_refunded ?? 0) >= captured
-}
-
-/**
- * Give back a sale whose money arrived and whose grant was then refused. Four
+ * Give back a sale whose money arrived and whose grant was then refused. These
  * grants are refused this way:
  *  - a Trial Pass paid for on a second checkout the member opened before the
  *    first one granted (PKG-43). Eligibility is asked when checkout starts, so
  *    two can be open at once, and the one-trial index refuses the second grant;
  *  - a workshop place whose tier was removed before the payment landed (WSP-27);
  *  - a workshop place whose last seat went before the payment landed (WSP-43);
+ *  - a workshop place whose workshop was cancelled before it landed (WSP-63);
+ *  - a workshop place for a member who already holds one there, paid for on a
+ *    second checkout opened before the first one was booked (WSP-65);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
- *    second checkout opened before the first one granted (PAY-102).
+ *    second checkout opened before the first one granted (PAY-102);
+ *  - a Cross-Location Add-On for a plan refunded before the payment landed (PAY-116).
  *
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
  * the Promo Code is handed back here rather than there, and the member is told
@@ -914,7 +909,8 @@ async function deliver(
 
       // In one savepoint with the grant, as a plan's is: an Add-On refused
       // because the plan already carries one (two sessions were open at once and
-      // this one lost) leaves the Purchase as the settle found it, to be given back.
+      // this one lost), or because the plan was refunded meanwhile, leaves the
+      // Purchase as the settle found it, to be given back.
       try {
         const granted = await db.transaction(async () => {
           if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return false
@@ -926,7 +922,8 @@ async function deliver(
         if (!granted) return
       } catch (err) {
         if (takenByStudio(source.provider)) throw err
-        if (!(err instanceof ConflictError && err.code === 'cross_location_already_added')) throw err
+        const refused = ['cross_location_already_added', 'cross_location_plan_not_live']
+        if (!(err instanceof AppError && refused.includes(err.code))) throw err
         await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }
@@ -1137,10 +1134,8 @@ async function deliver(
       } catch (err) {
         reportCorruptTerms(err, { purchaseId: purchase.id, workshopTierId })
         if (takenByStudio(source.provider)) throw err
-        const gone =
-          (err instanceof NotFoundError && err.code === 'workshop_tier_not_found') ||
-          (err instanceof ConflictError && err.code === 'workshop_full')
-        if (!gone) throw err
+        const gone = ['workshop_tier_not_found', 'workshop_full', 'workshop_not_active', 'already_booked']
+        if (!(err instanceof AppError && gone.includes(err.code))) throw err
         await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }

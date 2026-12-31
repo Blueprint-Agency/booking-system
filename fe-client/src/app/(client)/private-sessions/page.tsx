@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Trash2, CheckCircle2, AlertCircle, CalendarRange } from "lucide-react";
@@ -19,7 +19,7 @@ import { usePtSessionsApi, HALF_HOUR_TIMES, formatSlotTime } from "@/lib/pt-sess
 import { ApiError } from "@/lib/api";
 import { paymentDisputedCopy, refundInProgressCopy } from "@/lib/booking-copy";
 import { reportError } from "@/lib/report-error";
-import { partnerLookupFailure } from "@/lib/partner-lookup";
+import { lookupStillWanted, partnerLookupFailure, partnerRefusal } from "@/lib/partner-lookup";
 import {
   PT_MOST_TIMES,
   ptSlotDateProblem,
@@ -111,6 +111,8 @@ export default function PrivateSessionsPage() {
 
   // Partner state (2on1 only).
   const [partnerEmail, setPartnerEmail] = useState<string>("");
+  // What the box holds now, for a lookup answering after it was edited.
+  const typedEmail = useRef("");
   const [partnerLookup, setPartnerLookup] = useState<
     | { state: "idle" }
     | { state: "found"; clientId: string; name: string }
@@ -145,6 +147,7 @@ export default function PrivateSessionsPage() {
     }
     try {
       const r = await ptApi.partnerLookup(email);
+      if (!lookupStillWanted(email, typedEmail.current)) return;
       if (r.found && r.client_id && r.name) {
         setPartnerLookup({ state: "found", clientId: r.client_id, name: r.name });
         setPartnerName("");
@@ -157,6 +160,7 @@ export default function PrivateSessionsPage() {
       // someone who may already be a member.
       const failure = partnerLookupFailure(err);
       if (failure === "failed") reportError(err, { scope: "partner-lookup" });
+      if (!lookupStillWanted(email, typedEmail.current)) return;
       setPartnerLookup({ state: failure });
     }
   }
@@ -230,7 +234,7 @@ export default function PrivateSessionsPage() {
         "One of your times is outside the days the studio takes bookings for. Please pick another date."
       );
     }
-    return refusalSentence(err) ?? "We couldn't submit your request. Please try again.";
+    return refusalSentence(err) ?? partnerRefusal(code) ?? "We couldn't submit your request. Please try again.";
   }
 
   /** Send, paid by the package picked on the sheet. */
@@ -475,6 +479,7 @@ export default function PrivateSessionsPage() {
                   type="email"
                   value={partnerEmail}
                   onChange={(e) => {
+                    typedEmail.current = e.target.value;
                     setPartnerEmail(e.target.value);
                     setPartnerLookup({ state: "idle" });
                   }}

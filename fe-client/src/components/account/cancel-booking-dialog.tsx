@@ -11,6 +11,7 @@ import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import type { CancellationPolicy } from "@/lib/cancellation-policy";
 import {
+  CHECKED_IN_CANCEL_LINE,
   classCancelNotice,
   classCancelResult,
   CLASSPASS_CANCEL_LINE,
@@ -101,6 +102,8 @@ export function CancelBookingDialog({
         outcome = { ...refused, text: "This class has already started, so it can no longer be cancelled." };
       } else if (code === ERROR_CODES.not_cancellable) {
         outcome = { ...refused, text: "This booking can no longer be cancelled." };
+      } else if (code === ERROR_CODES.booking_attended) {
+        outcome = { ...refused, text: CHECKED_IN_CANCEL_LINE };
       } else if (code === ERROR_CODES.classpass_booking_cancel_on_classpass) {
         outcome = { ...refused, stale: false, text: CLASSPASS_CANCEL_LINE };
       } else {

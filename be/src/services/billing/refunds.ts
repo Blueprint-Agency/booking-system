@@ -70,6 +70,7 @@ import {
   type RefundProgress,
 } from './balance'
 import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
+import { isRefundedInFull } from './payment-methods'
 import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
   markPurchaseAbandoned,
@@ -239,9 +240,16 @@ export async function refundStatesFor(
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       amountSgd: paidElsewhere ? elsewhereSgd : lessParts(r.amountPaidSgd, h),
-      // An old sale's total never had an Add-On in it: the one on the plan came after.
+      // An old sale's total says whether the Add-On was in it: one that covers the plan alone had none.
       addOnIncluded:
-        r.crossLocationPaidSgd == null ? null : !separateAddOns.has(r.id) && !(paidElsewhere && r.purchaseId !== null),
+        r.crossLocationPaidSgd == null
+          ? null
+          : !separateAddOns.has(r.id) &&
+            !(
+              paidElsewhere &&
+              r.purchaseTotalSgd !== null &&
+              toCents(r.purchaseTotalSgd) < toCents(r.packagePaidSgd) + toCents(r.crossLocationPaidSgd)
+            ),
       upcomingBookingCount: upcoming.get(r.id) ?? 0,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
       byHand: paidElsewhere || (h?.byHand ?? false),
@@ -1102,6 +1110,31 @@ export async function refundAtProvider(
 }
 
 /**
+ * When the provider returned a payment it has just refused to refund as
+ * `charge_already_refunded`, or null where the refusal was for anything else,
+ * or the charge itself does not say all of it went back.
+ */
+async function alreadyReturnedAt(tenantId: string, payment: PurchasePayment, refusal: unknown): Promise<Date | null> {
+  if ((refusal as { code?: unknown } | null)?.code !== 'charge_already_refunded') return null
+  try {
+    const stripe = await stripeForProviderAccount(tenantId, payment.providerAccountId)
+    const intent = await outbound('stripe', 'paymentIntents.retrieve', () =>
+      stripe.paymentIntents.retrieve(payment.paymentIntentId, { expand: ['latest_charge.refunds'] }),
+    )
+    const charge = intent.latest_charge
+    if (typeof charge !== 'object' || charge === null || !isRefundedInFull(charge)) return null
+    const last = Math.max(0, ...(charge.refunds?.data ?? []).map(r => r.created))
+    return last > 0 ? new Date(last * 1000) : new Date()
+  } catch (err) {
+    reportError(err, 'could not confirm a payment the provider says is already refunded', {
+      scope: 'refunds',
+      paymentIntentId: payment.paymentIntentId,
+    })
+    return null
+  }
+}
+
+/**
  * What one press of a Refund button did at the provider.
  *
  * `complete` is false when the provider refused a payment after taking an
@@ -1163,6 +1196,11 @@ async function returnEveryPayment(
   // second payment would leave the first already returned — a Refund half-done
   // on purpose. The admin is told where it can be issued instead.
   if (toReturn.some(p => p.provider === 'stripe' && p.providerAccountId == null)) throw paymentOnPlatformAccount()
+  // The same for one on an account the studio has replaced, or when it has none:
+  // asking for each payment's client is asking whether it can be reached.
+  for (const p of toReturn) {
+    if (!takenByStudio(p.provider)) await stripeForProviderAccount(tenantId, p.providerAccountId)
+  }
 
   // Nor can one whose Dispute is open, which the provider refuses to refund: the
   // bank is already deciding who has it. An inquiry (`warning_…`) is not that yet,
@@ -1186,6 +1224,15 @@ async function returnEveryPayment(
     try {
       await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId, payment.refundReversals.length)
     } catch (err) {
+      // Back already, by a refund whose `charge.refunded` never reached us: no
+      // other will come, so what it would have run runs now (RFD-79).
+      const returnedAt = await alreadyReturnedAt(tenantId, payment, err)
+      if (returnedAt) {
+        await stampRefundRequested(tenantId, payment.paymentIntentId)
+        await unwindRefundForTenant(payment.paymentIntentId, { at: returnedAt })
+        paymentIntentIds.push(payment.paymentIntentId)
+        continue
+      }
       if (alreadyAsked + paymentIntentIds.length === 0) throw err
       reportError(err, 'refund stopped part-way — some payments returned, some not', {
         scope: 'refunds',

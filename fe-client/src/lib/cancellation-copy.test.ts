@@ -113,6 +113,13 @@ test("ACC-33 a cancelled class's overlay says who cancelled it", () => {
   assert.equal(cancelledStanding("studio"), "The studio cancelled this booking");
 });
 
+test("CXL-90 a member already checked in is offered no cancel, which the server would refuse", () => {
+  const now = Date.parse("2026-09-18T00:00:00Z");
+  const upcoming = { state: "confirmed" as const, starts_at: "2026-09-18T00:10:00Z" };
+  assert.equal(memberCanCancel({ ...upcoming, check_in_state: "attended" }, now), false);
+  assert.equal(memberCanCancel({ ...upcoming, check_in_state: "pending" }, now), true);
+});
+
 test("CPS-99 a ClassPass booking offers the member no cancel here, and says to cancel it on ClassPass", () => {
   const now = Date.parse("2026-09-18T00:00:00Z");
   const upcoming = { state: "confirmed" as const, starts_at: "2026-09-18T05:30:00Z" };

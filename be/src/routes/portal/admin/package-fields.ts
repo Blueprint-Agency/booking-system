@@ -6,8 +6,9 @@ import { editedPriceField } from '../../../shared/sale-price'
 import { endsAfterStart } from '../parse'
 
 /**
- * The fields a class package and a PT package share, each with the sentence
- * `explainInvalid` hands an admin when it is refused.
+ * The fields a class package and a PT package share, and the Promotions a
+ * workshop shares with them, each with the sentence `explainInvalid` hands an
+ * admin when it is refused.
  */
 
 export const nameField = z
@@ -50,6 +51,12 @@ export const promotionInputSchema = z
   })
   // The database refuses an end that is not after the start; the form is told which end, in a sentence, instead.
   .refine(endsAfterStart, { message: PROMOTION_ORDER_MESSAGE, path: ['ends_at'] })
+  // Nor does it take one without the number its kind is for.
+  .refine(p => p.kind !== 'percent' || p.percent_off != null, { message: PERCENT_MESSAGE, path: ['percent_off'] })
+  .refine(p => p.kind !== 'special_price' || p.special_price_sgd != null, {
+    message: 'A special-price promotion needs its price.',
+    path: ['special_price_sgd'],
+  })
 
 export const promotionsField = z.array(promotionInputSchema, { message: 'Promotions are a list.' })
 

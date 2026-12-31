@@ -660,10 +660,9 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   `source_sale_id` names each (`9100 + 9101`), and its method is all of theirs together, or none where
   the Sales report is missing one. One with no sale found has no Purchase and no method, and the
   preflight counts those with their money.
-- **An Add-On is not in its plan's Purchase**, whichever sale its pass was on. Finance lists it as
-  before, at its own amount, but shows it paid the way the plan was. **Mark as refunded…** on such a
-  plan offers the plan's price alone, says the Add-On is not refunded, and Finance then tags the
-  Add-On's line Refunded with the plan's though no money of it went back. The preflight counts these plans.
+- **An Add-On is in its plan's Purchase**, whichever sale its pass was on: the Purchase's total is both,
+  it names both sales, and its method is both of theirs together. Finance lists the Add-On as before, at
+  its own amount. **Mark as refunded…** on such a plan offers both and says so. The preflight counts these plans.
 - **How it was paid** comes from the Sales report (section 2): the Purchase's `offline_method` is
   the platform method the config's `paymentMethods` table files the Mindbody label under, and
   `offline_method_label` is the label as Mindbody wrote it. Finance shows both ("PayNow (Misc.

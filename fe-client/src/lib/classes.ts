@@ -20,7 +20,7 @@ export interface ApiClassLocation {
   gmaps_url: string | null;
 }
 
-/** An instructor as a class names them: `photo_url` is their Profile picture, or null for initials. */
+/** An instructor as a class names them: `photo_url` is their Profile picture, or null, when only their name is shown. */
 export interface ApiInstructorRef {
   id: string;
   name: string;

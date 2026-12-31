@@ -1137,14 +1137,14 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.equal(afterJane.totals.refunds_sgd! - all.totals.refunds_sgd!, 250)
     assert.equal(afterJane.totals.gross_sgd, all.totals.gross_sgd, 'the sale stays in the month it was made')
 
-    // A plan's Refund is the plan's price. Its Add-On is said not to go back, and its amount stands.
+    // A plan's Refund is the plan and its Add-On together, and says so.
     const rickId = await idOf('rick.roe@example.test')
     const rick = await studio.member('rick.roe@example.test')
     const plan = (await rick.packages()).find(p => p.cross_location_paid_sgd !== null)!
-    assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1700.00', false])
+    assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1820.00', true])
     await send(`/api/v1/portal/admin/clients/${rickId}/packages/${plan.id}/refund`, { reason: 'Moving away' })
     const afterRick = await finance()
-    assert.equal(afterRick.totals.refunds_sgd! - afterJane.totals.refunds_sgd!, 1700)
+    assert.equal(afterRick.totals.refunds_sgd! - afterJane.totals.refunds_sgd!, 1820)
     assert.deepEqual(afterRick.rows.filter(r => r.kind === 'addon' && r.user_name === 'Rick Roe').map(r => r.paid_sgd), [120])
     assert.equal(afterRick.totals.gross_sgd, all.totals.gross_sgd)
   })

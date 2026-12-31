@@ -451,6 +451,7 @@ function openPurchaseView(p: OpenPurchaseView) {
     created_at: p.createdAt,
     grants_nothing: true,
     refund_payment_count: p.paymentCount,
+    refund_amount_sgd: p.refundSgd,
     refund_progress: p.refundProgress,
   }
 }

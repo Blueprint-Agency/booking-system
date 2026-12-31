@@ -36,6 +36,15 @@ export function methodPatch(charge: Stripe.Charge | string | null | undefined): 
 }
 
 /**
+ * Has the provider given this charge back in full? A **Part Refund** does not
+ * count (§14): it touches no entitlement, so there is nothing to unwind.
+ */
+export function isRefundedInFull(charge: Stripe.Charge): boolean {
+  const captured = charge.amount_captured ?? charge.amount ?? 0
+  return captured > 0 && (charge.amount_refunded ?? 0) >= captured
+}
+
+/**
  * The intent's latest charge, from the account the intent lives on. An
  * intent recorded against no account was taken on the platform's former
  * account, which no key reaches any more, so it comes back null too.

@@ -139,41 +139,49 @@ export async function updateTier(
   tierId: string,
   patch: UpdateTierInput,
 ): Promise<TierWithDays> {
-  await ensureWorkshop(tenantId, workshopId)
-  const [existing] = await db
-    .select()
-    .from(workshopTiers)
-    .where(
-      and(
-        eq(workshopTiers.tenantId, tenantId),
-        eq(workshopTiers.id, tierId),
-        eq(workshopTiers.workshopId, workshopId),
-      ),
-    )
-    .limit(1)
-  if (!existing) throw new NotFoundError('workshop_tier_not_found')
-  assertChargeablePrice(patch.regularPriceSgd, existing.regularPriceSgd)
-  assertChargeablePrice(patch.earlyBirdPriceSgd, existing.earlyBirdPriceSgd)
-
-  if (patch.dayIds) await ensureDaysBelong(tenantId, workshopId, patch.dayIds)
-
   await db.transaction(async tx => {
-    await tx
-      .update(workshopTiers)
-      .set({
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.description !== undefined ? { description: patch.description } : {}),
-        ...(patch.regularPriceSgd !== undefined ? { regularPriceSgd: patch.regularPriceSgd } : {}),
-        ...(patch.earlyBirdPriceSgd !== undefined
-          ? { earlyBirdPriceSgd: patch.earlyBirdPriceSgd }
-          : {}),
-        ...(patch.earlyBirdQuota !== undefined ? { earlyBirdQuota: patch.earlyBirdQuota } : {}),
-        ...(patch.earlyBirdCutoffAt !== undefined
-          ? { earlyBirdCutoffAt: patch.earlyBirdCutoffAt }
-          : {}),
-        ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
-      })
-      .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, tierId)))
+    // Locked, as `deleteTier` locks it: a sale waits for this edit or is seen by it.
+    await ensureWorkshop(tenantId, workshopId, { lock: true })
+    const [existing] = await tx
+      .select()
+      .from(workshopTiers)
+      .where(
+        and(
+          eq(workshopTiers.tenantId, tenantId),
+          eq(workshopTiers.id, tierId),
+          eq(workshopTiers.workshopId, workshopId),
+        ),
+      )
+      .limit(1)
+    if (!existing) throw new NotFoundError('workshop_tier_not_found')
+    assertChargeablePrice(patch.regularPriceSgd, existing.regularPriceSgd)
+    assertChargeablePrice(patch.earlyBirdPriceSgd, existing.earlyBirdPriceSgd)
+
+    if (patch.dayIds) {
+      await ensureDaysBelong(tenantId, workshopId, patch.dayIds)
+      await refuseDayRemovalOnceSold(tenantId, tierId, patch.dayIds)
+    }
+
+    const changes = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.regularPriceSgd !== undefined ? { regularPriceSgd: patch.regularPriceSgd } : {}),
+      ...(patch.earlyBirdPriceSgd !== undefined
+        ? { earlyBirdPriceSgd: patch.earlyBirdPriceSgd }
+        : {}),
+      ...(patch.earlyBirdQuota !== undefined ? { earlyBirdQuota: patch.earlyBirdQuota } : {}),
+      ...(patch.earlyBirdCutoffAt !== undefined
+        ? { earlyBirdCutoffAt: patch.earlyBirdCutoffAt }
+        : {}),
+      ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
+    }
+    // An empty UPDATE is an error, and an edit may name only the tier's days.
+    if (Object.keys(changes).length > 0) {
+      await tx
+        .update(workshopTiers)
+        .set(changes)
+        .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, tierId)))
+    }
 
     if (patch.dayIds) {
       await tx
@@ -197,6 +205,53 @@ export async function updateTier(
   )
   if (!refreshed) throw new NotFoundError('workshop_tier_not_found')
   return refreshed
+}
+
+/**
+ * A ticket is for the days its tier covers, so none is taken off a tier someone
+ * holds a place on, or may still pay for one. Runs under the workshop row's lock.
+ */
+async function refuseDayRemovalOnceSold(tenantId: string, tierId: string, dayIds: string[]): Promise<void> {
+  const kept = new Set(dayIds.map(id => id.toLowerCase()))
+  const covered = await db
+    .select({ dayId: workshopTierDays.workshopDayId })
+    .from(workshopTierDays)
+    .where(and(eq(workshopTierDays.tenantId, tenantId), eq(workshopTierDays.workshopTierId, tierId)))
+  if (covered.every(d => kept.has(d.dayId))) return
+
+  const [booked] = await db
+    .select({ confirmed: count() })
+    .from(bookings)
+    .where(
+      and(eq(bookings.tenantId, tenantId), eq(bookings.workshopTierId, tierId), eq(bookings.state, 'confirmed')),
+    )
+  refuseConfirmedBookings(Number(booked?.confirmed ?? 0), "a day can't be taken off it")
+  await refuseOpenPurchases(tenantId, tierId, "a day can't be taken off it")
+}
+
+function refuseConfirmedBookings(n: number, consequence: string): void {
+  if (n === 0) return
+  throw new ConflictError('workshop_tier_has_bookings', {
+    bookings: n,
+    message: `This tier has ${n} confirmed booking${n === 1 ? '' : 's'}, so ${consequence}.`,
+  })
+}
+
+/** Refused while a member can still pay for the tier: that payment books the tier as it was sold. */
+async function refuseOpenPurchases(tenantId: string, tierId: string, consequence: string): Promise<void> {
+  const { unpaid, partPaid, paynow } = await payableSalesOfWorkshopTier(tenantId, tierId)
+  const unfinished = unpaid + partPaid + paynow
+  if (unfinished === 0) return
+  const clears =
+    partPaid > 0
+      ? 'A part-paid purchase holds it until it is paid in full or refunded.'
+      : paynow > 0
+        ? 'A PayNow payment holds it until you confirm it or mark it as not received.'
+        : 'The hold clears within a day if the member does not pay.'
+  throw new ConflictError('workshop_tier_has_open_purchases', {
+    purchases: unfinished,
+    message: `This tier has ${unfinished} unfinished purchase${unfinished === 1 ? '' : 's'} a member can still pay, so ${consequence}. ${clears}`,
+  })
 }
 
 /**
@@ -255,13 +310,7 @@ export async function deleteTier(
       })
       .from(bookings)
       .where(and(eq(bookings.tenantId, tenantId), eq(bookings.workshopTierId, tierId)))
-    const n = Number(booked?.confirmed ?? 0)
-    if (n > 0) {
-      throw new ConflictError('workshop_tier_has_bookings', {
-        bookings: n,
-        message: `This tier has ${n} confirmed booking${n === 1 ? '' : 's'}, so it can't be removed.`,
-      })
-    }
+    refuseConfirmedBookings(Number(booked?.confirmed ?? 0), "it can't be removed")
     const past = Number(booked?.past ?? 0)
     if (past > 0) {
       throw new ConflictError('workshop_tier_has_booking_history', {
@@ -270,20 +319,7 @@ export async function deleteTier(
       })
     }
 
-    const { unpaid, partPaid, paynow } = await payableSalesOfWorkshopTier(tenantId, tierId)
-    const unfinished = unpaid + partPaid + paynow
-    if (unfinished > 0) {
-      const clears =
-        partPaid > 0
-          ? 'A part-paid purchase holds it until it is paid in full or refunded.'
-          : paynow > 0
-            ? 'A PayNow payment holds it until you confirm it or mark it as not received.'
-            : 'The hold clears within a day if the member does not pay.'
-      throw new ConflictError('workshop_tier_has_open_purchases', {
-        purchases: unfinished,
-        message: `This tier has ${unfinished} unfinished purchase${unfinished === 1 ? '' : 's'} a member can still pay, so it can't be removed. ${clears}`,
-      })
-    }
+    await refuseOpenPurchases(tenantId, tierId, "it can't be removed")
 
     await db
       .delete(workshopTierDays)

@@ -722,6 +722,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         ensurePtType,
         clientPackages: packages.clientPackages,
         packagesCarried: packages.carried,
+        addOnSales: packages.addOnSales,
         packageRuns: packages.runs,
         packageUsed: usedBefore(packages, schedule.bookings),
         workshopOptions,

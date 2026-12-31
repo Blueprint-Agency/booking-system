@@ -16,6 +16,7 @@ import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 // definition, shared with ./tiers.ts.
 import { getWorkshop as ensureWorkshop } from './publish'
 import { readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { confirmedPlacesByDay } from './capacity'
 import { claimWorkshop, refuseLeave } from './leave'
 import { tellingAttendees } from './tell-attendees'
 
@@ -123,6 +124,7 @@ export function editDay(
 ): Promise<WorkshopDayRow> {
   return tellingAttendees(tenantId, workshopId, () =>
     db.transaction(async tx => {
+      await ensureWorkshop(tenantId, workshopId, { lock: true })
       const before = await claimWorkshop(tx, tenantId, workshopId, { roomIds: patch.roomId ? [patch.roomId] : [] })
       const day = await updateDay(tenantId, workshopId, dayId, patch, actorStaffId)
       await refuseLeave(tx, tenantId, workshopId, before)
@@ -131,7 +133,11 @@ export function editDay(
   )
 }
 
-/** A day as part of a save that tells the ticket holders itself; on its own, `editDay`. */
+/**
+ * A day as part of a save that tells the ticket holders itself; on its own,
+ * `editDay`. Both hold the workshop row, which every sale of a place waits for,
+ * so the places counted here are the places booked.
+ */
 export async function updateDay(
   tenantId: string,
   workshopId: string,
@@ -187,6 +193,19 @@ export async function updateDay(
     capacityWaitlist: patch.capacityWaitlist ?? existing.capacityWaitlist,
     capacityBuffer: patch.capacityBuffer ?? existing.capacityBuffer,
   })
+  // Only a lower figure is asked about: a save re-sends every day's, and one already oversold must stay editable.
+  if (patch.capacityOnline !== undefined && patch.capacityOnline < existing.capacityOnline) {
+    const confirmed = (await confirmedPlacesByDay(tenantId, [existing.id])).get(existing.id) ?? 0
+    if (patch.capacityOnline < confirmed) {
+      throw new ConflictError('capacity_below_bookings', {
+        confirmed,
+        message: `This workshop day has ${confirmed} confirmed booking${confirmed === 1 ? '' : 's'}, so its online places can't go below that.`,
+      })
+    }
+  }
+
+  // An empty UPDATE is an error, and the day is as it should be.
+  if (Object.values(patch).every(v => v === undefined)) return existing
 
   // Re-run room validation when the room, start, or end changes.
   const nextRoomId = patch.roomId ?? existing.roomId

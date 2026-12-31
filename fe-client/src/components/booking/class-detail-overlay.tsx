@@ -290,7 +290,8 @@ function InstructorLine({ instructor }: { instructor: ApiInstructorRef }) {
       <Avatar
         name={instructor.name}
         photoUrl={instructor.photo_url}
-        className="h-8 w-8 bg-ink/[0.08] text-[11px] text-ink/60"
+        photoOnly
+        className="h-8 w-8 bg-ink/[0.08]"
       />
       <span className="min-w-0 break-words">{instructor.name}</span>
     </span>

@@ -33,6 +33,15 @@ export function isEnded(w: WorkshopTiming, nowMs: number): boolean {
   return last !== null && last < nowMs;
 }
 
+/** What a workshop's page says in place of Book once it is off sale; null while it can be booked. */
+export function workshopClosed(
+  w: WorkshopTiming & { lifecycle: "active" | "cancelled" },
+  nowMs: number,
+): "Workshop Cancelled" | "Workshop Ended" | null {
+  if (w.lifecycle === "cancelled") return "Workshop Cancelled";
+  return isEnded(w, nowMs) ? "Workshop Ended" : null;
+}
+
 export function isHappeningNow(w: WorkshopTiming, nowMs: number): boolean {
   if (!w.starts_at || isEnded(w, nowMs)) return false;
   return new Date(w.starts_at).getTime() <= nowMs;

@@ -387,16 +387,16 @@ export type PurchaseBook = ReturnType<typeof purchaseBook>
  * that was found, written on the package (`purchase_id`) as a past one's is, so
  * Finance shows how it was paid. One given free, or with no sale found, has none.
  *
- * Its total is what the package says was paid: that is what Finance shows sold,
- * and what a Refund by hand gives back. A Cross-Location Add-On is not in it: the
- * platform reads an old sale's total as the plan alone (`refundStatesFor`), and
- * its pass is its own line in Mindbody. Finance lists it off the plan as before,
- * and has nowhere to keep how it was paid but the plan's Purchase, so the
- * preflight counts them.
+ * Its total is what the package says was paid, and its Cross-Location Add-On
+ * with it: that is what Finance shows sold, and what a Refund by hand gives back
+ * (`refundStatesFor`). The Add-On's own sale is named beside the plan's, and how
+ * both were paid is how the Purchase was.
  */
 export function heldPurchases(input: {
   clientPackages: Row[]
   carried: Map<string, JoinedSale[]>
+  /** Plan id → the sales of the access passes that are its Add-On. */
+  addOnSales: Map<string, JoinedSale[]>
   id: (kind: string, key: string) => string
   book: PurchaseBook
 }): string[] {
@@ -415,7 +415,9 @@ export function heldPurchases(input: {
       noSale.cents += paid
       continue
     }
-    const saleIds = [...new Set(sales.sort((a, b) => bySale(a.sale, b.sale)).map(j => j.sale.saleId))]
+    const addOn = cents(row.cross_location_paid_sgd)
+    const passSales = addOn > 0 ? (input.addOnSales.get(String(row.id)) ?? []).filter(j => j.sale.total > 0) : []
+    const idsOf = (joined: JoinedSale[]) => [...new Set([...joined].sort((a, b) => bySale(a.sale, b.sale)).map(j => j.sale.saleId))]
     // By the package's own id, under a prefix no past one's key has.
     const purchaseId = input.id('purchase', `held/${String(row.id)}`)
     row.purchase_id = purchaseId
@@ -424,18 +426,18 @@ export function heldPurchases(input: {
       id: purchaseId,
       clientId: row.client_id,
       kind: row.kind,
-      total: money(paid / 100),
+      total: money((paid + addOn) / 100),
       soldAt: row.purchased_at,
       // A returned sale is never a live holding (`JoinedSales.refunded`).
       refundedAt: null,
-      saleIds,
+      saleIds: idsOf([...sales, ...passSales]),
     })
     written++
-    if (saleIds.length > 1) several++
+    if (idsOf(sales).length > 1) several++
     if (cents(sales.reduce((sum, j) => sum + j.sale.total, 0)) !== paid) differs++
-    if (cents(row.cross_location_paid_sgd) > 0) {
+    if (addOn > 0) {
       addOns.n++
-      addOns.cents += cents(row.cross_location_paid_sgd)
+      addOns.cents += addOn
     }
   }
   const notes: string[] = []
@@ -447,7 +449,7 @@ export function heldPurchases(input: {
   if (differs > 0) notes.push(`packages: ${differs} purchase(s) are for what the package says was paid, which is not what its sale(s) come to: the comparison with the Sales report names each`)
   if (addOns.n > 0) {
     notes.push(
-      `packages: ${addOns.n} plan(s) with a purchase carry an Add-On, ${money(addOns.cents / 100)} in all: the purchase is the plan alone, so Mark as refunded gives back the plan's price and not the Add-On's, and Finance shows the Add-On paid the way the plan was`,
+      `packages: ${addOns.n} plan(s) with a purchase carry an Add-On, ${money(addOns.cents / 100)} in all: the purchase is the plan and its Add-On together, so Mark as refunded gives back both`,
     )
   }
   return notes

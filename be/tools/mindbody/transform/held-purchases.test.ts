@@ -178,7 +178,7 @@ test('a Purchase is for what the package says was paid, where its sale says anot
   assert.ok(preflight.schedule.some(n => /^packages: 1 purchase\(s\) are for what the package says was paid/.test(n)), preflight.schedule.join(' | '))
 })
 
-test('a plan s Purchase is the plan alone: its Add-On stays on the plan, and is counted', async () => {
+test('a plan s Purchase is the plan and its Add-On together, naming both sales, and is counted', async () => {
   const { archive, live, bought: purchases, preflight } = await adas({
     sales: [sale('9100', MARCH, 1500, PLAN), sale('9101', JUNE, 240, PASS)],
     optionSales: [bought(MARCH, 1500, PLAN, unlimited), bought(JUNE, 240, PASS, unlimited)],
@@ -186,8 +186,8 @@ test('a plan s Purchase is the plan alone: its Add-On stays on the plan, and is 
     saleMethods: [paidBy('9100', 'Cash', 1500), paidBy('9101', 'Misc. (PayNow QR)', 240)],
   })
   assert.deepEqual(live.map(p => [p.amount_paid_sgd, p.cross_location_paid_sgd]), [['1500.00', '240.00']])
-  assert.deepEqual(purchases.map(p => [p!.source_sale_id, p!.total_sgd, p!.offline_method_label]), [['9100', '1500.00', 'Cash']])
-  assert.ok(!(archive.rows.purchases as Row[]).some(p => String(p.source_sale_id).includes('9101')), 'the pass is no Purchase of its own')
+  assert.deepEqual(purchases.map(p => [p!.source_sale_id, p!.total_sgd, p!.offline_method_label]), [['9100 + 9101', '1740.00', 'Cash + Misc. (PayNow QR)']])
+  assert.ok(!(archive.rows.purchases as Row[]).some(p => p.source_sale_id === '9101'), 'the pass is no Purchase of its own')
   // Hers, and Rick's at 120.00 in the fixture.
   const counted = preflight.schedule.filter(n => /with a purchase carry an Add-On/.test(n))
   assert.equal(counted.length, 1)

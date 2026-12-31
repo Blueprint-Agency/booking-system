@@ -267,6 +267,7 @@ export const ERROR_CODES = {
   password_too_short: 'password_too_short',
   pay_changed: 'pay_changed',
   payment_on_platform_account: 'payment_on_platform_account',
+  payment_on_replaced_account: 'payment_on_replaced_account',
   payments_not_configured: 'payments_not_configured',
   paynow_card_only: 'paynow_card_only',
   paynow_incomplete: 'paynow_incomplete',

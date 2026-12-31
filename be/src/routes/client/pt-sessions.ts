@@ -6,14 +6,20 @@ import { cancelPtRequest } from '../../services/pt-sessions/cancel'
 import { listClientPtRequests, lookupPartnerByEmail } from '../../services/pt-sessions/list'
 import { tenantId } from '../../middleware/tenant'
 import { plainDate } from '../../shared/plain-date'
+import { explainInvalid } from '../explain-invalid'
+
+const TIME_MESSAGE = 'A proposed time must be a time of day like 09:00.'
+const time = (pattern: RegExp) => z.string({ message: TIME_MESSAGE }).regex(pattern, TIME_MESSAGE)
 
 const slotSchema = z.object({
   proposedDate: plainDate('A proposed date'),
-  startTime: z.string().regex(/^\d{2}:\d{2}$/),
+  startTime: time(/^([01]\d|2[0-3]):[0-5]\d$/),
   // Retired: members propose a start time only. Still accepted so an app
-  // loaded before the change can submit.
-  endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  // loaded before the change can submit, midnight at the day's end included.
+  endTime: time(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/).optional(),
 })
+
+const requestIdParam = z.object({ id: z.string().uuid('That is not the id of a private session request.') })
 
 const requestSchema = z.object({
   // Null or absent means "any class type".
@@ -31,6 +37,8 @@ const requestSchema = z.object({
     ])
     .optional(),
 })
+
+const explainRequest = explainInvalid('That private session request is not valid.')
 
 function serializeRequest(r: Awaited<ReturnType<typeof listClientPtRequests>>[number]) {
   return {
@@ -88,7 +96,7 @@ const app = new Hono()
     const r = await lookupPartnerByEmail(tenantId(c), email, c.get('clientId'))
     return c.json({ found: r.found, client_id: r.clientId ?? null, name: r.name ?? null })
   })
-  .post('/request', zValidator('json', requestSchema), async c => {
+  .post('/request', zValidator('json', requestSchema, explainRequest), async c => {
     const body = c.req.valid('json')
     const { ptRequestId } = await submitPtRequest(tenantId(c), {
       clientId: c.get('clientId'),
@@ -96,9 +104,9 @@ const app = new Hono()
     })
     return c.json({ pt_request_id: ptRequestId }, 201)
   })
-  .post('/:id/cancel', async c => {
+  .post('/:id/cancel', zValidator('param', requestIdParam, explainRequest), async c => {
     const result = await cancelPtRequest(tenantId(c), {
-      ptRequestId: c.req.param('id'),
+      ptRequestId: c.req.valid('param').id,
       source: 'client',
       clientId: c.get('clientId'),
     })

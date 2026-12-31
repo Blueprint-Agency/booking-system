@@ -18,6 +18,7 @@ import {
   bookingCancelLine,
   canCancelClass,
   cancelledStanding,
+  CHECKED_IN_CANCEL_LINE,
   CLASSPASS_CANCEL_LINE,
   memberCanCancel,
 } from "@/lib/cancellation-copy";
@@ -91,7 +92,8 @@ export function BookedClassOverlay({
 
   const cancelled = b.state === "cancelled";
   const open = !cancelled && canCancelClass(b.starts_at);
-  // One booked on ClassPass is cancelled on ClassPass, not here.
+  // One booked on ClassPass is cancelled on ClassPass, not here, and one they
+  // are checked in to not at all.
   const cancellable = memberCanCancel(b);
   const live = !cancelled && (open || ongoing);
   const state = standing(b, ongoing);
@@ -206,7 +208,11 @@ export function BookedClassOverlay({
               )}
               {open && (
                 <Fact icon={<Hourglass />} label="Cancellation">
-                  {cancellable ? bookingCancelLine(b, deadline) : CLASSPASS_CANCEL_LINE}
+                  {cancellable
+                    ? bookingCancelLine(b, deadline)
+                    : b.source === "classpass"
+                      ? CLASSPASS_CANCEL_LINE
+                      : CHECKED_IN_CANCEL_LINE}
                 </Fact>
               )}
               {cancelled && b.outcome_line && (
