@@ -403,12 +403,19 @@ export function heldPurchases(input: {
   const cents = (v: unknown) => Math.round(Number(v ?? 0) * 100)
   const noSale = { n: 0, cents: 0 }
   const addOns = { n: 0, cents: 0 }
+  const freeWithAddOn = { n: 0, cents: 0 }
   let written = 0
   let several = 0
   let differs = 0
   for (const row of input.clientPackages) {
     const paid = cents(row.amount_paid_sgd)
-    if (row.complimentary === true || paid <= 0) continue
+    if (row.complimentary === true || paid <= 0) {
+      if (cents(row.cross_location_paid_sgd) > 0) {
+        freeWithAddOn.n++
+        freeWithAddOn.cents += cents(row.cross_location_paid_sgd)
+      }
+      continue
+    }
     const sales = (input.carried.get(String(row.id)) ?? []).filter(j => j.sale.total > 0)
     if (sales.length === 0) {
       noSale.n++
@@ -447,6 +454,9 @@ export function heldPurchases(input: {
   }
   if (several > 0) notes.push(`packages: ${several} purchase(s) are of several Mindbody sales, which Mindbody shows as one holding: each names every sale number`)
   if (differs > 0) notes.push(`packages: ${differs} purchase(s) are for what the package says was paid, which is not what its sale(s) come to: the comparison with the Sales report names each`)
+  if (freeWithAddOn.n > 0) {
+    notes.push(`packages: ${freeWithAddOn.n} plan(s) given free carry a paid Add-On, ${money(freeWithAddOn.cents / 100)} in all: they have no purchase, so no payment method, and cannot be marked refunded`)
+  }
   if (addOns.n > 0) {
     notes.push(
       `packages: ${addOns.n} plan(s) with a purchase carry an Add-On, ${money(addOns.cents / 100)} in all: the purchase is the plan and its Add-On together, so Mark as refunded gives back both`,

@@ -1127,6 +1127,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
       return [c.refundable, c.paid_elsewhere, c.refund_by_hand, c.refund_amount_sgd, c.refund_includes_add_on]
     }
     assert.deepEqual(await offer(janeId, pack.id), [true, true, true, '250.00', null])
+    assert.equal((await card(janeId, pack.id)).paid_online, false, 'paid for in Mindbody, not here')
     await send(`/api/v1/portal/admin/clients/${janeId}/packages/${pack.id}/refund`, { reason: 'Moving away' })
     assert.equal((await card(janeId, pack.id)).voided, true)
     const [seat] = await harness.db.select({ state: schema.bookings.state }).from(schema.bookings).where(eq(schema.bookings.id, booked))
@@ -1142,6 +1143,11 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     const rick = await studio.member('rick.roe@example.test')
     const plan = (await rick.packages()).find(p => p.cross_location_paid_sgd !== null)!
     assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1820.00', true])
+    // Staff correcting what the Add-On cost changes neither what was charged nor what goes back.
+    for (const corrected of ['300.00', '100.00']) {
+      await harness.db.update(schema.clientPackages).set({ crossLocationPaidSgd: corrected }).where(eq(schema.clientPackages.id, plan.id))
+      assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1820.00', true])
+    }
     await send(`/api/v1/portal/admin/clients/${rickId}/packages/${plan.id}/refund`, { reason: 'Moving away' })
     const afterRick = await finance()
     assert.equal(afterRick.totals.refunds_sgd! - afterJane.totals.refunds_sgd!, 1820)

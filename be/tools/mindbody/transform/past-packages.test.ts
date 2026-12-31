@@ -103,6 +103,17 @@ test('two packs of one option running at once each take the visits Mindbody took
   for (const p of packages) assert.ok(!history(p.id).some(m => m.cause === 'opening'), 'each accounts for itself')
 })
 
+test('a pack renewed before it ended takes only its own visits, and the rest are on the one still held', async () => {
+  const { packages, seats, history } = await adas({
+    sales: [sold('9001', day(2026, 3, 1), 200, TEN), sold('9002', day(2026, 4, 1), 200, TEN)],
+    // The first has 8 left as Mindbody has it, so 2 came off it; the second is held, 3 used.
+    optionSales: [registered(TEN, day(2026, 3, 1), day(2026, 6, 30), 200, 8), registered(TEN, day(2026, 4, 1), day(2090, 7, 1), 200, 7)],
+    visits: [[2, 3, TEN], [9, 3, TEN], [5, 4, TEN], [8, 4, TEN], [12, 4, TEN]],
+  })
+  assert.deepEqual(packages.map(p => [p.active, p.credits_or_sessions_remaining, seats.filter(b => b.client_package_id === p.id).length]), [[false, 8, 2], [true, 7, 3]])
+  for (const p of packages) assert.ok(!history(p.id).some(m => m.cause === 'opening'), 'each accounts for itself')
+})
+
 test('a free pass given back is on no member, and the visit is on the one that was used', async () => {
   const { packages, seats, preflight } = await adas({
     sales: [

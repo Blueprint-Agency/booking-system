@@ -240,7 +240,8 @@ export async function refundStatesFor(
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       amountSgd: paidElsewhere ? elsewhereSgd : lessParts(r.amountPaidSgd, h),
-      // An old sale's total says whether the Add-On was in it: one that covers the plan alone had none.
+      // An old sale's total says whether the Add-On was in it: one no more than the plan's price had none.
+      // Not compared with the Add-On's own amount, which staff may have corrected since.
       addOnIncluded:
         r.crossLocationPaidSgd == null
           ? null
@@ -248,7 +249,7 @@ export async function refundStatesFor(
             !(
               paidElsewhere &&
               r.purchaseTotalSgd !== null &&
-              toCents(r.purchaseTotalSgd) < toCents(r.packagePaidSgd) + toCents(r.crossLocationPaidSgd)
+              toCents(r.purchaseTotalSgd) <= toCents(r.packagePaidSgd)
             ),
       upcomingBookingCount: upcoming.get(r.id) ?? 0,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,

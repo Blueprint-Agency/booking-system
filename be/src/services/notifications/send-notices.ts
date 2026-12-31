@@ -441,8 +441,8 @@ export async function sendPurchaseRefundedEmail(tenantId: string, purchaseId: st
       const [plan] = await db
         .select({ home: locations.name })
         .from(stripePayments)
-        .innerJoin(clientPackages, eq(clientPackages.id, stripePayments.clientPackageId))
-        .innerJoin(locations, eq(locations.id, clientPackages.locationId))
+        .innerJoin(clientPackages, and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, stripePayments.clientPackageId)))
+        .innerJoin(locations, and(eq(locations.tenantId, tenantId), eq(locations.id, clientPackages.locationId)))
         .where(
           and(
             eq(stripePayments.tenantId, tenantId),

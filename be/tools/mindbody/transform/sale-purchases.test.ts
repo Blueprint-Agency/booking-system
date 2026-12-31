@@ -98,6 +98,7 @@ test('every paid past package has its Purchase; a $0 one has none, and no Purcha
   assert.equal(linked.size, archive.rows.purchases!.length, 'every Purchase is linked from the one package it bought')
   const onPast = new Set(past.map(p => p.purchase_id).filter(Boolean))
   assert.equal(archive.rows.purchases!.filter(p => onPast.has(p.id) && p.created_at! >= '2026-05-31').length, 5)
+  assert.equal(archive.rows.purchases!.length, 10, 'and five of the live packages and the spent trial')
 })
 
 test('a returned sale is still one refunded Purchase and one Refund, now carrying the method it was paid by', async () => {

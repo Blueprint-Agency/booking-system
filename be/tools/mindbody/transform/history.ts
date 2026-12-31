@@ -304,8 +304,11 @@ export function mapHistory(input: {
     // many visits came off each, so one it took no more off is not the answer while
     // another still has some to account for. The first to end is spent first.
     const owed = covering.filter(h => (room.get(h.id) ?? 0) > 0).sort((a, b) => a.to - b.to || a.sold - b.sold)
+    // Renewed before the old one ended: the old one spent, the rest came off the one still held.
+    const renewed = held.filter(h => !Number.isFinite(h.from) && day >= h.sold && (room.get(h.id) ?? 0) > 0)
     return (
       owed.find(h => !elsewhere(h)) ??
+      renewed.find(h => !elsewhere(h)) ??
       covering.find(h => !elsewhere(h)) ??
       covering[0] ??
       held.find(h => !Number.isFinite(h.from)) ??
