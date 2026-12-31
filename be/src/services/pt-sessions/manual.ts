@@ -612,6 +612,12 @@ export async function settleSessionAfterBookingCancel(
       .update(bookings)
       .set({ state: 'cancelled', refundOutcome: 'n_a', checkInState: 'n_a', cancelledAt: now })
       .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, seat.id)))
+    // The partner is told here: whoever cancelled the requester's booking sees to
+    // the requester's email alone. The words are the studio's act, so not when
+    // the requester cancelled it themselves.
+    if (input.source !== 'client') {
+      afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId: seat.id, refundOutcome: 'n_a' }))
+    }
   }
   await tx
     .update(ptSessions)

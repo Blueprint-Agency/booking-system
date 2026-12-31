@@ -1874,6 +1874,7 @@ one entry point, `receiveClassPassEmail`, driven in tests with fixture emails fr
 | NTF-86 | NTF | system | **Given** ClassPass emails received at two studios today and one before today **When** the day's Resend use is counted **Then** today's two are in it and the older one is not _(mail-identity.md § Sending)_ | UX | integration | `be/src/test/mail-send-gate.test.ts` | covered |
 | NTF-87 | NTF | member | **Given** a member who books a class, or whose private session is confirmed **When** `class_booking_confirmed` or `pt_session_approved` is rendered **Then** it asks them to arrive at least 10 minutes early | UX | unit | `be/src/services/notifications/email-copy.test.ts` | covered |
 | NTF-88 | NTF | member | **Given** a manual private session with two members on it **When** an Admin or its Instructor takes one off **Then** that member alone is emailed `booking_cancelled_by_studio` once, saying their session came back; a refused removal mails nobody | UX | integration | `be/src/test/pt-request-emails.test.ts` | covered |
+| NTF-89 | NTF | member | **Given** a scheduled 2-on-1 private session its requester pays for **When** a Refund of their package, or an Admin's cancel of their booking, ends it **Then** the partner, whose place goes with it, is emailed `booking_cancelled_by_studio` once, however many times the refund is delivered | UX | integration | `be/src/test/refunds.test.ts`, `be/src/test/booking-notifications.test.ts` | covered |
 
 ## INB — Inbox
 
