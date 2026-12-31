@@ -163,6 +163,13 @@ test("a package with nothing booked ahead says so rather than promising cancella
   assert.ok(!lines.some((l) => /Promo Code|Add-On/.test(l)));
 });
 
+test("RFD-90 refunding a workshop the member attended, or was a no-show for, does not say the place is cancelled", () => {
+  const lines = refundEffects({ kind: "workshop", amountSgd: "120.00", promoCode: null, placeKept: true });
+  assert.equal(lines.length, 2);
+  assert.match(lines[1]!, /stays on record/);
+  assert.doesNotMatch(lines.join(" "), /cancel/i);
+});
+
 test("a workshop Refund cancels the place; an unfinished purchase cancels nothing", () => {
   const workshop = refundEffects({ kind: "workshop", amountSgd: "120.00", promoCode: null });
   assert.deepEqual(workshop, [

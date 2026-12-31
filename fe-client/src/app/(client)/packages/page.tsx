@@ -773,7 +773,7 @@ function TrialTermsModal({
             Cancel
           </button>
           <button type="button" disabled={!ack} onClick={onConfirm} className={BTN_PRIMARY}>
-            {/* On with the purchase: who it is billed to, or the review page. */}
+            {/* On with the purchase: a free trial is bought now, any other goes to the review page. */}
             Continue
           </button>
         </div>

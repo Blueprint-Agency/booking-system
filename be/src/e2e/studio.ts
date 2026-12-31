@@ -463,7 +463,7 @@ export async function createE2eStudio({
       throw new Error(`registering ${email} failed (${registered.status}): ${await registered.text()}`)
     }
     const { token } = (await registered.json()) as { token: string }
-    // Every member purchase is billed to Billing details: each member
+    // Every member purchase but a trial is billed to Billing details: each member
     // keeps one set, their default, so a journey's checkout has it selected.
     const billing = await app.request('/api/v1/me/billing-details', {
       method: 'POST',

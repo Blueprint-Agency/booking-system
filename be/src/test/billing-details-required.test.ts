@@ -54,7 +54,7 @@ const HOME = { name: 'Mia Tan', line1: '8 Orchard Road', city: 'Singapore', post
  *
  * Written from the INV rows of the Scenario Inventory (`docs/md/test-scenarios.md`).
  */
-describe('every member purchase is billed to Billing details', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+describe('every member purchase but a trial is billed to Billing details', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   let harness!: TestApp
   let schema!: typeof import('../db/schema')
   let mailer!: typeof import('../lib/mailer')
@@ -495,6 +495,20 @@ describe('every member purchase is billed to Billing details', { skip: integrati
 
     await takeFree(ivy, PACKAGE, { ...body, cross_location_add_on: false })
     await billsMember(ivy)
+  })
+
+  test("INV-123 a trial naming another member's Billing details is 404 billing_details_not_found, and nothing is granted", async () => {
+    const kai = await member()
+    const theirs = await saves(kai, COMPANY)
+    const ivy = await member()
+    const trial = await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
+
+    const refused = await expectStatus(
+      await post(ivy.headers, PACKAGE, { package_kind: 'class', package_id: trial, billing_details_id: theirs }),
+      404,
+    )
+    assert.equal(refused.error, 'billing_details_not_found')
+    assert.deepEqual(await receiptsOf(ivy), [], 'nothing was granted')
   })
 
   test('INV-106 Merch bought with Billing details, paid or free, carries them to its Receipt', async () => {
