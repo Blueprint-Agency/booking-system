@@ -1101,6 +1101,11 @@ async function returnEveryPayment(
   // second payment would leave the first already returned — a Refund half-done
   // on purpose. The admin is told where it can be issued instead.
   if (toReturn.some(p => p.provider === 'stripe' && p.providerAccountId == null)) throw paymentOnPlatformAccount()
+  // The same for one on an account the studio has replaced, or when it has none:
+  // asking for each payment's client is asking whether it can be reached.
+  for (const p of toReturn) {
+    if (!takenByStudio(p.provider)) await stripeForProviderAccount(tenantId, p.providerAccountId)
+  }
 
   // Nor can one whose Dispute is open, which the provider refuses to refund: the
   // bank is already deciding who has it. An inquiry (`warning_…`) is not that yet,
