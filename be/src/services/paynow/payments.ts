@@ -15,7 +15,6 @@ import { and, asc, count, desc, eq, inArray, isNotNull, or, sql, type SQL } from
 import { afterCommit, db } from '../../db'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { auditLog, purchases } from '../../db/schema/ledger'
-import { clientPackages } from '../../db/schema/packages'
 import { paynowPayments } from '../../db/schema/paynow'
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import type { ErrorCode } from '../../shared/error-codes'
@@ -382,11 +381,6 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
         })
       }
 
-      // Days apart again: the plan it extends may have been refunded or undone since.
-      if (purchase.kind === 'cross_location_add_on' && (await planTakenBack(tenantId, metadata.client_package_id!))) {
-        throw new ConflictError('cross_location_plan_not_live')
-      }
-
       await deliverPaynowPayment(tenantId, {
         metadata: { ...metadata, purchase_id: purchase.id },
         paymentIntentId: paymentIdOf(purchase.id),
@@ -404,17 +398,6 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
     if (message) throw new ConflictError((err as AppError).code as ErrorCode, { message: message(undo) })
     throw err
   }
-}
-
-/** Whether the sale that granted this plan has been refunded, or its confirmation undone. */
-async function planTakenBack(tenantId: string, clientPackageId: string): Promise<boolean> {
-  const [plan] = await db
-    .select({ status: purchases.status })
-    .from(clientPackages)
-    .innerJoin(purchases, and(eq(purchases.tenantId, clientPackages.tenantId), eq(purchases.id, clientPackages.purchaseId)))
-    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
-    .limit(1)
-  return plan?.status === 'refunded'
 }
 
 /** Staff found no such payment. Nothing is granted, and the member is shown why. */

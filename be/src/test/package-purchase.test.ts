@@ -2186,6 +2186,36 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.deepEqual((await purchasesOf(val)).map(p => p.status).sort(), ['abandoned', 'paid'])
   })
 
+  test('PAY-116 an Add-On paid for after its plan was refunded is given back by itself, once, with one email, and is never put on the plan', async () => {
+    const wes = await member(one)
+    const planIntent = `pi_${randomUUID()}`
+    await expectStatus(await buyClass(wes, one.unlimitedId, { location_id: one.locationId }), 200)
+    await expectStatus(await deliver({ intent: planIntent }), 200)
+    const [plan] = await packagesOf(wes)
+    await expectStatus(await buyAddOn(wes, plan!.id), 200)
+    await expectStatus(await deliverRefund(planIntent, 30000), 200)
+    assert.equal((await pkg(plan!.id)).active, false, 'the plan was Voided')
+
+    const intent = `pi_${randomUUID()}`
+    const mailed = async () =>
+      (
+        await harness.db
+          .select()
+          .from(schema.emailLog)
+          .where(and(eq(schema.emailLog.recipientEmail, wes.email), eq(schema.emailLog.templateSlug, 'purchase_refunded')))
+      ).length
+    const before = await mailed()
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent], 'the Add-On covers nothing, so its money goes back')
+    assert.equal((await pkg(plan!.id)).crossLocationPaidSgd, null)
+    const payment = (await paymentsOf(wes)).find(p => p.paymentIntentId === intent)!
+    assert.equal((await purchasesOf(wes)).find(p => p.id === payment.purchaseId)!.status, 'abandoned')
+    assert.equal((await mailed()) - before, 1)
+  })
+
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {
     const sue = await member(one)
     const plan = await holds(one, sue, 'unlimited', { crossLocation: '40.00' })

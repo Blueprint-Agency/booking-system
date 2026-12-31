@@ -8,7 +8,7 @@ import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
-import { refuseIfOnHold, type Tx } from './ledger'
+import { isVoided, refuseIfOnHold, type Tx } from './ledger'
 import { computeActive, crossLocationMonths, crossLocationPriceSgd } from './validity'
 import { classPackageTerms, ptPackageTerms, soldTermsForKind, type SoldTerms } from './sold-terms'
 import { logger } from '../../shared/logger'
@@ -357,6 +357,11 @@ export async function quoteCrossLocationAddOn(
  * Returns false when the plan already carried one. Checkout refuses a second
  * Add-On, but two sessions opened at once both pass that check, and only one of
  * them can land — the caller must not report the loser as delivered.
+ *
+ * Refuses 409 `cross_location_plan_not_live` when the plan was refunded, or its
+ * PayNow confirmation undone, while the Add-On was being paid for: it would
+ * cover nothing. The plan is held first, so a Refund voiding it at the same
+ * moment goes wholly before this or wholly after.
  */
 export async function applyCrossLocationAddOn(
   tenantId: string,
@@ -364,6 +369,13 @@ export async function applyCrossLocationAddOn(
   clientPackageId: string,
   amountSgd: string,
 ): Promise<boolean> {
+  await db
+    .select({ id: clientPackages.id })
+    .from(clientPackages)
+    .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
+    .for('update')
+  if (await isVoided(db, tenantId, clientPackageId)) throw new ConflictError('cross_location_plan_not_live')
+
   const rows = await db
     .update(clientPackages)
     .set({ crossLocationPaidSgd: amountSgd })

@@ -411,7 +411,8 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
  *  - a workshop place for a member who already holds one there, paid for on a
  *    second checkout opened before the first one was booked (WSP-58);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
- *    second checkout opened before the first one granted (PAY-102).
+ *    second checkout opened before the first one granted (PAY-102);
+ *  - a Cross-Location Add-On for a plan refunded before the payment landed (PAY-116).
  *
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
  * the Promo Code is handed back here rather than there, and the member is told
@@ -917,7 +918,8 @@ async function deliver(
 
       // In one savepoint with the grant, as a plan's is: an Add-On refused
       // because the plan already carries one (two sessions were open at once and
-      // this one lost) leaves the Purchase as the settle found it, to be given back.
+      // this one lost), or because the plan was refunded meanwhile, leaves the
+      // Purchase as the settle found it, to be given back.
       try {
         const granted = await db.transaction(async () => {
           if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return false
@@ -929,7 +931,8 @@ async function deliver(
         if (!granted) return
       } catch (err) {
         if (takenByStudio(source.provider)) throw err
-        if (!(err instanceof ConflictError && err.code === 'cross_location_already_added')) throw err
+        const refused = ['cross_location_already_added', 'cross_location_plan_not_live']
+        if (!(err instanceof AppError && refused.includes(err.code))) throw err
         await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return
       }
