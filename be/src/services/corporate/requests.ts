@@ -419,20 +419,24 @@ export async function markCorporateRequestAttended(
   id: string,
   actorStaffId: string,
 ): Promise<CorporateRequestRow | null> {
-  const [req] = await db
-    .select()
-    .from(corporateRequests)
-    .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
-    .limit(1)
-  if (!req) return null
-  if (req.status !== 'scheduled') {
-    throw new BadRequestError('corporate_request_not_scheduled')
-  }
+  return db.transaction(async tx => {
+    // Held, so a cancel under way is waited for and seen, not overwritten.
+    const [req] = await tx
+      .select()
+      .from(corporateRequests)
+      .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
+      .limit(1)
+      .for('update')
+    if (!req) return null
+    if (req.status !== 'scheduled') {
+      throw new BadRequestError('corporate_request_not_scheduled')
+    }
 
-  const [row] = await db
-    .update(corporateRequests)
-    .set({ status: 'attended', resolvedAt: new Date(), resolvedByStaffId: actorStaffId })
-    .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
-    .returning()
-  return row ?? null
+    const [row] = await tx
+      .update(corporateRequests)
+      .set({ status: 'attended', resolvedAt: new Date(), resolvedByStaffId: actorStaffId })
+      .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
+      .returning()
+    return row ?? null
+  })
 }
