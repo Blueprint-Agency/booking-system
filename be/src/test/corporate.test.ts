@@ -632,6 +632,17 @@ describe('corporate packages, requests and sessions over HTTP', { skip: integrat
       assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
     })
 
+    test('CORP-26 a request marked attended while it is being cancelled is refused, and stays cancelled', async () => {
+      const { requestId } = await scheduled()
+      const [cancelled, attended] = await inFlightTogether(harness.db, heldRequest(requestId), [
+        () => admin(`/corporate-requests/${requestId}/cancel`, adminAtOne, 'POST').then(json),
+        () => admin(`/corporate-requests/${requestId}/attended`, adminAtOne, 'POST').then(json),
+      ])
+      assert.equal(cancelled!.status, 200, JSON.stringify(cancelled!.body))
+      assert.deepEqual([attended!.status, attended!.body.error], [400, 'corporate_request_not_scheduled'])
+      assert.equal((await requestRow(requestId)).status, 'cancelled')
+    })
+
     test('a member and an instructor are refused the corporate request routes', async () => {
       const requestId = await request(memberAtOne)
       for (const who of [memberAtOne, teacherA]) {

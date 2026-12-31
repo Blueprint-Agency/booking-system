@@ -237,8 +237,12 @@ function refuseConfirmedBookings(n: number, consequence: string): void {
   })
 }
 
-/** Refused while a member can still pay for the tier: that payment books the tier as it was sold. */
-async function refuseOpenPurchases(tenantId: string, tierId: string, consequence: string): Promise<void> {
+/**
+ * Refused while a member can still pay for the tier: that payment books the tier
+ * as it was sold. Runs under the workshop row's lock, which a checkout holds
+ * until its sale is recorded. Deleting a day asks it too (`deleteDay`).
+ */
+export async function refuseOpenPurchases(tenantId: string, tierId: string, consequence: string): Promise<void> {
   const { unpaid, partPaid, paynow } = await payableSalesOfWorkshopTier(tenantId, tierId)
   const unfinished = unpaid + partPaid + paynow
   if (unfinished === 0) return

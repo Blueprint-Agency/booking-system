@@ -1494,6 +1494,57 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.deepEqual(await daysOfTier(w), [w.dayIds[0]])
   })
 
+  test('WSP-71 a day of a tier a member may still pay for cannot be deleted, on its own or by a workshop save, and a checkout under way is waited for', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Deleted days tier',
+      days: [{ capacity: 10 }, { capacity: 10 }, { capacity: 10 }],
+      tiers: [{ name: 'Full', price: '150.00', days: [0, 1] }],
+    })
+    const [first, second, third] = w.dayIds as [string, string, string]
+    const deleteDay = (id: string) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/days/${id}`, adminAtOne.headers, { method: 'DELETE' })
+    const refusedForSale = (res: Awaited<ReturnType<typeof deleteDay>>) => {
+      assert.equal(res.status, 409, res.text)
+      assert.equal(res.body.error, 'workshop_tier_has_open_purchases')
+      assert.match(String(res.body.message), /1 unfinished purchase\b.*day/, res.text)
+    }
+
+    const paz = await member(one, 'Paz Buying Days')
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    stripe.reply('checkout.sessions.create', async () => {
+      reach()
+      await released
+      return newSession()
+    })
+    try {
+      const paying = checkout(paz, w)
+      await reached
+      let answered = false
+      const deleting = deleteDay(second).finally(() => (answered = true))
+      await untilQueued(() => answered, 'the delete')
+      release()
+      assert.equal((await paying).status, 200)
+      refusedForSale(await deleting)
+    } finally {
+      release()
+      stripe.reply('checkout.sessions.create', newSession)
+    }
+
+    refusedForSale(
+      await resave(w, body => {
+        body.days = body.days.filter(d => d.id !== second)
+        body.tiers[0].day_refs = [first]
+      }),
+    )
+    assert.deepEqual(await daysOfTier(w), [first, second].sort())
+
+    const free = await deleteDay(third)
+    assert.equal(free.status, 200, 'a day no tier covers is not held by the sale')
+  })
+
   test('WSP-58 a workshop day keeps at least as many online places as are booked, alone or by a workshop save; a day already oversold can be saved as it is or raised', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Shrinking day',

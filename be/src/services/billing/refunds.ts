@@ -1289,6 +1289,10 @@ async function refundPurchaseAndAudit(args: {
   // end — it creates no client-package row at all, so it cannot be named here.
   if (!args.purchaseId) throw new BadRequestError('purchase_not_refundable')
 
+  // Held before any payment is stamped, the order `unwindPayment` takes them in:
+  // the first card's `charge.refunded` can land while the second is being asked
+  // for, and waits here rather than deadlocking with it (RFD-88).
+  await purchaseById(args.tenantId, args.purchaseId, { lock: true })
   const payments = await paymentsForPurchase(args.tenantId, args.purchaseId)
   const held = heldPayments(payments)
   if (held.length === 0) {

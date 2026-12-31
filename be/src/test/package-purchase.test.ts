@@ -2232,6 +2232,42 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal((await mailed()) - before, 1)
   })
 
+  test('PAY-129 an Add-On paid for after its complimentary plan was removed is recorded and given back once', async () => {
+    const zed = await member(one)
+    const plan = await holds(one, zed, 'unlimited')
+    await harness.db.update(schema.clientPackages).set({ complimentary: true, amountPaidSgd: '0.00' }).where(eq(schema.clientPackages.id, plan))
+    await expectStatus(await buyAddOn(zed, plan), 200)
+    await expectStatus(await asAdmin('POST', `/clients/${zed.clientId}/packages/${plan}/remove`, { reason: 'Given by mistake' }), 200)
+    assert.deepEqual(await packagesOf(zed), [])
+
+    const intent = `pi_${randomUUID()}`
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent], 'there is no plan to put it on, so its money goes back')
+    const [payment] = await paymentsOf(zed)
+    assert.deepEqual([payment!.paymentIntentId, payment!.clientPackageId], [intent, null])
+    assert.equal((await purchasesOf(zed)).find(p => p.id === payment!.purchaseId)!.status, 'abandoned')
+  })
+
+  test('PAY-130 an Add-On paid for while its plan is being refunded is given back, not put on a plan about to end', async () => {
+    const yas = await member(one)
+    await expectStatus(await buyClass(yas, one.unlimitedId, { location_id: one.locationId }), 200)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}` }), 200)
+    const [plan] = await packagesOf(yas)
+    await expectStatus(await buyAddOn(yas, plan!.id), 200)
+    await expectStatus(await asAdmin('POST', `/clients/${yas.clientId}/packages/${plan!.id}/refund`, { reason: 'Moving away' }), 200)
+    assert.equal((await pkg(plan!.id)).active, true, 'Stripe has not confirmed it yet')
+
+    const intent = `pi_${randomUUID()}`
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent])
+    assert.equal((await pkg(plan!.id)).crossLocationPaidSgd, null)
+  })
+
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {
     const sue = await member(one)
     const plan = await holds(one, sue, 'unlimited', { crossLocation: '40.00' })

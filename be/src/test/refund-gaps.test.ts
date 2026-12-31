@@ -765,6 +765,69 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await paymentRow(intent)).status, 'succeeded')
   })
 
+  test('RFD-88 the first card of a Refund confirmed by Stripe while staff are still returning the second waits its turn: neither fails, and the package ends', async () => {
+    const who = await member()
+    const purchaseId = (await sale(who, 'class_package', { total_sgd: '200.00', amount_paid_sgd: '200.00' })).id as string
+    await payment(who, purchaseId, 'class_package')
+    await payment(who, purchaseId, 'class_package')
+    const id = await held(who, { purchase_id: purchaseId })
+
+    const asked: string[] = []
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    stripe.reply('refunds.create', async (args: unknown) => {
+      asked.push((args as { payment_intent: string }).payment_intent)
+      if (asked.length === 1) return {}
+      reach()
+      await released
+      // The second card turns out to be back already, so this Refund returns it here and now.
+      throw Object.assign(new Error('Charge has already been refunded.'), {
+        type: 'StripeInvalidRequestError',
+        code: 'charge_already_refunded',
+        statusCode: 400,
+      })
+    })
+    stripe.reply('paymentIntents.retrieve', (intent: unknown) => ({
+      id: intent,
+      latest_charge: { id: `ch_${String(intent)}`, amount: 10_000, amount_captured: 10_000, amount_refunded: 10_000, refunds: { data: [] } },
+    }))
+    try {
+      const refunding = refundPackage(who, id)
+      await reached
+      // Stripe's word on the first card arrives now, and has to wait for the Refund.
+      let answered = false
+      const confirmed = refunded(asked[0]!, 10_000).finally(() => (answered = true))
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const [row] = await harness.db.execute<{ n: number }>(sql`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)
+        if (row!.n > 0) break
+        assert.equal(answered, false, 'the delivery answered before it queued')
+        assert.ok(Date.now() < deadline, 'the delivery never queued')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      // Past the delivery's one deadlock check (./in-flight.ts), as a slow answer
+      // from Stripe would be: a cycle closed now is the Refund's to lose.
+      const [setting] = await harness.db.execute<{ ms: number }>(
+        sql`SELECT setting::int AS ms FROM pg_settings WHERE name = 'deadlock_timeout' AND unit = 'ms'`,
+      )
+      await new Promise(resolve => setTimeout(resolve, setting!.ms + 200))
+      release()
+      expect(await refunding, 200)
+      assert.equal(await confirmed, 200)
+    } finally {
+      release()
+      stripe.reply('refunds.create', {})
+      stripe.reply('paymentIntents.retrieve', undefined)
+    }
+    for (const intent of asked) assert.equal((await paymentRow(intent)).status, 'refunded', `card ${asked.indexOf(intent) + 1}`)
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    assert.equal((await pkg(id)).active, false)
+  })
+
   test("RFD-63 a dispute another studio's endpoint delivers, or one over a charge never taken here, changes nothing", async () => {
     const who = await member()
     const { id, intent } = await bought(who)
