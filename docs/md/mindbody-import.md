@@ -368,6 +368,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   either Family, as they could in Mindbody: every one Mindbody had started by `asOf` runs, beside
   the others, with its Mindbody expiry (the end of that day at the studio); one Mindbody had not
   started yet waits Dormant with its whole validity, and starts on the first booking it pays for.
+  Where a booking to come is already on it, that booking has started it: it runs to its Mindbody expiry.
   Both carry the catalogue's validity or duration. A member's holdings of one
   option are one package, as they are in the report, and every trial spelling is one trial. A
   trial used up long ago comes across spent and inactive, so the one-trial rule holds. **Two or
@@ -389,8 +390,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   Visits Remaining leaves some live purchases out altogether (a plan started the day before the
   download, one bought to start later) that Pricing Option Expirations still has: a live
   purchase of something the member holds nothing **live** of in Visits Remaining comes across from that
-  register instead, its credits all counted as booked ahead so the imported bookings settle its
-  balance. Where members share the register row's name and phone, the client id on its sale, at its
+  register instead, with the register's count as its balance: that count is already net of the
+  classes booked ahead, as Unbooked is. Where members share the register row's name and phone, the client id on its sale, at its
   own price, says whose it is. A holding filed under a `workshopCategories` service category is a place on a workshop
   or retreat, never a package, even where the catalogue did not skip its option: it is listed in
   the preflight, never a package beside a member's plan.
@@ -597,6 +598,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
   cap them, and history landing inside that cycle would spend an allowance the member never spent
   here — so every member starts on the platform with a clean one.
+- **Credit history** (`credit_movements`, `transform/credit-history.ts`) is written from the visits,
+  for every package with a balance. Where the package's size less its visits is exactly what Mindbody
+  says is left, each visit is a `booked` movement with what was left after it, and a late cancel or
+  no-show adds its forfeit. Otherwise (credits adjusted by hand, visits before `history.from`,
+  purchases Mindbody combined, credits that expired) no movement is invented: one `opening` row
+  carries the balance, and the history reads "from" the download. The preflight counts both.
 - **Past purchases** are a second, separate opt-in (`history.purchases`), because they are
   pre-launch money and they show in Finance on the day they were sold. They are Big Spenders'
   sale lines from the cutoff on — keyed by **client id**, so a purchase always lands on the

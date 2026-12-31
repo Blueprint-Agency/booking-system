@@ -2144,17 +2144,21 @@ test('a holding Mindbody had not started waits Dormant with its whole validity b
           : h,
   )
   const seat = { ...reports.roster.find(r => r.date.year === 2090 && r.clientId === '100000001')!, date: { year: 2090, month: 1, day: 9 }, status: 'Reserved' }
+  const unbooked = mapStudio({ ...reports, holdings }, validateConfig(fixtureConfig()), TENANT)
+  const waiting = unbooked.archive.rows.client_packages!.find(r => r.id === unbooked.ids.client_packages!['100000001/Class Pack - Bundle of 20'])!
+  assert.deepEqual(
+    [waiting.expires_at, waiting.active, waiting.validity_days, waiting.credits_or_sessions_remaining, waiting.purchased_at],
+    [null, true, 120, 20, '2026-08-19T16:00:00.000Z'],
+    'Dormant with the whole of its validity, dated on 20 August, the day it was sold',
+  )
+
   const { archive, ids } = mapStudio({ ...reports, holdings, roster: [...reports.roster, seat] }, validateConfig(fixtureConfig()), TENANT)
   const pkg = (key: string) => archive.rows.client_packages!.find(r => r.id === ids.client_packages![`100000001/${key}`])!
 
   const running = pkg('Class Pack - Bundle of 10')
   assert.deepEqual([running.expires_at, running.validity_days], ['2090-01-03T15:59:59.000Z', 60])
   const dormant = pkg('Class Pack - Bundle of 20')
-  assert.deepEqual(
-    [dormant.expires_at, dormant.active, dormant.validity_days, dormant.credits_or_sessions_remaining, dormant.purchased_at],
-    [null, true, 120, 20, '2026-08-19T16:00:00.000Z'],
-    'Dormant with the whole of its validity, dated on 20 August, the day it was sold',
-  )
+  assert.equal(dormant.expires_at, '2090-06-01T15:59:59.000Z', 'a booking to come is on it, so it has started, and ends when Mindbody says')
 
   const classOn = (at: string) => archive.rows.classes!.find(c => c.starts_at === at)!.id
   const paidBy = (at: string) =>

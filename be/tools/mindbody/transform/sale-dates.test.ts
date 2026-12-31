@@ -210,7 +210,8 @@ test('a live plan the report leaves out goes to the member its sale names, where
   const seat = { ...reports.roster.find(r => r.date.year === 2090 && r.clientId === JANE)!, clientId: ADA, status: 'Reserved' }
   const { live, archive, ids } = await adas({
     sales: [sale('9100', day(2026, 8, 5), 400)],
-    optionSales: [bought(day(2026, 9, 1), 400)],
+    // Mindbody's register has already taken off the class she is booked on.
+    optionSales: [bought(day(2026, 9, 1), 400, { remaining: { unlimited: false, count: 19 } })],
     holdings: [],
     members: [twin],
     roster: [seat],

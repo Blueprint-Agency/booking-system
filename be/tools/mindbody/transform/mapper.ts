@@ -6,6 +6,7 @@ import { slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { ARCHIVE_VERSION, type TenantArchive } from '../../../src/services/tenants/transfer-shape'
 import { unconfirmedTerms } from './catalogue'
 import type { StudioConfig } from './config'
+import { mapCreditHistory } from './credit-history'
 import { mapOtherEntities } from './entities'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
 import { cleanWhatsappNumber } from '../../../src/services/paynow/message'
@@ -669,6 +670,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
           : ''),
     )
   }
+  startBooked(packages, schedule)
   schedule.notes.push(...packages.notes)
   if (config.studio.logoUrl && inAnotherTenantsFolder(tenantId, config.studio.logoUrl)) {
     schedule.notes.push('logo: studio.logoUrl is a picture uploaded at another Tenant, so the import copies it into this studio\'s own folder (a replace keeps a logo the studio already has). If the import says it could not, upload it by hand on the Business details page')
@@ -729,7 +731,20 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
       })
     : noHistory()
 
-  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...unconfirmedTerms(config.catalogue, reports)]
+  // Last, once every balance and every visit is settled.
+  const creditHistory = mapCreditHistory({
+    clientPackages: [...packages.clientPackages, ...history.clientPackages],
+    classPackages: packages.classPackages,
+    ptPackages: packages.ptPackages,
+    bookings: [...history.bookings, ...schedule.bookings],
+    cancellations: history.cancellations,
+    tenantId,
+    timezone: tz,
+    asOf,
+    id,
+  })
+
+  preflight.schedule = [...schedule.notes, ...workshops.notes, ...history.notes, ...creditHistory.notes, ...unconfirmedTerms(config.catalogue, reports)]
   if (inactiveAdmins.length > 0) {
     preflight.schedule.push(
       `staff: ${inactiveAdmins.length} Admin(s) with a login are inactive in Mindbody: ${inactiveAdmins.map(s => `${s.name} <${s.email}>`).join(', ')}. They come across able to sign in: ask the studio whether each still should`,
@@ -825,6 +840,8 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     // reading the zip; it costs nothing to have it read the way it must be written.
     check_ins: [...history.checkIns, ...workshops.checkIns],
     cancellations: history.cancellations,
+    // After the packages and `bookings`, which they point at.
+    credit_movements: creditHistory.creditMovements,
     // After `classes` and `clients`, which they point at: nobody waiting is a table with no rows.
     waitlist_entries: schedule.waitlistEntries,
     manual_payroll_entries: history.manualPayrollEntries,
@@ -892,6 +909,29 @@ function restoreBookedAhead(
     }
   }
   return { credits, packages: touched.size }
+}
+
+/**
+ * Start each Dormant package a booking to come is already on. The platform
+ * starts a package on the first booking it pays for (`activation.ts`), and that
+ * booking has been made; left Dormant it would read "Not started" with a credit
+ * gone, and its clock would wait for some later booking. It ends when Mindbody
+ * says it does. One Mindbody ends before the class cannot be what pays for it
+ * there, so its dates say nothing here and it stays as it was.
+ */
+function startBooked(packages: { clientPackages: Row[]; waitingUntil: Map<string, string> }, schedule: { bookings: Row[]; classes: Row[]; ptSessions: Row[] }) {
+  const startsAt = new Map([...schedule.classes, ...schedule.ptSessions].map(s => [s.id, String(s.starts_at)]))
+  const lastOn = new Map<string, string>()
+  for (const b of schedule.bookings) {
+    const at = startsAt.get(b.class_id ?? b.pt_session_id)
+    const on = String(b.client_package_id)
+    if (b.client_package_id && at && at > (lastOn.get(on) ?? '')) lastOn.set(on, at)
+  }
+  for (const p of packages.clientPackages) {
+    const until = packages.waitingUntil.get(String(p.id))
+    const last = lastOn.get(String(p.id))
+    if (until && last && last <= until) p.expires_at = until
+  }
 }
 
 /**
