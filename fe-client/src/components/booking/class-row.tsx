@@ -48,7 +48,12 @@ import { ClassDetailOverlay } from "@/components/booking/class-detail-overlay";
 import { BookedCelebration } from "@/components/booking/booked-celebration";
 import { CancelBookingDialog, type CancelOutcome } from "@/components/account/cancel-booking-dialog";
 import type { ApiBooking } from "@/components/account/class-bookings";
-import { canCancelClass } from "@/lib/cancellation-copy";
+import {
+  canCancelClass,
+  CHECKED_IN_CANCEL_LINE,
+  CLASSPASS_CANCEL_LINE,
+  memberCanCancel,
+} from "@/lib/cancellation-copy";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -356,8 +361,12 @@ export function ClassRow({
     try {
       const res = await api.get<{ bookings: ApiBooking[] }>("/me/bookings/upcoming");
       const mine = (res.bookings ?? []).find((b) => b.class_id === cls.id && b.state === "confirmed");
-      if (mine) {
+      if (mine && memberCanCancel(mine)) {
         setCancelTarget(mine);
+      } else if (mine?.check_in_state === "attended") {
+        toast.error(CHECKED_IN_CANCEL_LINE);
+      } else if (mine?.source === "classpass") {
+        toast.error(CLASSPASS_CANCEL_LINE);
       } else {
         // Already gone — cancelled elsewhere, or the class has started.
         toast.error("This booking can no longer be cancelled here.");
