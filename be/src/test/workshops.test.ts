@@ -943,7 +943,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(cancelled.status, 200, cancelled.text)
   }
 
-  test('WSP-63a payment that lands after the workshop was cancelled books no place, and every card paid on it is given back once with one email', async () => {
+  test('WSP-63 a payment that lands after the workshop was cancelled books no place, and every card paid on it is given back once with one email', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Cancelled while paying',
       days: [{ capacity: 10 }],
@@ -973,7 +973,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(await toldMoneyIsBack('Val Cancelled On'), 1)
   })
 
-  test('WSP-63a place booked before the workshop was cancelled is left as the cancel left it when its payment is delivered again', async () => {
+  test('WSP-63 a place booked before the workshop was cancelled is left as the cancel left it when its payment is delivered again', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Cancelled after paying',
       days: [{ capacity: 10 }],
@@ -992,7 +992,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.deepEqual(givenBack(asked), [])
   })
 
-  test('WSP-63a payment that lands after the workshop ended still books the place it paid for', async () => {
+  test('WSP-63 a payment that lands after the workshop ended still books the place it paid for', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Ended while paying',
       days: [{ capacity: 10 }],
@@ -1011,7 +1011,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.deepEqual((await bookingsOf(who, w)).map(b => b.state), ['confirmed'])
   })
 
-  test('WSP-64the rest of a part-paid place in a cancelled workshop cannot be paid: the member is told why, and no payment page is made', async () => {
+  test('WSP-64 the rest of a part-paid place in a cancelled workshop cannot be paid: the member is told why, and no payment page is made', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Cancelled part paid',
       days: [{ capacity: 10 }],
@@ -1031,7 +1031,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(stripe.callsTo('checkout.sessions.create').length, pages, 'a payment page was made')
   })
 
-  test('WSP-65a member who pays two checkouts for one workshop holds one place, and the second payment is given back once with one email', async () => {
+  test('WSP-65 a member who pays two checkouts for one workshop holds one place, and the second payment is given back once with one email', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Paid twice',
       days: [{ capacity: 10 }],
