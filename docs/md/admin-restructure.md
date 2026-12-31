@@ -387,7 +387,7 @@ When admin cancels a class, workshop, or PT session from the Schedule, all booke
 
 - **Class cancelled by admin** → full credit returned to each booked client's package. In-app, automatic.
 - **PT cancelled by admin** → full session returned to client's PT package. In-app, automatic.
-- **Workshop cancelled by admin** → nobody is refunded automatically (#272). An admin refunds each paid place from the member's Workshop purchases card, and the bell lists the unrefunded ones (`workshop_cancelled_unrefunded`).
+- **Workshop cancelled by admin** → nobody is refunded automatically (#272). An admin refunds each paid place from the member's Workshop purchases card, and the bell lists the unrefunded ones (`workshop_cancelled_unrefunded`). A place whose member attended, or was a no-show, can be refunded too: the Refund returns the money and leaves the place on record, the dialog says so, and the card then marks it **Refunded**.
 
 ### 7b. Create Schedule — Class Instance
 

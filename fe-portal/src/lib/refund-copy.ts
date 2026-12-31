@@ -211,7 +211,13 @@ export type RefundFacts =
       upcomingBookingCount: number;
       promoCode: string | null;
     }
-  | { kind: "workshop"; amountSgd: string; promoCode: string | null }
+  | {
+      kind: "workshop";
+      amountSgd: string;
+      promoCode: string | null;
+      /** They were checked in or marked a no-show, so the place is not cancelled. Absent from a server not yet redeployed. */
+      placeKept?: boolean;
+    }
   | { kind: "unfinished"; amountSgd: string; promoCode?: null }
   /** Anything else sold: Merch, a Cross-Location Add-On, a corporate package. */
   | { kind: "sale"; amountSgd: string; promoCode?: null; sold?: SaleSold };
@@ -252,7 +258,11 @@ export function refundEffects(f: RefundFacts): string[] {
     return lines;
   }
   if (f.kind === "workshop") {
-    lines.push("Their place on the workshop is cancelled.");
+    lines.push(
+      f.placeKept
+        ? "Their place stays on record, because they were checked in or marked a no-show."
+        : "Their place on the workshop is cancelled.",
+    );
   } else {
     lines.push("The package stops covering bookings.");
     lines.push(

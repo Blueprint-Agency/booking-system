@@ -145,7 +145,7 @@ const billingAddressOf = (row: BillingDetails): BillingAddress => ({
 /**
  * What a checkout bills: the address of the member's chosen set, ready
  * to copy onto the Purchase. Every member purchase names one, free ones
- * included, so a checkout that names none is
+ * included, except a trial (`billToForPackage`), so a checkout that names none is
  * `400 billing_details_required`, and a set that is not the member's own is
  * `404 billing_details_not_found`: both before anything is opened or claimed.
  */

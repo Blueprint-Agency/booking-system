@@ -18,7 +18,7 @@ import {
   type CheckoutQuote,
 } from '../billing/checkout-session'
 import { openSettledPurchase } from '../billing/purchases'
-import type { BillingAddress } from '../billing-details/billing-details'
+import { billToFor, type BillingAddress } from '../billing-details/billing-details'
 import {
   promoCodeReduction,
   promotionReduction,
@@ -126,9 +126,37 @@ interface PackageCheckoutInput {
   /**
    * The member's chosen Billing details, resolved as theirs. A sale
    * granted on the spot is billed to them here; a paid one carries them to the
-   * Purchase its checkout session opens.
+   * Purchase its checkout session opens. Null for a trial that named none.
    */
-  billTo: BillingAddress
+  billTo: BillingAddress | null
+}
+
+/** Is this one of the studio's trials? Read from the catalogue, never from the request. */
+async function isTrialPackage(tenantId: string, packageKind: 'class' | 'pt', packageId: string): Promise<boolean> {
+  const table = packageKind === 'class' ? classPackages : ptPackages
+  const [pkg] = await db
+    .select({ isTrial: table.isTrial })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, packageId), isNull(table.deletedAt)))
+    .limit(1)
+  return pkg?.isTrial ?? false
+}
+
+/**
+ * Who a class or PT package checkout bills. A trial, free or paid, may name no
+ * Billing details: somebody trying the studio is not asked for an address, and
+ * the Receipt bills them by name and email. Everything else needs a set
+ * (`billToFor`), and so does a trial bought with the Cross-Location Add-On,
+ * which is a sale of its own. A set that is named is used, trial or not.
+ */
+export async function billToForPackage(
+  input: Pick<PackageCheckoutInput, 'tenantId' | 'clientId' | 'packageKind' | 'packageId' | 'crossLocationAddOn'> & {
+    billingDetailsId: string | undefined
+  },
+): Promise<BillingAddress | null> {
+  const { tenantId, clientId, packageKind, packageId, crossLocationAddOn, billingDetailsId } = input
+  if (!billingDetailsId && !crossLocationAddOn && (await isTrialPackage(tenantId, packageKind, packageId))) return null
+  return billToFor(tenantId, clientId, billingDetailsId)
 }
 
 type PackageCheckout = CheckoutQuote<{ clientPackageId: string }>
