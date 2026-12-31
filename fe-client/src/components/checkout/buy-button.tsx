@@ -13,6 +13,7 @@ import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/onl
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "./payment-way-picker";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
+import { usePageRestored } from "@/lib/use-page-restored";
 import { BillToSheet } from "./bill-to-sheet";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
@@ -85,6 +86,7 @@ export function BuyButton({
   const { isSignedIn } = useMemberSession();
   const { requireAuth, gate } = useAuthGate(context);
   const [busy, setBusy] = useState(false);
+  usePageRestored(() => setBusy(false));
   const [error, setError] = useState<string | null>(null);
   // The direct path asks who the purchase is billed to before it buys.
   const [askingBillTo, setAskingBillTo] = useState(false);
@@ -221,7 +223,7 @@ export function BuyButton({
         {busy ? loadingLabel : children}
       </button>
       {error && (
-        <p className="text-xs text-error mt-2 text-center">{error}</p>
+        <p role="alert" className="text-xs text-error mt-2 text-center">{error}</p>
       )}
       {askingBillTo && (
         <BillToSheet

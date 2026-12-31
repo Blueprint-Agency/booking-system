@@ -24,6 +24,7 @@ import {
   type PartPaymentOptions,
 } from "@/lib/open-purchases";
 import { checkoutErrorMessage, type CheckoutErrorBody } from "@/lib/checkout-messages";
+import { usePageRestored } from "@/lib/use-page-restored";
 import { PartPaymentUnchecked } from "@/components/checkout/part-payment-unchecked";
 import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -81,6 +82,7 @@ function OpenPurchaseCard({
   const ways = usePaymentWays();
   const onlinePayments = ways && ways.card;
   const [busy, setBusy] = useState(false);
+  usePageRestored(() => setBusy(false));
   const [error, setError] = useState<string | null>(null);
   // Splitting the *remainder* again is only offered where the studio offers
   // Part Payment at all, and never once the balance is under the card minimum —
@@ -153,7 +155,7 @@ function OpenPurchaseCard({
         </div>
       )}
 
-      {error && <p className="mt-3 text-xs text-error">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-xs text-error">{error}</p>}
 
       {blockedByPayments(onlinePayments, purchase.outstanding_sgd) ? (
         // The studio has stopped taking online payments: the balance

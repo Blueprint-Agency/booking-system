@@ -28,6 +28,7 @@ import { BillingDetailsPicker } from "@/components/checkout/billing-details-pick
 import { billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
 import { usePartPaymentOptions } from "@/lib/open-purchases";
 import { useClientPackages } from "@/lib/use-client-packages";
+import { usePageRestored } from "@/lib/use-page-restored";
 import { tierEffectivePrice, type ApiWorkshopDetail, type ApiWorkshopTier } from "@/lib/workshops";
 import type { ApiClassPackage, ApiPtPackage } from "@/lib/packages";
 import type { ApiCorporatePackage } from "@/lib/corporate";
@@ -104,6 +105,7 @@ function CheckoutContent() {
 
   const [redirecting, setRedirecting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  usePageRestored(() => setRedirecting(false));
 
   // Home studio (§12). Only an Unlimited Plan carries one. A member may hold
   // plans homed at different Locations (be/docs/adr/0010), so there is always a
