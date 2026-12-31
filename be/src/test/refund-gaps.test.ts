@@ -377,7 +377,7 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(withOne)).crossLocationPaidSgd, '40.00')
   })
 
-  test('NTF-88 the email for a refunded Add-On says what the plan stops covering, and only when the Add-On came off it', async () => {
+  test('NTF-90the email for a refunded Add-On says what the plan stops covering, and only when the Add-On came off it', async () => {
     const mailed = async (who: Member) =>
       harness.db
         .select()

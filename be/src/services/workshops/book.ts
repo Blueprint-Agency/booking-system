@@ -311,8 +311,8 @@ async function bookingForPurchase(
  *
  * The tier must still be there and have room, the workshop must not have been
  * cancelled, and the member must hold no other place in it: a payment that lands
- * on a removed tier (WSP-27), a full one (WSP-43), a cancelled workshop (WSP-56)
- * or a second checkout for the same workshop (WSP-58) is given back, and
+ * on a removed tier (WSP-27), a full one (WSP-43), a cancelled workshop (WSP-63)
+ * or a second checkout for the same workshop (WSP-65) is given back, and
  * freezing the price lifts none of these checks. A sale already booked keeps its
  * place.
  */

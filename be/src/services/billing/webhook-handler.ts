@@ -398,9 +398,9 @@ function reportCorruptTerms(err: unknown, context: Record<string, string>): void
  *    two can be open at once, and the one-trial index refuses the second grant;
  *  - a workshop place whose tier was removed before the payment landed (WSP-27);
  *  - a workshop place whose last seat went before the payment landed (WSP-43);
- *  - a workshop place whose workshop was cancelled before it landed (WSP-56);
+ *  - a workshop place whose workshop was cancelled before it landed (WSP-63);
  *  - a workshop place for a member who already holds one there, paid for on a
- *    second checkout opened before the first one was booked (WSP-58);
+ *    second checkout opened before the first one was booked (WSP-65);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
  *    second checkout opened before the first one granted (PAY-102);
  *  - a Cross-Location Add-On for a plan refunded before the payment landed (PAY-116).
