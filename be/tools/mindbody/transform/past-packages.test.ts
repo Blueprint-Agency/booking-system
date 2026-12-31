@@ -143,6 +143,22 @@ test('a visit Mindbody charged to an access pass is on the plan the pass ran bes
   assert.equal(on('2026-09-06').client_package_id, null, 'no plan ran that day')
 })
 
+test('a plan renewed before the one running ends has no visit until it starts', async () => {
+  const plan = (from: OptionSaleRow['activation'], to: OptionSaleRow['expiration']) => ({
+    ...registered('Unlimited 12', from, to, 900, 0),
+    remaining: { unlimited: true, count: 0 } as OptionSaleRow['remaining'],
+  })
+  const { packages, seats } = await adas({
+    sales: [sold('9001', day(2026, 2, 1), 900, 'Unlimited 12'), sold('9002', day(2026, 3, 1), 900, 'Unlimited 12')],
+    optionSales: [plan(day(2026, 2, 1), day(2089, 1, 31)), plan(day(2089, 2, 1), day(2090, 1, 31))],
+    visits: [[2, 2, 'Unlimited 12'], [9, 3, 'Unlimited 12'], [16, 3, 'Riverside Studio Access']],
+  })
+  const running = packages.find(p => p.expires_at !== null)!
+  const waiting = packages.find(p => p.expires_at === null)!
+  assert.ok(running && waiting)
+  assert.deepEqual(seats.map(b => b.client_package_id), [running.id, running.id, running.id])
+})
+
 test('a purchase the register has and no sales report does is named, with its money', async () => {
   const { packages, preflight } = await adas({ optionSales: [registered(TEN, day(2026, 3, 1), day(2026, 5, 1), 200, 8)] })
   assert.equal(packages.length, 0)
