@@ -91,7 +91,6 @@ export function PtPackageDialog({
           checked={isTrial}
           onChange={setIsTrial}
           locked={pkg !== null}
-          hint={`For members new to ${sessionType === "1on1" ? "1-on-1" : "2-on-1"} sessions in this Entity. Each member can buy one here, once.`}
         />
 
         <EntityPicker
@@ -163,13 +162,7 @@ export function PtPackageDialog({
             onChange={(e) => setInstructorBound(e.target.checked)}
             className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent"
           />
-          <span className="min-w-0">
-            <span className="block text-sm font-medium text-ink">Instructor-bound</span>
-            <span className="mt-0.5 block text-xs text-muted">
-              The member picks one instructor at checkout, and every session in the package
-              is with them. Changing this affects future sales only.
-            </span>
-          </span>
+          <span className="min-w-0 text-sm font-medium text-ink">Instructor-bound</span>
         </label>
 
         <PromotionsEditor

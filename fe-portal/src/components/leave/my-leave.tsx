@@ -384,8 +384,7 @@ export function MyLeave() {
                   className="h-auto py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-warm file:px-2.5 file:py-1 file:text-xs file:text-ink"
                 />
                 <p className="text-xs text-muted">
-                  JPG, PNG or PDF, up to 5MB. Only admins can open it. You can attach one later
-                  from the list below.
+                  JPG, PNG or PDF, up to 5MB. Only admins can open it. You can attach one later.
                 </p>
               </div>
             )}
@@ -436,7 +435,6 @@ export function MyLeave() {
             <EmptyState
               icon={CalendarOff}
               title="No leave requests yet"
-              description="Requests you submit appear here with their status."
             />
           ) : (
             <div className="rounded-xl border border-border bg-card shadow-soft">

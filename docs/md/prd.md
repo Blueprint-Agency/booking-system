@@ -36,7 +36,7 @@ A **2-app product for a yoga studio** — as originally written, one studio with
 - Schedule + roster + check-in + private-session inbox + member ops on admin side
 - Refunds issued by an admin from the member's page, to the card through Stripe or recorded when the studio took the money itself
 - Cancellation/membership-pause inbox (admin acts out-of-app)
-- Email-only outbound notifications, each switchable on or off by the studio's admin unless it is one that must always go out
+- Email-only outbound notifications, each switchable on or off for a studio, and off by default where the app already shows it (§7.3)
 - v1 report set: attendance, finance (money in and out, netted), membership, inbox throughput, referral attribution
 - Audit trail across credit adjustments, refunds, session cancellations, waiver resets, impersonation
 - Two-location data model (cross-location packages, per-page location filter)
@@ -275,7 +275,7 @@ Not a schema — disambiguates terms used throughout the PRD.
 - **Audit row** — per §3.9.
 - **Notification send** — one row per outbound email; recipient, event, template version, channel (email in v1), status (`skipped` when the studio switched that email off), triggered-by.
 - **Notification template** — the studio's copy of one email, seeded when the studio is created. Not editable.
-- **Email switch** — the studio's on/off for one switchable email (§7.3). On unless an admin turned it off.
+- **Email switch** — the studio's on/off for one email (§7.3). At the email's default until changed.
 - **Feature flag** — super-admin-owned platform toggle.
 - **Location** — `id`, name, address, hours; non-deletable in v1 (just two seeded rows).
 
@@ -299,7 +299,6 @@ Listed as **surface name → 1-line purpose → role visibility**. UX detail in 
 | **Instructors** | List + detail. Create / archive / set per-session rate (override). View teaching log for any instructor. | Studio admin |
 | **Private-session inbox** | All-instructors view, read-only by default; SLA chips; can take over any request (records "on behalf of"). | Studio admin |
 | **Membership-cancellation inbox** | Open / resolved / declined queue; admin notes; out-of-app pattern (§1.4). | Studio admin |
-| **Emails** | Every email the studio sends, to members and to staff, each switched on or off for the whole studio; the always-on ones shown locked (§7.3). | Studio admin |
 | **Reports** | v1 set per §8. Filter conventions: date range, location, CSV export. | Studio admin |
 | **Marketing copy** | Landing page hero, pricing page, footer, branding (single editable record set). | Studio admin |
 | **Settings** | Cancellation windows, validity window defaults, waiver text + version, locations metadata, working-hours defaults. | Studio admin |
@@ -475,9 +474,10 @@ Admin-side **inbox surfaces** (cancellation / private-session) are dashboard vie
 ### 7.3 Email switches (#467)
 
 - A studio's wording is not editable. Every studio's emails are the same words, rendered on each send with its own name, logo and links; there is no template editor, factory library or override.
-- **Studio admin** switches individual emails on or off for the whole studio, on the portal's **Emails** page (`admin-restructure.md` §16). Every switch starts on.
-- **Some emails are locked on**: sign-in and account mail, money (purchase confirmations, receipts, refunds), and anything staff or the system did to a member's booking. They are listed but cannot be switched off.
-- **A booking staff made always confirms.** Switching off the class booking confirmation stops it for the bookings members make themselves; a booking an admin or instructor made for a member is confirmed all the same.
+- Every email can be switched on or off for the whole studio, through the admin API; the portal has no page for it (`admin-restructure.md` §16).
+- **Off by default**: what the reader can already see in the app — booking and own-cancel confirmations, purchase confirmations and receipts, the expiry reminder, check-in reminders and leave notices. The platform sends on Resend Free, 100 emails a day for every studio together, and past that sign-in codes stop too.
+- **On by default**: sign-in and account mail, refunds, PayNow problems, and what the studio or the system did to a member's booking.
+- An off switch stops the email whoever's act it announces, a booking staff made for a member included.
 - A switched-off email is not sent; its send row records `skipped`. Each switch change writes an audit row.
 - **Instructor** cannot see or change the switches. **Members** never configure email. **Super-admin** has no controls over a studio's switches in v1.
 
@@ -557,7 +557,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - **Per-booking QR** — QR scoped to a single booking, format `RT-BOOKING-{bookingId}-{sessionId}`. Not a per-user QR.
 - **Inbox surface** — admin-side queue for an out-of-app flow (cancellation / private-session). State machine + admin notes + audit, never an in-app financial action.
 - **Mutex resolution** — the modal that fires when admin tries to issue a Bundle while user has Unlimited active (or vice versa). Choices: replace, queue.
-- **Email switch** — a studio's on/off for one of its emails; locked emails (sign-in, money, a booking staff or the system changed) cannot be switched off (§7.3).
+- **Email switch** — a studio's on/off for one of its emails, each with a default of its own (§7.3).
 - **Impersonation** — super-admin enters a studio admin's session to act on business data; persistent banner; every action audit-logged with `impersonated_by`.
 - **Teaching log** — per-instructor, per-period record of classes scheduled / completed / cancelled. Powers external pay calc.
 

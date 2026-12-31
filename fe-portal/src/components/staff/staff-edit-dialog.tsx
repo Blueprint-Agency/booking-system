@@ -232,15 +232,7 @@ export function StaffEditDialog({
             ? "Edit staff profile"
             : name || shownEmail
       }
-      description={
-        changingEmail
-          ? isSelf
-            ? "The email you sign in with. Your password stays the same."
-            : `The email ${name || "this staff member"} signs in with. Their password stays the same.`
-          : editing
-            ? `Update ${name || "this staff member"}'s profile details.`
-            : shownEmail
-      }
+      description={changingEmail || editing ? undefined : shownEmail}
       dirty={dirty}
       busy={submitting || sendingLink}
     >
@@ -520,8 +512,7 @@ function LeaveView({ staff }: { staff: StaffEditableFields }) {
             />
           </div>
           <p className="text-xs text-muted">
-            Days. The three types are separate — none eats into another, and only
-            annual days carry into the next year.
+            In days.
           </p>
           {!year && (
             <p className="text-xs text-muted">
@@ -713,18 +704,12 @@ function StaffProfileForm({
           />
           {onChangeEmail && <ChangeEmailButton onClick={onChangeEmail} />}
         </div>
-        {staff.pending_email ? (
+        {staff.pending_email && (
           <PendingEmailNotice
             staff={{ ...staff, pending_email: staff.pending_email }}
             canManage={!!onChangeEmail}
             onChange={onPendingEmailChange}
           />
-        ) : (
-          onChangeEmail && (
-            <p className="text-xs text-muted">
-              Changed separately — the new address confirms by link first.
-            </p>
-          )
         )}
       </div>
 
@@ -825,8 +810,7 @@ function StaffProfileForm({
         <div>
           <h3 className="text-sm font-medium text-ink">Leave</h3>
           <p className="mt-0.5 text-xs text-muted">
-            Assigned days apply from the next leave year. Remaining corrects
-            this one. The three types are separate — none eats into another.
+            Assigned applies from the next leave year. Remaining corrects this one.
           </p>
         </div>
         {!assigned && !year ? (

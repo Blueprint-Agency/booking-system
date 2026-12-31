@@ -16,6 +16,7 @@ import { assertAvailable, eventSubjects } from '../schedule/occupancy'
 // definition, shared with ./tiers.ts.
 import { getWorkshop as ensureWorkshop } from './publish'
 import { readInstructors, recordSessionChanged } from '../attention/session-updates'
+import { claimWorkshop, refuseLeave } from './leave'
 import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopDayRow = typeof workshopDays.$inferSelect
@@ -68,9 +69,14 @@ export async function refuseDayOnceEnded(tenantId: string, workshopId: string): 
 
 /** One day added on its own, to a workshop that has not ended. */
 export async function addDay(tenantId: string, workshopId: string, input: CreateDayInput): Promise<WorkshopDayRow> {
-  await ensureWorkshop(tenantId, workshopId, { lock: true })
-  await refuseDayOnceEnded(tenantId, workshopId)
-  return createDay(tenantId, workshopId, input)
+  return db.transaction(async tx => {
+    await ensureWorkshop(tenantId, workshopId, { lock: true })
+    await refuseDayOnceEnded(tenantId, workshopId)
+    const before = await claimWorkshop(tx, tenantId, workshopId, { roomIds: [input.roomId] })
+    const day = await createDay(tenantId, workshopId, input)
+    await refuseLeave(tx, tenantId, workshopId, before)
+    return day
+  })
 }
 
 /** A day as part of a save that has asked `refuseDayOnceEnded` itself; on its own, `addDay`. */
@@ -115,7 +121,14 @@ export function editDay(
   patch: Partial<CreateDayInput>,
   actorStaffId?: string,
 ): Promise<WorkshopDayRow> {
-  return tellingAttendees(tenantId, workshopId, () => updateDay(tenantId, workshopId, dayId, patch, actorStaffId))
+  return tellingAttendees(tenantId, workshopId, () =>
+    db.transaction(async tx => {
+      const before = await claimWorkshop(tx, tenantId, workshopId, { roomIds: patch.roomId ? [patch.roomId] : [] })
+      const day = await updateDay(tenantId, workshopId, dayId, patch, actorStaffId)
+      await refuseLeave(tx, tenantId, workshopId, before)
+      return day
+    }),
+  )
 }
 
 /** A day as part of a save that tells the ticket holders itself; on its own, `editDay`. */

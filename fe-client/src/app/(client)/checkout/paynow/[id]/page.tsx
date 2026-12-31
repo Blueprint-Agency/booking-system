@@ -179,7 +179,7 @@ export default function PaynowPaymentPageRoute() {
             <Summary payment={payment} />
             <p className="mt-4 text-sm leading-relaxed text-muted">
               Your purchase isn&apos;t active yet. The studio checks that your payment arrived, then adds it to your
-              account and emails you a receipt.
+              account. Your receipt will be there too, under Receipts.
             </p>
             {whatsapp && (
               <>

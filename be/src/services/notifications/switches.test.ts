@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { STUDIO_EMAILS } from './switches'
 import { TEMPLATE_VARIABLES } from './variables'
 
-const MEMBER_SWITCHABLE = [
+const MEMBER_OFF = [
   'class_booking_confirmed',
   'class_cancelled_credit_returned',
   'class_cancelled_forfeited',
@@ -11,16 +11,16 @@ const MEMBER_SWITCHABLE = [
   'pt_cancelled_forfeited',
   'pt_request_submitted',
   'credit_expiry_reminder',
-]
-const MEMBER_LOCKED = [
-  'sign_in_code',
-  'password_reset',
-  'client_invite',
   'package_purchase_confirmed',
   'trial_pass_purchase_confirmed',
   'corporate_purchase_confirmed',
   'purchase_receipt',
   'workshop_purchase_confirmed',
+]
+const MEMBER_ON = [
+  'sign_in_code',
+  'password_reset',
+  'client_invite',
   'purchase_refunded',
   'admin_cancel_class',
   'admin_cancel_pt',
@@ -39,22 +39,22 @@ const MEMBER_LOCKED = [
   'paynow_confirmation_undone',
   'client_email_changed_notice',
 ]
-const STAFF_SWITCHABLE = ['checkin_nag', 'instructor_cancel_class', 'leave_request_submitted', 'leave_approved', 'leave_rejected', 'leave_revoked']
-const STAFF_LOCKED = ['staff_two_factor_code', 'staff_password_reset', 'admin_invite', 'instructor_invite', 'staff_email_change_link', 'staff_email_changed_notice']
+const STAFF_OFF = ['checkin_nag', 'leave_request_submitted', 'leave_approved', 'leave_rejected', 'leave_revoked']
+const STAFF_ON = ['instructor_cancel_class', 'staff_two_factor_code', 'staff_password_reset', 'admin_invite', 'instructor_invite', 'staff_email_change_link', 'staff_email_changed_notice']
 
 const sorted = (slugs: Iterable<string>) => [...slugs].sort()
 
-test('NTF-38 every email a studio sends is classified to members or staff, and locked or switchable, as the spec lists it', () => {
+test('NTF-38 every email a studio sends is classified to members or staff, and on or off by default, as the spec lists it', () => {
   const expected = [
-    ...MEMBER_SWITCHABLE.map(slug => [slug, { audience: 'member', locked: false }] as const),
-    ...MEMBER_LOCKED.map(slug => [slug, { audience: 'member', locked: true }] as const),
-    ...STAFF_SWITCHABLE.map(slug => [slug, { audience: 'staff', locked: false }] as const),
-    ...STAFF_LOCKED.map(slug => [slug, { audience: 'staff', locked: true }] as const),
+    ...MEMBER_OFF.map(slug => [slug, { audience: 'member', onByDefault: false }] as const),
+    ...MEMBER_ON.map(slug => [slug, { audience: 'member', onByDefault: true }] as const),
+    ...STAFF_OFF.map(slug => [slug, { audience: 'staff', onByDefault: false }] as const),
+    ...STAFF_ON.map(slug => [slug, { audience: 'staff', onByDefault: true }] as const),
   ]
   assert.deepEqual(
     Object.fromEntries(
       Object.entries(STUDIO_EMAILS)
-        .map(([slug, { audience, locked }]) => [slug, { audience, locked }] as const)
+        .map(([slug, { audience, onByDefault }]) => [slug, { audience, onByDefault }] as const)
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     Object.fromEntries(expected.sort(([a], [b]) => a.localeCompare(b))),

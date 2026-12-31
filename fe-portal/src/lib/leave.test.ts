@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "./api";
 import {
+  awayOverDays,
   clashingSessions,
   heldSessionLine,
   instructorOptionLabel,
@@ -56,6 +57,38 @@ test("LEV-142 annual leave offers no document at all", () => {
 test("ADM-09 an instructor picker whose leave read failed says leave was not checked, and never reads as nobody being away", () => {
   assert.equal(instructorOptionLabel("Mei", undefined, true), "Mei — leave not checked");
   assert.equal(instructorOptionLabel("Mei", undefined, false), "Mei");
+});
+
+test("LEV-161 the workshop picker greys whoever is away for any of its days, and only labels a half day a class time leaves free", () => {
+  const entry = (id: string, start_date: string, end_date: string, half_day: "none" | "morning" | "afternoon" = "none") => ({
+    staff: { id },
+    start_date,
+    end_date,
+    half_day,
+  });
+  const days = [
+    { date: "2027-01-04", startTime: "10:00" },
+    { date: "2027-01-06", startTime: "10:00" },
+    { date: "", startTime: "" },
+  ];
+  const away = awayOverDays(
+    [
+      entry("second-day", "2027-01-06", "2027-01-08"),
+      entry("between", "2027-01-05", "2027-01-05"),
+      entry("morning", "2027-01-04", "2027-01-04", "morning"),
+      entry("afternoon", "2027-01-04", "2027-01-04", "afternoon"),
+      entry("both", "2027-01-04", "2027-01-04", "morning"),
+      entry("both", "2027-01-06", "2027-01-06", "afternoon"),
+    ],
+    days,
+  );
+  assert.deepEqual(Object.fromEntries(away), {
+    "second-day": "none",
+    morning: "none",
+    afternoon: "afternoon",
+    both: "none",
+  });
+  assert.equal(awayOverDays([entry("x", "2027-01-04", "2027-01-04")], []).size, 0);
 });
 
 test("ADM-09 an instructor who is known to be away is labelled so, checked or not", () => {

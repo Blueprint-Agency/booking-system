@@ -95,7 +95,7 @@ export default function AdminLeavePage() {
 }
 
 function AdminLeaveView() {
-  const { api, currentStaff } = useWorkspace();
+  const { api } = useWorkspace();
   const timezone = useStudioZone();
   // The bell's count and the Leave badge follow a decision without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
@@ -188,12 +188,7 @@ function AdminLeaveView() {
       await api.post(`/portal/admin/leave/${rejecting.id}/reject`, {
         reason: rejectReason.trim(),
       });
-      // Deciding your own request sends no email — the backend skips it.
-      toast.success(
-        rejecting.applicant.id === currentStaff?.id
-          ? "Request rejected."
-          : "Request rejected. They have been emailed the reason.",
-      );
+      toast.success("Request rejected.");
       setRejecting(null);
       setRejectReason("");
       await load();
@@ -315,11 +310,6 @@ function AdminLeaveView() {
         <EmptyState
           icon={CalendarOff}
           title={tab === "pending" ? "Nothing waiting for a decision" : "No requests here"}
-          description={
-            tab === "pending"
-              ? "New leave requests appear here, and every admin is emailed when one arrives."
-              : "Switch tabs to see requests in another state."
-          }
         />
       ) : (
         <div className="rounded-xl border border-border bg-card shadow-soft">
@@ -431,9 +421,9 @@ function AdminLeaveView() {
             maxLength={500}
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Why the request is being turned down — the person who filed it is emailed this."
+            placeholder="Why the request is being turned down"
           />
-          <p className="text-xs text-muted">Required. It is sent to the person who filed it.</p>
+          <p className="text-xs text-muted">Required. The person who filed it sees this on their Leave page.</p>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setRejecting(null)} disabled={busyId !== null}>

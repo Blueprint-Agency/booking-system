@@ -80,7 +80,6 @@ export default function PaynowPaymentsPage() {
               <EmptyState
                 icon={BadgeCheck}
                 title="Nothing to confirm"
-                description="When a customer says they paid by PayNow, it shows here."
               />
             ) : (
               <PendingPaynowPayments payments={shown.pending} highlightId={wanted} showCustomer onChanged={retry} />

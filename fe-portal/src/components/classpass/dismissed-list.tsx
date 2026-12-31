@@ -72,7 +72,7 @@ export function DismissedReview({
   if (data.total === 0) {
     return (
       <p className="rounded-xl border border-border bg-card px-4 py-5 text-sm text-muted shadow-soft">
-        Nothing dismissed. Bookings you dismiss are kept here, so you can restore them.
+        Nothing dismissed.
       </p>
     );
   }

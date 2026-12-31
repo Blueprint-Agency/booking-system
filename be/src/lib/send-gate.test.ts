@@ -68,12 +68,13 @@ function fakeResend(clock: ReturnType<typeof fakeClock>, script: ResendResponse[
 function recordingReporter() {
   const warnings: { code: string; context: Record<string, unknown> }[] = []
   const alerts: { code: string; context: Record<string, unknown> }[] = []
+  const usages: Record<string, unknown>[] = []
   const reporter: MailReporter = {
     warn: (code, context) => warnings.push({ code, context }),
     alert: (code, _err, context) => alerts.push({ code, context }),
-    usage: () => {},
+    usage: context => usages.push(context),
   }
-  return { reporter, warnings, alerts }
+  return { reporter, warnings, alerts, usages }
 }
 
 const message = (to: string, kind: GateMessage['kind'] = 'everyday'): GateMessage => ({
@@ -88,7 +89,7 @@ const message = (to: string, kind: GateMessage['kind'] = 'everyday'): GateMessag
   },
 })
 
-function setup(script: ResendResponse[] = [], options: { sentToday?: () => Promise<number> } = {}) {
+function setup(script: ResendResponse[] = [], options: { usedToday?: () => Promise<number> } = {}) {
   const clock = fakeClock()
   const resend = fakeResend(clock, script)
   const reports = recordingReporter()
@@ -98,7 +99,7 @@ function setup(script: ResendResponse[] = [], options: { sentToday?: () => Promi
     sleep: clock.sleep,
     random: () => 0.5,
     report: reports.reporter,
-    sentToday: options.sentToday ?? (async () => 0),
+    usedToday: options.usedToday ?? (async () => 0),
   })
   return { clock, gate, ...resend, ...reports }
 }
@@ -219,18 +220,30 @@ test('a warning is reported once monthly usage passes 80%', async () => {
   assert.equal(warnings[0]!.context.used, 2401)
 })
 
-test("a warning is reported once today's sends pass 80 of Free's 100", async () => {
-  let count = 78
-  const { clock, gate, warnings } = setup([], { sentToday: async () => count++ })
+test("a warning is reported once, on the send that makes today's use 85 of Free's 100", async () => {
+  // What was used before each send, as the log has it: the send itself is not in it yet.
+  let count = 82
+  const { clock, gate, warnings } = setup([], { usedToday: async () => count++ })
   for (let i = 0; i < 4; i++) track(gate.send(message(`m${i}@example.test`)))
   await clock.settle()
 
   assert.deepEqual(warnings.map(w => w.code), ['mail_quota_daily_high'])
-  assert.equal(warnings[0]!.context.sentToday, 80)
+  assert.equal(warnings[0]!.context.used, 85)
+})
+
+test('every send logs what is used of the day, and of the month when Resend says', async () => {
+  const { clock, gate, usages } = setup([ok({ 'x-resend-monthly-quota': '501' }), ok()], { usedToday: async () => 68 })
+  for (let i = 0; i < 2; i++) track(gate.send(message(`m${i}@example.test`)))
+  await clock.settle()
+
+  assert.deepEqual(usages, [
+    { monthlyUsed: 501, monthlyQuota: 3000, dailyUsed: 69, dailyQuota: 100 },
+    { dailyUsed: 69, dailyQuota: 100 },
+  ])
 })
 
 test('a failing usage count does not fail the send', async () => {
-  const { clock, gate } = setup([], { sentToday: async () => { throw new Error('db down') } })
+  const { clock, gate } = setup([], { usedToday: async () => { throw new Error('db down') } })
   const sent = track(gate.send(message('a@example.test')))
   await clock.settle()
   assert.equal(sent.error, undefined)

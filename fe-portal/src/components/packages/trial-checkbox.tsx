@@ -8,14 +8,12 @@ export function TrialCheckbox({
   checked,
   onChange,
   locked,
-  hint,
 }: {
   id: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   /** Editing a saved package: the tick shows what it is and cannot change. */
   locked: boolean;
-  hint: string;
 }) {
   return (
     <label
@@ -34,10 +32,9 @@ export function TrialCheckbox({
       />
       <span className="min-w-0">
         <span className="block text-sm font-medium text-ink">Trial</span>
-        <span className="mt-0.5 block text-xs text-muted">
-          {hint}
-          {locked && " Set when the package is created; it can't be changed after."}
-        </span>
+        {locked && (
+          <span className="mt-0.5 block text-xs text-muted">Can&apos;t be changed once the package is created.</span>
+        )}
       </span>
     </label>
   );

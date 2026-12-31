@@ -8,7 +8,6 @@ import {
   Mail,
   Pencil,
   Phone,
-  MoreVertical,
   ShieldOff,
   ShieldCheck,
   Loader2,
@@ -18,21 +17,25 @@ import {
   Download,
   Trash2,
   Plus,
-  ChevronDown,
   ChevronRight,
-  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  ActionsMenu,
   Avatar,
   Badge,
   Button,
   Dialog,
   DialogFooter,
+  FilterChips,
   Input,
+  LIST_TOP,
   Label,
   Pagination,
-  usePaged,
+  Textarea,
+  UnderlineTabs,
+  tabPanelProps,
+  useSectionPaged,
 } from "@/components/ui";
 import { PackageExpiryDialog } from "@/components/clients/package-expiry-dialog";
 import { CrossLocationDialog } from "@/components/clients/cross-location-dialog";
@@ -59,7 +62,9 @@ import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
 import { banEnd, BookingBanDialog } from "@/components/clients/booking-ban-dialog";
 import { SendSetPasswordButton } from "@/components/access/send-set-password-button";
-import { SessionsPanel } from "@/components/access/sessions-panel";
+import { SessionsRows } from "@/components/access/sessions-panel";
+import { ActionRow } from "@/components/access/action-row";
+import { attendanceLine, leftToUse } from "@/lib/profile-glance";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useBusy } from "@/lib/use-busy";
@@ -363,6 +368,21 @@ const REFUSALS: Record<string, string> = {
 
 /** The purchase the bell linked to (`?purchase=`): ringed so the eye lands on it. */
 const WANTED_RING = "ring-2 ring-accent ring-offset-2 ring-offset-background";
+/** The same on a row of a card, where a ring outside it would sit on its neighbours. */
+const WANTED_ROW = "ring-2 ring-inset ring-accent";
+
+const ACTIVITY_TABS = ["bookings", "payments", "credits"] as const;
+type ActivityTab = (typeof ACTIVITY_TABS)[number];
+const isActivityTab = (v: string | null): v is ActivityTab => (ACTIVITY_TABS as readonly (string | null)[]).includes(v);
+
+/** The most the backend sends of History, of Cancelled and of payments. */
+const LISTED_AT_MOST = 50;
+
+/** Said once a list is long enough to have been cut, or its count reads as every one there is. */
+function CutShort({ count, className }: { count: number; className?: string }) {
+  if (count < LISTED_AT_MOST) return null;
+  return <p className={cn("text-xs text-muted", className)}>Older ones may not be listed</p>;
+}
 
 /** List Price minus what was paid, as "S$12.34", or null when there's no discount. */
 function discountOff(listPriceSgd: string, amountPaidSgd: string): string | null {
@@ -426,22 +446,64 @@ export default function ClientProfilePage({
 
   // The purchase the bell linked to (`?purchase=`): scrolled to and highlighted
   // once the profile is in. Read off the address after mount rather than with
-  // `useSearchParams`, which would need a Suspense boundary round the page. If
-  // the purchase is gone (refunded and settled), the page opens as normal.
+  // `useSearchParams`, which would need a Suspense boundary round the page. One
+  // that nothing but a payment stands for (merch, a corporate package, an Add-On
+  // bought on its own) opens Payments.
   const [wanted, setWanted] = useState<string | null>(null);
+  const [tab, setTab] = useState<ActivityTab>("bookings");
+  const [creditPackageId, setCreditPackageId] = useState<string | null>(null);
   useEffect(() => {
     setWanted(purchaseParam(window.location.search));
+    const asked = new URLSearchParams(window.location.search).get("tab");
+    if (isActivityTab(asked)) setTab(asked);
   }, []);
+
+  // Kept in the address, so opening a receipt and pressing Back returns to Payments.
+  function openTab(next: ActivityTab) {
+    setTab(next);
+    const url = new URL(window.location.href);
+    if (next === "bookings") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url);
+  }
+
+  // From a package's own row: its history, already picked, brought into view.
+  function openCreditHistory(p: ApiPackage) {
+    setCreditPackageId(p.id);
+    openTab("credits");
+    requestAnimationFrame(() => {
+      document.getElementById("activity")?.scrollIntoView({ block: "start" });
+      document.getElementById("activity-tab-credits")?.focus({ preventScroll: true });
+    });
+  }
   const wantedInPast = !!profile && !!wanted && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
   useEffect(() => {
     if (wantedInPast) setShowPastPackages(true);
   }, [wantedInPast]);
+  const wantedInPayments =
+    !!profile &&
+    !!wanted &&
+    profile.payments.length > 0 &&
+    ![...profile.packages, ...profile.past_packages, ...profile.workshop_purchases].some((p) =>
+      isWantedPurchase(p.purchase_id, wanted),
+    ) &&
+    !profile.open_purchases.some((p) => isWantedPurchase(p.id, wanted));
   useEffect(() => {
-    if (!profile || !wanted) return;
-    document.getElementById(`purchase-${wanted}`)?.scrollIntoView({ block: "center" });
-    // Once per link: later refreshes of the profile must not drag the page back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted, profile !== null, showPastPackages]);
+    if (wantedInPayments) setTab("payments");
+  }, [wantedInPayments]);
+  // Once per link: a later refresh, or opening a tab or Past packages, must not
+  // drag the page back.
+  const wantedShown = useRef(false);
+  useEffect(() => {
+    if (!profile || !wanted || wantedShown.current) return;
+    const row = document.getElementById(`purchase-${wanted}`);
+    // Still inside a closed tab: this runs again once it is open.
+    const shown = row?.offsetParent ? row : null;
+    const target = shown ?? (wantedInPayments && tab === "payments" ? document.getElementById("activity") : null);
+    if (!target) return;
+    wantedShown.current = true;
+    target.scrollIntoView({ block: shown ? "center" : "start" });
+  }, [wanted, profile, showPastPackages, tab, wantedInPayments]);
 
   // Everything the studio holds about this member, for an access request.
   // Logged as a staff act on the member.
@@ -569,15 +631,27 @@ export default function ClientProfilePage({
         <div className="flex items-center justify-center gap-2 py-20 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading customer…
         </div>
-      ) : error || !profile ? (
+      ) : !profile ? (
         <LoadFailure
           what="the customer"
           detail={error ?? undefined}
           onRetry={load}
-          className="rounded-xl border border-border bg-card"
+          className="rounded-lg border border-border bg-card"
         />
       ) : (
         <div className="space-y-6">
+          {/* A refresh after a save that failed must not hide the page: it would
+              read as the save failing, and a sale would be recorded twice. */}
+          {error && (
+            <LoadFailure
+              what="the customer"
+              variant="inline"
+              sentence="Couldn't refresh this page, so it may be out of date. If you just saved a change, check it here before saving it again."
+              detail={error}
+              onRetry={load}
+            />
+          )}
+
           {!canEdit && (
             <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
               Read-only view — only admins can modify customer packages and credits.
@@ -592,8 +666,7 @@ export default function ClientProfilePage({
                   Blocked {formatRelative(profile.deleted_at)}
                 </div>
                 <div className="mt-0.5 text-xs text-muted">
-                  This customer cannot sign in. Bookings, packages, and credit
-                  history are preserved. Admins can unblock them.
+                  This customer cannot sign in.
                 </div>
               </div>
               {canEdit && (
@@ -637,10 +710,11 @@ export default function ClientProfilePage({
                 <div className="font-medium text-ink">
                   Banned from booking until {banEnd(timezone, profile.booking_ban.until)}
                 </div>
-                <div className="mt-0.5 text-xs break-words text-muted">
-                  {profile.booking_ban.reason ? `Reason: ${profile.booking_ban.reason}. ` : ""}
-                  They can still sign in and cancel. Staff can still book them in.
-                </div>
+                {profile.booking_ban.reason && (
+                  <div className="mt-0.5 text-xs break-words text-muted">
+                    Reason: {profile.booking_ban.reason}
+                  </div>
+                )}
               </div>
               {canEdit && (
                 <Button
@@ -658,11 +732,11 @@ export default function ClientProfilePage({
             </div>
           )}
 
-          {/* Who they are and how they turn up — the two things the front desk
-              reads first. Everything that changes their account sits in the
-              side column, away from the name. */}
-          <header className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-            <div className="flex flex-wrap items-start gap-4 p-5 sm:p-6">
+          {/* Who they are, what they have left, what is next and how they turn up:
+              what the front desk reads first. Everything that changes their
+              account sits in the side column, away from the name. */}
+          <header className="overflow-hidden rounded-lg border border-border bg-card shadow-soft">
+            <div className="flex flex-wrap items-center gap-4 p-4 sm:p-5">
               <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -673,46 +747,63 @@ export default function ClientProfilePage({
                     <Badge tone="error">
                       <ShieldOff className="mr-1 h-3 w-3" /> Blocked
                     </Badge>
+                  ) : profile.booking_ban ? (
+                    <Badge tone="warning">
+                      <CalendarX className="mr-1 h-3 w-3" /> Booking ban
+                    </Badge>
                   ) : (
                     <Badge tone="sage">
                       <ShieldCheck className="mr-1 h-3 w-3" /> Active
                     </Badge>
                   )}
                 </div>
-                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted">
+                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted">
                   <a
                     href={`mailto:${profile.email}`}
                     className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink"
                   >
                     <Mail className="h-3.5 w-3.5 shrink-0" /> {profile.email}
                   </a>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone || "—"}
-                  </span>
+                  {profile.phone ? (
+                    <a
+                      href={`tel:${profile.phone.replace(/[^+\d]/g, "")}`}
+                      className="inline-flex items-center gap-1.5 hover:text-ink"
+                    >
+                      <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone}
+                    </a>
+                  ) : canEdit && !blocked ? (
+                    <button
+                      type="button"
+                      onClick={() => setProfileOpen(true)}
+                      className="inline-flex items-center gap-1.5 font-medium text-accent underline-offset-2 hover:underline"
+                    >
+                      <Phone className="h-3.5 w-3.5 shrink-0" /> Add phone
+                    </button>
+                  ) : null}
                 </div>
               </div>
-              {/* The address the member signs in with — beside the one
-                  the header shows, because that is the thing being changed. */}
               {canEdit && !blocked && (
-                // A full-width pair under the name on a phone; beside it from sm up.
-                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-                  <Button variant="secondary" size="sm" onClick={() => setProfileOpen(true)}>
-                    <Pencil className="h-3.5 w-3.5" /> Edit profile
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={() => setEmailOpen(true)}>
-                    <Mail className="h-3.5 w-3.5" /> Change email
-                  </Button>
-                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full max-sm:min-h-[44px] sm:w-auto"
+                  onClick={() => setProfileOpen(true)}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit profile
+                </Button>
               )}
             </div>
-            <AttendanceStrip attendance={profile.attendance} />
+            <GlanceStrip profile={profile} />
           </header>
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
-            <div className="min-w-0 space-y-6">
+            {/* A container: its rows lay out by the room this column has, which at
+                lg is narrower than a tablet's whole screen. On the column and not
+                on each card, so an open menu is never under the next card. */}
+            <div className="@container min-w-0 space-y-6">
               {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
               {canEdit && (profile.paynow_pending ?? []).length > 0 && (
-                <Section title="PayNow payments to confirm" count={profile.paynow_pending!.length}>
+                <Section bare title="PayNow payments to confirm" count={profile.paynow_pending!.length}>
                   <PendingPaynowPayments payments={profile.paynow_pending!} onChanged={load} />
                 </Section>
               )}
@@ -721,7 +812,7 @@ export default function ClientProfilePage({
                   First, because it is the thing a member's arrival at the front
                   desk turns into a question. */}
               {profile.open_purchases.length > 0 && (
-                <Section title="Partial payments" count={profile.open_purchases.length}>
+                <Section bare title="Partial payments" count={profile.open_purchases.length}>
                   <OpenPurchaseList
                     purchases={profile.open_purchases}
                     canEdit={canEdit}
@@ -737,7 +828,12 @@ export default function ClientProfilePage({
                 aside={
                   // Beside the wallet it lands in, not among the account actions.
                   canEdit && !blocked ? (
-                    <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="max-sm:min-h-[44px]"
+                      onClick={() => setAddOpen(true)}
+                    >
                       <Plus className="h-3.5 w-3.5" /> Add package
                     </Button>
                   ) : null
@@ -746,33 +842,43 @@ export default function ClientProfilePage({
                 {profile.packages.length === 0 ? (
                   <EmptyLine>No current packages.</EmptyLine>
                 ) : (
-                  <PackageGrid list={profile.packages} canEdit={canEdit} onAction={onPackageAction} wanted={wanted} />
+                  <PackageList
+                    list={profile.packages}
+                    canEdit={canEdit}
+                    onAction={onPackageAction}
+                    onHistory={openCreditHistory}
+                    wanted={wanted}
+                    noun="current packages"
+                  />
                 )}
                 {/* Folded away until asked for. A past package keeps its
                     actions: an expired pack can still be extended or refunded. */}
                 {profile.past_packages.length > 0 && (
-                  <div className="mt-3">
+                  <div className="border-t border-border">
                     <button
                       type="button"
                       onClick={() => setShowPastPackages((v) => !v)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      className="flex min-h-[44px] w-full items-center gap-1.5 rounded-b-lg px-4 text-left text-sm font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
                       aria-expanded={showPastPackages}
                     >
-                      {showPastPackages ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                      {showPastPackages ? "Hide" : "Show"} past packages ({profile.past_packages.length})
-                      <span className="hidden font-normal sm:inline">— expired, used up or refunded</span>
+                      <ChevronRight
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                          showPastPackages && "rotate-90",
+                        )}
+                      />
+                      Past packages ({profile.past_packages.length})
+                      <span className="hidden font-normal sm:inline">· expired, used up or refunded</span>
                     </button>
                     {showPastPackages && (
-                      <div className="mt-3">
-                        <PackageGrid
+                      <div className="border-t border-border">
+                        <PackageList
                           list={profile.past_packages}
                           canEdit={canEdit}
                           onAction={onPackageAction}
+                          onHistory={openCreditHistory}
                           wanted={wanted}
+                          noun="past packages"
                         />
                       </div>
                     )}
@@ -780,19 +886,57 @@ export default function ClientProfilePage({
                 )}
               </Section>
 
-              <BookingsSection
-                upcoming={profile.upcoming_bookings}
-                past={profile.past_bookings}
-                cancelled={profile.cancelled_bookings}
-                onCancel={canEdit ? setCancelBookingFor : undefined}
-              />
-
-              <PaymentsSection
-                payments={profile.payments}
-                onRefund={
-                  canEdit ? (p) => p.sale_refund && setSaleRefundFor({ ...p.sale_refund, item_name: p.item_name }) : null
-                }
-              />
+              {/* What they booked, what they paid and what their credits did:
+                  three lists that only grow, so one card shows one at a time. */}
+              <section
+                id="activity"
+                aria-label="Activity"
+                className="scroll-mt-20 overflow-hidden rounded-lg border border-border bg-card shadow-soft"
+              >
+                <UnderlineTabs
+                  label="Activity"
+                  id="activity"
+                  value={tab}
+                  onChange={openTab}
+                  tabs={[
+                    { value: "bookings", label: "Bookings" },
+                    { value: "payments", label: "Payments", count: profile.payments.length },
+                    { value: "credits", label: "Credit history" },
+                  ]}
+                />
+                {/* Hidden rather than unmounted, so coming back finds the same
+                    filter and page. Credit history is read only when opened. */}
+                <div {...tabPanelProps("activity", "bookings")} hidden={tab !== "bookings"}>
+                  <BookingsPanel
+                    upcoming={profile.upcoming_bookings}
+                    past={profile.past_bookings}
+                    cancelled={profile.cancelled_bookings}
+                    onCancel={canEdit ? setCancelBookingFor : undefined}
+                  />
+                </div>
+                <div {...tabPanelProps("activity", "payments")} hidden={tab !== "payments"}>
+                  <PaymentsPanel
+                    payments={profile.payments}
+                    wanted={wanted}
+                    onRefund={
+                      canEdit
+                        ? (p) => p.sale_refund && setSaleRefundFor({ ...p.sale_refund, item_name: p.item_name })
+                        : null
+                    }
+                  />
+                </div>
+                {tab === "credits" && (
+                  <div {...tabPanelProps("activity", "credits")}>
+                    <CreditHistoryPanel
+                      clientId={id}
+                      packages={[...profile.packages, ...profile.past_packages]}
+                      packageId={creditPackageId}
+                      onPackageChange={setCreditPackageId}
+                      refreshKey={profile}
+                    />
+                  </div>
+                )}
+              </section>
 
               {profile.workshop_purchases.length > 0 && (
                 <Section title="Workshop purchases" count={profile.workshop_purchases.length}>
@@ -805,74 +949,62 @@ export default function ClientProfilePage({
                 </Section>
               )}
 
-              {profile.packages.length + profile.past_packages.length > 0 && (
-                <Section title="Credit history">
-                  <CreditHistoryPanel
-                    clientId={id}
-                    packages={[...profile.packages, ...profile.past_packages]}
-                    refreshKey={profile}
-                  />
-                </Section>
-              )}
             </div>
 
             <aside className="min-w-0 space-y-6">
               <DetailsCard profile={profile} />
 
-              {/* Remounted by the block state: blocking ends their sessions too. */}
-              <SessionsPanel
-                path={`/portal/admin/clients/${id}`}
-                canRevoke={canEdit}
-                refreshKey={profile.deleted_at}
-                actions={
-                  canEdit && !blocked ? (
-                    <SendSetPasswordButton clientId={id} email={profile.email} />
-                  ) : null
-                }
-              />
-
-              {canEdit && (
-                <Section title="Account">
-                  <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-                    <AccountAction
-                      icon={exporting ? Loader2 : Download}
-                      spin={exporting}
+              <Section title="Account & access">
+                <div className="divide-y divide-border overflow-hidden rounded-b-lg">
+                  {/* Read again when the block state changes: blocking ends their sessions too. */}
+                  <SessionsRows
+                    path={`/portal/admin/clients/${id}`}
+                    canRevoke={canEdit}
+                    refreshKey={profile.deleted_at}
+                  />
+                  {canEdit && !blocked && (
+                    <ActionRow icon={Mail} label="Change email" onClick={() => setEmailOpen(true)} />
+                  )}
+                  {canEdit && !blocked && <SendSetPasswordButton clientId={id} email={profile.email} />}
+                  {canEdit && (
+                    <ActionRow
+                      icon={Download}
+                      busy={exporting}
                       label="Download data"
-                      hint="Everything the studio holds about them, as a .zip."
-                      disabled={exporting}
                       onClick={downloadData}
                     />
-                    {!blocked && (
-                      <AccountAction
-                        icon={CalendarX}
-                        label={profile.booking_ban ? "Change booking ban" : "Ban from booking"}
-                        hint={
-                          profile.booking_ban
-                            ? "Sets a new number of days, counted from now."
-                            : "For a number of days. They keep their account and bookings."
-                        }
-                        onClick={() => setBanOpen(true)}
-                      />
-                    )}
-                    {!blocked && (
-                      <AccountAction
-                        icon={ShieldOff}
+                  )}
+                  {/* Apart from the everyday ones, mildest first. */}
+                  {canEdit && (
+                    <div role="group" aria-labelledby="restrict-heading">
+                      <h3 id="restrict-heading" className="px-4 pb-1 pt-4 text-xs font-medium text-muted sm:px-5">
+                        Restrict or remove
+                      </h3>
+                      {!blocked && (
+                        <ActionRow
+                          icon={CalendarX}
+                          label={profile.booking_ban ? "Change booking ban" : "Ban from booking"}
+                          onClick={() => setBanOpen(true)}
+                        />
+                      )}
+                      {!blocked && (
+                        <ActionRow
+                          icon={ShieldOff}
+                          danger
+                          label="Block"
+                          onClick={() => setDeleteOpen(true)}
+                        />
+                      )}
+                      <ActionRow
+                        icon={Trash2}
                         danger
-                        label="Block"
-                        hint="Stops them signing in. Their history is kept."
-                        onClick={() => setDeleteOpen(true)}
+                        label="Delete permanently"
+                        onClick={() => setPermanentDeleteOpen(true)}
                       />
-                    )}
-                    <AccountAction
-                      icon={Trash2}
-                      danger
-                      label="Delete permanently"
-                      hint="Removes them for good. Cannot be undone."
-                      onClick={() => setPermanentDeleteOpen(true)}
-                    />
-                  </div>
-                </Section>
-              )}
+                    </div>
+                  )}
+                </div>
+              </Section>
             </aside>
           </div>
         </div>
@@ -1061,7 +1193,7 @@ export default function ClientProfilePage({
           onAdd={(payload) =>
             runEdit(
               () => api!.post(`/portal/admin/clients/${id}/packages`, payload),
-              "Package added. The customer has been emailed a receipt.",
+              "Package added. The receipt is in the customer’s account.",
             )
           }
           onClose={() => setAddOpen(false)}
@@ -1222,23 +1354,32 @@ export default function ClientProfilePage({
   );
 }
 
-/** One heading style for every block on the page: title, count, one action. */
+/**
+ * One card for every block on the page: title, count, one action, then its rows.
+ * `bare` leaves out the card, for a list whose items are cards themselves.
+ */
 function Section({
   title,
   count,
   aside,
+  bare,
   children,
 }: {
   title: string;
+  /** Left out at zero: the line beneath says there are none. */
   count?: number;
   aside?: ReactNode;
+  bare?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section>
-      <header className="mb-3 flex min-h-8 items-center gap-2">
+    // Not overflow-hidden: a row's menu opens past the card's edge.
+    <section className={cn(!bare && "rounded-lg border border-border bg-card shadow-soft")}>
+      <header
+        className={cn("flex items-center gap-2", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
+      >
         <h2 className="text-base font-semibold text-ink">{title}</h2>
-        {count !== undefined && (
+        {!!count && (
           <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
             {count}
           </span>
@@ -1252,50 +1393,73 @@ function Section({
 
 /** Nothing here yet — one quiet line, not a card-sized hole in the page. */
 function EmptyLine({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-dashed border-border px-4 py-5 text-center text-sm text-muted">
-      {children}
-    </div>
-  );
+  return <p className="px-4 py-4 text-sm text-muted sm:px-5">{children}</p>;
 }
 
 /** A pager under a grid of cards, which has no card of its own to sit in. */
-const GRID_PAGER = "mt-3 rounded-xl border border-border bg-card";
+const GRID_PAGER = "mt-3 rounded-lg border border-border bg-card";
 
-/** Attendance over every booking ever — the backend counts, not the lists below. */
-function AttendanceStrip({ attendance }: { attendance: ApiAttendance }) {
+/**
+ * The three things asked at the front desk: what they have left, when they are
+ * next in, and how they turn up. Attendance is over every booking ever — the
+ * backend counts, not the lists below.
+ */
+function GlanceStrip({ profile }: { profile: ApiProfile }) {
   const timezone = useStudioZone();
-  const visit = (at: string | null) => (at ? formatDate(timezone, at, "d MMM yyyy") : "No visits yet");
-  const cells = [
-    { label: "Attended", value: String(attendance.attended), warn: false },
-    { label: "No-shows", value: String(attendance.no_shows), warn: attendance.no_shows > 0 },
-    { label: "Late cancels", value: String(attendance.late_cancels), warn: attendance.late_cancels > 0 },
-    { label: "First visit", value: visit(attendance.first_attended_at), warn: false },
-    { label: "Last visit", value: visit(attendance.last_attended_at), warn: false },
-  ];
-  // The three counts over the two dates; all five in one row from lg up.
-  return (
-    <dl className="grid grid-cols-6 border-t border-border bg-paper/50 lg:grid-cols-5">
-      {cells.map((c, i) => (
-        <div
-          key={c.label}
-          className={cn(
-            "py-3 pl-5 pr-2 sm:pl-6 lg:col-span-1",
-            i < 3 ? "col-span-2" : "col-span-3 border-t border-border lg:border-t-0",
-            i !== 0 && i !== 3 && "border-l border-border",
-            i === 3 && "lg:border-l",
+  const left = leftToUse(profile.packages);
+  const next = profile.upcoming_bookings.find((b) => b.starts_at);
+  const attendance = attendanceLine(profile.attendance);
+  const past = profile.past_packages.length;
+  const lastVisit = profile.attendance.last_attended_at;
+  const cells: { label: string; value: string; detail: ReactNode }[] = [
+    {
+      label: "Left to use",
+      value: left?.value ?? "No current package",
+      detail: left ? (
+        <>
+          {left.firstEnds
+            ? `${profile.packages.length - left.onHold > 1 ?"First ends" : "Ends"} ${formatDate(timezone, left.firstEnds, "d MMM yyyy")}`
+            : left.onHold < profile.packages.length && "No end date yet"}
+          {left.onHold > 0 && (
+            <span className="block text-warning-ink">
+              {left.onHold} {left.onHold === 1 ? "package" : "packages"} on hold: payment disputed
+            </span>
           )}
-        >
+        </>
+      ) : past > 0 ? (
+        `${past} past ${past === 1 ? "package" : "packages"}`
+      ) : (
+        "Never had one"
+      ),
+    },
+    {
+      label: "Next booking",
+      value: next?.starts_at ? atTime(timezone, next.starts_at, "EEE d MMM, h:mma") : "Nothing booked",
+      detail: next && [bookingTitle(next), next.location].filter(Boolean).join(" · "),
+    },
+    {
+      label: "Attendance",
+      value: attendance.value,
+      detail: (
+        <>
+          {attendance.parts.map((p, i) => (
+            <span key={p.text}>
+              {i > 0 && " · "}
+              <span className={cn(p.warn && "font-medium text-warning-ink")}>{p.text}</span>
+            </span>
+          ))}
+          {lastVisit && ` · last visit ${formatDate(timezone, lastVisit, "d MMM yyyy")}`}
+        </>
+      ),
+    },
+  ];
+  return (
+    <dl className="grid divide-y divide-border border-t border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      {cells.map((c) => (
+        <div key={c.label} className="min-w-0 px-4 py-3 sm:px-5">
           <dt className="text-xs text-muted">{c.label}</dt>
-          <dd
-            className={cn(
-              "mt-0.5 font-semibold tabular-nums",
-              i < 3 ? "text-xl" : "text-base leading-7",
-              c.warn ? "text-warning-ink" : "text-ink",
-            )}
-          >
-            {c.value}
-          </dd>
+          <dd className="mt-0.5 break-words text-base font-semibold tabular-nums text-ink">{c.value}</dd>
+          {c.detail && <dd className="break-words text-xs text-muted">{c.detail}</dd>}
         </div>
       ))}
     </dl>
@@ -1308,6 +1472,8 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
   const rows: { label: string; value: ReactNode }[] = [
     { label: "Joined", value: formatDate(timezone, profile.joined_at, "d MMM yyyy") },
   ];
+  const firstVisit = profile.attendance.first_attended_at;
+  if (firstVisit) rows.push({ label: "First visit", value: formatDate(timezone, firstVisit, "d MMM yyyy") });
   // Prefer not to say is shown, not hidden: "not said" is an answer, and
   // hiding it would read as "never asked".
   if (profile.gender) {
@@ -1329,9 +1495,9 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
   }
   return (
     <Section title="Details">
-      <dl className="divide-y divide-border rounded-xl border border-border bg-card text-sm shadow-soft">
+      <dl className="px-4 py-2 text-sm sm:px-5">
         {rows.map((r) => (
-          <div key={r.label} className="flex items-baseline justify-between gap-3 px-4 py-2.5">
+          <div key={r.label} className="flex items-baseline justify-between gap-3 py-1.5">
             <dt className="text-muted">{r.label}</dt>
             <dd className="min-w-0 truncate text-right text-ink">{r.value}</dd>
           </div>
@@ -1341,70 +1507,38 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
   );
 }
 
-function AccountAction({
-  icon: Icon,
-  spin,
-  label,
-  hint,
-  danger,
-  disabled,
-  onClick,
-}: {
-  icon: LucideIcon;
-  spin?: boolean;
-  label: string;
-  hint: string;
-  danger?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors disabled:opacity-60",
-        danger ? "hover:bg-error/5" : "hover:bg-paper",
-      )}
-    >
-      <Icon
-        className={cn(
-          "mt-0.5 h-4 w-4 shrink-0",
-          danger ? "text-error" : "text-muted",
-          spin && "animate-spin",
-        )}
-      />
-      <span className="min-w-0">
-        <span className={cn("block text-sm font-medium", danger ? "text-error" : "text-ink")}>
-          {label}
-        </span>
-        <span className="block text-xs text-muted">{hint}</span>
-      </span>
-    </button>
-  );
-}
-
-function PackageGrid({
+function PackageList({
   list,
   canEdit,
   onAction,
+  onHistory,
   wanted,
+  noun,
 }: {
   list: ApiPackage[];
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
+  onHistory: (p: ApiPackage) => void;
   wanted: string | null;
+  noun: string;
 }) {
-  const { visible, pagination } = usePaged(withWantedFirst(list, wanted, (p) => p.purchase_id));
+  const { visible, pagination, top } = useSectionPaged(withWantedFirst(list, wanted, (p) => p.purchase_id));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <div ref={top} className={LIST_TOP} />
+      <ul className="divide-y divide-border">
         {visible.map((p) => (
-          <PackageCard key={p.id} p={p} canEdit={canEdit} onAction={onAction} wanted={wanted} />
+          <PackageRow
+            key={p.id}
+            p={p}
+            canEdit={canEdit}
+            onAction={onAction}
+            onHistory={onHistory}
+            wanted={wanted}
+          />
         ))}
-      </div>
-      <Pagination {...pagination} noun="packages" className={GRID_PAGER} />
+      </ul>
+      <Pagination {...pagination} noun={noun} />
     </>
   );
 }
@@ -1416,41 +1550,24 @@ const KIND_BADGE: Record<PackageKind, { label: string; tone: "accent" | "warning
   pt: { label: "PT", tone: "cyan" },
 };
 
-function PackageCard({
+function PackageRow({
   p,
   canEdit,
   onAction,
+  onHistory,
   wanted,
 }: {
   p: ApiPackage;
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
+  onHistory: (p: ApiPackage) => void;
   wanted: string | null;
 }) {
   const timezone = useStudioZone();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const actions = canEdit ? packageActions(p) : [];
   const kind = KIND_BADGE[p.kind];
   const standing = STANDING_BADGE[p.standing];
   const current = p.standing === "running" || p.standing === "dormant";
-
-  // A click anywhere else, or Escape, closes the menu.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
 
   const remaining = p.credits_or_sessions_remaining;
   const total = p.credits_or_sessions_total;
@@ -1464,85 +1581,101 @@ function PackageCard({
       : "No expiry";
 
   return (
-    <div
+    // What it is, then what is left, then what can be done; the last two drop
+    // under the first where the column is narrow.
+    <li
       id={p.purchase_id ? `purchase-${p.purchase_id}` : undefined}
       className={cn(
-        "relative flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft",
-        !current && "bg-card/70",
-        isWantedPurchase(p.purchase_id, wanted) && WANTED_RING,
+        "flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 @xl:flex-nowrap sm:px-5",
+        isWantedPurchase(p.purchase_id, wanted) && WANTED_ROW,
       )}
     >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="font-medium break-words text-ink">{p.package_name}</div>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <Badge tone={kind.tone}>{kind.label}</Badge>
-            {/* An Unlimited or PT trial: its kind badge says what it is, this
-                that it was sold as a trial. A Credit Bundle trial's kind badge
-                already says Trial. */}
-            {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
-            {/* Said on the card, because "paid S$0" below reads as a full
-                discount otherwise, and this one was a gift. */}
-            {p.complimentary && <Badge tone="neutral">Gift</Badge>}
-            {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
-            {refundProgressBadge(p.refund_progress)}
-            {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
-          </div>
+      <div className="min-w-0 flex-1 basis-full @xl:basis-auto">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <div className="mr-0.5 min-w-0 break-words text-sm font-semibold text-ink">{p.package_name}</div>
+          <Badge tone={kind.tone}>{kind.label}</Badge>
+          {/* An Unlimited or PT trial: its kind badge says what it is, this
+              that it was sold as a trial. A Credit Bundle trial's kind badge
+              already says Trial. */}
+          {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
+          {/* Said here, because "paid S$0" below reads as a full
+              discount otherwise, and this one was a gift. */}
+          {p.complimentary && <Badge tone="neutral">Gift</Badge>}
+          {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
+          {refundProgressBadge(p.refund_progress)}
+          {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
         </div>
-        {actions.length > 0 && (
-          <div ref={menuRef} className="relative -mr-1 -mt-1">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((o) => !o)}
-              className="flex h-9 w-9 items-center justify-center rounded-md text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              aria-label={`Actions for ${p.package_name}`}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-            >
-              <MoreVertical className="h-4 w-4" />
-            </button>
-            {menuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 top-10 z-20 w-56 max-w-[calc(100vw-2.5rem)] rounded-lg border border-border bg-card p-1 shadow-modal"
-              >
-                {actions.map((a) => (
-                  <button
-                    key={a.action}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onAction(a.action, p);
-                    }}
-                    className={cn(
-                      "block w-full rounded-md px-3 py-2.5 text-left text-sm hover:bg-paper sm:py-2",
-                      (a.action === "refund" || a.action === "remove") && "text-error",
-                    )}
-                  >
-                    {a.label}
-                  </button>
-                ))}
-              </div>
-            )}
+        <div className="mt-1 space-y-0.5 text-xs text-muted">
+          <div>
+            {validity}
+            {p.unlimited_location ? ` · ${p.unlimited_location.name}` : ""}
+            {p.cross_location_paid_sgd !== null
+              ? ` · both studios (Add-On S$${p.cross_location_paid_sgd})`
+              : ""}
+          </div>
+          {/* Stated on every PT Package, open ones included — "open to any
+              instructor" is a fact about the package, and an absent line would
+              read as one nobody had checked. */}
+          {p.kind === "pt" && (
+            <div>
+              {p.bound_instructor
+                ? `Sessions with ${p.bound_instructor.name}`
+                : "Open to any instructor"}
+            </div>
+          )}
+          {/* List Price and the money off derived from it. That figure is NOT
+              stored and NOT sent — a third number would be free to disagree with
+              the two that matter. A package with no online payment behind it and
+              not given free (one brought over when the studio moved here) shows
+              what the old system recorded, with no discount derived. */}
+          {!p.paid_online && !p.complimentary ? (
+            <div>
+              Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · paid S${p.amount_paid_sgd} · no
+              online payment on record
+            </div>
+          ) : (
+            <div>
+              Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · List S${p.list_price_sgd} · paid S$
+              {p.amount_paid_sgd}
+              {discountOff(p.list_price_sgd, p.amount_paid_sgd) && (
+                <span className="text-ink">
+                  {" "}
+                  · {discountOff(p.list_price_sgd, p.amount_paid_sgd)} off
+                </span>
+              )}
+              {p.promo_code && (
+                <span>
+                  {" "}
+                  · code <span className="text-ink">{p.promo_code}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* The attended notice sits on the row itself, beside the Refund action,
+            and again in the dialog. It is a notice and not a gate (§14). */}
+        {p.refundable && p.refund_notice && (
+          <div className="mt-1 flex items-start gap-1 text-xs text-warning-ink">
+            <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {p.refund_notice}
           </div>
         )}
       </div>
 
       {/* The balance is what the front desk came here for, so it is the
-          largest thing on the card. */}
-      <div className="mt-4">
+          largest thing on the row. */}
+      <div className="min-w-0 flex-1 @xl:w-36 @xl:flex-none">
         {remaining !== null ? (
           <div className="flex items-baseline gap-1">
-            <span className="text-2xl font-semibold tabular-nums text-ink">{remaining}</span>
+            <span className="text-xl font-semibold tabular-nums text-ink">{remaining}</span>
             {total !== null && <span className="text-sm tabular-nums text-muted">/ {total}</span>}
             <span className="ml-1 text-xs text-muted">{unit} left</span>
           </div>
         ) : (
-          <div className="text-2xl font-semibold text-ink">Unlimited</div>
+          <div className="text-xl font-semibold text-ink">Unlimited</div>
         )}
         {share !== null && (
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-warm">
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-warm">
             <div
               className={cn(
                 "h-full rounded-full",
@@ -1554,62 +1687,29 @@ function PackageCard({
         )}
       </div>
 
-      <div className="mt-3 space-y-0.5 text-xs text-muted">
-        <div>
-          {validity}
-          {p.unlimited_location ? ` · ${p.unlimited_location.name}` : ""}
-          {p.cross_location_paid_sgd !== null
-            ? ` · both studios (Add-On S$${p.cross_location_paid_sgd})`
-            : ""}
-        </div>
-        {/* Stated on every PT Package, open ones included — "open to any
-            instructor" is a fact about the package, and an absent line would
-            read as one nobody had checked. */}
-        {p.kind === "pt" && (
-          <div>
-            {p.bound_instructor
-              ? `Sessions with ${p.bound_instructor.name}`
-              : "Open to any instructor"}
-          </div>
-        )}
-        {/* List Price and the money off derived from it. That figure is NOT
-            stored and NOT sent — a third number would be free to disagree with
-            the two that matter. A package with no online payment behind it and
-            not given free (one brought over when the studio moved here) shows
-            what the old system recorded, with no discount derived. */}
-        {!p.paid_online && !p.complimentary ? (
-          <div>
-            Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · paid S${p.amount_paid_sgd} · no
-            online payment on record
-          </div>
-        ) : (
-          <div>
-            Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · List S${p.list_price_sgd} · paid S$
-            {p.amount_paid_sgd}
-            {discountOff(p.list_price_sgd, p.amount_paid_sgd) && (
-              <span className="text-ink">
-                {" "}
-                · {discountOff(p.list_price_sgd, p.amount_paid_sgd)} off
-              </span>
-            )}
-            {p.promo_code && (
-              <span>
-                {" "}
-                · code <span className="text-ink">{p.promo_code}</span>
-              </span>
-            )}
-          </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-accent max-sm:min-h-[44px]"
+          aria-label={`Credit history of ${p.package_name}`}
+          onClick={() => onHistory(p)}
+        >
+          History
+        </Button>
+        {actions.length > 0 && (
+          <ActionsMenu
+            label={`Actions for ${p.package_name}`}
+            actions={actions.map((a) => ({
+              key: a.action,
+              label: a.label,
+              danger: a.action === "refund" || a.action === "remove",
+              onSelect: () => onAction(a.action, p),
+            }))}
+          />
         )}
       </div>
-
-      {/* The attended notice sits on the card itself, above the Refund action,
-          and again in the dialog. It is a notice and not a gate (§14). */}
-      {p.refundable && p.refund_notice && (
-        <div className="mt-2 inline-flex items-start gap-1 text-xs text-warning-ink">
-          <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {p.refund_notice}
-        </div>
-      )}
-    </div>
+    </li>
   );
 }
 
@@ -1625,16 +1725,17 @@ function OpenPurchaseList({
   wanted: string | null;
 }) {
   const timezone = useStudioZone();
-  const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted));
+  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <div ref={top} className={LIST_TOP} />
+      <div className="grid gap-3 @xl:grid-cols-2">
         {visible.map((p) => (
           <div
             key={p.id}
             id={`purchase-${p.id}`}
             className={cn(
-              "rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5",
+              "rounded-lg border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5",
               isWantedPurchase(p.id, wanted) && WANTED_RING,
             )}
           >
@@ -1695,59 +1796,59 @@ function WorkshopPurchaseList({
   onRefund: (w: ApiWorkshopPurchase) => void;
   wanted: string | null;
 }) {
-  const { visible, pagination } = usePaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
+  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <div ref={top} className={LIST_TOP} />
+      <ul className="divide-y divide-border">
         {visible.map((w) => (
-          <div
+          <li
             key={w.booking_id}
             id={w.purchase_id ? `purchase-${w.purchase_id}` : undefined}
             className={cn(
-              "rounded-xl border border-border bg-card p-4 shadow-soft",
-              isWantedPurchase(w.purchase_id, wanted) && WANTED_RING,
+              "flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 @lg:flex-nowrap sm:px-5",
+              isWantedPurchase(w.purchase_id, wanted) && WANTED_ROW,
             )}
           >
-            <div className="font-medium break-words text-ink">{w.workshop_name}</div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <Badge tone="cyan">Workshop</Badge>
-              {w.cancelled && w.refund_progress === "none" && (
-                <Badge tone="warning">Cancelled · not refunded</Badge>
-              )}
-              {refundProgressBadge(w.refund_progress)}
-              {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
-            </div>
-            <div className="mt-3 text-xs text-muted">
-              List S${w.list_price_sgd} · paid S${w.amount_paid_sgd}
-              {discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
-                <span className="text-ink">
-                  {" "}
-                  · {discountOff(w.list_price_sgd, w.amount_paid_sgd)} off
-                </span>
-              )}
-            </div>
-            {/* Same notice-not-gate treatment as the package cards (§14). */}
-            {w.refundable && w.refund_notice && (
-              <div className="mt-1 inline-flex items-start gap-1 text-xs text-warning-ink">
-                <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {w.refund_notice}
+            <div className="min-w-0 flex-1 basis-full @lg:basis-auto">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <div className="mr-0.5 min-w-0 break-words text-sm font-semibold text-ink">{w.workshop_name}</div>
+                {w.cancelled && w.refund_progress === "none" && (
+                  <Badge tone="warning">Cancelled · not refunded</Badge>
+                )}
+                {refundProgressBadge(w.refund_progress)}
+                {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
               </div>
-            )}
+              <div className="mt-1 text-xs text-muted">
+                List S${w.list_price_sgd} · paid S${w.amount_paid_sgd}
+                {discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
+                  <span className="text-ink">
+                    {" "}
+                    · {discountOff(w.list_price_sgd, w.amount_paid_sgd)} off
+                  </span>
+                )}
+              </div>
+              {/* Same notice-not-gate treatment as the package rows (§14). */}
+              {w.refundable && w.refund_notice && (
+                <div className="mt-1 flex items-start gap-1 text-xs text-warning-ink">
+                  <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {w.refund_notice}
+                </div>
+              )}
+            </div>
             {canEdit && w.refundable && w.refund_progress !== "processing" && (
-              <div className="mt-2 flex justify-end">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-error hover:bg-error/10 hover:text-error"
-                  onClick={() => onRefund(w)}
-                >
-                  Refund purchase…
-                </Button>
-              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+                onClick={() => onRefund(w)}
+              >
+                Refund purchase…
+              </Button>
             )}
-          </div>
+          </li>
         ))}
-      </div>
-      <Pagination {...pagination} noun="workshop purchases" className={GRID_PAGER} />
+      </ul>
+      <Pagination {...pagination} noun="workshop purchases" />
     </>
   );
 }
@@ -1780,7 +1881,7 @@ function DeleteClientDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Delete ${name} permanently?`}
-      description="Everything this studio holds about them is deleted and cannot be restored. Payments, refunds and package sales stay in your accounts with their name removed. If they only want to stop booking, block them instead."
+      description="This can’t be undone. Payments stay in your accounts."
       dirty={false}
       busy={busy}
     >
@@ -1865,7 +1966,7 @@ function BlockClientDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Block ${name}?`}
-      description="The customer will be locked out of the booking app and hidden from the directory. Bookings, packages, and credit history are kept. An admin can unblock them later."
+      description="They won’t be able to sign in."
       dirty={false}
       busy={busy}
     >
@@ -1938,7 +2039,6 @@ function AdjustmentDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Manual adjustment — ${pkg.package_name}`}
       busy={busy}
-      description="Use a signed integer (e.g. +3 or −1). Audit-logged with your name."
     >
       <form
         className="space-y-4"
@@ -1967,15 +2067,13 @@ function AdjustmentDialog({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="reason">Reason</Label>
-          <textarea
+          <Label htmlFor="reason">Reason (required)</Label>
+          <Textarea
             id="reason"
             required
             maxLength={2000}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Free text — required for the audit log."
-            className="flex min-h-[80px] w-full rounded-lg border border-border bg-card px-3 py-2 text-sm placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </div>
         <DialogFooter>
@@ -2002,11 +2100,15 @@ function bookingTitle(b: Pick<ApiBooking, "kind" | "session_type" | "tier_name" 
   return b.title ?? "Class";
 }
 
-/** How a booking ended, in the words the front desk uses. Cancellations have a tab of their own. */
-function bookingOutcome(b: ApiBooking, upcoming: boolean): { label: string; tone: "sage" | "warning" | "error" | "neutral" | "accent" } {
+/**
+ * How a booking ended, in the words the front desk uses; null for one still
+ * booked, which being under Upcoming already says. Cancellations have a list of
+ * their own.
+ */
+function bookingOutcome(b: ApiBooking, upcoming: boolean): { label: string; tone: "sage" | "error" | "neutral" } | null {
   if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
   if (b.state === "no_show" || b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
-  if (upcoming) return { label: "Booked", tone: "accent" };
+  if (upcoming) return null;
   // In the past, still confirmed and never checked in — nobody marked it.
   return { label: "Not checked in", tone: "neutral" };
 }
@@ -2029,8 +2131,8 @@ function BookingRow({
   return (
     // On a phone the outcome and Cancel drop under the title rather than
     // squeezing it to a few letters; from sm up they sit at the row's end.
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
-      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-auto">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5">
+      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
         <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
           {b.starts_at ? (
             <>
@@ -2047,22 +2149,23 @@ function BookingRow({
             <SourceBadge source={b.source} />
           </div>
           {detail && (
-            <div className="truncate text-xs text-muted" title={detail}>
+            <div className="break-words text-xs text-muted @lg:truncate" title={detail}>
               {detail}
             </div>
           )}
         </div>
       </div>
-      <div className="flex w-full items-center justify-end gap-2 pl-[5.75rem] sm:w-auto sm:shrink-0 sm:pl-0">
-        <Badge tone={outcome.tone}>{outcome.label}</Badge>
+      <div className="flex w-full items-center justify-end gap-2 @lg:w-auto @lg:shrink-0">
+        {outcome && <Badge tone={outcome.tone}>{outcome.label}</Badge>}
         {onCancel && upcoming && b.cancel_preview && (
           <Button
             size="sm"
             variant="ghost"
-            className="text-error hover:bg-error/10 hover:text-error"
+            className="-mr-3 text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+            aria-label={`Cancel booking: ${bookingWhat(timezone, b)}`}
             onClick={() => onCancel(b)}
           >
-            Cancel…
+            Cancel booking…
           </Button>
         )}
       </div>
@@ -2097,8 +2200,8 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
     `by ${b.who_line}`,
   ].join(" ");
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
-      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-auto">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5">
+      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
         <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
           {b.starts_at ? (
             <>
@@ -2115,17 +2218,17 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
             <div className="truncate text-sm font-medium text-ink">{title}</div>
             <SourceBadge source={b.source} />
           </div>
-          <div className="truncate text-xs text-muted" title={cancelled}>
+          <div className="break-words text-xs text-muted @lg:truncate" title={cancelled}>
             {cancelled}
           </div>
           {detail && (
-            <div className="truncate text-xs text-muted" title={detail}>
+            <div className="break-words text-xs text-muted @lg:truncate" title={detail}>
               {detail}
             </div>
           )}
         </div>
       </div>
-      <div className="flex w-full items-center justify-end gap-2 pl-[5.75rem] sm:w-auto sm:shrink-0 sm:pl-0">
+      <div className="flex w-full items-center justify-end gap-2 @lg:w-auto @lg:shrink-0">
         <Badge tone={creditKept(b) ? "warning" : "neutral"}>{b.outcome_line}</Badge>
       </div>
     </li>
@@ -2139,13 +2242,13 @@ function bookingWhat(timezone: string, b: ApiBooking): string {
 }
 
 /**
- * What the member has booked and what became of it, as three tabs of one card,
+ * What the member has booked and what became of it, one of three lists at a time,
  * matching the member's own: Upcoming in full; History, what was held (the
- * most recent the backend sends — the attendance strip in the header counts
+ * most recent the backend sends — the glance strip in the header counts
  * every one); Cancelled, every kind from the moment it is cancelled, newest
  * first, with who cancelled and where the credit went.
  */
-function BookingsSection({
+function BookingsPanel({
   upcoming,
   past,
   cancelled,
@@ -2157,94 +2260,87 @@ function BookingsSection({
   /** Absent for a read-only viewer. */
   onCancel?: (b: ApiBooking) => void;
 }) {
-  const [tab, setTab] = useState<"upcoming" | "history" | "cancelled">(
+  const [show, setShow] = useState<"upcoming" | "history" | "cancelled">(
     upcoming.length > 0 || past.length === 0 ? "upcoming" : "history",
   );
   const list: (ApiBooking | ApiCancelledBooking)[] =
-    tab === "upcoming" ? upcoming : tab === "history" ? past : cancelled;
-  const { visible, pagination } = usePaged(list, tab);
-  const tabs = [
-    { id: "upcoming" as const, label: "Upcoming", count: upcoming.length },
-    { id: "history" as const, label: "History", count: past.length },
-    { id: "cancelled" as const, label: "Cancelled", count: cancelled.length },
-  ];
-  const empty = { upcoming: "Nothing booked.", history: "No past bookings.", cancelled: "No cancelled bookings." }[tab];
+    show === "upcoming" ? upcoming : show === "history" ? past : cancelled;
+  const { visible, pagination, top } = useSectionPaged(list, show);
+  const empty = { upcoming: "Nothing booked.", history: "No past bookings.", cancelled: "No cancelled bookings." }[show];
   return (
-    <Section title="Bookings">
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-        <div role="tablist" aria-label="Bookings" className="flex items-center gap-5 border-b border-border px-4 sm:px-5">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                "-mb-px inline-flex min-h-11 items-center gap-1.5 border-b-2 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
-                tab === t.id
-                  ? "border-accent text-ink"
-                  : "border-transparent text-muted hover:text-ink",
-              )}
-            >
-              {t.label}
-              <span className="rounded-full bg-warm px-1.5 text-xs tabular-nums text-muted">
-                {t.count}
-              </span>
-            </button>
-          ))}
-          {tab !== "upcoming" && list.length > 0 && (
-            <span className="ml-auto hidden text-xs text-muted sm:inline">Latest {list.length}</span>
-          )}
-        </div>
-        {list.length === 0 ? (
-          <div className="px-5 py-6 text-center text-sm text-muted">{empty}</div>
-        ) : (
-          <ul role="tabpanel" className="divide-y divide-border">
-            {visible.map((b) =>
-              "outcome" in b ? (
-                <CancelledRow key={b.booking_id ?? b.pt_request_id} b={b} />
-              ) : (
-                <BookingRow key={b.booking_id} b={b} upcoming={tab === "upcoming"} onCancel={onCancel} />
-              ),
-            )}
-          </ul>
-        )}
-        <Pagination {...pagination} noun="bookings" />
+    <>
+      <div ref={top} className={LIST_TOP} />
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2.5 sm:px-5">
+        <FilterChips
+          label="Which bookings"
+          value={show}
+          onChange={setShow}
+          options={[
+            { value: "upcoming", label: `Upcoming (${upcoming.length})` },
+            { value: "history", label: `History (${past.length})` },
+            { value: "cancelled", label: `Cancelled (${cancelled.length})` },
+          ]}
+        />
+        {show !== "upcoming" && <CutShort count={list.length} />}
       </div>
-    </Section>
+      {list.length === 0 ? (
+        <EmptyLine>{empty}</EmptyLine>
+      ) : (
+        <ul className="divide-y divide-border">
+          {visible.map((b) =>
+            "outcome" in b ? (
+              <CancelledRow key={b.booking_id ?? b.pt_request_id} b={b} />
+            ) : (
+              <BookingRow key={b.booking_id} b={b} upcoming={show === "upcoming"} onCancel={onCancel} />
+            ),
+          )}
+        </ul>
+      )}
+      <Pagination {...pagination} noun="bookings" />
+    </>
   );
 }
 
 /**
  * Money paid here, online or taken by the studio itself. Packages that carry no
  * payment — a gift, or one brought over from another system — show what was
- * paid on their own card above, so this list being empty is not "never paid".
+ * paid on their own row above, so this list being empty is not "never paid".
  */
-function PaymentsSection({
+function PaymentsPanel({
   payments,
+  wanted,
   onRefund,
 }: {
   payments: ApiPayment[];
+  wanted: string | null;
   /** Null for staff who may not refund. */
   onRefund: ((p: ApiPayment) => void) | null;
 }) {
   const timezone = useStudioZone();
-  const { visible, pagination } = usePaged(payments);
+  const { visible, pagination, top } = useSectionPaged(
+    withWantedFirst(payments, wanted, (p) => p.sale_refund?.purchase_id ?? null),
+  );
   return (
-    <Section title="Payments" count={payments.length}>
+    <>
+      <div ref={top} className={LIST_TOP} />
       {payments.length === 0 ? (
-        <EmptyLine>
-          No payments. Imported packages and gifts show what was paid on their own card.
-        </EmptyLine>
+        <EmptyLine>No payments. Imported packages and gifts are under Packages.</EmptyLine>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+        <>
+          <CutShort count={payments.length} className="border-b border-border px-4 py-2.5 sm:px-5" />
           <ul className="divide-y divide-border">
             {visible.map((p) => {
               const s = paymentBadge(p);
               return (
-                <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
-                  <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-auto">
+                <li
+                  key={p.id}
+                  id={p.sale_refund ? `purchase-${p.sale_refund.purchase_id}` : undefined}
+                  className={cn(
+                    "flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5",
+                    isWantedPurchase(p.sale_refund?.purchase_id ?? null, wanted) && WANTED_ROW,
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
                     <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
                       {formatDate(timezone, p.created_at, "d MMM yyyy")}
                     </div>
@@ -2262,7 +2358,7 @@ function PaymentsSection({
                       )}
                     </div>
                   </div>
-                  <div className="flex w-full items-center justify-end gap-3 pl-[5.75rem] sm:w-auto sm:shrink-0 sm:pl-0">
+                  <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 @lg:w-auto @lg:shrink-0">
                     <span className="text-sm font-medium tabular-nums text-ink">S${p.amount_sgd}</span>
                     <Badge tone={s.tone}>{s.label}</Badge>
                     {onRefund && p.sale_refund && (
@@ -2270,7 +2366,7 @@ function PaymentsSection({
                         type="button"
                         onClick={() => onRefund(p)}
                         aria-label={`Refund ${p.item_name}`}
-                        className="inline-flex min-h-8 items-center text-xs text-error underline underline-offset-2 hover:text-ink"
+                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-error underline underline-offset-2 hover:text-ink"
                       >
                         Refund…
                       </button>
@@ -2278,7 +2374,7 @@ function PaymentsSection({
                     {p.receipt_id ? (
                       <Link
                         href={`/admin/receipts/${p.receipt_id}`}
-                        className="inline-flex min-h-8 items-center text-xs text-muted underline underline-offset-2 hover:text-ink"
+                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
                       >
                         Receipt
                       </Link>
@@ -2290,7 +2386,7 @@ function PaymentsSection({
                           href={p.receipt_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-8 items-center text-xs text-muted underline underline-offset-2 hover:text-ink"
+                          className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
                         >
                           Card receipt
                         </a>
@@ -2302,8 +2398,8 @@ function PaymentsSection({
             })}
           </ul>
           <Pagination {...pagination} noun="payments" />
-        </div>
+        </>
       )}
-    </Section>
+    </>
   );
 }

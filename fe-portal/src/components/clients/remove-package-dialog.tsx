@@ -29,7 +29,7 @@ export function RemovePackageDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Remove ${packageName}?`}
       busy={busy}
-      description="The free package is deleted and any class it paid for that has not happened yet is cancelled. Once a class it paid for has been held, use a balance or expiry edit instead."
+      description="Deletes the package and cancels their upcoming bookings on it."
     >
       <form
         className="space-y-4"
@@ -48,7 +48,6 @@ export function RemovePackageDialog({
             required
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Why it is being taken back — kept in the audit log."
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>

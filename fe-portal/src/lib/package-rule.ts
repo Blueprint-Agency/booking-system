@@ -208,9 +208,6 @@ export async function fetchRulePackages(api: Api, role: "admin" | "instructor"):
 
 /* --------------------------- Change and copy --------------------------- */
 
-/** The field's hint with Repeat weekly on. */
-export const SERIES_RULE_HINT = "Copied onto every class in the series.";
-
 /** The field's hint on an existing series' panel, whose change never reaches the classes it already made. */
 export const SERIES_EDIT_RULE_HINT =
   "Applies to classes this series adds from now on (Extend). Classes already made keep their own rule — change those on each class.";

@@ -232,7 +232,7 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
 
   // Once the request's transaction has committed (`afterCommit`), never inside it.
   if (email === 'promotion') afterCommit(() => sendPromotionEmails(tenantId, [promotion]))
-  if (email === 'confirmation') afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId, 'staff'))
+  if (email === 'confirmation') afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
   return booking
 }
 

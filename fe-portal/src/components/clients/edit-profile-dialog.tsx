@@ -52,7 +52,6 @@ export function EditProfileDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Edit profile — ${current.name}`}
       busy={busy}
-      description="Changes are recorded in the audit trail with what they were before."
     >
       <form
         className="space-y-4"

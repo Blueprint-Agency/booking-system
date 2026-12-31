@@ -73,9 +73,7 @@ export function HomeLocationDialog({
             ))}
           </select>
           <p className="text-xs text-muted">
-            Currently {currentLocation?.name ?? "unset"}. Any queued renewal moves
-            with this plan, and existing bookings stay booked — including ones at
-            the studio being left.
+            Currently {currentLocation?.name ?? "unset"}. A queued renewal moves too; bookings stay.
           </p>
         </div>
         <div className="space-y-1.5">

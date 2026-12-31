@@ -102,9 +102,7 @@ export function BoundInstructorDialog({
           <p className="text-xs text-muted">
             {currentInstructor
               ? `Currently with ${currentInstructor.name}.`
-              : "Currently open to any instructor."}{" "}
-            This changes who may pick up future requests only — sessions already
-            scheduled stay with the instructor teaching them.
+              : "Currently open to any instructor."}
           </p>
         </div>
         <div className="space-y-1.5">

@@ -16,7 +16,7 @@ import { useWorkspace } from "@/lib/workspace-context";
  * PayNow payments members say they made, each with the two things an admin can
  * decide: the money arrived, or it did not. On the PayNow page for the whole
  * studio, and on a customer's own page for theirs. Both decisions go through a
- * dialog: confirming grants what was bought and emails them a receipt.
+ * dialog: confirming grants what was bought and issues its receipt.
  */
 export function PendingPaynowPayments({
   payments,
@@ -146,9 +146,7 @@ function ConfirmDialog({
           proof.
         </p>
       </div>
-      <p className="mt-3 text-sm text-muted">
-        Confirming records the payment, adds the purchase to their account and emails them a receipt.
-      </p>
+      <p className="mt-3 text-sm text-muted">Confirming adds the purchase to their account.</p>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
           Cancel

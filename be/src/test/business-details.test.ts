@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
+import { switchOnEveryEmail } from './email-switches'
 import { frontendOrigin, harnessAddress, integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { receiptFixtures } from './receipt-fixtures'
 import { withEnv } from './with-env'
@@ -73,6 +74,8 @@ describe('a studio’s Business name', { skip: integrationTestsEnabled ? false :
     const { withTenant } = await import('../db')
     const { acceptInvitation } = await import('../services/auth/invitations')
     await withTenant(tenantId, () => acceptInvitation({ tenantId, token: invitation!.token, password: 'a-first-password' }))
+    // The Receipt's email is read here too, and it is off by default.
+    await switchOnEveryEmail(harness.db, tenantId)
     return { id: tenantId, slug, domainName, admin: await harness.signInAs('staff', adminEmail, { slug }) }
   }
 

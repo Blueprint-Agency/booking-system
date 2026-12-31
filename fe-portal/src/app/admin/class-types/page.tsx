@@ -246,7 +246,7 @@ export default function ClassTypesPage() {
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
       ) : classTypes.length === 0 ? (
-        <EmptyState title="No class types yet" description="Add your first class type to start scheduling." />
+        <EmptyState title="No class types yet" />
       ) : view === "active" ? (
         <Tree
           all={active}
@@ -566,9 +566,6 @@ function ClassTypeDialog({
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted">
-            Shown to customers and on the schedule detail. “All levels” is the default.
-          </p>
         </div>
 
         <div className="space-y-1.5">
@@ -586,9 +583,6 @@ function ClassTypeDialog({
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted">
-            Optional. Single-level hierarchy — only top-level types can be parents.
-          </p>
         </div>
 
         {/* Only a studio with Entities has anything to choose; one with a single Entity sees it read-only. */}
@@ -624,9 +618,6 @@ function ClassTypeDialog({
                     Checking what this move reaches…
                   </p>
                 )}
-                <p className="text-xs text-muted">
-                  The entity this class type belongs to. Its sub-types move with it, and a move cancels no booking.
-                </p>
               </>
             )}
           </div>

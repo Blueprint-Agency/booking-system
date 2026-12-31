@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
+import { switchEmails } from './email-switches'
 import { refuseMail } from './refuse-mail'
 import type { MailTransport, OutboundMessage } from '../lib/mailer'
 
@@ -374,7 +375,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     assert.deepEqual(drain(), [])
   })
 
-  test("NTF-49 with booking confirmations switched off, a booking an admin or instructor makes for a member still confirms to the member, and a member's own booking is skipped", async () => {
+  test('NTF-49 with booking confirmations switched off nobody is mailed one, whether an admin, an instructor or the member made the booking', async () => {
     const confirmations = (enabled: boolean) =>
       harness.app.request('/api/v1/portal/admin/emails/class_booking_confirmed', {
         method: 'PATCH',
@@ -401,13 +402,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
       await expectStatus(await staffBook(one.instructor, 'instructor', instructorClass, byInstructor), 201)
       await expectStatus(await book(self, ownClass), 201)
 
-      assert.deepEqual(
-        drain().map(m => [m.to, m.template]),
-        [
-          [byAdmin.email, 'class_booking_confirmed'],
-          [byInstructor.email, 'class_booking_confirmed'],
-        ],
-      )
+      assert.deepEqual(drain(), [])
       const logged = await harness.db
         .select({ to: schema.emailLog.recipientEmail, slug: schema.emailLog.templateSlug, status: schema.emailLog.status })
         .from(schema.emailLog)
@@ -415,15 +410,13 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
       assert.deepEqual(
         logged.map(r => [r.to, r.slug, r.status]).sort(),
         [
-          [byAdmin.email, 'class_booking_confirmed', 'sent'],
-          [byInstructor.email, 'class_booking_confirmed', 'sent'],
+          [byAdmin.email, 'class_booking_confirmed', 'skipped'],
+          [byInstructor.email, 'class_booking_confirmed', 'skipped'],
           [self.email, 'class_booking_confirmed', 'skipped'],
         ].sort(),
       )
     } finally {
-      await harness.db
-        .delete(schema.emailSwitches)
-        .where(and(eq(schema.emailSwitches.tenantId, one.id), eq(schema.emailSwitches.slug, 'class_booking_confirmed')))
+      await switchEmails(harness.db, one.id, ['class_booking_confirmed'], true)
     }
   })
 
@@ -641,10 +634,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
   })
 
   test('NTF-54 with the forfeit emails switched off the member is not mailed and each is logged skipped; a studio that left them on mails', async () => {
-    await harness.db.insert(schema.emailSwitches).values([
-      { tenantId: one.id, slug: 'class_cancelled_forfeited', enabled: false },
-      { tenantId: one.id, slug: 'pt_cancelled_forfeited', enabled: false },
-    ])
+    await switchEmails(harness.db, one.id, ['class_cancelled_forfeited', 'pt_cancelled_forfeited'], false)
     try {
       await withCancelCap(one, 0, async () => {
         const mia = await member(one)
@@ -673,9 +663,7 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
         )
       })
     } finally {
-      await harness.db
-        .delete(schema.emailSwitches)
-        .where(and(eq(schema.emailSwitches.tenantId, one.id), inArray(schema.emailSwitches.slug, ['class_cancelled_forfeited', 'pt_cancelled_forfeited'])))
+      await switchEmails(harness.db, one.id, ['class_cancelled_forfeited', 'pt_cancelled_forfeited'], true)
     }
   })
 
@@ -984,20 +972,12 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     await give(one, leo, 'unlimited')
     const classId = await addClass(one)
     const booked = await expectStatus(await book(leo, classId), 201)
-    await harness.db
-      .insert(schema.emailSwitches)
-      .values([
-        { tenantId: one.id, slug: 'class_cancelled_credit_returned', enabled: false },
-        { tenantId: one.id, slug: 'class_cancelled_forfeited', enabled: false },
-      ])
-      .onConflictDoUpdate({ target: [schema.emailSwitches.tenantId, schema.emailSwitches.slug], set: { enabled: false } })
+    await switchEmails(harness.db, one.id, ['class_cancelled_credit_returned', 'class_cancelled_forfeited'], false)
     drain()
     try {
       await expectStatus(await staffCancel(one.admin, 'admin', booked.booking_id, 'return'), 200)
     } finally {
-      await harness.db
-        .delete(schema.emailSwitches)
-        .where(and(eq(schema.emailSwitches.tenantId, one.id), inArray(schema.emailSwitches.slug, ['class_cancelled_credit_returned', 'class_cancelled_forfeited'])))
+      await switchEmails(harness.db, one.id, ['class_cancelled_credit_returned', 'class_cancelled_forfeited'], true)
     }
     const mail = drain()
     assert.deepEqual(mail.map(m => [m.to, m.template]), [[leo.email, 'booking_cancelled_by_studio']])

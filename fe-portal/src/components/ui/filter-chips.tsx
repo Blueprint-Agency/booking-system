@@ -10,9 +10,18 @@ export interface FilterChipsProps<T extends string> {
   className?: string;
 }
 
-/** Brings a chip picked off the edge of a phone back into view. */
+/**
+ * Brings a chip picked off the edge of a phone back into view. Only its own row
+ * scrolls: `scrollIntoView` would drag the page down to chips below the fold as
+ * they mount.
+ */
 function showChip(el: HTMLButtonElement | null) {
-  el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const row = el?.parentElement;
+  if (!el || !row) return;
+  const chip = el.getBoundingClientRect();
+  const view = row.getBoundingClientRect();
+  if (chip.left < view.left) row.scrollLeft += chip.left - view.left;
+  else if (chip.right > view.right) row.scrollLeft += chip.right - view.right;
 }
 
 /**

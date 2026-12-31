@@ -300,7 +300,7 @@ The property that makes a purchase refundable without a warning: no class it pai
 _Avoid_: unused, unconsumed, clean, fresh, pristine
 
 **Staff Sale**:
-A catalogue package an admin adds from the member's page, at the price they type and paid the way they say: by card on the studio's own machine, by PayNow, or as a **Gift**. The studio has already taken the money, so nothing is charged and the payment is recorded as taken by hand. It is a sale like any other: a Purchase, a Receipt emailed to the member, a line in Finance, a package that lands Dormant and obeys the one-trial rule. The catalogue price stays its List Price, so a lower price reads as a discount; a higher one becomes the List Price, so money off is never negative. A price that is not the catalogue's needs a note, and the note, the prices, the method and the admin are kept in the audit log. A Refund of one is given back by hand, as a PayNow Payment's is. One added by mistake and taken back unused does not count as the member's trial, in the one-trial rule or in the **Trial Funnel**; a class that ran, marked or not, or a credit a late cancel kept is use.
+A catalogue package an admin adds from the member's page, at the price they type and paid the way they say: by card on the studio's own machine, by PayNow, or as a **Gift**. The studio has already taken the money, so nothing is charged and the payment is recorded as taken by hand. It is a sale like any other: a Purchase, a Receipt in the member's account, a line in Finance, a package that lands Dormant and obeys the one-trial rule. The catalogue price stays its List Price, so a lower price reads as a discount; a higher one becomes the List Price, so money off is never negative. A price that is not the catalogue's needs a note, and the note, the prices, the method and the admin are kept in the audit log. A Refund of one is given back by hand, as a PayNow Payment's is. One added by mistake and taken back unused does not count as the member's trial, in the one-trial rule or in the **Trial Funnel**; a class that ran, marked or not, or a credit a late cancel kept is use.
 _Avoid_: manual package, manual sale, offline purchase, issued package
 
 **Gift**:
@@ -554,7 +554,7 @@ Unused annual days moved into the following Leave Year, capped by a studio-wide 
 _Avoid_: rollover, accrual, carry-forward, banked days
 
 **Pool**:
-Assigned Days plus Carried Days, for one staff member, one Leave Type, one Leave Year. The number leave is drawn from, fixed for the year once the year begins. An admin can move it, but nothing else does.
+Assigned Days plus Carried Days, for one staff member, one Leave Type, one Leave Year. The number leave is drawn from, fixed for the year once the year begins. An admin can move it; the only other thing that does is last year's pending annual leave being rejected or withdrawn after the year began, which gives back what would have carried.
 _Avoid_: allowance, entitlement, grant, balance, budget
 
 **Committed**:
@@ -586,7 +586,7 @@ Two instructors an admin has declared cannot be away at the same time. Instructo
 _Avoid_: cover group, pairing, no-overlap rule, blackout
 
 **Leave Cap**:
-The greatest number of instructors who may be on **study** leave at the same moment. The studio sets it. It is measured as a peak across instants, not a headcount over dates, so leave that never coincides never reaches it. It counts study leave only, across every instructor — counting all leave would make study leave nearly unobtainable. An Admin's leave neither counts toward it nor is refused by it. Medical leave counts toward it and is never refused by it. Who may not be away *with whom* is not a headcount and is not this: that is a Leave Conflict.
+The greatest number of instructors who may be on **study** leave at the same moment. The studio sets it. It is measured as a peak across instants, not a headcount over dates, so leave that never coincides never reaches it. It counts study leave only, across every instructor — counting all leave would make study leave nearly unobtainable. An Admin's leave neither counts toward it nor is refused by it, and an archived instructor's does not count either. Medical leave counts toward it and is never refused by it. Who may not be away *with whom* is not a headcount and is not this: that is a Leave Conflict.
 _Avoid_: limit, quota, threshold, max concurrent leave
 
 **Cover Group** — _removed 2026-08-17_:

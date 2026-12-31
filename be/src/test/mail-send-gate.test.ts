@@ -217,4 +217,39 @@ describe('mail through the send gate', { skip: integrationTestsEnabled ? false :
     })
     assert.equal(await count(), before + 3, 'delivered mail still counts')
   })
+
+  test("NTF-86 today's count includes the ClassPass emails received at every studio, and none from before today", async () => {
+    const { one, two } = harness.tenants
+    const count = () =>
+      withTenant(one.id, async () => {
+        const { sql } = await import('drizzle-orm')
+        const rows = (await db.execute(sql`SELECT public.email_log_sent_today() AS sent`)) as unknown as { sent: number }[]
+        return Number(rows[0]!.sent)
+      })
+    const received = (tenantId: string, receivedAt: Date) => ({
+      tenantId,
+      receivedAt,
+      messageId: `<${randomUUID()}@send-gate.test>`,
+      fromAddress: at('classpass'),
+      subject: 's',
+      kind: 'other' as const,
+      outcome: 'ignored' as const,
+    })
+
+    const before = await count()
+    const inserted = await harness.db
+      .insert(schema.classpassInboundEmails)
+      .values([
+        received(one.id, new Date()),
+        received(two.id, new Date()),
+        received(one.id, new Date(Date.now() - 48 * 60 * 60 * 1000)),
+      ])
+      .returning({ id: schema.classpassInboundEmails.id })
+    try {
+      assert.equal(await count(), before + 2)
+    } finally {
+      const { inArray } = await import('drizzle-orm')
+      await harness.db.delete(schema.classpassInboundEmails).where(inArray(schema.classpassInboundEmails.id, inserted.map(r => r.id)))
+    }
+  })
 })

@@ -306,7 +306,7 @@ export default function PrivateSessionsPage() {
       <section>
         <h2 className="mb-3 text-base font-semibold text-ink">Packages</h2>
         {packages.length === 0 ? (
-          <EmptyState title="No PT packages yet" description="Add your first private session package." />
+          <EmptyState title="No PT packages yet" />
         ) : (
           <div>
             <EntityFilter entities={entities} value={entityFilter} onChange={setEntityFilter} />

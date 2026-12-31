@@ -89,9 +89,6 @@ export function RepeatRangeFields({
           onChange={(e) => onLastDateChange(e.target.value)}
         />
       </div>
-      <p className="col-span-full text-xs text-muted">
-        Up to one year at a time. Times are the studio&apos;s local time.
-      </p>
     </>
   );
 }
@@ -196,7 +193,7 @@ export function SeriesDatesSection({ dates }: { dates: SeriesDates }) {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink">Dates</h2>
-          <p className="text-xs text-muted">Untick a date to skip it, such as a public holiday.</p>
+          <p className="text-xs text-muted">Untick a date to skip it.</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void runPreview()} disabled={busy !== null}>
           {busy === "preview" ? (

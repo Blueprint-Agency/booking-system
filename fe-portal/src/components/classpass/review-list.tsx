@@ -162,10 +162,7 @@ export function ClassPassReview({
       ) : items.length === 0 ? (
         <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-5 shadow-soft">
           <CheckCircle2 className="h-5 w-5 shrink-0 text-sage" aria-hidden />
-          <div className="text-sm">
-            <p className="font-medium text-ink">Nothing to review</p>
-            <p className="text-muted">ClassPass bookings are landing on your rosters by themselves.</p>
-          </div>
+          <p className="text-sm font-medium text-ink">Nothing to review</p>
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">

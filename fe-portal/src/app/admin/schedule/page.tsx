@@ -17,7 +17,6 @@ import {
   type CalendarResolver,
 } from "@/components/schedule/schedule-calendar";
 import {
-  ADD_TIP,
   AddKindButtons,
   FilterPill,
   FiltersButton,
@@ -341,7 +340,7 @@ export default function SchedulePage() {
         </div>
       </div>
 
-      <Legend tip={list ? undefined : ADD_TIP} />
+      <Legend />
 
       {addMode === "pt" && pickedSlot && (
         <PtRequestPickerDialog
