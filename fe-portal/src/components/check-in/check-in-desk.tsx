@@ -2,7 +2,7 @@
 import { LoadFailure } from "@/components/ui/load-failure";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
@@ -46,7 +46,7 @@ import {
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
-import { decidesNoShows, markedStates, offersNoShow } from "@/lib/attendance";
+import { markedStates, offersNoShow } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
 
@@ -150,7 +150,45 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
 
 function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
   const search = useSearchParams();
-  return <Desk key={search.toString()} audience={audience} params={parseDeskParams(search)} />;
+  const params = parseDeskParams(search);
+  return (
+    <div>
+      {/* Outside the keyed desk: a date typed a digit at a time keeps its focus as the day under it changes. */}
+      <PageHeader title="Check-in" actions={<DayPicker audience={audience} date={params.date} />} />
+      <Desk key={search.toString()} audience={audience} params={params} />
+    </div>
+  );
+}
+
+/**
+ * The day the desk shows: today, or a past one whose attendance needs putting
+ * right. Only a complete day from the past or today is opened, so the
+ * half-typed years a date field reports on the way to one are not.
+ */
+function DayPicker({ audience, date }: { audience: CheckInAudience; date: string | null }) {
+  const timezone = useStudioZone();
+  const router = useRouter();
+  const today = localDay(timezone);
+  const shown = date ?? today;
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <Input
+      type="date"
+      aria-label="Day"
+      data-testid="check-in-day"
+      className="w-auto"
+      min="2000-01-01"
+      max={today}
+      value={typed ?? shown}
+      onChange={(e) => {
+        const next = e.target.value;
+        setTyped(next);
+        if (!next || next === shown || !e.target.validity.valid) return;
+        router.replace(deskHref(`/${audience}/check-in`, { date: next === today ? null : next }), { scroll: false });
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
 }
 
 function Desk({ audience, params }: { audience: CheckInAudience; params: DeskParams }) {
@@ -170,7 +208,9 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   const { date: linkDate, session: linkSession } = params;
   const otherDay = linkDate !== null && linkDate !== localDay(timezone);
 
-  const [view, setView] = useState<View>(linkSession ? "rosters" : "scan");
+  // A scan closes with its session's day, so another day opens on its rosters.
+  const [view, setView] = useState<View>(linkSession || otherDay ? "rosters" : "scan");
+  const what = otherDay ? "that day's sessions" : "today's sessions";
   const [day, setDay] = useState<CheckInDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -208,12 +248,12 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       } catch (err) {
         if (seq !== loadSeq.current) return;
         // A background refresh that fails keeps the roster on screen.
-        if (!opts.quiet) setLoadError(checkInErrorMessage(err, "Couldn't load today's sessions"));
+        if (!opts.quiet) setLoadError(checkInErrorMessage(err, `Couldn't load ${what}`));
       } finally {
         if (seq === loadSeq.current) setLoading(false);
       }
     },
-    [api, base, locationId, otherDay, linkDate],
+    [api, base, locationId, otherDay, linkDate, what],
   );
 
   // Subscribe to the backend: read now, then every minute. Both reads land in
@@ -347,23 +387,8 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
 
   return (
     <div>
-      <PageHeader
-        title="Check-in"
-        actions={
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={reload}
-            disabled={loading}
-            aria-label="Refresh today's sessions"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-          </Button>
-        }
-      />
-
       {otherDay && linkDate && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-soft">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-soft">
           <span>
             Showing {formatPlainDay(linkDate)}, not today. You can still tick members in.
           </span>
@@ -376,7 +401,12 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         </div>
       )}
 
-      <ViewSwitch view={view} onChange={setView} sessionCount={day ? sessions.length : null} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ViewSwitch view={view} onChange={setView} sessionCount={day ? sessions.length : null} />
+        <Button type="button" variant="secondary" onClick={reload} disabled={loading} aria-label={`Refresh ${what}`}>
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+        </Button>
+      </div>
 
       <div
         id="check-in-panel-scan"
@@ -464,11 +494,11 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       >
         {loading && !day ? (
           <div className="flex h-40 items-center justify-center gap-2 rounded-xl border border-border bg-card text-sm text-muted shadow-soft">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading today&apos;s sessions…
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading {what}…
           </div>
         ) : loadError && !day ? (
           <LoadFailure
-            what="today's sessions"
+            what={what}
             onRetry={reload}
             className="rounded-xl border border-border bg-card"
           />
@@ -478,7 +508,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
             title={otherDay ? "No sessions that day" : "No sessions today"}
             description={
               otherDay
-                ? "Nothing here for that day. The session may have been cancelled."
+                ? "Nothing here for that day. Cancelled sessions aren't listed."
                 : audience === "admin"
                 ? "Nothing on the schedule here today. A scanned code still finds its own session."
                 : "You aren't teaching anything today."
@@ -941,8 +971,7 @@ function Roster({
               locked={busyBookingId !== null}
               notOpen={notOpen}
               onMark={onMark}
-              onNoShow={offersNoShow(audience, r, session.starts_at, now, session.kind) ? onNoShow : undefined}
-              canUndoNoShow={decidesNoShows(audience, session.kind)}
+              onNoShow={offersNoShow(r, session.starts_at, now) ? onNoShow : undefined}
             />
           ))}
         </ul>
@@ -1047,7 +1076,6 @@ function RosterRow({
   notOpen,
   onMark,
   onNoShow,
-  canUndoNoShow,
 }: {
   row: CheckInRosterRow;
   href: string | null;
@@ -1058,7 +1086,6 @@ function RosterRow({
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
   /** Set where this row may be marked a no-show (`offersNoShow`). */
   onNoShow?: (row: CheckInRosterRow) => void;
-  canUndoNoShow: boolean;
 }) {
   const timezone = useStudioZone();
   const state = row.check_in_state;
@@ -1128,7 +1155,7 @@ function RosterRow({
               No-show
             </Button>
           )}
-          {state === "no_show" && canUndoNoShow && (
+          {state === "no_show" && (
             <Button
               type="button"
               variant="ghost"

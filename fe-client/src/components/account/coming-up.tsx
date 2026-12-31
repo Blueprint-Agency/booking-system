@@ -75,7 +75,7 @@ function workshopTicket(w: ApiWorkshopBooking): Ticket {
     starts_at: w.starts_at!,
     location: w.location?.name ?? null,
     instructor: null,
-    qr_token: w.qr_token,
+    qr_token: null,
     code: w.code,
     attended: w.check_in_state === "attended",
   };

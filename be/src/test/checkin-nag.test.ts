@@ -331,7 +331,13 @@ describe('the check-in nag job', { skip: integrationTestsEnabled ? false : SKIP_
     assert.ok(!nags.some(m => m.to === gone.email || m.to === archivedAdmin.email), 'nobody archived')
     const day = await studioDay(one, new Date(NOW.getTime() - 26 * HOUR))
     const toAdmin = nags.find(m => m.to === one.admin.email)!
-    assert.match(toAdmin.html, new RegExp(`href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in\\?date=${day}&(amp;)?session=class:${nagged}"`))
+    // An Admin's desk shows one Location at a time, so the link names the class's.
+    assert.match(
+      toAdmin.html,
+      new RegExp(
+        `href="http://${one.slug}\\.portal\\.localhost:3001/admin/check-in\\?date=${day}&(amp;)?session=class:${nagged}&(amp;)?location=${one.locationId}"`,
+      ),
+    )
   })
 
   test('NTF-18 a session is not nagged before 24 hours have passed, nor when its check-in is complete or it was cancelled', async () => {

@@ -34,6 +34,7 @@ import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { emailEveryAdmin, sendTemplatedEmail } from '../notifications/send'
 import { sessionTimeFormat } from '../notifications/send-booking-email'
+import { withLocation } from '../attention/format'
 import { requireTenantUrl } from '../tenants/urls'
 import { tenantTimezone } from '../tenants/tenants'
 import { localDate } from '../tenants/term-dates'
@@ -52,6 +53,7 @@ interface Claimed {
   tenantId: string
   instructorId: string
   startsAt: Date
+  locationId: string
   /** "Hatha", or "Private session" — what the nag names. */
   label: string
   pending: number
@@ -136,7 +138,7 @@ async function claimClasses(endedBy: Date, endedAfter: Date, now: Date): Promise
         classHasUndecidedRow,
       ),
     )
-    .returning({ id: classes.id, tenantId: classes.tenantId, instructorId: classes.mainInstructorId, startsAt: classes.startsAt, classTypeId: classes.classTypeId })
+    .returning({ id: classes.id, tenantId: classes.tenantId, instructorId: classes.mainInstructorId, startsAt: classes.startsAt, locationId: classes.locationId, classTypeId: classes.classTypeId })
   const pending = await classPending(rows.map(r => r.id))
   const names = new Map(
     rows.length
@@ -153,6 +155,7 @@ async function claimClasses(endedBy: Date, endedAfter: Date, now: Date): Promise
     tenantId: r.tenantId,
     instructorId: r.instructorId,
     startsAt: r.startsAt,
+    locationId: r.locationId,
     label: names.get(r.classTypeId) ?? 'Class',
     pending: pending.get(r.id) ?? 0,
   }))
@@ -171,13 +174,14 @@ async function claimPtSessions(endedBy: Date, endedAfter: Date, now: Date): Prom
         ptSessionHasUndecidedSeat,
       ),
     )
-    .returning({ id: ptSessions.id, tenantId: ptSessions.tenantId, instructorId: ptSessions.instructorId, startsAt: ptSessions.startsAt })
+    .returning({ id: ptSessions.id, tenantId: ptSessions.tenantId, instructorId: ptSessions.instructorId, startsAt: ptSessions.startsAt, locationId: ptSessions.locationId })
   const pending = await ptPending(rows.map(r => r.id))
   return rows.map(r => ({
     session: `pt:${r.id}`,
     tenantId: r.tenantId,
     instructorId: r.instructorId,
     startsAt: r.startsAt,
+    locationId: r.locationId,
     label: 'Private session',
     pending: pending.get(r.id) ?? 0,
   }))
@@ -190,8 +194,9 @@ async function claimPtSessions(endedBy: Date, endedAfter: Date, now: Date): Prom
  * Instructor can no longer act on it (archived, or gone) does it go to every
  * active Admin instead, so the reminder still reaches someone. The link opens
  * the recipient's own check-in desk, on the session's studio-local day with
- * that session selected (the `?date=&session=` link the desk reads). Never
- * throws: the claim is already committed.
+ * that session selected (the `?date=&session=` link the desk reads). An
+ * Admin's desk shows one Location at a time, so their link names the session's.
+ * Never throws: the claim is already committed.
  */
 async function nag(c: Claimed): Promise<void> {
   try {
@@ -204,23 +209,24 @@ async function nag(c: Claimed): Promise<void> {
       .limit(1)
     const day = localDate(await tenantTimezone(c.tenantId), c.startsAt)
     const deskLink = (path: string) => `${portal}${path}?date=${day}&session=${c.session}`
-    const variables = (checkinPath: string) => ({
+    const variables = (checkinUrl: string) => ({
       instructor_name: instructor?.name || 'The instructor',
       session_label: c.label,
       date,
       pending_count: String(c.pending),
-      checkin_url: deskLink(checkinPath),
+      checkin_url: checkinUrl,
     })
     if (instructor && instructor.status === 'active') {
       await sendTemplatedEmail({
         tenantId: c.tenantId,
         slug: 'checkin_nag',
         recipient: { email: instructor.email, userId: instructor.id, userKind: 'staff' },
-        variables: { ...variables('/instructor/check-in'), recipient_name: instructor.name },
+        variables: { ...variables(deskLink('/instructor/check-in')), recipient_name: instructor.name },
       })
       return
     }
-    await emailEveryAdmin(c.tenantId, 'checkin_nag', async () => variables('/admin/check-in'), {
+    const adminDesk = withLocation(deskLink('/admin/check-in'), c.locationId)
+    await emailEveryAdmin(c.tenantId, 'checkin_nag', async () => variables(adminDesk), {
       scope: 'check-in-nag',
       instructorId: c.instructorId,
     })

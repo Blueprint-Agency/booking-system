@@ -3,8 +3,9 @@
  * page: marking a no-show, and taking either mark back.
  *
  * A no-show waits for the start. An Admin marks one on any class or private
- * session, an Instructor on the classes they teach. The backend decides all of
- * it, and this only says when a row offers it. Undoing goes through the manual
+ * session, an Instructor on the ones they teach, which are the only ones they
+ * are shown. The backend decides all of it, and this only says when a row
+ * offers it. Undoing goes through the manual
  * tick, which puts the row back to booked and not checked in. Neither moves a
  * credit.
  *
@@ -14,28 +15,9 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import type { CheckInAudience, CheckInState } from "@/lib/check-in";
 
-/**
- * Whether No-show and its undo belong to these staff on this kind of session:
- * an Admin's on both, an Instructor's on classes. An Instructor is only ever
- * shown the sessions they teach.
- */
-export function decidesNoShows(audience: CheckInAudience, kind: "class" | "pt"): boolean {
-  return audience === "admin" || kind === "class";
-}
-
-/** Whether a row offers No-show: staff who may, a member not yet decided, a session that has started. */
-export function offersNoShow(
-  audience: CheckInAudience,
-  row: { check_in_state: CheckInState },
-  startsAt: string,
-  now: Date,
-  kind: "class" | "pt",
-): boolean {
-  return (
-    decidesNoShows(audience, kind) &&
-    row.check_in_state === "pending" &&
-    now.getTime() >= new Date(startsAt).getTime()
-  );
+/** Whether a row offers No-show: a member not yet decided, on a session that has started. */
+export function offersNoShow(row: { check_in_state: CheckInState }, startsAt: string, now: Date): boolean {
+  return row.check_in_state === "pending" && now.getTime() >= new Date(startsAt).getTime();
 }
 
 /** A row's two states after a mark. They move together, or a no-show taken back still reads as one. */

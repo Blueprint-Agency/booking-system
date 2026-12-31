@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, type Api } from "./api";
 import {
-  decidesNoShows,
   markNoShow,
   markRefusal,
   markedStates,
@@ -14,19 +13,14 @@ import {
 const START = "2031-05-01T10:00:00.000Z";
 const at = (iso: string) => new Date(iso);
 
-test("CHK-34 No-show is offered on an undecided row from the session's start: to an Admin on a class or a private session, to an Instructor on a class alone", () => {
+test("CHK-34 No-show is offered on an undecided row from the session's start, and on no other", () => {
   const pending = { check_in_state: "pending" } as const;
-  for (const [audience, kind] of [["admin", "class"], ["admin", "pt"], ["instructor", "class"]] as const) {
-    assert.equal(offersNoShow(audience, pending, START, at("2031-05-01T09:59:59.999Z"), kind), false);
-    assert.equal(offersNoShow(audience, pending, START, at(START), kind), true);
-    assert.equal(offersNoShow(audience, pending, START, at("2031-05-03T10:00:00.000Z"), kind), true, "after it has ended too");
-    for (const check_in_state of ["attended", "no_show", "n_a"] as const) {
-      assert.equal(offersNoShow(audience, { check_in_state }, START, at("2031-05-01T11:00:00.000Z"), kind), false);
-    }
+  assert.equal(offersNoShow(pending, START, at("2031-05-01T09:59:59.999Z")), false);
+  assert.equal(offersNoShow(pending, START, at(START)), true);
+  assert.equal(offersNoShow(pending, START, at("2031-05-03T10:00:00.000Z")), true, "after it has ended too");
+  for (const check_in_state of ["attended", "no_show", "n_a"] as const) {
+    assert.equal(offersNoShow({ check_in_state }, START, at("2031-05-01T11:00:00.000Z")), false);
   }
-  assert.equal(offersNoShow("instructor", pending, START, at("2031-05-01T11:00:00.000Z"), "pt"), false);
-  assert.equal(decidesNoShows("instructor", "class"), true, "and so its undo");
-  assert.equal(decidesNoShows("instructor", "pt"), false);
 });
 
 test("CHK-34 a mark and its undo move the booking's state and its check-in state together", () => {

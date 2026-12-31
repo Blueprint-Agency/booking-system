@@ -3,7 +3,8 @@
 /**
  * The ticket for what the member is about to walk into — a class, a PT
  * session or a workshop, each in its own colour — with one tap to a
- * full-screen QR and the typed code for check-in.
+ * full-screen QR and the typed code for check-in. A workshop is not checked
+ * in, so its ticket carries the booking code alone.
  *
  * A class already running comes first: a member who arrives late still has
  * something to show the desk, and the desk can still scan it until the day is
@@ -43,15 +44,16 @@ export interface Ticket {
   starts_at: string;
   location: string | null;
   instructor: string | null;
-  qr_token: string;
+  /** Null on a workshop: the check-in desk refuses its code. */
+  qr_token: string | null;
   code: string;
   attended: boolean;
 }
 
-const TICKET_TONE: Record<TicketKind, { card: string; qr: string; eyebrow: string }> = {
+const TICKET_TONE: Record<TicketKind, { card: string; qr?: string; eyebrow: string }> = {
   class: { card: "bg-accent", qr: "text-accent-deep", eyebrow: "My next class" },
   pt: { card: "ticket-gold", qr: "text-gold-deep", eyebrow: "My next PT session" },
-  workshop: { card: "bg-green", qr: "text-green-deep", eyebrow: "My next workshop" },
+  workshop: { card: "bg-green", eyebrow: "My next workshop" },
 };
 
 export function classTicket(b: ApiBooking): Ticket {
@@ -143,19 +145,25 @@ export function NextTicketCard({
         </div>
       </div>
       <div className="mt-5 flex gap-2">
-        <button
-          type="button"
-          data-testid="next-class-show-qr"
-          onClick={() => setQrOpen(true)}
-          aria-haspopup="dialog"
-          className={cn(
-            "inline-flex flex-1 min-h-[48px] items-center justify-center gap-2 rounded-full bg-inverse px-5 text-base font-bold hover:bg-inverse/90 transition-colors sm:flex-none focus-visible:outline-inverse",
-            tone.qr,
-          )}
-        >
-          <QrCode className="h-5 w-5" />
-          Show my QR
-        </button>
+        {ticket.qr_token ? (
+          <button
+            type="button"
+            data-testid="next-class-show-qr"
+            onClick={() => setQrOpen(true)}
+            aria-haspopup="dialog"
+            className={cn(
+              "inline-flex flex-1 min-h-[48px] items-center justify-center gap-2 rounded-full bg-inverse px-5 text-base font-bold hover:bg-inverse/90 transition-colors sm:flex-none focus-visible:outline-inverse",
+              tone.qr,
+            )}
+          >
+            <QrCode className="h-5 w-5" />
+            Show my QR
+          </button>
+        ) : (
+          <p className="text-sm text-inverse/75">
+            Booking code <span className="ml-1 font-mono font-semibold tracking-wide text-inverse">{ticket.code}</span>
+          </p>
+        )}
         {onCancel && (
           <button
             type="button"
@@ -168,7 +176,7 @@ export function NextTicketCard({
         )}
       </div>
 
-      {qrOpen && (
+      {qrOpen && ticket.qr_token && (
         <QrFullScreen
           value={ticket.qr_token}
           code={ticket.code}

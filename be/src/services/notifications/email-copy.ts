@@ -352,10 +352,10 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['Workshop', v.workshop_name!],
       ['Starts', v.date!],
       ['Where', v.location!],
-      ['Check-in code', v.code!],
+      ['Booking code', v.code!],
       ['Amount paid', v.amount_paid!],
     ],
-    button: { label: 'Show your QR code', url: v.qr_url! },
+    button: { label: 'View your booking', url: v.booking_url! },
     link: { label: 'View your purchase', url: v.receipt_url! },
   }),
   // Nothing is refunded automatically, so `refund_line` says what the studio

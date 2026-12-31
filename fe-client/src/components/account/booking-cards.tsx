@@ -115,7 +115,7 @@ function BookingCard({
   /** Falsy entries (a detail the booking lacks) are skipped. */
   details: (string | null | false | undefined)[];
   qr?: { value: string; label: string; subLabel: string } | null;
-  /** The check-in code, in the footer beside the action. */
+  /** The booking code, in the footer beside the action. */
   code?: string | null;
   action?: React.ReactNode;
   highlight?: boolean;
@@ -501,7 +501,7 @@ export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorksho
       title={b.workshop_name}
       when={workshopBookingWhen(b, tz)}
       details={[b.tier_name, b.location?.name]}
-      qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopBookingWhen(b, tz)} · ${b.code}` }}
+      // No QR: workshops are not checked in, and the desk refuses their codes.
       code={past ? null : b.code}
       open={{ label: `Workshop: ${b.workshop_name}`, href: `/workshops/${b.workshop_id}` }}
     >

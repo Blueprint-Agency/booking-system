@@ -55,8 +55,8 @@ import { firstWorkshopDays, sessionTimeFormat } from './send-booking-email'
 /** The page that lists what the member owns — where a free purchase points. */
 const accountUrlFor = (tenantId: string) =>
   requireTenantUrl('client', tenantId).then(base => `${base}/account`)
-/** Where a workshop booking's QR code lives. */
-const workshopQrUrlFor = (tenantId: string) =>
+/** Where a member's workshop bookings are listed. */
+const workshopBookingsUrlFor = (tenantId: string) =>
   requireTenantUrl('client', tenantId).then(base => `${base}/account/workshops`)
 /** Where a member's Corporate Requests are listed. */
 const corporateRequestsUrlFor = (tenantId: string) =>
@@ -457,7 +457,7 @@ async function workshopEmail(tenantId: string, bookingId: string): Promise<SendI
         workshop_name: row.workshopName,
         date: firstDay ? (await sessionTimeFormat(tenantId)).format(firstDay) : 'See your account for the date',
         location: row.locationName,
-        qr_url: await workshopQrUrlFor(tenantId),
+        booking_url: await workshopBookingsUrlFor(tenantId),
         code: row.code,
         // The sale's figure; a place booked before free places had a
         // Purchase records the zero it cost (required on every workshop place).

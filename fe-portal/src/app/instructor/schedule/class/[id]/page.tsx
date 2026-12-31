@@ -137,6 +137,7 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
         role="instructor"
         classId={data.id}
         startsAt={data.starts_at}
+        locationId={data.location?.id ?? null}
         attendees={data.attendees}
         cancelledBookings={data.cancelled_bookings}
         cancelled={data.lifecycle === "cancelled"}

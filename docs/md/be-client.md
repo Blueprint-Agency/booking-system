@@ -336,7 +336,7 @@ tx start
    names the Purchase. The tier must still exist: a payment landing on a removed tier is given back, WSP-27.)
 3. Generate qr_token + code
 4. Update stripe_payments: status='succeeded', receipt_url = paymentIntent.charges.data[0].receipt_url (the provider's, kept as evidence)
-5. issueReceipt; enqueueEmail('workshop_purchase_confirmed', client.email, { workshop_name, date, qr_url, code, amount_paid, receipt_url }) — the member's Receipt, from the delivery that issued it (§13)
+5. issueReceipt; enqueueEmail('workshop_purchase_confirmed', client.email, { workshop_name, date, booking_url, code, amount_paid, receipt_url }) — the member's Receipt, from the delivery that issued it (§13)
 6. If client.referred_by_client_id IS NOT NULL AND client.referral_credit_granted_at IS NULL:
    call services/referrals.ts:onRefereeFirstPayment(client_id) — see spine §6 (referral conversion)
 tx commit
