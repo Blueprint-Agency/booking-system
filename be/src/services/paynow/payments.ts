@@ -327,6 +327,7 @@ const GRANT_REFUSALS: Partial<Record<ErrorCode, (undo: string) => string>> = {
   already_booked: undo => `This member already has a place in this workshop. Please ${undo}.`,
   workshop_full: undo =>
     `This workshop has filled up since they paid. Add a place to it and confirm again, or ${undo}.`,
+  workshop_not_active: undo => `This workshop has been cancelled since they paid. Please ${undo}.`,
   workshop_tier_not_found: undo =>
     `This workshop option has been removed since they paid. Please ${undo}.`,
   cross_location_already_added: undo => `This member’s plan already covers every location. Please ${undo}.`,

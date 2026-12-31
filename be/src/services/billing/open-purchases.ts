@@ -25,6 +25,7 @@ import { db } from '../../db'
 import { clients } from '../../db/schema/identity'
 import { purchases, stripePayments } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
+import { workshops } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
 import { reportError } from '../../shared/logger'
@@ -359,6 +360,18 @@ const RESUME_REFUSALS: Record<Exclude<PurchaseRow['status'], 'open'>, string> = 
     'This purchase was cancelled and everything you paid towards it has been refunded. Please start again if you still want it.',
 }
 
+/** Has the workshop this Purchase is for been cancelled? */
+async function workshopCancelled(tenantId: string, purchase: PurchaseRow): Promise<boolean> {
+  const workshopId = (purchase.metadata as Record<string, string>).workshop_id
+  if (!workshopId) return false
+  const [workshop] = await db
+    .select({ lifecycle: workshops.lifecycle })
+    .from(workshops)
+    .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, workshopId)))
+    .limit(1)
+  return workshop?.lifecycle === 'cancelled'
+}
+
 /**
  * Mint a session for what is still owed on a Purchase the member already
  * started paying.
@@ -415,6 +428,14 @@ export async function resumePurchaseCheckout(args: {
   if (payments.some(p => p.refundRequestedAt != null)) {
     throw new BadRequestError('purchase_not_open', {
       message: 'This purchase is being refunded. Everything you paid towards it is on its way back to you.',
+    })
+  }
+
+  // The rest of a place in a cancelled workshop would be taken only to be given
+  // straight back (`bookWorkshopPaid`).
+  if (purchase.kind === 'workshop' && (await workshopCancelled(args.tenantId, purchase))) {
+    throw new BadRequestError('workshop_not_active', {
+      message: 'This workshop has been cancelled, so there is nothing more to pay. Please ask the studio to refund what you have paid.',
     })
   }
 
