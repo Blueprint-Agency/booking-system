@@ -26,7 +26,7 @@ These show up in many features. Understanding them up front makes the rest read 
 
 - **Sessions** = a separate currency for **private training only**.
 - Held by VIP packages (1-on-1 / 2-on-1).
-- 1 session is deducted **only after a PT request is scheduled by the studio**, never on submission.
+- Sessions are deducted **when a PT request is submitted** (1 for 1-on-1, 2 for 2-on-1), so two requests can't spend the same session; scheduling deducts nothing more. A request that expires or is cancelled before it is scheduled gives them back. The package's clock starts only once a session is scheduled (`be/docs/adr/0011-pt-activates-on-scheduling.md`).
 - PT bookings are **request-driven** — clients submit preferred slots, the studio triages and schedules. There is no public instructor-availability calendar in v1.
 
 ### 0.3 Locations
@@ -898,7 +898,7 @@ Several of these emails are off by default (§11.3): booking confirmations, purc
 - **Credits vs sessions are different currencies** — never let admin tooling accidentally let a private-session pack pay for a group class, or vice versa.
 - **Bundle and Unlimited are mutually exclusive at the user level** — admin issuance flow must enforce this.
 - **A trial is one-per-client per Trial Type per Entity, ever** — server-enforced at purchase. A previous trial of the same type (group, 1-on-1 or 2-on-1) in the same Entity (active or expired) blocks new purchases of that type there; another type, or another Entity, is still open.
-- **PT bookings are request-driven** — clients submit preferred slots, the studio schedules. No public instructor availability calendar in v1. Session deduction happens when the studio schedules, not on submit. Invariant: no `PtSession` exists without a backing `PtRequest`.
+- **PT bookings are request-driven** — clients submit preferred slots, the studio schedules. No public instructor availability calendar in v1. Session deduction happens on submit, not when the studio schedules (§0.2). Invariant: no `PtSession` exists without a backing `PtRequest`.
 - **Workshop tier capacity is derived** — `min(day capacity for day in tier.day_ids)`. Never store or trust a tier-level capacity number on the client; ask the server.
 - **Promotions use best-price-wins** — when multiple promotions are active on a package or workshop, the lowest effective price wins (deterministic tie-break on lowest id).
 - **Workshops never use credits** — admin should not even render a credit-source selector in their tooling.

@@ -1382,6 +1382,204 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     }
   })
 
+  type SavedWorkshop = {
+    days: { id: string; starts_at: string; ends_at: string; capacity_online: number }[]
+    tiers: { id: string; name: string; regular_price_sgd: string; day_ids: string[] }[]
+  }
+
+  const detailOf = async (w: Workshop): Promise<SavedWorkshop> => {
+    const res = await call(`/api/v1/portal/admin/workshops/${w.id}`, adminAtOne.headers)
+    assert.equal(res.status, 200, res.text)
+    return res.body as SavedWorkshop
+  }
+
+  /** The editor's save of the days and tiers as they stand, with `change` made to the body first. */
+  const resave = async (w: Workshop, change: (body: { days: any[]; tiers: any[] }) => void) => {
+    const { days, tiers } = await detailOf(w)
+    const body = {
+      days: days.map(d => ({
+        id: d.id,
+        ref: d.id,
+        room_id: one.roomId,
+        starts_at: d.starts_at,
+        ends_at: d.ends_at,
+        capacity_online: d.capacity_online,
+      })),
+      tiers: tiers.map(t => ({ id: t.id, name: t.name, regular_price_sgd: t.regular_price_sgd, day_refs: t.day_ids })),
+    }
+    change(body)
+    return call(`/api/v1/portal/admin/workshops/${w.id}/schedule`, adminAtOne.headers, { method: 'PUT', body })
+  }
+
+  const daysOfTier = async (w: Workshop, tier = 0) =>
+    (await detailOf(w)).tiers.find(t => t.id === w.tierIds[tier])!.day_ids.slice().sort()
+
+  test('WSP-56 a day cannot be taken off a tier with a confirmed booking, alone or by a workshop save, and the refusal says why; adding a day or sending the same days still saves', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Booked days tier',
+      days: [{ capacity: 10 }, { capacity: 10 }, { capacity: 10 }],
+      tiers: [{ name: 'Free', price: '0.00', days: [0, 1] }],
+    })
+    const [first, second, third] = w.dayIds as [string, string, string]
+    const ola = await member(one, 'Ola Booked Days')
+    assert.equal((await checkout(ola, w)).status, 201)
+    const tierPath = `/api/v1/portal/admin/workshops/${w.id}/tiers/${w.tierIds[0]}`
+    const patch = (day_ids: string[]) =>
+      call(tierPath, adminAtOne.headers, { method: 'PATCH', body: { name: 'Free', day_ids } })
+
+    const alone = await patch([first])
+    assert.equal(alone.status, 409, alone.text)
+    assert.equal(alone.body.error, 'workshop_tier_has_bookings')
+    assert.equal(alone.body.bookings, 1)
+    assert.match(String(alone.body.message), /1 confirmed booking\b.*day/, alone.text)
+    assert.deepEqual(await daysOfTier(w), [first, second].sort())
+
+    const swapped = await resave(w, body => (body.tiers[0].day_refs = [first, third]))
+    assert.equal(swapped.status, 409, swapped.text)
+    assert.equal(swapped.body.error, 'workshop_tier_has_bookings')
+    assert.deepEqual(await daysOfTier(w), [first, second].sort())
+
+    const same = await patch([second.toUpperCase(), first])
+    assert.equal(same.status, 200, same.text)
+    const added = await patch([first, second, third])
+    assert.equal(added.status, 200, added.text)
+    assert.deepEqual(await daysOfTier(w), [first, second, third].sort())
+    const resaved = await resave(w, () => undefined)
+    assert.equal(resaved.status, 200, resaved.text)
+  })
+
+  test('WSP-57 a day cannot be taken off a tier while a member is buying it: the edit waits for the checkout and is refused for the new sale, until the payment page has closed', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Bought days tier',
+      days: [{ capacity: 10 }, { capacity: 10 }],
+      tiers: [{ name: 'Full', price: '150.00', days: [0, 1] }],
+    })
+    const pia = await member(one, 'Pia Buying Days')
+    const removeDay = () =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/tiers/${w.tierIds[0]}`, adminAtOne.headers, {
+        method: 'PATCH',
+        body: { name: 'Full', day_ids: [w.dayIds[0]] },
+      })
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    stripe.reply('checkout.sessions.create', async () => {
+      reach()
+      await released
+      return newSession()
+    })
+    try {
+      const paying = checkout(pia, w)
+      await reached
+      let answered = false
+      const removing = removeDay().finally(() => (answered = true))
+      await untilQueued(() => answered, 'the edit')
+      release()
+      assert.equal((await paying).status, 200)
+      const refused = await removing
+      assert.equal(refused.status, 409, refused.text)
+      assert.equal(refused.body.error, 'workshop_tier_has_open_purchases')
+      assert.match(String(refused.body.message), /1 unfinished purchase\b.*day/, refused.text)
+      assert.deepEqual(await daysOfTier(w), [...w.dayIds].sort())
+    } finally {
+      release()
+      stripe.reply('checkout.sessions.create', newSession)
+    }
+
+    const [sale] = await workshopSalesOf(pia)
+    await harness.db.execute(sql`UPDATE purchases SET created_at = now() - interval '25 hours' WHERE id = ${sale!.id}`)
+    const lapsed = await removeDay()
+    assert.equal(lapsed.status, 200, lapsed.text)
+    assert.deepEqual(await daysOfTier(w), [w.dayIds[0]])
+  })
+
+  test('WSP-58 a workshop day keeps at least as many online places as are booked, alone or by a workshop save; a day already oversold can be saved as it is or raised', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Shrinking day',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Free', price: '0.00', days: [0] },
+        { name: 'Guest', price: '0.00', days: [0] },
+      ],
+    })
+    for (const [i, name] of ['Quin Shrinking', 'Rae Shrinking', 'Sol Shrinking'].entries()) {
+      assert.equal((await checkout(await member(one, name), w, i % 2)).status, 201)
+    }
+    const capacity = async () => (await detailOf(w)).days[0]!.capacity_online
+    const patch = (capacity_online: number) =>
+      call(`/api/v1/portal/admin/workshops/${w.id}/days/${w.dayIds[0]}`, adminAtOne.headers, {
+        method: 'PATCH',
+        body: { capacity_online },
+      })
+    const save = (capacity_online: number) => resave(w, body => (body.days[0].capacity_online = capacity_online))
+
+    for (const [route, lower] of [['the day edit', patch], ['the workshop save', save]] as const) {
+      const refused = await lower(2)
+      assert.equal(refused.status, 409, `${route}: ${refused.text}`)
+      assert.equal(refused.body.error, 'capacity_below_bookings')
+      assert.equal(refused.body.confirmed, 3)
+      assert.match(String(refused.body.message), /3 confirmed bookings/, refused.text)
+      assert.equal(await capacity(), 10, `${route} wrote nothing`)
+    }
+    assert.equal((await patch(3)).status, 200, 'down to the places booked')
+
+    // Oversold before this rule was kept.
+    await harness.db.execute(sql`UPDATE workshop_days SET capacity_online = 1 WHERE id = ${w.dayIds[0]}`)
+    const unchanged = await save(1)
+    assert.equal(unchanged.status, 200, unchanged.text)
+    const raised = await patch(2)
+    assert.equal(raised.status, 200, raised.text)
+    assert.equal(await capacity(), 2)
+    assert.equal((await patch(1)).status, 409, 'and not lowered again')
+  })
+
+  test('WSP-59 a member registering for a workshop day while an Admin lowers its places below that: the edit waits, is refused, and the booking stands', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Racing capacity',
+      days: [{ capacity: 2 }],
+      tiers: [{ name: 'Free', price: '0.00', days: [0] }],
+    })
+    assert.equal((await checkout(await member(one, 'Tam Racing Capacity'), w)).status, 201)
+    const uma = await member(one, 'Uma Racing Capacity')
+    const { withTenant } = await import('../db')
+    const book = await import('../services/workshops/book')
+    const { saleLine } = await import('../services/billing/purchase-lines')
+    let letGo!: () => void
+    const held = new Promise<void>(resolve => (letGo = resolve))
+    let booked!: () => void
+    const placed = new Promise<void>(resolve => (booked = resolve))
+    const registering = withTenant(one.id, async () => {
+      await book.bookWorkshopFree(one.id, {
+        clientId: uma.clientId,
+        workshopId: w.id,
+        workshopTierId: w.tierIds[0]!,
+        lines: [saleLine({ description: 'Racing capacity', listPriceSgd: '0.00' })],
+      })
+      booked()
+      await held
+    })
+    try {
+      await Promise.race([placed, registering])
+      let answered = false
+      const lowering = call(`/api/v1/portal/admin/workshops/${w.id}/days/${w.dayIds[0]}`, adminAtOne.headers, {
+        method: 'PATCH',
+        body: { capacity_online: 1 },
+      }).finally(() => (answered = true))
+      await untilQueued(() => answered, 'the edit')
+      letGo()
+      await registering
+      const refused = await lowering
+      assert.equal(refused.status, 409, refused.text)
+      assert.equal(refused.body.error, 'capacity_below_bookings')
+      assert.equal(refused.body.confirmed, 2)
+      assert.equal((await bookingsOf(uma, w)).length, 1)
+    } finally {
+      letGo()
+      await registering.catch(() => undefined)
+    }
+  })
+
   test('WSP-31 a new workshop is made with its days, tiers and promotions in one request, so a refused create leaves no workshop behind and trying again makes one', async () => {
     const name = `One request retreat ${run}`
     const startsAt = nextStart()

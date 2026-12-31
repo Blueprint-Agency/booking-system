@@ -1196,6 +1196,204 @@ describe('impossible dates and times are refused', { skip: integrationTestsEnabl
     )
   })
 
+  /** Each request that writes a workshop's Promotions, as `check` sends it: `promotion` builds the one under test. */
+  const workshopPromotions = (promotion: (v: string) => object, valid: string, says: RegExp): Surface[] => {
+    let made = 0
+    return [
+      {
+        label: 'POST /portal/admin/workshops promotions',
+        as: 'admin',
+        send: v => ({
+          method: 'POST',
+          path: portal('/admin/workshops'),
+          body: { name: `${TAG} promoted ${made++}`, location_id: locationId, main_instructor_id: teacher.staffId, promotions: [promotion(v)] },
+        }),
+        valid,
+        says,
+      },
+      {
+        label: 'PATCH /portal/admin/workshops/:id promotions',
+        as: 'admin',
+        send: v => ({ method: 'PATCH', path: portal(`/admin/workshops/${workshopId}`), body: { promotions: [promotion(v)] } }),
+        valid,
+        says,
+      },
+      {
+        label: 'PUT /portal/admin/workshops/:id/promotions',
+        as: 'admin',
+        send: v => ({ method: 'PUT', path: portal(`/admin/workshops/${workshopId}/promotions`), body: { promotions: [promotion(v)] } }),
+        valid,
+        says,
+      },
+    ]
+  }
+
+  test('WSP-60 a workshop Promotion that ends before it starts, or as it starts, is refused 400 invalid_request naming its end, on create, on edit and on its own, and nothing is saved', async () => {
+    const starts = new Date(Date.now() + 8 * DAY)
+    await check(
+      workshopPromotions(
+        ends_at => ({ label: `${TAG} backwards promotion`, kind: 'percent', percent_off: 25, starts_at: starts.toISOString(), ends_at }),
+        new Date(starts.getTime() + DAY).toISOString(),
+        /end after it starts/i,
+      ),
+      [new Date(starts.getTime() - DAY).toISOString(), starts.toISOString()],
+    )
+  })
+
+  /** A Promotion of the kind `v` names, with a number only when `v` carries one: "percent", or "percent 20". */
+  const numbered = (v: string) => {
+    const [kind, number] = v.split(' ')
+    return {
+      label: `${TAG} ${v} promotion`,
+      kind,
+      ...(number === undefined ? {} : kind === 'percent' ? { percent_off: Number(number) } : { special_price_sgd: number }),
+      starts_at: new Date(Date.now() + 5 * DAY).toISOString(),
+      ends_at: new Date(Date.now() + 10 * DAY).toISOString(),
+    }
+  }
+  const NUMBERLESS = [
+    { bad: ['percent'], valid: 'percent 20', says: /1 to 99 percent/ },
+    { bad: ['special_price'], valid: 'special_price 80.00', says: /needs its price/ },
+  ]
+
+  test('WSP-61 a percent Promotion with no percent, or a special-price one with no price, is refused 400 with a sentence on a workshop, and nothing is saved', async () => {
+    for (const { bad, valid, says } of NUMBERLESS) await check(workshopPromotions(numbered, valid, says), bad)
+  })
+
+  test('PKG-104 a percent Promotion with no percent, or a special-price one with no price, is refused 400 with a sentence on a class package and a private session package, and nothing is saved', async () => {
+    let made = 0
+    const surfaces = (valid: string, says: RegExp): Surface[] =>
+      (
+        [
+          ['/admin/class-packages', classPackageId, { kind: 'credit_bundle', credits: 5, validity_days: 60, price_sgd: '100.00' }],
+          ['/admin/pt-packages', ptPackageId, { session_type: '1on1', num_sessions: 5, validity_days: 90, price_sgd: '400.00' }],
+        ] as const
+      ).flatMap(([path, id, body]): Surface[] => [
+        {
+          label: `POST /portal${path} promotions`,
+          as: 'admin',
+          send: v => ({
+            method: 'POST',
+            path: portal(path),
+            body: { name: `${TAG} numberless ${made++}`, entity_id: entityId, ...body, promotions: [numbered(v)] },
+          }),
+          valid,
+          says,
+        },
+        {
+          label: `PATCH /portal${path}/:id promotions`,
+          as: 'admin',
+          send: v => ({ method: 'PATCH', path: portal(`${path}/${id}`), body: { promotions: [numbered(v)] } }),
+          valid,
+          says,
+        },
+      ])
+    for (const { bad, valid, says } of NUMBERLESS) await check(surfaces(valid, says), bad)
+  })
+
+  test('PKG-105 an edit that carries only Promotions replaces them and leaves the package as it is, for a class package and a private session package', async () => {
+    for (const [path, body] of [
+      ['/admin/class-packages', { kind: 'credit_bundle', credits: 5, validity_days: 60, price_sgd: '100.00' }],
+      ['/admin/pt-packages', { session_type: '1on1', num_sessions: 5, validity_days: 90, price_sgd: '400.00' }],
+    ] as const) {
+      const made = await ok(
+        'admin',
+        {
+          method: 'POST',
+          path: portal(path),
+          body: { name: `${TAG} promotions only`, entity_id: entityId, ...body, promotions: [numbered('percent 10')] },
+        },
+        201,
+      )
+      const edited = await ok('admin', { method: 'PATCH', path: portal(`${path}/${made.id}`), body: { promotions: [numbered('percent 30')] } }, 200)
+      assert.deepEqual(edited.promotions.map((p: { percent_off: number }) => p.percent_off), [30], path)
+      const { promotions: _was, effective_price_sgd: _wasPrice, applied_promotion_id: _wasApplied, ...before } = made
+      const { promotions: _is, effective_price_sgd: _isPrice, applied_promotion_id: _isApplied, ...after } = edited
+      assert.deepEqual(after, before, `${path}: the package itself is unchanged`)
+    }
+  })
+
+  test('WSP-62 an edit of a workshop day or tier that changes none of its fields is saved as it stands, and a tier edit of only its days changes only them', async () => {
+    const workshop = await ok(
+      'admin',
+      { method: 'POST', path: portal('/admin/workshops'), body: { name: `${TAG} empty edits`, location_id: locationId, main_instructor_id: teacher.staffId } },
+      201,
+    )
+    const base = portal(`/admin/workshops/${workshop.id}`)
+    const addDay = (ord: number) =>
+      ok('admin', { method: 'POST', path: `${base}/days`, body: { ord, room_id: roomId, ...span(slot(), 2), capacity_online: 5 } }, 201)
+    const [first, second] = [await addDay(1), await addDay(2)]
+    const tier = await ok(
+      'admin',
+      { method: 'POST', path: `${base}/tiers`, body: { name: `${TAG} tier`, regular_price_sgd: '50.00', ord: 1, day_ids: [first.id] } },
+      201,
+    )
+
+    assert.deepEqual(await ok('admin', { method: 'PATCH', path: `${base}/days/${first.id}`, body: {} }, 200), first)
+    assert.deepEqual(await ok('admin', { method: 'PATCH', path: `${base}/tiers/${tier.id}`, body: {} }, 200), tier)
+    const both = await ok('admin', { method: 'PATCH', path: `${base}/tiers/${tier.id}`, body: { day_ids: [first.id, second.id] } }, 200)
+    assert.deepEqual({ ...both, day_ids: both.day_ids.slice().sort() }, { ...tier, day_ids: [first.id, second.id].sort() })
+  })
+
+  test('PT-213 a private session proposed at a time that is not on the clock is refused 400 with a sentence, and no request is made', async () => {
+    const proposed = (slot: Record<string, string>): Req => ({
+      method: 'POST',
+      path: '/api/v1/me/pt-sessions/request',
+      body: {
+        locationId,
+        sessionType: '1on1',
+        clientPackageId: memberPtPackageId,
+        slots: [{ proposedDate: new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10), ...slot }],
+      },
+    })
+    await check(
+      [
+        // The controls only pass: the package this file's requests share may have no session left.
+        { label: 'startTime', as: 'member', send: v => proposed({ startTime: v }), valid: '23:59', says: /time.*like 09:00/, control: 'passes' },
+        {
+          label: 'endTime',
+          as: 'member',
+          send: v => proposed({ startTime: '09:00', endTime: v }),
+          valid: '10:00',
+          says: /time.*like 09:00/,
+          control: 'passes',
+        },
+      ],
+      ['25:00', '12:60', '99:99'],
+    )
+  })
+
+  test('PT-214 a member cancelling a private session request by an id that is not one is refused 400 with a sentence', async () => {
+    await check(
+      [
+        {
+          label: 'POST /me/pt-sessions/:id/cancel',
+          as: 'member',
+          send: v => ({ method: 'POST', path: `/api/v1/me/pt-sessions/${v}/cancel` }),
+          valid: randomUUID(),
+          says: /private session request/,
+          control: 'passes',
+        },
+      ],
+      ['not-an-id', '123'],
+    )
+  })
+
+  test('LEV-162 reading leave for a year that is not one is refused 400 with a sentence', async () => {
+    await check(
+      [
+        {
+          label: 'GET /portal/leave year',
+          as: 'instructor',
+          send: v => ({ method: 'GET', path: query(portal('/leave'), { year: v }) }),
+          valid: String(YEAR),
+          says: /year.*like 2026/,
+        },
+      ],
+      ['99999999999', '10000', '0', '-1', '2026.5', 'soon'],
+    )
+  })
+
   test('CAT-13 the member and public timetable refuse a from or to that does not exist, 400', async () => {
     await check(
       [

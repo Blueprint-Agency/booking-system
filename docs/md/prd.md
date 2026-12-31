@@ -152,7 +152,7 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 
 - **Sessions** = a separate currency for **private training only**.
 - Held by VIP packages (1-on-1 / 2-on-1).
-- 1 session is deducted **only after a private-session request is confirmed** by either the requested instructor or studio admin — never on submission. See §6.2 (instructor journey) + §5.1 (private inbox surface).
+- Sessions are deducted **when a private-session request is submitted** (1 for 1-on-1, 2 for 2-on-1), and come back if it expires or is cancelled before it is scheduled; scheduling it deducts nothing more (`be/docs/adr/0011-pt-activates-on-scheduling.md`). See §6.2 (instructor journey) + §5.1 (private inbox surface).
 - Session forfeit on outside-window cancel mirrors credit forfeit (§3.5).
 
 ### 3.3 Locations
@@ -399,7 +399,7 @@ Super-admin does not see (without impersonating): a "Refund" button, a credit-ad
 1. Notification fires → instructor opens their **Private-session inbox**.
 2. Reviews pending request: client name, requested slot, requested location, message.
 3. **Approve** with optional note OR **Decline** with mandatory reason.
-4. On approve: booking confirmed, 1 session deducted from client, calendar event created on instructor's schedule, client receives `private-confirmed.email`.
+4. On approve: booking confirmed (its session was deducted when the client submitted the request, §3.2), calendar event created on instructor's schedule, client receives `private-confirmed.email`.
 5. If unresponsive: at SLA – 6h, system pings studio admin (§5.1). At SLA expiry, request → `expired` and client is notified to re-submit.
 
 ### 6.3 Super-admin
@@ -553,7 +553,7 @@ Named explicitly so a reader does not infer them as v1 commitments:
 - **Bundle** — package type granting N group-class credits, expires after validity window.
 - **Unlimited** — package type granting unlimited group classes within a time window (no credit count).
 - **Credit** — currency for group classes only. 1 booking = 1 credit at confirmation.
-- **Session** — currency for private training only. Held by VIP packages. 1 session deducted at private-request confirmation, never on submission.
+- **Session** — currency for private training only. Held by VIP packages. Deducted when a private-session request is submitted (§3.2).
 - **Per-booking QR** — QR scoped to a single booking, format `RT-BOOKING-{bookingId}-{sessionId}`. Not a per-user QR.
 - **Inbox surface** — admin-side queue for an out-of-app flow (cancellation / private-session). State machine + admin notes + audit, never an in-app financial action.
 - **Mutex resolution** — the modal that fires when admin tries to issue a Bundle while user has Unlimited active (or vice versa). Choices: replace, queue.
