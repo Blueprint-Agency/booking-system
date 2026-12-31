@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { billToPayLabel } from "./bill-to-status.ts";
+import { asksBillTo, billToPayLabel } from "./bill-to-status.ts";
 
 test("PAY-58 Pay names why it waits on Bill to: loading, a list that failed to load (try again), or none saved; and nothing once a set is chosen", () => {
   assert.equal(billToPayLabel("ready", false), "Add your billing details to continue");
@@ -19,4 +19,11 @@ test("PAY-58 Pay names why it waits on Bill to: loading, a list that failed to l
   for (const status of ["ready", "failed", "loading"] as const) {
     assert.equal(billToPayLabel(status, true), null, `${status} with a set chosen`);
   }
+});
+
+test("PAY-115 a trial asks for no Billing details unless the Cross-Location Add-On is bought with it; everything else asks", () => {
+  assert.equal(asksBillTo({ trial: true }), false);
+  assert.equal(asksBillTo({ trial: true, addOn: true }), true);
+  assert.equal(asksBillTo({ trial: false }), true);
+  assert.equal(asksBillTo({ trial: false, addOn: true }), true);
 });

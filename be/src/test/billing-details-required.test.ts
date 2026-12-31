@@ -39,7 +39,7 @@ const COMPANY_LINES = ['Harbour Analytics Sdn Bhd', '12 Jalan Ampang', 'Level 8'
 const HOME = { name: 'Mia Tan', line1: '8 Orchard Road', city: 'Singapore', postcode: '238823' }
 
 /**
- * Every member purchase needs Billing details: a free trial, a S$0
+ * Every member purchase but a trial needs Billing details: a S$0
  * package or workshop place, Merch, a corporate package and a Cross-Location
  * Add-On alike. A purchase sent without them is refused before anything is
  * opened, and a free purchase sent with them is billed to the chosen set, its
@@ -122,6 +122,15 @@ describe('every member purchase is billed to Billing details', { skip: integrati
       .insert(schema.classPackages)
       .values({ tenantId: studio.id, name: `${NAME} ${values.kind} ${products++}`, status: 'active', credits: 5, validityDays: 30, ...values })
       .returning({ id: schema.classPackages.id })
+    return row!.id
+  }
+
+  /** A private 1-on-1 trial. */
+  async function ptTrial(priceSgd: string): Promise<string> {
+    const [row] = await harness.db
+      .insert(schema.ptPackages)
+      .values({ tenantId: studio.id, name: `${NAME} pt trial ${products++}`, status: 'active', isTrial: true, sessionType: '1on1', numSessions: 1, validityDays: 30, priceSgd })
+      .returning({ id: schema.ptPackages.id })
     return row!.id
   }
 
@@ -406,7 +415,7 @@ describe('every member purchase is billed to Billing details', { skip: integrati
     }
   })
 
-  test('INV-104 every member purchase sent without Billing details, paid or free, is refused 400 billing_details_required: no payment page, no Purchase, no Receipt', async () => {
+  test('INV-104 every member purchase but a trial sent without Billing details, paid or free, is refused 400 billing_details_required: no payment page, no Purchase, no Receipt', async () => {
     const ivy = await member()
     // She has a set saved: the refusal is for naming none, not for having none.
     await saves(ivy, HOME)
@@ -416,7 +425,6 @@ describe('every member purchase is billed to Billing details', { skip: integrati
 
     const purchases: [string, string, Record<string, unknown>][] = [
       ['a paid class package', PACKAGE, { package_kind: 'class', package_id: await classPackage({ kind: 'credit_bundle', priceSgd: '150.00' }) }],
-      ['a S$0 Trial Pass', PACKAGE, { package_kind: 'class', package_id: await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' }) }],
       ['a S$0 class package', PACKAGE, { package_kind: 'class', package_id: await classPackage({ kind: 'credit_bundle', priceSgd: '0.00' }) }],
       ['a paid workshop place', WORKSHOP, { workshop_id: paidPlace.id, workshop_tier_id: paidPlace.tierId }],
       ['a S$0 workshop place', WORKSHOP, { workshop_id: freePlace.id, workshop_tier_id: freePlace.tierId }],
@@ -448,6 +456,45 @@ describe('every member purchase is billed to Billing details', { skip: integrati
     await takeFree(ivy, PACKAGE, { package_kind: 'class', package_id: trial, billing_details_id: company })
 
     await billsCompany(ivy, '0.00')
+  })
+
+  test('INV-120 a S$0 trial, group or private, is taken with no Billing details, and its Receipt bills the member by name and email', async () => {
+    const group = await member()
+    // A saved set is not picked for them: the trial named none.
+    await saves(group, COMPANY)
+    const trial = await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '0.00' })
+    await takeFree(group, PACKAGE, { package_kind: 'class', package_id: trial })
+    await billsMember(group)
+
+    const pt = await member()
+    await takeFree(pt, PACKAGE, { package_kind: 'pt', package_id: await ptTrial('0.00') })
+    await billsMember(pt)
+  })
+
+  test('INV-121 a paid trial, group or private, is paid for with no Billing details, and its Receipt bills the member by name and email', async () => {
+    const group = await member()
+    const trial = await classPackage({ kind: 'credit_bundle', isTrial: true, credits: 1, validityDays: 14, priceSgd: '25.00' })
+    await pay(group, PACKAGE, { package_kind: 'class', package_id: trial })
+    await billsMember(group)
+
+    const pt = await member()
+    await pay(pt, PACKAGE, { package_kind: 'pt', package_id: await ptTrial('60.00') })
+    await billsMember(pt)
+  })
+
+  test('INV-122 an Unlimited trial needs Billing details only when the Cross-Location Add-On is bought with it', async () => {
+    const ivy = await member()
+    const trial = await classPackage({ kind: 'unlimited', isTrial: true, durationMonths: 1, priceSgd: '0.00', credits: null, validityDays: null })
+    const body = { package_kind: 'class', package_id: trial, location_id: studio.locationId }
+
+    const sessions = fake.callsTo('checkout.sessions.create').length
+    const refused = await expectStatus(await post(ivy.headers, PACKAGE, { ...body, cross_location_add_on: true }), 400)
+    assert.equal(refused.error, 'billing_details_required')
+    assert.equal(fake.callsTo('checkout.sessions.create').length, sessions, 'no payment page')
+    assert.deepEqual(await receiptsOf(ivy), [], 'nothing was granted')
+
+    await takeFree(ivy, PACKAGE, { ...body, cross_location_add_on: false })
+    await billsMember(ivy)
   })
 
   test('INV-106 Merch bought with Billing details, paid or free, carries them to its Receipt', async () => {

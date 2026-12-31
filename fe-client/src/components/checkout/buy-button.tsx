@@ -14,6 +14,7 @@ import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online
 import { PaymentWayPicker } from "./payment-way-picker";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
 import { BillToSheet } from "./bill-to-sheet";
+import { asksBillTo } from "@/lib/bill-to-status";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
 type BuyTarget =
@@ -35,9 +36,10 @@ type AuthGateContext = "buy a package" | "book a workshop" | "buy merch";
  * were on) when it does not: merch, a $0 item, and any purchase with a
  * `beforeProceed` step, which only that page can show.
  *
- * Every purchase is billed to the member's Billing details, free ones included.
+ * Every purchase but a trial is billed to the member's Billing details, free ones included.
  * The review page asks for them itself; the direct path asks first, in
- * a sheet over the page (`BillToSheet`), and buys once the member confirms.
+ * a sheet over the page (`BillToSheet`), and buys once the member confirms. A
+ * trial asks for none, so its direct path buys at once.
  *
  * A studio that takes no online payments gets a sentence in place of a
  * paid button — a button that can only be refused is worse than being told.
@@ -49,6 +51,7 @@ export function BuyButton({
   gateHref,
   priceSgd,
   requiresReview = false,
+  trial = false,
   className,
   children,
   loadingLabel = "Redirecting…",
@@ -67,6 +70,8 @@ export function BuyButton({
    * refused, leaving a free plan nobody can buy.
    */
   requiresReview?: boolean;
+  /** The package is a trial, which is bought without Billing details. */
+  trial?: boolean;
   className?: string;
   children: React.ReactNode;
   loadingLabel?: string;
@@ -94,7 +99,7 @@ export function BuyButton({
   const way = payingBy(paymentWays, pickedWay);
   const free = Number(priceSgd) <= 0;
 
-  async function start(billingDetailsId: string) {
+  async function start(billingDetailsId?: string) {
     setBusy(true);
     setError(null);
     try {
@@ -206,7 +211,8 @@ export function BuyButton({
               return;
             }
             setError(null);
-            setAskingBillTo(true);
+            if (asksBillTo({ trial })) setAskingBillTo(true);
+            else void start();
           };
           if (beforeProceed) beforeProceed(proceed);
           else proceed();

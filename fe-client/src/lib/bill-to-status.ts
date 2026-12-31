@@ -8,6 +8,16 @@
  */
 export type BillToStatus = "loading" | "failed" | "ready";
 
+/**
+ * Whether a purchase asks who it is billed to. Every one does, free ones
+ * included, except a trial: somebody trying the studio gives no address. A
+ * trial bought with the Cross-Location Add-On asks, as the Add-On is a sale of
+ * its own. The server holds the same rule (`billToForPackage`).
+ */
+export function asksBillTo({ trial, addOn = false }: { trial: boolean; addOn?: boolean }): boolean {
+  return !trial || addOn;
+}
+
 /** Pay's label while Bill to holds it, or null once a set is chosen. */
 export function billToPayLabel(status: BillToStatus, chosen: boolean): string | null {
   if (chosen) return null;

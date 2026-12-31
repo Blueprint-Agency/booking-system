@@ -9,6 +9,7 @@ import { quoteCrossLocationAddOn } from '../../services/packages/purchase'
 import {
   beginCrossLocationCheckout,
   beginPackageCheckout,
+  billToForPackage,
 } from '../../services/packages/checkout'
 import { beginCorporateCheckout } from '../../services/corporate/checkout'
 import { beginWorkshopCheckout } from '../../services/workshops/checkout'
@@ -76,8 +77,9 @@ const saveCard = z.boolean().optional()
  * The member's Billing details this Purchase is billed to: one of their
  * own sets, copied onto the Purchase and so onto its Receipt as Bill to.
  *
- * Every member purchase names one, free ones included. Optional to the
- * parser only so that a request naming none is refused with its own code,
+ * Every member purchase names one, free ones included, except a trial
+ * (`billToForPackage`). Optional to the parser so that a trial may leave it
+ * out, and any other request naming none is refused with its own code,
  * `billing_details_required` (`billToFor`), rather than as a malformed body.
  */
 const billingDetailsId = z.string().uuid().optional()
@@ -250,10 +252,11 @@ const app = new Hono()
   })
   .post('/checkout/package', zValidator('json', checkoutPackageSchema), async c => {
     const body = c.req.valid('json')
-    // Who the sale is billed to, resolved before anything is opened or claimed:
-    // a request naming no set of the member's own goes no further.
-    const billTo = await billToFor(tenantId(c), c.get('clientId'), body.billing_details_id)
+    // Who the sale is billed to is resolved before anything is opened or
+    // claimed: unless it is for a trial, a request naming no set of the
+    // member's own goes no further.
     if (body.package_kind === 'corporate') {
+      const billTo = await billToFor(tenantId(c), c.get('clientId'), body.billing_details_id)
       const corporate = await beginCorporateCheckout(tenantId(c), c.get('clientId'), body.package_id, billTo)
       if (corporate.outcome === 'granted') {
         return c.json(
@@ -278,6 +281,14 @@ const app = new Hono()
       })
       return c.json(started)
     }
+    const billTo = await billToForPackage({
+      tenantId: tenantId(c),
+      clientId: c.get('clientId'),
+      packageKind: body.package_kind,
+      packageId: body.package_id,
+      crossLocationAddOn: body.cross_location_add_on,
+      billingDetailsId: body.billing_details_id,
+    })
     const quote = await beginPackageCheckout({
       tenantId: tenantId(c),
       clientId: c.get('clientId'),
