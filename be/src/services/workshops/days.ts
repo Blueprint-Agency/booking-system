@@ -19,6 +19,7 @@ import { readInstructors, recordSessionChanged } from '../attention/session-upda
 import { confirmedPlacesByDay } from './capacity'
 import { claimWorkshop, refuseLeave } from './leave'
 import { tellingAttendees } from './tell-attendees'
+import { refuseOpenPurchases } from './tiers'
 
 export type WorkshopDayRow = typeof workshopDays.$inferSelect
 
@@ -262,15 +263,21 @@ export async function updateDay(
 
 /**
  * Delete a workshop day. Refuses if any confirmed booking covers it (booking
- * → tier → tier_days). The check sums bookings on tiers whose tier_days set
- * includes this day.
+ * → tier → tier_days), or if a member can still pay for a tier that does: the
+ * delete takes the day off the tier, and they would book fewer days than they
+ * were sold. The check sums bookings on tiers whose tier_days set includes this
+ * day, under the workshop row's lock, so a sale is waited for or waits.
  */
 export async function deleteDay(
   tenantId: string,
   workshopId: string,
   dayId: string,
 ): Promise<void> {
-  await ensureWorkshop(tenantId, workshopId)
+  await db.transaction(() => deleteDayHeld(tenantId, workshopId, dayId))
+}
+
+async function deleteDayHeld(tenantId: string, workshopId: string, dayId: string): Promise<void> {
+  await ensureWorkshop(tenantId, workshopId, { lock: true })
   const [existing] = await db
     .select()
     .from(workshopDays)
@@ -309,6 +316,7 @@ export async function deleteDay(
     if (n > 0) {
       throw new ConflictError('workshop_day_has_bookings', { bookings: n })
     }
+    for (const tierId of tierIds) await refuseOpenPurchases(tenantId, tierId, "a day it covers can't be removed")
   }
 
   await db
