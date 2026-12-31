@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
@@ -8,6 +8,9 @@ import { Select } from "./select";
 /** The one set of page sizes every list in the portal offers. 100 is the ceiling. */
 export const PAGE_SIZES = [25, 50, 75, 100] as const;
 export const DEFAULT_PAGE_SIZE = 25;
+
+/** For a list that is one section of a page, where 25 rows would bury the sections under it. */
+export const SECTION_PAGE_SIZES = [10, 25, 50] as const;
 
 export function isPageSize(n: number): boolean {
   return (PAGE_SIZES as readonly number[]).includes(n);
@@ -23,6 +26,8 @@ export interface PaginationProps {
   onPageSizeChange: (size: number) => void;
   /** What the rows are, for the screen-reader labels — "customers", "payments". */
   noun?: string;
+  /** The sizes on offer, smallest first. */
+  pageSizes?: readonly number[];
   /** A request is in flight: the arrows wait for it. */
   loading?: boolean;
   className?: string;
@@ -40,10 +45,11 @@ export function Pagination({
   onPageChange,
   onPageSizeChange,
   noun = "rows",
+  pageSizes = PAGE_SIZES,
   loading,
   className,
 }: PaginationProps) {
-  if (total <= PAGE_SIZES[0]) return null;
+  if (total <= pageSizes[0]) return null;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const first = (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, total);
@@ -55,7 +61,7 @@ export function Pagination({
         className,
       )}
     >
-      <span className="tabular-nums">
+      <span className="tabular-nums" aria-live="polite">
         <span className="text-ink">
           {first.toLocaleString()}–{last.toLocaleString()}
         </span>{" "}
@@ -69,7 +75,7 @@ export function Pagination({
           className="h-9 w-auto py-0 pl-2 pr-7 text-xs sm:h-7"
           aria-label={`${noun[0].toUpperCase()}${noun.slice(1)} per page`}
         >
-          {PAGE_SIZES.map((n) => (
+          {pageSizes.map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
@@ -114,10 +120,16 @@ export function Pagination({
  * `keepPage` is for a list worked through row by row, where each one dealt with
  * leaves it: only `resetKey` goes back to page one, so the next row down stays
  * in view (or the last page, once this one has emptied).
+ *
+ * `pageSizes` are the sizes on offer; the list starts at the smallest.
  */
-export function usePaged<T>(items: readonly T[], resetKey?: unknown, { keepPage = false } = {}) {
+export function usePaged<T>(
+  items: readonly T[],
+  resetKey?: unknown,
+  { keepPage = false, pageSizes = PAGE_SIZES }: { keepPage?: boolean; pageSizes?: readonly number[] } = {},
+) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState<number>(pageSizes[0]);
   const total = items.length;
 
   // Reset while rendering rather than in an effect, so the stale page never
@@ -140,6 +152,7 @@ export function usePaged<T>(items: readonly T[], resetKey?: unknown, { keepPage 
     pagination: {
       page: current,
       pageSize,
+      pageSizes,
       total,
       onPageChange: setPage,
       onPageSizeChange: (n: number) => {
@@ -147,5 +160,30 @@ export function usePaged<T>(items: readonly T[], resetKey?: unknown, { keepPage 
         setPage(1);
       },
     } satisfies Omit<PaginationProps, "noun">,
+  };
+}
+
+/** The class of the element `useSectionPaged`'s `top` goes on: its margin clears the sticky top bar. */
+export const LIST_TOP = "scroll-mt-20";
+
+/**
+ * `usePaged` for a list that is one section of a longer page: ten rows to start
+ * with, and the page kept when a row is dealt with. Put `top` on an empty
+ * `LIST_TOP` element just above the list: turning a page brings it back into view when it has been
+ * scrolled past, so a phone reads the new page from its first row.
+ */
+export function useSectionPaged<T>(items: readonly T[], resetKey?: unknown) {
+  const top = useRef<HTMLDivElement>(null);
+  const { visible, pagination } = usePaged(items, resetKey, { keepPage: true, pageSizes: SECTION_PAGE_SIZES });
+  return {
+    visible,
+    top,
+    pagination: {
+      ...pagination,
+      onPageChange: (page: number) => {
+        pagination.onPageChange(page);
+        top.current?.scrollIntoView({ block: "nearest" });
+      },
+    },
   };
 }

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui";
+import { ActionRow } from "@/components/access/action-row";
 import { ApiError } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -34,8 +34,6 @@ export function SendSetPasswordButton({ clientId, email }: { clientId: string; e
   }
 
   return (
-    <Button size="sm" variant="ghost" disabled={busy} onClick={send}>
-      <KeyRound className="h-3.5 w-3.5" /> {busy ? "Sending…" : "Send set-password link"}
-    </Button>
+    <ActionRow icon={KeyRound} busy={busy} label={busy ? "Sending…" : "Send set-password link"} onClick={send} />
   );
 }
