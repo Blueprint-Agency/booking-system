@@ -22,6 +22,7 @@ import { afterCommit, db, withTenant } from '../../db'
 import { tenantForClient as routeToTenant, tenantForPaymentIntent } from '../../db/routing'
 import { stripePayments } from '../../db/schema/ledger'
 import { clients } from '../../db/schema/identity'
+import { clientPackages } from '../../db/schema/packages'
 import { and, eq, ne } from 'drizzle-orm'
 import { type RetryPolicy } from '../../lib/outbound'
 import { isRefundedInFull, latestCharge, methodPatch } from './payment-methods'
@@ -403,7 +404,8 @@ function reportCorruptTerms(err: unknown, context: Record<string, string>): void
  *    second checkout opened before the first one was booked (WSP-65);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
  *    second checkout opened before the first one granted (PAY-102);
- *  - a Cross-Location Add-On for a plan refunded before the payment landed (PAY-116).
+ *  - a Cross-Location Add-On for a plan refunded, being refunded or removed
+ *    before the payment landed (PAY-116, PAY-130, PAY-129).
  *
  * The unwind that each `charge.refunded` runs stops at the closed Purchase, so
  * the Promo Code is handed back here rather than there, and the member is told
@@ -884,6 +886,14 @@ async function deliver(
       }, at, retry)
 
       if (!existing) {
+        // A complimentary plan can be removed while its Add-On is being paid for.
+        // The money is recorded all the same, against no plan, and given back
+        // below (PAY-129).
+        const [plan] = await db
+          .select({ id: clientPackages.id })
+          .from(clientPackages)
+          .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, clientPackageId)))
+          .limit(1)
         await db
           .insert(stripePayments)
           .values({
@@ -896,7 +906,7 @@ async function deliver(
             // `client_packages.cross_location_paid_sgd`, not off this row (§15).
             kind: 'class_package',
             clientId,
-            clientPackageId,
+            clientPackageId: plan?.id ?? null,
             ...takenBy(source, at),
             status: 'pending',
           })
