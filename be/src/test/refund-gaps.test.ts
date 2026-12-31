@@ -593,6 +593,40 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(id)).active, false)
   })
 
+  test('RFD-81 the payment of a card lost to a dispute delivered again leaves a Purchase settled by two cards paid, and grants nothing more', async () => {
+    const who = await member()
+    const metadata = { kind: 'class_package', client_id: who.clientId, package_id: bundleId, amount_sgd: '200.00', item_name: 'Ten classes' }
+    const purchaseId = (
+      await sale(who, 'class_package', { total_sgd: '200.00', amount_paid_sgd: '200.00', metadata: JSON.stringify(metadata) })
+    ).id as string
+    const [a, b] = [await payment(who, purchaseId, 'class_package'), await payment(who, purchaseId, 'class_package')]
+    const id = await held(who, { purchase_id: purchaseId, amount_paid_sgd: '200.00' })
+    assert.equal(await dispute('closed', { id: `dp_${randomUUID()}`, intent: a, status: 'lost' }), 200)
+    const before = await purchase(purchaseId)
+    assert.deepEqual([before.status, before.amountPaidSgd], ['paid', '100.00'], 'the other card is still held')
+
+    const replayed = await deliver('checkout.session.completed', {
+      id: `cs_${a}`,
+      payment_intent: a,
+      payment_status: 'paid',
+      amount_total: 10_000,
+      metadata: { ...metadata, purchase_id: purchaseId, tenant_id: one.id },
+    })
+    assert.equal(replayed, 200)
+
+    const after = await purchase(purchaseId)
+    assert.deepEqual([after.status, after.amountPaidSgd], ['paid', '100.00'], 'the member would be asked to pay again')
+    assert.equal((await paymentRow(a)).status, 'refunded')
+    const packages = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.clientId, who.clientId))
+    assert.deepEqual(packages.map(p => p.id), [id])
+
+    // And the other card can still be returned, which ends the package.
+    expect(await refundPackage(who, id), 200)
+    assert.equal(await refunded(b, 10_000), 200)
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    assert.equal((await pkg(id)).active, false)
+  })
+
   test('RFD-67 an inquiry is not yet a dispute: the package is on hold, and the studio can settle it with a Refund', async () => {
     const who = await member()
     const { id, intent } = await bought(who)

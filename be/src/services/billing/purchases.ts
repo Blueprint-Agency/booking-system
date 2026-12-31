@@ -385,12 +385,17 @@ export async function recomputeBalance(
   // payments have all been returned, so a redelivery that reopened it would put
   // a Resume button in front of a member whose money is already back and offer
   // them a Balance to clear on a purchase the studio has written off.
+  //
+  // And a paid one never goes back to open: it has granted. Its Balance falls
+  // short once one of its cards has gone back, and only a Refund of the rest
+  // ends it (`restateBalanceOnPartRefund`) — reopened, the member would be asked
+  // to pay again, and that Refund would leave the package standing (RFD-81).
   if (purchase.status !== 'refunded' && purchase.status !== 'abandoned') {
     await db
       .update(purchases)
       .set({
         amountPaidSgd: toSgd(paidCents),
-        status: settled ? ('paid' as const) : ('open' as const),
+        status: settled || purchase.status === 'paid' ? ('paid' as const) : ('open' as const),
         ...(settled && !purchase.settledAt ? { settledAt: at } : {}),
         // Money landed and the Balance did not close: this is a part payment,
         // and from here on the Purchase is one the front desk may meet. Stamped
