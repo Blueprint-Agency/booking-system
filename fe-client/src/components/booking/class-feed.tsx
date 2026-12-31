@@ -126,6 +126,13 @@ export function ClassFeed() {
     { from, to, location_id: locationId || undefined, entity: entitySlug ?? undefined },
     { enabled: locationData !== null && plansKnown && entityReady },
   );
+  // A book or cancel from a row changes what is next: the ticket above the
+  // rows is re-read with them.
+  const [ticketKey, setTicketKey] = useState(0);
+  const rowChanged = useCallback(() => {
+    setTicketKey((k) => k + 1);
+    void refresh();
+  }, [refresh]);
   // A signed-in member's next-booking ticket lands above the rows once the
   // session is known: the page waits for that rather than be pushed down.
   useHoldLoader(!sessionLoaded);
@@ -181,7 +188,7 @@ export function ClassFeed() {
       <BookingBanNotice className="mb-4" />
       {/* A signed-in member's next booking, its check-in QR and its
           Cancel — the same ticket "Your bookings" leads with. */}
-      <ComingUp variant="schedule" onChanged={refresh} />
+      <ComingUp variant="schedule" refreshKey={ticketKey} onChanged={refresh} />
 
       <StickyFilters className="mb-3">
         {hasEntityButtons && entitySlug && (
@@ -251,7 +258,7 @@ export function ClassFeed() {
                   canBookLoaded={canBookLoaded}
                   isSignedIn={!!isSignedIn}
                   entitlements={entitlements}
-                  onStale={refresh}
+                  onStale={rowChanged}
                   autoBook={c.id === toBook}
                   onAutoBooked={bookHandled}
                 />
