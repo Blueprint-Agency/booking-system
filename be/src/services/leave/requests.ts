@@ -804,6 +804,8 @@ export async function submitLeaveRequest(
               eq(leaveRequests.tenantId, tenantId),
               ne(leaveRequests.staffUserId, input.staffUserId),
               eq(staffUsers.role, 'instructor'),
+              // Someone archived covers no classes, so their absence takes no place.
+              eq(staffUsers.status, 'active'),
               // Pending counts, exactly as it does for the Pool: the first to
               // submit holds the day. A rejection frees it at that moment.
               inArray(leaveRequests.status, [...rules.OCCUPYING_STATUSES]),
@@ -842,10 +844,14 @@ export async function submitLeaveRequest(
     // awaits a second connection deadlocks the pool once enough of them are in
     // flight at once, and a wedged pool takes down every route, not just leave.
     const window = rules.leaveWindow(timezone, input.startDate, input.endDate, halfDay)
-    const conflicts = rules.futureConflicts(
-      await findOccupancyConflicts(tenantId, { kind: 'instructor', id: input.staffUserId }, window, undefined, tx),
-      now,
+    const overlapping = await findOccupancyConflicts(
+      tenantId,
+      { kind: 'instructor', id: input.staffUserId },
+      window,
+      undefined,
+      tx,
     )
+    const conflicts = rules.futureConflicts(overlapping, now)
     // Leave occupies a person, so their OWN pending/approved leave comes back
     // here too. That is not a booking to cancel, so it gets its own sentence —
     // and a real event, being the actionable one, wins when both turn up.
@@ -867,6 +873,33 @@ export async function submitLeaveRequest(
         conflicts,
         sessions: ill ? [] : held.map(heldSessionJson),
       })
+    }
+    // Leave that has ended blocks nothing above, so the same illness filed twice
+    // afterwards would be drawn from the Pool twice. Only against medical leave:
+    // someone ill on annual leave that is over still records it.
+    const ended = ill ? overlapping.filter(c => c.kind === 'leave' && !conflicts.includes(c)) : []
+    if (ended.length > 0) {
+      const [recorded] = await tx
+        .select({ id: leaveRequests.id })
+        .from(leaveRequests)
+        .where(
+          and(
+            eq(leaveRequests.tenantId, tenantId),
+            inArray(leaveRequests.id, ended.map(c => c.id)),
+            eq(leaveRequests.type, 'medical'),
+          ),
+        )
+        .limit(1)
+      const twice = ended.find(c => c.id === recorded?.id)
+      if (twice) {
+        throw new ConflictError('leave_clash', {
+          message:
+            `You already have medical leave ${leaveDaysPhrase(twice, timezone)}. ` +
+            `File only the days that request does not cover.`,
+          conflicts: [twice],
+          sessions: [],
+        })
+      }
     }
 
     const [inserted] = await tx
@@ -931,7 +964,66 @@ export async function transitionOwnLeaveRequest(
     .where(and(eq(leaveRequests.tenantId, tenantId), eq(leaveRequests.id, id)))
     .returning()
   if (!updated) throw new NotFoundError('leave_request_not_found')
+  await carryReturnedDays(tenantId, updated)
   return updated
+}
+
+/**
+ * A request that just stopped being Committed gave its days back to its own
+ * Leave Year with no arithmetic. If that year is over and the next one's Pool is
+ * already stored, that Pool was composed while the days still counted: it, and
+ * its Carried, gain what would have carried (`rules.carriedBack`). An
+ * adjustment an admin made to it stands, with these days on top.
+ *
+ * Only a request left pending over 1 January gets here with anything to do:
+ * approved leave cannot be undone once it has started. Takes the person's lock,
+ * as every read that opens a Pool does, so the next year is opened either before
+ * this and corrected here, or after it from the figures as they now are.
+ *
+ * ponytail: the next year only. A request left pending for more than a year
+ * would need the chain walked forward.
+ */
+async function carryReturnedDays(tenantId: string, row: LeaveRequestRow): Promise<void> {
+  if (row.leaveYear >= (await currentLeaveYear(tenantId))) return
+  await db.transaction(async tx => {
+    await tx
+      .select({ id: staffUsers.id })
+      .from(staffUsers)
+      .where(and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, row.staffUserId)))
+      .for('no key update')
+    const poolIn = (leaveYear: number) =>
+      and(
+        eq(leavePools.tenantId, tenantId),
+        eq(leavePools.staffUserId, row.staffUserId),
+        eq(leavePools.type, row.type),
+        eq(leavePools.leaveYear, leaveYear),
+      )
+    const [ended] = await tx.select({ days: leavePools.days }).from(leavePools).where(poolIn(row.leaveYear))
+    const [next] = await tx.select().from(leavePools).where(poolIn(row.leaveYear + 1))
+    const [policy] = await tx
+      .select({ cap: globalPolicy.leaveCarryOverCapDays })
+      .from(globalPolicy)
+      .where(eq(globalPolicy.tenantId, tenantId))
+    // No Pool stored for the year that ended carried nothing, and one not yet
+    // stored for the next is composed from these figures when it is.
+    if (!ended || !next || !policy) return
+    const { remaining } = rules.leavePoolFigures(
+      row.type,
+      Number(ended.days),
+      await yearRows(tx, tenantId, row.staffUserId, row.leaveYear),
+      row.leaveYear,
+    )
+    const back = rules.carriedBack(row.type, remaining, Number(row.days), policy.cap)
+    if (back === 0) return
+    await tx
+      .update(leavePools)
+      .set({
+        days: rules.poolDays(Number(next.days), back).toFixed(1),
+        carriedDays: rules.poolDays(Number(next.carriedDays), back).toFixed(1),
+        updatedAt: new Date(),
+      })
+      .where(poolIn(row.leaveYear + 1))
+  })
 }
 
 // ── The Supporting Document ────────────────────────────────────────────────
@@ -1189,6 +1281,7 @@ export async function listLeaveCalendar(
       row: leaveRequests,
       staffName: staffUsers.name,
       staffRole: staffUsers.role,
+      staffStatus: staffUsers.status,
       deciderName: decider.name,
     })
     .from(leaveRequests)
@@ -1256,7 +1349,9 @@ export async function listLeaveCalendar(
     type: row.type,
     ...rules.leaveWindow(timezone, row.startDate, row.endDate, row.halfDay),
   }))
-  const teaching = new Set(rows.filter(r => r.staffRole === 'instructor').map(r => r.row.staffUserId))
+  const teaching = new Set(
+    rows.filter(r => r.staffRole === 'instructor' && r.staffStatus === 'active').map(r => r.row.staffUserId),
+  )
   // ponytail: O(n²) over one calendar window's rows, which is a handful of
   // people's leave in a month. Bucket by day if a studio ever grows into it.
   const overCap = peers.map(self =>
@@ -1366,6 +1461,7 @@ export async function decideLeaveRequest(
     .where(and(eq(leaveRequests.tenantId, tenantId), eq(leaveRequests.id, input.id)))
     .returning()
   if (!updated) throw new NotFoundError('leave_request_not_found')
+  if (updated.status === 'rejected') await carryReturnedDays(tenantId, updated)
 
   // All three transitions are told to the applicant. A silent revocation is the
   // one way this feature can leave someone expecting a day off that no longer

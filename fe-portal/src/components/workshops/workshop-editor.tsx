@@ -25,6 +25,7 @@ import { dayFromApi, dayTimesOk, dayToApi, inferMode, workshopEnded } from "@/li
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
+import { InstructorOption, useInstructorsOnLeaveOver } from "@/components/schedule/instructor-leave";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
@@ -337,6 +338,13 @@ export function WorkshopEditor({
     [catalog.instructors, mainInstructorId, supportingInstructorIds],
   );
 
+  // Who taught a day that has started is a fact, whatever their leave says.
+  const daysToCome = useMemo(
+    () => days.filter((d) => !d.stored || Date.parse(d.stored.startsAt) > Date.now()),
+    [days],
+  );
+  const onLeave = useInstructorsOnLeaveOver(daysToCome);
+
   // If the chosen main overlaps a supporting one, drop the dup.
   useEffect(() => {
     if (!mainInstructorId) return;
@@ -535,9 +543,7 @@ export function WorkshopEditor({
             >
               <option value="">— select —</option>
               {catalog.instructors.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name}
-                </option>
+                <InstructorOption key={i.id} instructor={i} onLeave={onLeave} />
               ))}
             </select>
           </div>
@@ -598,9 +604,7 @@ export function WorkshopEditor({
                     : "+ Add another"}
                 </option>
                 {availableForSupporting.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.name}
-                  </option>
+                  <InstructorOption key={i.id} instructor={i} onLeave={onLeave} />
                 ))}
               </select>
             )}

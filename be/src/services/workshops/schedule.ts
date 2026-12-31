@@ -1,7 +1,7 @@
 import { db } from '../../db'
 import { BadRequestError } from '../../shared/errors'
 import { recordSessionAssigned } from '../attention/session-assigned'
-import { lockOccupancy } from '../schedule/occupancy'
+import { eventSubjects, lockOccupancy } from '../schedule/occupancy'
 import { readRoster } from '../schedule/roster'
 import { keepPromotionsChargeable, replacePromotionsForParent, type PromotionWriteInput } from '../packages/promotions'
 import {
@@ -13,6 +13,7 @@ import {
   type WorkshopRow,
 } from './publish'
 import { createDay, deleteDay, listDays, refuseDayOnceEnded, updateDay, type CreateDayInput, type WorkshopDayRow } from './days'
+import { claimWorkshop, namedInstructors, refuseLeave } from './leave'
 import { tellingAttendees } from './tell-attendees'
 import { createTier, deleteTier, listTiers, updateTier, type CreateTierInput, type TierWithDays } from './tiers'
 
@@ -35,8 +36,14 @@ export async function createWorkshopWithSchedule(
   },
 ): Promise<WorkshopRow> {
   const { days, tiers, promotions, ...basics } = input
-  return db.transaction(async () => {
+  return db.transaction(async tx => {
+    // Held before anything is written, as `claimWorkshop` holds them for an existing one.
+    await lockOccupancy(tx, tenantId, [
+      ...days.flatMap(d => eventSubjects(d.roomId, [])),
+      ...eventSubjects(null, namedInstructors(basics)),
+    ])
     const row = await createWorkshop(tenantId, basics)
+    // Its days are new to everyone on it, so this is also where their leave is asked about.
     if (days.length || tiers.length) await saveWorkshopSchedule(tenantId, row.id, { days, tiers })
     // Told last, so the update can name the workshop's first day.
     await recordSessionAssigned(
@@ -84,7 +91,10 @@ export async function updateWorkshopWithSchedule(
   return tellingAttendees(tenantId, workshopId, () => keepPromotionsChargeable(tenantId, 'workshop', workshopId, async tx => {
     const existing = await getWorkshop(tenantId, workshopId, { lock: true })
     if (existing.lifecycle === 'cancelled') throw new BadRequestError('workshop_cancelled')
-    if (schedule) await claimDayRooms(tx, tenantId, schedule.days)
+    const staffedBefore = await claimWorkshop(tx, tenantId, workshopId, {
+      roomIds: schedule?.days.map(d => d.roomId),
+      instructorIds: namedInstructors(basics),
+    })
     const ref = { kind: 'workshop', id: workshopId } as const
     const rosterBefore = await readRoster(tenantId, ref, tx)
     // The basics come first, so a day's room is checked against the location this save sets.
@@ -99,6 +109,7 @@ export async function updateWorkshopWithSchedule(
         instructorIds: rosterAfter.map(r => r.instructorId).filter(id => beforeIds.has(id)),
       })
     }
+    await refuseLeave(tx, tenantId, workshopId, staffedBefore)
     // Told last, so the update can name the workshop's first day, as when it is created.
     const had = new Set(rosterBefore.map(r => `${r.role}:${r.instructorId}`))
     const added = rosterAfter.filter(r => !had.has(`${r.role}:${r.instructorId}`))
@@ -126,22 +137,11 @@ export async function saveWorkshopSchedule(
 ): Promise<{ days: WorkshopDayRow[]; tiers: TierWithDays[] }> {
   return tellingAttendees(tenantId, workshopId, () => keepPromotionsChargeable(tenantId, 'workshop', workshopId, async tx => {
     await getWorkshop(tenantId, workshopId, { lock: true })
-    await claimDayRooms(tx, tenantId, input.days)
-    return writeSchedule(tenantId, workshopId, input, actorStaffId)
+    const staffedBefore = await claimWorkshop(tx, tenantId, workshopId, { roomIds: input.days.map(d => d.roomId) })
+    const saved = await writeSchedule(tenantId, workshopId, input, actorStaffId)
+    await refuseLeave(tx, tenantId, workshopId, staffedBefore)
+    return saved
   }))
-}
-
-/**
- * Each day claims its own room as it is written. Claimed one by one, two saves
- * naming the same rooms in opposite order would each hold the room the other
- * waits for, so every room is claimed at once, in lock-id order, first.
- */
-async function claimDayRooms(tx: Parameters<typeof lockOccupancy>[0], tenantId: string, days: ScheduleDayInput[]) {
-  await lockOccupancy(
-    tx,
-    tenantId,
-    days.map(d => ({ kind: 'room', id: d.roomId })),
-  )
 }
 
 /** The day-and-tier rules, once, for the schedule-only save and the one save. Runs under the workshop row's lock. */

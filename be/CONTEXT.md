@@ -554,7 +554,7 @@ Unused annual days moved into the following Leave Year, capped by a studio-wide 
 _Avoid_: rollover, accrual, carry-forward, banked days
 
 **Pool**:
-Assigned Days plus Carried Days, for one staff member, one Leave Type, one Leave Year. The number leave is drawn from, fixed for the year once the year begins. An admin can move it, but nothing else does.
+Assigned Days plus Carried Days, for one staff member, one Leave Type, one Leave Year. The number leave is drawn from, fixed for the year once the year begins. An admin can move it; the only other thing that does is last year's pending annual leave being rejected or withdrawn after the year began, which gives back what would have carried.
 _Avoid_: allowance, entitlement, grant, balance, budget
 
 **Committed**:
@@ -586,7 +586,7 @@ Two instructors an admin has declared cannot be away at the same time. Instructo
 _Avoid_: cover group, pairing, no-overlap rule, blackout
 
 **Leave Cap**:
-The greatest number of instructors who may be on **study** leave at the same moment. The studio sets it. It is measured as a peak across instants, not a headcount over dates, so leave that never coincides never reaches it. It counts study leave only, across every instructor — counting all leave would make study leave nearly unobtainable. An Admin's leave neither counts toward it nor is refused by it. Medical leave counts toward it and is never refused by it. Who may not be away *with whom* is not a headcount and is not this: that is a Leave Conflict.
+The greatest number of instructors who may be on **study** leave at the same moment. The studio sets it. It is measured as a peak across instants, not a headcount over dates, so leave that never coincides never reaches it. It counts study leave only, across every instructor — counting all leave would make study leave nearly unobtainable. An Admin's leave neither counts toward it nor is refused by it, and an archived instructor's does not count either. Medical leave counts toward it and is never refused by it. Who may not be away *with whom* is not a headcount and is not this: that is a Leave Conflict.
 _Avoid_: limit, quota, threshold, max concurrent leave
 
 **Cover Group** — _removed 2026-08-17_:

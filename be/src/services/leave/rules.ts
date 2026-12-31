@@ -208,6 +208,18 @@ export function carriedDays(type: LeaveType, previousRemaining: number, cap: num
 }
 
 /**
+ * What a Leave Year that is already open gains in **Carried Days** when the year
+ * before it gets `returned` days back: a request still pending over 1 January,
+ * then rejected or withdrawn. The Pool was frozen with that request Committed.
+ *
+ * The difference between two carries, so the cap and a year in the negative
+ * hold: someone already carrying the cap gains nothing.
+ */
+export function carriedBack(type: LeaveType, remainingNow: number, returned: number, cap: number): number {
+  return carriedDays(type, remainingNow, cap) - carriedDays(type, remainingNow - returned, cap)
+}
+
+/**
  * A Leave Year's **Pool**: Assigned Days plus Carried Days.
  *
  * Trivial on purpose. It exists so that the materialisation wrapper in
@@ -404,11 +416,14 @@ export function checkLeaveSubmission(input: LeaveSubmission): LeaveCheck {
 
   const remaining = input.pool - input.committedDays
   if (days > remaining) {
+    // The year the request counts against, which in December is often the next one.
+    const year = leaveYearOf(input.startDate)
+    const when = year === leaveYearOf(input.today) ? 'this year' : `for ${year}`
     return {
       ok: false,
       code: 'insufficient_leave_balance',
       message:
-        `That request is ${days} ${plural(days)}. Your ${input.type} Pool this year is ` +
+        `That request is ${days} ${plural(days)}. Your ${input.type} Pool ${when} is ` +
         `${input.pool} ${plural(input.pool)}, with ${remaining} remaining — approved and ` +
         `pending requests both count.`,
     }
@@ -770,7 +785,8 @@ export function checkOwnLeaveTransition(
     return {
       ok: false,
       code: 'leave_already_started',
-      message: 'Leave that has already started cannot be cancelled. Ask an admin.',
+      // Not "ask an admin": nobody can undo it once it has started.
+      message: 'Leave that has already started cannot be cancelled.',
     }
   }
   return { ok: true, status: 'cancelled' }

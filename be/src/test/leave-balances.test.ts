@@ -471,6 +471,59 @@ describe('leave balances and pools over HTTP', { skip: integrationTestsEnabled ?
     })
   })
 
+  test('LEV-156 last year’s pending annual leave, rejected or withdrawn once this year’s Pool is open, gives its days back to what was carried, up to the cap; approving it, or medical leave, moves nothing', async () => {
+    await withPolicyRestored(one, async () => {
+      await setCap(6)
+      /** Someone with `pool` annual days last year and one pending request in it, whose Pool this year has been opened. */
+      const openedWith = async (name: string, pool: number, days: number, type: LeaveType = 'annual') => {
+        const who = await instructor(name)
+        await storePool(one, who, Y - 1, { annual: pool, medical: 14, study: 7 })
+        const id = await storeRequest(one, who, { type, start: `${Y - 1}-12-30`, days, status: 'pending', halfDay: days === 0.5 ? 'morning' : 'none' })
+        const opened = balanceOf(await ownLeave(who), 'annual')
+        return { who, id, opened }
+      }
+      const figures = async (who: Staff) => {
+        const b = balanceOf(await ownLeave(who), 'annual')
+        return { carried: b.carried_days, pool: b.pool_days, remaining: b.remaining_days }
+      }
+      const decide = async (id: string, action: 'approve' | 'reject') => {
+        const res = await call(adminAtOne.headers, 'POST', `/api/v1/portal/admin/leave/${id}/${action}`, { reason: `year end ${run}` })
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+      }
+
+      const uma = await openedWith('Uma Rejected', 4, 1)
+      assert.equal(uma.opened.carried_days, 3)
+      await decide(uma.id, 'reject')
+      assert.deepEqual(await figures(uma.who), { carried: 4, pool: 18, remaining: 18 })
+
+      const val = await openedWith('Val Withdrawn', 3, 0.5)
+      assert.equal(val.opened.carried_days, 2.5)
+      const withdrawn = await call(val.who.headers, 'POST', `/api/v1/portal/leave/${val.id}/withdraw`)
+      assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.body))
+      assert.deepEqual(await figures(val.who), { carried: 3, pool: 17, remaining: 17 })
+
+      // At the cap already: nothing more can carry.
+      const wyn = await openedWith('Wyn Capped', 20, 1)
+      await decide(wyn.id, 'reject')
+      assert.deepEqual(await figures(wyn.who), { carried: 6, pool: 20, remaining: 20 })
+
+      const xan = await openedWith('Xan Approved', 4, 1)
+      await decide(xan.id, 'approve')
+      assert.deepEqual(await figures(xan.who), { carried: 3, pool: 17, remaining: 17 })
+
+      const yul = await openedWith('Yul Medical', 4, 1, 'medical')
+      await decide(yul.id, 'reject')
+      assert.deepEqual(await figures(yul.who), { carried: 4, pool: 18, remaining: 18 })
+
+      // An admin's adjustment of this year stands, with the returned day on top.
+      const zed = await openedWith('Zed Adjusted', 4, 1)
+      const adjusted = await patchStaff(adminAtOne, zed.who, { annual_remaining_days: 10 })
+      assert.equal(adjusted.status, 200, JSON.stringify(adjusted.body))
+      await decide(zed.id, 'reject')
+      assert.deepEqual(await figures(zed.who), { carried: 4, pool: 11, remaining: 11 })
+    })
+  })
+
   test('LEV-05 two concurrent first reads create exactly one Pool per Leave Type and year, and agree', async () => {
     // A few instructors, so the race is run more than once.
     for (const name of ['Pia Race', 'Quin Race', 'Rex Race']) {

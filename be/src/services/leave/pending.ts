@@ -169,6 +169,8 @@ async function flagsFor(tenantId: string, requests: FlagInput[]): Promise<Map<st
         and(
           eq(leaveRequests.tenantId, tenantId),
           eq(staffUsers.role, 'instructor'),
+          // As at submission: an archived instructor's absence takes no place.
+          eq(staffUsers.status, 'active'),
           inArray(leaveRequests.status, [...rules.OCCUPYING_STATUSES]),
           lte(leaveRequests.startDate, to),
           gte(leaveRequests.endDate, from),

@@ -108,6 +108,55 @@ export const LEAVE_HALF_DAY_SHORT: Record<HalfDay, string> = {
 };
 
 /**
+ * Which half of the day a `HH:MM` start falls in, or undefined when the screen
+ * has no time to offer — the form may not have asked for one yet, or it may have
+ * been cleared.
+ *
+ * This MIRRORS the backend's `HALF_DAY_BOUNDARY_HOUR`, where the rule, the
+ * straddling case and their checks live (`be/src/services/leave/rules.ts`,
+ * `leaveCoversStart`). The apps are hard-decoupled, so the portal cannot import
+ * it and a second copy is unavoidable — this is the only place the split is
+ * named on this side. Drift here costs a 409 from the server, never a wrong
+ * booking: the pickers only ever hint, and hint laxer than the rule.
+ */
+const AFTERNOON_FROM_HOUR = 13;
+
+export function halfOfDay(startTime?: string): HalfDay | undefined {
+  const hour = Number(/^(\d{1,2}):/.exec(startTime ?? "")?.[1]);
+  if (!Number.isInteger(hour)) return undefined;
+  return hour < AFTERNOON_FROM_HOUR ? "morning" : "afternoon";
+}
+
+/** One absence, as much of `GET /portal/leave-calendar` as a picker needs. */
+export interface LeaveEntry {
+  staff: { id: string };
+  start_date: string;
+  end_date: string;
+  half_day: HalfDay;
+}
+
+/**
+ * Who is away for any of a workshop's days, which one set of instructors
+ * teaches: "none" (a whole day) when they cannot teach at least one of them,
+ * else the half they are away for on a day that starts in the other half.
+ */
+export function awayOverDays(
+  entries: readonly LeaveEntry[],
+  days: readonly { date: string; startTime?: string }[],
+): Map<string, HalfDay> {
+  const away = new Map<string, HalfDay>();
+  for (const e of entries) {
+    for (const d of days) {
+      if (!d.date || d.date < e.start_date || d.date > e.end_date) continue;
+      const blocks = e.half_day === "none" || e.half_day === halfOfDay(d.startTime);
+      if (blocks) away.set(e.staff.id, "none");
+      else if (!away.has(e.staff.id)) away.set(e.staff.id, e.half_day);
+    }
+  }
+  return away;
+}
+
+/**
  * An instructor's line in a picker: marked when they are away on the date, and,
  * when the leave read failed (`unchecked`), marked as not checked, since a
  * picker that says nothing reads as nobody being away.
