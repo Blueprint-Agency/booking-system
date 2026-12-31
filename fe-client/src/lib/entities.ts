@@ -5,7 +5,7 @@
  * Pure rules and the remembered pick live here, with no `@/` imports so
  * `node --test` can load them; the read itself is `public-entities.ts`.
  *
- * The schedule's Entity buttons (fe-client-features §3.1): shown only when the
+ * The schedule's Entity filter (fe-client-features §3.1): shown only when the
  * studio has two or more, never with an "All", opened on the member's last pick
  * and on the studio's first Entity before there is one. The pick is kept in this
  * hostname's `localStorage` (one hostname is one studio, so it cannot cross
@@ -26,7 +26,7 @@ export interface PublicEntity {
   /**
    * Whether a package is on sale in it. Optional: a backend that has not yet
    * been redeployed does not send it, and then every Entity counts as having
-   * some. The schedule's buttons ignore it; the Packages menu reads it.
+   * some. The schedule's filter ignores it; the Packages menu reads it.
    */
   has_live_packages?: boolean;
 }
@@ -87,8 +87,8 @@ export function entitySlugInPath(pathname: string): string | undefined {
   }
 }
 
-/** The buttons appear only for two or more Entities; a one-Entity studio's schedule is unchanged. */
-export function showEntityButtons(entities: readonly PublicEntity[]): boolean {
+/** The filter appears only for two or more Entities; a one-Entity studio's schedule is unchanged. */
+export function showEntityFilter(entities: readonly PublicEntity[]): boolean {
   return entities.length >= 2;
 }
 
