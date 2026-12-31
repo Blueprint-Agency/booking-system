@@ -39,6 +39,7 @@ import type { CancelSource, RefundOutcome as BookingRefundOutcome } from '../boo
 import { now as clockNow } from '../../lib/clock'
 import { tenantTimezone } from '../tenants/tenants'
 import type { PtCancelMail } from '../notifications/send-booking-email'
+import { sendStudioCancelledBookingEmail } from '../notifications/send-notices'
 import { sendPtSessionApprovedEmail } from '../notifications/send-pt-request-email'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
@@ -842,7 +843,7 @@ export async function removeManualPtSessionMember(
   // The seat's cancel reverses an Activation, which waits on the Purchase a
   // Refund's unwind holds while it waits on this session's request: Postgres
   // aborts one of the two, and this runs again (RFD-38). It reaches nothing
-  // outside the database.
+  // outside the database but its email, which waits for the commit.
   return retryingTransaction('manual-session member removal', async tx => {
     const { session, req } = await lockManualSession(tx, tenantId, input.ptSessionId, input.requireOwnInstructorId)
     const seat = (await seatsOn(tx, tenantId, session.id)).find(s => s.clientId === input.clientId)
@@ -863,6 +864,8 @@ export async function removeManualPtSessionMember(
       now,
     })
     await followRoster(tx, tenantId, session.id, req)
+    // Told as a member who leaves on a type change is (NTF-68). Whoever stays is not.
+    afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId: seat.id, refundOutcome }))
     return { refundOutcome, refundedSessions: refunded }
   })
 }
