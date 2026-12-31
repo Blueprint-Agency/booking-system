@@ -214,6 +214,8 @@ export function mapHistory(input: {
   for (const [key, packageId] of Object.entries(ids.client_packages ?? {})) {
     const row = mappedById.get(packageId)
     if (!row) continue
+    // Dormant: a renewal bought early, whose days have not begun. No past visit can be on it.
+    if (row.active === true && row.expires_at === null) continue
     // A holding split into its purchases is `…#2` after the first; each knows the days it ran.
     const slotKey = key.replace(/#\d+$/, '')
     const slot = packagesByOption.get(slotKey) ?? []

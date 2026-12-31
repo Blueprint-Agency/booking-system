@@ -245,6 +245,11 @@ export function formatExpiryDate(timezone: string, iso: Instant): string {
   return inZone(timezone, iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 }
 
+/** "24 Nov 2026" — the date an instant falls on at the studio, for a quiet line where the weekday adds nothing. */
+export function formatFullDate(timezone: string, iso: Instant): string {
+  return inZone(timezone, iso, { day: "numeric", month: "short", year: "numeric" });
+}
+
 /** "24 Nov" — the day and month an instant falls on at the studio. */
 export function formatDayMonth(timezone: string, iso: Instant): string {
   return inZone(timezone, iso, { day: "numeric", month: "short" });
