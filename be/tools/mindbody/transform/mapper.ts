@@ -464,7 +464,8 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     const key = normaliseStaffName(s.mindbodyName)
     const listed = phoneBook.get(key)
     const name = listed?.name ?? s.mindbodyName.trim()
-    const { firstName, lastName } = splitName(name)
+    // Mindbody keeps a teacher in training apart by a tag on their name. Members see the name alone.
+    const { firstName, lastName } = splitName(name.replace(/\s*\(trainee teacher\)\s*$/i, ''))
     const staffId = id('staff', key)
     const archived = s.migrate === 'archived'
     const real = archived || (s.migrate === 'active' && s.noLogin) ? '' : (s.email?.trim().toLowerCase() ?? '')
