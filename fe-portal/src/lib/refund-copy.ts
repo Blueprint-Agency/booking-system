@@ -12,6 +12,8 @@
 import { refusalCode } from "./access-refusal";
 import { REFUND_REFUSALS as WHERE_THE_MONEY_IS } from "./refund-refusals";
 
+export const ALREADY_REFUNDED = "This purchase has already been refunded.";
+
 /**
  * The backend's refusals of a Refund, in words an admin can act on — the ones
  * about the purchase here, and the ones about which Stripe account holds the
@@ -19,7 +21,10 @@ import { REFUND_REFUSALS as WHERE_THE_MONEY_IS } from "./refund-refusals";
  */
 const REFUND_REFUSALS: Record<string, string> = {
   ...WHERE_THE_MONEY_IS,
-  already_refunded: "This purchase has already been refunded.",
+  already_refunded: ALREADY_REFUNDED,
+  client_package_not_found: "This package is no longer on the customer's account, so there's nothing to refund.",
+  workshop_booking_not_found: "This workshop booking is no longer on the customer's account, so there's nothing to refund.",
+  purchase_not_found: "This purchase is no longer on the customer's account, so there's nothing to refund.",
   purchase_not_refundable: "Nothing was paid online for this, so there's nothing to refund.",
   purchase_not_open:
     "This purchase has been paid in full, so refund it from the package or booking it bought instead.",

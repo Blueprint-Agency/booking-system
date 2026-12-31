@@ -1,7 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkoutSummary, decisionTag, messagePreview, paymentParam, refundedHere, undoable } from "./paynow";
+import { ApiError } from "./api";
+import {
+  alreadyRefunded,
+  checkoutSummary,
+  decisionTag,
+  messagePreview,
+  paymentParam,
+  paynowFailureMessage,
+  refundedHere,
+  undoable,
+} from "./paynow";
 import { refundIntro, refundReplyToast } from "./refund-copy";
+
+test("RFD-83 undoing or refunding a PayNow payment refunded elsewhere says it is already refunded, and any other failure keeps its own words", () => {
+  const refunded = new ApiError(409, { error: "already_refunded" });
+  assert.equal(alreadyRefunded(refunded), true);
+  assert.equal(paynowFailureMessage(refunded, "fallback"), "This purchase has already been refunded.");
+
+  const inUse = new ApiError(409, { error: "paynow_undo_refused", message: "Refund it instead." });
+  assert.equal(alreadyRefunded(inUse), false);
+  assert.equal(paynowFailureMessage(inUse, "fallback"), "Refund it instead.");
+  assert.equal(alreadyRefunded(new TypeError("Failed to fetch")), false);
+  assert.equal(paynowFailureMessage(new TypeError("Failed to fetch"), "fallback"), "fallback");
+});
 
 test("PAY-98 a payment is refunded from the PayNow page only where nothing else refunds it, and only once", () => {
   assert.equal(refundedHere({ kind: "merch", status: "confirmed", refunded: false }), true);

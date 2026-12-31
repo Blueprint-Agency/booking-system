@@ -33,6 +33,19 @@ test("RFD-13 every refund refusal has a staff-facing message and none shows an H
   );
 });
 
+test("RFD-82 a Refund of something no longer there says so, not to check the payment in Stripe", () => {
+  for (const [code, what] of [
+    ["client_package_not_found", /package/],
+    ["workshop_booking_not_found", /workshop booking/],
+    ["purchase_not_found", /purchase/],
+  ] as const) {
+    const msg = refundFailureMessage({ error: code });
+    assert.match(msg, what, code);
+    assert.match(msg, /nothing to refund/, code);
+    assert.doesNotMatch(msg, /Stripe|HTTP|\d{3}/, code);
+  }
+});
+
 test("RFD-22 a Refund held back while the member's payment is still landing tells the admin to wait, not to check Stripe", () => {
   const msg = refundFailureMessage({ error: "checkout_session_busy" });
   assert.match(msg, /paying towards this purchase/);
