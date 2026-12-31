@@ -477,6 +477,38 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
     assert.match(left[0]!.text, /did not use any sessions/)
   })
 
+  test('NTF-88 a member staff take off a manual private session is told the studio cancelled their place and the session came back; whoever stays is not mailed, nor is a refused removal', async () => {
+    const pat = await member(one, 'Pat')
+    const quy = await member(one, 'Quy')
+    await givePt(one, pat, '2on1')
+    await givePt(one, quy, '2on1')
+    const added = await expectStatus(
+      await adminPost('manual', {
+        ...scheduleBody(one, nextStart(), coach.staffId),
+        session_type: '2on1',
+        instructor_pay_sgd: 60,
+        members: [{ client_id: pat.clientId }, { client_id: quy.clientId }],
+      }),
+      201,
+    )
+    const sessionId = added.pt_request.session.id as string
+    drain()
+
+    const remove = (by: Staff, path: string, who: Member) =>
+      harness.app.request(`/api/v1/portal/${path}/sessions/${sessionId}/members/${who.clientId}`, { method: 'DELETE', headers: by.headers })
+    await expectStatus(await remove(admin, 'admin/pt-sessions', quy), 200)
+    const mail = drain()
+    assert.deepEqual(pairs(mail), [[quy.email, 'booking_cancelled_by_studio']])
+    assert.match(mail[0]!.text, /has cancelled your place on this private session\./)
+    assert.match(mail[0]!.text, /returned/)
+
+    await expectStatus(await remove(admin, 'admin/pt-sessions', quy), 404)
+    assert.deepEqual(drain(), [], 'a removal that was refused mails nobody')
+
+    await expectStatus(await remove(coach, 'instructor/pt-requests', pat), 200)
+    assert.deepEqual(pairs(drain()), [[pat.email, 'booking_cancelled_by_studio']])
+  })
+
   /* ── NTF-59: expired ───────────────────────────────────────────────── */
 
   test('NTF-59 a request that lapses unanswered emails the requester that it expired, with its debit back, and a 2-on-1 partner is not mailed', async () => {

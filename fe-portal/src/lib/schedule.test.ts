@@ -60,6 +60,17 @@ test("a known code is explained without a status", () => {
   );
 });
 
+test("CORP-25 a corporate session already cancelled, or a request not on the schedule, is refused in a sentence", () => {
+  assert.strictEqual(
+    scheduleErrorMessage(new ApiError(404, { error: "not_found_or_already_cancelled" }), "Failed", SG),
+    "This corporate session has already been cancelled. Reload the page to see where it stands.",
+  );
+  assert.strictEqual(
+    scheduleErrorMessage(new ApiError(400, { error: "corporate_request_not_scheduled" }), "Failed", SG),
+    "This request isn't on the schedule any more, so it can't be marked attended. Reload the page to see where it stands.",
+  );
+});
+
 // An edit that would move a class into the past, or end it before it starts,
 // is refused in words the admin can act on, not a status.
 test("an edit into the past or with inverted times is explained without a status", () => {

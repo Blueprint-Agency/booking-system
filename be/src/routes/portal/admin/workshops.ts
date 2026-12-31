@@ -17,8 +17,11 @@ import {
   listManagedPromotionsFor,
   replacePromotionsForParent,
   serializePromotion,
-  type PromotionWriteInput,
 } from '../../../services/packages/promotions'
+import { explainInvalid } from '../../explain-invalid'
+import { promotionsField, toPromotionWriteInput } from './package-fields'
+
+const explainWorkshop = explainInvalid('That workshop is not valid.')
 
 // ---------------------------------------------------------------------------
 // Validation schemas
@@ -122,31 +125,7 @@ const scheduleSchema = z.object({
 
 const listQuery = z.object({ lifecycle: lifecycleEnum.optional() })
 
-const promotionInputSchema = z.object({
-  id: z.string().uuid().nullish(),
-  label: z.string().min(1).max(160),
-  kind: z.enum(['percent', 'special_price']),
-  percent_off: z.number().int().min(1).max(99).nullish(),
-  special_price_sgd: editedPriceField.nullish(),
-  starts_at: startsAtField,
-  ends_at: endsAtField,
-})
-
-const replacePromotionsSchema = z.object({
-  promotions: z.array(promotionInputSchema),
-})
-
-function toPromotionWriteInput(p: z.infer<typeof promotionInputSchema>): PromotionWriteInput {
-  return {
-    id: p.id ?? null,
-    label: p.label,
-    kind: p.kind,
-    percentOff: p.percent_off ?? null,
-    specialPriceSgd: p.special_price_sgd ?? null,
-    startsAt: new Date(p.starts_at),
-    endsAt: new Date(p.ends_at),
-  }
-}
+const replacePromotionsSchema = z.object({ promotions: promotionsField })
 
 function toScheduleInput(body: z.infer<typeof scheduleSchema>) {
   return {
@@ -176,7 +155,7 @@ function toScheduleInput(body: z.infer<typeof scheduleSchema>) {
 const createSchema = createBasicsSchema.extend({
   days: scheduleSchema.shape.days.default([]),
   tiers: scheduleSchema.shape.tiers.default([]),
-  promotions: z.array(promotionInputSchema).default([]),
+  promotions: promotionsField.default([]),
 })
 
 // The editor's one save: the basics, plus the schedule and promotions
@@ -185,7 +164,7 @@ const saveWorkshopSchema = updateBasicsSchema
   .extend({
     days: scheduleSchema.shape.days.optional(),
     tiers: scheduleSchema.shape.tiers.optional(),
-    promotions: z.array(promotionInputSchema).optional(),
+    promotions: promotionsField.optional(),
   })
   .refine(b => (b.days === undefined) === (b.tiers === undefined), {
     message: 'days and tiers are saved together: send both or neither',
@@ -290,7 +269,7 @@ const app = new Hono()
       promotions: (promosMap[id] ?? []).map(serializePromotion),
     })
   })
-  .post('/', zValidator('json', createSchema), async c => {
+  .post('/', zValidator('json', createSchema, explainWorkshop), async c => {
     const body = c.req.valid('json')
     const staffId = c.get('staffUserId')
     const row = await scheduleSvc.createWorkshopWithSchedule(tenantId(c), {
@@ -313,7 +292,7 @@ const app = new Hono()
     c.set('auditAlso', await firstPay(tenantId(c), 'workshop', [row.id]))
     return c.json(workshopRow(row), 201)
   })
-  .patch('/:id', zValidator('param', idParam), zValidator('json', saveWorkshopSchema), async c => {
+  .patch('/:id', zValidator('param', idParam), zValidator('json', saveWorkshopSchema, explainWorkshop), async c => {
     const { id } = c.req.valid('param')
     const body = c.req.valid('json')
     // snake_case → the roster module's shape, and nothing else. An OMITTED
@@ -494,7 +473,7 @@ const app = new Hono()
   .put(
     '/:id/promotions',
     zValidator('param', idParam),
-    zValidator('json', replacePromotionsSchema),
+    zValidator('json', replacePromotionsSchema, explainWorkshop),
     async c => {
       const { id } = c.req.valid('param')
       const body = c.req.valid('json')

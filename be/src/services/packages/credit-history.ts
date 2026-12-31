@@ -41,6 +41,8 @@ interface CreditMovementView {
 interface CreditHistory {
   /** Where the record starts: the migration's `opening` row, else the purchase. */
   historyFrom: Date
+  /** An `opening` row exists: the package was held before the record began, so what came earlier is not listed. */
+  startsPartway: boolean
   movements: CreditMovementView[]
 }
 
@@ -106,6 +108,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
   }
   return {
     historyFrom: opening?.at ?? pkg.purchasedAt,
+    startsPartway: opening !== undefined,
     movements: rows.flatMap(r =>
       r.cause === 'opening' || superseded(r)
         ? []
@@ -141,6 +144,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
 export function serializeCreditHistory(h: CreditHistory, audience: 'member' | 'staff') {
   return {
     history_from: h.historyFrom,
+    starts_partway: h.startsPartway,
     movements: h.movements.map(m => ({
       id: m.id,
       at: m.at,

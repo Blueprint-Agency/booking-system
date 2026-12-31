@@ -89,7 +89,9 @@ export function tierEffectivePrice(
  * A workshop is on sale while it is active and its last day has not ended
  * (fe-client-features §4.1: a past workshop is "Workshop Ended"). Both the
  * checkout and the free-register path ask this before anything is charged or
- * booked; a paid place arriving by webhook does not — its money is already taken.
+ * booked. A paid place whose money lands later asks only half of it
+ * (`bookWorkshopPaid`): a cancelled workshop is refused and the money goes
+ * back, and one that has merely ended still books what was paid for.
  */
 export async function assertWorkshopOnSale(
   tenantId: string,
@@ -112,9 +114,11 @@ export async function assertWorkshopOnSale(
  * In id order, so two tiers sharing days never wait on each other. The workshop
  * row first, as a workshop checkout holds it: a schedule save, which takes that
  * row before it writes days in the editor's order, goes wholly before or after.
+ * So does a cancel, which takes it too: the workshop row returned is as it
+ * stands until the caller commits.
  */
-async function holdTierDays(tenantId: string, workshopId: string, workshopTierId: string): Promise<void> {
-  await holdWorkshopAgainstTierRemoval(tenantId, workshopId)
+async function holdTierDays(tenantId: string, workshopId: string, workshopTierId: string) {
+  const workshop = await holdWorkshopAgainstTierRemoval(tenantId, workshopId)
   const days = db
     .select({ id: workshopTierDays.workshopDayId })
     .from(workshopTierDays)
@@ -125,6 +129,7 @@ async function holdTierDays(tenantId: string, workshopId: string, workshopTierId
     .where(and(eq(workshopDays.tenantId, tenantId), inArray(workshopDays.id, days)))
     .orderBy(workshopDays.id)
     .for('no key update')
+  return workshop
 }
 
 /** 409 `workshop_full` when any day the tier covers has no online place left, across every tier covering it. */
@@ -139,14 +144,15 @@ async function assertTierHasRoom(tenantId: string, workshopTierId: string): Prom
 }
 
 /**
- * Pre-purchase gate for workshop bookings, run BEFORE creating a Stripe
- * Checkout session, so nobody is charged for a place already gone:
+ * The gate for workshop bookings, run BEFORE creating a Stripe Checkout
+ * session, so nobody is charged for a place already gone, and again when the
+ * place is booked:
  *
  *   409 already_booked — the client already holds a confirmed booking for this workshop
  *   409 workshop_full  — any day covered by the tier has no online capacity left
  *
  * On its own it holds nothing: the last place may go while the member pays, so
- * the booking counts again under `holdTierDays`.
+ * the booking asks again under `lockMemberTime` and `holdTierDays`.
  */
 export async function assertWorkshopBookable(
   tenantId: string,
@@ -303,9 +309,12 @@ async function bookingForPurchase(
  * Admin did to the tier since. A Purchase from before checkout recorded one
  * carries none, and is booked at the tier's price as it stands.
  *
- * The tier must still be there, and have room: a payment that lands on a
- * removed tier (WSP-27) or a full one (WSP-43) is given back, and freezing the
- * price does not lift either check. A sale already booked keeps its place.
+ * The tier must still be there and have room, the workshop must not have been
+ * cancelled, and the member must hold no other place in it: a payment that lands
+ * on a removed tier (WSP-27), a full one (WSP-43), a cancelled workshop (WSP-63)
+ * or a second checkout for the same workshop (WSP-65) is given back, and
+ * freezing the price lifts none of these checks. A sale already booked keeps its
+ * place.
  */
 export async function bookWorkshopPaid(
   tenantId: string,
@@ -316,14 +325,21 @@ export async function bookWorkshopPaid(
   },
 ): Promise<{ bookingId: string; qrToken: string; code: string; created: boolean }> {
   const { frozenListPriceSgd, ...booking } = input
-  await holdTierDays(tenantId, input.workshopId, input.workshopTierId)
+  // The member's time before the days, in the order `bookWorkshopFree` takes
+  // them, so two sales of theirs landing at once take turns and the second sees
+  // the first one's place.
+  await lockMemberTime(db, tenantId, [input.clientId])
+  const workshop = await holdTierDays(tenantId, input.workshopId, input.workshopTierId)
   const [tier] = await db
     .select({ regularPriceSgd: workshopTiers.regularPriceSgd })
     .from(workshopTiers)
     .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, input.workshopTierId)))
     .limit(1)
   if (!tier) throw new NotFoundError('workshop_tier_not_found')
-  if (!(await bookingForPurchase(tenantId, input.purchaseId))) await assertTierHasRoom(tenantId, input.workshopTierId)
+  if (!(await bookingForPurchase(tenantId, input.purchaseId))) {
+    if (workshop?.lifecycle === 'cancelled') throw new BadRequestError('workshop_not_active')
+    await assertWorkshopBookable(tenantId, input)
+  }
 
   const placed = await insertWorkshopBooking(tenantId, { ...booking, listPriceSgd: frozenListPriceSgd ?? tier.regularPriceSgd })
   // Only a delivery that inserted the place booked it at the tier price: the

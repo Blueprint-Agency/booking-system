@@ -1,5 +1,7 @@
-import type { Api } from "@/lib/api";
-import type { SaleSold } from "./refund-copy";
+import { ApiError, type Api } from "@/lib/api";
+import { refusalCode } from "./access-refusal";
+import { ALREADY_REFUNDED, type SaleSold } from "./refund-copy";
+import { refusalMessage } from "./refusal-message";
 
 /**
  * PayNow paid straight to the studio's own QR: the payments members say they
@@ -91,6 +93,14 @@ export function saleSold(p: Pick<PaynowPayment, "kind">): SaleSold | undefined {
 export function undoable(p: Pick<PaynowPayment, "kind" | "status" | "refunded">): boolean {
   return p.status === "confirmed" && !p.refunded && p.kind !== "cross_location_add_on";
 }
+
+/** Refunded from the customer's page, or by another admin, since this list was read. */
+export const alreadyRefunded = (err: unknown): boolean =>
+  err instanceof ApiError && refusalCode(err.body) === "already_refunded";
+
+/** Why an Undo or a Refund here did not go through. */
+export const paynowFailureMessage = (err: unknown, fallback: string): string =>
+  alreadyRefunded(err) ? ALREADY_REFUNDED : refusalMessage(err, fallback);
 
 /** What a decided payment came to, for its badge. */
 export function decisionTag(p: Pick<PaynowPayment, "status" | "refunded">): {

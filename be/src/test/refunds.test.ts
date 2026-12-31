@@ -1294,6 +1294,55 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.match(alsoTold[0]!.bodyRendered, /You had no upcoming bookings on it, so nothing was cancelled\./)
   })
 
+  test('NTF-89 a Refund that ends a 2-on-1 private session tells the partner, once, that their place was cancelled, however many deliveries', async () => {
+    const jo = await member(one, 'Jo Pair Refund')
+    const ki = await member(one, 'Ki Pair Partner')
+    const paid = await buy(one, jo, 'pt')
+    const requested = await post('/api/v1/me/pt-sessions/request', jo.headers, {
+      locationId: one.locationId,
+      sessionType: '1on1',
+      clientPackageId: paid.clientPackageId,
+      slots: [{ proposedDate: new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10), startTime: '09:00' }],
+    })
+    assert.equal(requested.status, 201, JSON.stringify(requested.body))
+    // An hour no other test here uses.
+    const startsAt = new Date(Date.now() + 23 * DAY + 5 * HOUR)
+    const scheduled = await post(`/api/v1/portal/admin/pt-sessions/${requested.body.pt_request_id}/schedule`, adminAtOne.headers, {
+      instructor_id: teacherAtOne.staffId,
+      location_id: one.locationId,
+      room_id: one.roomId,
+      starts_at: startsAt.toISOString(),
+      ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+    })
+    assert.equal(scheduled.status, 201, JSON.stringify(scheduled.body))
+    const sessionId = scheduled.body.pt_request.session.id as string
+    const paired = await reply(
+      await harness.app.request(`/api/v1/portal/admin/pt-sessions/sessions/${sessionId}`, {
+        method: 'PATCH',
+        headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_type: '2on1', co_client_id: ki.clientId }),
+      }),
+    )
+    assert.equal(paired.status, 200, JSON.stringify(paired.body))
+
+    const from = refundCalls().length
+    assert.equal((await refundPackage(adminAtOne, jo, paid)).status, 200)
+    await settle(from)
+    assert.equal((await deliverRefund(paid.intents[0]!)).status, 200)
+
+    const seats = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.ptSessionId, sessionId))
+    assert.deepEqual(seats.map(s => s.state), ['cancelled', 'cancelled'])
+    const cancelMail = (name: string) =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(sql`${schema.emailLog.recipientEmail} = ${emailFor(`${name}-${one.slug}`)} AND ${schema.emailLog.templateSlug} = 'booking_cancelled_by_studio'`)
+    const told = await cancelMail('Ki Pair Partner')
+    assert.equal(told.length, 1, 'the partner is told once')
+    assert.match(told[0]!.bodyRendered, /cancelled your place on this private session/)
+    assert.equal((await cancelMail('Jo Pair Refund')).length, 0, 'the member refunded has the refund email instead')
+  })
+
   test('NTF-69 a refunded workshop place emails the member once, however many deliveries, naming the amount returned and that the place has ended', async () => {
     const wes = await member(one, 'Wes Workshop Told')
     const bought = await buyWorkshop(one, wes)

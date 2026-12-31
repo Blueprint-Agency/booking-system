@@ -9,13 +9,13 @@
  * send fault is a failed `email_log` row (`./send.ts`), and a failed read is
  * reported (shared/logger.ts) rather than thrown.
  */
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { classes, corporateRequests, ptSessions, workshopDays, workshops, workshopTierDays } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
-import { purchases } from '../../db/schema/ledger'
+import { purchases, stripePayments } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
 import { clientPackages } from '../../db/schema/packages'
 import type { RefundOutcome } from '../../db/enums'
@@ -400,7 +400,8 @@ export async function sendWorkshopChangedEmails(tenantId: string, workshopId: st
  * standalone Cross-Location Add-On or a corporate package
  * (`services/billing/refunds.ts`, which sends a refunded package's own email).
  * The same `purchase_refunded` email, saying what ended with the money: the
- * workshop place, the corporate request still waiting, or nothing else.
+ * workshop place, the corporate request still waiting, the plan's cover for
+ * other Locations, or nothing else.
  */
 export async function sendPurchaseRefundedEmail(tenantId: string, purchaseId: string): Promise<void> {
   try {
@@ -434,6 +435,25 @@ export async function sendPurchaseRefundedEmail(tenantId: string, purchaseId: st
         .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.purchaseId, purchaseId)))
         .limit(1)
       if (request?.status === 'cancelled') ended = 'Your corporate session request has been closed.'
+    } else if (row.kind === 'cross_location_add_on') {
+      // Read off the plan, not assumed: it keeps its cover where another Add-On
+      // stands on it, and a plan already over covered nothing to lose.
+      const [plan] = await db
+        .select({ home: locations.name })
+        .from(stripePayments)
+        .innerJoin(clientPackages, and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, stripePayments.clientPackageId)))
+        .innerJoin(locations, and(eq(locations.tenantId, tenantId), eq(locations.id, clientPackages.locationId)))
+        .where(
+          and(
+            eq(stripePayments.tenantId, tenantId),
+            eq(stripePayments.purchaseId, purchaseId),
+            isNull(clientPackages.crossLocationPaidSgd),
+            eq(clientPackages.active, true),
+            or(isNull(clientPackages.expiresAt), gt(clientPackages.expiresAt, clockNow())),
+          ),
+        )
+        .limit(1)
+      if (plan) ended = `Your plan now covers only ${plan.home}. Bookings you have already made at other locations still stand.`
     }
     await sendTemplatedEmail({
       tenantId,

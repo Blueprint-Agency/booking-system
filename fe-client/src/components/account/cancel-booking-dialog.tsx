@@ -11,10 +11,12 @@ import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import type { CancellationPolicy } from "@/lib/cancellation-policy";
 import {
+  CHECKED_IN_CANCEL_LINE,
   classCancelNotice,
   classCancelResult,
   CLASSPASS_CANCEL_LINE,
   isLate,
+  spentNothing,
   type CancelPreview,
 } from "@/lib/cancellation-copy";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
@@ -59,6 +61,7 @@ export function CancelBookingDialog({
   const [classMoved, setClassMoved] = useState(booking.class_moved ?? false);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
+  const nothingSpent = spentNothing(booking);
 
   useEffect(() => {
     let gone = false;
@@ -99,6 +102,8 @@ export function CancelBookingDialog({
         outcome = { ...refused, text: "This class has already started, so it can no longer be cancelled." };
       } else if (code === ERROR_CODES.not_cancellable) {
         outcome = { ...refused, text: "This booking can no longer be cancelled." };
+      } else if (code === ERROR_CODES.booking_attended) {
+        outcome = { ...refused, text: CHECKED_IN_CANCEL_LINE };
       } else if (code === ERROR_CODES.classpass_booking_cancel_on_classpass) {
         outcome = { ...refused, stale: false, text: CLASSPASS_CANCEL_LINE };
       } else {
@@ -132,7 +137,7 @@ export function CancelBookingDialog({
           <div
             className={
               // Amber whenever the credit is no more use: late, over the cap, or its package over.
-              preview && !preview.unlimited && (preview.late || !preview.credit_back || preview.package_ended)
+              preview && !nothingSpent && (preview.late || !preview.credit_back || preview.package_ended)
                 ? "mt-4 rounded-xl bg-warning/10 p-3 text-sm font-medium text-ink"
                 : "mt-4 rounded-xl bg-ink/[0.04] p-3 text-sm text-ink"
             }
@@ -144,7 +149,7 @@ export function CancelBookingDialog({
                 Checking your credit…
               </span>
             ) : (
-              classCancelNotice(policy, booking.was_unlimited, preview, classMoved)
+              classCancelNotice(policy, booking.was_unlimited, preview, classMoved, nothingSpent)
             )}
           </div>
           <div className="mt-6 flex flex-col-reverse sm:flex-row gap-2 sm:gap-3">

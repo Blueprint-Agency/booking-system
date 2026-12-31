@@ -7,10 +7,11 @@
  * for the balance exactly: the package's size, less one per visit, is what
  * Mindbody says is left. Then every visit is a `booked` movement with what was
  * left after it, and a Late cancel or a No-show adds its forfeit, as the credit
- * ledger (`src/services/packages/ledger.ts`) writes them.
+ * ledger (`src/services/packages/ledger.ts`) writes them, and one that ended
+ * with something left closes with its `expired` row.
  *
  * Anything short of that (credits Mindbody adjusted by hand, a visit before the
- * history starts, several purchases it combined, credits that expired) and no
+ * history starts, several purchases it combined) and no
  * movement is invented: the package gets one `opening` row with its balance at
  * the download, as migration 0103 gave every package that was here before the
  * ledger, and its history reads "from" that day.
@@ -50,7 +51,7 @@ export function mapCreditHistory(input: {
   }
 
   const creditMovements: Row[] = []
-  const counts = { told: 0, opening: 0 }
+  const counts = { told: 0, opening: 0, lapsed: 0 }
   for (const pkg of input.clientPackages) {
     if (pkg.credits_or_sessions_remaining === null) continue
     const left = Number(pkg.credits_or_sessions_remaining)
@@ -87,9 +88,9 @@ export function mapCreditHistory(input: {
       last = Math.max(new Date(String(moment)).getTime(), last + 1)
       return new Date(last).toISOString()
     }
-    type Step = { booking: Row; when: string; cause: 'booked' | 'kept' | 'no_show'; delta: number; actor: 'member' | 'staff' | 'system'; staffId: unknown }
+    type Step = { booking: Row | null; when: string; cause: 'booked' | 'kept' | 'no_show' | 'expired'; delta: number; actor: 'member' | 'staff' | 'system'; staffId: unknown }
     const steps = visits.flatMap((b): Step[] => {
-      // Who took the seat is in no report the import reads, so nobody is named for it.
+      // Nobody is named for taking the seat.
       const booked: Step = { booking: b, when: String(b.booked_at), cause: 'booked', delta: -Number(b.credits_or_sessions_used), actor: 'system', staffId: null }
       const cancel = cancelOf.get(b.id)
       if (cancel) {
@@ -104,13 +105,18 @@ export function mapCreditHistory(input: {
     })
     // Stable: at one moment a booking stays before its own forfeit.
     steps.sort((a, b) => a.when.localeCompare(b.when))
+    // It ended with something on it: `recordExpired` in the ledger, which moves nothing and says what lapsed.
+    if (left > 0 && pkg.expires_at && new Date(String(pkg.expires_at)) <= input.asOf) {
+      counts.lapsed++
+      steps.push({ booking: null, when: String(pkg.expires_at), cause: 'expired', delta: 0, actor: 'system', staffId: null })
+    }
     let balance = size
     for (const s of steps) {
       balance += s.delta
       creditMovements.push({
         ...base,
-        id: id('credit-movement', `${s.booking.id}/${s.cause}`),
-        booking_id: s.booking.id,
+        id: id('credit-movement', `${s.booking?.id ?? pkg.id}/${s.cause}`),
+        booking_id: s.booking?.id ?? null,
         cause: s.cause,
         delta: s.delta,
         balance_after: balance,
@@ -125,7 +131,7 @@ export function mapCreditHistory(input: {
     counts.told + counts.opening === 0
       ? []
       : [
-          `credit history: ${counts.told} package(s) list every visit that used them; ${counts.opening} have visits that do not add up to Mindbody's balance, so their history starts at the download with the balance they came across with`,
+          `credit history: ${counts.told} package(s) list every visit that used them; ${counts.lapsed} package(s) expired with something left, and say so; ${counts.opening} have visits that do not add up to Mindbody's balance, so their history starts at the download with the balance they came across with`,
         ]
   return { creditMovements, notes }
 }

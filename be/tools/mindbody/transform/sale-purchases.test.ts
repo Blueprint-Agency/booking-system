@@ -96,7 +96,9 @@ test('every paid past package has its Purchase; a $0 one has none, and no Purcha
   assert.ok(archive.rows.purchases!.every(p => Number(p.total_sgd) > 0))
   const linked = new Set(archive.rows.client_packages!.map(p => p.purchase_id).filter(Boolean))
   assert.equal(linked.size, archive.rows.purchases!.length, 'every Purchase is linked from the one package it bought')
-  assert.equal(archive.rows.purchases!.length, 5)
+  const onPast = new Set(past.map(p => p.purchase_id).filter(Boolean))
+  assert.equal(archive.rows.purchases!.filter(p => onPast.has(p.id) && p.created_at! >= '2026-05-31').length, 5)
+  assert.equal(archive.rows.purchases!.length, 10, 'and five of the live packages and the spent trial')
 })
 
 test('a returned sale is still one refunded Purchase and one Refund, now carrying the method it was paid by', async () => {
@@ -167,9 +169,13 @@ test('a paid past sale with no Sales row carries no method, and the preflight co
 test('verify: Purchases by month and method, and a month whose method changed is named', async () => {
   const { archive } = await mapped()
   const expected = figuresOf(archive)
+  // The first, second and last are of packages still held and a trial long spent, and Mei's 1,200 in July: no Sales row here says how.
   assert.deepEqual(expected.purchasesByMonth, {
+    '2023-04': { 'no method': 1000 },
+    '2026-02': { 'no method': 182000 },
     '2026-06': { 'no method': 170000, 'bank_transfer (Misc. (Bank))': 24000 },
-    '2026-07': { 'cash (Cash)': 25000, 'card (Credit card (Visa-Keyed))': 25000, 'other (Misc. (PayNow QR) + Cash)': 25000 },
+    '2026-07': { 'cash (Cash)': 25000, 'card (Credit card (Visa-Keyed))': 25000, 'other (Misc. (PayNow QR) + Cash)': 25000, 'no method': 120000 },
+    '2026-08': { 'no method': 70000 },
   })
   assert.deepEqual(await verifyImport(expected, await packArchive(archive)), [])
 

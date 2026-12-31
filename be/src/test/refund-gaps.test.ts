@@ -377,6 +377,32 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(withOne)).crossLocationPaidSgd, '40.00')
   })
 
+  test('NTF-90 the email for a refunded Add-On says what the plan stops covering, and only when the Add-On came off it', async () => {
+    const mailed = async (who: Member) =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(and(eq(schema.emailLog.recipientUserId, who.clientId), eq(schema.emailLog.templateSlug, 'purchase_refunded')))
+    const addOnFor = async (who: Member, planId: string) => {
+      const id = (await sale(who, 'cross_location_add_on', { metadata: JSON.stringify({ item_name: 'Cross-Location Add-On' }) })).id
+      return payment(who, id, 'class_package', { client_package_id: planId })
+    }
+
+    const who = await member()
+    assert.equal(await refunded(await addOnFor(who, await plan(who, { cross_location_paid_sgd: '100.00' })), 10_000), 200)
+    const [told, ...more] = await mailed(who)
+    assert.deepEqual(more, [])
+    assert.doesNotMatch(told!.bodyRendered, /Nothing else on your account has changed/)
+    assert.match(told!.bodyRendered, new RegExp(`Your plan now covers only Gaps premises ${run}`))
+
+    // Bought twice: the plan keeps the other one, so nothing it covers has ended.
+    const twice = await member()
+    const planId = await plan(twice, { cross_location_paid_sgd: '100.00' })
+    await addOnFor(twice, planId)
+    assert.equal(await refunded(await addOnFor(twice, planId), 10_000), 200)
+    assert.match((await mailed(twice))[0]!.bodyRendered, /Nothing else on your account has changed/)
+  })
+
   test('RFD-71 a corporate package is refunded from the payments list, closing its unscheduled request, however many payments the member has made since', async () => {
     const who = await member()
     const long = new Date(Date.now() - 500 * DAY).toISOString()
@@ -593,6 +619,40 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(id)).active, false)
   })
 
+  test('RFD-81 the payment of a card lost to a dispute delivered again leaves a Purchase settled by two cards paid, and grants nothing more', async () => {
+    const who = await member()
+    const metadata = { kind: 'class_package', client_id: who.clientId, package_id: bundleId, amount_sgd: '200.00', item_name: 'Ten classes' }
+    const purchaseId = (
+      await sale(who, 'class_package', { total_sgd: '200.00', amount_paid_sgd: '200.00', metadata: JSON.stringify(metadata) })
+    ).id as string
+    const [a, b] = [await payment(who, purchaseId, 'class_package'), await payment(who, purchaseId, 'class_package')]
+    const id = await held(who, { purchase_id: purchaseId, amount_paid_sgd: '200.00' })
+    assert.equal(await dispute('closed', { id: `dp_${randomUUID()}`, intent: a, status: 'lost' }), 200)
+    const before = await purchase(purchaseId)
+    assert.deepEqual([before.status, before.amountPaidSgd], ['paid', '100.00'], 'the other card is still held')
+
+    const replayed = await deliver('checkout.session.completed', {
+      id: `cs_${a}`,
+      payment_intent: a,
+      payment_status: 'paid',
+      amount_total: 10_000,
+      metadata: { ...metadata, purchase_id: purchaseId, tenant_id: one.id },
+    })
+    assert.equal(replayed, 200)
+
+    const after = await purchase(purchaseId)
+    assert.deepEqual([after.status, after.amountPaidSgd], ['paid', '100.00'], 'the member would be asked to pay again')
+    assert.equal((await paymentRow(a)).status, 'refunded')
+    const packages = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.clientId, who.clientId))
+    assert.deepEqual(packages.map(p => p.id), [id])
+
+    // And the other card can still be returned, which ends the package.
+    expect(await refundPackage(who, id), 200)
+    assert.equal(await refunded(b, 10_000), 200)
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    assert.equal((await pkg(id)).active, false)
+  })
+
   test('RFD-67 an inquiry is not yet a dispute: the package is on hold, and the studio can settle it with a Refund', async () => {
     const who = await member()
     const { id, intent } = await bought(who)
@@ -645,6 +705,127 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
       )
       expect(edited!, 200)
     }
+  })
+
+  /** Stripe refusing to return a charge it has already returned, and what it says of that charge when asked. */
+  const alreadyRefunded = async (charge: { refundedCents: number; on: Date }, press: () => Promise<Reply>) => {
+    stripe.reply('refunds.create', () => {
+      throw Object.assign(new Error('Charge has already been refunded.'), {
+        type: 'StripeInvalidRequestError',
+        code: 'charge_already_refunded',
+        statusCode: 400,
+      })
+    })
+    stripe.reply('paymentIntents.retrieve', (id: unknown) => ({
+      id,
+      latest_charge: {
+        id: `ch_${String(id)}`,
+        amount: 10_000,
+        amount_captured: 10_000,
+        amount_refunded: charge.refundedCents,
+        refunds: { data: [{ created: Math.floor(charge.on.getTime() / 1000) }] },
+      },
+    }))
+    try {
+      return await press()
+    } finally {
+      stripe.reply('refunds.create', {})
+      stripe.reply('paymentIntents.retrieve', undefined)
+    }
+  }
+
+  test('RFD-79 a payment Stripe has already returned, whose event never came, is refunded when staff press Refund: once, on the day it went back', async () => {
+    const who = await member()
+    const { id, intent, purchaseId } = await bought(who)
+    const booking = expect(await book(who, id), 201).booking_id
+    const on = new Date(Math.floor(Date.now() / 1000) * 1000 - 20 * DAY)
+
+    const done = expect(await alreadyRefunded({ refundedCents: 10_000, on }, () => refundPackage(who, id)), 200)
+    assert.equal(done.complete, true)
+    assert.equal((await pkg(id)).active, false)
+    assert.equal(await bookingState(booking), 'cancelled')
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    const row = await paymentRow(intent)
+    assert.deepEqual([row.status, row.refundedAt?.toISOString()], ['refunded', on.toISOString()])
+    assert.deepEqual(await moneyOut(row.id), [[-100, null]])
+
+    // The lost event turning up after all, and a second press, change nothing.
+    assert.equal(await refunded(intent, 10_000), 200)
+    assert.deepEqual(await moneyOut(row.id), [[-100, null]])
+    expect(await refundPackage(who, id), 409, 'already_refunded')
+  })
+
+  test('RFD-80 Stripe refusing a Refund it does not confirm as already made in full ends nothing', async () => {
+    const who = await member()
+    const { id, intent, purchaseId } = await bought(who)
+    const refused = await alreadyRefunded({ refundedCents: 4_000, on: new Date() }, () => refundPackage(who, id))
+    assert.equal(refused.status, 500, refused.text)
+    assert.equal((await pkg(id)).active, true)
+    assert.equal((await purchase(purchaseId)).status, 'paid')
+    assert.equal((await paymentRow(intent)).status, 'succeeded')
+  })
+
+  test('RFD-88 the first card of a Refund confirmed by Stripe while staff are still returning the second waits its turn: neither fails, and the package ends', async () => {
+    const who = await member()
+    const purchaseId = (await sale(who, 'class_package', { total_sgd: '200.00', amount_paid_sgd: '200.00' })).id as string
+    await payment(who, purchaseId, 'class_package')
+    await payment(who, purchaseId, 'class_package')
+    const id = await held(who, { purchase_id: purchaseId })
+
+    const asked: string[] = []
+    let reach!: () => void
+    let release!: () => void
+    const reached = new Promise<void>(resolve => (reach = resolve))
+    const released = new Promise<void>(resolve => (release = resolve))
+    stripe.reply('refunds.create', async (args: unknown) => {
+      asked.push((args as { payment_intent: string }).payment_intent)
+      if (asked.length === 1) return {}
+      reach()
+      await released
+      // The second card turns out to be back already, so this Refund returns it here and now.
+      throw Object.assign(new Error('Charge has already been refunded.'), {
+        type: 'StripeInvalidRequestError',
+        code: 'charge_already_refunded',
+        statusCode: 400,
+      })
+    })
+    stripe.reply('paymentIntents.retrieve', (intent: unknown) => ({
+      id: intent,
+      latest_charge: { id: `ch_${String(intent)}`, amount: 10_000, amount_captured: 10_000, amount_refunded: 10_000, refunds: { data: [] } },
+    }))
+    try {
+      const refunding = refundPackage(who, id)
+      await reached
+      // Stripe's word on the first card arrives now, and has to wait for the Refund.
+      let answered = false
+      const confirmed = refunded(asked[0]!, 10_000).finally(() => (answered = true))
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const [row] = await harness.db.execute<{ n: number }>(sql`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)
+        if (row!.n > 0) break
+        assert.equal(answered, false, 'the delivery answered before it queued')
+        assert.ok(Date.now() < deadline, 'the delivery never queued')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      // Past the delivery's one deadlock check (./in-flight.ts), as a slow answer
+      // from Stripe would be: a cycle closed now is the Refund's to lose.
+      const [setting] = await harness.db.execute<{ ms: number }>(
+        sql`SELECT setting::int AS ms FROM pg_settings WHERE name = 'deadlock_timeout' AND unit = 'ms'`,
+      )
+      await new Promise(resolve => setTimeout(resolve, setting!.ms + 200))
+      release()
+      expect(await refunding, 200)
+      assert.equal(await confirmed, 200)
+    } finally {
+      release()
+      stripe.reply('refunds.create', {})
+      stripe.reply('paymentIntents.retrieve', undefined)
+    }
+    for (const intent of asked) assert.equal((await paymentRow(intent)).status, 'refunded', `card ${asked.indexOf(intent) + 1}`)
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    assert.equal((await pkg(id)).active, false)
   })
 
   test("RFD-63 a dispute another studio's endpoint delivers, or one over a charge never taken here, changes nothing", async () => {

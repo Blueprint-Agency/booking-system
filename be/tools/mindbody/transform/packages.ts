@@ -934,7 +934,7 @@ export function mapPackages(input: {
         // What was paid, and a discount only where a promotion gave one: the
         // catalogue's price today says nothing about what this member was charged.
         ...packageMoney(entry, h.paid, h.discount),
-        // No Purchase: Mindbody's sales reached no payment provider here, and none is invented.
+        // Its sale's, where the studio imports purchases (`heldPurchases` in `./sales.ts`).
         purchase_id: null,
       }
       clientPackages.push(row)
@@ -1013,7 +1013,8 @@ export function mapPackages(input: {
       duration_months: null,
       validity_days: entry.validityDays,
       cross_location_paid_sgd: null,
-      credits_or_sessions_remaining: 0,
+      // Classes nobody took before it expired stay on it, as on one that expires here.
+      credits_or_sessions_remaining: dayNumber(h.lastExpiration) < dayNumber(today) ? Math.max(0, h.balance ?? 0) : 0,
       bound_instructor_id: null,
       expires_at: endOfDay(h.lastExpiration),
       active: false,

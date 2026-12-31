@@ -39,7 +39,9 @@ export interface ClassBookingRow {
   endsAt: Date
   creditCost: number
   creditsUsed: number
+  /** The kind of the package that paid; null when none is recorded (ClassPass, an imported visit). */
   packageKind: ClientPackageKind | null
+  /** An Unlimited Plan paid. A booking with no package recorded is not one, though it spent no credit either. */
   wasUnlimited: boolean
   checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
   state: 'confirmed' | 'cancelled' | 'no_show'
@@ -126,7 +128,7 @@ function toRow(r: Raw, windowHours: number): ClassBookingRow {
     creditCost: r.creditCost,
     creditsUsed: used,
     packageKind: (r.packageKind as ClientPackageKind | null) ?? null,
-    wasUnlimited: r.packageKind === 'unlimited' || (used === 0 && r.packageKind === null),
+    wasUnlimited: r.packageKind === 'unlimited',
     checkInState: r.checkInState as ClassBookingRow['checkInState'],
     state: r.state as ClassBookingRow['state'],
     qrToken: r.qrToken,

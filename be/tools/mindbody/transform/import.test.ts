@@ -1034,6 +1034,127 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.deepEqual(july.totals, before.totals)
   })
 
+  test('a live package and a spent trial import with their sale s Purchase: Finance shows the method and the same takings, and the package works and is refunded by hand as before', async () => {
+    const paidBy = await reportsPaidBy([
+      ['8001', 'Cash', 250], // Jane's live pack
+      ['7000', 'Misc. (PayNow QR)', 1700], // Rick's live plan, with an Add-On
+      ['7900', 'Cash', 1200], // Mei's live PT pack
+      ['351', 'Cash', 10], // Jane's trial, long spent
+    ])
+    const withMethods = (purchases: boolean): Edit => config => {
+      withHistory(purchases)(config)
+      config.paymentMethods = { Cash: 'cash', 'Misc. (PayNow QR)': 'paynow' }
+    }
+    const studio = await importedStudio(withMethods(true), paidBy)
+    const owner = await harness.signInAs('staff', 'owner@example.test', studio)
+    // To well after today: a Refund made below is on the day the test runs.
+    const finance = async (headers = owner, period = 'from=2023-01-01&to=2089-12-31') => {
+      const res = await get(`/api/v1/portal/admin/finance?${period}`, headers)
+      assert.equal(res.status, 200, await res.clone().text())
+      return (await res.json()) as { rows: Record<string, any>[]; totals: Record<string, number> }
+    }
+    const send = async (url: string, body: object) => {
+      const res = await harness.app.request(url, { method: 'POST', headers: { ...owner, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      assert.equal(res.status, 200, await res.clone().text())
+      return (await res.json()) as Record<string, any>
+    }
+    const sales = (rows: Record<string, any>[], name: string) =>
+      rows
+        .filter(r => r.user_name === name && ['purchase', 'addon', 'refund'].includes(r.kind))
+        .map(r => [r.kind, r.paid_sgd, r.method_label, r.refunded])
+        .sort((a, b) => String(a).localeCompare(String(b)))
+
+    // Each once, with its method; the Add-On is a line of its own, at its own amount.
+    const all = await finance()
+    const of = (kind: string, amount: number) => all.rows.filter(r => r.kind === kind && r.paid_sgd === amount).map(r => [r.user_name, r.method_label, r.refunded])
+    assert.deepEqual(of('purchase', 1200), [['Mei 林', 'Cash', false]])
+    assert.deepEqual(of('purchase', 10), [['Jane Doe', 'Cash', false]])
+    assert.deepEqual(of('addon', 120), [['Rick Roe', 'PayNow (Misc. (PayNow QR))', false]])
+    assert.deepEqual(
+      all.rows.filter(r => r.kind === 'purchase' && r.paid_sgd === 1700).map(r => [r.user_name, r.method_label]).sort(),
+      // His other plan is a past sale the Sales report has no row for.
+      [['Rick Roe', null], ['Rick Roe', 'PayNow (Misc. (PayNow QR))']],
+    )
+
+    // The month's takings are what they are with no live package's Purchase at all.
+    const months = ['2023-04', '2026-02', '2026-07', '2026-08'].map(m => `from=${m}-01&to=${m}-28`)
+    const takings = async () => Promise.all(months.map(async m => (await finance(owner, m)).totals))
+    const before = await takings()
+    const unlink = async (purchaseIds: string[]) => {
+      const linked = await harness.db
+        .select({ id: schema.clientPackages.id, purchaseId: schema.clientPackages.purchaseId })
+        .from(schema.clientPackages)
+        .where(and(eq(schema.clientPackages.tenantId, studio.tenantId), sql`${schema.clientPackages.purchaseId} IS NOT NULL`))
+      const held = linked.filter(p => purchaseIds.includes(p.purchaseId!))
+      for (const p of held) await harness.db.update(schema.clientPackages).set({ purchaseId: null }).where(eq(schema.clientPackages.id, p.id))
+      return async () => {
+        for (const p of held) await harness.db.update(schema.clientPackages).set({ purchaseId: p.purchaseId }).where(eq(schema.clientPackages.id, p.id))
+      }
+    }
+    const made = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.tenantId, studio.tenantId))
+    const heldSales = made.filter(p => ['8001', '8120', '7000', '7900', '351'].includes(p.sourceSaleId!))
+    assert.equal(heldSales.length, 5)
+    const relink = await unlink(heldSales.map(p => p.id))
+    assert.deepEqual(await takings(), before)
+    await relink()
+
+    // It is spent and extended as any package is.
+    const jane = await studio.member('jane.doe@example.test')
+    const pack = (await jane.packages()).find(p => p.package_name.includes('Bundle of 10') && p.active)!
+    const booked = await jane.book(await studio.newClass('Hot Room'), pack.id)
+    const left = async () => (await jane.packages()).find(p => p.id === pack.id)!.credits_or_sessions_remaining
+    assert.equal(await left(), pack.credits_or_sessions_remaining! - 1)
+    const idOf = async (email: string) => {
+      const [row] = await harness.db
+        .select({ id: schema.clients.id })
+        .from(schema.clients)
+        .where(and(eq(schema.clients.tenantId, studio.tenantId), eq(schema.clients.email, email)))
+      return row!.id
+    }
+    const janeId = await idOf('jane.doe@example.test')
+    await send(`/api/v1/portal/admin/clients/${janeId}/packages/${pack.id}/expiry`, { expires_at: '2091-01-01T15:59:59.000Z', reason: 'Goodwill' })
+    assert.equal((await jane.packages()).find(p => p.id === pack.id)!.expires_at, '2091-01-01T15:59:59.000Z')
+
+    // Mark as refunded: by hand, at what was paid for it, once.
+    const card = async (clientId: string, packageId: string) => {
+      const res = await get(`/api/v1/portal/admin/clients/${clientId}`, owner)
+      assert.equal(res.status, 200, await res.clone().text())
+      const body = (await res.json()) as { packages: Record<string, any>[]; past_packages: Record<string, any>[] }
+      return [...body.packages, ...body.past_packages].find(p => p.id === packageId)!
+    }
+    const offer = async (clientId: string, packageId: string) => {
+      const c = await card(clientId, packageId)
+      return [c.refundable, c.paid_elsewhere, c.refund_by_hand, c.refund_amount_sgd, c.refund_includes_add_on]
+    }
+    assert.deepEqual(await offer(janeId, pack.id), [true, true, true, '250.00', null])
+    assert.equal((await card(janeId, pack.id)).paid_online, false, 'paid for in Mindbody, not here')
+    await send(`/api/v1/portal/admin/clients/${janeId}/packages/${pack.id}/refund`, { reason: 'Moving away' })
+    assert.equal((await card(janeId, pack.id)).voided, true)
+    const [seat] = await harness.db.select({ state: schema.bookings.state }).from(schema.bookings).where(eq(schema.bookings.id, booked))
+    assert.equal(seat!.state, 'cancelled')
+    const afterJane = await finance()
+    const refunds = (rows: Record<string, any>[], name: string) => sales(rows, name).filter(r => r[0] === 'refund')
+    assert.deepEqual(refunds(afterJane.rows, 'Jane Doe'), [['refund', -250, 'Cash', true]])
+    assert.equal(afterJane.totals.refunds_sgd! - all.totals.refunds_sgd!, 250)
+    assert.equal(afterJane.totals.gross_sgd, all.totals.gross_sgd, 'the sale stays in the month it was made')
+
+    // A plan's Refund is the plan and its Add-On together, and says so.
+    const rickId = await idOf('rick.roe@example.test')
+    const rick = await studio.member('rick.roe@example.test')
+    const plan = (await rick.packages()).find(p => p.cross_location_paid_sgd !== null)!
+    assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1820.00', true])
+    // Staff correcting what the Add-On cost changes neither what was charged nor what goes back.
+    for (const corrected of ['300.00', '100.00']) {
+      await harness.db.update(schema.clientPackages).set({ crossLocationPaidSgd: corrected }).where(eq(schema.clientPackages.id, plan.id))
+      assert.deepEqual(await offer(rickId, plan.id), [true, true, true, '1820.00', true])
+    }
+    await send(`/api/v1/portal/admin/clients/${rickId}/packages/${plan.id}/refund`, { reason: 'Moving away' })
+    const afterRick = await finance()
+    assert.equal(afterRick.totals.refunds_sgd! - afterJane.totals.refunds_sgd!, 1820)
+    assert.deepEqual(afterRick.rows.filter(r => r.kind === 'addon' && r.user_name === 'Rick Roe').map(r => r.paid_sgd), [120])
+    assert.equal(afterRick.totals.gross_sgd, all.totals.gross_sgd)
+  })
+
   test('verify compares the studio s past as well as its future, and names the year that lost something', async () => {
     const studio = await importedStudio(withHistory(true))
     const exported = async () => {

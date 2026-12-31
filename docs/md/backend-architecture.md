@@ -93,8 +93,7 @@ be/
     │   │   │   ├── promotions.ts      # CRUD nested under class_packages / pt_packages / workshops (§5d, §19)
     │   │   │   ├── workshops.ts       # workshops CRUD + days + tiers + tier_day junction (§19)
     │   │   │   ├── schedule.ts        # class create/edit/admin-cancel + workshop admin-cancel (§7)
-    │   │   │   ├── pt-requests.ts     # PT Request triage queue — schedule/cancel; a request is never declined (§9)
-    │   │   │   ├── pt-sessions.ts     # admin cancel of confirmed PT sessions
+    │   │   │   ├── pt-sessions.ts     # PT Request triage queue — schedule/cancel; a request is never declined (§9); editing a scheduled session
     │   │   │   ├── bookings.ts        # admin cancel + roster
     │   │   │   ├── check-in.ts        # generic page + per-session (§11)
     │   │   │   ├── clients.ts         # list, profile, status toggle, adjustments (§16)
@@ -976,7 +975,7 @@ id, slug (text unique per Tenant), subject (text), body_html (text), updated_at,
 
 | Slug | Sent by | To | Says |
 |---|---|---|---|
-| `booking_cancelled_by_studio` | `services/bookings/cancel.ts`, a staff cancel of one booking (`/bookings/:id/cancel`, source `admin` or `instructor`, #320) | the member | the studio cancelled it, the class still runs, and whether the credits (sessions) were returned or kept, or that it used none; on a ClassPass booking, to ask ClassPass about its credits |
+| `booking_cancelled_by_studio` | `services/bookings/cancel.ts`, a staff cancel of one booking (`/bookings/:id/cancel`, source `admin` or `instructor`, #320); `services/pt-sessions/manual.ts`, a member staff take off a manual session, and the 2-on-1 partner whose place ends with the requester's booking on such a cancel or on a Refund | the member | the studio cancelled it, the class still runs, and whether the credits (sessions) were returned or kept, or that it used none; on a ClassPass booking, to ask ClassPass about its credits |
 | `class_changed` | `services/schedule/classes.ts:updateClass`, an edit that moves `starts_at` or the Location | every member with a confirmed booking since before the edit, not a ClassPass booking, nor one the same edit promoted from the waitlist; and every member still in its waitlist, worded for a place in line (`waiting`; spec-waitlist §11) | the new time or place beside the old; the booking stands, and after a new time it is free to cancel until the class starts |
 | `pt_session_changed` | `services/pt-sessions/schedule.ts:updatePtSession`, the same for a private session; nothing for one that had already started, unless it moves to a time still to come | every member who was on it and still is (a partner who left on a type change gets `booking_cancelled_by_studio`) | the same |
 | `workshop_changed` | `services/workshops/tell-attendees.ts`, round every admin save of a workshop's days or Location | every holder of a ticket that covers a moved day still to come, or of any when the Location moved; one email per save | the new times and place beside the old |
@@ -1173,7 +1172,7 @@ Scope: class packages, PT packages and workshops. A refunded workshop payment ca
 
 **What has no package or booking of its own** — Merch, a corporate package, a Cross-Location Add-On bought on its own — is refunded from its line in the member's Payments list: `issueSaleRefund()`, `POST /clients/:id/purchases/:purchaseId/refund`, the same provider call aimed at the Purchase. A package or a workshop place is refused there (`purchase_not_refundable`), so it is only refunded where the admin is shown what was used. The unwind takes a refunded Add-On off its plan (`takeOffAddOn`), unless the plan was bought with one or another Add-On sale for it still stands. An Add-On bought with its plan goes back with the plan's Refund.
 
-**A package paid for before the studio came to the platform** has no payment to return. `refundWithNoPayment()` runs the unwind at once and dates the Refund on the Purchase (`purchases.refunded_at`), where Finance already reads a migrated return. One imported while still live has no Purchase either, so one is opened first (`openImportedPurchase`), shaped as an imported sale is.
+**A package paid for before the studio came to the platform** has no payment to return. `refundWithNoPayment()` runs the unwind at once and dates the Refund on the Purchase (`purchases.refunded_at`), where Finance already reads a migrated return. One imported with no Purchase (its old sale was not found) has one opened first (`openImportedPurchase`), shaped as an imported sale is. An imported workshop place is the same: a booking with an `amount_paid_sgd` above 0 and no `purchase_id`. Its Workshop cancelled, it is on Finance's attention list, the bell and the member's Workshop purchases like any unrefunded place, and `issueWorkshopRefund()` marks it refunded (`openImportedPlacePurchase`).
 
 **Part Refunds** (`services/billing/part-refunds.ts`). A `charge.refunded` for less than the charge is recorded on `stripe_payments.part_refunds`, one `{ amount_sgd, at }` per time money went back, and touches nothing else. Stripe states the running total returned, so what is recorded is what that total has over the parts already there: a redelivery adds nothing, nor does an earlier event arriving late.
 

@@ -99,7 +99,7 @@ export type MindbodyReports = {
   groupCancellations: GroupCancellationRow[]
   /** The autopays still to run (Autopay Detail): none is imported. Empty where not downloaded. */
   autopay: AutopayRow[]
-  /** How each sale was paid, a row per sale × method (Sales, Detail Accrual): a past purchase's method. Empty where not downloaded. */
+  /** How each sale was paid, a row per sale × method (Sales, Detail Accrual): a Purchase's method. Empty where not downloaded. */
   saleMethods: SaleMethodRow[]
   /**
    * Who is waiting on each future class, in queue order (Class Waitlists, scraped). Null or
@@ -721,7 +721,10 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         lookups,
         ensurePtType,
         clientPackages: packages.clientPackages,
+        packagesCarried: packages.carried,
+        addOnSales: packages.addOnSales,
         packageRuns: packages.runs,
+        packageUsed: usedBefore(packages, schedule.bookings),
         workshopOptions,
         workshopSales: workshops.placedSales,
         holdings: reports.holdings,
@@ -730,6 +733,8 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         codes,
       })
     : noHistory()
+
+  linkEndedSeries(schedule, history.classes, tz)
 
   // Last, once every balance and every visit is settled.
   const creditHistory = mapCreditHistory({
@@ -817,7 +822,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     instructors: [...instructors, ...extraInstructors.values()],
     staff_invitations: invitations,
     clients,
-    // Provider-less, and only a past sale that was returned: the Refund hangs from it.
+    // Provider-less: how each package was paid, and what a returned one's Refund hangs from.
     purchases: history.purchases,
     class_packages: [...packages.classPackages, ...others.classPackages],
     pt_packages: [...packages.ptPackages, ...others.ptPackages],
@@ -909,6 +914,48 @@ function restoreBookedAhead(
     }
   }
   return { credits, packages: touched.size }
+}
+
+/**
+ * Each package's past visits, by Mindbody's count: its size, less what is left
+ * and less the bookings to come that are on it. How history tells which of two
+ * packs running at once a visit came off.
+ */
+function usedBefore(packages: { clientPackages: Row[]; classPackages: Row[]; ptPackages: Row[] }, ahead: Row[]): Map<string, number> {
+  const sizes = new Map<unknown, number>([
+    ...packages.classPackages.flatMap(p => (p.credits == null ? [] : [[p.id, Number(p.credits)] as const])),
+    ...packages.ptPackages.map(p => [p.id, Number(p.num_sessions)] as const),
+  ])
+  const used = new Map<string, number>()
+  for (const p of packages.clientPackages) {
+    const size = sizes.get(p.source_class_package_id ?? p.source_pt_package_id)
+    if (size !== undefined && p.credits_or_sessions_remaining !== null) used.set(String(p.id), size - Number(p.credits_or_sessions_remaining))
+  }
+  for (const b of ahead) {
+    const on = String(b.client_package_id)
+    if (used.has(on)) used.set(on, used.get(on)! - Number(b.credits_or_sessions_used))
+  }
+  return used
+}
+
+/**
+ * A weekly class with nothing still to come is written as a series ending on its
+ * last class before the download. That class, where history brought it, is the
+ * series': the portal extends a series from the page of one of its classes, so
+ * with none linked nobody could reach it.
+ */
+function linkEndedSeries(schedule: { classSeries: Row[]; classes: Row[] }, past: Row[], tz: string) {
+  const linked = new Set(schedule.classes.map(c => c.series_id))
+  for (const s of schedule.classSeries) {
+    if (linked.has(s.id)) continue
+    const [year, month, day] = String(s.last_date).split('-').map(Number)
+    const [hour, minute] = String(s.start_time).split(':').map(Number)
+    const at = zonedToInstant({ year: year!, month: month!, day: day!, hour: hour!, minute: minute!, second: 0 }, tz).getTime()
+    const last = past.find(
+      c => c.series_id === null && c.class_type_id === s.class_type_id && c.room_id === s.room_id && new Date(String(c.starts_at)).getTime() === at,
+    )
+    if (last) last.series_id = s.id
+  }
 }
 
 /**

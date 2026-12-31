@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
@@ -1414,6 +1414,22 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.deepEqual(await sync(eve, session), { status: 'refunded', purchase: null, receipt: null })
   })
 
+  test('PKG-110 a refunded package is sent to the member as refunded, and one they still hold is not', async () => {
+    const who = await member(one)
+    const kept = await holds(one, who, 'credit_bundle')
+    await expectStatus(await buyClass(who, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+    assert.equal((await sync(who, paidSession(intent))).status, 'granted')
+    const bought = (await packagesOf(who)).find(p => p.id !== kept)!
+    const refundedFlags = async () =>
+      Object.fromEntries((await get(who, '/api/v1/me/packages')).client_packages.map((p: any) => [p.id, p.voided]))
+    assert.deepEqual(await refundedFlags(), { [kept]: false, [bought.id]: false })
+
+    await expectStatus(await asAdmin('POST', `/clients/${who.clientId}/packages/${bought.id}/refund`, { reason: 'Member asked' }), 200)
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+    assert.deepEqual(await refundedFlags(), { [kept]: false, [bought.id]: true })
+  })
+
   test('PAY-65 a payment that lands on a Purchase already refunded and Abandoned is told to the member as abandoned, not granted', async () => {
     const { who, firstIntent } = await midResume()
     await expectStatus(await deliverRefund(firstIntent, 5000), 200)
@@ -2186,6 +2202,72 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.deepEqual((await purchasesOf(val)).map(p => p.status).sort(), ['abandoned', 'paid'])
   })
 
+  test('PAY-116 an Add-On paid for after its plan was refunded is given back by itself, once, with one email, and is never put on the plan', async () => {
+    const wes = await member(one)
+    const planIntent = `pi_${randomUUID()}`
+    await expectStatus(await buyClass(wes, one.unlimitedId, { location_id: one.locationId }), 200)
+    await expectStatus(await deliver({ intent: planIntent }), 200)
+    const [plan] = await packagesOf(wes)
+    await expectStatus(await buyAddOn(wes, plan!.id), 200)
+    await expectStatus(await deliverRefund(planIntent, 30000), 200)
+    assert.equal((await pkg(plan!.id)).active, false, 'the plan was Voided')
+
+    const intent = `pi_${randomUUID()}`
+    const mailed = async () =>
+      (
+        await harness.db
+          .select()
+          .from(schema.emailLog)
+          .where(and(eq(schema.emailLog.recipientEmail, wes.email), eq(schema.emailLog.templateSlug, 'purchase_refunded')))
+      ).length
+    const before = await mailed()
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent], 'the Add-On covers nothing, so its money goes back')
+    assert.equal((await pkg(plan!.id)).crossLocationPaidSgd, null)
+    const payment = (await paymentsOf(wes)).find(p => p.paymentIntentId === intent)!
+    assert.equal((await purchasesOf(wes)).find(p => p.id === payment.purchaseId)!.status, 'abandoned')
+    assert.equal((await mailed()) - before, 1)
+  })
+
+  test('PAY-129 an Add-On paid for after its complimentary plan was removed is recorded and given back once', async () => {
+    const zed = await member(one)
+    const plan = await holds(one, zed, 'unlimited')
+    await harness.db.update(schema.clientPackages).set({ complimentary: true, amountPaidSgd: '0.00' }).where(eq(schema.clientPackages.id, plan))
+    await expectStatus(await buyAddOn(zed, plan), 200)
+    await expectStatus(await asAdmin('POST', `/clients/${zed.clientId}/packages/${plan}/remove`, { reason: 'Given by mistake' }), 200)
+    assert.deepEqual(await packagesOf(zed), [])
+
+    const intent = `pi_${randomUUID()}`
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent], 'there is no plan to put it on, so its money goes back')
+    const [payment] = await paymentsOf(zed)
+    assert.deepEqual([payment!.paymentIntentId, payment!.clientPackageId], [intent, null])
+    assert.equal((await purchasesOf(zed)).find(p => p.id === payment!.purchaseId)!.status, 'abandoned')
+  })
+
+  test('PAY-130 an Add-On paid for while its plan is being refunded is given back, not put on a plan about to end', async () => {
+    const yas = await member(one)
+    await expectStatus(await buyClass(yas, one.unlimitedId, { location_id: one.locationId }), 200)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}` }), 200)
+    const [plan] = await packagesOf(yas)
+    await expectStatus(await buyAddOn(yas, plan!.id), 200)
+    await expectStatus(await asAdmin('POST', `/clients/${yas.clientId}/packages/${plan!.id}/refund`, { reason: 'Moving away' }), 200)
+    assert.equal((await pkg(plan!.id)).active, true, 'Stripe has not confirmed it yet')
+
+    const intent = `pi_${randomUUID()}`
+    const returned = await returnedDuring(async () => {
+      await expectStatus(await deliver({ intent }), 200)
+    })
+    assert.deepEqual(returned, [intent])
+    assert.equal((await pkg(plan!.id)).crossLocationPaidSgd, null)
+  })
+
   test('PAY-10 a plan that already carries an Add-On is refused another', async () => {
     const sue = await member(one)
     const plan = await holds(one, sue, 'unlimited', { crossLocation: '40.00' })
@@ -2206,6 +2288,45 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     await expectStatus(await buyAddOn(tom, lapsed), 400, 'cross_location_plan_not_live')
     assert.equal(sessionsAsked(), asked)
     assert.equal((await purchasesOf(tom)).length, 0)
+  })
+
+  test('PAY-125 a studio with no other open Location refuses the Add-On, with a new plan and on a held one, before the provider is asked', async () => {
+    const may = await member(one)
+    const plan = await holds(one, may, 'unlimited')
+    const elsewhere = await holds(one, may, 'unlimited', { locationId: one.secondLocationId })
+    const closed = await harness.db
+      .update(schema.locations)
+      .set({ archivedAt: new Date() })
+      .where(
+        and(
+          eq(schema.locations.tenantId, one.id),
+          ne(schema.locations.id, one.locationId),
+          isNull(schema.locations.archivedAt),
+        ),
+      )
+      .returning({ id: schema.locations.id })
+    assert.ok(closed.length > 0)
+    try {
+      const asked = sessionsAsked()
+      const withPlan = { location_id: one.locationId, cross_location_add_on: true }
+      const refused = await expectStatus(await buyClass(may, one.unlimitedId, withPlan), 400, 'cross_location_nothing_to_charge')
+      assert.match(refused.message, /no other location/)
+      await expectStatus(await quote(may, plan), 400, 'cross_location_nothing_to_charge')
+      await expectStatus(await buyAddOn(may, plan), 400, 'cross_location_nothing_to_charge')
+      assert.equal(sessionsAsked(), asked)
+      assert.equal((await purchasesOf(may)).length, 0)
+
+      // A plan homed at a Location since archived still has the open one to add.
+      await expectStatus(await quote(may, elsewhere), 200)
+      // The plan alone is sold as ever.
+      await expectStatus(await buyClass(may, one.unlimitedId, { location_id: one.locationId }), 200)
+    } finally {
+      await harness.db
+        .update(schema.locations)
+        .set({ archivedAt: null })
+        .where(inArray(schema.locations.id, closed.map(l => l.id)))
+    }
+    await expectStatus(await quote(may, plan), 200)
   })
 
   test('PAY-12 an Add-On ends with its plan when the plan expires', async () => {

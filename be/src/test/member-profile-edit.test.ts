@@ -237,6 +237,26 @@ describe('member profile edit', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(named.status, 200, named.text)
   })
 
+  test('ACC-68 a member with no phone on file can save their name without one, is refused one that is not a phone number, and can add theirs', async () => {
+    const member = await newMember()
+    // As ClassPass and an import leave a member they had no number for.
+    await harness.db.update(schema.clients).set({ phone: '' }).where(eq(schema.clients.id, member.clientId))
+    const me = (body: unknown) => call('PATCH', '/me', member.headers, body)
+
+    const named = await me({ name: 'Ada Byron', gender: null })
+    assert.equal(named.status, 200, named.text)
+    assert.equal(named.body.phone, '')
+
+    const refused = await me({ name: 'Ada Byron', phone: 'call me' })
+    assert.equal(refused.status, 400, refused.text)
+    assert.equal((await detail(member.clientId)).phone, '')
+
+    const added = await me({ name: 'Ada Byron', gender: null, phone: '+6598765432' })
+    assert.equal(added.status, 200, added.text)
+    assert.equal(added.body.phone, '+6598765432')
+    assert.equal((await detail(member.clientId)).phone, '+6598765432')
+  })
+
   test('CUS-27 Add customer refuses a phone that is not a phone number with the reason the profile edit gives, and adds no member', async () => {
     const add = (email: string, phone: string) =>
       call('POST', '/portal/admin/clients', adminOne.headers, { name: 'Phone Probe', email, phone, send_invite: false })

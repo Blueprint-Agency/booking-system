@@ -41,14 +41,12 @@ import { PackageExpiryDialog } from "@/components/clients/package-expiry-dialog"
 import { CrossLocationDialog } from "@/components/clients/cross-location-dialog";
 import { HomeLocationDialog } from "@/components/clients/home-location-dialog";
 import { BoundInstructorDialog } from "@/components/clients/bound-instructor-dialog";
-import {
-  MAX_PACKAGE_BALANCE,
-  PackageSetBalanceDialog,
-} from "@/components/clients/package-set-balance-dialog";
+import { PackageSetBalanceDialog } from "@/components/clients/package-set-balance-dialog";
 import { RefundDialog } from "@/components/clients/refund-dialog";
 import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
 import type { PaynowPayment } from "@/lib/paynow";
-import { REFUND_REFUSALS } from "@/lib/refund-refusals";
+import { customerEditFailure } from "@/lib/customer-refusals";
+import { MAX_PACKAGE_BALANCE } from "@/lib/package-balance";
 import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
@@ -68,14 +66,17 @@ import { attendanceLine, leftToUse } from "@/lib/profile-glance";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useBusy } from "@/lib/use-busy";
+import { bookingParam, workshopPlaceKey } from "@/lib/workshop-places";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
   PAYMENT_DISPUTED_LABEL,
   paymentBadge,
+  refundActionLabel,
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
+  unfinishedRefundSgd,
   type PaymentStanding,
   type RefundKind,
   type RefundProgress,
@@ -263,8 +264,10 @@ interface ApiWorkshopPurchase {
   refund_progress: RefundProgress;
   refund_amount_sgd: string;
   refund_promo_code: string | null;
-  /** Paid by PayNow: the admin sends the money back themselves. */
+  /** Paid by PayNow, or before the studio came to the platform: the admin sends the money back themselves. */
   refund_by_hand?: boolean;
+  /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
+  paid_elsewhere?: boolean;
 }
 
 /**
@@ -287,6 +290,8 @@ interface ApiOpenPurchase {
   grants_nothing: boolean;
   /** How many returns one press of Refund will put on the statement. */
   refund_payment_count: number;
+  /** What the Refund gives back. Optional: a server not yet redeployed does not send it. */
+  refund_amount_sgd?: string;
   refund_progress: RefundProgress;
 }
 
@@ -335,36 +340,6 @@ interface ApiProfile {
   /** Optional: a backend not yet redeployed does not send it. */
   paynow_pending?: PaynowPayment[];
 }
-
-/**
- * The backend's refusals for this page, in words an admin can act on. Every one
- * of them names a rule they can satisfy — which package, which member, which
- * address — and none of them re-derives the rule here: the backend decides, and
- * this only says so. Anything not listed falls back to the status code.
- */
-const REFUSALS: Record<string, string> = {
-  package_touched:
-    "A class this package paid for has already been held, so it cannot be removed. Adjust the balance or the expiry instead.",
-  package_has_live_bookings:
-    "This package still has a booking on it. Cancel that booking, then remove the package.",
-  not_complimentary:
-    "Only a free package with no sale behind it can be removed. Refund this one instead.",
-  trial_already_used: "This member has already had this kind of trial, so another can't be added.",
-  unlimited_requires_location: "An unlimited plan needs a home studio.",
-  pt_bound_requires_instructor:
-    "This PT package's sessions go to one instructor — pick who.",
-  email_in_use: "Another member of this studio already uses that email.",
-  email_unchanged: "That is already this member's email.",
-  client_blocked: "This member is blocked. Unblock them first.",
-  name_required: "A name is required.",
-  phone_required: "A phone number is required.",
-  balance_too_large: `A package can hold at most ${MAX_PACKAGE_BALANCE.toLocaleString("en-SG")} credits or sessions.`,
-  package_voided: "This package has been refunded, so it can no longer be changed.",
-  booking_attended:
-    "They have already been checked in to this class. Untick them on the roster first if that was a mistake.",
-  not_cancellable: "This booking is no longer booked — it may already have been cancelled.",
-  ...REFUND_REFUSALS,
-};
 
 /** The purchase the bell linked to (`?purchase=`): ringed so the eye lands on it. */
 const WANTED_RING = "ring-2 ring-accent ring-offset-2 ring-offset-background";
@@ -448,12 +423,13 @@ export default function ClientProfilePage({
   // once the profile is in. Read off the address after mount rather than with
   // `useSearchParams`, which would need a Suspense boundary round the page. One
   // that nothing but a payment stands for (merch, a corporate package, an Add-On
-  // bought on its own) opens Payments.
+  // bought on its own) opens Payments. A workshop place imported with no purchase
+  // is named by its booking (`?booking=`) and treated the same.
   const [wanted, setWanted] = useState<string | null>(null);
   const [tab, setTab] = useState<ActivityTab>("bookings");
   const [creditPackageId, setCreditPackageId] = useState<string | null>(null);
   useEffect(() => {
-    setWanted(purchaseParam(window.location.search));
+    setWanted(purchaseParam(window.location.search) ?? bookingParam(window.location.search));
     const asked = new URLSearchParams(window.location.search).get("tab");
     if (isActivityTab(asked)) setTab(asked);
   }, []);
@@ -484,9 +460,8 @@ export default function ClientProfilePage({
     !!profile &&
     !!wanted &&
     profile.payments.length > 0 &&
-    ![...profile.packages, ...profile.past_packages, ...profile.workshop_purchases].some((p) =>
-      isWantedPurchase(p.purchase_id, wanted),
-    ) &&
+    ![...profile.packages, ...profile.past_packages].some((p) => isWantedPurchase(p.purchase_id, wanted)) &&
+    !profile.workshop_purchases.some((w) => isWantedPurchase(workshopPlaceKey(w), wanted)) &&
     !profile.open_purchases.some((p) => isWantedPurchase(p.id, wanted));
   useEffect(() => {
     if (wantedInPayments) setTab("payments");
@@ -566,17 +541,7 @@ export default function ClientProfilePage({
       setOpenPurchaseRefundFor(null);
       await load();
     } catch (err) {
-      const body =
-        err instanceof ApiError && err.body && typeof err.body === "object"
-          ? (err.body as { error?: unknown; message?: unknown })
-          : {};
-      const code = body.error !== undefined ? String(body.error) : "";
-      const msg =
-        REFUSALS[code] ??
-        // A refusal the page has no sentence for may carry the server's own.
-        (body.message !== undefined ? String(body.message) : null) ??
-        (err instanceof ApiError ? `Update failed (HTTP ${err.status}).` : "Update failed.");
-      toast.error(msg);
+      toast.error(customerEditFailure(err));
     }
   }
 
@@ -891,7 +856,8 @@ export default function ClientProfilePage({
               <section
                 id="activity"
                 aria-label="Activity"
-                className="scroll-mt-20 overflow-hidden rounded-lg border border-border bg-card shadow-soft"
+                // Not clipped on Credit history: its package picker opens past the card's edge.
+                className={cn("scroll-mt-20 rounded-lg border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
               >
                 <UnderlineTabs
                   label="Activity"
@@ -1264,7 +1230,7 @@ export default function ClientProfilePage({
       {canEdit && openPurchaseRefundFor && (
         <RefundDialog
           packageName={openPurchaseRefundFor.item_name}
-          facts={{ kind: "unfinished", amountSgd: openPurchaseRefundFor.paid_sgd }}
+          facts={{ kind: "unfinished", amountSgd: unfinishedRefundSgd(openPurchaseRefundFor) }}
           notice={null}
           paymentCount={openPurchaseRefundFor.refund_payment_count}
           onConfirm={(reason) =>
@@ -1773,7 +1739,7 @@ function OpenPurchaseList({
                   onClick={() => onRefund(p)}
                   className="text-error hover:bg-error/10 hover:text-error"
                 >
-                  Refund S${p.paid_sgd}
+                  Refund S${unfinishedRefundSgd(p)}
                 </Button>
               </div>
             )}
@@ -1796,7 +1762,7 @@ function WorkshopPurchaseList({
   onRefund: (w: ApiWorkshopPurchase) => void;
   wanted: string | null;
 }) {
-  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
+  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, workshopPlaceKey));
   return (
     <>
       <div ref={top} className={LIST_TOP} />
@@ -1804,10 +1770,10 @@ function WorkshopPurchaseList({
         {visible.map((w) => (
           <li
             key={w.booking_id}
-            id={w.purchase_id ? `purchase-${w.purchase_id}` : undefined}
+            id={`purchase-${workshopPlaceKey(w)}`}
             className={cn(
               "flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 @lg:flex-nowrap sm:px-5",
-              isWantedPurchase(w.purchase_id, wanted) && WANTED_ROW,
+              isWantedPurchase(workshopPlaceKey(w), wanted) && WANTED_ROW,
             )}
           >
             <div className="min-w-0 flex-1 basis-full @lg:basis-auto">
@@ -1842,7 +1808,7 @@ function WorkshopPurchaseList({
                 className="ml-auto text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
                 onClick={() => onRefund(w)}
               >
-                Refund purchase…
+                {refundActionLabel(w)}
               </Button>
             )}
           </li>

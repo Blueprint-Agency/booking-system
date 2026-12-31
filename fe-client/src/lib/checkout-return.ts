@@ -103,6 +103,20 @@ export const NOT_GRANTED_COPY: Record<NotGranted, { heading: string; body: strin
   },
 };
 
+/**
+ * What a bought class package added to the account. An Unlimited plan waits for
+ * its first booking, and covers one studio unless the add-on came with it: the
+ * catalogue entry this page reads does not say which was bought, so both are said.
+ */
+export function classPackageAdded({ unlimited, credits }: { unlimited: boolean; credits?: number }): string {
+  if (unlimited) {
+    return "Your Unlimited plan starts the first time you book with it. It covers classes at your home studio, and at the studio's other locations if you added the Cross-Location Add-On.";
+  }
+  return credits != null
+    ? `${credits} class credit${credits === 1 ? "" : "s"} added to your account`
+    : "Your package has been added to your account";
+}
+
 /** The heading and sentence of the pending state, shared by every flow. */
 export const PENDING_HEADING = "We're still confirming your payment…";
 export const PENDING_BODY =
