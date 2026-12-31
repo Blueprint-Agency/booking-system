@@ -377,6 +377,32 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     assert.equal((await pkg(withOne)).crossLocationPaidSgd, '40.00')
   })
 
+  test('NTF-88 the email for a refunded Add-On says what the plan stops covering, and only when the Add-On came off it', async () => {
+    const mailed = async (who: Member) =>
+      harness.db
+        .select()
+        .from(schema.emailLog)
+        .where(and(eq(schema.emailLog.recipientUserId, who.clientId), eq(schema.emailLog.templateSlug, 'purchase_refunded')))
+    const addOnFor = async (who: Member, planId: string) => {
+      const id = (await sale(who, 'cross_location_add_on', { metadata: JSON.stringify({ item_name: 'Cross-Location Add-On' }) })).id
+      return payment(who, id, 'class_package', { client_package_id: planId })
+    }
+
+    const who = await member()
+    assert.equal(await refunded(await addOnFor(who, await plan(who, { cross_location_paid_sgd: '100.00' })), 10_000), 200)
+    const [told, ...more] = await mailed(who)
+    assert.deepEqual(more, [])
+    assert.doesNotMatch(told!.bodyRendered, /Nothing else on your account has changed/)
+    assert.match(told!.bodyRendered, new RegExp(`Your plan now covers only Gaps premises ${run}`))
+
+    // Bought twice: the plan keeps the other one, so nothing it covers has ended.
+    const twice = await member()
+    const planId = await plan(twice, { cross_location_paid_sgd: '100.00' })
+    await addOnFor(twice, planId)
+    assert.equal(await refunded(await addOnFor(twice, planId), 10_000), 200)
+    assert.match((await mailed(twice))[0]!.bodyRendered, /Nothing else on your account has changed/)
+  })
+
   test('RFD-71 a corporate package is refunded from the payments list, closing its unscheduled request, however many payments the member has made since', async () => {
     const who = await member()
     const long = new Date(Date.now() - 500 * DAY).toISOString()
