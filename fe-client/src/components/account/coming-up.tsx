@@ -42,7 +42,8 @@ import {
   ptCancelPrompt,
   ptCancelResult,
 } from "@/lib/cancellation-copy";
-import { makePtSessionsApi, ptCancelFailure, type RawPtRequest } from "@/lib/pt-sessions";
+import { ptCancelFailure } from "@/lib/pt-cancel-failure";
+import { makePtSessionsApi, type RawPtRequest } from "@/lib/pt-sessions";
 import { mayCancelPt } from "@/lib/my-bookings";
 import { settleOptional } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
