@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { movementLine, type CreditMovement } from "./credit-history";
+import { movementLine, noMovementsText, type CreditMovement } from "./credit-history";
+
+test("CRD-32 an empty history that starts partway says earlier activity isn't listed; an unused package's says nothing has moved", () => {
+  assert.equal(
+    noMovementsText({ starts_partway: true }, "credit", "1 Mar 2027"),
+    "This record starts on 1 Mar 2027. Any earlier activity on this package isn't listed here.",
+  );
+  assert.equal(noMovementsText({ starts_partway: false }, "session", "1 Mar 2027"), "No sessions have moved on this package yet.");
+  // A backend that does not send the field yet.
+  assert.equal(noMovementsText({}, "credit", "1 Mar 2027"), "No credits have moved on this package yet.");
+});
 
 // A package's Credit history on the profile: each movement in words,
 // never a raw code like `client_cancellation_refund`.

@@ -23,8 +23,20 @@ interface CancelledWorkshop {
   workshop_id: string
   workshop_name: string
   amount_sgd: number
-  /** One per ticket. The member's page opens on its Purchase, which is where it is refunded. */
-  places: { client_id: string; client_name: string; purchase_id: string; amount_sgd: number }[]
+  /**
+   * One per ticket. The member's page opens on its Purchase, which is where it
+   * is refunded. A ticket paid for before the studio came to the platform has no
+   * Purchase yet: it alone carries `booking_id`, for the page to open on, and
+   * `by_hand`, because the admin gives that money back themselves.
+   */
+  places: {
+    client_id: string
+    client_name: string
+    purchase_id: string | null
+    booking_id?: string
+    by_hand?: true
+    amount_sgd: number
+  }[]
 }
 
 export interface FinanceAttention {
@@ -73,6 +85,7 @@ export async function financeAttention(tenantId: string): Promise<FinanceAttenti
           client_name: p.clientName,
           purchase_id: p.purchaseId,
           amount_sgd: Number(p.amountSgd),
+          ...(p.purchaseId === null ? { booking_id: p.bookingId, by_hand: true as const } : {}),
         })),
       })),
     },

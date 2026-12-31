@@ -250,15 +250,19 @@ export function packageMoney(entry: { kind: string; priceSgd?: number | null }, 
 }
 
 /**
- * How past sales were paid, from the Sales report (`readSaleMethods`) and the
- * config's `paymentMethods` table: a sale number → a Purchase's offline method
- * and its Mindbody label.
+ * How sales were paid, from the Sales report (`readSaleMethods`) and the
+ * config's `paymentMethods` table: a Purchase's sale numbers → its offline
+ * method and its Mindbody label.
  *
  * A sale paid one way is that way. A sale Mindbody split across methods keeps
  * every label, largest part first ("Cash + Credit card (Visa-Keyed)"), and is
  * `other` unless every part maps to the one method — `offline_method` holds one
  * method, and the label is where the split is kept. Only money taken counts: a
  * $0 line's method, and a return's, say nothing of how the sale was paid.
+ *
+ * A Purchase of several sales is all their payments together, each label once.
+ * Where the report is missing one of them, how it was paid is only partly
+ * known, so it has no method.
  *
  * Labels asked for that the table does not map are gathered, not guessed, for
  * the caller to refuse the build with.
@@ -268,35 +272,185 @@ function saleMethods(rows: SaleMethodRow[], table: Record<string, OfflineMethod>
   for (const r of rows) if (r.amount > 0) paidBy.set(r.saleId, [...(paidBy.get(r.saleId) ?? []), r])
   const mapped = new Map(Object.entries(table).map(([label, method]) => [paymentMethodKey(label), method]))
   const unmapped = new Set<string>()
-  let split = 0
-  let none = 0
-  /** Asked once per Purchase: it counts the split, unpaid and unmapped ones it answers for. */
-  const methodOf = (saleId: string): { offline_method: OfflineMethod | null; offline_method_label: string | null } => {
-    const parts = [...(paidBy.get(saleId) ?? [])].sort((a, b) => b.amount - a.amount || a.methodLabel.localeCompare(b.methodLabel))
-    if (parts.length === 0) {
-      none++
-      return { offline_method: null, offline_method_label: null }
-    }
+  const methodOf = (saleIds: string[]): { offline_method: OfflineMethod | null; offline_method_label: string | null; ways: number } => {
+    const known = saleIds.every(id => paidBy.has(id))
+    const amounts = new Map<string, number>()
+    for (const p of known ? saleIds.flatMap(id => paidBy.get(id)!) : []) amounts.set(p.methodLabel, (amounts.get(p.methodLabel) ?? 0) + p.amount)
+    const labels = [...amounts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([label]) => label)
+    if (labels.length === 0) return { offline_method: null, offline_method_label: null, ways: 0 }
     const methods = new Set(
-      parts.map(p => {
-        const method = mapped.get(paymentMethodKey(p.methodLabel))
-        if (!method) unmapped.add(p.methodLabel)
+      labels.map(label => {
+        const method = mapped.get(paymentMethodKey(label))
+        if (!method) unmapped.add(label)
         return method
       }),
     )
-    if (parts.length > 1) split++
     const [method] = methods
     return {
       offline_method: methods.size === 1 && method ? method : 'other',
-      offline_method_label: parts.map(p => p.methodLabel).join(' + '),
+      offline_method_label: labels.join(' + '),
+      ways: labels.length,
     }
   }
   return {
     methodOf,
     /** Every label a Purchase needed that the table does not map, sorted. */
     unmapped: () => [...unmapped].sort(),
-    counts: () => ({ split, none }),
   }
+}
+
+/** What a Purchase is of, for the preflight: a package that is over, or one the member still holds (or a trial they used). */
+type PurchaseOf = 'past' | 'held'
+
+/**
+ * Every imported Purchase is written here, whichever package it bought:
+ * provider-less, dated when it was sold, with its Mindbody sale number and how
+ * it was paid. `finish` refuses the build where a method is unmapped, and says
+ * what could not be known, once all are written.
+ */
+export function purchaseBook(input: { saleMethods: SaleMethodRow[]; config: StudioConfig; tenantId: string }) {
+  const methods = saleMethods(input.saleMethods, input.config.paymentMethods)
+  const rows: Row[] = []
+  const counts = { past: { all: 0, none: 0, split: 0 }, held: { all: 0, none: 0, split: 0 } }
+  return {
+    rows,
+    write(p: {
+      of: PurchaseOf
+      id: string
+      clientId: unknown
+      kind: unknown
+      total: string
+      soldAt: unknown
+      refundedAt: string | null
+      /** The Mindbody sales that took the money: one, or each of several. */
+      saleIds: string[]
+    }) {
+      const { ways, ...method } = methods.methodOf(p.saleIds)
+      const count = counts[p.of]
+      count.all++
+      if (ways === 0) count.none++
+      if (ways > 1) count.split++
+      rows.push({
+        id: p.id,
+        tenant_id: input.tenantId,
+        client_id: p.clientId,
+        kind: p.kind === 'pt' ? 'pt_package' : 'class_package',
+        total_sgd: p.total,
+        // What its payment rows add up to, and it has none: the money was taken
+        // in Mindbody. So the platform offers no refund of money it never held,
+        // and a refunded one holds nothing, as one refunded here does.
+        amount_paid_sgd: '0.00',
+        status: p.refundedAt ? 'refunded' : 'paid',
+        settled_at: p.soldAt,
+        refunded_at: p.refundedAt,
+        created_at: p.soldAt,
+        source_sale_id: p.saleIds.join(' + '),
+        ...method,
+      })
+    },
+    finish(): string[] {
+      // A method nobody mapped is refused rather than guessed: every one at once, for the answers file.
+      const unmapped = methods.unmapped()
+      if (unmapped.length > 0) {
+        throw new ConfigError(
+          unmapped.map(
+            label =>
+              `paymentMethods: Mindbody's payment method "${label}" is on past purchases and is not mapped — ` +
+              `add it to the answers file's paymentMethods as one of ${OFFLINE_METHODS.join(', ')}`,
+          ),
+        )
+      }
+      const notes: string[] = []
+      for (const [of, start, what] of [
+        ['past', 'history purchases', 'past purchase(s)'],
+        ['held', 'packages', 'purchase(s) of live packages and spent trials'],
+      ] as const) {
+        const { all, none, split } = counts[of]
+        if (all > 0 && input.saleMethods.length === 0) {
+          notes.push(`${start}: no Sales (Detail Accrual) report was downloaded, so the ${all} ${what} carry no payment method`)
+        } else if (none > 0) {
+          notes.push(`${start}: ${none} ${what} have no payment in the Sales report, so carry no payment method`)
+        }
+        if (split > 0) {
+          notes.push(`${start}: ${split} ${what} were paid more than one way: every Mindbody method is in the label, and the method is "other" unless they are all one method here`)
+        }
+      }
+      return notes
+    },
+  }
+}
+
+export type PurchaseBook = ReturnType<typeof purchaseBook>
+
+/**
+ * A Purchase for every live package and spent trial that took money in a sale
+ * that was found, written on the package (`purchase_id`) as a past one's is, so
+ * Finance shows how it was paid. One given free, or with no sale found, has none.
+ *
+ * Its total is what the package says was paid: that is what Finance shows sold,
+ * and what a Refund by hand gives back. A Cross-Location Add-On is not in it: the
+ * platform reads an old sale's total as the plan alone (`refundStatesFor`), and
+ * its pass is its own line in Mindbody. Finance lists it off the plan as before,
+ * and has nowhere to keep how it was paid but the plan's Purchase, so the
+ * preflight counts them.
+ */
+export function heldPurchases(input: {
+  clientPackages: Row[]
+  carried: Map<string, JoinedSale[]>
+  id: (kind: string, key: string) => string
+  book: PurchaseBook
+}): string[] {
+  const cents = (v: unknown) => Math.round(Number(v ?? 0) * 100)
+  const noSale = { n: 0, cents: 0 }
+  const addOns = { n: 0, cents: 0 }
+  let written = 0
+  let several = 0
+  let differs = 0
+  for (const row of input.clientPackages) {
+    const paid = cents(row.amount_paid_sgd)
+    if (row.complimentary === true || paid <= 0) continue
+    const sales = (input.carried.get(String(row.id)) ?? []).filter(j => j.sale.total > 0)
+    if (sales.length === 0) {
+      noSale.n++
+      noSale.cents += paid
+      continue
+    }
+    const saleIds = [...new Set(sales.sort((a, b) => bySale(a.sale, b.sale)).map(j => j.sale.saleId))]
+    // By the package's own id, under a prefix no past one's key has.
+    const purchaseId = input.id('purchase', `held/${String(row.id)}`)
+    row.purchase_id = purchaseId
+    input.book.write({
+      of: 'held',
+      id: purchaseId,
+      clientId: row.client_id,
+      kind: row.kind,
+      total: money(paid / 100),
+      soldAt: row.purchased_at,
+      // A returned sale is never a live holding (`JoinedSales.refunded`).
+      refundedAt: null,
+      saleIds,
+    })
+    written++
+    if (saleIds.length > 1) several++
+    if (cents(sales.reduce((sum, j) => sum + j.sale.total, 0)) !== paid) differs++
+    if (cents(row.cross_location_paid_sgd) > 0) {
+      addOns.n++
+      addOns.cents += cents(row.cross_location_paid_sgd)
+    }
+  }
+  const notes: string[] = []
+  if (written > 0) notes.push(`packages: ${written} paid live package(s) and spent trial(s) have a purchase, from the sale each came from`)
+  if (noSale.n > 0) {
+    notes.push(`packages: ${noSale.n} paid live package(s) and spent trial(s), ${money(noSale.cents / 100)} in all, have no sale in Big Spenders, so have no purchase and no payment method`)
+  }
+  if (several > 0) notes.push(`packages: ${several} purchase(s) are of several Mindbody sales, which Mindbody shows as one holding: each names every sale number`)
+  if (differs > 0) notes.push(`packages: ${differs} purchase(s) are for what the package says was paid, which is not what its sale(s) come to: the comparison with the Sales report names each`)
+  if (addOns.n > 0) {
+    notes.push(
+      `packages: ${addOns.n} plan(s) with a purchase carry an Add-On, ${money(addOns.cents / 100)} in all: the purchase is the plan alone, so Mark as refunded gives back the plan's price and not the Add-On's, and Finance shows the Add-On paid the way the plan was`,
+    )
+  }
+  return notes
 }
 
 /** A past purchase as history needs it, to point a past visit at the package that paid for it. */
@@ -331,8 +485,8 @@ type Sold = Exclude<CatalogueEntry, { migrate: 'skip' } | { kind: 'access_pass' 
  */
 export function pastPackages(input: {
   joined: JoinedSales
-  /** How each sale was paid (Sales, Detail Accrual): empty where the report was not downloaded. */
-  saleMethods: SaleMethodRow[]
+  /** Where each one's Purchase is written. */
+  book: PurchaseBook
   from: string
   today: CalendarDate
   config: StudioConfig
@@ -350,7 +504,7 @@ export function pastPackages(input: {
   hasTrial: Set<string>
   /** What Visits Remaining says each member held: when a purchase the register has dropped ran. */
   holdings: HoldingRow[]
-}): { clientPackages: Row[]; purchases: Row[]; slots: PastSlot[]; carried: Map<string, JoinedSale[]>; notes: string[] } {
+}): { clientPackages: Row[]; slots: PastSlot[]; carried: Map<string, JoinedSale[]>; notes: string[] } {
   const { joined, from, today, config, tenantId, id, ids, memberNames } = input
   const tz = config.studio.timezone
   const endOfDay = (d: CalendarDate) => zonedToInstant({ ...d, hour: 23, minute: 59, second: 59 }, tz).toISOString()
@@ -360,7 +514,6 @@ export function pastPackages(input: {
   const catalogueIds = { ...ids.class_packages, ...ids.pt_packages }
 
   const clientPackages: Row[] = []
-  const purchases: Row[] = []
   const slots: PastSlot[] = []
   const carried = new Map<string, JoinedSale[]>()
   const notes: string[] = []
@@ -398,7 +551,6 @@ export function pastPackages(input: {
   }
   const trialsPaidFor = new Map<string, number>()
   let refunds = 0
-  const methods = saleMethods(input.saleMethods, config.paymentMethods)
 
   /** Why a line of this option cannot be a package here, or the entry it is. */
   const placeable = (description: string): Sold | string => {
@@ -534,22 +686,15 @@ export function pastPackages(input: {
     })
 
     if (purchaseId) {
-      purchases.push({
+      input.book.write({
+        of: 'past',
         id: purchaseId,
-        tenant_id: tenantId,
-        client_id: ids.clients![sale.clientId],
-        kind: entry.kind === 'pt' ? 'pt_package' : 'class_package',
-        total_sgd: money(sale.total),
-        // What its payment rows add up to, and it has none: the money was taken
-        // in Mindbody. So the platform offers no refund of money it never held,
-        // and a refunded one holds nothing, as one refunded here does.
-        amount_paid_sgd: '0.00',
-        status: refund ? 'refunded' : 'paid',
-        settled_at: soldAt,
-        refunded_at: refund ? startOf(refund.soldAt) : null,
-        created_at: soldAt,
-        source_sale_id: sale.saleId,
-        ...methods.methodOf(sale.saleId),
+        clientId: ids.clients![sale.clientId],
+        kind: entry.kind,
+        total: money(sale.total),
+        soldAt,
+        refundedAt: refund ? startOf(refund.soldAt) : null,
+        saleIds: [sale.saleId],
       })
     }
     if (refund) {
@@ -612,27 +757,7 @@ export function pastPackages(input: {
   if (freeReturned > 0) notes.push(`history purchases: ${freeReturned} free pass(es) were given back unused (ClassPass, for a booking cancelled in time), so they are on no member`)
   if (refunds > 0) notes.push(`history purchases: ${refunds} return(s) came across as a Refund on the purchase each reverses`)
 
-  // A method nobody mapped is refused rather than guessed: every one at once, for the answers file.
-  const unmapped = methods.unmapped()
-  if (unmapped.length > 0) {
-    throw new ConfigError(
-      unmapped.map(
-        label =>
-          `paymentMethods: Mindbody's payment method "${label}" is on past purchases and is not mapped — ` +
-          `add it to the answers file's paymentMethods as one of ${OFFLINE_METHODS.join(', ')}`,
-      ),
-    )
-  }
-  const { split, none } = methods.counts()
-  if (purchases.length > 0 && input.saleMethods.length === 0) {
-    notes.push(`history purchases: no Sales (Detail Accrual) report was downloaded, so the ${purchases.length} past purchase(s) carry no payment method`)
-  } else if (none > 0) {
-    notes.push(`history purchases: ${none} past purchase(s) have no payment in the Sales report, so carry no payment method`)
-  }
-  if (split > 0) {
-    notes.push(`history purchases: ${split} past purchase(s) were paid more than one way: every Mindbody method is in the label, and the method is "other" unless they are all one method here`)
-  }
-  return { clientPackages, purchases, slots, carried, notes }
+  return { clientPackages, slots, carried, notes }
 }
 
 /** The last day a package bought that day was good for, where no register row says: its validity from the sale. */

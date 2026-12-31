@@ -68,11 +68,13 @@ import { attendanceLine, leftToUse } from "@/lib/profile-glance";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useBusy } from "@/lib/use-busy";
+import { bookingParam, workshopPlaceKey } from "@/lib/workshop-places";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
   PAYMENT_DISPUTED_LABEL,
   paymentBadge,
+  refundActionLabel,
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
@@ -263,8 +265,10 @@ interface ApiWorkshopPurchase {
   refund_progress: RefundProgress;
   refund_amount_sgd: string;
   refund_promo_code: string | null;
-  /** Paid by PayNow: the admin sends the money back themselves. */
+  /** Paid by PayNow, or before the studio came to the platform: the admin sends the money back themselves. */
   refund_by_hand?: boolean;
+  /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
+  paid_elsewhere?: boolean;
 }
 
 /**
@@ -448,12 +452,13 @@ export default function ClientProfilePage({
   // once the profile is in. Read off the address after mount rather than with
   // `useSearchParams`, which would need a Suspense boundary round the page. One
   // that nothing but a payment stands for (merch, a corporate package, an Add-On
-  // bought on its own) opens Payments.
+  // bought on its own) opens Payments. A workshop place imported with no purchase
+  // is named by its booking (`?booking=`) and treated the same.
   const [wanted, setWanted] = useState<string | null>(null);
   const [tab, setTab] = useState<ActivityTab>("bookings");
   const [creditPackageId, setCreditPackageId] = useState<string | null>(null);
   useEffect(() => {
-    setWanted(purchaseParam(window.location.search));
+    setWanted(purchaseParam(window.location.search) ?? bookingParam(window.location.search));
     const asked = new URLSearchParams(window.location.search).get("tab");
     if (isActivityTab(asked)) setTab(asked);
   }, []);
@@ -484,9 +489,8 @@ export default function ClientProfilePage({
     !!profile &&
     !!wanted &&
     profile.payments.length > 0 &&
-    ![...profile.packages, ...profile.past_packages, ...profile.workshop_purchases].some((p) =>
-      isWantedPurchase(p.purchase_id, wanted),
-    ) &&
+    ![...profile.packages, ...profile.past_packages].some((p) => isWantedPurchase(p.purchase_id, wanted)) &&
+    !profile.workshop_purchases.some((w) => isWantedPurchase(workshopPlaceKey(w), wanted)) &&
     !profile.open_purchases.some((p) => isWantedPurchase(p.id, wanted));
   useEffect(() => {
     if (wantedInPayments) setTab("payments");
@@ -1796,7 +1800,7 @@ function WorkshopPurchaseList({
   onRefund: (w: ApiWorkshopPurchase) => void;
   wanted: string | null;
 }) {
-  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, (w) => w.purchase_id));
+  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, workshopPlaceKey));
   return (
     <>
       <div ref={top} className={LIST_TOP} />
@@ -1804,10 +1808,10 @@ function WorkshopPurchaseList({
         {visible.map((w) => (
           <li
             key={w.booking_id}
-            id={w.purchase_id ? `purchase-${w.purchase_id}` : undefined}
+            id={`purchase-${workshopPlaceKey(w)}`}
             className={cn(
               "flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 @lg:flex-nowrap sm:px-5",
-              isWantedPurchase(w.purchase_id, wanted) && WANTED_ROW,
+              isWantedPurchase(workshopPlaceKey(w), wanted) && WANTED_ROW,
             )}
           >
             <div className="min-w-0 flex-1 basis-full @lg:basis-auto">
@@ -1842,7 +1846,7 @@ function WorkshopPurchaseList({
                 className="ml-auto text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
                 onClick={() => onRefund(w)}
               >
-                Refund purchase…
+                {refundActionLabel(w)}
               </Button>
             )}
           </li>

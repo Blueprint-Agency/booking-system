@@ -7,11 +7,23 @@ import {
   initialPick,
   nothingEligibleCopy,
   packageMeta,
+  paidWithText,
   planCoverage,
   planHomeLocationId,
   reasonText,
   type MyClassPackage,
 } from "./package-picker.ts";
+
+test("CXL-87 a booking's Paid with names what paid, and is left out when no package is recorded", () => {
+  const booking = { package_kind: "credit_bundle", was_unlimited: false, credits_used: 1, source: "direct" as const };
+  assert.equal(paidWithText(booking), "1 credit");
+  assert.equal(paidWithText({ ...booking, package_kind: "unlimited", was_unlimited: true, credits_used: 0 }), "Unlimited");
+  const none = { ...booking, package_kind: null, credits_used: 0 };
+  assert.equal(paidWithText(none), null);
+  // An older backend calls it Unlimited.
+  assert.equal(paidWithText({ ...none, was_unlimited: true }), null);
+  assert.equal(paidWithText({ ...none, source: "classpass" }), "ClassPass");
+});
 
 const EAST = { id: "loc-east", name: "Studio East" };
 const WEST = { id: "loc-west", name: "Studio West" };

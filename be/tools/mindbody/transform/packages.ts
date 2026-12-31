@@ -934,7 +934,7 @@ export function mapPackages(input: {
         // What was paid, and a discount only where a promotion gave one: the
         // catalogue's price today says nothing about what this member was charged.
         ...packageMoney(entry, h.paid, h.discount),
-        // No Purchase: Mindbody's sales reached no payment provider here, and none is invented.
+        // Its sale's, where the studio imports purchases (`heldPurchases` in `./sales.ts`).
         purchase_id: null,
       }
       clientPackages.push(row)

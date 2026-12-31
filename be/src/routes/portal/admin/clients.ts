@@ -418,6 +418,8 @@ function workshopPurchaseView(w: WorkshopPurchase) {
     refund_amount_sgd: w.refundAmountSgd,
     refund_promo_code: w.promoCode,
     refund_by_hand: w.byHand,
+    // Paid for before the studio came to the platform: a Refund only records it.
+    paid_elsewhere: w.paidElsewhere,
   }
 }
 

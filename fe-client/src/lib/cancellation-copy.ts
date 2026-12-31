@@ -247,6 +247,15 @@ export function classCancelWindowLine(windowHours: number): string {
   return `Cancel ${deadline(windowHours, "it")}.`;
 }
 
+/**
+ * Does the booking hold no credit a cancel could return? One with no package
+ * recorded (`package_kind` null), as an imported booking can be, or a class
+ * that cost none. An Unlimited Plan's booking is one too, with words of its own.
+ */
+export function spentNothing(b: { package_kind: string | null; credits_used: number }): boolean {
+  return b.package_kind === null || b.credits_used === 0;
+}
+
 /** What comes back, for a cancel that returns it: usable, or to a package the studio moved the class past the end of. */
 function creditBackLine({ credits, package_ended }: CancelPreview): string {
   if (!package_ended) return `You'll get your ${plural(credits, "credit")} back.`;
@@ -259,13 +268,15 @@ function creditBackLine({ credits, package_ended }: CancelPreview): string {
  *
  * `preview` is the server's own answer for this booking, cap and window
  * included; without it (still loading, or the read failed) the dialog states
- * the whole rule instead.
+ * the whole rule instead. `nothingSpent` (`spentNothing`) is what the booking
+ * itself says, so that rule never promises a credit that will not come.
  */
 export function classCancelNotice(
   policy: CancellationPolicy | null,
   wasUnlimited: boolean,
   preview: CancelPreview | null = null,
   classMoved = false,
+  nothingSpent = false,
 ): string {
   if (classMoved) {
     if (preview ? preview.unlimited : wasUnlimited) {
@@ -276,6 +287,10 @@ export function classCancelNotice(
   if (preview?.unlimited || (!preview && wasUnlimited)) {
     const late = preview?.late ? "This is a late cancellation. " : "";
     return `${late}This frees your place. Your Unlimited Plan wasn't charged for this class, so there's nothing to return.${countsToward(policy, true)}`;
+  }
+  if (nothingSpent) {
+    const late = preview?.late ? "This is a late cancellation. " : "";
+    return `${late}This frees your place. There's no credit to return for this booking.${countsToward(policy, true)}`;
   }
   if (preview) {
     if (preview.late) return LATE_CANCEL_LINE;
@@ -312,7 +327,8 @@ export function classCancelResult(
     }
     return { tone: "ok", text: `Booking cancelled · ${plural(n, "credit")} returned.` };
   }
-  if (outcome === "forfeited") {
+  // Over the cap the server says `forfeited` even of a booking that spent nothing: no credit was lost.
+  if (outcome === "forfeited" && credits > 0) {
     return {
       tone: "warn",
       text: late

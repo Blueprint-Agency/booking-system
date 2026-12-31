@@ -32,7 +32,20 @@ export interface CreditMovement {
 
 export interface CreditHistory {
   history_from: string;
+  /** The package was held before `history_from`, so earlier movements are not listed. Absent from an older backend. */
+  starts_partway?: boolean;
   movements: CreditMovement[];
+}
+
+/** Said in place of the list when it is empty. `from` is `history_from` as the page writes dates. */
+export function noMovementsText(
+  history: Pick<CreditHistory, "starts_partway">,
+  unit: "credit" | "session",
+  from: string,
+): string {
+  return history.starts_partway
+    ? `This record starts on ${from}. Any earlier activity on this package isn't listed here.`
+    : `No ${unit}s have moved on this package yet.`;
 }
 
 export interface MovementLine {

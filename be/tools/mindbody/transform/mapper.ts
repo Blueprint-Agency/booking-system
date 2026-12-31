@@ -99,7 +99,7 @@ export type MindbodyReports = {
   groupCancellations: GroupCancellationRow[]
   /** The autopays still to run (Autopay Detail): none is imported. Empty where not downloaded. */
   autopay: AutopayRow[]
-  /** How each sale was paid, a row per sale × method (Sales, Detail Accrual): a past purchase's method. Empty where not downloaded. */
+  /** How each sale was paid, a row per sale × method (Sales, Detail Accrual): a Purchase's method. Empty where not downloaded. */
   saleMethods: SaleMethodRow[]
   /**
    * Who is waiting on each future class, in queue order (Class Waitlists, scraped). Null or
@@ -721,6 +721,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
         lookups,
         ensurePtType,
         clientPackages: packages.clientPackages,
+        packagesCarried: packages.carried,
         packageRuns: packages.runs,
         packageUsed: usedBefore(packages, schedule.bookings),
         workshopOptions,
@@ -820,7 +821,7 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
     instructors: [...instructors, ...extraInstructors.values()],
     staff_invitations: invitations,
     clients,
-    // Provider-less, and only a past sale that was returned: the Refund hangs from it.
+    // Provider-less: how each package was paid, and what a returned one's Refund hangs from.
     purchases: history.purchases,
     class_packages: [...packages.classPackages, ...others.classPackages],
     pt_packages: [...packages.ptPackages, ...others.ptPackages],

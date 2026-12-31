@@ -92,7 +92,7 @@ async function adas(more: More, edit: (c: Record<string, any>) => void = () => {
 }
 
 test('FIN-108 a renewal paid for ahead is dated on the day it was sold, and waits with the same clock', async () => {
-  const { live, ada, expected, preflight } = await adas({
+  const { archive, live, ada, expected, preflight } = await adas({
     sales: [sale('9100', day(2026, 3, 5), 400)],
     optionSales: [bought(day(2026, 12, 1), 400)],
     holdings: [holding(day(2026, 12, 1), 400)],
@@ -100,8 +100,9 @@ test('FIN-108 a renewal paid for ahead is dated on the day it was sold, and wait
   assert.equal(ada.length, 1, 'its sale is not history as well')
   assert.equal(live[0]!.purchased_at, at(2026, 3, 5))
   assert.deepEqual([live[0]!.expires_at, live[0]!.validity_days, live[0]!.credits_or_sessions_remaining], [null, 120, 20], 'Dormant, its whole validity to come')
-  // A live package has no Purchase, whatever its sale says.
-  assert.equal(live[0]!.purchase_id, null)
+  // A live package has its sale's Purchase, dated as it is, as a past one does.
+  const purchase = archive.rows.purchases!.find(p => p.id === live[0]!.purchase_id)
+  assert.deepEqual([purchase?.source_sale_id, purchase?.total_sgd, purchase?.created_at], ['9100', '400.00', at(2026, 3, 5)])
   assert.equal(expected.revenueByMonth['2026-03'], 40000)
   assert.deepEqual(preflight.sales.problems, [])
 })

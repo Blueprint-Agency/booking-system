@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Badge, LIST_TOP, Label,LoadFailure, Pagination, Select, useSectionPaged } from "@/components/ui";
 import { ApiError } from "@/lib/api";
-import { movementLine, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
+import { movementLine, noMovementsText, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
 import { formatDate, formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -142,7 +142,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
       <div ref={top} className={LIST_TOP} />
       {history.movements.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted sm:px-5">
-          No {unit}s have moved on this package yet.
+          {noMovementsText(history, unit, formatDate(timezone, history.history_from, "d MMM yyyy"))}
         </p>
       ) : (
         <ul className="divide-y divide-border">

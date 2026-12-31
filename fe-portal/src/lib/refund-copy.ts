@@ -99,6 +99,10 @@ export const GIFT_TAKEN_BACK = "Gift taken back. The package has ended and its R
 /** A gift staff added: the only package that can be taken back with nothing to return. */
 export const isGiftRefund = (f: RefundFacts): boolean => f.kind === "package" && Number(f.amountSgd) === 0;
 
+/** The button's words. A sale from before the studio came to the platform was never held here, so all this does is mark it. */
+export const refundActionLabel = (p: { paid_elsewhere?: boolean }): string =>
+  p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
+
 /** What the dialog says before anything else: when the money moves, and who moves it. */
 export function refundIntro(byHand: boolean, gift = false): string {
   if (gift) return "Nothing was paid for this, so there is no money to give back.";

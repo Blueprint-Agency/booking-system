@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApi } from "@/lib/api";
-import { movementText, type CreditHistory } from "@/lib/credit-history";
+import { movementText, noMovementsText, type CreditHistory } from "@/lib/credit-history";
 import { cn } from "@/lib/utils";
 import { formatDate, formatExpiryDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -54,7 +54,9 @@ export function CreditHistoryDisclosure({ packageId, unit }: { packageId: string
         ) : (
           <>
             {history.movements.length === 0 ? (
-              <p className="pb-2 text-sm text-muted">Nothing has moved on this package yet.</p>
+              <p className="pb-2 text-sm text-muted">
+                {noMovementsText(history, formatExpiryDate(tz, history.history_from))}
+              </p>
             ) : (
               <ul className="divide-y divide-ink/5">
                 {history.movements.map((m) => {

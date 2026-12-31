@@ -4,7 +4,7 @@ import { fold, roomFor, type ConfigLookups } from './lookups'
 import { ptAppointmentRows, ptClients } from './pt'
 import { personKey } from './register'
 import { optionHome } from './packages'
-import { pastPackages, type JoinedSale, type JoinedSales } from './sales'
+import { heldPurchases, pastPackages, purchaseBook, type JoinedSale, type JoinedSales } from './sales'
 import type {
   AttendanceRow,
   CancellationRow,
@@ -64,7 +64,7 @@ export type MappedHistory = {
   ptSessionClients: Row[]
   /** Packages bought and used up before launch. Empty unless `history.purchases`. */
   clientPackages: Row[]
-  /** A provider-less Purchase per past package that was returned, closed as refunded. Empty unless `history.purchases`. */
+  /** A provider-less Purchase per package that took money, past or still held; a returned one's is closed as refunded. Empty unless `history.purchases`. */
   purchases: Row[]
   /** Past package id → the sale lines whose money it carries. */
   carried: Map<string, JoinedSale[]>
@@ -121,7 +121,7 @@ export function mapHistory(input: {
   groupCancellations: GroupCancellationRow[]
   /** Every sale line, joined to what it became and what reversed it (`./sales.ts`), for past purchases. */
   sales: JoinedSales
-  /** How each sale was paid (Sales, Detail Accrual), for the past purchases' Purchases. Empty where not downloaded. */
+  /** How each sale was paid (Sales, Detail Accrual), for each package's Purchase. Empty where not downloaded. */
   saleMethods: SaleMethodRow[]
   config: StudioConfig
   tenantId: string
@@ -133,8 +133,14 @@ export function mapHistory(input: {
   ownerId: string
   lookups: ConfigLookups
   ensurePtType: () => string
-  /** The live `client_packages` already mapped, so a past visit can point at the one that paid for it. */
+  /**
+   * The live `client_packages` (and spent trials) already mapped, so a past visit
+   * can point at the one that paid for it. With `history.purchases`, each that
+   * took money is given its `purchase_id` here.
+   */
   clientPackages: Row[]
+  /** Their id → the sale lines whose money each carries. */
+  packagesCarried: Map<string, JoinedSale[]>
   /** Live package id → the days its own purchase ran, where a holding was split into purchases. */
   packageRuns?: Map<string, { from: number; to: number }>
   /** Live package id → the past visits Mindbody took off it: its size, less what is left and what is booked ahead. */
@@ -232,9 +238,10 @@ export function mapHistory(input: {
   if (input.history.purchases) {
     // Sale by sale, on the member whose id is on the sale (`./sales.ts`).
     const barcodeOf = new Map(Object.entries(ids.clients ?? {}).map(([barcode, clientId]) => [clientId, barcode]))
+    const book = purchaseBook({ saleMethods: input.saleMethods, config, tenantId })
     const past = pastPackages({
       joined: input.sales,
-      saleMethods: input.saleMethods,
+      book,
       from,
       today,
       config,
@@ -250,9 +257,9 @@ export function mapHistory(input: {
       hasTrial: new Set(input.clientPackages.filter(p => p.is_trial === true).map(p => barcodeOf.get(String(p.client_id))!)),
     })
     clientPackages.push(...past.clientPackages)
-    purchases.push(...past.purchases)
     carried = past.carried
-    notes.push(...past.notes)
+    notes.push(...past.notes, ...heldPurchases({ clientPackages: input.clientPackages, carried: input.packagesCarried, id, book }), ...book.finish())
+    purchases.push(...book.rows)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
       const bought: Slot = { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }
