@@ -377,7 +377,7 @@ A waitlist is never offered while a seat is free — the member books it. Refuse
 
 **User journey**
 - Review preselected tier → optionally change to a different tier (e.g. drop from "Full event" to "Day 1 only") → "Purchase" → `/checkout`.
-- Free workshops skip checkout: tap "Register" → success page with QR + add-to-calendar.
+- Free workshops skip checkout: tap "Register" → success page with the booking code + add-to-calendar.
 
 **Where admin comes in**
 - Admin (superadmin) creates workshops from the Schedule's "+ Workshop" and edits them from the workshop's Schedule page, via the three-stage editor (Basics → Days → Tiers). Workspace-scoped — each workshop is pinned to one `location_id`.

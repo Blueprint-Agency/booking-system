@@ -142,39 +142,42 @@ export function NextTicketCard({
               </span>
             )}
           </div>
+          {!ticket.qr_token && (
+            <p className="mt-2 text-sm text-inverse/75">
+              Booking code <span className="font-mono font-semibold tracking-wide text-inverse">{ticket.code}</span>
+            </p>
+          )}
         </div>
       </div>
-      <div className="mt-5 flex gap-2">
-        {ticket.qr_token ? (
-          <button
-            type="button"
-            data-testid="next-class-show-qr"
-            onClick={() => setQrOpen(true)}
-            aria-haspopup="dialog"
-            className={cn(
-              "inline-flex flex-1 min-h-[48px] items-center justify-center gap-2 rounded-full bg-inverse px-5 text-base font-bold hover:bg-inverse/90 transition-colors sm:flex-none focus-visible:outline-inverse",
-              tone.qr,
-            )}
-          >
-            <QrCode className="h-5 w-5" />
-            Show my QR
-          </button>
-        ) : (
-          <p className="text-sm text-inverse/75">
-            Booking code <span className="ml-1 font-mono font-semibold tracking-wide text-inverse">{ticket.code}</span>
-          </p>
-        )}
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-haspopup="dialog"
-            className="inline-flex shrink-0 min-h-[48px] items-center justify-center rounded-full bg-error px-5 text-sm font-semibold text-inverse hover:bg-error/90 transition-colors focus-visible:outline-inverse"
-          >
-            Cancel
-          </button>
-        )}
-      </div>
+      {(ticket.qr_token || onCancel) && (
+        <div className="mt-5 flex gap-2">
+          {ticket.qr_token && (
+            <button
+              type="button"
+              data-testid="next-class-show-qr"
+              onClick={() => setQrOpen(true)}
+              aria-haspopup="dialog"
+              className={cn(
+                "inline-flex flex-1 min-h-[48px] items-center justify-center gap-2 rounded-full bg-inverse px-5 text-base font-bold hover:bg-inverse/90 transition-colors sm:flex-none focus-visible:outline-inverse",
+                tone.qr,
+              )}
+            >
+              <QrCode className="h-5 w-5" />
+              Show my QR
+            </button>
+          )}
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-haspopup="dialog"
+              className="inline-flex shrink-0 min-h-[48px] items-center justify-center rounded-full bg-error px-5 text-sm font-semibold text-inverse hover:bg-error/90 transition-colors focus-visible:outline-inverse"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
 
       {qrOpen && ticket.qr_token && (
         <QrFullScreen

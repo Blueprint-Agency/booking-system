@@ -52,14 +52,15 @@ import { useAttention } from "@/components/attention/attention-provider";
 
 /**
  * The check-in desk — one component for both audiences. The admin desk
- * sees every session today at the workspace switcher's location; the
- * instructor desk the sessions they teach. That difference is the backend's
+ * sees every session of the day at the workspace switcher's location; the
+ * instructor desk the sessions they teach. The day is today unless a past one
+ * is picked in the header or named by a link. That difference is the backend's
  * (the instructor mount refuses anyone else's booking), so here `audience`
  * only picks the endpoint and whether a member's name opens their profile.
  *
  * Two views. **Scan** is the door: the camera stays armed, the code box is the
  * fallback, and the banner says what the last scan did in the server's own
- * words. **Rosters** is today's sessions down the side and the picked one's
+ * words. **Rosters** is the day's sessions down the side and the picked one's
  * members beside it, to tick someone in by hand. Both stay mounted, so a
  * scan's roster and a half-typed search survive a switch; only the camera
  * closes while Rosters is up (it re-opens itself on the way back).
@@ -168,7 +169,12 @@ function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
 function DayPicker({ audience, date }: { audience: CheckInAudience; date: string | null }) {
   const timezone = useStudioZone();
   const router = useRouter();
-  const today = localDay(timezone);
+  // On a clock of its own, so a desk left open past midnight moves to the new day.
+  const [today, setToday] = useState(() => localDay(timezone));
+  useEffect(() => {
+    const clock = window.setInterval(() => setToday(localDay(timezone)), CLOCK_TICK_MS);
+    return () => window.clearInterval(clock);
+  }, [timezone]);
   const shown = date ?? today;
   const [typed, setTyped] = useState<string | null>(null);
   return (
@@ -183,7 +189,7 @@ function DayPicker({ audience, date }: { audience: CheckInAudience; date: string
       onChange={(e) => {
         const next = e.target.value;
         setTyped(next);
-        if (!next || next === shown || !e.target.validity.valid) return;
+        if (!next || !e.target.validity.valid) return;
         router.replace(deskHref(`/${audience}/check-in`, { date: next === today ? null : next }), { scroll: false });
       }}
       onBlur={() => setTyped(null)}
@@ -477,7 +483,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 </form>
               </section>
 
-              {current && (
+              {current && !otherDay && (
                 <AtTheDoor session={current} now={now} onOpen={() => openRoster(sessionKey(current))} />
               )}
             </div>
@@ -744,7 +750,7 @@ function SessionRail({
   const manyLocations = new Set(sessions.map((s) => s.location?.id ?? "")).size > 1;
   return (
     <nav
-      aria-label="Today's sessions"
+      aria-label={otherDay ? "That day's sessions" : "Today's sessions"}
       className="min-w-0 md:sticky md:top-4 md:rounded-xl md:border md:border-border md:bg-card md:shadow-soft"
     >
       <div className="mb-2 md:mb-0 md:border-b md:border-border md:px-4 md:py-3">
