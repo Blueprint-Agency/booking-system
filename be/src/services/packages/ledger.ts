@@ -241,7 +241,7 @@ export type PackageHold = 'package_refund_in_progress' | 'package_payment_disput
  * statement that waited for the row still reads payments as they stood before
  * it waited, and would miss a Refund committed meanwhile.
  */
-async function packageHolds(
+export async function packageHolds(
   reader: Pick<Handle, 'select'>,
   tenantId: string,
   clientPackageIds: readonly string[],

@@ -3,25 +3,13 @@
 /**
  * One card for every booking a member holds — a class, a PT session or
  * request, a workshop, a corporate request — so "Your bookings" reads as one
- * list: the date stub, what kind it is and where it stands, the time, then
- * the details as chips, and the QR and the actions where they apply.
+ * list: the date stub, its name with a status tag, the time, then the details on
+ * one quiet line, and the QR and the actions where they apply. The packages in
+ * My packages read the same way.
  */
 import { useState } from "react";
 import Link from "next/link";
-import {
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Hourglass,
-  MapPin,
-  MessageCircle,
-  Tag,
-  UserRound,
-  Users,
-  X,
-  XCircle,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronRight, MessageCircle, X } from "lucide-react";
 import { QrBadge } from "@/components/account/qr-badge";
 import { DateStub } from "@/components/account/date-stub";
 import type { ApiBooking } from "@/components/account/class-bookings";
@@ -30,9 +18,9 @@ import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BTN_CANCEL } from "@/components/ui/styles";
 import { cn } from "@/lib/utils";
 import { firstSlotAt, mayCancelPt, ptStanding, type BookingItem, type BookingPhase, type BookingType } from "@/lib/my-bookings";
+import { ptCancelFailure } from "@/lib/pt-cancel-failure";
 import {
   formatSlotRange,
-  ptCancelFailure,
   usePtSessionsApi,
   type CancelPtRequestResult,
   type RawPtRequest,
@@ -87,21 +75,12 @@ export const TYPE_LABEL: Record<BookingType, string> = {
   corporate: "Corporate",
 };
 
-/** Each kind keeps the colour its ticket wears (`next-class-card.tsx`). */
-const TYPE_TONE: Record<BookingType, string> = {
-  class: "text-accent-deep",
-  pt: "text-gold-deep",
-  workshop: "text-green-deep",
-  corporate: "text-cyan-deep",
-};
-
-type Tone = "info" | "ok" | "muted" | "bad" | "live";
+type Tone = "info" | "ok" | "muted" | "live";
 const STATUS_TONE: Record<Tone, string> = {
-  info: "text-accent-deep",
-  ok: "text-sage",
-  muted: "text-muted",
-  bad: "text-error",
-  live: "text-sage",
+  info: "bg-accent/10 text-accent-deep",
+  ok: "bg-sage/15 text-sage",
+  muted: "bg-ink/[0.06] text-muted",
+  live: "bg-sage/15 text-sage",
 };
 
 /** What tapping the card opens: a detail overlay, or a page of its own. */
@@ -110,12 +89,6 @@ type CardOpen = { label: string } & ({ onOpen: () => void; href?: never } | { hr
 interface Status {
   label: string;
   tone: Tone;
-  icon?: LucideIcon;
-}
-
-interface Chip {
-  icon: LucideIcon;
-  label: string;
 }
 
 function BookingCard({
@@ -125,7 +98,7 @@ function BookingCard({
   status,
   title,
   when,
-  chips,
+  details,
   qr,
   code,
   action,
@@ -140,7 +113,7 @@ function BookingCard({
   title: string;
   when?: React.ReactNode;
   /** Falsy entries (a detail the booking lacks) are skipped. */
-  chips: (Chip | null | false | "" | undefined)[];
+  details: (string | null | false | undefined)[];
   qr?: { value: string; label: string; subLabel: string } | null;
   /** The check-in code, in the footer beside the action. */
   code?: string | null;
@@ -150,7 +123,8 @@ function BookingCard({
   open?: CardOpen;
   children?: React.ReactNode;
 }) {
-  const shown = chips.filter(Boolean) as Chip[];
+  // A class is what most of the list is, so only the other kinds say theirs.
+  const line = [type !== "class" && TYPE_LABEL[type], ...details].filter(Boolean).join(" · ");
   // One target stretched under the card, since a button cannot hold the
   // card's own (the class row's pattern, `class-row.tsx`).
   const target =
@@ -168,47 +142,37 @@ function BookingCard({
         ) : (
           <button type="button" onClick={open.onOpen} aria-label={open.label} className={target} />
         ))}
-      <div className={cn("flex items-center gap-3 p-4 sm:gap-4", open && "pointer-events-none relative")}>
+      <div className={cn("flex items-start gap-3 p-4 sm:gap-4", open && "pointer-events-none relative")}>
         <DateStub iso={stub} tone={stubTone} />
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-bold uppercase leading-none tracking-wider">
-            <span className={TYPE_TONE[type]}>{TYPE_LABEL[type]}</span>
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 break-words font-semibold leading-snug text-ink">{title}</p>
             {status && (
-              <>
-                <span aria-hidden className="text-ink/20">
-                  ·
-                </span>
-                <span className={cn("inline-flex items-center gap-1", STATUS_TONE[status.tone])}>
-                  {status.tone === "live" ? (
-                    <span className="h-1.5 w-1.5 rounded-full bg-sage animate-pulse" aria-hidden />
-                  ) : (
-                    status.icon && <status.icon className="h-3 w-3" aria-hidden />
-                  )}
-                  {status.label}
-                </span>
-              </>
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold leading-none",
+                  STATUS_TONE[status.tone],
+                )}
+              >
+                {status.tone === "live" && <span className="h-1.5 w-1.5 rounded-full bg-sage animate-pulse" aria-hidden />}
+                {status.label}
+              </span>
             )}
-          </p>
-          <p className="mt-1.5 font-semibold leading-snug text-ink break-words">{title}</p>
-          {when && <p className="mt-0.5 text-sm text-ink/80 tabular-nums">{when}</p>}
-          {shown.length > 0 && (
-            <ul className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-              {shown.map((c) => (
-                <li key={c.label} className="inline-flex min-w-0 max-w-full items-center gap-1">
-                  <c.icon className="h-3.5 w-3.5 shrink-0 text-ink/35" aria-hidden />
-                  <span className="truncate">{c.label}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {children && <div className="pointer-events-auto">{children}</div>}
-        </div>
-        {qr && (
-          <div className="pointer-events-auto shrink-0">
-            <QrBadge value={qr.value} label={qr.label} subLabel={qr.subLabel} />
           </div>
-        )}
-        {open && !qr && <ChevronRight className="h-4 w-4 shrink-0 text-ink/25" aria-hidden />}
+          <div className="mt-1 flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              {when && <p className="text-sm text-ink/80 tabular-nums">{when}</p>}
+              {line && <p className="mt-1 break-words text-sm text-muted">{line}</p>}
+              {children && <div className="pointer-events-auto">{children}</div>}
+            </div>
+            {qr && (
+              <div className="pointer-events-auto shrink-0">
+                <QrBadge value={qr.value} label={qr.label} subLabel={qr.subLabel} />
+              </div>
+            )}
+            {open && !qr && <ChevronRight className="h-4 w-4 shrink-0 text-ink/25" aria-hidden />}
+          </div>
+        </div>
       </div>
       {(code || action) && (
         <div className="relative flex min-h-[52px] flex-wrap items-center justify-between gap-2 border-t border-ink/5 px-4 py-1.5">
@@ -242,23 +206,23 @@ export function ClassBookingCard({
   const attended = b.check_in_state === "attended";
   // Only staff marking the member absent makes a No-show.
   const noShow = b.check_in_state === "no_show";
-  // Cancellable until it starts; inside its window it is a late cancel. One
-  // booked on ClassPass is cancelled on ClassPass.
+  // Cancellable until it starts or they check in; inside its window it is a
+  // late cancel. One booked on ClassPass is cancelled on ClassPass.
   const open = memberCanCancel(b);
   const onClassPass = !cancelled && b.source === "classpass" && canCancelClass(b.starts_at);
   const deadline = `${formatDate(tz, b.cancel_deadline)} · ${formatClassTime(tz, b.cancel_deadline)}`;
 
   const status: Status | null = cancelled
-    ? { label: "Cancelled", tone: "muted", icon: XCircle }
+    ? { label: "Cancelled", tone: "muted" }
     : attended
-      ? { label: "Checked in", tone: "ok", icon: CheckCircle2 }
+      ? { label: "Checked in", tone: "ok" }
       : ongoing
         ? { label: "In progress", tone: "live" }
         : noShow
-          ? { label: "No-show", tone: "muted", icon: XCircle }
+          ? { label: "No-show", tone: "muted" }
           : past
             ? null
-            : { label: "Booked", tone: "ok", icon: CheckCircle2 };
+            : { label: "Booked", tone: "ok" };
 
   return (
     <BookingCard
@@ -268,9 +232,9 @@ export function ClassBookingCard({
       status={status}
       title={b.name}
       when={timeRange(b.starts_at, b.ends_at, tz)}
-      chips={[
-        b.instructor && { icon: UserRound, label: b.instructor.name },
-        b.location && { icon: MapPin, label: b.location.name },
+      details={[
+        b.instructor?.name,
+        b.location?.name,
       ]}
       qr={
         past || cancelled
@@ -308,18 +272,18 @@ export function ClassBookingCard({
 function ptStatus(r: RawPtRequest): Status | null {
   switch (ptStanding(r)) {
     case "pending":
-      return { label: "Pending", tone: "info", icon: Clock };
+      return { label: "Pending", tone: "info" };
     case "confirmed":
-      return { label: "Confirmed", tone: "ok", icon: CheckCircle2 };
+      return { label: "Confirmed", tone: "ok" };
     case "attended":
-      return { label: "Attended", tone: "ok", icon: CheckCircle2 };
+      return { label: "Attended", tone: "ok" };
     case "no_show":
-      return { label: "No-show", tone: "muted", icon: XCircle };
+      return { label: "No-show", tone: "muted" };
     // Where the session went is the outcome line under the card.
     case "expired":
-      return { label: "Expired", tone: "muted", icon: XCircle };
+      return { label: "Expired", tone: "muted" };
     case "cancelled":
-      return { label: "Cancelled", tone: "muted", icon: XCircle };
+      return { label: "Cancelled", tone: "muted" };
     default:
       // Held, never ticked: nothing to say, as a past class says nothing.
       return null;
@@ -363,13 +327,11 @@ export function PtBookingCard({
       status={ptStatus(r)}
       title={`${kind} · ${r.class_name ?? "Any class type"}`}
       when={when}
-      chips={[
-        scheduled?.instructor_name && { icon: UserRound, label: scheduled.instructor_name },
-        r.location_name && { icon: MapPin, label: r.location_name },
-        scheduled?.room_name && { icon: Tag, label: scheduled.room_name },
-        isPartner
-          ? { icon: Users, label: `Hosted by ${r.host_name ?? "the host"}` }
-          : r.co_client_name && { icon: Users, label: `With ${r.co_client_name}` },
+      details={[
+        scheduled?.instructor_name,
+        r.location_name,
+        scheduled?.room_name,
+        isPartner ? `Hosted by ${r.host_name ?? "the host"}` : r.co_client_name && `With ${r.co_client_name}`,
       ]}
       qr={
         scheduled && r.booking && r.status === "scheduled"
@@ -464,14 +426,26 @@ function PtCancel({
     await onCancelled(result);
   }
 
-  if (cancelError) return <span className="text-xs text-error">{cancelError}</span>;
-
   if (!confirming) {
     return (
-      <button type="button" onClick={() => setConfirming(true)} className={cn(BTN_CANCEL, "-mr-1")}>
-        <X className="h-4 w-4" aria-hidden />
-        {label}
-      </button>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        {cancelError && (
+          <span role="alert" className="min-w-0 text-xs text-error">
+            {cancelError}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setCancelError(null);
+            setConfirming(true);
+          }}
+          className={cn(BTN_CANCEL, "-mr-1")}
+        >
+          <X className="h-4 w-4" aria-hidden />
+          {label}
+        </button>
+      </div>
     );
   }
 
@@ -508,16 +482,16 @@ export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorksho
   // Over, or cancelled: no ticket, nothing left to change.
   const past = phase === "past" || cancelled;
   const status: Status | null = cancelled
-    ? { label: "Cancelled", tone: "muted", icon: XCircle }
+    ? { label: "Cancelled", tone: "muted" }
     : b.check_in_state === "attended"
-      ? { label: "Attended", tone: "ok", icon: CheckCircle2 }
+      ? { label: "Attended", tone: "ok" }
       : b.check_in_state === "no_show"
-        ? { label: "No-show", tone: "muted", icon: XCircle }
+        ? { label: "No-show", tone: "muted" }
         : phase === "ongoing"
           ? { label: "In progress", tone: "live" }
           : past
             ? null
-            : { label: "Booked", tone: "ok", icon: CheckCircle2 };
+            : { label: "Booked", tone: "ok" };
   return (
     <BookingCard
       type="workshop"
@@ -526,7 +500,7 @@ export function WorkshopBookingCard({ booking: b, phase }: { booking: ApiWorksho
       status={status}
       title={b.workshop_name}
       when={workshopBookingWhen(b, tz)}
-      chips={[b.tier_name && { icon: Tag, label: b.tier_name }, b.location && { icon: MapPin, label: b.location.name }]}
+      details={[b.tier_name, b.location?.name]}
       qr={past ? null : { value: b.qr_token, label: b.workshop_name, subLabel: `${workshopBookingWhen(b, tz)} · ${b.code}` }}
       code={past ? null : b.code}
       open={{ label: `Workshop: ${b.workshop_name}`, href: `/workshops/${b.workshop_id}` }}
@@ -584,13 +558,13 @@ export function BookingRow({
 function corporateStatus(r: ApiCorporateRequest): Status {
   switch (r.status) {
     case "pending":
-      return { label: "Pending", tone: "info", icon: Clock };
+      return { label: "Pending", tone: "info" };
     case "scheduled":
-      return { label: "Confirmed", tone: "ok", icon: CheckCircle2 };
+      return { label: "Confirmed", tone: "ok" };
     case "attended":
-      return { label: "Done", tone: "ok", icon: CheckCircle2 };
+      return { label: "Done", tone: "ok" };
     case "cancelled":
-      return { label: "Cancelled", tone: "muted", icon: XCircle };
+      return { label: "Cancelled", tone: "muted" };
   }
 }
 
@@ -607,10 +581,10 @@ export function CorporateBookingCard({ request: r }: { request: ApiCorporateRequ
       status={corporateStatus(r)}
       title={r.package.name}
       when={s ? timeRange(s.starts_at, s.ends_at, tz) : null}
-      chips={[
-        s?.instructor_name && { icon: UserRound, label: s.instructor_name },
-        s?.location_name && { icon: MapPin, label: s.location_name },
-        !s && r.status === "pending" && { icon: Hourglass, label: "Not scheduled yet" },
+      details={[
+        s?.instructor_name,
+        s?.location_name,
+        !s && r.status === "pending" && "Not scheduled yet",
       ]}
       action={
         r.status === "pending" &&

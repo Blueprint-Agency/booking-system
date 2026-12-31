@@ -169,9 +169,8 @@ export function stripeForAccount(account: ProviderAccount): Stripe {
  *
  * It **throws** for an account this platform holds no key for, which is a
  * studio whose credentials were replaced with a different account's after money
- * was taken. There is nothing sensible to do there: no key this platform holds
- * can reach that intent, and a refund silently not happening is worse than one
- * that says so.
+ * was taken. No key this platform holds can reach that intent, so it is
+ * `409 payment_on_replaced_account`, saying where the money can be returned.
  */
 export async function stripeForProviderAccount(
   tenantId: string,
@@ -180,9 +179,21 @@ export async function stripeForProviderAccount(
   if (!accountId) throw paymentOnPlatformAccount()
   const current = await requireProviderAccount(tenantId)
   if (current.accountId === accountId) return clientFor(current)
-  throw new Error(
-    `no credentials held for provider account ${accountId} — this payment was taken on an account this studio no longer supplies`,
-  )
+  throw new PaymentOnReplacedAccountError(accountId)
+}
+
+/**
+ * The refusal for a payment on an account the studio has since replaced. An
+ * Admin reads the sentence; a log line reads `message`, which names the account.
+ */
+class PaymentOnReplacedAccountError extends ConflictError {
+  constructor(accountId: string) {
+    super('payment_on_replaced_account', {
+      message:
+        "This payment was taken on a Stripe account the studio has since replaced, so it can't be refunded here. Refund it from the old account's Stripe dashboard.",
+    })
+    this.message = `no credentials held for provider account ${accountId} — this payment was taken on an account this studio no longer supplies`
+  }
 }
 
 /**

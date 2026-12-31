@@ -3,11 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { classToBook } from "@/lib/book-return";
-import { pickScheduleEntity, readRememberedEntity, rememberEntity, showEntityButtons } from "@/lib/entities";
+import { pickScheduleEntity, readRememberedEntity, rememberEntity, showEntityFilter } from "@/lib/entities";
 import { usePublicEntities } from "@/lib/public-entities";
 import { useHydrated } from "@/lib/use-hydrated";
 import { publicApi } from "@/lib/api";
-import { SegmentedTabs } from "@/components/account/segmented-tabs";
 import { useMemberSession } from "@/lib/member-auth";
 import { useClasses, useLocations, useCanBookClass, type ApiClassCard } from "@/lib/classes";
 import { dayHeaderLabel, feedDays, feedWindow } from "@/lib/schedule-days";
@@ -74,14 +73,14 @@ export function ClassFeed() {
   const locationId = selectedLocation || home || locations[0]?.id || "";
   const plansKnown = sessionLoaded && (!isSignedIn || canBookLoaded);
 
-  // The Entity buttons (Yoga · Pilates): only for a studio with two or more,
+  // The Entity filter (Yoga, Pilates): only for a studio with two or more,
   // never with an "All", so one is always chosen. A first visit opens on the
   // studio's first; after that, on the member's last pick while it is still a
   // live Entity. The remembered pick is read after hydration, as other values
   // only the browser holds are, so the first paint never shows the wrong one.
   const { data: entityData, loading: entitiesLoading } = usePublicEntities();
   const entities = useMemo(() => entityData ?? [], [entityData]);
-  const hasEntityButtons = showEntityButtons(entities);
+  const hasEntityFilter = showEntityFilter(entities);
   const hydrated = useHydrated();
   const remembered = useMemo(() => (hydrated ? readRememberedEntity() : null), [hydrated]);
   const [pickedEntity, setPickedEntity] = useState<string | null>(null);
@@ -89,7 +88,7 @@ export function ClassFeed() {
   // schedule opens on: its day is never in another Entity's list.
   const [bookEntityRead, setBookEntityRead] = useState(false);
   useEffect(() => {
-    if (!toBook || !hasEntityButtons) return;
+    if (!toBook || !hasEntityFilter) return;
     let live = true;
     publicApi
       .get<{ entity?: { slug: string } | null }>(`/public/classes/${toBook}`)
@@ -105,8 +104,8 @@ export function ClassFeed() {
     return () => {
       live = false;
     };
-  }, [toBook, hasEntityButtons]);
-  const entitySlug = hasEntityButtons
+  }, [toBook, hasEntityFilter]);
+  const entitySlug = hasEntityFilter
     ? pickScheduleEntity({
         entities,
         stored: pickedEntity !== null ? pickedEntity : remembered,
@@ -114,7 +113,7 @@ export function ClassFeed() {
     : null;
   const entityName = entities.find((e) => e.slug === entitySlug)?.name;
   const entityReady =
-    hydrated && addressRead && !entitiesLoading && (!hasEntityButtons || !toBook || bookEntityRead);
+    hydrated && addressRead && !entitiesLoading && (!hasEntityFilter || !toBook || bookEntityRead);
   const chooseEntity = (slug: string) => {
     setPickedEntity(slug);
     rememberEntity(slug);
@@ -126,6 +125,13 @@ export function ClassFeed() {
     { from, to, location_id: locationId || undefined, entity: entitySlug ?? undefined },
     { enabled: locationData !== null && plansKnown && entityReady },
   );
+  // A book or cancel from a row changes what is next: the ticket above the
+  // rows is re-read with them.
+  const [ticketKey, setTicketKey] = useState(0);
+  const rowChanged = useCallback(() => {
+    setTicketKey((k) => k + 1);
+    void refresh();
+  }, [refresh]);
   // A signed-in member's next-booking ticket lands above the rows once the
   // session is known: the page waits for that rather than be pushed down.
   useHoldLoader(!sessionLoaded);
@@ -181,19 +187,21 @@ export function ClassFeed() {
       <BookingBanNotice className="mb-4" />
       {/* A signed-in member's next booking, its check-in QR and its
           Cancel — the same ticket "Your bookings" leads with. */}
-      <ComingUp variant="schedule" onChanged={refresh} />
+      <ComingUp variant="schedule" refreshKey={ticketKey} onChanged={refresh} />
 
       <StickyFilters className="mb-3">
-        {hasEntityButtons && entitySlug && (
-          <SegmentedTabs
-            label="Class type"
-            tabs={entities.map((e) => ({ value: e.slug, label: e.name }))}
-            value={entitySlug}
-            onChange={chooseEntity}
-            className="mb-2"
-          />
-        )}
-        <div className="grid grid-cols-2 gap-2 sm:flex">
+        {/* With a class type to pick, a phone gives the third filter a row of its own. */}
+        <div className={cn("grid grid-cols-2 gap-2 sm:flex", hasEntityFilter && "[&>*:last-child]:col-span-2")}>
+          {hasEntityFilter && entitySlug && (
+            <Select
+              ariaLabel="Class type"
+              value={entitySlug}
+              onChange={chooseEntity}
+              options={entities.map((e) => ({ value: e.slug, label: e.name }))}
+              className="min-w-0 flex-1 sm:max-w-[240px]"
+              triggerClassName="border-accent/40 font-medium"
+            />
+          )}
           <Select
             ariaLabel="Location"
             value={locationId}
@@ -251,7 +259,7 @@ export function ClassFeed() {
                   canBookLoaded={canBookLoaded}
                   isSignedIn={!!isSignedIn}
                   entitlements={entitlements}
-                  onStale={refresh}
+                  onStale={rowChanged}
                   autoBook={c.id === toBook}
                   onAutoBooked={bookHandled}
                 />

@@ -195,7 +195,7 @@ entry):
   the link. Promotions (Detail) shows the same shortened number, with no link, so it is joined
   to Big Spenders on the last four digits (and the item).
 - **Read as** one row per sale × method, `{ saleId, methodLabel, amount }` (`readSaleMethods`).
-  Lines are added up per method, so a split sale gives two rows. Each past purchase's Purchase
+  Lines are added up per method, so a split sale gives two rows. Each package's Purchase
   carries the method its sale was paid by (section 3, **Past purchases**).
 
 **Class Waitlists: who is waiting, class by class.** No Mindbody report carries a waitlist.
@@ -368,6 +368,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   either Family, as they could in Mindbody: every one Mindbody had started by `asOf` runs, beside
   the others, with its Mindbody expiry (the end of that day at the studio); one Mindbody had not
   started yet waits Dormant with its whole validity, and starts on the first booking it pays for.
+  Where a booking to come is already on it, that booking has started it: it runs to its Mindbody expiry.
   Both carry the catalogue's validity or duration. A member's holdings of one
   option are one package, as they are in the report, and every trial spelling is one trial. A
   trial used up long ago comes across spent and inactive, so the one-trial rule holds. **Two or
@@ -389,8 +390,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   Visits Remaining leaves some live purchases out altogether (a plan started the day before the
   download, one bought to start later) that Pricing Option Expirations still has: a live
   purchase of something the member holds nothing **live** of in Visits Remaining comes across from that
-  register instead, its credits all counted as booked ahead so the imported bookings settle its
-  balance. Where members share the register row's name and phone, the client id on its sale, at its
+  register instead, with the register's count as its balance: that count is already net of the
+  classes booked ahead, as Unbooked is. Where members share the register row's name and phone, the client id on its sale, at its
   own price, says whose it is. A holding filed under a `workshopCategories` service category is a place on a workshop
   or retreat, never a package, even where the catalogue did not skip its option: it is listed in
   the preflight, never a package beside a member's plan.
@@ -402,8 +403,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   first. That sale is then on no past package, so it is counted once. Where no sale is found the
   package is dated on the day it started, or, if it has not started, on the download. The preflight
   names each paid one, and each one dated on the download: find those sales in Mindbody by hand.
-  A live package still gets no Purchase, so Finance shows no method for it. A Cross-Location Add-On
-  has no date of its own, so it is on its plan's.
+  One whose sale is found has a Purchase, as a past one does (below), so Finance shows how it was
+  paid. A Cross-Location Add-On has no date of its own, so it is on its plan's.
 - **Finance against the Sales report.** `transform` prints, and writes in the preflight and in
   `<studio>.expected.json` (`salesByMonth`), a table by month: what the Sales report says was sold
   (Big Spenders where it was not downloaded), what of it is left out, what is in Finance with no sale
@@ -560,7 +561,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   sets `migrate` on each; a confirmed one is written as a series whose imported classes are
   linked to it and whose last date is the last class that came across — or, where none is still
   to come (the published timetable runs only days past the download), its last class before
-  the download — so launch day starts with an extend and nothing is duplicated. Its teacher must
+  the download, linked to the series where `history` brought it, because the portal extends a series
+  from one of its classes — so launch day starts with an extend and nothing is duplicated. Its teacher must
   be coming across as an active instructor, or the portal could never extend it.
   Its pay is the teacher's per-class rate; with none known it is **Unpriced** (null), never 0, so
   its classes, and every class an extend adds, show up in Finance for pricing. The portal cannot
@@ -593,10 +595,20 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   across: the one whose run covers the day, else one already sold and not yet ended (pausing a plan
   moves its start in Mindbody). Past PT is
   the future-PT shape with the request `attended` or `cancelled_after_scheduled`.
-- An imported late cancel inside the **current cancellation cycle** is written with source
-  `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
+  Where several of one option ran at once, each takes as many visits as Mindbody took off it (its size
+  less its Remaining), the first to end first. A visit charged to an **access pass** is on the Unlimited
+  Plan the pass ran beside, as such a visit is paid here.
+- Where the studio has a cancellation cap (`cancelCapEnabled`), an imported late cancel inside the
+  **current cancellation cycle** is written with source `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
   cap them, and history landing inside that cycle would spend an allowance the member never spent
   here — so every member starts on the platform with a clean one.
+- **Credit history** (`credit_movements`, `transform/credit-history.ts`) is written from the visits,
+  for every package with a balance. Where the package's size less its visits is exactly what Mindbody
+  says is left, each visit is a `booked` movement with what was left after it, and a late cancel or
+  no-show adds its forfeit; one that ended with something left closes with an `expired` row. Otherwise
+  (credits adjusted by hand, visits before `history.from`, purchases Mindbody combined) no movement
+  is invented: one `opening` row
+  carries the balance, and the history reads "from" the download. The preflight counts both.
 - **Past purchases** are a second, separate opt-in (`history.purchases`), because they are
   pre-launch money and they show in Finance on the day they were sold. They are Big Spenders'
   sale lines from the cutoff on — keyed by **client id**, so a purchase always lands on the
@@ -620,6 +632,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   A second *trial* for a member who already came across holding one cannot come across — a member
   may hold only one trial ever — so the money it took is a preflight line instead. A spent trial with
   one sale carries that sale's price, since Visits Remaining often shows a used-up one at 0.
+- **What a past package ended with** is the register's Remaining (Visits Remaining's, where the member's
+  one purchase is off the register): credits nobody used before it expired stay on it, as on one that
+  expires here, so it reads Expired and not Used up, and the studio can extend it for a member it
+  honours. A **free pass given back** (ClassPass, for a booking cancelled in time) is no package: it is
+  counted in the preflight. A purchase the register has and no sales report does is a preflight line
+  with its money.
 - A **return** (quantity −1) is a Refund on the past purchase it reverses (the same member and
   option, sold no later than the return, the same amount first). It is written as a
   provider-less Purchase closed as refunded on the day of the return (`purchases.refunded_at`),
@@ -633,9 +651,18 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   Purchase's payment rows add up to, and it has none. The portal offers **Mark as refunded…** on
   the package, live or past, and the studio gives that money back itself. A $0 sale (a comp, a ClassPass visit) gets no Purchase and no method.
   **Finance still counts each sale once, from the package**: a paid Purchase with no payment is no
-  Money Event of its own, and only lends its package the method. Live packages (still held at the
-  download) get no Purchase, so no method; nor does anything when `history.purchases` is off
-  (decision 17).
+  Money Event of its own, and only lends its package the method. Nothing gets one when
+  `history.purchases` is off (decision 17).
+- **A live package and a spent trial get the same Purchase**, where the sale they came from was found,
+  however long before `history.from` it was. It is dated as the package is, and its `total_sgd` is what
+  the package says was paid, since that is what **Mark as refunded…** gives back; where the sale says
+  another figure, the preflight counts it. A holding that is several Mindbody sales has one Purchase:
+  `source_sale_id` names each (`9100 + 9101`), and its method is all of theirs together, or none where
+  the Sales report is missing one. One with no sale found has no Purchase and no method, and the
+  preflight counts those with their money.
+- **An Add-On is in its plan's Purchase**, whichever sale its pass was on: the Purchase's total is both,
+  it names both sales, and its method is both of theirs together. Finance lists the Add-On as before, at
+  its own amount. **Mark as refunded…** on such a plan offers both and says so. The preflight counts these plans.
 - **How it was paid** comes from the Sales report (section 2): the Purchase's `offline_method` is
   the platform method the config's `paymentMethods` table files the Mindbody label under, and
   `offline_method_label` is the label as Mindbody wrote it. Finance shows both ("PayNow (Misc.
@@ -644,7 +671,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   never in this repository. `fill` copies it into each config, and prints a proposal for every
   label the Sales report shows money taken by that the answers leave out (also in
   `report-facts.json`, `paymentMethods`). A proposal is a guess by the label's words, so check it
-  before you add it. `transform` **refuses** a past purchase paid by a label the table does not
+  before you add it. `transform` **refuses** a purchase, past or still held, paid by a label the table does not
   map, naming every such label, so no sale is imported with a guessed method. A paid sale with no
   Sales row (or no Sales report at all) comes across with no method, and the preflight counts them.
 - **A sale Mindbody split across methods** (split tender) keeps a single `offline_method`, so no
@@ -714,7 +741,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   visits and every past class Unpriced. Cancellations (Individual records, one file per month)
   is optional too: with it a past late cancel carries the time it really happened and who made
   it (the member or ClassPass → `client`, anyone else → `admin`); without it the cancel is dated
-  at the class's start. Sales (Detail Accrual, optional) is read for each past purchase's payment
+  at the class's start. Sales (Detail Accrual, optional) is read for each purchase's payment
   method and for each month's total. Class Waitlists (scraped, optional to the transform, required of a cutover download) is
   read for who is waiting on each future class.
 - Payroll pays past PT as well as classes: a past PT session's Instructor Pay is what payroll

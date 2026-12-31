@@ -21,7 +21,7 @@ test("PAY-58 Pay names why it waits on Bill to: loading, a list that failed to l
   }
 });
 
-test("PAY-115 a trial asks for no Billing details unless the Cross-Location Add-On is bought with it; everything else asks", () => {
+test("PAY-131 a trial asks for no Billing details unless the Cross-Location Add-On is bought with it; everything else asks", () => {
   assert.equal(asksBillTo({ trial: true }), false);
   assert.equal(asksBillTo({ trial: true, addOn: true }), true);
   assert.equal(asksBillTo({ trial: false }), true);

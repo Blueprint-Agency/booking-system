@@ -9,6 +9,7 @@ import { cn, formatSgd, formatDurationMonths } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { CheckoutFrame, checkoutCardClass } from "@/components/checkout/checkout-frame";
 import { EmptyState } from "@/components/ui/empty-state";
+import { BTN_PRIMARY } from "@/components/ui/styles";
 import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -16,7 +17,9 @@ import { checkoutErrorMessage, promoCodeNotNeeded } from "@/lib/checkout-message
 import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
+import { readCheckoutItem } from "@/lib/checkout-read";
 import { cancelledNotice } from "@/lib/checkout-return";
+import { offersCrossLocation } from "@/lib/cross-location-offer";
 import { useInstructors, useLocations } from "@/lib/classes";
 import { CrossLocationBlock } from "@/components/checkout/cross-location-block";
 import { AddOnCheckout } from "@/components/checkout/add-on-checkout";
@@ -27,6 +30,7 @@ import { BillingDetailsPicker } from "@/components/checkout/billing-details-pick
 import { asksBillTo, billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
 import { usePartPaymentOptions } from "@/lib/open-purchases";
 import { useClientPackages } from "@/lib/use-client-packages";
+import { usePageRestored } from "@/lib/use-page-restored";
 import { tierEffectivePrice, type ApiWorkshopDetail, type ApiWorkshopTier } from "@/lib/workshops";
 import { isTrialPackage, type ApiClassPackage, type ApiPtPackage } from "@/lib/packages";
 import type { ApiCorporatePackage } from "@/lib/corporate";
@@ -95,6 +99,15 @@ function CheckoutContent() {
   const [selectedTier, setSelectedTier] = useState<ApiWorkshopTier | null>(null);
   const [loadingPkg, setLoadingPkg] = useState(true);
   const [pkgError, setPkgError] = useState<string | null>(null);
+  // The read itself failed: whether the item exists is not known, so the page
+  // offers it again (`attempt`) rather than calling it missing.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retryLoad = () => {
+    setLoadFailed(false);
+    setLoadingPkg(true);
+    setAttempt((n) => n + 1);
+  };
 
   const [promoInput, setPromoInput] = useState("");
   const [promoApplied, setPromoApplied] = useState<{ code: string; discountSgd: number; label: string } | null>(null);
@@ -103,6 +116,7 @@ function CheckoutContent() {
 
   const [redirecting, setRedirecting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  usePageRestored(() => setRedirecting(false));
 
   // Home studio (§12). Only an Unlimited Plan carries one. A member may hold
   // plans homed at different Locations (be/docs/adr/0010), so there is always a
@@ -133,6 +147,10 @@ function CheckoutContent() {
     ? locations?.find((l) => l.id === pickedLocationId) ?? null
     : null;
   const needsHomeStudio = isUnlimited && !chosenLocation;
+  const addOnOffered =
+    isUnlimited && offersCrossLocation(locations, chosenLocation?.id ?? null, crossLocation.rateSgd);
+  // Never kept ticked out of sight: a box no longer shown is one the member can't untick.
+  if (addOn && !addOnOffered) setAddOn(false);
 
   // The instructor an Instructor-Bound PT package's sessions will be with. Only
   // a bound package asks; an open one shows nothing and sends nothing, and the
@@ -166,8 +184,8 @@ function CheckoutContent() {
       if (!asMember) { setLoadingPkg(false); return; }
       getToken()
         .then(token => fetchApi(`/me/workshops/${workshopId}`, { headers: { Authorization: `Bearer ${token}` } }))
-        .then(r => r.json())
-        .then((data: ApiWorkshopDetail) => {
+        .then(r => readCheckoutItem<ApiWorkshopDetail>(r))
+        .then((data) => {
           if (!data?.id) { setPkgError("Workshop not found."); return; }
           setWorkshop(data);
           const fallback = data.tiers[0] ?? null;
@@ -175,7 +193,7 @@ function CheckoutContent() {
           if (!chosen) { setPkgError("Workshop has no tiers available."); return; }
           setSelectedTier(chosen);
         })
-        .catch(() => setPkgError("Could not load workshop details."))
+        .catch(() => setLoadFailed(true))
         .finally(() => setLoadingPkg(false));
       return;
     }
@@ -185,33 +203,33 @@ function CheckoutContent() {
     }
     if (packageKind === "corporate") {
       fetchApi("/public/corporate-packages")
-        .then(r => r.json())
-        .then((data: { corporate_packages?: ApiCorporatePackage[] }) => {
-          const found = data.corporate_packages?.find((p) => p.id === packageId);
+        .then(r => readCheckoutItem<{ corporate_packages?: ApiCorporatePackage[] }>(r))
+        .then((data) => {
+          const found = data?.corporate_packages?.find((p) => p.id === packageId);
           if (!found) setPkgError("Package not found.");
           else setPkg({ _kind: "corporate", ...found });
         })
-        .catch(() => setPkgError("Could not load package details."))
+        .catch(() => setLoadFailed(true))
         .finally(() => setLoadingPkg(false));
       return;
     }
     fetchApi("/public/packages")
-      .then(r => r.json())
-      .then((data: { class_packages?: ApiClassPackage[]; pt_packages?: ApiPtPackage[] }) => {
+      .then(r => readCheckoutItem<{ class_packages?: ApiClassPackage[]; pt_packages?: ApiPtPackage[] }>(r))
+      .then((data) => {
         const found: PackageInfo | undefined =
           packageKind === "class"
-            ? data.class_packages
+            ? data?.class_packages
                 ?.filter((p) => p.id === packageId)
                 .map((p) => ({ _kind: "class" as const, ...p }))[0]
-            : data.pt_packages
+            : data?.pt_packages
                 ?.filter((p) => p.id === packageId)
                 .map((p) => ({ _kind: "pt" as const, ...p }))[0];
         if (!found) setPkgError("Package not found.");
         else setPkg(found);
       })
-      .catch(() => setPkgError("Could not load package details."))
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoadingPkg(false));
-  }, [mode, packageId, packageKind, workshopId, tierId, sessionRead, asMember, getToken]);
+  }, [mode, packageId, packageKind, workshopId, tierId, sessionRead, asMember, getToken, attempt]);
 
   async function applyPromo() {
     const code = promoInput.trim();
@@ -365,6 +383,22 @@ function CheckoutContent() {
   // A signed-out workshop checkout never reads the workshop (members-only),
   // so it has no item yet: it falls through to the sign-in prompt below.
   const awaitingSignIn = mode === "workshop" && isLoaded && !isSignedIn;
+  if (!awaitingSignIn && loadFailed && !hasItem) {
+    return (
+      <CheckoutFrame centred>
+        <div role="alert" className="text-center">
+          <EmptyState
+            icon={AlertCircle}
+            title={mode === "workshop" ? "We couldn't load this workshop" : "We couldn't load this package"}
+            description="Please try again in a moment. You haven't been charged."
+          />
+          <button type="button" onClick={retryLoad} className={BTN_PRIMARY}>
+            Try again
+          </button>
+        </div>
+      </CheckoutFrame>
+    );
+  }
   if (!awaitingSignIn && (pkgError || !hasItem)) {
     return (
       <CheckoutFrame centred>
@@ -587,7 +621,8 @@ function CheckoutContent() {
                           <Avatar
                             name={ins.name}
                             photoUrl={ins.photo_url}
-                            className="h-10 w-10 bg-ink/[0.08] text-xs text-ink/60"
+                            photoOnly
+                            className="h-10 w-10 bg-ink/[0.08]"
                           />
                           <span className="min-w-0">
                             <span className="block text-sm font-medium text-ink">{ins.name}</span>
@@ -603,9 +638,10 @@ function CheckoutContent() {
               </div>
             )}
 
-            {/* Cross-Location Add-On — disabled until a studio is picked (§12).
-                Held back until the rate has loaded, so it never quotes S$0. */}
-            {isUnlimited && !packagesLoading && (
+            {/* Cross-Location Add-On — disabled until a studio is picked (§12),
+                and absent where the studio has no other location to add. Held
+                back until the rate has loaded, so it never quotes S$0. */}
+            {addOnOffered && !packagesLoading && (
               <CrossLocationBlock
                 rateSgd={crossLocation.rateSgd}
                 months={addOnMonths}
@@ -792,7 +828,8 @@ function CheckoutContent() {
             <PayButton
               onClick={() => handleProceed(payingNow, way)}
               busy={redirecting}
-              disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked}
+              // Not while a code is being checked: it would be charged without it.
+              disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked || promoLoading}
               label={
                 needsHomeStudio
                   ? "Choose your home studio to continue"
@@ -802,6 +839,8 @@ function CheckoutContent() {
                       ? billToPayLabel(billToStatus, false)!
                       : partBlocked
                       ? "Enter an amount to pay now"
+                      : promoLoading
+                      ? "Checking your promo code…"
                       : // A discount that clears the total skips Stripe entirely, so the
                         // button names the confirmation rather than a charge of nothing.
                         totalCents === 0

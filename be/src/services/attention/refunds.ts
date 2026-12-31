@@ -25,7 +25,10 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  *
  * The subject of the first two is the Purchase. The last's is the booking when
  * one place is left, and it links to the member's page opened on that Purchase;
- * with several it is the Workshop, and the row opens a list of the places.
+ * with several it is the Workshop, and the row opens a list of the places. A
+ * place paid for before the studio came to the platform has no Purchase until it
+ * is marked refunded, so its link names the booking, and its detail says the
+ * money goes back by hand.
  */
 const isAdmin = (ctx: AttentionContext) => ctx.role === 'admin'
 const href = (clientId: string, purchaseId: string) => `/admin/customers/${clientId}?purchase=${purchaseId}`
@@ -88,14 +91,17 @@ async function placesByWorkshop(ctx: AttentionContext): Promise<Map<string, Unre
   return byWorkshop
 }
 
+const byHand = (p: UnrefundedWorkshopPlace) => p.purchaseId === null
+const BY_HAND = 'give back by hand'
+
 const placeItem = (p: UnrefundedWorkshopPlace): ProviderItem => ({
   subjectId: p.bookingId,
   location: null,
   occurredAt: p.cancelledAt,
   title: `Refund owed: ${p.workshopName}`,
   lineTitle: p.clientName,
-  detail: joinParts(p.clientName, formatMoney(p.amountSgd)),
-  href: href(p.clientId, p.purchaseId),
+  detail: joinParts(p.clientName, formatMoney(p.amountSgd), byHand(p) && BY_HAND),
+  href: p.purchaseId ? href(p.clientId, p.purchaseId) : `/admin/customers/${p.clientId}?booking=${p.bookingId}`,
 })
 
 function workshopItem(workshopId: string, places: UnrefundedWorkshopPlace[]): ProviderItem {
@@ -106,7 +112,11 @@ function workshopItem(workshopId: string, places: UnrefundedWorkshopPlace[]): Pr
     location: null,
     occurredAt: first.cancelledAt,
     title: `Refunds owed: ${first.workshopName}`,
-    detail: joinParts(`${places.length} places`, formatMoney(places.reduce((sum, p) => sum + Number(p.amountSgd), 0))),
+    detail: joinParts(
+      `${places.length} places`,
+      formatMoney(places.reduce((sum, p) => sum + Number(p.amountSgd), 0)),
+      places.every(byHand) && BY_HAND,
+    ),
     href: null,
     lines: places.length,
   }
@@ -125,8 +135,13 @@ export const workshopCancelledUnrefunded: AttentionProvider = {
     [...(await placesByWorkshop(ctx))].slice(0, limit).map(([workshopId, places]) => workshopItem(workshopId, places)),
   lines: async (ctx, workshopId, limit) => {
     const places = (await placesByWorkshop(ctx)).get(workshopId) ?? []
-    // Under the Workshop's name each row is a member, so the detail is the amount alone.
-    return { count: places.length, items: places.slice(0, limit).map(p => ({ ...placeItem(p), detail: formatMoney(p.amountSgd) })) }
+    // Under the Workshop's name each row is a member, so the detail leaves their name out.
+    return {
+      count: places.length,
+      items: places
+        .slice(0, limit)
+        .map(p => ({ ...placeItem(p), detail: joinParts(formatMoney(p.amountSgd), byHand(p) && BY_HAND) })),
+    }
   },
   seeAllHref: () => null,
 }

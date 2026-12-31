@@ -9,7 +9,7 @@ import {
   readRememberedEntity,
   rememberEntity,
   resolveEntity,
-  showEntityButtons,
+  showEntityFilter,
   showEntityDropdown,
   type PublicEntity,
 } from "./entities.ts";
@@ -52,10 +52,10 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 test("CAT-27 the Entity buttons show for two or more Entities and never for one or none", () => {
-  assert.equal(showEntityButtons([]), false);
-  assert.equal(showEntityButtons([yoga]), false);
-  assert.equal(showEntityButtons([yoga, pilates]), true);
-  assert.equal(showEntityButtons([yoga, pilates, barre]), true);
+  assert.equal(showEntityFilter([]), false);
+  assert.equal(showEntityFilter([yoga]), false);
+  assert.equal(showEntityFilter([yoga, pilates]), true);
+  assert.equal(showEntityFilter([yoga, pilates, barre]), true);
 });
 
 test("CAT-28 the schedule opens on the first Entity on a first visit, and on the remembered one after", () => {

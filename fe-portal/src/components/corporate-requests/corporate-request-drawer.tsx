@@ -31,6 +31,7 @@ export function CorporateRequestDrawer({
   onAttended,
   onClose,
   busy,
+  error,
 }: {
   request: CorporateRequest;
   onSchedule: () => void;
@@ -38,6 +39,8 @@ export function CorporateRequestDrawer({
   onAttended: () => void;
   onClose: () => void;
   busy?: boolean;
+  /** Why the last action on this request was refused. */
+  error?: string | null;
 }) {
   const timezone = useStudioZone();
   const { client, package: pkg, session } = request;
@@ -105,6 +108,11 @@ export function CorporateRequestDrawer({
             </Badge>
           </Row>
         </dl>
+        {error && (
+          <div role="alert" className="mt-6 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
+            {error}
+          </div>
+        )}
         {request.status === "pending" && (
           <div className="mt-6 flex flex-wrap gap-2">
             <Button onClick={onSchedule} disabled={busy}>

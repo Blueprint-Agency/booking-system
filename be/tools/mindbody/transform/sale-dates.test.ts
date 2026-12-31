@@ -92,7 +92,7 @@ async function adas(more: More, edit: (c: Record<string, any>) => void = () => {
 }
 
 test('FIN-108 a renewal paid for ahead is dated on the day it was sold, and waits with the same clock', async () => {
-  const { live, ada, expected, preflight } = await adas({
+  const { archive, live, ada, expected, preflight } = await adas({
     sales: [sale('9100', day(2026, 3, 5), 400)],
     optionSales: [bought(day(2026, 12, 1), 400)],
     holdings: [holding(day(2026, 12, 1), 400)],
@@ -100,8 +100,9 @@ test('FIN-108 a renewal paid for ahead is dated on the day it was sold, and wait
   assert.equal(ada.length, 1, 'its sale is not history as well')
   assert.equal(live[0]!.purchased_at, at(2026, 3, 5))
   assert.deepEqual([live[0]!.expires_at, live[0]!.validity_days, live[0]!.credits_or_sessions_remaining], [null, 120, 20], 'Dormant, its whole validity to come')
-  // A live package has no Purchase, whatever its sale says.
-  assert.equal(live[0]!.purchase_id, null)
+  // A live package has its sale's Purchase, dated as it is, as a past one does.
+  const purchase = archive.rows.purchases!.find(p => p.id === live[0]!.purchase_id)
+  assert.deepEqual([purchase?.source_sale_id, purchase?.total_sgd, purchase?.created_at], ['9100', '400.00', at(2026, 3, 5)])
   assert.equal(expected.revenueByMonth['2026-03'], 40000)
   assert.deepEqual(preflight.sales.problems, [])
 })
@@ -137,7 +138,8 @@ test('a sale paid two ways is one live package, and no part of it is history as 
   })
   assert.equal(ada.length, 1)
   assert.deepEqual([live[0]!.amount_paid_sgd, live[0]!.purchased_at], ['400.00', at(2026, 4, 3)])
-  assert.equal(archive.rows.purchases!.filter(p => p.source_sale_id === '9100').length, 0)
+  // One Purchase, the live package's own: no part of the sale has a second.
+  assert.deepEqual(archive.rows.purchases!.filter(p => p.source_sale_id === '9100').map(p => p.id), [live[0]!.purchase_id])
   assert.equal(expected.revenueByMonth['2026-04'], 40000, 'counted once')
 })
 
@@ -210,7 +212,8 @@ test('a live plan the report leaves out goes to the member its sale names, where
   const seat = { ...reports.roster.find(r => r.date.year === 2090 && r.clientId === JANE)!, clientId: ADA, status: 'Reserved' }
   const { live, archive, ids } = await adas({
     sales: [sale('9100', day(2026, 8, 5), 400)],
-    optionSales: [bought(day(2026, 9, 1), 400)],
+    // Mindbody's register has already taken off the class she is booked on.
+    optionSales: [bought(day(2026, 9, 1), 400, { remaining: { unlimited: false, count: 19 } })],
     holdings: [],
     members: [twin],
     roster: [seat],

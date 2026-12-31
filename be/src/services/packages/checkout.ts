@@ -206,6 +206,7 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
         tenantId,
         pkg.kind,
         pkg.durationMonths,
+        locationId,
       )
     }
 
@@ -280,7 +281,7 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
     if (pkg.isTrial) {
       await assertTrialEligible(tenantId, clientId, pkg.entityId, trialTypeOf({ kind: 'pt', sessionType: pkg.sessionType }))
     }
-    if (input.crossLocationAddOn) await priceCrossLocationForNewPlan(tenantId, 'pt', null)
+    if (input.crossLocationAddOn) await priceCrossLocationForNewPlan(tenantId, 'pt', null, null)
 
     const promos = await listActivePromotionsFor(tenantId, 'pt_package', [pkg.id])
     const eff = bestPrice(pkg.priceSgd, promos[pkg.id] ?? [])

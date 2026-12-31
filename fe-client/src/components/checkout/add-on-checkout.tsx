@@ -14,6 +14,7 @@ import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/onl
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { useLocations } from "@/lib/classes";
 import { useClientPackages, type LivePackage } from "@/lib/use-client-packages";
+import { usePageRestored } from "@/lib/use-page-restored";
 import { addMonthsUtc, roundsUpAPartMonth, wholeDaysUtc } from "@/lib/add-on-months";
 import { CrossLocationBlock, type AddOnDisabledReason } from "./cross-location-block";
 import { PayButton, StripeFootnote } from "./pay-button";
@@ -74,6 +75,7 @@ export function AddOnCheckout({ planId }: { planId: string | null }) {
   const [loadingQuote, setLoadingQuote] = useState(Boolean(planId));
   const [error, setError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
+  usePageRestored(() => setRedirecting(false));
   // Who the Add-On is billed to: one of the member's Billing details.
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null);
   const [billToStatus, setBillToStatus] = useState<BillToStatus>("loading");

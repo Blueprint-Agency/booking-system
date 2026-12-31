@@ -8,6 +8,9 @@ import { MIN_PASSWORD_LENGTH } from "./password.ts";
  * (`{ error }`, from registration and the member routes). The session hook's
  * `client_blocked` comes back as a Better Auth `message`.
  *
+ * A body its validation refuses comes back as `{ success, error }` with the
+ * validator's own object as `error`: only the email is worth naming there.
+ *
  * Pure, so it is testable without a browser. A code it does not know gets the
  * backend's own sentence when the refusal carries one (`{ error, message }`,
  * such as a phone that is not a phone number), and otherwise the caller's
@@ -15,16 +18,25 @@ import { MIN_PASSWORD_LENGTH } from "./password.ts";
  * `internal_error`.
  */
 export type MemberAuthError =
-  | { status?: number; code?: string; message?: string; error?: string }
+  | { status?: number; code?: string; message?: string; error?: unknown }
   | null
   | undefined;
+
+/** Did the backend's validation refuse the email? */
+function refusedEmail(error: unknown): boolean {
+  const issues = error && typeof error === "object" ? (error as { issues?: unknown }).issues : null;
+  return Array.isArray(issues) && issues.some((i: { path?: unknown } | null) => Array.isArray(i?.path) && i.path[0] === "email");
+}
 
 export function memberAuthMessage(error: MemberAuthError, fallback: string): string {
   if (!error) return fallback;
   if (error.status === 429) return "Too many attempts. Wait a minute, then try again.";
 
-  const reason = (error.error ?? error.code ?? error.message ?? "").toLowerCase();
+  const code = typeof error.error === "string" ? error.error : null;
+  const reason = refusedEmail(error.error) ? "invalid_email" : (code ?? error.code ?? error.message ?? "").toLowerCase();
   switch (reason) {
+    case "invalid_email":
+      return "Please enter a valid email.";
     case "client_blocked":
       return "This account can't sign in here. Please contact the studio.";
     case "invalid_otp":
@@ -52,6 +64,6 @@ export function memberAuthMessage(error: MemberAuthError, fallback: string): str
     case "invalid_token":
       return "This link has expired or was already used. Ask for a new link.";
     default:
-      return error.error && error.message ? error.message : fallback;
+      return code && error.message ? error.message : fallback;
   }
 }

@@ -27,7 +27,7 @@
  * sale never settled. It closes as **abandoned** rather than refunded — money
  * that was never revenue must not be subtracted from Net as though it had been.
  */
-import { and, count, eq, gt, inArray, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, count, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction, withTenant } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { isRetryableAbort } from '../../db/retryable-abort'
@@ -70,6 +70,7 @@ import {
   type RefundProgress,
 } from './balance'
 import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
+import { isRefundedInFull } from './payment-methods'
 import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
   markPurchaseAbandoned,
@@ -239,9 +240,17 @@ export async function refundStatesFor(
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
       amountSgd: paidElsewhere ? elsewhereSgd : lessParts(r.amountPaidSgd, h),
-      // An old sale's total never had an Add-On in it: the one on the plan came after.
+      // An old sale's total says whether the Add-On was in it: one no more than the plan's price had none.
+      // Not compared with the Add-On's own amount, which staff may have corrected since.
       addOnIncluded:
-        r.crossLocationPaidSgd == null ? null : !separateAddOns.has(r.id) && !(paidElsewhere && r.purchaseId !== null),
+        r.crossLocationPaidSgd == null
+          ? null
+          : !separateAddOns.has(r.id) &&
+            !(
+              paidElsewhere &&
+              r.purchaseTotalSgd !== null &&
+              toCents(r.purchaseTotalSgd) <= toCents(r.packagePaidSgd)
+            ),
       upcomingBookingCount: upcoming.get(r.id) ?? 0,
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
       byHand: paidElsewhere || (h?.byHand ?? false),
@@ -587,15 +596,18 @@ export async function issueRefund(args: {
   const state = (await refundStatesFor(args.tenantId, args.clientId))[args.clientPackageId]
   const count = state?.attendedCount ?? 0
 
-  if (pkg.complimentary && pkg.purchaseId) {
-    return refundWithNoPayment({ ...args, purchaseId: pkg.purchaseId, attendedCount: count, paidElsewhereSgd: null })
+  const { purchaseId } = pkg
+  const target = { targetTable: 'client_packages', targetId: args.clientPackageId } as const
+  if (pkg.complimentary && purchaseId) {
+    return refundWithNoPayment({ ...args, ...target, attendedCount: count, paidElsewhere: false, sale: async () => purchaseId })
   }
   if (state?.paidElsewhere) {
     return refundWithNoPayment({
       ...args,
-      purchaseId: pkg.purchaseId,
+      ...target,
       attendedCount: count,
-      paidElsewhereSgd: state.amountSgd,
+      paidElsewhere: true,
+      sale: async () => purchaseId ?? openImportedPurchase({ ...args, totalSgd: state.amountSgd }),
     })
   }
 
@@ -611,35 +623,35 @@ export async function issueRefund(args: {
 }
 
 /**
- * The Refund of a package with no payment here behind it. Nobody is asked for
- * money, and the rest is the Refund's own unwind: the package is Voided, what it
- * had booked is cancelled, the sale and any Receipt read refunded. The audit row
- * commits with it. Two packages are refunded this way:
+ * The Refund of a sale with no payment here behind it. Nobody is asked for
+ * money, and the rest is the Refund's own unwind: the package is Voided and what
+ * it had booked cancelled, or the workshop place given up; the sale and any
+ * Receipt read refunded. The audit row commits with it. Refunded this way:
  *  - a gift staff added (`packages/staff-sale.ts`): a S$0 sale, so nothing goes back;
- *  - one paid for before the studio came to the platform (`paidElsewhereSgd`):
- *    the admin gives the money back themselves, and Finance dates it off the
- *    Purchase, as it does a sale imported already returned.
+ *  - a package or a workshop place paid for before the studio came to the
+ *    platform (`paidElsewhere`): the admin gives the money back themselves, and
+ *    Finance dates it off the Purchase, as it does a sale imported already returned.
  */
 async function refundWithNoPayment(args: {
   tenantId: string
-  clientId: string
-  clientPackageId: string
-  /** Null on a package imported while still live, which came with no Purchase. */
-  purchaseId: string | null
+  targetTable: 'client_packages' | 'bookings'
+  targetId: string
+  /** The Purchase to refund, opened first for an import that came with none. Runs in the unwind's transaction. */
+  sale: () => Promise<string>
   reason: string
   actorStaffId: string
   attendedCount: number
-  paidElsewhereSgd: string | null
+  paidElsewhere: boolean
 }): Promise<IssuedPurchaseRefund> {
-  const { tenantId, attendedCount, paidElsewhereSgd } = args
+  const { tenantId, attendedCount, paidElsewhere } = args
   const override = !isUntouched(attendedCount)
   const purchaseId = await retryingTransaction('Refund unwind', async tx => {
-    const purchaseId = args.purchaseId ?? (await openImportedPurchase({ ...args, totalSgd: paidElsewhereSgd ?? '0.00' }))
+    const purchaseId = await args.sale()
     // Held, so a second press waits here and then finds it done.
     const purchase = await purchaseById(tenantId, purchaseId, { lock: true })
     if (purchase?.status !== 'paid') throw new ConflictError('already_refunded')
     await unwindPurchase(tx, tenantId, purchaseId, true)
-    if (paidElsewhereSgd !== null) {
+    if (paidElsewhere) {
       await tx
         .update(purchases)
         .set({ refundedAt: new Date() })
@@ -650,8 +662,8 @@ async function refundWithNoPayment(args: {
       actorStaffId: args.actorStaffId,
       actorType: 'staff',
       action: 'purchase_refunded',
-      targetTable: 'client_packages',
-      targetId: args.clientPackageId,
+      targetTable: args.targetTable,
+      targetId: args.targetId,
       payload: { reason: args.reason, override, attendedCount, purchaseId, paymentIntentIds: [], complete: true },
     })
     return purchaseId
@@ -662,7 +674,7 @@ async function refundWithNoPayment(args: {
     paymentCount: 0,
     requestedCount: 0,
     complete: true,
-    byHand: paidElsewhereSgd !== null,
+    byHand: paidElsewhere,
     attendedCount,
     override,
   }
@@ -711,6 +723,36 @@ async function openImportedPurchase(args: {
   return purchase!.id
 }
 
+/** The same for an imported workshop place, whose booking is the sale: at its amount, on the day it was sold. */
+async function openImportedPlacePurchase(tenantId: string, bookingId: string): Promise<string> {
+  const mine = and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId))
+  // Held, so two presses at once open one Purchase between them.
+  const [place] = await db.select().from(bookings).where(mine).limit(1).for('update')
+  if (!place) throw new NotFoundError('workshop_booking_not_found')
+  if (place.purchaseId) return place.purchaseId
+  const [workshop] = await db
+    .select({ name: workshops.name })
+    .from(workshops)
+    .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, place.workshopId!)))
+  const [purchase] = await db
+    .insert(purchases)
+    .values({
+      tenantId,
+      clientId: place.clientId,
+      kind: 'workshop',
+      totalSgd: place.amountPaidSgd!,
+      amountPaidSgd: '0.00',
+      status: 'paid',
+      settledAt: place.bookedAt,
+      createdAt: place.bookedAt,
+      sourceSaleId: place.id,
+      metadata: { item_name: workshop?.name ?? 'Workshop' },
+    })
+    .returning({ id: purchases.id })
+  await db.update(bookings).set({ purchaseId: purchase!.id }).where(mine)
+  return purchase!.id
+}
+
 /** What is sold with neither a package nor a booking of its own to refund it from. */
 export const SALE_KINDS = ['merch', 'corporate_package', 'cross_location_add_on'] as const satisfies readonly PurchaseRow['kind'][]
 export const isSaleKind = (kind: PurchaseRow['kind']): boolean => (SALE_KINDS as readonly string[]).includes(kind)
@@ -749,7 +791,8 @@ export async function issueSaleRefund(args: {
  * computed straight off the one booking rather than via `refundStatesFor`.
  *
  * Listed: every `confirmed` booking, and every booking cancelled **without its
- * money going back** whose Purchase still holds some — which is what
+ * money going back** whose Purchase still holds some, or that was paid for
+ * before the studio came to the platform (`placePaidElsewhere`) — which is what
  * cancelling a Workshop leaves behind. The Workshop's cancel refunds nobody, so
  * this card is where the admin returns each member's money; hiding the row the
  * moment the Workshop was cancelled left the provider's dashboard as the only
@@ -760,8 +803,10 @@ export async function issueSaleRefund(args: {
  */
 export interface WorkshopPurchase {
   bookingId: string
-  /** The Purchase that paid for it, which the bell links to; null for a free place. */
+  /** The Purchase that paid for it, which the bell links to; null on an imported place, and on an old free one. */
   purchaseId: string | null
+  /** Paid for before the studio came to the platform — see `RefundState`. */
+  paidElsewhere: boolean
   workshopName: string
   tierName: string | null
   amountPaidSgd: string
@@ -783,8 +828,17 @@ export interface WorkshopPurchase {
   byHand: boolean
 }
 
-/** A cancelled place whose Purchase still holds money: never refunded (`n_a`), or refunded and the refund failed. */
-const cancelledHoldingMoney = () => and(eq(bookings.state, 'cancelled'), gt(purchases.amountPaidSgd, '0'))
+/**
+ * A workshop place imported with what was paid for it and no Purchase: the
+ * studio took that money before it came to the platform, so the admin gives it
+ * back themselves and marks it refunded, which opens the Purchase
+ * (`openImportedPlacePurchase`) and ends this. Every paid place sold here has one.
+ */
+const placePaidElsewhere = () => and(isNull(bookings.purchaseId), gt(bookings.amountPaidSgd, '0'))
+
+/** A cancelled place the studio still holds the money of: never refunded (`n_a`), or refunded and the refund failed. */
+const cancelledHoldingMoney = () =>
+  and(eq(bookings.state, 'cancelled'), or(gt(purchases.amountPaidSgd, '0'), placePaidElsewhere()))
 
 /**
  * A place in a cancelled Workshop that nobody has refunded. Not one whose refund
@@ -799,7 +853,8 @@ const cancelledAndUnrefunded = () => and(cancelledHoldingMoney(), eq(bookings.re
  */
 export interface UnrefundedWorkshopPlace {
   bookingId: string
-  purchaseId: string
+  /** Null on a place paid for before the studio came to the platform, which the admin refunds by hand. */
+  purchaseId: string | null
   clientId: string
   clientName: string
   workshopId: string
@@ -833,7 +888,7 @@ export async function countUnrefundedWorkshopPlaces(tenantId: string, extra?: SQ
     .select({ n: count() })
     .from(bookings)
     .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
-    .innerJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .leftJoin(purchases,eq(purchases.id, bookings.purchaseId))
     .innerJoin(clients, eq(clients.id, bookings.clientId))
     .where(unrefundedPlaceWhere(tenantId, extra))
   return Number(row?.n ?? 0)
@@ -851,13 +906,13 @@ export async function listUnrefundedWorkshopPlaces(
       clientName: clients.name,
       workshopId: workshops.id,
       workshopName: workshops.name,
-      amountSgd: purchases.amountPaidSgd,
+      amountSgd: sql<string>`coalesce(${purchases.amountPaidSgd}, ${bookings.amountPaidSgd})`,
       cancelledAt: bookings.cancelledAt,
       bookedAt: bookings.bookedAt,
     })
     .from(bookings)
     .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
-    .innerJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .leftJoin(purchases,eq(purchases.id, bookings.purchaseId))
     .innerJoin(clients, eq(clients.id, bookings.clientId))
     .where(unrefundedPlaceWhere(tenantId, extra))
   const held = await heldPaymentsFor(tenantId, rows.map(r => r.purchaseId))
@@ -868,7 +923,7 @@ export async function listUnrefundedWorkshopPlaces(
     clientName: r.clientName,
     workshopId: r.workshopId,
     workshopName: r.workshopName,
-    amountSgd: lessParts(r.amountSgd, held.get(r.purchaseId)),
+    amountSgd: lessParts(r.amountSgd, r.purchaseId ? held.get(r.purchaseId) : undefined),
     cancelledAt: r.cancelledAt ?? r.bookedAt,
   }))
 }
@@ -938,11 +993,13 @@ export async function listWorkshopPurchases(
   return rows.map(r => {
     const count = r.checkInState === 'attended' || r.checkInState === 'no_show' ? 1 : 0
     const h = r.purchaseId ? held.get(r.purchaseId) : undefined
+    const paidElsewhere = r.purchaseId === null && holdsMoney(r.amountPaidSgd)
     return {
       paymentCount: h?.count ?? 0,
       progress: h?.progress ?? 'none',
-      refundAmountSgd: lessParts(r.purchasePaidSgd, h),
-      byHand: h?.byHand ?? false,
+      refundAmountSgd: lessParts(paidElsewhere ? r.amountPaidSgd : r.purchasePaidSgd, h),
+      paidElsewhere,
+      byHand: paidElsewhere || (h?.byHand ?? false),
       promoCode: (r.purchaseId && promos.get(r.purchaseId)) || null,
       bookingId: r.bookingId,
       purchaseId: r.purchaseId,
@@ -952,7 +1009,7 @@ export async function listWorkshopPurchases(
       listPriceSgd: r.listPriceSgd ?? '0.00',
       purchasedAt: r.purchasedAt,
       cancelled: r.state === 'cancelled',
-      refundable: holdsMoney(r.purchasePaidSgd),
+      refundable: holdsMoney(r.purchasePaidSgd) || paidElsewhere,
       refundNotice: attendedNotice(count, r.tierId ? sinceByTier.get(r.tierId) ?? null : null, timezone),
     }
   })
@@ -963,7 +1020,9 @@ export async function listWorkshopPurchases(
  * `issueRefund`, aimed at a booking instead of a `client_packages` row since a
  * workshop purchase has none. Calls the provider and returns; `unwindRefund`
  * (already workshop-aware) does the rest, so this button and a dashboard refund
- * are indistinguishable by construction, same as for packages.
+ * are indistinguishable by construction, same as for packages. A place paid for
+ * before the studio came to the platform is marked refunded at once, as such a
+ * package is.
  */
 export async function issueWorkshopRefund(args: {
   tenantId: string
@@ -976,6 +1035,7 @@ export async function issueWorkshopRefund(args: {
     .select({
       id: bookings.id,
       purchaseId: bookings.purchaseId,
+      amountPaidSgd: bookings.amountPaidSgd,
       checkInState: bookings.checkInState,
     })
     .from(bookings)
@@ -991,6 +1051,17 @@ export async function issueWorkshopRefund(args: {
   if (!booking) throw new NotFoundError('workshop_booking_not_found')
 
   const count = booking.checkInState === 'attended' || booking.checkInState === 'no_show' ? 1 : 0
+
+  if (booking.purchaseId === null && holdsMoney(booking.amountPaidSgd)) {
+    return refundWithNoPayment({
+      ...args,
+      targetTable: 'bookings',
+      targetId: booking.id,
+      attendedCount: count,
+      paidElsewhere: true,
+      sale: () => openImportedPlacePurchase(args.tenantId, booking.id),
+    })
+  }
 
   return refundPurchaseAndAudit({
     tenantId: args.tenantId,
@@ -1037,6 +1108,31 @@ export async function refundAtProvider(
       { idempotencyKey: `refund:${paymentIntentId}${undone > 0 ? `:${undone}` : ''}` },
     ),
   )
+}
+
+/**
+ * When the provider returned a payment it has just refused to refund as
+ * `charge_already_refunded`, or null where the refusal was for anything else,
+ * or the charge itself does not say all of it went back.
+ */
+async function alreadyReturnedAt(tenantId: string, payment: PurchasePayment, refusal: unknown): Promise<Date | null> {
+  if ((refusal as { code?: unknown } | null)?.code !== 'charge_already_refunded') return null
+  try {
+    const stripe = await stripeForProviderAccount(tenantId, payment.providerAccountId)
+    const intent = await outbound('stripe', 'paymentIntents.retrieve', () =>
+      stripe.paymentIntents.retrieve(payment.paymentIntentId, { expand: ['latest_charge.refunds'] }),
+    )
+    const charge = intent.latest_charge
+    if (typeof charge !== 'object' || charge === null || !isRefundedInFull(charge)) return null
+    const last = Math.max(0, ...(charge.refunds?.data ?? []).map(r => r.created))
+    return last > 0 ? new Date(last * 1000) : new Date()
+  } catch (err) {
+    reportError(err, 'could not confirm a payment the provider says is already refunded', {
+      scope: 'refunds',
+      paymentIntentId: payment.paymentIntentId,
+    })
+    return null
+  }
 }
 
 /**
@@ -1101,6 +1197,11 @@ async function returnEveryPayment(
   // second payment would leave the first already returned — a Refund half-done
   // on purpose. The admin is told where it can be issued instead.
   if (toReturn.some(p => p.provider === 'stripe' && p.providerAccountId == null)) throw paymentOnPlatformAccount()
+  // The same for one on an account the studio has replaced, or when it has none:
+  // asking for each payment's client is asking whether it can be reached.
+  for (const p of toReturn) {
+    if (!takenByStudio(p.provider)) await stripeForProviderAccount(tenantId, p.providerAccountId)
+  }
 
   // Nor can one whose Dispute is open, which the provider refuses to refund: the
   // bank is already deciding who has it. An inquiry (`warning_…`) is not that yet,
@@ -1124,6 +1225,15 @@ async function returnEveryPayment(
     try {
       await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId, payment.refundReversals.length)
     } catch (err) {
+      // Back already, by a refund whose `charge.refunded` never reached us: no
+      // other will come, so what it would have run runs now (RFD-79).
+      const returnedAt = await alreadyReturnedAt(tenantId, payment, err)
+      if (returnedAt) {
+        await stampRefundRequested(tenantId, payment.paymentIntentId)
+        await unwindRefundForTenant(payment.paymentIntentId, { at: returnedAt })
+        paymentIntentIds.push(payment.paymentIntentId)
+        continue
+      }
       if (alreadyAsked + paymentIntentIds.length === 0) throw err
       reportError(err, 'refund stopped part-way — some payments returned, some not', {
         scope: 'refunds',
@@ -1179,6 +1289,10 @@ async function refundPurchaseAndAudit(args: {
   // end — it creates no client-package row at all, so it cannot be named here.
   if (!args.purchaseId) throw new BadRequestError('purchase_not_refundable')
 
+  // Held before any payment is stamped, the order `unwindPayment` takes them in:
+  // the first card's `charge.refunded` can land while the second is being asked
+  // for, and waits here rather than deadlocking with it (RFD-88).
+  await purchaseById(args.tenantId, args.purchaseId, { lock: true })
   const payments = await paymentsForPurchase(args.tenantId, args.purchaseId)
   const held = heldPayments(payments)
   if (held.length === 0) {

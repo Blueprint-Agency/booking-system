@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNull, lt, ne } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, lt, ne } from 'drizzle-orm'
 import { db } from '../../db'
 import { corporateRequests, corporateSessions } from '../../db/schema/schedule'
 import { locations } from '../../db/schema/catalog'
@@ -220,6 +220,18 @@ export async function cancelCorporateSession(
   staffId: string,
 ): Promise<CorporateSessionRow | null> {
   return db.transaction(async tx => {
+    // Its request first, the order a request's own cancel takes the two in, so
+    // the two cancels wait on each other rather than deadlock.
+    const requestId = tx
+      .select({ id: corporateSessions.corporateRequestId })
+      .from(corporateSessions)
+      .where(and(eq(corporateSessions.tenantId, tenantId), eq(corporateSessions.id, id)))
+    await tx
+      .select({ id: corporateRequests.id })
+      .from(corporateRequests)
+      .where(and(eq(corporateRequests.tenantId, tenantId), inArray(corporateRequests.id, requestId)))
+      .for('update')
+
     const now = new Date()
     const rows = await tx
       .update(corporateSessions)

@@ -18,12 +18,13 @@ import {
   bookingCancelLine,
   canCancelClass,
   cancelledStanding,
+  CHECKED_IN_CANCEL_LINE,
   CLASSPASS_CANCEL_LINE,
   memberCanCancel,
 } from "@/lib/cancellation-copy";
 import { classLength } from "@/lib/class-detail";
 import { fetchPublicClass, type ApiClassDetail } from "@/lib/classes";
-import { credits } from "@/lib/package-picker";
+import { paidWithText } from "@/lib/package-picker";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { cn } from "@/lib/utils";
@@ -91,10 +92,12 @@ export function BookedClassOverlay({
 
   const cancelled = b.state === "cancelled";
   const open = !cancelled && canCancelClass(b.starts_at);
-  // One booked on ClassPass is cancelled on ClassPass, not here.
+  // One booked on ClassPass is cancelled on ClassPass, not here, and one they
+  // are checked in to not at all.
   const cancellable = memberCanCancel(b);
   const live = !cancelled && (open || ongoing);
   const state = standing(b, ongoing);
+  const paidWith = paidWithText(b);
   const location = detail?.location ?? null;
   const supporting = detail?.supporting_instructors ?? [];
   const deadline = `${formatDate(tz, b.cancel_deadline)} · ${formatClassTime(tz, b.cancel_deadline)}`;
@@ -198,12 +201,18 @@ export function BookedClassOverlay({
                   {b.room.name}
                 </Fact>
               )}
-              <Fact icon={<Ticket />} label="Paid with">
-                <span className="tabular-nums">{b.was_unlimited ? "Unlimited" : credits(b.credits_used)}</span>
-              </Fact>
+              {paidWith && (
+                <Fact icon={<Ticket />} label="Paid with">
+                  <span className="tabular-nums">{paidWith}</span>
+                </Fact>
+              )}
               {open && (
                 <Fact icon={<Hourglass />} label="Cancellation">
-                  {cancellable ? bookingCancelLine(b, deadline) : CLASSPASS_CANCEL_LINE}
+                  {cancellable
+                    ? bookingCancelLine(b, deadline)
+                    : b.source === "classpass"
+                      ? CLASSPASS_CANCEL_LINE
+                      : CHECKED_IN_CANCEL_LINE}
                 </Fact>
               )}
               {cancelled && b.outcome_line && (

@@ -18,7 +18,7 @@ interface CancelPreview {
   creditBack: boolean
   /** They would come back to a package already over, and so can't be used. */
   packageEnded: boolean
-  /** Credits the booking spent — 0 on an Unlimited Plan. */
+  /** Credits the booking spent — 0 on an Unlimited Plan, and with no package recorded. */
   credits: number
   /** Paid for by an Unlimited Plan: nothing to return either way. */
   unlimited: boolean
