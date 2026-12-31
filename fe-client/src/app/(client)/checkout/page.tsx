@@ -821,7 +821,8 @@ function CheckoutContent() {
             <PayButton
               onClick={() => handleProceed(payingNow, way)}
               busy={redirecting}
-              disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked}
+              // Not while a code is being checked: it would be charged without it.
+              disabled={needsHomeStudio || needsInstructor || needsBillTo || partBlocked || promoLoading}
               label={
                 needsHomeStudio
                   ? "Choose your home studio to continue"
@@ -831,6 +832,8 @@ function CheckoutContent() {
                       ? billToPayLabel(billToStatus, false)!
                       : partBlocked
                       ? "Enter an amount to pay now"
+                      : promoLoading
+                      ? "Checking your promo code…"
                       : // A discount that clears the total skips Stripe entirely, so the
                         // button names the confirmation rather than a charge of nothing.
                         totalCents === 0
