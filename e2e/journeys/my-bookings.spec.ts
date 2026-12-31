@@ -9,7 +9,7 @@ import { signInMember, studio } from '../src/studio'
  * Nothing here changes a booking, so the holder's are the same on every visit.
  */
 
-test('ACC-02 each upcoming booking shows its own QR, and Cancel only where the member may still cancel', async ({ page }) => {
+test('ACC-02 each upcoming class and private session shows its own QR, a workshop its booking code alone, and Cancel only where the member may still cancel', async ({ page }) => {
   const { urls, catalogue, members } = studio()
   await signInMember(page, members.holder)
 
@@ -27,14 +27,17 @@ test('ACC-02 each upcoming booking shows its own QR, and Cancel only where the m
   await expect(classCard.getByRole('button', { name: 'Show QR code' })).toBeVisible()
   await expect(classCard.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
 
-  // Every kind, each with a QR of its own.
+  // Every kind: what is checked in has a QR of its own; a workshop is not, so
+  // it shows its booking code and nothing to scan.
   await page.goto(`${urls.client}/account/bookings`)
   const classAgain = card(page, catalogue.myBookingsClassType)
   const workshop = card(page, catalogue.workshopName)
   const session = card(page, '1-on-1 · Any class type')
-  for (const booking of [classAgain, workshop, session]) {
+  for (const booking of [classAgain, session]) {
     await expect(booking.getByRole('button', { name: 'Show QR code' })).toBeVisible()
   }
+  await expect(workshop.getByText(/^RT-[0-9A-Z]{6}$/)).toBeVisible()
+  await expect(workshop.getByRole('button', { name: 'Show QR code' })).toHaveCount(0)
 
   // A class and a private session a week away may still be cancelled; a
   // workshop place is the studio's to change, never the member's.

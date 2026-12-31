@@ -12,7 +12,7 @@ export const TEST_ADDRESS = { line1: '1 Test Street', city: 'Singapore', postcod
 
 /**
  * The id of a set of Billing details the signed-in member is billed to, which
- * every member purchase names: their default where they have saved
+ * every member purchase but a trial must name: their default where they have saved
  * some, otherwise one saved now through their own route, under their own name
  * and `TEST_ADDRESS`, which becomes their default.
  *

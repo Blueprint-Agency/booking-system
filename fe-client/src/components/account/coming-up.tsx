@@ -75,7 +75,7 @@ function workshopTicket(w: ApiWorkshopBooking): Ticket {
     starts_at: w.starts_at!,
     location: w.location?.name ?? null,
     instructor: null,
-    qr_token: w.qr_token,
+    qr_token: null,
     code: w.code,
     attended: w.check_in_state === "attended",
   };
@@ -129,7 +129,8 @@ function keyOf(next: Next): string {
 }
 
 /**
- * The ticket for the member's next booking, with its QR and (where the member
+ * The ticket for the member's next booking, with its QR (a workshop's has its
+ * booking code instead) and (where the member
  * may still cancel) its Cancel — the one component both the schedule and
  * "Your bookings" show.
  *

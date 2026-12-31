@@ -420,14 +420,16 @@ describe('the purchase confirmations carry the Receipt', { skip: integrationTest
     }
   })
 
-  test('INV-58 a workshop place\'s confirmation carries its Receipt beside the QR code, paid or free', async () => {
+  test('INV-58 a workshop place\'s confirmation carries its Receipt beside a link to the booking, paid or free', async () => {
     const paid = await workshop(one, '85.50')
     const zoe = await member(one)
     await pay(zoe, WORKSHOP, { workshop_id: paid.id, workshop_tier_id: paid.tierId })
     const { mail, receipt } = await carriesReceipt(zoe, one, 'workshop_purchase_confirmed')
     assert.equal(receipt.total_sgd, '85.50')
     assert.match(mail.text!, /Payment history[\s\S]*Visa •••• 4242/, `it says how it was paid: ${mail.text}`)
-    assert.ok(linksOf(mail).some(l => new URL(l).pathname === '/account/workshops'), 'the QR code is still linked')
+    assert.ok(linksOf(mail).some(l => new URL(l).pathname === '/account/workshops'), 'the booking is still linked')
+    // Workshops are not checked in, so nothing sends the member to look for a QR.
+    assert.doesNotMatch(mail.text!, /QR|check-in/i)
 
     const free = await workshop(two, '0.00')
     const sam = await member(two)

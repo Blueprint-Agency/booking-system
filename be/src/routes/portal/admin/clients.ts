@@ -411,6 +411,8 @@ function workshopPurchaseView(w: WorkshopPurchase) {
     list_price_sgd: w.listPriceSgd,
     purchased_at: w.purchasedAt,
     cancelled: w.cancelled,
+    refunded: w.refunded,
+    place_kept: w.placeKept,
     refundable: w.refundable,
     refund_notice: w.refundNotice,
     refund_payment_count: w.paymentCount,

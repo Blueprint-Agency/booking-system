@@ -28,6 +28,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
   let schema!: typeof import('../db/schema')
   let classTypesSvc!: typeof import('../services/catalog/class-types')
   let classPackagesSvc!: typeof import('../services/packages/class-packages')
+  let ptPackagesSvc!: typeof import('../services/packages/pt-packages')
   let purchaseSvc!: typeof import('../services/packages/purchase')
 
   type Studio = {
@@ -168,6 +169,56 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     return { classId, ...booked }
   }
 
+  let ptBookings = 0
+  /**
+   * A private session `startsIn` from now, taught by `teacher`, with the member's
+   * seat on it, paid from `clientPackageId` when given. A `partner` makes it a
+   * 2-on-1 whose requester pays both sessions, as scheduling a request writes it.
+   */
+  async function bookPtSession(
+    who: Member,
+    teacher: Staff,
+    startsIn: number,
+    { clientPackageId = null, partner }: { clientPackageId?: string | null; partner?: Member } = {},
+  ): Promise<{ bookingId: string; partnerBookingId?: string }> {
+    const startsAt = new Date(Date.now() + startsIn)
+    const [session] = await harness.db
+      .insert(schema.ptSessions)
+      .values({
+        tenantId: one.id,
+        instructorId: teacher.staffId,
+        locationId: one.locationId,
+        roomId: one.roomId,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + HOUR),
+        sessionType: partner ? '2on1' : '1on1',
+        capacityOnline: partner ? 2 : 1,
+        scheduledAt: new Date(),
+        scheduledByStaffId: adminAtOne.staffId,
+      })
+      .returning({ id: schema.ptSessions.id })
+    const seat = async (clientId: string, paid: { clientPackageId: string | null; creditsOrSessionsUsed: number }) => {
+      await harness.db.insert(schema.ptSessionClients).values({ tenantId: one.id, ptSessionId: session!.id, clientId })
+      const n = ++ptBookings
+      const [booking] = await harness.db
+        .insert(schema.bookings)
+        .values({
+          tenantId: one.id,
+          clientId,
+          kind: 'pt',
+          ptSessionId: session!.id,
+          ...paid,
+          qrToken: `pt-no-show-${n}-${run}`,
+          code: `RT-N${n}${run.slice(-4).toUpperCase()}`,
+        })
+        .returning({ id: schema.bookings.id })
+      return booking!.id
+    }
+    const bookingId = await seat(who.clientId, { clientPackageId, creditsOrSessionsUsed: partner ? 2 : 1 })
+    if (!partner) return { bookingId }
+    return { bookingId, partnerBookingId: await seat(partner.clientId, { clientPackageId: null, creditsOrSessionsUsed: 0 }) }
+  }
+
   async function reply(res: Response): Promise<Reply> {
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
@@ -252,6 +303,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     schema = await import('../db/schema')
     classTypesSvc = inTenantContext(await import('../services/catalog/class-types'))
     classPackagesSvc = inTenantContext(await import('../services/packages/class-packages'))
+    ptPackagesSvc = inTenantContext(await import('../services/packages/pt-packages'))
     purchaseSvc = inTenantContext(await import('../services/packages/purchase'))
 
     one = await studio(harness.tenants.one)
@@ -275,6 +327,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name = ${PACKAGE_NAME}`)
+    await harness.db.execute(sql`DELETE FROM pt_packages WHERE name = ${PACKAGE_NAME}`)
     await harness.db.execute(sql`DELETE FROM classes WHERE created_by_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM pt_sessions WHERE scheduled_by_staff_id IN (${staffIds})`)
     await harness.db.execute(sql`DELETE FROM workshop_tiers WHERE workshop_id IN (SELECT id FROM workshops WHERE name = ${WORKSHOP_NAME})`)
@@ -536,7 +589,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test("CHK-36 an instructor is refused a no-show, or its undo, on another instructor's class, even one they support, and a no-show on a private session or workshop, even their own", async () => {
+  test("CHK-36 an instructor is refused a no-show, or its undo, on another instructor's class, even one they support, on another's private session, and on any workshop", async () => {
     const eli = await member(one, 'Eli Theirs')
     const { bookingId, classId } = await bookStarted(eli, otherTeacherAtOne)
     await harness.db
@@ -559,22 +612,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     }
     assert.deepEqual(await snapshot(eli, bookingId), absent)
 
-    const startsAt = new Date(Date.now() - HOUR)
-    const [session] = await harness.db
-      .insert(schema.ptSessions)
-      .values({
-        tenantId: one.id,
-        instructorId: teacherAtOne.staffId,
-        locationId: one.locationId,
-        roomId: one.roomId,
-        startsAt,
-        endsAt: new Date(startsAt.getTime() + HOUR),
-        sessionType: '1on1',
-        capacityOnline: 1,
-        scheduledAt: new Date(),
-        scheduledByStaffId: adminAtOne.staffId,
-      })
-      .returning({ id: schema.ptSessions.id })
+    const theirs = await bookPtSession(eli, otherTeacherAtOne, -HOUR)
     const [workshop] = await harness.db
       .insert(schema.workshops)
       .values({ tenantId: one.id, name: WORKSHOP_NAME, locationId: one.locationId, createdByStaffId: adminAtOne.staffId })
@@ -583,38 +621,86 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
       .insert(schema.workshopTiers)
       .values({ tenantId: one.id, workshopId: workshop!.id, name: 'Full', regularPriceSgd: '80.00', ord: 1 })
       .returning({ id: schema.workshopTiers.id })
-    const held = await harness.db
+    const [place] = await harness.db
       .insert(schema.bookings)
-      .values([
-        {
-          tenantId: one.id,
-          clientId: eli.clientId,
-          kind: 'pt',
-          ptSessionId: session!.id,
-          creditsOrSessionsUsed: 1,
-          qrToken: `pt-no-show-${run}`,
-          code: `RT-N${run.slice(-5).toUpperCase()}`,
-        },
-        {
-          tenantId: one.id,
-          clientId: eli.clientId,
-          kind: 'workshop',
-          workshopId: workshop!.id,
-          workshopTierId: tier!.id,
-          creditsOrSessionsUsed: 0,
-          listPriceSgd: '80.00',
-          amountPaidSgd: '80.00',
-          qrToken: `workshop-no-show-${run}`,
-          code: `RT-M${run.slice(-5).toUpperCase()}`,
-        },
-      ])
-      .returning()
-    for (const booking of held) {
-      const res = await noShow(teacherAtOne, booking.id, 'instructor')
-      assert.equal(res.status, 403, `${booking.kind}: ${JSON.stringify(res.body)}`)
+      .values({
+        tenantId: one.id,
+        clientId: eli.clientId,
+        kind: 'workshop',
+        workshopId: workshop!.id,
+        workshopTierId: tier!.id,
+        creditsOrSessionsUsed: 0,
+        listPriceSgd: '80.00',
+        amountPaidSgd: '80.00',
+        qrToken: `workshop-no-show-${run}`,
+        code: `RT-M${run.slice(-5).toUpperCase()}`,
+      })
+      .returning({ id: schema.bookings.id })
+    for (const [kind, id] of [['pt', theirs.bookingId], ['workshop', place!.id]] as const) {
+      const res = await noShow(teacherAtOne, id, 'instructor')
+      assert.equal(res.status, 403, `${kind}: ${JSON.stringify(res.body)}`)
       assert.equal(res.body.error, 'not_your_session')
-      assert.equal((await bookingRow(booking.id)).state, 'confirmed')
+      assert.equal((await bookingRow(id)).state, 'confirmed')
     }
+
+    // Nor may they take back the no-show an Admin marked on that session.
+    assert.equal((await noShow(adminAtOne, theirs.bookingId)).status, 200)
+    const undo = await tick(teacherAtOne, theirs.bookingId, false, 'instructor')
+    assert.equal(undo.status, 403, JSON.stringify(undo.body))
+    assert.equal((await bookingRow(theirs.bookingId)).state, 'no_show')
+  })
+
+  test('CHK-40 an instructor marks a no-show on their own started private session and undoes it, as on a class, so its check-in can be finished without an admin', async () => {
+    const fay = await member(one, 'Fay Absent')
+    const early = await bookPtSession(fay, teacherAtOne, DAY)
+    const refused = await noShow(teacherAtOne, early.bookingId, 'instructor')
+    assert.equal(refused.status, 422, JSON.stringify(refused.body))
+    assert.equal(refused.body.error, 'session_not_started')
+
+    // Paid from a private-session package, on a 2-on-1 whose partner did come.
+    const gil = await member(one, 'Gil Partner')
+    const ptPackage = await ptPackagesSvc.createPtPackage(one.id, {
+      name: PACKAGE_NAME,
+      sessionType: '2on1',
+      numSessions: 10,
+      validityDays: 90,
+      priceSgd: '900.00',
+    })
+    const { clientPackageId } = await purchaseSvc.grantPackage(one.id, {
+      clientId: fay.clientId,
+      purchaseId: null,
+      amountSgd: '900.00',
+      packageKind: 'pt',
+      packageId: ptPackage.id,
+    })
+    const paying: Member = { ...fay, clientPackageId }
+    const { bookingId, partnerBookingId } = await bookPtSession(fay, teacherAtOne, -HOUR, { clientPackageId, partner: gil })
+    assert.equal((await tick(teacherAtOne, bookingId, true, 'instructor')).status, 200)
+    const attended = await noShow(teacherAtOne, bookingId, 'instructor')
+    assert.equal(attended.status, 409, JSON.stringify(attended.body))
+    assert.equal(attended.body.error, 'booking_attended')
+    assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+
+    const sessionsLeft = await creditsLeft(paying)
+    const marked = await noShow(teacherAtOne, bookingId, 'instructor')
+    assert.equal(marked.status, 200, JSON.stringify(marked.body))
+    let row = await bookingRow(bookingId)
+    assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['no_show', 'no_show', 'forfeited'])
+    assert.equal((await cancellationsOf(bookingId)).length, 0)
+    assert.equal(await creditsLeft(paying), sessionsLeft, 'nothing is returned')
+    const moved = await harness.db.select().from(schema.creditMovements).where(eq(schema.creditMovements.bookingId, bookingId))
+    assert.deepEqual(
+      moved.map(m => [m.cause, m.delta, m.actor, m.actedByStaffId]),
+      [['no_show', 0, 'staff', teacherAtOne.staffId]],
+    )
+    assert.equal((await bookingRow(partnerBookingId!)).checkInState, 'pending', 'the partner is decided on their own')
+    assert.equal((await tick(teacherAtOne, partnerBookingId!, true, 'instructor')).status, 200)
+    assert.equal((await bookingRow(bookingId)).checkInState, 'no_show')
+
+    assert.equal((await tick(teacherAtOne, bookingId, false, 'instructor')).status, 200)
+    row = await bookingRow(bookingId)
+    assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['confirmed', 'pending', 'n_a'])
+    assert.equal(await creditsLeft(paying), sessionsLeft)
   })
 
   test("CHK-07 a session's check-in completes once every roster row is attended or no-show", async () => {

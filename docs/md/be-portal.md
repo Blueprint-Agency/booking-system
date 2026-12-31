@@ -833,7 +833,7 @@ Scoped to the authenticated instructor. `staffAuth` loads `staff_users` and reso
 | Method | Path | Effect |
 |---|---|---|
 | POST | `/bookings/:id/cancel` | **`manage_rosters`.** The admin route's staff cancel (§2 `bookings.ts`, §3b), body `{ credit: 'return' \| 'keep' }` required, on a class the caller leads; `403 not_your_session` on anyone else's class and on a private session's booking (cancelled as a PT request instead). Recorded `source='instructor'`. |
-| POST | `/bookings/:id/no-show` | The admin route's no-show (§2 `bookings.ts`), on a class the caller leads, with the same refusals; `403 not_your_session` on anyone else's class, a private session or a workshop, which stay an Admin's. Ungated, like check-in. Undone by `POST /check-in/manual`. |
+| POST | `/bookings/:id/no-show` | The admin route's no-show (§2 `bookings.ts`), on a class or private session the caller leads, with the same refusals; `403 not_your_session` on anyone else's, and on a workshop. Ungated, like check-in. Undone by `POST /check-in/manual`. |
 
 ### `catalog.ts`
 | Method | Path | Effect |

@@ -387,7 +387,7 @@ When admin cancels a class, workshop, or PT session from the Schedule, all booke
 
 - **Class cancelled by admin** → full credit returned to each booked client's package. In-app, automatic.
 - **PT cancelled by admin** → full session returned to client's PT package. In-app, automatic.
-- **Workshop cancelled by admin** → nobody is refunded automatically (#272). An admin refunds each paid place from the member's Workshop purchases card, and the bell lists the unrefunded ones (`workshop_cancelled_unrefunded`).
+- **Workshop cancelled by admin** → nobody is refunded automatically (#272). An admin refunds each paid place from the member's Workshop purchases card, and the bell lists the unrefunded ones (`workshop_cancelled_unrefunded`). A place whose member attended, or was a no-show, can be refunded too: the Refund returns the money and leaves the place on record, the dialog says so, and the card then marks it **Refunded**.
 
 ### 7b. Create Schedule — Class Instance
 
@@ -620,13 +620,15 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 - **Scan** (the default): the result banner across the top (with **Open roster** after a check-in), the camera, the **Type a booking code** box, and an **At the door** card naming the session running now or next with its checked-in count. The camera closes while Rosters is up and re-opens on the way back, so nobody is checked in by a camera no one is watching.
 - **Rosters**: today's sessions down the side (and, just before midnight, tomorrow's first sessions once their Check-in Window has opened — a member arriving at 23:50 for a 00:05 class is checked in here), one line each (start and end time, name, instructor, checked-in / booked, waitlist count), with a **Now** line between the sessions that have started and those still to come; below `md` they are one swipeable strip. The picked session's roster sits beside it: kind and phase, time, instructor and room, a checked-in progress bar, a name-or-code search once there are more than 8 rows, then the members. On the admin desk each member's name (and each waitlisted name) opens their customer profile in a new tab.
 
+**Another day.** The date in the header opens a past day's sessions, on Rosters (a scan closes with its session's day), to put its attendance right: every mark and undo works there as on the day. **Open in check-in**, on a class's roster and a private session's Members panel from the session's own day on, opens the desk on that day with the session picked.
+
 There is no location filter on the desk: it follows the workspace switcher's location like every workspace-scoped page. A session's location is shown on its line only when the day's sessions span more than one.
 
 **Marking and unmarking.** A member not yet in has **Mark as attended** — one tap. Once attended the button reads **Attended**; tapping it turns it into **Undo?**, with the note "Their check-in is removed. The credit stays spent — to return it, cancel the booking afterwards." beside it, and a second tap unmarks them. Tapping elsewhere, pressing Escape or waiting four seconds leaves them attended.
 
 Unmarking only removes the check-in; it never returns the credit the booking spent.
 
-**No-show.** On the desk and the class page, for an Admin on any class or private session and for an Instructor on the classes they lead (a private session's is an Admin's alone), a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
+**No-show.** On the desk and the class page, for an Admin on any class or private session and for an Instructor on the ones they lead (a private session's was an Admin's alone until December 2026, which left an Instructor reminded of a check-in they could not finish), a member not yet in has **No-show** beside them once the session has started. It asks first, saying the credit stays spent and that it can be undone. **Undo no-show** puts them back to not in yet. A member who is checked in is not marked a no-show until the check-in is undone (`booking_attended`).
 
 **State machines:**
 
@@ -643,7 +645,7 @@ No automatic no-show flip. Forfeits only fire when admin/instructor manually mar
 **Pending check-in surfacing:**
 - Dashboard alert chip: "N sessions need check-in finalised" → links to filtered list.
 - Schedule timetable visual cue: completed event with pending check-in shows an amber dot.
-- 24h email nag: if a session's check-in is still `pending` 24h after event end, email the assigned instructor. Admins are not copied (their bell lists the unfinished check-in from an hour after the session); they are emailed instead only when that instructor has been archived.
+- 24h email nag: if a session's check-in is still `pending` 24h after event end, email the assigned instructor. Admins are not copied (their bell lists the unfinished check-in from an hour after the session); they are emailed instead only when that instructor has been archived, with a link that opens the desk at the session's location.
 
 ---
 

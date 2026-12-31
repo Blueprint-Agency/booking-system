@@ -814,6 +814,10 @@ export interface WorkshopPurchase {
   purchasedAt: Date
   /** The place is gone — its Workshop was cancelled, or its Refund ended it — and the studio holds the money. */
   cancelled: boolean
+  /** Its money went back and the place still stands: they attended or were a no-show, which a Refund leaves as history. */
+  refunded: boolean
+  /** Checked in or marked a no-show, so a Refund returns the money and leaves the place as it is. */
+  placeKept: boolean
   refundable: boolean
   refundNotice: string | null
   /** How many payments the Refund will return — see `RefundState`. */
@@ -944,6 +948,7 @@ export async function listWorkshopPurchases(
       state: bookings.state,
       checkInState: bookings.checkInState,
       purchasePaidSgd: purchases.amountPaidSgd,
+      purchaseStatus: purchases.status,
       purchaseId: bookings.purchaseId,
     })
     .from(bookings)
@@ -1009,6 +1014,10 @@ export async function listWorkshopPurchases(
       listPriceSgd: r.listPriceSgd ?? '0.00',
       purchasedAt: r.purchasedAt,
       cancelled: r.state === 'cancelled',
+      // A refund that failed leaves the status and puts the money back, so both are read.
+      refunded: r.purchaseStatus === 'refunded' && !holdsMoney(r.purchasePaidSgd),
+      // The unwind cancels a confirmed place only while its check-in is pending.
+      placeKept: r.state === 'confirmed' && r.checkInState !== 'pending',
       refundable: holdsMoney(r.purchasePaidSgd) || paidElsewhere,
       refundNotice: attendedNotice(count, r.tierId ? sinceByTier.get(r.tierId) ?? null : null, timezone),
     }

@@ -298,6 +298,7 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
       [again?.bookingId, again?.cancelled, again?.refundable, again?.refundAmountSgd, again?.progress],
       [m.bookingId, true, true, '120.00', 'none'],
     )
+    assert.equal(again?.refunded, false, 'the studio holds the money again')
 
     await refund()
     await assert.rejects(refund(), { message: 'refund_processing' })
@@ -309,5 +310,41 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
     assert.deepEqual(await listed(), [])
     await assert.rejects(refund(), { message: 'already_refunded' })
     assert.equal(asks().length, 2)
+  })
+
+  test('RFD-89 a workshop refunded after the member attended, or was a no-show, keeps the place, and the customer page is told so before and that it is refunded after', async () => {
+    await openWorkshop('Third Intensive')
+    for (const [n, checkInState] of [[4, 'attended'], [5, 'no_show']] as const) {
+      const m = await paidMember(n)
+      const listed = async () => (await refundsSvc.listWorkshopPurchases(tenantId, m.clientId))[0]
+      const before = await listed()
+      assert.deepEqual([before?.placeKept, before?.refunded], [false, false], 'not checked in yet: a Refund cancels it')
+
+      await harness.db.update(schema.bookings).set({ checkInState }).where(eq(schema.bookings.id, m.bookingId))
+      const used = await listed()
+      assert.deepEqual([used?.placeKept, used?.refunded, used?.refundable], [true, false, true], checkInState)
+
+      await refundsSvc.issueWorkshopRefund({ tenantId, clientId: m.clientId, bookingId: m.bookingId, reason: 'goodwill', actorStaffId: staffId })
+      assert.equal((await listed())?.refunded, false, 'asked for, not back yet')
+      await refundsSvc.unwindRefund(m.intent, tenantId, new Date(Date.now() - 2 * HOUR))
+
+      assert.equal((await bookingRow(m.bookingId)).state, 'confirmed', `${checkInState}: the place stands`)
+      const after = await listed()
+      assert.deepEqual(
+        [after?.bookingId, after?.placeKept, after?.refunded, after?.refundable, after?.cancelled],
+        [m.bookingId, true, true, false, false],
+        checkInState,
+      )
+
+      const { recordFailedRefund } = await import('../services/billing/failed-refunds')
+      const failed = { id: `re_${NAME_PREFIX}_${n}`, status: 'failed', amount: 12_000, payment_intent: m.intent }
+      await recordFailedRefund(failed as unknown as Parameters<typeof recordFailedRefund>[0], tenantId, new Date(Date.now() - HOUR))
+      const failedBack = await listed()
+      assert.deepEqual(
+        [failedBack?.placeKept, failedBack?.refunded, failedBack?.refundable],
+        [true, false, true],
+        `${checkInState}: the refund failed, so it is not marked refunded and can be refunded again`,
+      )
+    }
   })
 })

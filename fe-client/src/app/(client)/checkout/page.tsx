@@ -27,12 +27,12 @@ import { PayButton, StripeFootnote } from "@/components/checkout/pay-button";
 import { PartPaymentBlock } from "@/components/checkout/part-payment-block";
 import { PartPaymentUnchecked } from "@/components/checkout/part-payment-unchecked";
 import { BillingDetailsPicker } from "@/components/checkout/billing-details-picker";
-import { billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
+import { asksBillTo, billToPayLabel, type BillToStatus } from "@/lib/bill-to-status";
 import { usePartPaymentOptions } from "@/lib/open-purchases";
 import { useClientPackages } from "@/lib/use-client-packages";
 import { usePageRestored } from "@/lib/use-page-restored";
 import { tierEffectivePrice, type ApiWorkshopDetail, type ApiWorkshopTier } from "@/lib/workshops";
-import type { ApiClassPackage, ApiPtPackage } from "@/lib/packages";
+import { isTrialPackage, type ApiClassPackage, type ApiPtPackage } from "@/lib/packages";
 import type { ApiCorporatePackage } from "@/lib/corporate";
 import { corporateRequestSentHref } from "@/lib/corporate-return";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -162,10 +162,14 @@ function CheckoutContent() {
 
   // Who the purchase is billed to: one of the member's Billing details,
   // printed on the Receipt as Bill to. The picker selects the default. Every
-  // purchase takes one, a corporate package included.
+  // purchase takes one, a corporate package included, except a trial.
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null);
   const [billToStatus, setBillToStatus] = useState<BillToStatus>("loading");
-  const needsBillTo = !billingDetailsId;
+  const wantsBillTo = asksBillTo({
+    trial: pkg !== null && pkg._kind !== "corporate" && isTrialPackage(pkg),
+    addOn: isUnlimited && addOn,
+  });
+  const needsBillTo = wantsBillTo && !billingDetailsId;
 
   // Fetch package or workshop details from the catalogue. Only a workshop's
   // depend on the session: a package is not read again once that is known.
@@ -306,7 +310,7 @@ function CheckoutContent() {
             // on anything else rather than ignoring it.
             instructor_id: isBoundPt ? instructorId ?? undefined : undefined,
             cross_location_add_on: isUnlimited && addOn,
-            billing_details_id: billingDetailsId ?? undefined,
+            billing_details_id: wantsBillTo ? billingDetailsId ?? undefined : undefined,
           };
       const res = await fetchApi(endpoint, {
         method: "POST",
@@ -650,8 +654,10 @@ function CheckoutContent() {
               />
             )}
 
-            {/* Bill to — the member's Billing details, the default selected. */}
-            <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
+            {/* Bill to — the member's Billing details, the default selected. Not on a trial. */}
+            {wantsBillTo && (
+              <BillingDetailsPicker value={billingDetailsId} onChange={setBillingDetailsId} onStatus={setBillToStatus} />
+            )}
 
             {/* Promo code — never on a corporate package (§6.2), and nothing to
                 type one for on an item that is already free. */}

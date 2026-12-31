@@ -107,9 +107,21 @@ export function parseDeskParams(search: string | URLSearchParams): DeskParams {
   return { date, session };
 }
 
-/** The desk's own link: no query for today, else the day and the session. */
-export function deskHref(path: string, { date, session }: Partial<DeskParams>): string {
-  const q = [date ? `date=${date}` : "", session ? `session=${session}` : ""].filter(Boolean).join("&");
+/**
+ * The desk's own link: no query for today, else the day and the session.
+ * `location` is the shell's to read, which switches to it and drops it.
+ */
+export function deskHref(
+  path: string,
+  { date, session, location }: Partial<DeskParams> & { location?: string | null },
+): string {
+  const q = [
+    date ? `date=${date}` : "",
+    session ? `session=${session}` : "",
+    location ? `location=${location}` : "",
+  ]
+    .filter(Boolean)
+    .join("&");
   return q ? `${path}?${q}` : path;
 }
 
