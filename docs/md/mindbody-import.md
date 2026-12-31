@@ -681,8 +681,10 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   them from the portal's staff page, which extends the link.
 - The import keeps the Tenant's branding. The archive says nothing of a theme or mail-from,
   and whatever the super portal gave the Tenant stays. A first import writes the display name,
-  reply-to, logo, own words (`studio.copy`, such as `policy.purchases`) and Business details the config gives; a replace writes none of them, except the
-  logo where the studio has none.
+  reply-to, logo, own words and Business details the config gives; a replace writes none of them,
+  except the logo where the studio has none. The own words (`studio.copy`, such as
+  `policy.purchases`) are written as the whole set: give every key the Tenant is to have, as one
+  left out (`trial.terms`, `contact.whatsapp`) is lost.
 - The email links are built from the config's `originPatterns`. A config whose patterns name
   `localhost` (or `127.x`) is refused unless `transform` is given `--local`, so a zip built
   with the local config cannot reach staging or production with links to the operator's machine.

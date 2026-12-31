@@ -45,7 +45,7 @@ export interface EmailSpec {
   button?: EmailLinkSpec
   /** A second link, only where the button cannot serve both. */
   link?: EmailLinkSpec
-  /** Fine print: when a link expires, what to do if this was not you. */
+  /** Fine print: when a link expires, what to do if this was not you, when to arrive. */
   note?: string
 }
 
