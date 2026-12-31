@@ -48,7 +48,7 @@ export function approvalEvent(
     location: calendarLocation(a.location_name, a.location_address),
     details: [
       a.instructor_name ? `${name} with ${a.instructor_name}.` : `${name}.`,
-      "Arrive a few minutes early to settle in.",
+      "Arrive at least 10 minutes early to settle in.",
       directionsLine(a.location_gmaps_url),
       ctx.accountUrl ? `Manage it: ${ctx.accountUrl}` : null,
     ]

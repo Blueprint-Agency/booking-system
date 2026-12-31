@@ -325,6 +325,12 @@ const studioConfigSchema = z.object({
      */
     logoUrl: z.string().url().nullable().default(null),
     /**
+     * The studio's own words by key, as `tenant_settings.copy` holds them
+     * (`policy.purchases`, `trial.terms`). Read by a first import only, as the
+     * logo is. Given, it is the whole set; null keeps what the Tenant has.
+     */
+    copy: z.record(z.string().min(1), z.string().trim().min(1)).nullable().default(null),
+    /**
      * What its Receipts print. Read by a first import only, as the logo is, and
      * each one left null is not said, so the Tenant keeps the one it has. The
      * limits are `cleanBusinessDetails`'s.
@@ -500,6 +506,7 @@ export type StudioConfig = {
     mailReplyTo: string | null
     emailFooter: string | null
     logoUrl: string | null
+    copy: Record<string, string> | null
     businessDetails: Parsed['studio']['businessDetails']
   }
   asOf: string

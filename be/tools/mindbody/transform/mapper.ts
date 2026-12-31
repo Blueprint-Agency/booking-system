@@ -336,11 +336,11 @@ export function mapStudio(given: MindbodyReports, config: StudioConfig, tenantId
       ...(details.address === null ? {} : { receipt_address: details.address }),
       ...(details.footer === null ? {} : { receipt_footer: details.footer }),
       // Null here is "not said", and the importer keeps the Tenant's own: the
-      // logo above where none is named, and the theme, copy and mail-from,
-      // which neither Mindbody nor the config holds.
+      // logo above and the copy below where none is given, and the theme and
+      // mail-from, which neither Mindbody nor the config holds.
       mail_from_name: null,
       mail_reply_to: config.studio.mailReplyTo,
-      copy: null,
+      copy: config.studio.copy,
       theme: null,
     },
   ]

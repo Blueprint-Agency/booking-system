@@ -185,8 +185,8 @@ export function classBookingNotice(
 
 /**
  * One line of the schedule's policy notice: a bold `label`, an optional
- * `when` in brackets after it, then `text` — "**Early cancellation** (at least
- * 24 hours before class): you get your credit back."
+ * `when` in brackets after it, then `text` — "**Cancelling** (at least 24
+ * hours before class): you get your credit back."
  */
 export interface PolicyPoint {
   label: string;
@@ -194,11 +194,27 @@ export interface PolicyPoint {
   text: string;
 }
 
+const NO_SHOW: PolicyPoint = { label: "No-show", text: "you may lose the credit." };
+
 /**
- * The same rule as `classBookingPolicy`, cut into short lines for the
- * schedule's policy notice: one fact per line, each readable at a glance.
+ * The studio's own rule on refunds and transfers, from `tenant_settings.copy`:
+ * its words or none, so a studio that has set nothing shows no line.
  */
-export function classPolicyPoints(policy: CancellationPolicy): PolicyPoint[] {
+export const PURCHASES_COPY_KEY = "policy.purchases";
+
+/**
+ * The schedule's Studio policy notice: the same rule as `classBookingPolicy`,
+ * then no-shows, then the studio's own `purchases` rule where it has one. One
+ * fact per line, each readable at a glance. A late cancel and a no-show "may"
+ * lose the credit: an Unlimited Plan spends none, and staff can return one.
+ */
+export function classPolicyPoints(policy: CancellationPolicy, purchases = ""): PolicyPoint[] {
+  const points = [...cancellingPoints(policy), NO_SHOW];
+  if (purchases) points.push({ label: "Purchases", text: purchases });
+  return points;
+}
+
+function cancellingPoints(policy: CancellationPolicy): PolicyPoint[] {
   const windowHours = policy.class_window_hours;
   if (capped(policy) && policy.cancel_cap_count === 0) {
     return [{ label: "Cancelling", text: "you can cancel any time before class starts, but you won't get your credit back." }];
@@ -207,8 +223,8 @@ export function classPolicyPoints(policy: CancellationPolicy): PolicyPoint[] {
     windowHours === 0
       ? [{ label: "Cancelling", when: "any time before class starts", text: "you get your credit back." }]
       : [
-          { label: "Early cancellation", when: `at least ${hoursText(windowHours)} before class`, text: "you get your credit back." },
-          { label: "Late cancellation", when: `under ${hoursText(windowHours)} before class`, text: "you lose the credit." },
+          { label: "Cancelling", when: `at least ${hoursText(windowHours)} before class`, text: "you get your credit back." },
+          { label: "Late cancellation", when: `under ${hoursText(windowHours)} before class`, text: "you may lose the credit." },
         ];
   if (capped(policy)) {
     const cycle = policy.cancel_cap_cycle_days === 1 ? "a day" : `every ${policy.cancel_cap_cycle_days} days`;
