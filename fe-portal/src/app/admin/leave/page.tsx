@@ -315,11 +315,6 @@ function AdminLeaveView() {
         <EmptyState
           icon={CalendarOff}
           title={tab === "pending" ? "Nothing waiting for a decision" : "No requests here"}
-          description={
-            tab === "pending"
-              ? "New leave requests appear here, and every admin is emailed when one arrives."
-              : "Switch tabs to see requests in another state."
-          }
         />
       ) : (
         <div className="rounded-xl border border-border bg-card shadow-soft">

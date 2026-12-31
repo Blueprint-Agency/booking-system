@@ -70,7 +70,6 @@ export function ManualEntryDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title="Add pay entry"
-      description="For money owed that no session covers."
       busy={saving}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>

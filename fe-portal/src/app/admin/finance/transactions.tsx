@@ -255,9 +255,9 @@ export function Transactions({
         </div>
       ) : rows.length === 0 ? (
         narrowed ? (
-          <EmptyState title="Nothing matches these filters" description="No transaction in this period matches. Clear a filter to widen it." />
+          <EmptyState title="Nothing matches these filters" />
         ) : (
-          <EmptyState title="Nothing in this period" description="Purchases, refunds and completed sessions appear here." />
+          <EmptyState title="Nothing in this period" />
         )
       ) : (
         <div className={cn(CARD, "@container")}>

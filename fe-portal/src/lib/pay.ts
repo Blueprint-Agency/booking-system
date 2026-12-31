@@ -7,9 +7,6 @@
 
 import { parseAmount } from "./pay-box";
 
-/** Shown under the main instructor's pay field wherever a session is scheduled. */
-export const PAY_OPTIONAL_HINT = "Leave blank to set it later in Finance.";
-
 /**
  * What stops a form being saved with these pay fields, or null: text that is not
  * an amount, by Finance's own rule (`pay-box.ts`). `PayInput` says it beside the

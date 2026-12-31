@@ -7,9 +7,9 @@ import { useBusy } from "@/lib/use-busy";
  * An admin changes a member's email — for a member imported with a
  * placeholder address, or one who has since moved.
  *
- * The dialog states the two consequences the form cannot show: the member signs
- * in at the new address from now on, keeping every package and booking, and
- * their current sessions end, so a device left signed in stops acting as them.
+ * The member signs in at the new address from now on, keeping every package and
+ * booking, and their current sessions end, so a device left signed in stops
+ * acting as them. The dialog states only the first.
  * Nothing is emailed to either address in this version.
  */
 export function ChangeEmailDialog({
@@ -34,7 +34,7 @@ export function ChangeEmailDialog({
       onOpenChange={(o) => !o && onClose()}
       title={`Change email — ${memberName}`}
       busy={busy}
-      description="The member signs in with the new address and keeps every package and booking. Their current sessions end, and the old address no longer reaches them here. Their first sign-in at the new address mails them a link to set a password. Nothing is sent by this change itself."
+      description="They’ll sign in with the new address."
     >
       <form
         className="space-y-4"
@@ -57,8 +57,7 @@ export function ChangeEmailDialog({
             placeholder={currentEmail}
           />
           <p className="text-xs text-muted">
-            Currently {currentEmail}. An address another member of this studio
-            already uses is refused.
+            Currently {currentEmail}.
           </p>
         </div>
         <DialogFooter>

@@ -223,9 +223,9 @@ export function InstructorPay({
       </div>
       {listed.length === 0 ? (
         onlyUnset && data.rows.length > 0 ? (
-          <EmptyState title="Every session has an amount" description="Show all sessions to change one." />
+          <EmptyState title="Every session has an amount" />
         ) : (
-          <EmptyState title="No sessions were taught in this period" description="Sessions appear here once they have ended." />
+          <EmptyState title="No sessions were taught in this period" />
         )
       ) : (
         <div className={CARD}>

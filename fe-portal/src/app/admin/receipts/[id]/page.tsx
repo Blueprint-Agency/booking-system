@@ -159,7 +159,7 @@ function ResendDialog({
       onOpenChange={(o) => !o && onClose()}
       busy={busy}
       title={`Resend receipt ${number}?`}
-      description="The member gets the email their purchase sent, with this receipt and its PDF, at the email address they have now. The resend is recorded under your name."
+      description="It goes to the email address they have now."
     >
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>

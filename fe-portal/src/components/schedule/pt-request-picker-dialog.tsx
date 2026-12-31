@@ -98,7 +98,6 @@ export function PtRequestPickerDialog({
       onOpenChange={(o) => !o && onClose()}
       title="Add a PT session"
       dirty={false}
-      description="Schedule a pending request, or add a session agreed outside the app."
     >
       {loading ? (
         <p className="px-1 py-4 text-sm text-muted">Loading…</p>
@@ -115,7 +114,7 @@ export function PtRequestPickerDialog({
       ) : pending.length === 0 ? (
         <div className="space-y-3">
           <p className="text-sm text-muted">
-            No pending PT requests. Customers submit requests from their app.
+            No pending PT requests.
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>

@@ -26,7 +26,7 @@ import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
 import { PayInput } from "@/components/schedule/pay-input";
-import { PAY_OPTIONAL_HINT, payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
+import { payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -545,13 +545,10 @@ export function WorkshopEditor({
             <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
             <PayInput
               id="ws-main-pay"
+              placeholder="Set later in Finance"
               value={mainPay}
               onChange={setMainPay}
-              aria-describedby="ws-main-pay-hint"
             />
-            <p id="ws-main-pay-hint" className="text-xs text-muted">
-              {PAY_OPTIONAL_HINT}
-            </p>
           </div>
         </div>
         <div className="space-y-1.5">

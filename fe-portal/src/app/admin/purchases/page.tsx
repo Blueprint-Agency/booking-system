@@ -119,7 +119,6 @@ function UnfinishedPurchases() {
         <EmptyState
           icon={Wallet}
           title="Nothing has gone quiet"
-          description="Every part-paid purchase has either been finished or is still recent."
         />
       ) : (
         <>

@@ -119,11 +119,6 @@ export function RefundDialog({
             autoFocus
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder={
-              gift
-                ? "Free text — this is the only record of why it was taken back."
-                : "Free text — this is the only record of why the refund was given."
-            }
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>
