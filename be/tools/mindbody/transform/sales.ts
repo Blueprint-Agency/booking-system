@@ -55,6 +55,8 @@ export type JoinedSales = {
   sold: JoinedSale[]
   /** Returns that reverse no sale. */
   unreversed: SaleRow[]
+  /** Register rows no sale created, and the members each could be. */
+  unsold: { row: OptionSaleRow; clientIds: string[] }[]
   /** Lines in a block with no client id. */
   noClient: SaleRow[]
   /** Register rows whose sale was returned: refunded, so never live. */
@@ -214,23 +216,21 @@ export function joinSales(input: {
       continue
     }
     const option = normaliseOptionName(back.description)
-    const candidates = sold
-      .filter(
-        j =>
-          !j.returnedBy &&
-          j.sale.clientId === back.clientId &&
-          normaliseOptionName(j.sale.description) === option &&
-          dayNumber(j.sale.soldAt) <= dayNumber(back.soldAt),
-      )
-      .reverse()
-    const reversed = candidates.find(j => money(j.sale.total) === money(-back.total)) ?? candidates[0]
+    const theirs = sold.filter(j => !j.returnedBy && j.sale.clientId === back.clientId && normaliseOptionName(j.sale.description) === option)
+    const candidates = theirs.filter(j => dayNumber(j.sale.soldAt) <= dayNumber(back.soldAt)).reverse()
+    const atItsPrice = candidates.filter(j => money(j.sale.total) === money(-back.total))
+    // Free passes are all one price, so the price cannot say which went back. The
+    // register can: it drops a returned purchase. One given back before the day it
+    // was for (a ClassPass booking cancelled ahead) is dated after its return.
+    const freePass = back.total === 0 ? (atItsPrice.find(j => !j.register) ?? theirs.find(j => !j.register && j.sale.total === 0)) : undefined
+    const reversed = freePass ?? atItsPrice[0] ?? candidates[0]
     if (reversed) reversed.returnedBy = back
     else unreversed.push(back)
   }
 
   const refunded = new Set<OptionSaleRow>()
   for (const j of sold) if (j.register && j.returnedBy) refunded.add(j.register)
-  return { sold, unreversed, noClient, refunded, salesOf }
+  return { sold, unreversed, noClient, refunded, salesOf, unsold: unjoined().map(row => ({ row, clientIds: candidatesOf(row) })) }
 }
 
 /**
@@ -310,6 +310,8 @@ type PastSlot = {
   sold: number
   from: number
   to: number
+  /** How many visits Mindbody took off it: its size, less what it says is left. Null for a plan, which has no size. */
+  used: number | null
 }
 
 type Sold = Exclude<CatalogueEntry, { migrate: 'skip' } | { kind: 'access_pass' }>
@@ -382,8 +384,10 @@ export function pastPackages(input: {
     const key = slotKey(sale.clientId, sale.description)
     const [held, ...others] = holdingsOf.get(key) ?? []
     if (!held?.firstActivation || !held.lastExpiration || others.length > 0 || boughtOnce.get(key)!.size > 1) return null
-    return { activation: held.firstActivation, expiration: held.lastExpiration }
+    return { activation: held.firstActivation, expiration: held.lastExpiration, remaining: held.unbooked }
   }
+  /** Register rows whose Remaining is already on a package: one sale paid in parts is several lines of one row. */
+  const balanceTaken = new Set<OptionSaleRow>()
 
   /** Why a line was not placed → the lines, and their money. */
   const unplaced = new Map<string, { n: number; total: number }>()
@@ -409,6 +413,8 @@ export function pastPackages(input: {
   const inWindow = (sale: SaleRow) => isoDay(sale.soldAt) >= from
 
   let locationsDropped = 0
+  let freeReturned = 0
+  const lapsed = { packages: 0, credits: 0 }
   for (const j of joined.sold) {
     const { sale, register, returnedBy } = j
     if (input.onWorkshops?.has(j) || input.onPackages.has(j)) continue
@@ -426,6 +432,13 @@ export function pastPackages(input: {
     if (!memberNames.has(sale.clientId)) {
       miss(sale, `client ${sale.clientId} is not in the member list`)
       if (returnedBy) miss(returnedBy, `client ${sale.clientId} is not in the member list`)
+      continue
+    }
+    // A free pass that was given back (ClassPass, for a booking cancelled in time)
+    // took no money and paid for nothing, and Mindbody no longer lists it. Written,
+    // it would read as a package the member used up.
+    if (returnedBy && sale.total === 0) {
+      freeReturned++
       continue
     }
     // Still live at the download, by the same test the live packages use:
@@ -468,6 +481,17 @@ export function pastPackages(input: {
     // return where it has one. A $0 sale (a comp, a ClassPass visit) is none.
     const refund = returnedBy && sale.total > 0 ? returnedBy : null
     const purchaseId = sale.total > 0 ? id('purchase', key) : null
+    // What it ended with, by Mindbody: credits nobody used before it expired stay
+    // on it, as they do on one that expires here. None on one given back, or on
+    // one that could book no class here.
+    const over = !returnedBy && entry.classes !== false && dayNumber(expiry) < dayNumber(today)
+    const counted = over && !(register && balanceTaken.has(register)) ? run?.remaining : null
+    const unused = entry.kind !== 'unlimited' && counted && !counted.unlimited ? Math.max(0, counted.count) : 0
+    if (register) balanceTaken.add(register)
+    if (unused > 0) {
+      lapsed.packages++
+      lapsed.credits += unused
+    }
     const row: Row = {
       id: id('client-package', key),
       tenant_id: tenantId,
@@ -486,8 +510,7 @@ export function pastPackages(input: {
         ? { duration_months: entry.durationMonths, validity_days: null }
         : { duration_months: null, validity_days: entry.validityDays }),
       cross_location_paid_sgd: null,
-      // Used up, or given back: either way it is history, not a live holding.
-      credits_or_sessions_remaining: entry.kind === 'unlimited' ? null : 0,
+      credits_or_sessions_remaining: entry.kind === 'unlimited' ? null : unused,
       expires_at: endOfDay(expiry),
       active: false,
       purchased_at: soldAt,
@@ -507,6 +530,7 @@ export function pastPackages(input: {
       sold: dayNumber(sale.soldAt),
       from: dayNumber(run?.activation ?? sale.soldAt),
       to: dayNumber(expiry),
+      used: entry.kind === 'unlimited' ? null : Math.max(0, entry.credits - unused),
     })
 
     if (purchaseId) {
@@ -550,6 +574,21 @@ export function pastPackages(input: {
   }
   for (const line of joined.noClient) if (inWindow(line)) miss(line, 'no client id on the sale')
 
+  // Bought, by the register, and sold by no report: with no sale there is no
+  // package and no money, so it is named rather than lost. One still live has a
+  // package already, and its own line (`./packages.ts`), as a spent trial has; and
+  // one paid for after it had ended took its dates from what the member held.
+  for (const { row: r, clientIds } of joined.unsold) {
+    const live = r.remaining !== null && (r.remaining.unlimited || r.remaining.count > 0) && dayNumber(r.expiration) >= dayNumber(today)
+    const entry = placeable(r.option)
+    if (live || r.paid <= 0 || isoDay(r.activation) < from || typeof entry === 'string' || entry.kind === 'trial') continue
+    if (slots.some(s => s.entry === entry && s.to === dayNumber(r.expiration) && clientIds.includes(s.clientId))) continue
+    notes.push(
+      `history purchases: ${r.client} — "${r.option}", ${money(r.paid)}, ${isoDay(r.activation)} to ${isoDay(r.expiration)}, is in Pricing Option Expirations with no sale in Mindbody's sales reports, ` +
+        'so neither it nor its money came across: add it by hand if the studio took the money',
+    )
+  }
+
   if (unplaced.size > 0) {
     const all = [...unplaced.values()].reduce((sum, u) => ({ n: sum.n + u.n, total: sum.total + u.total }), { n: 0, total: 0 })
     notes.push(`history purchases: ${all.n} sale line(s) totalling ${money(all.total)} were not placed on any member's package`)
@@ -565,6 +604,12 @@ export function pastPackages(input: {
       `history purchases: ${locationsDropped} past package(s) were sold at a Location, which is not recorded: the platform keeps a Location only on an Unlimited Plan, so Finance shows them Unattributed`,
     )
   }
+  if (lapsed.packages > 0) {
+    notes.push(
+      `history purchases: ${lapsed.packages} past package(s) expired with ${lapsed.credits} credit(s) or session(s) unused; each keeps that number, as one that expires here does, so the studio can extend it for a member it decides to honour`,
+    )
+  }
+  if (freeReturned > 0) notes.push(`history purchases: ${freeReturned} free pass(es) were given back unused (ClassPass, for a booking cancelled in time), so they are on no member`)
   if (refunds > 0) notes.push(`history purchases: ${refunds} return(s) came across as a Refund on the purchase each reverses`)
 
   // A method nobody mapped is refused rather than guessed: every one at once, for the answers file.

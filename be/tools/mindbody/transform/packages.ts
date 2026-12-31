@@ -1013,7 +1013,8 @@ export function mapPackages(input: {
       duration_months: null,
       validity_days: entry.validityDays,
       cross_location_paid_sgd: null,
-      credits_or_sessions_remaining: 0,
+      // Classes nobody took before it expired stay on it, as on one that expires here.
+      credits_or_sessions_remaining: dayNumber(h.lastExpiration) < dayNumber(today) ? Math.max(0, h.balance ?? 0) : 0,
       bound_instructor_id: null,
       expires_at: endOfDay(h.lastExpiration),
       active: false,

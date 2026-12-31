@@ -137,6 +137,8 @@ export function mapHistory(input: {
   clientPackages: Row[]
   /** Live package id → the days its own purchase ran, where a holding was split into purchases. */
   packageRuns?: Map<string, { from: number; to: number }>
+  /** Live package id → the past visits Mindbody took off it: its size, less what is left and what is booked ahead. */
+  packageUsed?: Map<string, number>
   /** The pricing options that buy a place on a workshop: never a package. */
   workshopOptions: Set<string>
   /** Sale lines already on a workshop place (`./workshops.ts`): not a past package, and not unplaced either. */
@@ -190,7 +192,12 @@ export function mapHistory(input: {
    * because it is the fallback, then every past purchase in the order they were
    * bought. `paidBy` reads it.
    */
-  const packagesByOption = new Map<string, { id: string; kind: string; sold: number; from: number; to: number; trainer?: string | null }[]>()
+  type Slot = { id: string; kind: string; sold: number; from: number; to: number; trainer?: string | null }
+  const packagesByOption = new Map<string, Slot[]>()
+  /** Every Unlimited Plan a member has had: what an access pass opened the other Location of. */
+  const plansOf = new Map<string, Slot[]>()
+  /** Package id → the visits Mindbody took off it that no visit here has claimed yet (`paidBy`). */
+  const room = new Map<string, number>(input.packageUsed)
   // A plan sold once per Location is one slot per Location (`…@<Location>`), as the live packages are keyed.
   const optionSlot = (clientId: string, entry: CatalogueEntry, home: string | null) =>
     `${clientId}/${entry.migrate !== 'skip' && entry.kind === 'trial' ? 'trial' : entry.name}${home ? `@${home}` : ''}`
@@ -203,15 +210,21 @@ export function mapHistory(input: {
     const slotKey = key.replace(/#\d+$/, '')
     const slot = packagesByOption.get(slotKey) ?? []
     const run = input.packageRuns?.get(packageId)
-    slot.push({
+    const held: Slot = {
       id: packageId,
       kind: String(row.kind),
       sold: dayNumber(localDateOf(new Date(String(row.purchased_at)), tz)),
       from: run?.from ?? -Infinity,
       to: run?.to ?? Infinity,
       trainer: (row.bound_instructor_id as string | null | undefined) ?? null,
-    })
+    }
+    slot.push(held)
     packagesByOption.set(slotKey, slot)
+    if (held.kind === 'unlimited') {
+      const clientId = slotKey.slice(0, slotKey.indexOf('/'))
+      const ends = row.expires_at ? dayNumber(localDateOf(new Date(String(row.expires_at)), tz)) : Infinity
+      plansOf.set(clientId, [...(plansOf.get(clientId) ?? []), { ...held, to: Math.min(held.to, ends) }])
+    }
   }
 
   const purchases: Row[] = []
@@ -242,7 +255,10 @@ export function mapHistory(input: {
     notes.push(...past.notes)
     for (const s of past.slots) {
       const slot = optionSlot(s.clientId, s.entry, s.home)
-      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }])
+      const bought: Slot = { id: s.id, kind: s.kind, sold: s.sold, from: s.from, to: s.to }
+      packagesByOption.set(slot, [...(packagesByOption.get(slot) ?? []), bought])
+      if (s.kind === 'unlimited') plansOf.set(s.clientId, [...(plansOf.get(s.clientId) ?? []), bought])
+      if (s.used !== null) room.set(s.id, s.used)
     }
   }
 
@@ -256,10 +272,16 @@ export function mapHistory(input: {
    */
   const paidBy = (clientId: string, option: string, on: CalendarDate, instructorId: string | null = null) => {
     const entry = entryOf.get(normaliseOptionName(option))
-    if (!entry || entry.migrate === 'skip' || entry.kind === 'access_pass') return undefined
+    if (!entry || entry.migrate === 'skip') return undefined
+    const day = dayNumber(on)
+    // A pass is no package here: it opened the other Location to the plan it ran
+    // beside, which is what pays for such a visit on the platform. The latest sold
+    // of those running that day, since a renewal overlaps the plan before it.
+    if (entry.kind === 'access_pass') {
+      return (plansOf.get(clientId) ?? []).filter(p => day >= Math.min(p.sold, p.from === -Infinity ? p.sold : p.from) && day <= p.to).sort((a, b) => b.sold - a.sold)[0]
+    }
     const held = packagesByOption.get(optionSlot(clientId, entry, optionHome(config, entry, option)))
     if (!held) return undefined
-    const day = dayNumber(on)
     // A purchase whose own run covered the day answers it exactly; failing
     // that, the package the member still holds of that option, which is what
     // Mindbody would have spent. A purchase whose run did *not* cover the day
@@ -269,7 +291,17 @@ export function mapHistory(input: {
     // Pausing a plan moves its start, and Mindbody keeps only the last one: a day
     // since it was sold and before it ended was its own too, the latest sold first.
     const sinceSold = held.filter(h => day >= h.sold && day <= h.to).sort((a, b) => b.sold - a.sold)[0]
-    return covering.find(h => !elsewhere(h)) ?? covering[0] ?? held.find(h => !Number.isFinite(h.from)) ?? sinceSold
+    // Several running at once, bought together or renewed early: Mindbody says how
+    // many visits came off each, so one it took no more off is not the answer while
+    // another still has some to account for. The first to end is spent first.
+    const owed = covering.filter(h => (room.get(h.id) ?? 0) > 0).sort((a, b) => a.to - b.to || a.sold - b.sold)
+    return (
+      owed.find(h => !elsewhere(h)) ??
+      covering.find(h => !elsewhere(h)) ??
+      covering[0] ??
+      held.find(h => !Number.isFinite(h.from)) ??
+      sinceSold
+    )
   }
 
   /* ── Past classes: the schedule report, and any session only the roster has ─ */
@@ -472,7 +504,9 @@ export function mapHistory(input: {
    * someone already over the cap for something they did in Mindbody.
    */
   const capCycleStart = asOf.getTime() - config.policy.cancelCapCycleDays * DAY_MS
-  const sourceOf = (cancelledAt: Date, by: 'client' | 'admin') => (cancelledAt.getTime() >= capCycleStart ? 'admin' : by)
+  // With no cap there is no allowance to spend, and the member would read that the studio cancelled on them.
+  const sourceOf = (cancelledAt: Date, by: 'client' | 'admin') =>
+    config.policy.cancelCapEnabled && cancelledAt.getTime() >= capCycleStart ? 'admin' : by
 
   /**
    * When each late cancel really happened, and who did it, from the
@@ -545,6 +579,7 @@ export function mapHistory(input: {
     instructorId?: string
   }) => {
     const pkg = paidBy(args.clientId, args.option, args.on, args.instructorId ?? null)
+    if (pkg && room.has(pkg.id)) room.set(pkg.id, room.get(pkg.id)! - 1)
     const made = input.codes(args.key)
     const settlement = SETTLEMENT[args.outcome]
     const at = args.startsAt.toISOString()

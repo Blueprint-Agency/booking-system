@@ -561,7 +561,8 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   sets `migrate` on each; a confirmed one is written as a series whose imported classes are
   linked to it and whose last date is the last class that came across — or, where none is still
   to come (the published timetable runs only days past the download), its last class before
-  the download — so launch day starts with an extend and nothing is duplicated. Its teacher must
+  the download, linked to the series where `history` brought it, because the portal extends a series
+  from one of its classes — so launch day starts with an extend and nothing is duplicated. Its teacher must
   be coming across as an active instructor, or the portal could never extend it.
   Its pay is the teacher's per-class rate; with none known it is **Unpriced** (null), never 0, so
   its classes, and every class an extend adds, show up in Finance for pricing. The portal cannot
@@ -594,15 +595,19 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   across: the one whose run covers the day, else one already sold and not yet ended (pausing a plan
   moves its start in Mindbody). Past PT is
   the future-PT shape with the request `attended` or `cancelled_after_scheduled`.
-- An imported late cancel inside the **current cancellation cycle** is written with source
-  `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
+  Where several of one option ran at once, each takes as many visits as Mindbody took off it (its size
+  less its Remaining), the first to end first. A visit charged to an **access pass** is on the Unlimited
+  Plan the pass ran beside, as such a visit is paid here.
+- Where the studio has a cancellation cap (`cancelCapEnabled`), an imported late cancel inside the
+  **current cancellation cycle** is written with source `admin`, not `client`. The platform counts a member's own cancellations over a rolling cycle to
   cap them, and history landing inside that cycle would spend an allowance the member never spent
   here — so every member starts on the platform with a clean one.
 - **Credit history** (`credit_movements`, `transform/credit-history.ts`) is written from the visits,
   for every package with a balance. Where the package's size less its visits is exactly what Mindbody
   says is left, each visit is a `booked` movement with what was left after it, and a late cancel or
-  no-show adds its forfeit. Otherwise (credits adjusted by hand, visits before `history.from`,
-  purchases Mindbody combined, credits that expired) no movement is invented: one `opening` row
+  no-show adds its forfeit; one that ended with something left closes with an `expired` row. Otherwise
+  (credits adjusted by hand, visits before `history.from`, purchases Mindbody combined) no movement
+  is invented: one `opening` row
   carries the balance, and the history reads "from" the download. The preflight counts both.
 - **Past purchases** are a second, separate opt-in (`history.purchases`), because they are
   pre-launch money and they show in Finance on the day they were sold. They are Big Spenders'
@@ -627,6 +632,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   A second *trial* for a member who already came across holding one cannot come across — a member
   may hold only one trial ever — so the money it took is a preflight line instead. A spent trial with
   one sale carries that sale's price, since Visits Remaining often shows a used-up one at 0.
+- **What a past package ended with** is the register's Remaining (Visits Remaining's, where the member's
+  one purchase is off the register): credits nobody used before it expired stay on it, as on one that
+  expires here, so it reads Expired and not Used up, and the studio can extend it for a member it
+  honours. A **free pass given back** (ClassPass, for a booking cancelled in time) is no package: it is
+  counted in the preflight. A purchase the register has and no sales report does is a preflight line
+  with its money.
 - A **return** (quantity −1) is a Refund on the past purchase it reverses (the same member and
   option, sold no later than the return, the same amount first). It is written as a
   provider-less Purchase closed as refunded on the day of the return (`purchases.refunded_at`),
