@@ -810,14 +810,18 @@ The page is **Customers** in the nav and lives at `/admin/customers`; `/admin/cl
 
 One read, `GET /portal/admin/clients/:id`, fills the page.
 
-**Personal details (read-only):**
-- Name, email, phone — sourced from registration or import; the email is changeable (#176), the rest is not editable by admin in v1.
-- Join date, gender and date of birth when given, referral source (who referred them, linked to their profile).
-- **Attendance strip** under the name: sessions attended, no-shows, late cancels and the last visit, counted over every booking the member has ever had (not just the history listed below). Late cancels are class cancels whose credit was kept (`forfeited`) — a member's Late cancel, an over-cap cancel or staff's Keep credit; a private session's kept session is not one (`be/CONTEXT.md` § Late cancel).
+**Layout.** A header card (who they are, their status, and the glance strip), then two columns. The main one: PayNow payments to confirm and part payments when there are any, Packages & memberships, one **Activity** card with three tabs (**Bookings**, **Payments**, **Credit history**, §15d), then workshop purchases when there are any. The open tab is kept in the address (`?tab=payments`), so Back from a receipt returns to it. The side one: Details, then **Account & access** (where they are signed in, change email, set-password link, download data, and apart from those the ban, block and delete). A bell link to a purchase that only a payment stands for (merch, a corporate package, an Add-On bought on its own) opens Payments. Packages, bookings, payments, part payments, workshop purchases and Credit history each start at 10 a page (25 and 50 on offer), and turning a page brings the top of the list back into view. When a refresh after a save fails, the page stays with a warning above it, so a save that worked is never read as one that failed.
+
+**Personal details:**
+- Name, email, phone — sourced from registration or import. **Edit profile** changes the name, phone and gender; **Change email** the address they sign in with (#176). A missing phone reads **Add phone**.
+- Join date, first visit, gender and date of birth when given, referral source (who referred them, linked to their profile).
+- **Status badge:** Blocked, else **Booking ban** while one runs, else Active.
+- **Glance strip** under the name. **Left to use** adds up the current packages: credits, private sessions, or Unlimited, with the date the first of them ends; a package whose payment is disputed is left out and said to be on hold. **Next booking** is the soonest still to come.
+- **Attendance**, in the same strip: sessions attended, no-shows, late cancels and the last visit, counted over every booking the member has ever had (not just the history listed below). Late cancels are class cancels whose credit was kept (`forfeited`) — a member's Late cancel, an over-cap cancel or staff's Keep credit; a private session's kept session is not one (`be/CONTEXT.md` § Late cancel).
 
 **Packages & memberships:**
-- **Current** — what the member can still use: running (clock started, something left) first, then **Not started** (Dormant, waiting for a first booking), soonest-ending first. Each card: package name, kind, credits or sessions remaining of total (or "Unlimited"), valid-until date, Home Location and Add-On for an Unlimited Plan, Bound Instructor for PT, bought date and money.
-- **Past** — expired, used up, or ended (refunded / voided), newest first, folded behind "Past packages (n)". Same card, same actions, so an expired pack can still be extended or refunded.
+- **Current** — what the member can still use: running (clock started, something left) first, then **Not started** (Dormant, waiting for a first booking), soonest-ending first. Each row, with a **History** link to its Credit history: package name, kind, credits or sessions remaining of total (or "Unlimited"), valid-until date, Home Location and Add-On for an Unlimited Plan, Bound Instructor for PT, bought date and money.
+- **Past** — expired, used up, or ended (refunded / voided), newest first, folded behind "Past packages (n)". Same row, same actions, so an expired pack can still be extended or refunded.
 - Which list a package is in is the backend's `standing` (`running` / `dormant` / `expired` / `used_up` / `ended`); the portal never re-tests dates and balances.
 - **Money line.** A package paid online reads "List S$x · paid S$y · S$z off". A package with **no online payment and not given free** — every package a migration brings over from another system arrives like this, with `purchase_id` null — reads "paid S$y · no online payment on record" with **no discount derived**: the figure is what the old system recorded, and a list-minus-paid there would invent a discount nobody gave.
 - Multiple packages of the same type are listed separately (e.g. two overlapping credit bundles).
@@ -825,8 +829,8 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 - **Taking one back.** A card or PayNow one offers **Refund purchase…**, whose dialog says to give the money back by hand; a gift offers **Take back gift…**. Either ends the package, cancels what was booked on it, and marks the Receipt refunded. **Remove free package…** is only on a free package with no sale behind it. A package brought over from another system offers **Mark as refunded…**, which does the same: the admin gives the money back themselves.
 - **Payment disputed** badges a package whose payment the customer's bank wants back. It can't book anything new until the bank decides; the bell gives the deadline to answer in Stripe.
 
-**Bookings** — one card, three tabs with counts, matching the member's own (#352):
-- **Upcoming** — everything still booked from now on, soonest first: classes, private sessions and workshops. Each confirmed, not-attended row offers **Cancel…** (the staff cancel dialog, §12).
+**Bookings** — one tab, filtered to one of three lists with counts, matching the member's own (#352):
+- **Upcoming** — everything still booked from now on, soonest first: classes, private sessions and workshops. Each confirmed, not-attended row offers **Cancel booking…** (the staff cancel dialog, §12).
 - **History** — what was held: the most recent 50 past bookings that were not cancelled (Attended, No-show, or Not checked in — in the past, confirmed, never marked), newest first.
 - **Cancelled** — every cancelled class (trial included), private session and workshop, the moment it is cancelled whatever its start time, newest cancellation first, the most recent 50. A private-session request withdrawn or expired while still pending is listed too, as "Private session request", "Not scheduled". Each row: what it was and when, "Cancelled {time} by {who}" — **Member**, the named staff member, **Automatic** (a Void, a Remove, a Package rule change, a request's expiry) or **Studio** (a cancel recorded before staff were named) — and one outcome chip, the line the server's cancellation summary words — the member's own outcome line but for whose cap and card it is: "Credit returned" / "N credits returned" ("Session returned" for a private session), "Late cancel · credit not returned", "Cancelled over their cap · credit not returned", "Credit not returned", "Cancelled by the studio · …" for the studio's, "Refunded to their card" (a workshop's money), or "Nothing to return"; a kept credit is toned as a warning. Corporate requests stay on the corporate requests page.
 - Each row: date and time, session name (class type, "Private session", or workshop · tier), instructor, location and the package it was booked on; 10 shown per page.
@@ -835,13 +839,13 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 **Payments:**
 - Every payment recorded here, online or taken by the studio, newest first: date, what it was for, amount, status (Paid / Pending / Refunded / Failed, or Refund processing / Payment disputed / Lost to dispute / Part refunded, with how much went back), receipt link.
 - **Refund…** is on the line of a sale with no card of its own above: Merch, a corporate package, or an Add-On bought on its own. Refunding an Add-On puts the plan back to its home studio only.
-- Empty for a member whose packages were all imported or given free — what was paid for those is on the package card, and the empty state says so.
+- Empty for a member whose packages were all imported or given free — what was paid for those is on the package's row, and the empty state says so.
 
 **Notes:** there is no notes field on a member (`clients` has none). Adding one is a schema change, not built.
 
-**Cancellation history:** the Cancelled tab above. **Not built:** the running cancellation count against the Cancellation Cap (§4) for the current cycle, and its reset date.
+**Cancellation history:** the Cancelled list above. **Not built:** the running cancellation count against the Cancellation Cap (§4) for the current cycle, and its reset date.
 
-**Attendance record:** the attendance strip's totals. **Not built:** the same split by session type (class / workshop / PT).
+**Attendance record:** the glance strip's totals. **Not built:** the same split by session type (class / workshop / PT).
 
 **Referrals:**
 - Referred by: name + link to referrer's profile (if applicable).
@@ -882,7 +886,7 @@ The actions on a client's active-package kebab, all written into the same immuta
 - Balance cannot go below zero — adjustment / set-balance is blocked if it would result in a negative balance.
 - A refunded package (Voided, be/CONTEXT.md § Void) offers none of these actions, expired or used up as it may also read; the backend refuses each with `package_voided`. An expired or used-up package that was never refunded keeps them all.
 - Every action is recorded with timestamp, acting admin, package, delta, reason — immutable.
-- _As built (#353):_ the old **"Package adjustments"** list is replaced by **Credit history**, one package at a time (a picker of the member's packages, current and past). Each row is a Credit movement (backend-architecture §4i) in words — Booked, Returned, Late cancel · credit not returned, Over the cancellation limit · credit not returned, Staff cancel · credit not returned, No-show · credit not returned, Expired, Adjusted by staff, Private session requested, Request cancelled · returned — never a raw code like `client_cancellation_refund`. It shows the signed amount, the class or private session and its time, the staff member's name (or Member / System), an adjustment's reason, and the balance after; an expiry shows what it took and a balance of 0. Newest first, with "History from <date>" at its foot. Read by `GET /portal/admin/clients/:id/packages/:pid/credit-history`; each action above writes its ledger row and its movement together.
+- _As built (#353):_ the old **"Package adjustments"** list is replaced by **Credit history**, a tab of the profile's Activity card, one package at a time (a picker of the member's packages, current and past, each with when it was bought and what is left; a package's own **History** link opens the tab with it picked). Each row is a Credit movement (backend-architecture §4i) in words — Booked, Returned, Late cancel · credit not returned, Over the cancellation limit · credit not returned, Staff cancel · credit not returned, No-show · credit not returned, Expired, Adjusted by staff, Private session requested, Request cancelled · returned — never a raw code like `client_cancellation_refund`. It shows the signed amount, the class or private session and its time, the staff member's name (or Member / System), an adjustment's reason, and the balance after; an expiry shows what it took and a balance of 0. Newest first, with "History from <date>" at its foot. Read by `GET /portal/admin/clients/:id/packages/:pid/credit-history`; each action above writes its ledger row and its movement together.
 - Adjustments do not affect cancellation cap counter (§4) — they are an admin override, not a client action.
 
 ---
