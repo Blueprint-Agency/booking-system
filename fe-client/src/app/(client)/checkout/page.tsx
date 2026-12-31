@@ -17,6 +17,7 @@ import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/onl
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
 import { cancelledNotice } from "@/lib/checkout-return";
+import { offersCrossLocation } from "@/lib/cross-location-offer";
 import { useInstructors, useLocations } from "@/lib/classes";
 import { CrossLocationBlock } from "@/components/checkout/cross-location-block";
 import { AddOnCheckout } from "@/components/checkout/add-on-checkout";
@@ -133,6 +134,10 @@ function CheckoutContent() {
     ? locations?.find((l) => l.id === pickedLocationId) ?? null
     : null;
   const needsHomeStudio = isUnlimited && !chosenLocation;
+  const addOnOffered =
+    isUnlimited && offersCrossLocation(locations, chosenLocation?.id ?? null, crossLocation.rateSgd);
+  // Never kept ticked out of sight: a box no longer shown is one the member can't untick.
+  if (addOn && !addOnOffered) setAddOn(false);
 
   // The instructor an Instructor-Bound PT package's sessions will be with. Only
   // a bound package asks; an open one shows nothing and sends nothing, and the
@@ -599,9 +604,10 @@ function CheckoutContent() {
               </div>
             )}
 
-            {/* Cross-Location Add-On — disabled until a studio is picked (§12).
-                Held back until the rate has loaded, so it never quotes S$0. */}
-            {isUnlimited && !packagesLoading && (
+            {/* Cross-Location Add-On — disabled until a studio is picked (§12),
+                and absent where the studio has no other location to add. Held
+                back until the rate has loaded, so it never quotes S$0. */}
+            {addOnOffered && !packagesLoading && (
               <CrossLocationBlock
                 rateSgd={crossLocation.rateSgd}
                 months={addOnMonths}

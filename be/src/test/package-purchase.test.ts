@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, inTenantContext, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { ownAccountId, stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
@@ -2236,6 +2236,45 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     await expectStatus(await buyAddOn(tom, lapsed), 400, 'cross_location_plan_not_live')
     assert.equal(sessionsAsked(), asked)
     assert.equal((await purchasesOf(tom)).length, 0)
+  })
+
+  test('PAY-125 a studio with no other open Location refuses the Add-On, with a new plan and on a held one, before the provider is asked', async () => {
+    const may = await member(one)
+    const plan = await holds(one, may, 'unlimited')
+    const elsewhere = await holds(one, may, 'unlimited', { locationId: one.secondLocationId })
+    const closed = await harness.db
+      .update(schema.locations)
+      .set({ archivedAt: new Date() })
+      .where(
+        and(
+          eq(schema.locations.tenantId, one.id),
+          ne(schema.locations.id, one.locationId),
+          isNull(schema.locations.archivedAt),
+        ),
+      )
+      .returning({ id: schema.locations.id })
+    assert.ok(closed.length > 0)
+    try {
+      const asked = sessionsAsked()
+      const withPlan = { location_id: one.locationId, cross_location_add_on: true }
+      const refused = await expectStatus(await buyClass(may, one.unlimitedId, withPlan), 400, 'cross_location_nothing_to_charge')
+      assert.match(refused.message, /no other location/)
+      await expectStatus(await quote(may, plan), 400, 'cross_location_nothing_to_charge')
+      await expectStatus(await buyAddOn(may, plan), 400, 'cross_location_nothing_to_charge')
+      assert.equal(sessionsAsked(), asked)
+      assert.equal((await purchasesOf(may)).length, 0)
+
+      // A plan homed at a Location since archived still has the open one to add.
+      await expectStatus(await quote(may, elsewhere), 200)
+      // The plan alone is sold as ever.
+      await expectStatus(await buyClass(may, one.unlimitedId, { location_id: one.locationId }), 200)
+    } finally {
+      await harness.db
+        .update(schema.locations)
+        .set({ archivedAt: null })
+        .where(inArray(schema.locations.id, closed.map(l => l.id)))
+    }
+    await expectStatus(await quote(may, plan), 200)
   })
 
   test('PAY-12 an Add-On ends with its plan when the plan expires', async () => {

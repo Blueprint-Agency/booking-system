@@ -6,6 +6,7 @@ import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
+import { listLocations } from '../catalog/locations'
 import { listActiveInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
 import { isVoided, refuseIfOnHold, type Tx } from './ledger'
@@ -275,9 +276,24 @@ export async function readCrossLocationRateSgd(tenantId: string): Promise<string
 }
 
 /**
+ * Refuse an Add-On that would add nothing: the studio has no open Location
+ * besides the plan's Home Location. An archived one runs no classes, so it
+ * does not count.
+ */
+async function assertAnotherLocation(tenantId: string, homeLocationId: string | null | undefined): Promise<void> {
+  const open = await listLocations(tenantId, { includeArchived: false })
+  if (!open.some(l => l.id !== homeLocationId)) {
+    throw new BadRequestError('cross_location_nothing_to_charge', {
+      message: 'This studio has no other location for the add-on to cover.',
+    })
+  }
+}
+
+/**
  * The Add-On's price on a plan being bought right now (§5). A new plan has its
  * whole Duration ahead of it whether its clock starts today or it waits Dormant,
- * so it prices at the stored Duration with no arithmetic.
+ * so it prices at the stored Duration with no arithmetic. `homeLocationId` is
+ * the Location the plan is being bought for.
  *
  * Here rather than in the checkout route so the rule cannot drift from the one
  * `quoteCrossLocationAddOn` applies to a plan the member already holds. The
@@ -288,9 +304,11 @@ export async function priceCrossLocationForNewPlan(
   tenantId: string,
   kind: PackageKind,
   durationMonths: number | null,
+  homeLocationId: string | null | undefined,
 ): Promise<{ months: number; rateSgd: string; priceSgd: string }> {
   if (kind !== 'unlimited') throw new BadRequestError('cross_location_requires_unlimited')
   if (durationMonths == null) throw new BadRequestError('unlimited_requires_duration_months')
+  await assertAnotherLocation(tenantId, homeLocationId)
   const rateSgd = await readCrossLocationRateSgd(tenantId)
   return { months: durationMonths, rateSgd, priceSgd: crossLocationPriceSgd(durationMonths, rateSgd) }
 }
@@ -308,7 +326,8 @@ export interface CrossLocationQuote {
  * member for nothing.
  *
  * The plan must be the member's own, an Unlimited Plan, still live, not being
- * refunded, and without an Add-On already — one per plan, never two (§5).
+ * refunded, and without an Add-On already — one per plan, never two (§5). And
+ * the studio must have another open Location for it to add.
  */
 export async function quoteCrossLocationAddOn(
   tenantId: string,
@@ -341,6 +360,7 @@ export async function quoteCrossLocationAddOn(
     package_refund_in_progress: "That package is being refunded, so an add-on can't be bought for it.",
     package_payment_disputed: "The payment for that package is being disputed, so an add-on can't be bought for it.",
   })
+  await assertAnotherLocation(tenantId, plan.locationId)
   const rateSgd = await readCrossLocationRateSgd(tenantId)
   // A Dormant plan prices at its full stored Duration; an Activated one at the
   // whole months it has left, part months rounded up.
