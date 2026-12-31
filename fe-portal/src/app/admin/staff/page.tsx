@@ -168,7 +168,9 @@ function StaffView() {
     if (!api) return;
     setLoading(true);
     try {
-      const data = await api.get<StaffListResponse>("/portal/admin/staff");
+      const data = await api.get<StaffListResponse>("/portal/admin/staff", {
+        include_archived: "true",
+      });
       setStaff(data.staff);
       setInvites(data.invitations);
       setLoadFailed(false);

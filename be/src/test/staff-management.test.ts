@@ -142,6 +142,39 @@ describe('admins manage staff', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.ok((await staffRow(studio, peer.id)).deletedAt, 'the peer is soft-deleted')
   })
 
+  test('STF-65 the staff list carries archived admins and instructors only when asked, and never deleted ones', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'admin', 'admin')
+    const peer = await staffAt(studio, 'peer', 'admin')
+    const teacher = await staffAt(studio, 'teacher', 'instructor')
+    const statuses = async (query = '') => {
+      const { staff } = (await expectStatus(await send(`${staffPath()}${query}`, { headers: admin.headers }), 200)) as {
+        staff: Array<{ id: string; status: string; archived_at: string | null }>
+      }
+      return new Map(staff.map(s => [s.id, s]))
+    }
+
+    for (const who of [peer, teacher]) {
+      await expectStatus(await send(`${staffPath(who.id)}/archive`, { body: {}, headers: admin.headers }), 200)
+    }
+
+    const everyone = await statuses('?include_archived=true')
+    for (const who of [peer, teacher]) {
+      assert.equal(everyone.get(who.id)?.status, 'archived')
+      assert.ok(everyone.get(who.id)?.archived_at)
+    }
+    assert.equal(everyone.get(admin.id)?.status, 'active')
+
+    const current = await statuses()
+    assert.ok(current.has(admin.id))
+    assert.ok(!current.has(peer.id) && !current.has(teacher.id), 'left out unless asked for')
+
+    await expectStatus(await send(staffPath(peer.id), { method: 'DELETE', headers: admin.headers }), 204)
+    const afterDelete = await statuses('?include_archived=true')
+    assert.ok(!afterDelete.has(peer.id), 'a deleted person is not listed')
+    assert.ok(afterDelete.has(teacher.id))
+  })
+
   test('STF-13, STF-14 an admin still cannot change their own role or archive themselves', async () => {
     const studio = await freshStudio()
     const admin = await staffAt(studio, 'admin', 'admin')

@@ -30,6 +30,8 @@ import { sessionView } from '../session-view'
 import { explainInvalid } from '../../explain-invalid'
 import { publicObjectUrl } from '../../../lib/r2'
 
+const listQuery = z.object({ include_archived: z.string().optional() })
+
 const EMAIL_MESSAGE = 'Enter a full email address, like name@example.com.'
 const emailField = z.string({ message: EMAIL_MESSAGE }).email(EMAIL_MESSAGE).max(254, 'An email address can be at most 254 characters.')
 
@@ -200,8 +202,10 @@ const app = new Hono()
   // not about role — who may edit whom, not yourself, never the last admin —
   // live in the services, so this gate is coarse on purpose.
   .use('*', requireRole('admin'))
-  .get('/', async c => {
-    const { staff, invitations } = await svc.listStaffAndInvitations(tenantId(c))
+  .get('/', zValidator('query', listQuery), async c => {
+    const q = c.req.valid('query')
+    const includeArchived = q.include_archived === 'true' || q.include_archived === '1'
+    const { staff, invitations } = await svc.listStaffAndInvitations(tenantId(c), { includeArchived })
     const pending = await pendingStaffEmails(tenantId(c))
     return c.json({
       staff: staff.map(row => serializeStaff(row, pending.get(row.id) ?? null)),
