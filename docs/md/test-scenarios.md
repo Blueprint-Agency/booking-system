@@ -1461,6 +1461,7 @@ one entry point, `receiveClassPassEmail`, driven in tests with fixture emails fr
 | CORP-22 | CORP | admin | **Given** a corporate session being scheduled or moved, with or without a room **When** it names a Location of another studio, one that does not exist, or an archived one it is not already at **Then** it is refused `400 invalid_location_id` and nothing is created or moved _(be-portal §3f)_ | tenancy | integration | `be/src/test/corporate.test.ts` | covered |
 | CORP-23 | CORP | admin | **Given** a pending Corporate Request **When** one Admin cancels it while another is scheduling it **Then** the two take turns: a cancel that comes second cancels the new session with the request, and a schedule that comes second is refused `409 not_pending` and makes no session _(be-portal §3f)_ | data-loss | integration | `be/src/test/corporate.test.ts` | covered |
 | CORP-24 | CORP | admin | **Given** a scheduled Corporate Request **When** the request and its corporate session are cancelled at the same moment **Then** neither fails: both end cancelled, and the second is told it already is _(be-portal §3f)_ | data-loss | integration | `be/src/test/corporate.test.ts` | covered |
+| CORP-25 | CORP | admin | **Given** a corporate session another Admin has cancelled, or a request no longer on the schedule **When** an Admin cancels the one or marks the other attended **Then** the refusal is a sentence saying so and never an HTTP status _(be-portal §3f)_ | UX | unit | `fe-portal/src/lib/schedule.test.ts` | covered |
 
 ## INV — Receipts
 

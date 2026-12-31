@@ -514,6 +514,10 @@ const SCHEDULE_ERROR_COPY: Record<string, string> = {
   request_not_found: "Corporate request not found.",
   not_pending: "This request is no longer pending — it may already be scheduled or cancelled.",
   not_found: "Corporate session not found.",
+  not_found_or_already_cancelled:
+    "This corporate session has already been cancelled. Reload the page to see where it stands.",
+  corporate_request_not_scheduled:
+    "This request isn't on the schedule any more, so it can't be marked attended. Reload the page to see where it stands.",
   capacity_below_bookings:
     "Online booking can't go below the members already booked online. Cancel a booking first, or add seats as buffer.",
   class_ongoing: "This class has started, so only its instructors can be changed.",
