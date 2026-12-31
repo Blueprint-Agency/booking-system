@@ -388,24 +388,29 @@ export async function cancelCorporateRequest(
   id: string,
   actorStaffId: string,
 ): Promise<CorporateRequestRow | null> {
-  const [req] = await db
-    .select()
-    .from(corporateRequests)
-    .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
-    .limit(1)
-  if (!req) return null
-  if (req.status === 'cancelled' || req.status === 'attended') return req
+  return db.transaction(async tx => {
+    const [req] = await tx
+      .select()
+      .from(corporateRequests)
+      .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
+      .limit(1)
+      // Held before its session, as scheduling holds it, so a schedule under way
+      // is waited for and the session it makes is cancelled too.
+      .for('update')
+    if (!req) return null
+    if (req.status === 'cancelled' || req.status === 'attended') return req
 
-  if (req.status === 'scheduled' && req.scheduledCorporateSessionId) {
-    await cancelCorporateSession(tenantId, req.scheduledCorporateSessionId, actorStaffId)
-  }
+    if (req.status === 'scheduled' && req.scheduledCorporateSessionId) {
+      await cancelCorporateSession(tenantId, req.scheduledCorporateSessionId, actorStaffId)
+    }
 
-  const [row] = await db
-    .update(corporateRequests)
-    .set({ status: 'cancelled', resolvedAt: new Date(), resolvedByStaffId: actorStaffId })
-    .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
-    .returning()
-  return row ?? null
+    const [row] = await tx
+      .update(corporateRequests)
+      .set({ status: 'cancelled', resolvedAt: new Date(), resolvedByStaffId: actorStaffId })
+      .where(and(eq(corporateRequests.tenantId, tenantId), eq(corporateRequests.id, id)))
+      .returning()
+    return row ?? null
+  })
 }
 
 /** Mark a scheduled corporate request as delivered. */

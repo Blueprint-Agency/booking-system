@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { buyCorporatePackage, forgetPurchases } from './corporate-purchase'
+import { inFlightTogether } from './in-flight'
 
 const run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 const DOMAIN = `${run}.corporate.test`
@@ -590,6 +591,45 @@ describe('corporate packages, requests and sessions over HTTP', { skip: integrat
         ends_at: session.endsAt.toISOString(),
       })
       assert.equal(retake.status, 201, JSON.stringify(retake.body))
+    })
+
+    const heldRequest = (id: string) => sql`SELECT id FROM corporate_requests WHERE id = ${id}`
+
+    test('CORP-23 a request cancelled while it is being scheduled ends cancelled with its new session, and one scheduled while it is being cancelled is refused and makes no session', async () => {
+      const cancel = (id: string) => admin(`/corporate-requests/${id}/cancel`, adminAtOne, 'POST').then(json)
+
+      const late = await request()
+      const [made, cancelled] = await inFlightTogether(harness.db, heldRequest(late), [
+        () => schedule(adminAtOne, late, at(hereAtOne, teacherA, slot())),
+        () => cancel(late),
+      ])
+      assert.equal(made!.status, 201, JSON.stringify(made!.body))
+      assert.equal(cancelled!.status, 200, JSON.stringify(cancelled!.body))
+      assert.equal((await requestRow(late)).status, 'cancelled')
+      const sessions = await sessionsFrom(late)
+      assert.deepEqual(sessions.map(s => s.lifecycle), ['cancelled'], 'no session is left on for a cancelled request')
+
+      const early = await request()
+      const [first, second] = await inFlightTogether(harness.db, heldRequest(early), [
+        () => cancel(early),
+        () => schedule(adminAtOne, early, at(hereAtOne, teacherA, slot())),
+      ])
+      assert.equal(first!.status, 200, JSON.stringify(first!.body))
+      assert.deepEqual([second!.status, second!.body.error], [409, 'not_pending'])
+      assert.equal((await requestRow(early)).status, 'cancelled')
+      assert.equal((await sessionsFrom(early)).length, 0)
+    })
+
+    test('CORP-24 a scheduled request and its session cancelled at the same moment take turns: neither fails, and both end cancelled', async () => {
+      const { requestId, sessionId } = await scheduled()
+      const [byRequest, bySession] = await inFlightTogether(harness.db, heldRequest(requestId), [
+        () => admin(`/corporate-requests/${requestId}/cancel`, adminAtOne, 'POST').then(json),
+        () => admin(`/corporate-sessions/${sessionId}/cancel`, adminAtOne, 'POST').then(json),
+      ])
+      assert.equal(byRequest!.status, 200, JSON.stringify(byRequest!.body))
+      assert.deepEqual([bySession!.status, bySession!.body.error], [404, 'not_found_or_already_cancelled'])
+      assert.equal((await requestRow(requestId)).status, 'cancelled')
+      assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
     })
 
     test('a member and an instructor are refused the corporate request routes', async () => {
