@@ -90,9 +90,9 @@ export const purchases = pgTable(
      * deleting the set afterwards changes nothing already bought, and a part
      * payment resumed later bills the set it was opened with.
      *
-     * Null where no set was chosen: every Purchase opened before Billing
-     * details existed, and those with no member checkout (the webhook
-     * fallback, imports).
+     * Null where no set was chosen: a trial that named none, every Purchase
+     * opened before Billing details existed, and those with no member checkout
+     * (the webhook fallback, imports).
      */
     billTo: jsonb('bill_to').$type<BillingAddress>(),
     /**
@@ -568,9 +568,9 @@ export const receipts = pgTable(
     buyerEmail: text('buyer_email'),
     /**
      * Bill to: the Purchase's `bill_to`, as of issue. Null on a Receipt
-     * whose Purchase chose no Billing details — one issued before Billing
-     * details existed, a backfilled one, the webhook fallback's — which names the buyer
-     * by their name and email alone.
+     * whose Purchase chose no Billing details — a trial's that named none, one
+     * issued before Billing details existed, a backfilled one, the webhook
+     * fallback's — which names the buyer by their name and email alone.
      */
     billTo: jsonb('bill_to').$type<BillingAddress>(),
     kind: purchaseKindEnum('kind').notNull(),

@@ -41,9 +41,10 @@ export interface OpenPurchaseInput {
   lines: PurchaseLine[]
   /**
    * Who the sale is billed to: the member's chosen Billing details,
-   * copied. Every member checkout names a set, free ones included; null
-   * only where no member checkout opened the sale, as the webhook's fallback
-   * for a session from before Purchases existed.
+   * copied. Every member checkout names a set, free ones included, except
+   * a trial's, which may name none. Otherwise null only where no member
+   * checkout opened the sale, as the webhook's fallback for a session from
+   * before Purchases existed.
    */
   billTo?: BillingAddress | null
 }

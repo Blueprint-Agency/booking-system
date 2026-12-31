@@ -669,6 +669,7 @@ function BundleCard({ pkg, trial }: { pkg: ApiClassPackage; trial: CardTrial }) 
           itemName={pkg.name}
           gateHref={here}
           priceSgd={pkg.effective_price_sgd}
+          trial={trial !== null}
           beforeProceed={trial?.beforeProceed}
           className={CARD_BUTTON}
         >
@@ -708,6 +709,7 @@ function UnlimitedCard({ pkg, trial }: { pkg: ApiClassPackage; trial: CardTrial 
           // A plan has a Home studio to pick, at every price — including one a
           // Promotion took to zero.
           requiresReview
+          trial={trial !== null}
           beforeProceed={trial?.beforeProceed}
           className={CARD_BUTTON}
         >
@@ -771,7 +773,7 @@ function TrialTermsModal({
             Cancel
           </button>
           <button type="button" disabled={!ack} onClick={onConfirm} className={BTN_PRIMARY}>
-            {/* On with the purchase: who it is billed to, or the review page. */}
+            {/* On with the purchase: a free trial is bought now, any other goes to the review page. */}
             Continue
           </button>
         </div>
@@ -818,6 +820,7 @@ function PtCard({ pkg, trial }: { pkg: ApiPtPackage; trial: CardTrial }) {
           // An Instructor-Bound package has its instructor to pick on the review
           // page at every price, a free trial included.
           requiresReview={pkg.instructor_bound}
+          trial={trial !== null}
           beforeProceed={trial?.beforeProceed}
           className={CARD_BUTTON}
         >

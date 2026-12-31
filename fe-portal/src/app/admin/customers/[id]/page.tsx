@@ -258,6 +258,10 @@ interface ApiWorkshopPurchase {
   purchased_at: string;
   /** Its Workshop was cancelled and the money has not come back yet. */
   cancelled: boolean;
+  /** Its money went back and the place still stands. Absent from a server not yet redeployed. */
+  refunded?: boolean;
+  /** Checked in or marked a no-show, so a Refund does not cancel the place. Absent from a server not yet redeployed. */
+  place_kept?: boolean;
   refundable: boolean;
   refund_notice: string | null;
   refund_payment_count: number;
@@ -1114,12 +1118,14 @@ export default function ClientProfilePage({
             kind: "workshop",
             amountSgd: workshopRefundFor.refund_amount_sgd,
             promoCode: workshopRefundFor.refund_promo_code,
+            placeKept: workshopRefundFor.place_kept,
           }}
           notice={workshopRefundFor.refund_notice}
           paymentCount={workshopRefundFor.refund_payment_count}
           byHand={workshopRefundFor.refund_by_hand}
           onConfirm={(reason) =>
-            runRefund("workshop", () =>
+            // A place that is kept is not cancelled: only the sale is marked refunded.
+            runRefund(workshopRefundFor.place_kept ? "sale" : "workshop", () =>
               api!.post<ApiRefundReply>(
                 `/portal/admin/clients/${id}/workshop-bookings/${workshopRefundFor.booking_id}/refund`,
                 { reason },
@@ -1782,6 +1788,7 @@ function WorkshopPurchaseList({
                 {w.cancelled && w.refund_progress === "none" && (
                   <Badge tone="warning">Cancelled · not refunded</Badge>
                 )}
+                {w.refunded && <Badge tone="neutral">Refunded</Badge>}
                 {refundProgressBadge(w.refund_progress)}
                 {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
               </div>
