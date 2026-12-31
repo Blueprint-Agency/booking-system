@@ -856,7 +856,8 @@ export default function ClientProfilePage({
               <section
                 id="activity"
                 aria-label="Activity"
-                className="scroll-mt-20 overflow-hidden rounded-lg border border-border bg-card shadow-soft"
+                // Not clipped on Credit history: its package picker opens past the card's edge.
+                className={cn("scroll-mt-20 rounded-lg border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
               >
                 <UnderlineTabs
                   label="Activity"

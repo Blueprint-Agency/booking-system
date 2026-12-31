@@ -3,9 +3,9 @@
 import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApi } from "@/lib/api";
-import { movementText, noMovementsText, type CreditHistory } from "@/lib/credit-history";
+import { movementParts, noMovementsText, type CreditHistory } from "@/lib/credit-history";
 import { cn } from "@/lib/utils";
-import { formatDate, formatExpiryDate } from "@/lib/studio-time";
+import { formatExpiryDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
 
 /**
@@ -60,24 +60,29 @@ export function CreditHistoryDisclosure({ packageId, unit }: { packageId: string
             ) : (
               <ul className="divide-y divide-ink/5">
                 {history.movements.map((m) => {
-                  const { text, balance } = movementText(m, unit);
+                  const { label, amount, balance } = movementParts(m, unit);
                   const what = m.booking ? (m.booking.title ?? (m.booking.kind === "pt" ? "Private session" : "Booking")) : null;
                   return (
-                    <li key={m.id} className="flex items-start gap-3 py-2 text-sm">
-                      <span className="w-24 shrink-0 text-xs text-muted tabular-nums">{formatDate(tz, m.at)}</span>
-                      <span className="min-w-0 flex-1">
-                        {what && <span className="block break-words text-ink">{what}</span>}
-                        <span className={cn("block break-words", what ? "text-xs text-muted" : "text-ink")}>{text}</span>
-                      </span>
-                      {balance !== null && (
-                        <span className="shrink-0 text-xs text-muted tabular-nums">{balance} left</span>
-                      )}
+                    <li key={m.id} className="flex items-start justify-between gap-4 py-3">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-medium text-ink">{what ?? label}</p>
+                        {what && <p className="mt-0.5 break-words text-xs text-muted">{label}</p>}
+                        <p className="mt-0.5 text-xs text-muted tabular-nums">{formatExpiryDate(tz, m.at)}</p>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        {amount && (
+                          <p className={cn("text-sm font-semibold", amount.startsWith("+") ? "text-sage" : "text-ink")}>
+                            {amount.replace("-", "\u2212")}
+                          </p>
+                        )}
+                        {balance !== null && <p className="mt-0.5 text-xs text-muted">{balance} left</p>}
+                      </div>
                     </li>
                   );
                 })}
               </ul>
             )}
-            <p className="pb-2 pt-1 text-xs text-muted">History from {formatExpiryDate(tz, history.history_from)}</p>
+            <p className="border-t border-ink/5 pb-1 pt-3 text-xs text-muted">History from {formatExpiryDate(tz, history.history_from)}</p>
           </>
         )}
       </div>
