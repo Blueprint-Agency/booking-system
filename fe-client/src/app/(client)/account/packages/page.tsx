@@ -6,6 +6,7 @@ import { ArrowRight, Plus, Ticket } from "lucide-react";
 import { cn, formatSgd } from "@/lib/utils";
 import { formatExpiryDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { endedBecause } from "@/lib/ended-package";
 import { coversAllLocations } from "@/lib/package-coverage";
 import { AllLocationsRow, CoversRow, LocationChip } from "@/components/ui/location-chip";
 import { useLocations } from "@/lib/classes";
@@ -160,9 +161,14 @@ function PackageCard({
   const isUnlimited = pkg.kind === "unlimited";
   const isPt = pkg.kind === "pt";
   const unitLabel = isPt ? "sessions" : "credits";
-  const expired = pkg.ended && pkg.expiresAt != null && new Date(pkg.expiresAt).getTime() <= Date.now();
-  const state = pkg.ended
-    ? { label: expired ? "Expired" : "Used up", tone: "text-muted" }
+  const endedLines = {
+    refunded: { label: "Refunded", line: "Refunded by the studio" },
+    expired: { label: "Expired", line: `Expired ${pkg.expiresAt ? formatExpiryDate(tz, pkg.expiresAt) : ""}` },
+    used_up: { label: "Used up", line: `Every ${isPt ? "session" : "credit"} used` },
+  };
+  const ended = pkg.ended ? endedLines[endedBecause(pkg)] : null;
+  const state = ended
+    ? { label: ended.label, tone: "text-muted" }
     : pkg.refundInProgress
       ? { label: "Being refunded", tone: "text-muted" }
       : pkg.paymentDisputed
@@ -192,10 +198,8 @@ function PackageCard({
           </p>
           <p className={cn("mt-1.5 font-semibold break-words", pkg.ended ? "text-muted" : "text-ink")}>{pkg.name}</p>
           <p className="mt-1 text-xs text-muted">
-            {pkg.ended
-              ? expired
-                ? `Expired ${formatExpiryDate(tz, pkg.expiresAt!)}`
-                : `Every ${isPt ? "session" : "credit"} used`
+            {ended
+              ? ended.line
               : pkg.dormant
                 ? dormantLine(pkg)
                 : `Expires ${formatExpiryDate(tz, pkg.expiresAt!)}`}

@@ -1414,6 +1414,22 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.deepEqual(await sync(eve, session), { status: 'refunded', purchase: null, receipt: null })
   })
 
+  test('PKG-110 a refunded package is sent to the member as refunded, and one they still hold is not', async () => {
+    const who = await member(one)
+    const kept = await holds(one, who, 'credit_bundle')
+    await expectStatus(await buyClass(who, one.bundleId), 200)
+    const intent = `pi_${randomUUID()}`
+    assert.equal((await sync(who, paidSession(intent))).status, 'granted')
+    const bought = (await packagesOf(who)).find(p => p.id !== kept)!
+    const refundedFlags = async () =>
+      Object.fromEntries((await get(who, '/api/v1/me/packages')).client_packages.map((p: any) => [p.id, p.voided]))
+    assert.deepEqual(await refundedFlags(), { [kept]: false, [bought.id]: false })
+
+    await expectStatus(await asAdmin('POST', `/clients/${who.clientId}/packages/${bought.id}/refund`, { reason: 'Member asked' }), 200)
+    await expectStatus(await deliverRefund(intent, 15000), 200)
+    assert.deepEqual(await refundedFlags(), { [kept]: false, [bought.id]: true })
+  })
+
   test('PAY-65 a payment that lands on a Purchase already refunded and Abandoned is told to the member as abandoned, not granted', async () => {
     const { who, firstIntent } = await midResume()
     await expectStatus(await deliverRefund(firstIntent, 5000), 200)
