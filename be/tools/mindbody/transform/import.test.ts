@@ -627,6 +627,46 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.equal((await pack()).credits_or_sessions_remaining, 6)
   })
 
+  test('an imported pack opens with its Credit history: every visit where they account for its balance, else from the download', async () => {
+    // Jane has used two of her ten: one class she came to, and the one she is booked on.
+    const studio = await importedStudio(withHistory())
+    const jane = await studio.member('jane.doe@example.test')
+    type History = { history_from: string; movements: { cause: string; delta: number; balance_after: number; booking: { title: string } | null }[] }
+    const historyOf = async (packageId: string) => {
+      const res = await get(`/api/v1/me/packages/${packageId}/credit-history`, jane.headers)
+      assert.equal(res.status, 200, await res.clone().text())
+      return (await res.json()) as History
+    }
+    const written = studio.archive.rows.credit_movements!
+    const stored = await harness.db.select().from(schema.creditMovements).where(eq(schema.creditMovements.tenantId, studio.tenantId))
+    assert.equal(stored.length, written.length, 'every movement in the archive is in the studio')
+
+    const pack = (await jane.packages()).find(p => p.package_name === 'Class Pack - Bundle of 10')!
+    const opened = await historyOf(pack.id)
+    assert.deepEqual(opened.movements, [], 'her visits do not add up to the five left, so none is claimed')
+    assert.equal(opened.history_from, '2026-09-16T18:00:00.000Z', 'it starts at the download')
+
+    // From there it is the platform's own ledger.
+    await jane.book(await studio.newClass('Hot Room'), pack.id)
+    assert.deepEqual(
+      (await historyOf(pack.id)).movements.map(m => [m.cause, m.delta, m.balance_after, m.booking?.title]),
+      [['booked', -1, 4, 'Hatha']],
+    )
+
+    // A pack whose visits do add up lists them, newest first, down to what is left.
+    const told = written.filter(m => m.cause === 'booked')
+    assert.ok(told.length > 0, 'the fixture has one')
+    const { creditHistory } = inTenantContext(await import('../../../src/services/packages/credit-history'))
+    const { client_id: clientId, client_package_id: packageId } = told[0] as { client_id: string; client_package_id: string }
+    const read = await creditHistory(studio.tenantId, clientId, packageId)
+    const mine = written.filter(m => m.client_package_id === packageId)
+    assert.deepEqual(
+      read.movements.map(m => [m.cause, m.balanceAfter]),
+      mine.map(m => [m.cause, m.balance_after]).reverse(),
+    )
+    assert.ok(read.movements.every(m => m.booking), 'each names its booking')
+  })
+
   test('an imported PT appointment is on both sides: the member s list and the instructor s schedule', async () => {
     const studio = await importedStudio()
     const mei = await harness.signInAs('client', 'mei@example.test', studio)
