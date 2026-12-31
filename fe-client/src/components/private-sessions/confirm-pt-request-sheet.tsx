@@ -164,7 +164,8 @@ export function ConfirmPtRequestSheet({
                             <Avatar
                               name={pkg.boundInstructor.name}
                               photoUrl={pkg.boundInstructor.photo_url}
-                              className="h-6 w-6 bg-accent/15 text-[10px]"
+                              photoOnly
+                              className="h-6 w-6 bg-accent/15"
                             />
                             Sessions with {pkg.boundInstructor.name}
                           </span>

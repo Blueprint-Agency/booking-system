@@ -243,7 +243,8 @@ export default function WorkshopDetailPage() {
                     <Avatar
                       name={instructor.name}
                       photoUrl={instructor.photo_url}
-                      className="h-12 w-12 bg-accent/8 text-accent-deep"
+                      photoOnly
+                      className="h-12 w-12 bg-accent/8"
                     />
                     <div className="min-w-0">
                       <p className="font-semibold text-ink">

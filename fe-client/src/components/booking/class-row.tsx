@@ -571,7 +571,8 @@ export function ClassRow({
               <Avatar
                 name={cls.instructor.name}
                 photoUrl={cls.instructor.photo_url}
-                className="h-5 w-5 bg-ink/[0.08] text-[9px] text-ink/60"
+                photoOnly
+                className="h-5 w-5 bg-ink/[0.08]"
               />
               <span className="truncate">{cls.instructor.name}</span>
             </span>

@@ -617,7 +617,8 @@ function CheckoutContent() {
                           <Avatar
                             name={ins.name}
                             photoUrl={ins.photo_url}
-                            className="h-10 w-10 bg-ink/[0.08] text-xs text-ink/60"
+                            photoOnly
+                            className="h-10 w-10 bg-ink/[0.08]"
                           />
                           <span className="min-w-0">
                             <span className="block text-sm font-medium text-ink">{ins.name}</span>
