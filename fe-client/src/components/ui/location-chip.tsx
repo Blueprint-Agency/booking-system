@@ -3,12 +3,9 @@ import { cn } from "@/lib/utils";
 import { ALL_LOCATIONS } from "@/lib/package-coverage";
 
 /**
- * What a package Covers, one chip per Location — or one "All locations" chip
- * for a Credit Bundle or Trial. The same row on the package shop and on the
- * Account's active packages, so a package answers "where can I use this?" in
- * the same place before and after it's bought.
+ * What a package Covers, as the package shop shows it before it is bought.
  */
-export function CoversRow({ children, className }: { children: React.ReactNode; className?: string }) {
+function CoversRow({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <ul aria-label="Covers" className={cn("flex flex-wrap items-center gap-x-3 gap-y-1", className)}>
       {children}
@@ -37,12 +34,11 @@ export function HomeStudioRow({ className }: { className?: string }) {
   );
 }
 
-export function LocationChip({ name, until }: { name: string; until?: string | null }) {
+function LocationChip({ name }: { name: string }) {
   return (
     <li className="inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted">
       <MapPin className="h-3.5 w-3.5 shrink-0 text-ink/35" aria-hidden />
       <span className="truncate">{name}</span>
-      {until && <span className="shrink-0 text-muted">· until {until}</span>}
     </li>
   );
 }
