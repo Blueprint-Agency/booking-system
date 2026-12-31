@@ -126,7 +126,6 @@ export default function LocationsPage() {
       {locationsStatus !== "loaded" ? null : active.length === 0 && archived.length === 0 ? (
         <EmptyState
           title="No locations yet"
-          description="Add your first studio location to start scheduling classes."
           cta={
             <Button onClick={() => setCreating(true)}>
               <Plus className="h-4 w-4" /> Add location

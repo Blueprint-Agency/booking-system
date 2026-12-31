@@ -110,7 +110,6 @@ export default function MerchPage() {
       ) : items && active.length + archived.length === 0 ? (
         <EmptyState
           title="No merch yet"
-          description="Add mats, props or apparel and they show up in the customer app."
           cta={
             <Button onClick={() => setCreating(true)}>
               <Plus className="h-4 w-4" /> Add item

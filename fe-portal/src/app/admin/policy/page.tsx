@@ -3,7 +3,7 @@ import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Save, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FieldGrid, FormSection, Input, Label, PageHeader } from "@/components/ui";
+import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Select } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -457,9 +457,6 @@ export default function PolicyPage() {
             checked={draft.waitlistsOn}
             onChange={(waitlistsOn) => setDraft({ ...draft, waitlistsOn })}
           />
-          <p className="text-xs text-muted">
-            They are booked in automatically when a seat opens. Off, a full class just reads Full.
-          </p>
         </FormSection>
 
         <FormSection title="Check-in">
@@ -595,9 +592,9 @@ export default function PolicyPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-a">Instructor</Label>
-                <select
+                <Select
                   id="conflict-a"
-                  className="h-10 w-full rounded-md border border-border bg-card px-2 text-sm text-ink sm:w-48"
+                  className="sm:w-56"
                   value={pickA}
                   onChange={(e) => {
                     setPickA(e.target.value);
@@ -610,13 +607,13 @@ export default function PolicyPage() {
                       {m.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-b">Cannot be away with</Label>
-                <select
+                <Select
                   id="conflict-b"
-                  className="h-10 w-full rounded-md border border-border bg-card px-2 text-sm text-ink sm:w-48"
+                  className="sm:w-56"
                   value={pickB}
                   disabled={pickA === ""}
                   onChange={(e) => setPickB(e.target.value)}
@@ -627,11 +624,11 @@ export default function PolicyPage() {
                       {m.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <Button
                 type="button"
-                variant="ghost"
+                variant="secondary"
                 disabled={pickA === "" || pickB === ""}
                 onClick={() => {
                   setConflicts([...conflicts, canonical(pickA, pickB)]);

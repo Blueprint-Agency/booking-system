@@ -433,7 +433,6 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
                 onChange={(e) => setMaxRedemptions(e.target.value)}
                 placeholder="Uncapped"
               />
-              <p className="text-xs text-muted">Once per member, whatever the cap.</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="pc-expires">Expires</Label>

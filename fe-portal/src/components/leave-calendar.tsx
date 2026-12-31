@@ -323,7 +323,6 @@ export function LeaveCalendar() {
             <span aria-hidden>⚠️</span> Breaches a leave conflict or the study leave cap
           </span>
         )}
-        {view === "month" && <span className="sm:ml-auto">Select a date to see its whole week.</span>}
       </p>
     </section>
   );

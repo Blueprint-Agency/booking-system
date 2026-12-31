@@ -29,14 +29,15 @@ interface ResendReceiptInput {
 /**
  * Send the Receipt again and record who did. `404 receipt_not_found` for a
  * Receipt not at this studio; `409 receipt_member_deleted` once its member has
- * been permanently deleted, with nothing sent.
+ * been permanently deleted; `409 receipt_email_unavailable` when the email did
+ * not go, as where the studio has it switched off. Neither is recorded as sent.
  */
 export async function resendReceipt(input: ResendReceiptInput): Promise<{ sentTo: string }> {
   const receipt = await studioReceipt(input.tenantId, input.receiptId)
   if (!receipt.clientId) throw new ConflictError('receipt_member_deleted')
 
   const email = await purchaseEmail(input.tenantId, receipt)
-  await sendTemplatedEmail(email)
+  if (!(await sendTemplatedEmail(email))) throw new ConflictError('receipt_email_unavailable')
 
   await db.insert(auditLog).values({
     tenantId: input.tenantId,

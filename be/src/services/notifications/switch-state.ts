@@ -2,29 +2,24 @@ import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { emailSwitches } from '../../db/schema/content'
 import { auditLog } from '../../db/schema/ledger'
-import { ConflictError, NotFoundError } from '../../shared/errors'
+import { NotFoundError } from '../../shared/errors'
 import { isStudioEmailSlug, STUDIO_EMAILS, type EmailAudience, type StudioEmailSlug } from './switches'
 
 /** One of the studio's emails as its admin sees it. */
 export interface StudioEmail {
   slug: StudioEmailSlug
-  /** How the Emails page lists it. */
   name: string
   audience: EmailAudience
-  locked: boolean
   enabled: boolean
 }
 
-const LOCKED_MESSAGE = 'This email is always sent, so it cannot be switched off.'
-
-/** Whether `slug` goes out at this studio. A locked email always does, and its stored switch is never read. */
+/** Whether `slug` goes out at this studio: its switch, or the email's default where it has none. */
 export async function emailEnabled(tenantId: string, slug: StudioEmailSlug): Promise<boolean> {
-  if (STUDIO_EMAILS[slug].locked) return true
   const [row] = await db
     .select({ enabled: emailSwitches.enabled })
     .from(emailSwitches)
     .where(and(eq(emailSwitches.tenantId, tenantId), eq(emailSwitches.slug, slug)))
-  return row?.enabled ?? true
+  return row?.enabled ?? STUDIO_EMAILS[slug].onByDefault
 }
 
 /** Every email the studio sends, grouped by who receives it. */
@@ -35,13 +30,12 @@ export async function listStudioEmails(tenantId: string): Promise<Record<EmailAu
     .where(eq(emailSwitches.tenantId, tenantId))
   const stored = new Map(rows.map(r => [r.slug, r.enabled]))
   const groups: Record<EmailAudience, StudioEmail[]> = { member: [], staff: [] }
-  for (const [slug, { name, audience, locked }] of Object.entries(STUDIO_EMAILS)) {
+  for (const [slug, { name, audience, onByDefault }] of Object.entries(STUDIO_EMAILS)) {
     groups[audience].push({
       slug: slug as StudioEmailSlug,
       name,
       audience,
-      locked,
-      enabled: locked || (stored.get(slug) ?? true),
+      enabled: stored.get(slug) ?? onByDefault,
     })
   }
   return groups
@@ -49,8 +43,7 @@ export async function listStudioEmails(tenantId: string): Promise<Record<EmailAu
 
 /**
  * Switch one email on or off for the whole studio, with an audit row when it
- * changes. `email_not_found` for a slug the studio does not send,
- * `email_locked` for one it cannot stop.
+ * changes. `email_not_found` for a slug the studio does not send.
  */
 export async function setEmailSwitch(
   tenantId: string,
@@ -59,12 +52,11 @@ export async function setEmailSwitch(
   actorStaffId: string,
 ): Promise<StudioEmail> {
   if (!isStudioEmailSlug(slug)) throw new NotFoundError('email_not_found')
-  const { name, audience, locked } = STUDIO_EMAILS[slug]
-  if (locked) throw new ConflictError('email_locked', { message: LOCKED_MESSAGE })
+  const { name, audience, onByDefault } = STUDIO_EMAILS[slug]
 
   // One statement, so two admins switching the same email at once take turns on
-  // the row. It returns a row only when it wrote one: an insert (no row was on),
-  // or an update that changed the value. `xmax = 0` marks the insert.
+  // the row. It returns a row only when it wrote one: an insert (the email was at
+  // its default), or an update that changed the value. `xmax = 0` marks the insert.
   const [written] = await db
     .insert(emailSwitches)
     .values({ tenantId, slug, enabled })
@@ -75,7 +67,7 @@ export async function setEmailSwitch(
     })
     .returning({ id: emailSwitches.id, inserted: sql<boolean>`xmax = 0` })
 
-  const from = written?.inserted ? true : !enabled
+  const from = written?.inserted ? onByDefault : !enabled
   if (written && from !== enabled) {
     await db.insert(auditLog).values({
       tenantId,
@@ -87,5 +79,5 @@ export async function setEmailSwitch(
       payload: { slug, from, to: enabled },
     })
   }
-  return { slug, name, audience, locked, enabled }
+  return { slug, name, audience, enabled }
 }

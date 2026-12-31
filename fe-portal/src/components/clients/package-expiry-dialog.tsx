@@ -25,7 +25,6 @@ export function PackageExpiryDialog({
   // be sent back there — it is how an admin undoes an Activation the studio
   // itself caused. Setting a date on a Dormant package Activates it by hand;
   // any number of packages in a family may run at once (ADR 0010).
-  const isPt = pkg.kind === "pt";
   return (
     <Dialog
       open
@@ -56,9 +55,7 @@ export function PackageExpiryDialog({
             onChange={(e) => setDate(e.target.value)}
           />
           <p className="text-xs text-muted">
-            Leave blank to return this package to Dormant — its clock starts
-            again at the next booking it pays for
-            {isPt ? " (for a private-session package, when its next session is scheduled)" : ""}.
+            Blank makes it dormant.
           </p>
         </div>
         <div className="space-y-1.5">

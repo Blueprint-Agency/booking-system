@@ -109,9 +109,6 @@ export function SeriesPanel({
               )}
             </div>
           )}
-          <p className="mt-1 text-xs text-muted">
-            Changes to this class only affect this class.
-          </p>
         </div>
         {series && (
           <div className="flex flex-wrap gap-2">
@@ -264,7 +261,7 @@ function ExtendDialog({
       title="Extend series"
       // With no preview yet, what is on its way is the preview: nothing is being saved.
       busy={busy && current !== null}
-      description={`${seriesCadence(series)}, currently until ${dayLabel(series.last_date)}. New classes use the series' settings; dates that already have a class are never repeated.`}
+      description={`${seriesCadence(series)}, currently until ${dayLabel(series.last_date)}.`}
     >
       <div className="space-y-4">
         <div className="flex items-end gap-2">
@@ -365,7 +362,7 @@ function EndDialog({
       // Once the series has ended there is only its result to read.
       dirty={result ? false : undefined}
       busy={busy}
-      description="No more classes are created from this date. Its classes from then on with no bookings are cancelled now; classes with bookings are listed for you to cancel one by one, which returns each member's credit or session to their package."
+      description="No more classes are created. Classes from this date with no bookings are cancelled now; those with bookings are listed for you to cancel."
     >
       {result ? (
         <div className="space-y-3 text-sm">

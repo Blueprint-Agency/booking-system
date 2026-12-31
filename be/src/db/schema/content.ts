@@ -47,10 +47,9 @@ export const emailTemplates = pgTable(
 /**
  * A studio's switch for one of its emails (`services/notifications/switches.ts`).
  *
- * No row is on: a studio that has never touched a switch sends everything, as
- * every studio did before the switches existed. A row is written the first time
- * an admin changes that email, and kept after it is switched back on, so the
- * audit rows about it name one target. A locked email's row is never read.
+ * No row means the email's default (`onByDefault` there). A row is written the
+ * first time an admin changes that email, and kept after it is changed back, so
+ * the audit rows about it name one target.
  */
 export const emailSwitches = pgTable(
   'email_switches',

@@ -32,7 +32,7 @@ Preconditions:
 - **Receipt.** Click `getByRole('link', { name: /^View receipt R-\d{6}$/ })`. The URL is `/account/receipts/<uuid>`, the heading is `Receipt R-…`, and inside `getByTitle('Receipt R-…').contentFrame()` the package name and `S$<price>` show.
 - **Receipts list.** `goto(urls.client + '/account/receipts')`. The Receipt number is listed.
 - **Book.** On the home schedule, expand the day holding `catalogue.buyClassType` (the `section` whose `h2 > button[aria-controls^="day-"]` has `aria-expanded`), click its `Book Now`, check the dialog `Book <class>?` has the package radio checked, click `Book class`. The dialog `You're booked!` appears; after `Done` the row shows `Booked`.
-- **Proof.** `sql` on `purchases` (`status = paid`, `total_sgd` = the price), `stripe_payments` (`succeeded`), `receipts` (`display_number` = the Receipt shown, `kind = class_package`), `client_packages` (`credits_or_sessions_remaining` = credits − 1 after booking), `bookings` (`state = confirmed`), and `email_log` (`package_purchase_confirmed`, `class_booking_confirmed`).
+- **Proof.** `sql` on `purchases` (`status = paid`, `total_sgd` = the price), `stripe_payments` (`succeeded`), `receipts` (`display_number` = the Receipt shown, `kind = class_package`), `client_packages` (`credits_or_sessions_remaining` = credits − 1 after booking), `bookings` (`state = confirmed`), and `email_log` (`package_purchase_confirmed`, `class_booking_confirmed`, both `skipped`: they are off by default).
 
 ## Gotchas
 

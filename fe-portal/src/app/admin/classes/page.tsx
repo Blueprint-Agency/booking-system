@@ -197,7 +197,6 @@ export default function ClassPackagesPage() {
       ) : packages.length === 0 ? (
         <EmptyState
           title="No packages yet"
-          description="Start with a trial credit bundle, then add the packages members keep buying."
           cta={
             <Button onClick={() => setDialog({ kind: "create" })}>
               <Plus className="h-4 w-4" /> Add package

@@ -103,8 +103,6 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Settings", label: "Business details", href: "/admin/business-details", scope: "global" },
   // PayNow at checkout: on or off, the studio's QR, and its WhatsApp number and message.
   { group: "Settings", label: "PayNow settings", href: "/admin/paynow-settings", scope: "global" },
-  // Which of the studio's emails go out: a switch each, locked ones shown.
-  { group: "Settings", label: "Emails", href: "/admin/emails", scope: "global" },
 ];
 
 export const NAV_GROUPS: { group: NavGroup; icon: LucideIcon }[] = [

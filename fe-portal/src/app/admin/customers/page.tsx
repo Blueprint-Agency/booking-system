@@ -513,7 +513,7 @@ function CustomersList() {
                     </Button>
                   </>
                 ) : (
-                  "No customers yet. Add one, or they appear here when they sign up."
+                  "No customers yet."
                 )}
               </div>
             )}

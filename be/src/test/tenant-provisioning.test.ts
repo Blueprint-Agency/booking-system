@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
+import { switchOnEveryEmail } from './email-switches'
 import { startTestApp, integrationTestsEnabled, SKIP_REASON, type TestApp } from './harness'
 import type { OutboundMessage } from '../lib/mailer'
 
@@ -179,8 +180,9 @@ describe('tenant provisioning', { skip: integrationTestsEnabled ? false : SKIP_R
     }
   })
 
-  /** Send every email there is at one studio, and hand back what reached the mailer. */
+  /** Switch on and send every email there is at one studio, and hand back what reached the mailer. */
   async function sendEveryEmail(tenantId: string) {
+    await switchOnEveryEmail(harness.db, tenantId)
     const { sendTemplatedEmail } = await import('../services/notifications/send')
     const { STUDIO_EMAILS } = await import('../services/notifications/switches')
     const { useTransport } = await import('../lib/mailer')

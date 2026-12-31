@@ -87,7 +87,6 @@ export default function PromoCodesListPage() {
       ) : codes.length === 0 ? (
         <EmptyState
           title="No Promo Codes yet"
-          description="Create one to run a campaign. Nothing is published until you hand the code out."
           cta={{ href: NEW_HREF, label: "New Promo Code" }}
         />
       ) : (

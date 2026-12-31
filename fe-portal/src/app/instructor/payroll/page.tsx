@@ -91,7 +91,6 @@ export default function InstructorPayrollPage() {
       ) : !data || data.rows.length === 0 ? (
         <EmptyState
           title="No completed sessions"
-          description="Classes and private sessions you've taught appear here once they've finished."
         />
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">

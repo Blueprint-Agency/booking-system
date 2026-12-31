@@ -10,7 +10,6 @@ import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   ACCEPTS_ALL_DRAFT,
-  SERIES_RULE_HINT,
   packageRuleBody,
   packageRuleProblem,
   type PackageRuleDraft,
@@ -46,7 +45,7 @@ import {
   slotFromParams,
 } from "@/lib/schedule";
 import { PayInput } from "@/components/schedule/pay-input";
-import { PAY_OPTIONAL_HINT, payOrNull, payProblem } from "@/lib/pay";
+import { payOrNull, payProblem } from "@/lib/pay";
 import {
   fetchActiveClassTypes,
   fetchActiveInstructors,
@@ -330,13 +329,10 @@ function NewClassForm() {
               </Label>
               <PayInput
                 id="main-pay"
+                placeholder="Set later in Finance"
                 value={mainPay}
                 onChange={setMainPay}
-                aria-describedby="main-pay-hint"
               />
-              <p id="main-pay-hint" className="text-xs text-muted">
-                {PAY_OPTIONAL_HINT}
-              </p>
             </div>
             <SupportingInstructorsField
               instructors={instructors}
@@ -418,7 +414,6 @@ function NewClassForm() {
             role="admin"
             value={packageRule}
             onChange={setPackageRule}
-            {...(repeat ? { hint: SERIES_RULE_HINT } : {})}
           />
         </FormSection>
 

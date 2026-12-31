@@ -203,7 +203,6 @@ function ReceiptsList() {
             bare
             icon={ReceiptText}
             title="No receipts yet"
-            description="A receipt is issued the moment a purchase is paid in full, and is listed here."
           />
         ) : (
           <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>

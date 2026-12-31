@@ -976,7 +976,7 @@ function InviteAdminDialog({
       open
       onOpenChange={o => !o && onClose()}
       title="Invite staff"
-      description="They will receive an email with a sign-up link. The invitation expires in 7 days."
+      description="The emailed sign-up link expires in 7 days."
       // The role and the permissions are buttons, which the dialog can't see change.
       dirty={email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length}
       busy={submitting}
@@ -1035,30 +1035,16 @@ function InviteAdminDialog({
           </div>
         </div>
 
-        {role === "admin" && (
-          <p className="rounded-lg border border-border bg-paper px-3 py-2 text-xs text-muted">
-            Admins have full access across all locations and can manage other
-            staff, including other admins.
-          </p>
-        )}
-
         {role === "instructor" && (
-          <>
-            <p className="rounded-lg border border-border bg-paper px-3 py-2 text-xs text-muted">
-              Instructors sign in to view their schedule and class rosters. They
-              have no admin access and are assigned to locations through the
-              schedule, not on invite.
-            </p>
-            <div className="space-y-2">
-              <Label>Permissions</Label>
-              <PermissionSwitches
-                idPrefix="invite-perm"
-                value={permissions}
-                onChange={setPermissions}
-                disabled={submitting}
-              />
-            </div>
-          </>
+          <div className="space-y-2">
+            <Label>Permissions</Label>
+            <PermissionSwitches
+              idPrefix="invite-perm"
+              value={permissions}
+              onChange={setPermissions}
+              disabled={submitting}
+            />
+          </div>
         )}
 
         <DialogFooter>

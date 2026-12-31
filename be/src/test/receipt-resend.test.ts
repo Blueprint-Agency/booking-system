@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
+import { switchEmails } from './email-switches'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { stripeWebhookPath, type StripeFake } from './stripe-fake'
 import { billed } from './billing-details-fixture'
@@ -494,6 +495,22 @@ describe('an admin resends a Receipt', { skip: integrationTestsEnabled ? false :
     }
     assert.equal(mailTo(ivy.email).length, 1, 'only their own confirmation')
     assert.deepEqual(await resendTrail(two, theirs.id), [])
+  })
+
+  test("INV-119 a resend of an email the studio has switched off is 409 receipt_email_unavailable, and is not recorded as sent", async () => {
+    const ola = await member(one)
+    await take(ola, PACKAGE, { package_kind: 'class', package_id: one.freeTrialId })
+    const receipt = await onlyReceipt(ola)
+    const before = mailTo(ola.email).length
+    await switchEmails(harness.db, one.id, ['trial_pass_purchase_confirmed'], false)
+    try {
+      const refused = await expectStatus(await resend(one, receipt.id), 409)
+      assert.equal(refused.error, 'receipt_email_unavailable')
+    } finally {
+      await switchEmails(harness.db, one.id, ['trial_pass_purchase_confirmed'], true)
+    }
+    assert.equal(mailTo(ola.email).length, before)
+    assert.deepEqual(await resendTrail(one, receipt.id), [])
   })
 
   test('INV-81 paid Merch, free Merch and a standalone Cross-Location Add-On each resend the purchase_receipt email their purchase sent', async () => {
