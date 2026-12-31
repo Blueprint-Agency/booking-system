@@ -298,6 +298,7 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
       [again?.bookingId, again?.cancelled, again?.refundable, again?.refundAmountSgd, again?.progress],
       [m.bookingId, true, true, '120.00', 'none'],
     )
+    assert.equal(again?.refunded, false, 'the studio holds the money again')
 
     await refund()
     await assert.rejects(refund(), { message: 'refund_processing' })
@@ -325,7 +326,7 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
 
       await refundsSvc.issueWorkshopRefund({ tenantId, clientId: m.clientId, bookingId: m.bookingId, reason: 'goodwill', actorStaffId: staffId })
       assert.equal((await listed())?.refunded, false, 'asked for, not back yet')
-      await refundsSvc.unwindRefund(m.intent)
+      await refundsSvc.unwindRefund(m.intent, tenantId, new Date(Date.now() - 2 * HOUR))
 
       assert.equal((await bookingRow(m.bookingId)).state, 'confirmed', `${checkInState}: the place stands`)
       const after = await listed()
@@ -333,6 +334,16 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
         [after?.bookingId, after?.placeKept, after?.refunded, after?.refundable, after?.cancelled],
         [m.bookingId, true, true, false, false],
         checkInState,
+      )
+
+      const { recordFailedRefund } = await import('../services/billing/failed-refunds')
+      const failed = { id: `re_${NAME_PREFIX}_${n}`, status: 'failed', amount: 12_000, payment_intent: m.intent }
+      await recordFailedRefund(failed as unknown as Parameters<typeof recordFailedRefund>[0], tenantId, new Date(Date.now() - HOUR))
+      const failedBack = await listed()
+      assert.deepEqual(
+        [failedBack?.placeKept, failedBack?.refunded, failedBack?.refundable],
+        [true, false, true],
+        `${checkInState}: the refund failed, so it is not marked refunded and can be refunded again`,
       )
     }
   })

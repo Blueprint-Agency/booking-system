@@ -1014,7 +1014,8 @@ export async function listWorkshopPurchases(
       listPriceSgd: r.listPriceSgd ?? '0.00',
       purchasedAt: r.purchasedAt,
       cancelled: r.state === 'cancelled',
-      refunded: r.purchaseStatus === 'refunded',
+      // A refund that failed leaves the status and puts the money back, so both are read.
+      refunded: r.purchaseStatus === 'refunded' && !holdsMoney(r.purchasePaidSgd),
       // The unwind cancels a confirmed place only while its check-in is pending.
       placeKept: r.state === 'confirmed' && r.checkInState !== 'pending',
       refundable: holdsMoney(r.purchasePaidSgd) || paidElsewhere,
