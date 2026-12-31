@@ -530,7 +530,8 @@ export interface ListStaffResult {
 }
 
 /**
- * Returns active/pending staff plus all pending invitations. Accepted invitations
+ * Returns active/pending staff (archived too with `includeArchived`) plus all
+ * pending invitations. Accepted invitations
  * are reflected by the corresponding staff row's status flipping to 'active', so
  * we filter them out of the invitations list to avoid double-display.
  */
