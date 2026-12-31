@@ -204,6 +204,9 @@ export async function updateDay(
     }
   }
 
+  // An empty UPDATE is an error, and the day is as it should be.
+  if (Object.values(patch).every(v => v === undefined)) return existing
+
   // Re-run room validation when the room, start, or end changes.
   const nextRoomId = patch.roomId ?? existing.roomId
   const roomChanged = patch.roomId !== undefined && patch.roomId !== existing.roomId

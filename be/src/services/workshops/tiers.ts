@@ -162,22 +162,26 @@ export async function updateTier(
       await refuseDayRemovalOnceSold(tenantId, tierId, patch.dayIds)
     }
 
-    await tx
-      .update(workshopTiers)
-      .set({
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.description !== undefined ? { description: patch.description } : {}),
-        ...(patch.regularPriceSgd !== undefined ? { regularPriceSgd: patch.regularPriceSgd } : {}),
-        ...(patch.earlyBirdPriceSgd !== undefined
-          ? { earlyBirdPriceSgd: patch.earlyBirdPriceSgd }
-          : {}),
-        ...(patch.earlyBirdQuota !== undefined ? { earlyBirdQuota: patch.earlyBirdQuota } : {}),
-        ...(patch.earlyBirdCutoffAt !== undefined
-          ? { earlyBirdCutoffAt: patch.earlyBirdCutoffAt }
-          : {}),
-        ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
-      })
-      .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, tierId)))
+    const changes = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.regularPriceSgd !== undefined ? { regularPriceSgd: patch.regularPriceSgd } : {}),
+      ...(patch.earlyBirdPriceSgd !== undefined
+        ? { earlyBirdPriceSgd: patch.earlyBirdPriceSgd }
+        : {}),
+      ...(patch.earlyBirdQuota !== undefined ? { earlyBirdQuota: patch.earlyBirdQuota } : {}),
+      ...(patch.earlyBirdCutoffAt !== undefined
+        ? { earlyBirdCutoffAt: patch.earlyBirdCutoffAt }
+        : {}),
+      ...(patch.ord !== undefined ? { ord: patch.ord } : {}),
+    }
+    // An empty UPDATE is an error, and an edit may name only the tier's days.
+    if (Object.keys(changes).length > 0) {
+      await tx
+        .update(workshopTiers)
+        .set(changes)
+        .where(and(eq(workshopTiers.tenantId, tenantId), eq(workshopTiers.id, tierId)))
+    }
 
     if (patch.dayIds) {
       await tx

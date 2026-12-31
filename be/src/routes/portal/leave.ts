@@ -42,6 +42,11 @@ const submitSchema = z.object({
 })
 const explainSubmit = explainInvalid('That leave request is not valid.')
 
+const YEAR_MESSAGE = 'A leave year must be a year like 2026.'
+const yearQuery = z.object({
+  year: z.coerce.number({ message: YEAR_MESSAGE }).int(YEAR_MESSAGE).min(1, YEAR_MESSAGE).max(9999, YEAR_MESSAGE).optional(),
+})
+
 function serialize(r: svc.LeaveRequestRow) {
   return {
     id: r.id,
@@ -63,7 +68,7 @@ function serialize(r: svc.LeaveRequestRow) {
 }
 
 const app = new Hono()
-  .get('/', zValidator('query', z.object({ year: z.coerce.number().int().optional() })), async c => {
+  .get('/', zValidator('query', yearQuery, explainInvalid('That leave year is not valid.')), async c => {
     // No year given means the current leave year — which year that is, is the
     // service's call, so the route passes through what it was given or nothing.
     const res = await svc.getOwnLeave(

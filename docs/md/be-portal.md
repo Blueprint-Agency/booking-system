@@ -208,7 +208,7 @@ Promotions are nested under their parent (class package, PT package, or workshop
 | PATCH | `/class-packages/:id/promotions/:promotion_id` | Edit any field. **No retroactive effect** — already-purchased `client_packages.applied_promotion_id` rows are frozen. |
 | POST | `/class-packages/:id/promotions/:promotion_id/archive` | Manual disable independent of time window |
 | GET / POST / PATCH / DELETE | `/pt-packages/:id/promotions[/:promotion_id]` | Same shape on PT packages |
-| GET / PUT | `/workshops/:id/promotions` | The workshop's active promotions, and the replace-the-set save (`{ promotions: [...] }`, as for the packages above). The editor saves them with the workshop's one `PATCH /workshops/:id`. |
+| GET / PUT | `/workshops/:id/promotions` | The workshop's active promotions, and the replace-the-set save (`{ promotions: [...] }`, as for the packages above). The editor saves them with the workshop's one `PATCH /workshops/:id`. On every parent, a promotion that does not end after it starts, a `percent` one with no `percent_off` and a `special_price` one with no `special_price_sgd` are `400 invalid_request { message }`. |
 
 **Best-price-wins is server-side at purchase.** Admin does not pick "the active" promotion — every windowed `status='active'` row is a candidate. See `services/promotions/resolve.ts:bestPriceFor(parent_type, parent_id)`.
 
