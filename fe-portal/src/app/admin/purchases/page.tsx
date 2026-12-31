@@ -18,6 +18,7 @@ import {
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
+  unfinishedRefundSgd,
   type RefundProgress,
   type RefundReply,
 } from "@/lib/refund-copy";
@@ -51,6 +52,8 @@ interface ApiSilentPurchase {
   /** The backend's own sentence. The portal derives no domain rule. */
   silence_notice: string;
   payment_count: number;
+  /** What the studio still holds, so what the Refund gives back. Optional: a server not yet redeployed does not send it. */
+  refund_amount_sgd?: string;
   /** Whether a Refund is already on its way — the button is withheld while one is. */
   refund_progress: RefundProgress;
   created_at: string;
@@ -96,7 +99,7 @@ function UnfinishedPurchases() {
   const error = read.status === "failed";
 
   // Count and held total cover every row, not just the page on screen.
-  const heldTotal = rows.reduce((sum, r) => sum + Number(r.paid_sgd), 0);
+  const heldTotal = rows.reduce((sum, r) => sum + Number(unfinishedRefundSgd(r)), 0);
   const { visible, pagination } = usePaged(withWantedFirst(rows, wanted));
 
   useEffect(() => {
@@ -165,7 +168,7 @@ function UnfinishedPurchases() {
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-lg font-semibold text-ink">S${p.paid_sgd}</p>
+                    <p className="text-lg font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
                     <p className="text-[11px] uppercase tracking-wider text-muted">
                       Held · S${p.outstanding_sgd} unpaid
                     </p>
@@ -188,7 +191,7 @@ function UnfinishedPurchases() {
                       onClick={() => setRefundFor(p)}
                       className="text-error hover:bg-error/10 hover:text-error"
                     >
-                      Refund S${p.paid_sgd}
+                      Refund S${unfinishedRefundSgd(p)}
                     </Button>
                   </div>
                 )}
@@ -208,7 +211,7 @@ function UnfinishedPurchases() {
       {canRefund && refundFor && (
         <RefundDialog
           packageName={refundFor.item_name}
-          facts={{ kind: "unfinished", amountSgd: refundFor.paid_sgd }}
+          facts={{ kind: "unfinished", amountSgd: unfinishedRefundSgd(refundFor) }}
           notice={null}
           paymentCount={refundFor.payment_count}
           onConfirm={async (reason) => {

@@ -74,6 +74,7 @@ import {
   refundFailureMessage,
   refundProgressTag,
   refundReplyToast,
+  unfinishedRefundSgd,
   type PaymentStanding,
   type RefundKind,
   type RefundProgress,
@@ -285,6 +286,8 @@ interface ApiOpenPurchase {
   grants_nothing: boolean;
   /** How many returns one press of Refund will put on the statement. */
   refund_payment_count: number;
+  /** What the Refund gives back. Optional: a server not yet redeployed does not send it. */
+  refund_amount_sgd?: string;
   refund_progress: RefundProgress;
 }
 
@@ -1222,7 +1225,7 @@ export default function ClientProfilePage({
       {canEdit && openPurchaseRefundFor && (
         <RefundDialog
           packageName={openPurchaseRefundFor.item_name}
-          facts={{ kind: "unfinished", amountSgd: openPurchaseRefundFor.paid_sgd }}
+          facts={{ kind: "unfinished", amountSgd: unfinishedRefundSgd(openPurchaseRefundFor) }}
           notice={null}
           paymentCount={openPurchaseRefundFor.refund_payment_count}
           onConfirm={(reason) =>
@@ -1731,7 +1734,7 @@ function OpenPurchaseList({
                   onClick={() => onRefund(p)}
                   className="text-error hover:bg-error/10 hover:text-error"
                 >
-                  Refund S${p.paid_sgd}
+                  Refund S${unfinishedRefundSgd(p)}
                 </Button>
               </div>
             )}

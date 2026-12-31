@@ -11,6 +11,7 @@ import {
   refundProgressTag,
   refundReplyToast,
   splitPaymentLines,
+  unfinishedRefundSgd,
 } from "./refund-copy";
 
 test("RFD-13 every refund refusal has a staff-facing message and none shows an HTTP status", () => {
@@ -98,6 +99,11 @@ test("RFD-55 taking back a gift promises no money and never waits for Stripe", (
   assert.equal(said.length, 4);
   assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$/);
   assert.equal(isGiftRefund({ ...facts, amountSgd: "10.00" }), false);
+});
+
+test("RFD-84 an unfinished purchase's Refund names what is left to give back, not what was paid", () => {
+  assert.equal(unfinishedRefundSgd({ paid_sgd: "100.00", refund_amount_sgd: "75.00" }), "75.00");
+  assert.equal(unfinishedRefundSgd({ paid_sgd: "100.00" }), "100.00", "a server not yet redeployed");
 });
 
 test("the toast after issuing a Refund names Stripe, not 'the provider'", () => {

@@ -42,7 +42,7 @@ import {
   PART_PAYMENT_FLOOR_CENTS,
 } from './part-payment'
 import { attachCheckoutSession, paymentsForPurchase, type PurchaseRow } from './purchases'
-import { heldPaymentsFor, type HeldPayments } from './refunds'
+import { heldPaymentsFor, lessParts, type HeldPayments } from './refunds'
 import { checkoutSessionParams, type CheckoutLine } from './checkout-session'
 import { createSessionSurvivingStaleCustomer, providerCustomerFor } from './payment-customers'
 import { daysSilent, silenceNotice, silentCutoff } from './refund-notice'
@@ -56,6 +56,8 @@ export interface OpenPurchaseView {
   itemName: string
   totalSgd: string
   paidSgd: string
+  /** What a Refund of it returns: what was paid, less its Part Refunds. */
+  refundSgd: string
   outstandingSgd: string
   /** The Balance can only be settled in one go from here down. */
   mustPayInFull: boolean
@@ -103,6 +105,7 @@ const sgd = (cents: number) => (cents / 100).toFixed(2)
 
 function view(purchase: PurchaseRow, outstanding: number, held: HeldPayments): OpenPurchaseView {
   const metadata = purchase.metadata as Record<string, string>
+  const paidSgd = sgd(toCents(purchase.totalSgd) - outstanding)
   return {
     paymentCount: held.count,
     refundProgress: held.progress,
@@ -110,7 +113,8 @@ function view(purchase: PurchaseRow, outstanding: number, held: HeldPayments): O
     kind: purchase.kind,
     itemName: metadata.item_name || 'Purchase',
     totalSgd: purchase.totalSgd,
-    paidSgd: sgd(toCents(purchase.totalSgd) - outstanding),
+    paidSgd,
+    refundSgd: lessParts(paidSgd, held),
     outstandingSgd: sgd(outstanding),
     mustPayInFull: mustPayInFull(outstanding),
     partPaidAt: purchase.partPaidAt,

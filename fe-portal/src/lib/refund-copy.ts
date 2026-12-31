@@ -189,6 +189,13 @@ export function splitPaymentLines(paymentCount: number): [string, string] {
   ];
 }
 
+/** What an unfinished purchase's Refund returns: less than was paid, once part of it went back in Stripe. */
+export const unfinishedRefundSgd = (p: {
+  paid_sgd: string;
+  /** Absent from a server not yet redeployed. */
+  refund_amount_sgd?: string;
+}): string => p.refund_amount_sgd ?? p.paid_sgd;
+
 export type RefundFacts =
   | {
       kind: "package";
