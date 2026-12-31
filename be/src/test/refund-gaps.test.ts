@@ -647,6 +647,64 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     }
   })
 
+  /** Stripe refusing to return a charge it has already returned, and what it says of that charge when asked. */
+  const alreadyRefunded = async (charge: { refundedCents: number; on: Date }, press: () => Promise<Reply>) => {
+    stripe.reply('refunds.create', () => {
+      throw Object.assign(new Error('Charge has already been refunded.'), {
+        type: 'StripeInvalidRequestError',
+        code: 'charge_already_refunded',
+        statusCode: 400,
+      })
+    })
+    stripe.reply('paymentIntents.retrieve', (id: unknown) => ({
+      id,
+      latest_charge: {
+        id: `ch_${String(id)}`,
+        amount: 10_000,
+        amount_captured: 10_000,
+        amount_refunded: charge.refundedCents,
+        refunds: { data: [{ created: Math.floor(charge.on.getTime() / 1000) }] },
+      },
+    }))
+    try {
+      return await press()
+    } finally {
+      stripe.reply('refunds.create', {})
+      stripe.reply('paymentIntents.retrieve', undefined)
+    }
+  }
+
+  test('RFD-79 a payment Stripe has already returned, whose event never came, is refunded when staff press Refund: once, on the day it went back', async () => {
+    const who = await member()
+    const { id, intent, purchaseId } = await bought(who)
+    const booking = expect(await book(who, id), 201).booking_id
+    const on = new Date(Math.floor(Date.now() / 1000) * 1000 - 20 * DAY)
+
+    const done = expect(await alreadyRefunded({ refundedCents: 10_000, on }, () => refundPackage(who, id)), 200)
+    assert.equal(done.complete, true)
+    assert.equal((await pkg(id)).active, false)
+    assert.equal(await bookingState(booking), 'cancelled')
+    assert.equal((await purchase(purchaseId)).status, 'refunded')
+    const row = await paymentRow(intent)
+    assert.deepEqual([row.status, row.refundedAt?.toISOString()], ['refunded', on.toISOString()])
+    assert.deepEqual(await moneyOut(row.id), [[-100, null]])
+
+    // The lost event turning up after all, and a second press, change nothing.
+    assert.equal(await refunded(intent, 10_000), 200)
+    assert.deepEqual(await moneyOut(row.id), [[-100, null]])
+    expect(await refundPackage(who, id), 409, 'already_refunded')
+  })
+
+  test('RFD-80 Stripe refusing a Refund it does not confirm as already made in full ends nothing', async () => {
+    const who = await member()
+    const { id, intent, purchaseId } = await bought(who)
+    const refused = await alreadyRefunded({ refundedCents: 4_000, on: new Date() }, () => refundPackage(who, id))
+    assert.equal(refused.status, 500, refused.text)
+    assert.equal((await pkg(id)).active, true)
+    assert.equal((await purchase(purchaseId)).status, 'paid')
+    assert.equal((await paymentRow(intent)).status, 'succeeded')
+  })
+
   test("RFD-63 a dispute another studio's endpoint delivers, or one over a charge never taken here, changes nothing", async () => {
     const who = await member()
     const { id, intent } = await bought(who)

@@ -70,6 +70,7 @@ import {
   type RefundProgress,
 } from './balance'
 import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
+import { isRefundedInFull } from './payment-methods'
 import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
   markPurchaseAbandoned,
@@ -1040,6 +1041,31 @@ export async function refundAtProvider(
 }
 
 /**
+ * When the provider returned a payment it has just refused to refund as
+ * `charge_already_refunded`, or null where the refusal was for anything else,
+ * or the charge itself does not say all of it went back.
+ */
+async function alreadyReturnedAt(tenantId: string, payment: PurchasePayment, refusal: unknown): Promise<Date | null> {
+  if ((refusal as { code?: unknown } | null)?.code !== 'charge_already_refunded') return null
+  try {
+    const stripe = await stripeForProviderAccount(tenantId, payment.providerAccountId)
+    const intent = await outbound('stripe', 'paymentIntents.retrieve', () =>
+      stripe.paymentIntents.retrieve(payment.paymentIntentId, { expand: ['latest_charge.refunds'] }),
+    )
+    const charge = intent.latest_charge
+    if (typeof charge !== 'object' || charge === null || !isRefundedInFull(charge)) return null
+    const last = Math.max(0, ...(charge.refunds?.data ?? []).map(r => r.created))
+    return last > 0 ? new Date(last * 1000) : new Date()
+  } catch (err) {
+    reportError(err, 'could not confirm a payment the provider says is already refunded', {
+      scope: 'refunds',
+      paymentIntentId: payment.paymentIntentId,
+    })
+    return null
+  }
+}
+
+/**
  * What one press of a Refund button did at the provider.
  *
  * `complete` is false when the provider refused a payment after taking an
@@ -1129,6 +1155,15 @@ async function returnEveryPayment(
     try {
       await refundAtProvider(tenantId, payment.paymentIntentId, payment.providerAccountId, payment.refundReversals.length)
     } catch (err) {
+      // Back already, by a refund whose `charge.refunded` never reached us: no
+      // other will come, so what it would have run runs now (RFD-79).
+      const returnedAt = await alreadyReturnedAt(tenantId, payment, err)
+      if (returnedAt) {
+        await stampRefundRequested(tenantId, payment.paymentIntentId)
+        await unwindRefundForTenant(payment.paymentIntentId, { at: returnedAt })
+        paymentIntentIds.push(payment.paymentIntentId)
+        continue
+      }
       if (alreadyAsked + paymentIntentIds.length === 0) throw err
       reportError(err, 'refund stopped part-way — some payments returned, some not', {
         scope: 'refunds',

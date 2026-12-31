@@ -24,7 +24,7 @@ import { stripePayments } from '../../db/schema/ledger'
 import { clients } from '../../db/schema/identity'
 import { and, eq, ne } from 'drizzle-orm'
 import { type RetryPolicy } from '../../lib/outbound'
-import { latestCharge, methodPatch } from './payment-methods'
+import { isRefundedInFull, latestCharge, methodPatch } from './payment-methods'
 import { applyCrossLocationAddOn, grantPackage } from '../packages/purchase'
 import { CorruptSoldTermsError, soldListPriceFromMetadata } from '../packages/sold-terms'
 import { consumePromoCodeHold, refundPromoCodeRedemption } from '../packages/promo-redemption'
@@ -388,15 +388,6 @@ function reportCorruptTerms(err: unknown, context: Record<string, string>): void
     { ...context, key: err.key, value: err.value ?? null, reason: err.reason },
     'stripe-webhook: a sale granted nothing because its frozen terms are corrupt, repair the Purchase and let the provider redeliver',
   )
-}
-
-/**
- * Has the provider given this charge back in full? A **Part Refund** does not
- * count (§14): it touches no entitlement, so there is nothing to unwind.
- */
-function isRefundedInFull(charge: Stripe.Charge): boolean {
-  const captured = charge.amount_captured ?? charge.amount ?? 0
-  return captured > 0 && (charge.amount_refunded ?? 0) >= captured
 }
 
 /**
