@@ -93,8 +93,7 @@ be/
     │   │   │   ├── promotions.ts      # CRUD nested under class_packages / pt_packages / workshops (§5d, §19)
     │   │   │   ├── workshops.ts       # workshops CRUD + days + tiers + tier_day junction (§19)
     │   │   │   ├── schedule.ts        # class create/edit/admin-cancel + workshop admin-cancel (§7)
-    │   │   │   ├── pt-requests.ts     # PT Request triage queue — schedule/cancel; a request is never declined (§9)
-    │   │   │   ├── pt-sessions.ts     # admin cancel of confirmed PT sessions
+    │   │   │   ├── pt-sessions.ts     # PT Request triage queue — schedule/cancel; a request is never declined (§9); editing a scheduled session
     │   │   │   ├── bookings.ts        # admin cancel + roster
     │   │   │   ├── check-in.ts        # generic page + per-session (§11)
     │   │   │   ├── clients.ts         # list, profile, status toggle, adjustments (§16)
