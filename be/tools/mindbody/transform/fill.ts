@@ -33,6 +33,8 @@ export type StudioAnswers = {
     emailFooter?: string | null
     /** Where the studio's logo is hosted. Left out, or on a replace, the Tenant keeps the one it has. */
     logoUrl?: string | null
+    /** Its own words by key (`policy.purchases`), the whole set. Left out, or on a replace, the Tenant keeps what it has. */
+    copy?: Record<string, string> | null
     /** What its Receipts print. Each one left out, or all of them on a replace, the Tenant keeps its own. */
     businessDetails?: Partial<StudioConfig['studio']['businessDetails']>
   }
@@ -281,6 +283,7 @@ function fillConfig(starter: Json, answers: StudioAnswers, facts: ReportFacts, s
     mailReplyTo: answers.studio.mailReplyTo ?? null,
     emailFooter: answers.studio.emailFooter ?? null,
     logoUrl: answers.studio.logoUrl ?? null,
+    copy: answers.studio.copy ?? null,
     businessDetails: { ...answers.studio.businessDetails },
   })
 

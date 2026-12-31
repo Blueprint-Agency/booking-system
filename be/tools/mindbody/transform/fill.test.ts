@@ -193,6 +193,22 @@ test('reply-to and footer in the answers reach the studio\'s settings and every 
   assert.ok(archive.rows.email_templates!.every(t => String(t.body_html).includes('1 Invented Lane')), 'the footer is on every email')
 })
 
+test('the studio\'s own words in the answers reach its settings; left out, they are not said', async () => {
+  const reports = await readReports(path.join(FIXTURES, 'reports'))
+  const asOf = dateOfIso(AS_OF)
+  const facts = reportFacts(reports, asOf, { offSiteVenues: ANSWERS.offSiteVenues })
+  const copyOf = async (copy?: Record<string, string>) => {
+    const answers = { ...ANSWERS, studio: { ...ANSWERS.studio, copy } }
+    const filledStudio = fillConfigs(starterConfig(reports, AS_OF), answers, facts, staffFacts(reports, asOf)).staging!.studio
+    const config = JSON.parse(readFileSync(path.join(FIXTURES, 'config.json'), 'utf8'))
+    config.studio.copy = filledStudio.copy
+    const { archive } = await transformMindbody({ reportsDir: path.join(FIXTURES, 'reports'), config, tenantId: '0b8e4a52-6d0f-4c1e-9a57-3f2d1c0b9e8a' })
+    return archive.rows.tenant_settings![0]!.copy
+  }
+  assert.deepEqual(await copyOf({ 'policy.purchases': 'no refunds.' }), { 'policy.purchases': 'no refunds.' })
+  assert.equal(await copyOf(), null)
+})
+
 test('the logo and Business details in the answers reach the studio\'s settings; what they leave out is not said', async () => {
   const reports = await readReports(path.join(FIXTURES, 'reports'))
   const asOf = dateOfIso(AS_OF)

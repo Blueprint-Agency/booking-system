@@ -48,7 +48,7 @@ export function BookedCelebration({
       location: calendarLocation(cls.location?.name ?? null, cls.location?.address ?? null),
       details: [
         `${cls.class_type.name} with ${cls.instructor.name}.`,
-        "Arrive a few minutes early to settle in.",
+        "Arrive at least 10 minutes early to settle in.",
         directionsLine(cls.location?.gmaps_url ?? null),
         link ? `My bookings: ${link}` : null,
       ]

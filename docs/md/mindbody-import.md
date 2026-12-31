@@ -679,10 +679,12 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
 - Staff invitations are good for 7 days from the **import**, not the download: the importer
   counts a pending invitation in a Mindbody archive from when it arrives. After that, resend
   them from the portal's staff page, which extends the link.
-- The import keeps the Tenant's branding. The archive says nothing of a theme, copy or mail-from,
+- The import keeps the Tenant's branding. The archive says nothing of a theme or mail-from,
   and whatever the super portal gave the Tenant stays. A first import writes the display name,
-  reply-to, logo and Business details the config gives; a replace writes none of them, except the
-  logo where the studio has none.
+  reply-to, logo, own words and Business details the config gives; a replace writes none of them,
+  except the logo where the studio has none. The own words (`studio.copy`, such as
+  `policy.purchases`) are written as the whole set: give every key the Tenant is to have, as one
+  left out (`trial.terms`, `contact.whatsapp`) is lost.
 - The email links are built from the config's `originPatterns`. A config whose patterns name
   `localhost` (or `127.x`) is refused unless `transform` is given `--local`, so a zip built
   with the local config cannot reach staging or production with links to the operator's machine.
@@ -690,7 +692,7 @@ npm run mindbody -- verify --expected <studio.expected.json> --export-zip <expor
   hour that parts the members' own early cancels from their late ones. `fill` prints it, with how
   many cancels were on the wrong side of it; with no early or no late self-cancel, the config's
   own value stands. `studio.mailReplyTo`, `studio.emailFooter`,
-  `studio.logoUrl` and `studio.businessDetails` come from `answers.json`. A logo uploaded
+  `studio.logoUrl`, `studio.copy` and `studio.businessDetails` come from `answers.json`. A logo uploaded
   in the portal is one Tenant's file, gone when that Tenant is deleted: an import into another Tenant
   (staging, a new studio) copies the picture into that Tenant's own folder
   (`services/tenants/logo.ts`). It is read from the backend's own bucket, never fetched from an
