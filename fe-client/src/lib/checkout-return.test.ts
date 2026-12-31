@@ -4,6 +4,7 @@ import {
   cancelledNotice,
   confirmationOutcome,
   confirmationEyebrow,
+  classPackageAdded,
   NOT_GRANTED_COPY,
   syncedReceipt,
 } from "./checkout-return.ts";
@@ -84,6 +85,17 @@ test("PAY-68 a refunded or abandoned purchase is never called successful, and sa
   assert.notEqual(NOT_GRANTED_COPY.refunded.heading, NOT_GRANTED_COPY.abandoned.heading);
   assert.match(NOT_GRANTED_COPY.abandoned.body, /If you still need it, you can buy it again or contact the studio\./);
   assert.doesNotMatch(NOT_GRANTED_COPY.abandoned.body, /whenever you're ready/);
+});
+
+test("PAY-128 a bought Unlimited plan is said to start with its first booking and to cover the home studio, not to be active anywhere", () => {
+  const unlimited = classPackageAdded({ unlimited: true });
+  assert.match(unlimited, /starts the first time you book/);
+  assert.match(unlimited, /home studio/);
+  assert.match(unlimited, /Cross-Location Add-On/);
+  assert.doesNotMatch(unlimited, /now active|any class|anytime/);
+  assert.equal(classPackageAdded({ unlimited: false, credits: 1 }), "1 class credit added to your account");
+  assert.equal(classPackageAdded({ unlimited: false, credits: 10 }), "10 class credits added to your account");
+  assert.equal(classPackageAdded({ unlimited: false }), "Your package has been added to your account");
 });
 
 test("PAY-69 a part payment the sync counted towards a Balance is a payment confirmed, and a status the page does not know stays pending", () => {
