@@ -13,6 +13,7 @@ import {
   checkOwnLeaveTransition,
   checkRequestTakesDocument,
   countLeaveDays,
+  carriedBack,
   carriedDays,
   clipWindow,
   futureConflicts,
@@ -549,8 +550,25 @@ test('LEV-30 three half-day requests sum to exactly 1.5, with no floating-point 
   assert.strictEqual(checkRemainingAdjustment('annual', 15, ceiling).ok, false)
 }
 
+// -- days given back to a Leave Year that is over ------------------------------
+{
+  assert.strictEqual(carriedBack('annual', 4, 1, 6), 1, 'below the cap, all of it')
+  assert.strictEqual(carriedBack('annual', 3, 0.5, 6), 0.5)
+  assert.strictEqual(carriedBack('annual', 7, 3, 6), 2, 'only up to the cap')
+  assert.strictEqual(carriedBack('annual', 20, 1, 6), 0, 'already carrying the cap')
+  assert.strictEqual(carriedBack('annual', 1, 3, 6), 1, 'out of the negative first')
+  assert.strictEqual(carriedBack('annual', -1, 3, 6), 0)
+  assert.strictEqual(carriedBack('medical', 4, 1, 6), 0)
+  assert.strictEqual(carriedBack('study', 4, 1, 6), 0)
+}
+
 // -- submission: what is left of the Pool -------------------------------------
 const base = { today: '2026-08-10', pool: 14, committedDays: 0 } as const
+
+test('LEV-157 a request for next year over its Pool is refused naming that year, not this one', () => {
+  const over = checkLeaveSubmission({ ...base, type: 'annual', startDate: '2027-01-04', endDate: '2027-01-18' })
+  assert.match(over.ok === false ? over.message : '', /annual Pool for 2027 is 14 days, with 14 remaining/)
+})
 {
   const over = checkLeaveSubmission({
     ...base,

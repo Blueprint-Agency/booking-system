@@ -397,6 +397,13 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
       await attempt(() => forgetPurchases(harness, clients))
       await cleanup(sql`DELETE FROM corporate_packages WHERE id = ${corporatePackageId}`)
     }
+    const ourWorkshops = sql`SELECT id FROM workshops WHERE name LIKE ${`${TAG}%`}`
+    const ourTiers = sql`SELECT id FROM workshop_tiers WHERE workshop_id IN (${ourWorkshops})`
+    await cleanup(sql`DELETE FROM workshop_tier_days WHERE workshop_tier_id IN (${ourTiers})`)
+    await cleanup(sql`DELETE FROM workshop_tiers WHERE workshop_id IN (${ourWorkshops})`)
+    await cleanup(sql`DELETE FROM workshop_days WHERE workshop_id IN (${ourWorkshops})`)
+    await cleanup(sql`DELETE FROM workshop_instructors WHERE workshop_id IN (${ourWorkshops})`)
+    await cleanup(sql`DELETE FROM workshops WHERE name LIKE ${`${TAG}%`}`)
     await cleanup(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     if (classPackageId) await cleanup(sql`DELETE FROM class_packages WHERE id = ${classPackageId}`)
     if (classTypeIds.length) {
@@ -408,6 +415,7 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
     await cleanup(sql`DELETE FROM clients WHERE email LIKE ${`%@${DOMAIN}`}`)
     if (staffIds.length) {
       await attempt(() => db.delete(schema.leaveRequests).where(inArray(schema.leaveRequests.staffUserId, staffIds)))
+      await attempt(() => db.delete(schema.leavePools).where(inArray(schema.leavePools.staffUserId, staffIds)))
       await attempt(() => db.delete(schema.auditLog).where(inArray(schema.auditLog.actorStaffId, staffIds)))
       await attempt(() => db.delete(schema.instructors).where(inArray(schema.instructors.staffUserId, staffIds)))
       await attempt(() => db.delete(schema.staffUsers).where(inArray(schema.staffUsers.id, staffIds)))
@@ -600,6 +608,124 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
       assert.equal(after!.instructorId, colleague.id)
       const [moved] = await harness.db.select().from(schema.ptSessions).where(eq(schema.ptSessions.id, session.id))
       assert.equal(moved!.startsAt.toISOString(), sg(freeDay, '10:00'))
+    }
+  })
+
+  /** The one-save body of a workshop with a 10:00–12:00 day on each of `dates`. */
+  const workshopBody = (who: Staff, dates: string[], room = one.otherRoomId) => ({
+    name: `${TAG} workshop`,
+    location_id: one.locationId,
+    main_instructor_id: who.id,
+    days: dates.map((date, i) => ({
+      ref: `d${i}`,
+      room_id: room,
+      starts_at: sg(date, '10:00'),
+      ends_at: sg(date, '12:00'),
+      capacity_online: 5,
+      capacity_waitlist: 0,
+      capacity_buffer: 0,
+    })),
+    tiers: [{ name: 'All', regular_price_sgd: '10.00', day_refs: dates.map((_, i) => `d${i}`) }],
+  })
+  const workshops = '/portal/admin/workshops'
+  const createWorkshop = (body: Record<string, unknown>) => send(workshops, admin.headers, 'POST', body)
+  const patchWorkshop = (id: string, body: Record<string, unknown>) => send(`${workshops}/${id}`, admin.headers, 'PATCH', body)
+  const workshopRows = () =>
+    harness.db.select().from(schema.workshops).where(eq(schema.workshops.name, `${TAG} workshop`))
+
+  test('LEV-158 a workshop with a day on an instructor’s pending or approved leave is refused, whether they lead or support, and nothing is written; a day outside it, or the other half of the day, is saved', async () => {
+    const [free, away, half] = [day(60), day(61), day(63)]
+    await leave(teacher, away, 'pending')
+    await leave(teacher, half, 'approved', 'afternoon')
+    const before = (await workshopRows()).length
+
+    assertOnLeave(await json(await createWorkshop(workshopBody(teacher, [free, away])), 409), teacher, away)
+    assertOnLeave(
+      await json(
+        await createWorkshop({ ...workshopBody(colleague, [free, away]), supporting_instructors: [{ instructor_id: teacher.id }] }),
+        409,
+      ),
+      teacher,
+      away,
+    )
+    assert.equal((await workshopRows()).length, before, 'a refused workshop leaves nothing behind')
+
+    // 10:00–12:00 is the morning; the leave is the afternoon.
+    await json(await createWorkshop(workshopBody(teacher, [free, half])), 201)
+  })
+
+  test('LEV-159 editing a workshop onto leave is refused by every route, the whole edit with it; one an instructor already holds on medical leave can still be edited and handed over, not moved within it or given back', async () => {
+    const [first, second, spare, away] = [day(65), day(66), day(67), day(68)]
+    const w = await json(await createWorkshop(workshopBody(colleague, [first, second])), 201)
+    const detail = async () => json(await send(`${workshops}/${w.id}`, admin.headers), 200)
+    const [d1, d2] = (await detail()).days
+    await leave(colleague, away, 'approved')
+    await leave(bystander, second, 'approved')
+
+    // Someone away for one of its days, by the basics alone and beside the schedule.
+    assertOnLeave(await json(await patchWorkshop(w.id, { main_instructor_id: bystander.id }), 409), bystander, second)
+    // A day moved, or added, onto the leave of whoever teaches it.
+    const onto = (date: string) => ({ starts_at: sg(date, '10:00'), ends_at: sg(date, '12:00') })
+    assertOnLeave(await json(await send(`${workshops}/${w.id}/days/${d2.id}`, admin.headers, 'PATCH', onto(away)), 409), colleague, away)
+    const added = { ord: 3, room_id: one.otherRoomId, base_price_sgd: '0.00', capacity_online: 5, capacity_waitlist: 0, capacity_buffer: 0 }
+    assertOnLeave(await json(await send(`${workshops}/${w.id}/days`, admin.headers, 'POST', { ...added, ...onto(away) }), 409), colleague, away)
+    const tier = (await detail()).tiers[0]
+    const kept = (d: Record<string, any>, over: Record<string, unknown> = {}) => ({
+      id: d.id,
+      ref: d.id,
+      room_id: d.room_id,
+      starts_at: d.starts_at,
+      ends_at: d.ends_at,
+      capacity_online: 5,
+      capacity_waitlist: 0,
+      capacity_buffer: 0,
+      ...over,
+    })
+    const tiers = [{ id: tier.id, name: 'All', regular_price_sgd: '10.00', day_refs: [d1.id, d2.id] }]
+    const whole = { name: `${TAG} renamed`, days: [kept(d1), kept(d2, onto(away))], tiers }
+    assertOnLeave(await json(await patchWorkshop(w.id, whole), 409), colleague, away)
+    const unchanged = await detail()
+    assert.equal(unchanged.name, `${TAG} workshop`)
+    assert.equal(unchanged.main_instructor_id, colleague.id)
+    assert.deepEqual(unchanged.days.map((d: any) => d.starts_at), [d1.starts_at, d2.starts_at])
+
+    // The substitute takes over only once the day they are away for is another date, in one save.
+    await json(
+      await patchWorkshop(w.id, { main_instructor_id: bystander.id, days: [kept(d1), kept(d2, onto(spare))], tiers }),
+      200,
+    )
+
+    // Ill for a day they already teach: the workshop is not locked, and can be handed over.
+    await leave(bystander, first, 'approved')
+    await json(await patchWorkshop(w.id, { main_instructor_id: bystander.id, days: [kept(d1), kept(d2, onto(spare))], tiers }), 200)
+    await json(
+      await send(`${workshops}/${w.id}/days/${d1.id}`, admin.headers, 'PATCH', { room_id: one.roomId }),
+      200,
+    )
+    assertOnLeave(
+      await json(
+        await send(`${workshops}/${w.id}/days/${d1.id}`, admin.headers, 'PATCH', { starts_at: sg(first, '14:00'), ends_at: sg(first, '15:00') }),
+        409,
+      ),
+      bystander,
+      first,
+    )
+    await json(await patchWorkshop(w.id, { main_instructor_id: colleague.id }), 200)
+    assertOnLeave(await json(await patchWorkshop(w.id, { main_instructor_id: bystander.id }), 409), bystander, first)
+  })
+
+  test('LEV-160 a leave request and a workshop for the same instructor and day at the same moment: exactly one goes through', async () => {
+    for (const n of [70, 71, 72, 73]) {
+      const [filed, scheduled] = await Promise.all([
+        send('/portal/leave', bystander.headers, 'POST', {
+          type: 'annual',
+          start_date: day(n),
+          end_date: day(n),
+          reason: `${TAG} leave`,
+        }),
+        createWorkshop(workshopBody(bystander, [day(n)])),
+      ])
+      assert.deepEqual([filed.status, scheduled.status].sort(), [201, 409], `${await filed.text()} ${await scheduled.text()}`)
     }
   })
 

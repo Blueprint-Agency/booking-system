@@ -352,21 +352,7 @@ export async function findOccupancyConflicts(
   // rule decide — tens of rows. Narrow by date in SQL if that ever grows.
   // A leave day is a day on the studio's clock, so the rule is handed its zone.
   const occupied: OccupancyConflict[] = leaveConflicts(
-    await exec(tx)
-      .select({
-        id: leaveRequests.id,
-        startDate: leaveRequests.startDate,
-        endDate: leaveRequests.endDate,
-        halfDay: leaveRequests.halfDay,
-      })
-      .from(leaveRequests)
-      .where(
-        and(
-          eq(leaveRequests.tenantId, tenantId),
-          eq(leaveRequests.staffUserId, subject.id),
-          inArray(leaveRequests.status, [...OCCUPYING_STATUSES]),
-        ),
-      ),
+    await leaveRunsOf(tenantId, subject.id, tx),
     window,
     await tenantTimezone(tenantId),
   )
@@ -392,6 +378,55 @@ export async function findOccupancyConflicts(
     }
   }
   return occupied
+}
+
+/** One person's leave that occupies them: pending and approved. */
+function leaveRunsOf(tenantId: string, instructorId: string, tx?: Tx): Promise<LeaveRun[]> {
+  return exec(tx)
+    .select({
+      id: leaveRequests.id,
+      startDate: leaveRequests.startDate,
+      endDate: leaveRequests.endDate,
+      halfDay: leaveRequests.halfDay,
+    })
+    .from(leaveRequests)
+    .where(
+      and(
+        eq(leaveRequests.tenantId, tenantId),
+        eq(leaveRequests.staffUserId, instructorId),
+        inArray(leaveRequests.status, [...OCCUPYING_STATUSES]),
+      ),
+    )
+}
+
+/**
+ * Refuse if this instructor is on leave over any of these windows, and about
+ * nothing else they are on: a workshop is staffed as a whole and asks about
+ * leave alone (workshops/leave.ts). The refusal is `assertAvailable`'s own.
+ * The caller holds the instructor (`lockOccupancy`).
+ */
+export async function assertNotOnLeave(
+  tx: Tx,
+  tenantId: string,
+  instructorId: string,
+  windows: readonly TimeWindow[],
+): Promise<void> {
+  if (windows.length === 0) return
+  const subject = canonical({ kind: 'instructor', id: instructorId })
+  const timezone = await tenantTimezone(tenantId)
+  const runs = await leaveRunsOf(tenantId, subject.id, tx)
+  // By leave request: one run over three workshop days is one thing in the way.
+  const conflicts = [
+    ...new Map(windows.flatMap(w => leaveConflicts(runs, w, timezone)).map(c => [c.id, c])).values(),
+  ]
+  if (conflicts.length === 0) return
+  const clash: SubjectClash = {
+    subject: subject.kind,
+    subject_id: subject.id,
+    message: conflictMessage(await subjectLabel(tenantId, subject, tx), conflicts, timezone),
+    conflicts,
+  }
+  throw new ConflictError('schedule_conflict', { ...clash })
 }
 
 /** Room name / instructor name for the refusal message. Failure path only. */

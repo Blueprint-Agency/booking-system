@@ -142,7 +142,7 @@ Remaining is not clamped. An Assigned figure lowered below what is already Commi
 
 The Pool for a Leave Year is created the first time a balance for that year is read, not by a scheduled job. The materialisation reads the previous year's Pool and requests, calls the pure carry and pool functions, and inserts — **it performs no arithmetic of its own**. It runs inside a transaction taking the same per-instructor row lock the submission path already takes, and the insert tolerates a conflict on the uniqueness triple and re-reads, so concurrent first-reads on 1 January cannot produce two Pools.
 
-This is safe only because approved leave cannot be revoked once it has started: the previous year's Remaining cannot move after 1 January, so a carried figure cannot go stale. That coupling is deliberate and is recorded in the ADR.
+This is safe because approved leave cannot be revoked once it has started. One thing can still move the previous year's Remaining after 1 January: a request left pending over it, then rejected or withdrawn. That decision adds the days that would have carried, up to the cap, to the stored Carried Days and Pool of the year now open (LEV-156). The coupling is deliberate and is recorded in the ADR.
 
 Where no previous year's Pool exists — a newly onboarded instructor, or the first rollover — Carried Days are zero and the Pool equals Assigned Days. There is no pro-rating for mid-year joiners.
 

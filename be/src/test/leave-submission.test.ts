@@ -775,6 +775,45 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
     assert.deepEqual(checkInsAfter, [checkIn], 'the check-in is untouched')
   })
 
+  test('LEV-154 medical leave over days that are already recorded as medical leave is refused, also once those days have ended; over annual leave that has ended, or the other half of a day, it is still accepted', async () => {
+    const mia = await instructor(one, 'Mia Twice')
+    const first = await submit(mia, { type: 'medical', start_date: sgDate(-4), end_date: sgDate(-3) })
+    assert.equal(first.status, 201, JSON.stringify(first.body))
+
+    // The same days again, and one of them inside a longer run.
+    for (const again of [
+      { start_date: sgDate(-4), end_date: sgDate(-3) },
+      { start_date: sgDate(-3), end_date: sgDate(-2) },
+    ]) {
+      const res = await submit(mia, { type: 'medical', ...again })
+      assert.equal(res.status, 409, JSON.stringify(res.body))
+      assert.equal(res.body.error, 'leave_clash')
+      assert.match(res.body.message, /^You already have medical leave /)
+    }
+    assert.equal((await leaveRowsOf(mia)).length, 1, 'the days are drawn from the Pool once')
+
+    // Two halves of one day are two absences.
+    assert.equal((await submit(mia, { type: 'medical', start_date: sgDate(-2), half_day: 'morning' })).status, 201)
+    assert.equal((await submit(mia, { type: 'medical', start_date: sgDate(-2), half_day: 'morning' })).status, 409)
+    assert.equal((await submit(mia, { type: 'medical', start_date: sgDate(-2), half_day: 'afternoon' })).status, 201)
+
+    // Ill while on holiday, filed afterwards.
+    const ivo = await instructor(one, 'Ivo Holiday')
+    await harness.db.insert(schema.leaveRequests).values({
+      tenantId: one.id,
+      staffUserId: ivo.staffId,
+      type: 'annual',
+      startDate: sgDate(-3),
+      endDate: sgDate(-3),
+      days: '1.0',
+      leaveYear: Number(sgDate(-3).slice(0, 4)),
+      status: 'approved',
+      reason: `leave submission test ${run}`,
+    })
+    const ill = await submit(ivo, { type: 'medical', start_date: sgDate(-3) })
+    assert.equal(ill.status, 201, JSON.stringify(ill.body))
+  })
+
   test('LEV-51 refused for his own class, he cancels it and the same dates are then accepted', async () => {
     const yan = await instructor(one, 'Yan Clears')
     const cls = await addClass(one, yan, sgAt(dayOf(140), '10:00'))
@@ -999,6 +1038,30 @@ describe('instructor leave submission over HTTP', { skip: integrationTestsEnable
           ),
         )
       assert.equal(onStudy.length, 2, 'the cap of 2 is never exceeded')
+    } finally {
+      await restorePolicy()
+    }
+  })
+
+  test('LEV-155 an archived instructor’s study leave takes no place under the study Leave Cap, and flags nobody on the leave calendar', async () => {
+    const gone = await instructor(one, 'Gwen Archived')
+    const jan = await instructor(one, 'Jan Studying')
+    try {
+      await setPolicy({ study_leave_cap: 1 })
+      assert.equal((await submit(gone, { type: 'study', start_date: dayOf(200) })).status, 201)
+      const before = await submit(jan, { type: 'study', start_date: dayOf(200) })
+      assert.equal(before.status, 409, JSON.stringify(before.body))
+      assert.equal(before.body.error, 'leave_cap_reached')
+
+      const archived = await call(adminAtOne, 'POST', `/api/v1/portal/admin/staff/${gone.staffId}/archive`, {})
+      assert.equal(archived.status, 200, JSON.stringify(archived.body))
+
+      const after = await submit(jan, { type: 'study', start_date: dayOf(200) })
+      assert.equal(after.status, 201, JSON.stringify(after.body))
+
+      const calendar = await call(adminAtOne, 'GET', `/api/v1/portal/leave-calendar?from=${dayOf(200)}&to=${dayOf(200)}`)
+      const entry = calendar.body.leave.find((e: { id: string }) => e.id === after.body.id)
+      assert.equal(entry.detail.over_cap, false)
     } finally {
       await restorePolicy()
     }

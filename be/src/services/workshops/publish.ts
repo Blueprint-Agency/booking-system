@@ -14,6 +14,7 @@ import { readRoster, readRosters, replaceRoster, type OnPay, type RosterAssignme
 import { lineupOf, lineupsOf, type Lineup } from '../schedule/lineup'
 import { readInstructors, recordSessionChanged, workshopFacts } from '../attention/session-updates'
 import { workshopDescription } from './description'
+import { claimWorkshop, namedInstructors, refuseLeave } from './leave'
 import { tellingAttendees } from './tell-attendees'
 
 export type WorkshopRow = typeof workshops.$inferSelect
@@ -163,7 +164,14 @@ export async function updateWorkshop(
 ): Promise<WorkshopRow> {
   // As one part of a larger save, that save tells the ticket holders, once.
   if (opts.announceAdded === false) return writeWorkshop(tenantId, id, patch, opts)
-  return tellingAttendees(tenantId, id, () => writeWorkshop(tenantId, id, patch, opts))
+  return tellingAttendees(tenantId, id, () =>
+    db.transaction(async tx => {
+      const before = await claimWorkshop(tx, tenantId, id, { instructorIds: namedInstructors(patch) })
+      const row = await writeWorkshop(tenantId, id, patch, opts)
+      await refuseLeave(tx, tenantId, id, before)
+      return row
+    }),
+  )
 }
 
 async function writeWorkshop(
