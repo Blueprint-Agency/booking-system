@@ -456,11 +456,10 @@ async function ticketsOfDeletedMembers(tenantId: string, filter: FinanceFilter) 
 
 /**
  * What a plan's own sale charged for the Add-On in it, whatever the amount reads
- * since: the sale's total less the plan's price. Null where it charged for none,
- * which is every sale made before the studio came to the platform.
+ * since: the sale's total less the plan's price. Null where it charged for none.
  */
 const chargedAddOnSgd = sql<string | null>`case
-  when ${purchases.sourceSaleId} is null and ${purchases.totalSgd} > ${clientPackages.amountPaidSgd}
+  when ${purchases.totalSgd} > ${clientPackages.amountPaidSgd}
   then (${purchases.totalSgd} - ${clientPackages.amountPaidSgd})::text end`
 
 async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<MoneyEvent[]> {

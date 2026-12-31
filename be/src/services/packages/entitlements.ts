@@ -334,6 +334,7 @@ export async function listClientPackages(
       complimentary: clientPackages.complimentary,
       purchaseId: clientPackages.purchaseId,
       purchaseStatus: purchases.status,
+      sourceSaleId: purchases.sourceSaleId,
     })
     .from(clientPackages)
     .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
@@ -384,7 +385,8 @@ export async function listClientPackages(
       creditsOrSessionsRemaining: r.creditsOrSessionsRemaining,
       active: r.active,
     }),
-    paidOnline: r.purchaseId !== null,
+    // An imported Purchase names its old sale, and no payment here stands behind it.
+    paidOnline: r.purchaseId !== null && r.sourceSaleId === null,
     voided: r.purchaseStatus === 'refunded',
     refundInProgress: r.refundInProgress,
     paymentDisputed: r.paymentDisputed,

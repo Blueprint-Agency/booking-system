@@ -135,3 +135,9 @@ test('no email reads "undefined", even with nothing supplied', () => {
   }
   assert.ok(sampleEmails().every(s => !/\[\w+\]/.test(s.text)), 'a sample value is missing')
 })
+
+test('NTF-87 a booked class and a confirmed private session ask the member to arrive at least 10 minutes early', () => {
+  for (const slug of ['class_booking_confirmed', 'pt_session_approved'] as const) {
+    assert.match(readAs(slug, sampleVariables(slug)), /Please arrive at least 10 minutes early/, slug)
+  }
+})

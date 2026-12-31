@@ -53,6 +53,22 @@ export interface PickerPayload {
 export const credits = (n: number) => `${n} credit${n === 1 ? "" : "s"}`;
 
 /**
+ * What paid for a class booking, for its detail's "Paid with": ClassPass, an
+ * Unlimited Plan or its credits. Null when no package is recorded, as on an
+ * imported visit: the fact is left out rather than guessed at.
+ */
+export function paidWithText(b: {
+  package_kind: string | null;
+  was_unlimited: boolean;
+  credits_used: number;
+  source?: "direct" | "classpass";
+}): string | null {
+  if (b.source === "classpass") return "ClassPass";
+  if (b.package_kind === null) return null;
+  return b.was_unlimited ? "Unlimited" : credits(b.credits_used);
+}
+
+/**
  * The row ticked when the sheet opens, so booking stays one tap: the Default
  * payer. It is the first Eligible row by the backend's own ordering; should the
  * two ever disagree, a row that can actually pay wins over one that cannot.

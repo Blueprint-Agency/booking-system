@@ -114,6 +114,8 @@ function serializeClientPackage(r: Awaited<ReturnType<typeof listClientPackages>
     refund_in_progress: r.refundInProgress,
     // Nor can one whose payment their bank is disputing, until that is decided.
     payment_disputed: r.paymentDisputed,
+    // Its Purchase was refunded: ended for that reason, not used up.
+    voided: r.voided,
   }
 }
 

@@ -32,42 +32,61 @@ export interface CreditMovement {
 export interface CreditHistory {
   /** Where the record starts; nothing before it was recorded. */
   history_from: string;
+  /** The package was held before `history_from`, so earlier movements are not listed. Absent from an older backend. */
+  starts_partway?: boolean;
   movements: CreditMovement[];
 }
 
-const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `-${-n}` : null);
-const join = (label: string, amount: string | null) => (amount ? `${label} · ${amount}` : label);
+/** Said in place of the list when it is empty. `from` is `history_from` as the page writes dates. */
+export function noMovementsText(history: Pick<CreditHistory, "starts_partway">, from: string): string {
+  return history.starts_partway
+    ? `This record starts on ${from}. Any earlier activity on this package isn't listed here.`
+    : "Nothing has moved on this package yet.";
+}
 
-/**
- * One movement in words — "Booked · -1", "Late cancel · credit not returned",
- * "Expired · -3" — and what was left to use after it. `unit` is "credit" for
- * a class package, "session" for a PT package.
- */
-export function movementText(m: CreditMovement, unit: "credit" | "session"): { text: string; balance: number | null } {
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `-${-n}` : null);
+
+export interface MovementParts {
+  /** What happened: "Booked", "Late cancel · credit not returned". */
+  label: string;
+  /** Signed, "-1" or "+1". Null when nothing moved. */
+  amount: string | null;
+  /** What was left to use after it. */
+  balance: number | null;
+}
+
+/** One movement as the list lays it out. `unit` is "credit" for a class package, "session" for a PT package. */
+export function movementParts(m: CreditMovement, unit: "credit" | "session"): MovementParts {
   const kept = `${unit} not returned`;
   const amount = signed(m.delta);
-  const text = (() => {
+  const [label, moved] = ((): [string, string | null] => {
     switch (m.cause) {
       case "booked":
-        return join("Booked", amount);
+        return ["Booked", amount];
       case "returned":
-        return join("Returned", amount);
+        return ["Returned", amount];
       case "kept":
-        if (m.actor === "staff") return `Cancelled by the studio · ${kept}`;
-        return m.booking?.cancelled_late ? `Late cancel · ${kept}` : `Over the cancellation limit · ${kept}`;
+        if (m.actor === "staff") return [`Cancelled by the studio · ${kept}`, null];
+        return [m.booking?.cancelled_late ? `Late cancel · ${kept}` : `Over the cancellation limit · ${kept}`, null];
       case "no_show":
-        return `No-show · ${kept}`;
+        return [`No-show · ${kept}`, null];
       case "expired":
-        return join("Expired", m.balance_after ? signed(-m.balance_after) : null);
+        return ["Expired", m.balance_after ? signed(-m.balance_after) : null];
       case "adjusted":
-        return amount ? join("Adjusted by the studio", amount) : "Updated by the studio";
+        return [amount ? "Adjusted by the studio" : "Updated by the studio", amount];
       case "pt_requested":
-        return join("Session requested", amount);
+        return ["Session requested", amount];
       case "pt_returned":
-        return join("Request cancelled", amount);
+        return ["Request cancelled", amount];
     }
   })();
   // An expired package keeps its number (the studio can extend it), but none of it can be used.
   const balance = m.cause === "expired" && m.balance_after !== null ? 0 : m.balance_after;
-  return { text, balance };
+  return { label, amount: moved, balance };
+}
+
+/** The same in one line — "Booked · -1", "Late cancel · credit not returned", "Expired · -3" — and what was left after it. */
+export function movementText(m: CreditMovement, unit: "credit" | "session"): { text: string; balance: number | null } {
+  const { label, amount, balance } = movementParts(m, unit);
+  return { text: amount ? `${label} · ${amount}` : label, balance };
 }

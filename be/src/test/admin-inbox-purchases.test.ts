@@ -220,8 +220,8 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
   const refundPurchase = (by: { headers: Record<string, string> }, purchaseId: string, body: unknown = { reason: 'Member never came back' }) =>
     send(`/portal/admin/purchases/${purchaseId}/refund`, by.headers, 'POST', body)
 
-  /** The provider's `charge.refunded` delivery for one intent, on studio one's own endpoint. */
-  async function deliverRefund(intent: string, cents: number): Promise<Reply> {
+  /** The provider's `charge.refunded` delivery for one intent, on studio one's own endpoint: in part where `charged` is more. */
+  async function deliverRefund(intent: string, cents: number, charged = cents): Promise<Reply> {
     const event = {
       id: `evt_${randomUUID()}`,
       type: 'charge.refunded',
@@ -229,8 +229,8 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
         object: {
           id: `ch_${randomUUID().slice(0, 12)}`,
           payment_intent: intent,
-          amount: cents,
-          amount_captured: cents,
+          amount: charged,
+          amount_captured: charged,
           amount_refunded: cents,
           metadata: {},
         },
@@ -461,6 +461,36 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
     const purchase = await purchaseRow(held.purchaseId)
     assert.equal(purchase.status, 'open')
     assert.equal(purchase.amountPaidSgd, '40.00')
+  })
+
+  test('RFD-84 part of a payment given back in Stripe: the silent list and the member page offer to refund only the rest, which is what the Refund returns', async () => {
+    const sia = await member(one, 'Sia Part Back')
+    const held = await partPaid(one, sia, { payments: ['60.00', '40.00'], daysAgo: 21 })
+    const seen = async () => {
+      const silent = (await silentList(adminAtOne)).find(p => p.id === held.purchaseId)
+      const profile = await ok(get(`/portal/admin/clients/${sia.clientId}`, adminAtOne.headers))
+      const open = (profile.open_purchases as any[]).find(p => p.id === held.purchaseId)
+      assert.ok(silent && open, 'on both screens')
+      return [silent, open].map(p => [p.paid_sgd, p.outstanding_sgd, p.refund_amount_sgd])
+    }
+    assert.deepEqual(await seen(), [
+      ['100.00', '100.00', '100.00'],
+      ['100.00', '100.00', '100.00'],
+    ])
+
+    const delivered = await deliverRefund(held.intents[0]!, 2500, 6000)
+    assert.equal(delivered.status, 200, JSON.stringify(delivered.body))
+
+    assert.deepEqual(
+      await seen(),
+      [
+        ['100.00', '100.00', '75.00'],
+        ['100.00', '100.00', '75.00'],
+      ],
+      'the member still owes the same, and less is left to give back',
+    )
+    const refunded = await ok(refundPurchase(adminAtOne, held.purchaseId))
+    assert.equal(refunded.returned_sgd, '75.00')
   })
 
   test('RFD-08 the purchase refund refuses a granted Purchase, a missing reason, and nothing-paid; no money moves', async () => {

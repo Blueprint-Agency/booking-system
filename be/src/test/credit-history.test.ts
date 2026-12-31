@@ -46,7 +46,7 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     staff_name?: string | null
     note?: string | null
   }
-  type History = { history_from: string; movements: Movement[] }
+  type History = { history_from: string; starts_partway: boolean; movements: Movement[] }
 
   let one!: Studio
   let two!: Studio
@@ -496,6 +496,26 @@ describe('credit history over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(new Date(held.history_from).getTime(), openedAt.getTime())
     assert.deepEqual(summary(held), [['booked', -1]])
     await assertReconciles(pkg, held, 4)
+  })
+
+  test('CRD-32 a history that starts partway says so, to the member and to staff; an unused package does not', async () => {
+    const who = await member(one, 'partway')
+    const pkg = await give(one, who, 4)
+    assert.equal((await historyOf(who, pkg)).starts_partway, false)
+
+    await harness.db.insert(schema.creditMovements).values({
+      tenantId: one.id,
+      clientId: who.clientId,
+      clientPackageId: pkg,
+      cause: 'opening',
+      delta: 0,
+      balanceAfter: 4,
+      actor: 'system',
+    })
+    for (const history of [await historyOf(who, pkg), await staffHistoryOf(one.admin, who, pkg)]) {
+      assert.equal(history.starts_partway, true)
+      assert.deepEqual(history.movements, [])
+    }
   })
 
   test("CRD-26, TEN-32 one studio cannot read another's credit movements, nor a member another member's", async () => {

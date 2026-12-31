@@ -91,7 +91,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
     if (input.locationId) await assertLocation(tenantId, input.locationId)
     const instructorId = await resolveBoundInstructor(tenantId, pkg.kind, pkg.instructorBound, input.instructorId)
     const addOn = input.crossLocation
-      ? await priceCrossLocationForNewPlan(tenantId, pkg.kind, pkg.terms.durationMonths)
+      ? await priceCrossLocationForNewPlan(tenantId, pkg.kind, pkg.terms.durationMonths, input.locationId)
       : null
 
     const gift = input.method === 'gift'

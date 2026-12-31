@@ -10,10 +10,12 @@ import { Badge, Button, Dialog, DialogFooter, EmptyState, LoadFailure, PageHeade
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import {
+  alreadyRefunded,
   confirmPaynowPayment,
   decisionTag,
   listPaynowPayments,
   paymentParam,
+  paynowFailureMessage,
   refundedHere,
   refundPaynowPayment,
   saleSold,
@@ -118,7 +120,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
       await undoPaynowConfirmation(api!, p.id);
       toast.success("Confirmation undone. The payment is back under To confirm.");
     } catch (err) {
-      toast.error(refusalMessage(err, "That didn’t work. Check your connection and try again."), { duration: 12000 });
+      toast.error(paynowFailureMessage(err, "That didn’t work. Check your connection and try again."), { duration: 12000 });
     }
     setUndoing(null);
     onChanged();
@@ -194,7 +196,9 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
               toast.success(REFUND_RECORDED_BY_HAND);
               setRefunding(null);
             } catch (err) {
-              toast.error(refusalMessage(err, "The refund wasn’t recorded. Reload the page and try again."));
+              toast.error(paynowFailureMessage(err, "The refund wasn’t recorded. Reload the page and try again."));
+              // The list re-read below shows it as refunded: nothing is left to ask here.
+              if (alreadyRefunded(err)) setRefunding(null);
             }
             onChanged();
           }}

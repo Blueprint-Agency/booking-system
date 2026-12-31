@@ -30,6 +30,7 @@ import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
+import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import {
   hasPromotionOverlap,
@@ -274,6 +275,7 @@ export function WorkshopEditor({
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cancelling, runCancel] = useBusy();
 
   // The location the form picked for itself, once the locations had loaded.
   const [defaultLocationId, setDefaultLocationId] = useState("");
@@ -476,8 +478,13 @@ export function WorkshopEditor({
             !initial ? undefined : initial.lifecycle === "active" ? (
               // One that has ended can't be cancelled, as an ended class can't.
               workshopEnded(initial.days) ? undefined : (
-                <Button variant="secondary" size="sm" onClick={handleCancelWorkshop}>
-                  <Ban className="h-3.5 w-3.5" /> Cancel workshop
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={cancelling}
+                  onClick={() => void runCancel(handleCancelWorkshop)}
+                >
+                  {cancelling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />} Cancel workshop
                 </Button>
               )
             ) : (

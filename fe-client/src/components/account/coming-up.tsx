@@ -37,12 +37,13 @@ import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useClientPackages } from "@/lib/use-client-packages";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
 import {
-  canCancelClass,
   canStillCancel,
+  memberCanCancel,
   ptCancelPrompt,
   ptCancelResult,
 } from "@/lib/cancellation-copy";
-import { makePtSessionsApi, ptCancelFailure, type RawPtRequest } from "@/lib/pt-sessions";
+import { ptCancelFailure } from "@/lib/pt-cancel-failure";
+import { makePtSessionsApi, type RawPtRequest } from "@/lib/pt-sessions";
 import { mayCancelPt } from "@/lib/my-bookings";
 import { settleOptional } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
@@ -246,10 +247,10 @@ function ComingUpTicket({
   }
 
   // Cancel is offered only where the server would take it: a class until it
-  // starts; a PT session that is the member's to cancel, outside the studio's window.
-  // A workshop is never self-cancelled — the studio arranges that.
+  // starts or they check in; a PT session that is the member's to cancel, outside the
+  // studio's window. A workshop is never self-cancelled — the studio arranges that.
   let onCancel: (() => void) | undefined;
-  if (next && "booking" in next && canCancelClass(next.booking.starts_at)) {
+  if (next && "booking" in next && memberCanCancel(next.booking)) {
     const b = next.booking;
     onCancel = () => setCancelClass(b);
   } else if (

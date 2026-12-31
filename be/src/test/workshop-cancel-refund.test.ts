@@ -33,8 +33,10 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
 
   let staffId!: string
   let roomId!: string
+  let locationId!: string
   let workshopId!: string
   let tierId!: string
+  const workshopIds: string[] = []
   const clientIds: string[] = []
   const purchaseIds: string[] = []
 
@@ -94,6 +96,37 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
     return { clientId: client!.id, bookingId: booked.bookingId, intent }
   }
 
+  /** Publishes a Workshop of one day and one S$120 tier, and has `paidMember` book into it. Each on a day of its own. */
+  async function openWorkshop(name: string): Promise<void> {
+    const workshop = await workshopPublishSvc.createWorkshop(tenantId, {
+      // Not "… Retreat": the isolation suite purges every workshop named so.
+      name: `${NAME_PREFIX} ${name}`,
+      locationId,
+      mainInstructorId: staffId,
+      mainInstructorPaySgd: 100,
+      createdByStaffId: staffId,
+    })
+    workshopId = workshop.id
+    const startsAt = new Date(Date.now() + (40 + workshopIds.length) * DAY)
+    workshopIds.push(workshopId)
+    const day = await workshopDaysSvc.createDay(tenantId, workshopId, {
+      ord: 1,
+      roomId,
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + HOUR),
+      basePriceSgd: '120.00',
+      capacityOnline: 10,
+    })
+    tierId = (
+      await workshopTiersSvc.createTier(tenantId, workshopId, {
+        name: `${NAME_PREFIX} Full Pass`,
+        regularPriceSgd: '120.00',
+        ord: 1,
+        dayIds: [day.id],
+      })
+    ).id
+  }
+
   const bookingRow = async (id: string) => {
     const [r] = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.id, id))
     return r!
@@ -121,6 +154,7 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
       .from(schema.locations)
       .where(eq(schema.locations.tenantId, tenantId))
     assert.ok(location)
+    locationId = location.id
     const [room] = await harness.db
       .insert(schema.rooms)
       .values({ tenantId, locationId: location.id, name: `${NAME_PREFIX} Room`, capacity: 20 })
@@ -142,32 +176,7 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
     // the acting role is passed to `cancelWorkshop` on its own.
     staffId = staff!.id
 
-    const workshop = await workshopPublishSvc.createWorkshop(tenantId, {
-      // Not "… Retreat": the isolation suite purges every workshop named so.
-      name: `${NAME_PREFIX} Intensive`,
-      locationId: location.id,
-      mainInstructorId: staffId,
-      mainInstructorPaySgd: 100,
-      createdByStaffId: staffId,
-    })
-    workshopId = workshop.id
-    const startsAt = new Date(Date.now() + 40 * DAY)
-    const day = await workshopDaysSvc.createDay(tenantId, workshopId, {
-      ord: 1,
-      roomId,
-      startsAt,
-      endsAt: new Date(startsAt.getTime() + HOUR),
-      basePriceSgd: '120.00',
-      capacityOnline: 10,
-    })
-    tierId = (
-      await workshopTiersSvc.createTier(tenantId, workshopId, {
-        name: `${NAME_PREFIX} Full Pass`,
-        regularPriceSgd: '120.00',
-        ord: 1,
-        dayIds: [day.id],
-      })
-    ).id
+    await openWorkshop('Intensive')
   })
 
   after(async () => {
@@ -176,15 +185,15 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
     // A fixture that failed half-way leaves some of these unset; the pool is
     // closed regardless, or the run hangs on it.
     try {
-      if (workshopId) {
-        const workshop = sql`${workshopId}::uuid`
-        if (clientIds.length > 0) {
-          const clients = sql.join(clientIds.map(id => sql`${id}::uuid`), sql`, `)
-          await harness.db.execute(sql`DELETE FROM stripe_payments WHERE client_id IN (${clients})`)
-          await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
-          await harness.db.execute(sql`DELETE FROM receipts WHERE client_id IN (${clients})`)
-          await harness.db.execute(sql`DELETE FROM purchases WHERE client_id IN (${clients})`)
-        }
+      if (clientIds.length > 0) {
+        const clients = sql.join(clientIds.map(id => sql`${id}::uuid`), sql`, `)
+        await harness.db.execute(sql`DELETE FROM stripe_payments WHERE client_id IN (${clients})`)
+        await harness.db.execute(sql`DELETE FROM bookings WHERE client_id IN (${clients})`)
+        await harness.db.execute(sql`DELETE FROM receipts WHERE client_id IN (${clients})`)
+        await harness.db.execute(sql`DELETE FROM purchases WHERE client_id IN (${clients})`)
+      }
+      for (const id of workshopIds) {
+        const workshop = sql`${id}::uuid`
         await harness.db.execute(
           sql`DELETE FROM workshop_tier_days WHERE workshop_tier_id IN (SELECT id FROM workshop_tiers WHERE workshop_id = ${workshop})`,
         )
@@ -268,6 +277,8 @@ describe('refunding a cancelled Workshop', { skip: integrationTestsEnabled ? fal
   })
 
   test('RFD-76 a workshop refund the member’s bank could not take puts the place back on their page, to be refunded once more and no more than once', async () => {
+    // One still on: nobody can be booked into the one cancelled above.
+    await openWorkshop('Second Intensive')
     const m = await paidMember(3)
     const refund = () =>
       refundsSvc.issueWorkshopRefund({ tenantId, clientId: m.clientId, bookingId: m.bookingId, reason: 'cannot come', actorStaffId: staffId })

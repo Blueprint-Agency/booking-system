@@ -200,6 +200,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
     ],
     outcome: v.credits_line,
     button: { label: 'Show your QR code', url: v.qr_url! },
+    note: 'Please arrive at least 10 minutes early so you can settle before class starts.',
   }),
   // A promotion only happens outside the Cancellation Window (spec-waitlist.md
   // §11), so `cancel_by` is always still ahead of the reader.
@@ -307,6 +308,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['Where', v.location!],
     ],
     button: { label: 'Show your QR code', url: v.qr_url! },
+    note: 'Please arrive at least 10 minutes early so you can settle before the session starts.',
   }),
   // `refund_line` is empty where the package took nothing back (a Voided one),
   // and the copy says nothing about it either way.

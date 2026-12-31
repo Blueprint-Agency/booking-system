@@ -28,7 +28,9 @@ import {
  * Family, as they did in Mindbody.
  *
  *  - One Mindbody had started runs beside any others, with its Mindbody expiry.
- *  - One Mindbody had not started yet waits Dormant with its whole validity.
+ *  - One Mindbody had not started yet waits Dormant with its whole validity,
+ *    unless a booking to come is already on it: a first booking starts a package
+ *    here, so that one runs to its Mindbody expiry (`startBooked` in `./mapper.ts`).
  *
  * Balances are the report's *unbooked* count: a booking here spends its credit
  * when it is made, so a visit already booked is a credit already spent.
@@ -75,6 +77,8 @@ type MappedPackages = {
    * mapper gives back whatever of it no imported booking accounts for.
    */
   bookedAhead: Map<string, number>
+  /** Dormant package id → the end of its last day in Mindbody, for the mapper to start it by where a booking to come is on it. */
+  waitingUntil: Map<string, string>
   /** Package id → the days its own purchase ran (register), where a holding was split into purchases. */
   runs: Map<string, { from: number; to: number }>
   /** Package id → the sale lines whose money it carries. A line here is on no past package. */
@@ -512,7 +516,8 @@ export function mapPackages(input: {
       totalPaid: sale.paid,
       purchased: sale.remaining,
       remaining: sale.remaining,
-      unbooked: sale.remaining!.unlimited ? sale.remaining : { unlimited: false, count: 0 },
+      // The register's count is net of the bookings to come, as Unbooked is: each has spent its credit already.
+      unbooked: sale.remaining,
     })
   }
   /**
@@ -691,6 +696,7 @@ export function mapPackages(input: {
   const clientPackages: Row[] = []
   const hasTrial = new Set<string>()
   const bookedAhead = new Map<string, number>()
+  const waitingUntil = new Map<string, string>()
   const purchaseRuns = new Map<string, { from: number; to: number }>()
   const notes: string[] = []
 
@@ -928,11 +934,12 @@ export function mapPackages(input: {
         // What was paid, and a discount only where a promotion gave one: the
         // catalogue's price today says nothing about what this member was charged.
         ...packageMoney(entry, h.paid, h.discount),
-        // No Purchase: Mindbody's sales reached no payment provider here, and none is invented.
+        // Its sale's, where the studio imports purchases (`heldPurchases` in `./sales.ts`).
         purchase_id: null,
       }
       clientPackages.push(row)
       ids.client_packages[key] = row.id
+      if (!runs) waitingUntil.set(row.id, endOfDay(h.lastExpiration))
       const passSales = withIt?.flatMap(p => p.sales) ?? []
       if (passSales.length > 0) addOnSales.set(row.id, passSales)
       // What of it a visit already made explains is spent, not a booking that could be lost.
@@ -1006,7 +1013,8 @@ export function mapPackages(input: {
       duration_months: null,
       validity_days: entry.validityDays,
       cross_location_paid_sgd: null,
-      credits_or_sessions_remaining: 0,
+      // Classes nobody took before it expired stay on it, as on one that expires here.
+      credits_or_sessions_remaining: dayNumber(h.lastExpiration) < dayNumber(today) ? Math.max(0, h.balance ?? 0) : 0,
       bound_instructor_id: null,
       expires_at: endOfDay(h.lastExpiration),
       active: false,
@@ -1048,5 +1056,5 @@ export function mapPackages(input: {
   const heldNoClasses = [...noClasses]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, { members, paid }]) => `${name}: ${members.size} member(s), ${money(Math.round(paid * 100) / 100)} paid — ${[...members.values()].sort().join(', ')}`)
-  return { classPackages, ptPackages, clientPackages, notMigrated, heldNoClasses, balances, bookedAhead, runs: purchaseRuns, carried, addOnSales, notes }
+  return { classPackages, ptPackages, clientPackages, notMigrated, heldNoClasses, balances, bookedAhead, waitingUntil, runs: purchaseRuns, carried, addOnSales, notes }
 }

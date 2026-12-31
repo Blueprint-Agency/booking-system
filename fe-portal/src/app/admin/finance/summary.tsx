@@ -23,6 +23,7 @@ import {
 import { plural, refundsLine, signedSgd } from "@/lib/finance-view";
 import { formatSgd } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
+import { ticketHref } from "@/lib/workshop-places";
 
 export const CARD = "min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-soft";
 const TITLE = "text-base font-semibold text-ink";
@@ -207,14 +208,14 @@ function CancelledWorkshops({ held }: { held: FinanceAttention["cancelled_worksh
   const [open, setOpen] = useState(false);
   const listId = useId();
   const places = held.workshops.flatMap((w) => w.places);
-  const refundHref = (p: (typeof places)[number]) => `/admin/customers/${p.client_id}?purchase=${p.purchase_id}`;
+  const byHand = places.every((p) => p.by_hand) ? ", to give back by hand" : "";
   return (
     <Todo
       title={`${plural(held.count, "cancelled workshop")} still ${held.count === 1 ? "holds" : "hold"} ticket money`}
-      detail={`${formatSgd(held.amount_sgd)} from ${plural(held.customer_count, "customer")}, not refunded`}
+      detail={`${formatSgd(held.amount_sgd)} from ${plural(held.customer_count, "customer")}, not refunded${byHand}`}
       action={
         places.length === 1 ? (
-          <Review href={refundHref(places[0]!)} what={`the ticket ${places[0]!.client_name} paid for`} />
+          <Review href={ticketHref(places[0]!)} what={`the ticket ${places[0]!.client_name} paid for`} />
         ) : (
           <button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={ACTION}>
             {open ? "Hide" : "Review"}
@@ -229,11 +230,14 @@ function CancelledWorkshops({ held }: { held: FinanceAttention["cancelled_worksh
             <p className="break-words text-sm font-medium text-ink">{w.workshop_name}</p>
             <ul>
               {w.places.map((p) => (
-                <li key={p.purchase_id} className="flex items-center justify-between gap-3 text-sm">
-                  <Link href={refundHref(p)} className={cn(ACTION, "min-w-0 shrink break-words")}>
+                <li key={p.purchase_id ?? p.booking_id} className="flex items-center justify-between gap-3 text-sm">
+                  <Link href={ticketHref(p)} className={cn(ACTION, "min-w-0 shrink break-words")}>
                     {p.client_name}
                   </Link>
-                  <span className="shrink-0 tabular-nums text-muted">{formatSgd(p.amount_sgd)}</span>
+                  <span className="shrink-0 tabular-nums text-muted">
+                    {formatSgd(p.amount_sgd)}
+                    {p.by_hand && " · give back by hand"}
+                  </span>
                 </li>
               ))}
             </ul>

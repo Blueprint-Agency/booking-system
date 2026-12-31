@@ -991,8 +991,11 @@ describe('leave balances and pools over HTTP', { skip: integrationTestsEnabled ?
   test("an instructor's balances carry nothing of another studio's, and their session does not open the other studio", async () => {
     const ira = await instructor('Ira One')
     const jan = await instructor('Jan Two', two)
-    await storeRequest(two, jan, { type: 'annual', start: `${Y}-01-05`, end: `${Y}-01-09`, days: 5, status: 'approved' })
-    await storeRequest(two, jan, { type: 'medical', start: `${Y}-01-12`, days: 1, status: 'pending' })
+    // The other studio's own year: Sydney is in the next one for the last hours of Singapore's.
+    const { localDate } = await import('../lib/studio-time')
+    const theirYear = localDate('Australia/Sydney', new Date()).slice(0, 4)
+    await storeRequest(two, jan, { type: 'annual', start: `${theirYear}-01-05`, end: `${theirYear}-01-09`, days: 5, status: 'approved' })
+    await storeRequest(two, jan, { type: 'medical', start: `${theirYear}-01-12`, days: 1, status: 'pending' })
 
     const mine = await ownLeave(ira)
     assert.equal(mine.requests.length, 0)

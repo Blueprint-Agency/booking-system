@@ -80,14 +80,23 @@ export function canCancelClass(startsAt: string | Date, now: number = Date.now()
 /**
  * Can the member cancel this class booking here? Not one made on ClassPass:
  * that is cancelled in the ClassPass app, whose cancellation reaches the
- * studio, and the server refuses it here. Otherwise until it starts.
+ * studio, and the server refuses it here. Nor one they are checked in to.
+ * Otherwise until it starts.
  */
 export function memberCanCancel(
-  b: { state: string; starts_at: string | Date; source?: "direct" | "classpass" },
+  b: { state: string; starts_at: string | Date; source?: "direct" | "classpass"; check_in_state?: string },
   now: number = Date.now(),
 ): boolean {
-  return b.state !== "cancelled" && b.source !== "classpass" && canCancelClass(b.starts_at, now);
+  return (
+    b.state !== "cancelled" &&
+    b.source !== "classpass" &&
+    b.check_in_state !== "attended" &&
+    canCancelClass(b.starts_at, now)
+  );
 }
+
+/** Said where a cancel would be, or was refused, once the member is checked in. */
+export const CHECKED_IN_CANCEL_LINE = "You're checked in to this class, so it can't be cancelled.";
 
 /** Shown on an upcoming ClassPass booking in place of Cancel. */
 export const CLASSPASS_CANCEL_LINE = "Booked on ClassPass. To cancel, cancel it in the ClassPass app.";
@@ -185,8 +194,8 @@ export function classBookingNotice(
 
 /**
  * One line of the schedule's policy notice: a bold `label`, an optional
- * `when` in brackets after it, then `text` — "**Early cancellation** (at least
- * 24 hours before class): you get your credit back."
+ * `when` in brackets after it, then `text` — "**Cancelling** (at least 24
+ * hours before class): you get your credit back."
  */
 export interface PolicyPoint {
   label: string;
@@ -194,11 +203,27 @@ export interface PolicyPoint {
   text: string;
 }
 
+const NO_SHOW: PolicyPoint = { label: "No-show", text: "you may lose the credit." };
+
 /**
- * The same rule as `classBookingPolicy`, cut into short lines for the
- * schedule's policy notice: one fact per line, each readable at a glance.
+ * The studio's own rule on refunds and transfers, from `tenant_settings.copy`:
+ * its words or none, so a studio that has set nothing shows no line.
  */
-export function classPolicyPoints(policy: CancellationPolicy): PolicyPoint[] {
+export const PURCHASES_COPY_KEY = "policy.purchases";
+
+/**
+ * The schedule's Studio policy notice: the same rule as `classBookingPolicy`,
+ * then no-shows, then the studio's own `purchases` rule where it has one. One
+ * fact per line, each readable at a glance. A late cancel and a no-show "may"
+ * lose the credit: an Unlimited Plan spends none, and staff can return one.
+ */
+export function classPolicyPoints(policy: CancellationPolicy, purchases = ""): PolicyPoint[] {
+  const points = [...cancellingPoints(policy), NO_SHOW];
+  if (purchases) points.push({ label: "Purchases", text: purchases });
+  return points;
+}
+
+function cancellingPoints(policy: CancellationPolicy): PolicyPoint[] {
   const windowHours = policy.class_window_hours;
   if (capped(policy) && policy.cancel_cap_count === 0) {
     return [{ label: "Cancelling", text: "you can cancel any time before class starts, but you won't get your credit back." }];
@@ -207,8 +232,8 @@ export function classPolicyPoints(policy: CancellationPolicy): PolicyPoint[] {
     windowHours === 0
       ? [{ label: "Cancelling", when: "any time before class starts", text: "you get your credit back." }]
       : [
-          { label: "Early cancellation", when: `at least ${hoursText(windowHours)} before class`, text: "you get your credit back." },
-          { label: "Late cancellation", when: `under ${hoursText(windowHours)} before class`, text: "you lose the credit." },
+          { label: "Cancelling", when: `at least ${hoursText(windowHours)} before class`, text: "you get your credit back." },
+          { label: "Late cancellation", when: `under ${hoursText(windowHours)} before class`, text: "you may lose the credit." },
         ];
   if (capped(policy)) {
     const cycle = policy.cancel_cap_cycle_days === 1 ? "a day" : `every ${policy.cancel_cap_cycle_days} days`;
@@ -231,6 +256,15 @@ export function classCancelWindowLine(windowHours: number): string {
   return `Cancel ${deadline(windowHours, "it")}.`;
 }
 
+/**
+ * Does the booking hold no credit a cancel could return? One with no package
+ * recorded (`package_kind` null), as an imported booking can be, or a class
+ * that cost none. An Unlimited Plan's booking is one too, with words of its own.
+ */
+export function spentNothing(b: { package_kind: string | null; credits_used: number }): boolean {
+  return b.package_kind === null || b.credits_used === 0;
+}
+
 /** What comes back, for a cancel that returns it: usable, or to a package the studio moved the class past the end of. */
 function creditBackLine({ credits, package_ended }: CancelPreview): string {
   if (!package_ended) return `You'll get your ${plural(credits, "credit")} back.`;
@@ -243,13 +277,15 @@ function creditBackLine({ credits, package_ended }: CancelPreview): string {
  *
  * `preview` is the server's own answer for this booking, cap and window
  * included; without it (still loading, or the read failed) the dialog states
- * the whole rule instead.
+ * the whole rule instead. `nothingSpent` (`spentNothing`) is what the booking
+ * itself says, so that rule never promises a credit that will not come.
  */
 export function classCancelNotice(
   policy: CancellationPolicy | null,
   wasUnlimited: boolean,
   preview: CancelPreview | null = null,
   classMoved = false,
+  nothingSpent = false,
 ): string {
   if (classMoved) {
     if (preview ? preview.unlimited : wasUnlimited) {
@@ -260,6 +296,10 @@ export function classCancelNotice(
   if (preview?.unlimited || (!preview && wasUnlimited)) {
     const late = preview?.late ? "This is a late cancellation. " : "";
     return `${late}This frees your place. Your Unlimited Plan wasn't charged for this class, so there's nothing to return.${countsToward(policy, true)}`;
+  }
+  if (nothingSpent) {
+    const late = preview?.late ? "This is a late cancellation. " : "";
+    return `${late}This frees your place. There's no credit to return for this booking.${countsToward(policy, true)}`;
   }
   if (preview) {
     if (preview.late) return LATE_CANCEL_LINE;
@@ -296,7 +336,8 @@ export function classCancelResult(
     }
     return { tone: "ok", text: `Booking cancelled · ${plural(n, "credit")} returned.` };
   }
-  if (outcome === "forfeited") {
+  // Over the cap the server says `forfeited` even of a booking that spent nothing: no credit was lost.
+  if (outcome === "forfeited" && credits > 0) {
     return {
       tone: "warn",
       text: late

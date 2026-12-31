@@ -592,6 +592,31 @@ describe('member late cancellation and the Cancellation Cap', { skip: integratio
     }
   })
 
+  test('CXL-87 a booking with no package recorded is not an Unlimited one, and its cancel promises and returns no credit', async () => {
+    const who = await member()
+    const cls = await addClass(IN_TIME)
+    const bookingId = await booked(who, cls.id)
+    // As an import leaves a booking whose package it could not tell.
+    await harness.db
+      .update(schema.bookings)
+      .set({ clientPackageId: null, creditsOrSessionsUsed: 0 })
+      .where(eq(schema.bookings.id, bookingId))
+    const before = await creditsLeft(who)
+
+    const row = await detail(who, bookingId)
+    assert.equal(row.was_unlimited, false)
+    assert.equal(row.package_kind, null)
+    assert.equal(row.credits_used, 0)
+    assert.deepEqual(row.cancel_preview, { late: false, credit_back: false, credits: 0, unlimited: false })
+    assert.equal((await cancel(who, bookingId)).body.refund_outcome, 'n_a')
+    assert.equal(await creditsLeft(who), before)
+
+    const plan = await member('unlimited')
+    const paid = await detail(plan, await booked(plan, cls.id))
+    assert.equal(paid.was_unlimited, true)
+    assert.equal(paid.package_kind, 'unlimited')
+  })
+
   /* ── The Cancelled tab ────────────────────────────────────── */
 
   async function list(who: Member, tab: 'upcoming' | 'past' | 'cancelled'): Promise<any[]> {

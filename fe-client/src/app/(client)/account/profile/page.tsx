@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
+import PhoneInput from "react-phone-number-input";
+import "react-phone-number-input/style.css";
 import { ChangePasswordCard } from "@/components/account/change-password-card";
 import { SavedCardsCard } from "@/components/account/saved-cards-card";
 import { AccountPageHeader } from "@/components/account/account-page-header";
@@ -9,6 +11,7 @@ import { ProfilePictureCard } from "@/components/account/profile-picture-card";
 import { Select } from "@/components/ui/select";
 import { ApiError, useApi } from "@/lib/api";
 import { refreshAppUser } from "@/lib/auth";
+import { canAddPhone, INVALID_PHONE, phoneToSave } from "@/lib/profile-phone";
 
 interface ApiClientProfile {
   id: string;
@@ -56,7 +59,9 @@ export default function ProfilePage() {
   // Personal info (name) — editable.
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
+  // The phone on file: null until the profile loads, "" when there is none.
+  const [phone, setPhone] = useState<string | null>(null);
+  const [newPhone, setNewPhone] = useState<string | undefined>(undefined);
   const [gender, setGender] = useState<Gender | "">("");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(true);
@@ -115,14 +120,22 @@ export default function ProfilePage() {
       setSaving(false);
       return;
     }
+    const phoneSave = phoneToSave(phone, newPhone);
+    if (!phoneSave.ok) {
+      setError(INVALID_PHONE);
+      setSaving(false);
+      return;
+    }
     try {
       // The member's row at this studio is the one source of truth for their
-      // name and gender. Phone/email are not editable here.
+      // name and gender. The email is not editable here, nor a phone on file.
       const updated = await api.patch<ApiClientProfile>("/me", {
         name: joinedName,
         gender: gender || null,
+        ...phoneSave.patch,
       });
       setGender(updated.gender ?? "");
+      setPhone(updated.phone);
       // The top bar and the account header read the same row; show them the edit.
       await refreshAppUser();
       setSaved(true);
@@ -144,6 +157,8 @@ export default function ProfilePage() {
       setSaving(false);
     }
   }
+
+  const phoneMissing = canAddPhone(phone);
 
   return (
     <div>
@@ -223,21 +238,34 @@ export default function ProfilePage() {
                 <label htmlFor="phone" className={labelClass}>
                   Phone
                 </label>
-                <div className="relative">
-                  <input
+                {phoneMissing ? (
+                  <PhoneInput
                     id="phone"
-                    type="tel"
-                    value={phone}
-                    readOnly
-                    className={readOnlyClass}
+                    international
+                    defaultCountry="SG"
+                    value={newPhone}
+                    onChange={setNewPhone}
+                    disabled={saving}
+                    className="phone-input"
                   />
-                  <Lock className="h-4 w-4 text-muted absolute right-4 top-1/2 -translate-y-1/2" />
-                </div>
+                ) : (
+                  <div className="relative">
+                    <input
+                      id="phone"
+                      type="tel"
+                      value={phone ?? ""}
+                      readOnly
+                      className={readOnlyClass}
+                    />
+                    <Lock className="h-4 w-4 text-muted absolute right-4 top-1/2 -translate-y-1/2" />
+                  </div>
+                )}
               </div>
             </div>
             <p className="-mt-2 text-xs text-muted">
-              Email and phone can&apos;t be changed here. Contact the studio if
-              you need to update them.
+              {phoneMissing
+                ? "Add your phone number and save. After that, contact the studio to change it, or to change your email."
+                : "Email and phone can't be changed here. Contact the studio if you need to update them."}
             </p>
 
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 sm:items-center pt-1">

@@ -15,6 +15,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { CheckoutFrame } from "@/components/checkout/checkout-frame";
 import { ContentLoading } from "@/components/ui/content-loading";
 import {
+  classPackageAdded,
   confirmationEyebrow,
   confirmationOutcome,
   NOT_GRANTED_COPY,
@@ -530,11 +531,7 @@ function buildPackageView(packageKind: PackageKind, details: PackageDetails | nu
   return {
     title: "Package details",
     name: (details?.kind === "class" ? details.name : undefined) ?? "Package",
-    subtitle: isUnlimited
-      ? "Your unlimited pass is now active — book any class, anytime."
-      : credits != null
-        ? `${credits} class credit${credits === 1 ? "" : "s"} added to your account`
-        : "Credits have been added to your account",
+    subtitle: classPackageAdded({ unlimited: isUnlimited, credits }),
     primary: { href: "/classes", label: "Book a class" },
     secondary: { href: "/account", label: "View my account" },
   };

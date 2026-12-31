@@ -448,6 +448,38 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.deepEqual(booked.map(b => [b.kind, b.state]), [['workshop', 'confirmed']])
   })
 
+  test('PAY-115 a PayNow payment for a workshop cancelled since is refused with what to do, and nothing is recorded', async () => {
+    const mia = await member()
+    const workshop = await fixtures.insertRow('workshops', one.id, { name: `Called off ${run}`, lifecycle: 'active' })
+    const startsAt = new Date(Date.now() + 7 * 86_400_000)
+    const day = await fixtures.insertRow('workshop_days', one.id, {
+      workshop_id: workshop.id,
+      starts_at: startsAt.toISOString(),
+      ends_at: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+      capacity_online: 5,
+    })
+    const tier = await fixtures.insertRow('workshop_tiers', one.id, {
+      workshop_id: workshop.id,
+      name: 'Full day',
+      regular_price_sgd: '90.00',
+    })
+    await fixtures.insertRow('workshop_tier_days', one.id, { workshop_tier_id: tier.id, workshop_day_id: day.id })
+    const started = await checkout(mia, 'workshop', { workshop_id: workshop.id, workshop_tier_id: tier.id })
+    const id = started.body.paynow_payment_id
+    assert.equal((await submit(mia, id)).status, 200)
+    const cancelled = await call(admin.headers, 'POST', `/portal/admin/workshops/${workshop.id}/cancel`)
+    assert.equal(cancelled.status, 200, cancelled.text)
+
+    const late = await confirm(id)
+    assert.equal(late.status, 409, late.text)
+    assert.equal(late.body.error, 'workshop_not_active')
+    assert.match(late.body.message, /cancelled since they paid.*send the money back/)
+    assert.deepEqual(await paymentsOf(mia), [], 'nothing is recorded')
+    assert.ok((await pendingIds()).includes(id), 'and it still waits for staff')
+    const booked = await harness.db.select().from(schema.bookings).where(eq(schema.bookings.clientId, mia.clientId))
+    assert.deepEqual(booked, [])
+  })
+
   test('PAY-95 a Promo Code on a PayNow payment is held while staff look, spent once confirmed, and free again if not received', async () => {
     const mia = await member()
     const code = `PN${run.toUpperCase()}`

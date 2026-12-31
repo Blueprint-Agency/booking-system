@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Badge, LIST_TOP, Label,LoadFailure, Pagination, Select, useSectionPaged } from "@/components/ui";
+import { Badge, LIST_TOP, LoadFailure, Pagination, SelectMenu, useSectionPaged } from "@/components/ui";
 import { ApiError } from "@/lib/api";
-import { movementLine, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
+import { movementLine, noMovementsText, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
 import { formatDate, formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -51,34 +51,27 @@ export function CreditHistoryPanel({
 
   // Two packs of one kind share a name, so each says when it was bought and
   // what is left on it.
-  const describe = (p: PackageOption) =>
+  const detailOf = (p: PackageOption) =>
     [
-      p.package_name,
-      `bought ${formatDate(timezone, p.purchased_at, "d MMM yyyy")}`,
-      p.credits_or_sessions_remaining === null ? "unlimited" : `${p.credits_or_sessions_remaining} left`,
+      `Bought ${formatDate(timezone, p.purchased_at, "d MMM yyyy")}`,
+      p.credits_or_sessions_remaining === null ? "Unlimited" : `${p.credits_or_sessions_remaining} left`,
     ].join(" · ");
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 sm:px-5">
+      <div className="border-b border-border px-4 py-3 sm:px-5">
         {packages.length === 1 ? (
-          <p className="break-words text-sm text-muted">{describe(pkg)}</p>
-        ) : (
           <>
-            <Label htmlFor="credit-history-package">Package</Label>
-            <Select
-              id="credit-history-package"
-              className="min-w-0 flex-1 basis-56 sm:max-w-md"
-              value={pkg.id}
-              onChange={(e) => onPackageChange(e.target.value)}
-            >
-              {packages.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {describe(p)}
-                </option>
-              ))}
-            </Select>
+            <p className="break-words text-sm font-medium text-ink">{pkg.package_name}</p>
+            <p className="text-xs text-muted">{detailOf(pkg)}</p>
           </>
+        ) : (
+          <SelectMenu
+            ariaLabel="Package"
+            value={pkg.id}
+            onChange={onPackageChange}
+            options={packages.map((p) => ({ value: p.id, label: p.package_name, detail: detailOf(p) }))}
+          />
         )}
       </div>
       <Movements
@@ -142,7 +135,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
       <div ref={top} className={LIST_TOP} />
       {history.movements.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted sm:px-5">
-          No {unit}s have moved on this package yet.
+          {noMovementsText(history, unit, formatDate(timezone, history.history_from, "d MMM yyyy"))}
         </p>
       ) : (
         <ul className="divide-y divide-border">

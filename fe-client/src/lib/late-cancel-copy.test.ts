@@ -13,6 +13,7 @@ import {
   isLate,
   ptCancelPrompt,
   ptPolicyNote,
+  spentNothing,
   type CancelPreview,
   type CancellationPolicy,
 } from "./cancellation-copy.ts";
@@ -75,6 +76,29 @@ test("CXL-43 the dialog says what the preview says: back, over the cap, or an Un
   const unlimited = classCancelNotice(policy(), true, preview({ late: true, credit_back: false, credits: 0, unlimited: true }));
   assert.match(unlimited, /^This is a late cancellation\. This frees your place\./);
   assert.doesNotMatch(unlimited, /credit won't be returned/);
+});
+
+test("CXL-87 a booking with no package recorded is never told a credit comes back, is lost, or that a plan paid", () => {
+  assert.equal(spentNothing({ package_kind: null, credits_used: 0 }), true);
+  assert.equal(spentNothing({ package_kind: "credit_bundle", credits_used: 0 }), true);
+  assert.equal(spentNothing({ package_kind: "credit_bundle", credits_used: 1 }), false);
+
+  const none = preview({ credits: 0, credit_back: false });
+  const plain = "This frees your place. There's no credit to return for this booking.";
+  assert.equal(classCancelNotice(capOff, false, none, false, true), plain);
+  assert.equal(classCancelNotice(capOff, false, { ...none, late: true }, false, true), `This is a late cancellation. ${plain}`);
+  assert.equal(
+    classCancelNotice(policy(), false, none, false, true),
+    `${plain} It still counts toward your 10 cancellations every 30 days.`,
+  );
+  // The preview could not be read: the general rule would promise a credit.
+  assert.equal(classCancelNotice(capOff, false, null, false, true), plain);
+  assert.equal(classCancelNotice(null, false, null, false, true), plain);
+  assert.equal(classCancelNotice(capOff, false, none, true, true), CLASS_MOVED_LINE);
+
+  for (const outcome of ["n_a", "forfeited"]) {
+    assert.deepEqual(classCancelResult(outcome, 0, false), { tone: "ok", text: "Booking cancelled." });
+  }
 });
 
 test("CXL-86 a credit that comes back to a package that has ended is said to be no use, before the cancel and after", () => {

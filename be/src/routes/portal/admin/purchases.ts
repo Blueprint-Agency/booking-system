@@ -51,6 +51,7 @@ function silentView(p: SilentPurchaseView) {
     // notice in the billing surfaces — the portal derives no domain rule.
     silence_notice: p.silenceNotice,
     payment_count: p.paymentCount,
+    refund_amount_sgd: p.refundSgd,
     refund_progress: p.refundProgress,
     created_at: p.createdAt,
     grants_nothing: true,

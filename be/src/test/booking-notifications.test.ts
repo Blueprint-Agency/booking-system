@@ -948,6 +948,18 @@ describe('booking and cancellation emails over HTTP', { skip: integrationTestsEn
     assert.deepEqual(logged.map(r => [r.tenantId, r.status]), [[one.id, 'sent']])
   })
 
+  test('NTF-89 an Admin cancelling the requester\'s booking on a 2-on-1 private session tells the partner, whose place goes with it, too', async () => {
+    const mia = await member(one, 'mia-pair-booking')
+    const leo = await member(one, 'leo-pair-booking')
+    const { bookingId } = await ptRequest(one, mia, await givePt(one, mia, 3), { scheduled: true, partner: leo })
+    drain()
+    await expectStatus(await staffCancel(one.admin, 'admin', bookingId!, 'return'), 200)
+    const mail = drain()
+    assert.deepEqual(mail.map(m => m.template), ['booking_cancelled_by_studio', 'booking_cancelled_by_studio'])
+    assert.deepEqual(mail.map(m => m.to).sort(), [leo.email, mia.email].sort())
+    assert.match(mail.find(m => m.to === leo.email)!.text, /did not use any sessions/)
+  })
+
   test('NTF-63 an Instructor cancelling a booking on their class choosing Keep credit emails the member that the credit was not returned; a refused cancel sends nothing', async () => {
     const mia = await member(one)
     await give(one, mia, 'credit_bundle', 10)

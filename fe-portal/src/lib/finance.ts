@@ -412,7 +412,15 @@ export interface FinanceAttention {
       workshop_id: string;
       workshop_name: string;
       amount_sgd: number;
-      places: { client_id: string; client_name: string; purchase_id: string; amount_sgd: number }[];
+      /** Only a ticket paid for before the studio came to the platform has `booking_id` and `by_hand`, and no purchase. */
+      places: {
+        client_id: string;
+        client_name: string;
+        purchase_id: string | null;
+        booking_id?: string;
+        by_hand?: true;
+        amount_sgd: number;
+      }[];
     }[];
   };
   part_payments: { count: number; held_sgd: number };

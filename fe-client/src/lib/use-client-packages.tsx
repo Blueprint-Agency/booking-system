@@ -49,6 +49,8 @@ export interface LivePackage {
   refundInProgress: boolean;
   /** Their bank is disputing its payment: it can't pay for anything until that is decided. */
   paymentDisputed: boolean;
+  /** Its purchase was refunded, which is why it ended. */
+  refunded: boolean;
   /**
    * The instructor this PT package's sessions are with; null means open to any
    * of them. Backend-derived — never re-tested here as "PT and bound".
@@ -128,6 +130,7 @@ interface RawClientPackage {
   /** Optional, as the next is: an older backend does not send it. */
   refund_in_progress?: boolean;
   payment_disputed?: boolean;
+  voided?: boolean;
   bound_instructor: { id: string; name: string; photo_url: string | null } | null;
 }
 interface RawPackagesResponse {
@@ -212,10 +215,11 @@ function mapPackagesResponse(raw: RawPackagesResponse): ClientPackagesData {
     entityId: p.entity_id ?? null,
     refundInProgress: p.refund_in_progress ?? false,
     paymentDisputed: p.payment_disputed ?? false,
+    refunded: p.voided ?? false,
     boundInstructor: p.bound_instructor ?? null,
   });
   const packages = pkgs.filter(isActive).map(toPackage);
-  // Expired or used up: the Your packages page lists them under Ended.
+  // Expired, used up or refunded: the Your packages page lists them under Ended.
   const ended = pkgs.filter((p) => !isActive(p)).map(toPackage);
 
   return {

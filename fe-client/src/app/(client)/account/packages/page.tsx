@@ -4,10 +4,10 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Ticket } from "lucide-react";
 import { cn, formatSgd } from "@/lib/utils";
-import { formatExpiryDate } from "@/lib/studio-time";
+import { formatFullDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { coversAllLocations } from "@/lib/package-coverage";
-import { AllLocationsRow, CoversRow, LocationChip } from "@/components/ui/location-chip";
+import { endedBecause } from "@/lib/ended-package";
+import { ALL_LOCATIONS } from "@/lib/package-coverage";
 import { useLocations } from "@/lib/classes";
 import { AccountPageHeader } from "@/components/account/account-page-header";
 import { SegmentedTabs } from "@/components/account/segmented-tabs";
@@ -159,17 +159,25 @@ function PackageCard({
   const tz = useStudioZone();
   const isUnlimited = pkg.kind === "unlimited";
   const isPt = pkg.kind === "pt";
-  const unitLabel = isPt ? "sessions" : "credits";
-  const expired = pkg.ended && pkg.expiresAt != null && new Date(pkg.expiresAt).getTime() <= Date.now();
-  const state = pkg.ended
-    ? { label: expired ? "Expired" : "Used up", tone: "text-muted" }
-    : pkg.refundInProgress
-      ? { label: "Being refunded", tone: "text-muted" }
-      : pkg.paymentDisputed
-        ? { label: "On hold: payment disputed", tone: "text-muted" }
-        : pkg.dormant
-          ? { label: "Not started", tone: "text-ink" }
-          : { label: "Active", tone: "text-sage" };
+  const unit = isPt ? "session" : "credit";
+  const endedLines = {
+    refunded: { label: "Refunded", line: "Refunded by the studio" },
+    expired: { label: "Expired", line: `Expired ${pkg.expiresAt ? formatFullDate(tz, pkg.expiresAt) : ""}` },
+    used_up: { label: "Used up", line: `Every ${unit} used` },
+  };
+  const ended = pkg.ended ? endedLines[endedBecause(pkg)] : null;
+  const onHold = !ended && !pkg.refundInProgress && pkg.paymentDisputed;
+  const status =
+    ended?.label ??
+    (pkg.refundInProgress ? "Being refunded" : onHold ? "On hold" : pkg.dormant ? "Not started" : "Active");
+  const left = pkg.creditsOrSessionsRemaining;
+  // A bundle, trial or PT package is good everywhere; a plan names its Home
+  // Location, and the other one once its Add-On covers it.
+  const covers = !isUnlimited
+    ? ALL_LOCATIONS
+    : pkg.location && pkg.crossLocationPaidSgd !== null
+      ? `${pkg.location.name} and ${otherLocationName ?? "both studios"}`
+      : pkg.location?.name;
   // Held back until the rate has loaded, so the card never offers it at S$0,
   // and from a plan being refunded, which an Add-On would end with, or one whose
   // payment is disputed, which may be.
@@ -178,59 +186,53 @@ function PackageCard({
 
   return (
     <div className={cn(CARD, "p-4 sm:p-5", pkg.ended && "bg-card/60 shadow-none")}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          {/* Kind and state as one quiet line, as My bookings' cards read. */}
-          <p className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-bold uppercase leading-none tracking-wider">
-            <span className={isPt ? "text-gold-deep" : "text-accent-deep"}>
-              {isPt ? "Private" : isUnlimited ? "Unlimited" : "Classes"}
-            </span>
-            <span aria-hidden className="text-ink/20">
-              ·
-            </span>
-            <span className={state.tone}>{state.label}</span>
-          </p>
-          <p className={cn("mt-1.5 font-semibold break-words", pkg.ended ? "text-muted" : "text-ink")}>{pkg.name}</p>
-          <p className="mt-1 text-xs text-muted">
-            {pkg.ended
-              ? expired
-                ? `Expired ${formatExpiryDate(tz, pkg.expiresAt!)}`
-                : `Every ${isPt ? "session" : "credit"} used`
-              : pkg.dormant
-                ? dormantLine(pkg)
-                : `Expires ${formatExpiryDate(tz, pkg.expiresAt!)}`}
-          </p>
-          {/* Shown only when the backend says it is bound — an open package
-              says nothing rather than promising "any instructor". */}
-          {pkg.boundInstructor && (
-            <p className="mt-1 text-xs text-muted">
-              Sessions with <span className="text-ink">{pkg.boundInstructor.name}</span>
-            </p>
+      <div className="flex items-start justify-between gap-3">
+        <h2 className={cn("min-w-0 break-words font-semibold leading-snug", pkg.ended ? "text-muted" : "text-ink")}>
+          {pkg.name}
+        </h2>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold leading-none",
+            status === "Active" ? "bg-sage/15 text-sage" : "bg-ink/[0.06] text-muted",
           )}
-          {!pkg.ended && isUnlimited && pkg.location && (
-            <CoversRow className="mt-2">
-              <LocationChip name={pkg.location.name} />
-              {pkg.crossLocationPaidSgd !== null && (
-                <LocationChip
-                  name={otherLocationName ?? "Both studios"}
-                  until={pkg.expiresAt ? formatExpiryDate(tz, pkg.expiresAt) : null}
-                />
-              )}
-            </CoversRow>
-          )}
-          {!pkg.ended && (coversAllLocations(pkg.kind) || isPt) && <AllLocationsRow className="mt-2" />}
-        </div>
-        {!pkg.ended && (
-          <div className="shrink-0 text-right">
-            <p className="text-2xl font-extrabold leading-none text-ink tabular-nums">
-              {isUnlimited ? "∞" : pkg.creditsOrSessionsRemaining}
-            </p>
-            <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
-              {isUnlimited ? "Unlimited" : unitLabel}
-            </p>
-          </div>
-        )}
+        >
+          {status}
+        </span>
       </div>
+      {ended ? (
+        <p className="mt-2 text-sm text-muted">{ended.line}</p>
+      ) : (
+        <>
+          <p className="mt-3 text-sm text-muted">
+            {isUnlimited ? (
+              <span className="text-lg font-bold text-ink">Unlimited classes</span>
+            ) : (
+              <>
+                <span className="text-2xl font-extrabold text-ink tabular-nums">{left}</span>{" "}
+                {left === 1 ? unit : `${unit}s`} left
+              </>
+            )}
+          </p>
+          <div className="mt-2 space-y-1 text-sm text-muted">
+            {onHold && <p>Your payment is being disputed</p>}
+            {pkg.dormant ? (
+              <>
+                <p>{dormantLine(pkg)}</p>
+                {covers && <p>{covers}</p>}
+              </>
+            ) : (
+              <p>{[`Expires ${formatFullDate(tz, pkg.expiresAt!)}`, covers].filter(Boolean).join(" · ")}</p>
+            )}
+            {/* Shown only when the backend says it is bound — an open package
+                says nothing rather than promising "any instructor". */}
+            {pkg.boundInstructor && (
+              <p>
+                Sessions with <span className="text-ink">{pkg.boundInstructor.name}</span>
+              </p>
+            )}
+          </div>
+        </>
+      )}
       {isUnlimited && pkg.location && pkg.crossLocationPaidSgd === null && offerAddOn && (
         <Link
           href={`/checkout?add_on=${pkg.id}`}
@@ -243,7 +245,7 @@ function PackageCard({
         </Link>
       )}
       {/* An Unlimited Plan has no balance for credits to move through. */}
-      {!isUnlimited && <CreditHistoryDisclosure packageId={pkg.id} unit={isPt ? "session" : "credit"} />}
+      {!isUnlimited && <CreditHistoryDisclosure packageId={pkg.id} unit={unit} />}
     </div>
   );
 }

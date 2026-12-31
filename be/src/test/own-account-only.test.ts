@@ -280,6 +280,33 @@ describe('payments on the studio’s own account only', { skip: integrationTests
     assert.deepEqual(fake.callsTo('refunds.create'), [])
   })
 
+  test('PAY-117 a payment taken on an account the studio has since replaced is refused a Refund with where to issue it, and none of its Purchase goes back', async () => {
+    const eli = await member('eli')
+    fake.credentials(tenantId, { accountId: 'acct_own_account_only' })
+    // The card that can be returned comes first, so asking in order would return half.
+    const purchaseId = await partPaid(eli.clientId, `pi_${run}_current`, 'acct_own_account_only')
+    await harness.db.insert(schema.stripePayments).values({
+      tenantId,
+      paymentIntentId: `pi_${run}_replaced`,
+      purchaseId,
+      amountSgd: '50.00',
+      kind: 'class_package',
+      clientId: eli.clientId,
+      status: 'succeeded',
+      providerAccountId: 'acct_replaced',
+    })
+    fake.calls.length = 0
+
+    const refused = await refusal(
+      refundsSvc.issueOpenPurchaseRefund({ tenantId, purchaseId, reason: 'member asked', actorStaffId: staffId }),
+    )
+
+    assert.deepEqual(fake.callsTo('refunds.create'), [], 'one card was returned and the other was not')
+    assert.equal(refused.code, 'payment_on_replaced_account')
+    assert.equal(refused.status, 409)
+    assert.match(String(refused.details.message), /Stripe dashboard/)
+  })
+
   test('PAY-34 a studio that has removed its credentials is refused a Refund in the same words as a checkout', async () => {
     const fay = await member('fay')
     fake.restore()

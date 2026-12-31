@@ -52,6 +52,19 @@ test("a used or expired set-password link asks for a new one", () => {
   assert.match(memberAuthMessage({ error: "INVALID_TOKEN" }, FALLBACK), /new link/i);
 });
 
+test("AUTH-50 an email the backend's validation refuses is called out as the email, whichever service refused it", () => {
+  // The validator's own body: `error` is an object there, not a code.
+  const refused = (field: string) => ({
+    status: 400,
+    success: false,
+    error: { name: "ZodError", issues: [{ code: "invalid_string", path: [field], message: "Invalid" }] },
+  });
+  assert.equal(memberAuthMessage(refused("email"), FALLBACK), "Please enter a valid email.");
+  assert.equal(memberAuthMessage(refused("last_name"), FALLBACK), FALLBACK);
+  assert.equal(memberAuthMessage({ status: 400, error: {} }, FALLBACK), FALLBACK);
+  assert.equal(memberAuthMessage({ status: 400, code: "INVALID_EMAIL" }, FALLBACK), "Please enter a valid email.");
+});
+
 test("anything else falls back to the caller's words, never a raw code", () => {
   assert.equal(memberAuthMessage({ status: 500, message: "internal_error" }, FALLBACK), FALLBACK);
   assert.equal(memberAuthMessage(null, FALLBACK), FALLBACK);

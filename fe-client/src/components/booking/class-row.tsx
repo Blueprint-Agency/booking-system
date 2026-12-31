@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarX, Check, MapPin, Loader2, Lock, Ticket, X } from "lucide-react";
@@ -48,7 +48,12 @@ import { ClassDetailOverlay } from "@/components/booking/class-detail-overlay";
 import { BookedCelebration } from "@/components/booking/booked-celebration";
 import { CancelBookingDialog, type CancelOutcome } from "@/components/account/cancel-booking-dialog";
 import type { ApiBooking } from "@/components/account/class-bookings";
-import { canCancelClass } from "@/lib/cancellation-copy";
+import {
+  canCancelClass,
+  CHECKED_IN_CANCEL_LINE,
+  CLASSPASS_CANCEL_LINE,
+  memberCanCancel,
+} from "@/lib/cancellation-copy";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
 import { formatClassTime, formatDate } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -191,6 +196,16 @@ export function ClassRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the row can answer the tap
   }, [autoBook, isSignedIn, canBookLoaded]);
 
+  /**
+   * The studio took the class off the schedule since it was read. A toast, not
+   * the row's own dialog: the re-read takes this row away, and its dialogs with it.
+   */
+  const classGone = useCallback(() => {
+    setConfirmBook(false);
+    toast.error("This class is no longer available.");
+    onStale?.();
+  }, [onStale]);
+
   /** Book, paid by the package the member picked on the sheet. */
   const handleBook = async (clientPackageId: string, choices: number) => {
     if (booking || booked) return;
@@ -239,6 +254,8 @@ export function ClassRow({
         setBookError({ msg: bookingBanRefusal(err instanceof ApiError ? err.body : null, tz) });
       } else if (code === ERROR_CODES.class_already_started) {
         setBookError({ msg: "This class has already started." });
+      } else if (code === ERROR_CODES.class_not_found) {
+        classGone();
       } else if (code === ERROR_CODES.location_not_covered) {
         // The picked package is for another studio. The sheet greys such a
         // package before the click; what lands here is a package list read
@@ -285,6 +302,10 @@ export function ClassRow({
     }
     if (errCode(err) === ERROR_CODES.booking_banned) {
       setBookError({ title, msg: bookingBanRefusal(body, tz) });
+      return;
+    }
+    if (errCode(err) === ERROR_CODES.class_not_found) {
+      classGone();
       return;
     }
     const out = waitlistRefusal(errCode(err), body, planLocationName);
@@ -356,8 +377,12 @@ export function ClassRow({
     try {
       const res = await api.get<{ bookings: ApiBooking[] }>("/me/bookings/upcoming");
       const mine = (res.bookings ?? []).find((b) => b.class_id === cls.id && b.state === "confirmed");
-      if (mine) {
+      if (mine && memberCanCancel(mine)) {
         setCancelTarget(mine);
+      } else if (mine?.check_in_state === "attended") {
+        toast.error(CHECKED_IN_CANCEL_LINE);
+      } else if (mine?.source === "classpass") {
+        toast.error(CLASSPASS_CANCEL_LINE);
       } else {
         // Already gone — cancelled elsewhere, or the class has started.
         toast.error("This booking can no longer be cancelled here.");
@@ -546,7 +571,8 @@ export function ClassRow({
               <Avatar
                 name={cls.instructor.name}
                 photoUrl={cls.instructor.photo_url}
-                className="h-5 w-5 bg-ink/[0.08] text-[9px] text-ink/60"
+                photoOnly
+                className="h-5 w-5 bg-ink/[0.08]"
               />
               <span className="truncate">{cls.instructor.name}</span>
             </span>
@@ -665,6 +691,7 @@ export function ClassRow({
           booking={booking}
           addOnRateSgd={entitlements?.cross_location_rate_sgd ?? null}
           onConfirm={handleBook}
+          onGone={classGone}
           onClose={() => setConfirmBook(false)}
         />
       )}

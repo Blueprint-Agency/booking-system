@@ -11,7 +11,7 @@ import { SegmentedTabs } from "@/components/account/segmented-tabs";
 import { useMemberSession } from "@/lib/member-auth";
 import { useClasses, useLocations, useCanBookClass, type ApiClassCard } from "@/lib/classes";
 import { dayHeaderLabel, feedDays, feedWindow } from "@/lib/schedule-days";
-import { useStudioZone } from "@/components/brand/brand-provider";
+import { useBrandCopy, useStudioZone } from "@/components/brand/brand-provider";
 import { BookingSurface } from "@/components/booking/booking-surface";
 import { PageHeader } from "@/components/booking/page-header";
 import { ClassRow, FilterSelect } from "@/components/booking/class-row";
@@ -28,7 +28,7 @@ import { StickyFilters } from "@/components/ui/sticky-filters";
 import { planHomeLocationId } from "@/lib/package-picker";
 import { cn } from "@/lib/utils";
 import { useCancellationPolicyRead } from "@/lib/cancellation-policy";
-import { classPolicyPoints } from "@/lib/cancellation-copy";
+import { classPolicyPoints, PURCHASES_COPY_KEY } from "@/lib/cancellation-copy";
 
 /** Today and the nine days after it. */
 const WINDOW_DAYS = 10;
@@ -126,12 +126,20 @@ export function ClassFeed() {
     { from, to, location_id: locationId || undefined, entity: entitySlug ?? undefined },
     { enabled: locationData !== null && plansKnown && entityReady },
   );
+  // A book or cancel from a row changes what is next: the ticket above the
+  // rows is re-read with them.
+  const [ticketKey, setTicketKey] = useState(0);
+  const rowChanged = useCallback(() => {
+    setTicketKey((k) => k + 1);
+    void refresh();
+  }, [refresh]);
   // A signed-in member's next-booking ticket lands above the rows once the
   // session is known: the page waits for that rather than be pushed down.
   useHoldLoader(!sessionLoaded);
   // The policy notice sits above the rows: the feed waits for it rather than
   // be pushed down when it lands.
   const { policy, settled: policySettled } = useCancellationPolicyRead();
+  const purchasesRule = useBrandCopy(PURCHASES_COPY_KEY, "");
 
   // The feed is read without the instructor filter and narrowed here, so the
   // instructor choice lists everyone teaching in the window (at the picked
@@ -180,7 +188,7 @@ export function ClassFeed() {
       <BookingBanNotice className="mb-4" />
       {/* A signed-in member's next booking, its check-in QR and its
           Cancel — the same ticket "Your bookings" leads with. */}
-      <ComingUp variant="schedule" onChanged={refresh} />
+      <ComingUp variant="schedule" refreshKey={ticketKey} onChanged={refresh} />
 
       <StickyFilters className="mb-3">
         {hasEntityButtons && entitySlug && (
@@ -213,7 +221,7 @@ export function ClassFeed() {
 
       {/* The rules a member agrees to by booking, stated before they do. Left
           out rather than guessed while the studio's policy is still loading. */}
-      {policy && <PolicyNotice title="Cancellation policy" points={classPolicyPoints(policy)} className="mb-6" />}
+      {policy && <PolicyNotice title="Studio policy" points={classPolicyPoints(policy, purchasesRule)} className="mb-6" />}
 
       {loading || !policySettled ? (
         <ContentLoading label="Loading schedule" />
@@ -250,7 +258,7 @@ export function ClassFeed() {
                   canBookLoaded={canBookLoaded}
                   isSignedIn={!!isSignedIn}
                   entitlements={entitlements}
-                  onStale={refresh}
+                  onStale={rowChanged}
                   autoBook={c.id === toBook}
                   onAutoBooked={bookHandled}
                 />
