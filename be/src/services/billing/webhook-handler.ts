@@ -408,6 +408,8 @@ function isRefundedInFull(charge: Stripe.Charge): boolean {
  *  - a workshop place whose tier was removed before the payment landed (WSP-27);
  *  - a workshop place whose last seat went before the payment landed (WSP-43);
  *  - a workshop place whose workshop was cancelled before it landed (WSP-56);
+ *  - a workshop place for a member who already holds one there, paid for on a
+ *    second checkout opened before the first one was booked (WSP-58);
  *  - a Cross-Location Add-On for a plan that already carries one, paid for on a
  *    second checkout opened before the first one granted (PAY-102).
  *
@@ -1138,7 +1140,7 @@ async function deliver(
       } catch (err) {
         reportCorruptTerms(err, { purchaseId: purchase.id, workshopTierId })
         if (takenByStudio(source.provider)) throw err
-        const gone = ['workshop_tier_not_found', 'workshop_full', 'workshop_not_active']
+        const gone = ['workshop_tier_not_found', 'workshop_full', 'workshop_not_active', 'already_booked']
         if (!(err instanceof AppError && gone.includes(err.code))) throw err
         await returnRefusedSale(tenantId, purchase, paymentIntentId, source, retry)
         return

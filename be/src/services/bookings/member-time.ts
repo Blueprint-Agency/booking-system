@@ -155,7 +155,7 @@ export async function memberClash(
  * event's own lock (the class row, the PT request) and its room and
  * instructors' (`lockOccupancy`).
  */
-export async function lockMemberTime(tx: Tx, tenantId: string, clientIds: readonly string[]): Promise<void> {
+export async function lockMemberTime(tx: Pick<Tx, 'execute'>, tenantId: string, clientIds: readonly string[]): Promise<void> {
   if (clientIds.length === 0) return
   const keys = clientIds.map(id => sql`(${`member-time:${tenantId.toLowerCase()}:${id.toLowerCase()}`})`)
   const locks = await tx.execute<{ lock: number }>(

@@ -1031,6 +1031,43 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal(stripe.callsTo('checkout.sessions.create').length, pages, 'a payment page was made')
   })
 
+  test('WSP-58 a member who pays two checkouts for one workshop holds one place, and the second payment is given back once with one email', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Paid twice',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Full', price: '150.00', days: [0] },
+        { name: 'Half', price: '90.00', days: [0] },
+      ],
+    })
+    for (const [name, together] of [['Xan One By One', false], ['Xia At Once', true]] as const) {
+      const who = await member(one, name)
+      const paid = []
+      for (const tier of [0, 1]) {
+        assert.equal((await checkout(who, w, tier)).status, 200)
+        const intent = `pi_${randomUUID()}`
+        paid.push({ intent, session: paidSession(lastSession(), intent) })
+      }
+      const asked = stripe.callsTo('refunds.create').length
+      const delivered = together
+        ? await Promise.all(paid.map(p => deliverPaid(p.session)))
+        : [await deliverPaid(paid[0]!.session), await deliverPaid(paid[1]!.session)]
+      for (const res of delivered) assert.equal(res.status, 200, await res.text())
+
+      const places = await bookingsOf(who, w)
+      assert.equal(places.length, 1, `${name}: one member, one place`)
+      const sales = await workshopSalesOf(who)
+      assert.deepEqual(sales.map(s => s.status).sort(), ['abandoned', 'paid'])
+      assert.equal(sales.find(s => s.status === 'paid')!.id, places[0]!.purchaseId)
+      assert.equal(givenBack(asked).length, 1, `${name}: one payment goes back`)
+
+      for (const p of paid) assert.equal((await deliverPaid(p.session)).status, 200)
+      assert.equal(givenBack(asked).length, 1, `${name}: a redelivery asked again`)
+      assert.equal((await bookingsOf(who, w)).length, 1)
+      assert.equal(await toldMoneyIsBack(name), 1)
+    }
+  })
+
   test('WSP-47 a free place and a paid place bought with one promo code at the same moment are both booked', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'One code two places',
