@@ -95,7 +95,7 @@ export default function AdminLeavePage() {
 }
 
 function AdminLeaveView() {
-  const { api, currentStaff } = useWorkspace();
+  const { api } = useWorkspace();
   const timezone = useStudioZone();
   // The bell's count and the Leave badge follow a decision without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
