@@ -107,3 +107,10 @@ they lead, the reach their check-in and cancel have (`assertMayWorkClass`); on a
 is `403 not_your_session`. It is attendance, so like check-in it is role membership and no switch
 gates it. A no-show still keeps the credit, and the Credit history names the Instructor. Marking one
 on a private session stays an Admin's; workshops have no no-shows.
+
+## Amendment (2026-12-31): and on their own private sessions
+
+The private-session exception above is gone. The bell and the check-in nag ask the Instructor to
+finish a private session's check-in, and one whose member never came could only be finished by an
+Admin, or by a wrong "attended". An Instructor now marks and undoes a no-show on a private session
+they teach, on the same terms as on a class; on anyone else's it is `403 not_your_session`.

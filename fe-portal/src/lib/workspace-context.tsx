@@ -346,15 +346,16 @@ export function WorkspaceProvider({
   // Keep activeLocationId valid as accessible locations change.
   useEffect(() => {
     if (loading) return;
-    const valid =
-      activeLocationId && accessibleLocations.some(l => l.id === activeLocationId);
-    if (!valid) {
-      const next = accessibleLocations[0]?.id ?? null;
-      setActiveLocationIdState(next);
-      if (typeof window !== "undefined") {
-        if (next) window.localStorage.setItem(STORAGE_KEY_LOC, next);
-        else window.localStorage.removeItem(STORAGE_KEY_LOC);
-      }
+    // Judged on the value as it stands, not as this render saw it: a link's
+    // `?location=` (LocationParamSync) may have switched it a moment ago, in the
+    // same commit, and on a browser that has none saved that must not be undone.
+    const fallback = accessibleLocations[0]?.id ?? null;
+    const keep = (id: string | null) => (accessibleLocations.some(l => l.id === id) ? id : fallback);
+    setActiveLocationIdState(keep);
+    if (typeof window !== "undefined") {
+      const next = keep(window.localStorage.getItem(STORAGE_KEY_LOC));
+      if (next) window.localStorage.setItem(STORAGE_KEY_LOC, next);
+      else window.localStorage.removeItem(STORAGE_KEY_LOC);
     }
   }, [loading, accessibleLocations, activeLocationId]);
 

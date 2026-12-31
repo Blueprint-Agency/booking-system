@@ -14,7 +14,8 @@ import { Check, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import { Avatar, Badge, Button, Input, LoadFailure } from "@/components/ui";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
-import { decidesNoShows, markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
+import { DeskLink } from "@/components/check-in/desk-link";
+import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -146,6 +147,7 @@ export function ClassRoster({
   role,
   classId,
   startsAt,
+  locationId,
   attendees,
   cancelledBookings,
   cancelled,
@@ -157,6 +159,7 @@ export function ClassRoster({
   classId: string;
   /** From here on a no-show may be marked. */
   startsAt: string;
+  locationId: string | null;
   attendees: ScheduleClassAttendee[];
   /** Bookings cancelled off the class: listed apart, with no check-in or cancel. */
   cancelledBookings: ScheduleClassCancelled[];
@@ -204,10 +207,15 @@ export function ClassRoster({
 
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h2 className="text-base font-semibold text-ink">Booked customers ({rows.length})</h2>
         {rows.length > 0 && (
-          <span className="text-xs text-muted">{attendedCount} checked in</span>
+          <div className="flex items-center gap-3 text-xs text-muted">
+            <span>{attendedCount} checked in</span>
+            {!cancelled && (
+              <DeskLink role={role} session={`class:${classId}`} startsAt={startsAt} locationId={locationId} />
+            )}
+          </div>
         )}
       </div>
       {undoError && (
@@ -279,7 +287,7 @@ export function ClassRoster({
                       />
                     ))}
                   {noShow && !attended && <Badge tone="error">No-show</Badge>}
-                  {noShow && !cancelled && decidesNoShows(role, "class") && (
+                  {noShow && !cancelled && (
                     <Button
                       type="button"
                       size="sm"
@@ -292,7 +300,7 @@ export function ClassRoster({
                       Undo no-show
                     </Button>
                   )}
-                  {!cancelled && offersNoShow(role, a, startsAt, now, "class") && (
+                  {!cancelled && offersNoShow(a, startsAt, now) && (
                     <Button
                       type="button"
                       size="sm"

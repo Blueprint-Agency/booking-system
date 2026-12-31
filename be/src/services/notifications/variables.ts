@@ -61,7 +61,7 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // On every purchase email `amount_paid` is the figure with its currency
   // ("S$120.00"), the zero amount on a free one, and `receipt_url` the member's
   // Receipt, or their account for a grant no Receipt was issued for.
-  workshop_purchase_confirmed: ['client_name', 'workshop_name', 'date', 'location', 'qr_url', 'code', 'amount_paid', 'receipt_url'],
+  workshop_purchase_confirmed: ['client_name', 'workshop_name', 'date', 'location', 'booking_url', 'code', 'amount_paid', 'receipt_url'],
   admin_cancel_workshop: ['client_name', 'workshop_name', 'date', 'refund_line'],
   workshop_changed: MOVED,
   package_purchase_confirmed: ['client_name', 'package_name', 'contents_line', 'validity_line', 'amount_paid', 'receipt_url'],

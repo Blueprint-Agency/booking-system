@@ -7,8 +7,8 @@
  * recorded once the session has started, so staff can't forfeit a member's credit on
  * a class/PT that hasn't happened yet.
  *
- * An Admin marks any class or private session; an Instructor only the classes they
- * may work (`assertMayWorkClass`), never a private session.
+ * An Admin marks any class or private session; an Instructor only the ones they
+ * lead, as they check in (`check-in.ts`).
  */
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -59,16 +59,19 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
       if (!cls) throw new NotFoundError('class_not_found')
       assertMayWorkClass({ role: input.source ?? 'admin', staffId: input.actorStaffId }, cls)
       startsAt = cls.startsAt
-    } else if (input.source === 'instructor') {
-      throw new ForbiddenError('not_your_session', { message: 'Only an admin can mark a no-show outside a class.' })
     } else if (bk.kind === 'pt') {
       const [pt] = await tx
-        .select({ startsAt: ptSessions.startsAt })
+        .select({ startsAt: ptSessions.startsAt, instructorId: ptSessions.instructorId })
         .from(ptSessions)
         .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, bk.ptSessionId!)))
         .limit(1)
       if (!pt) throw new NotFoundError('pt_session_not_found')
+      if (input.source === 'instructor' && pt.instructorId !== input.actorStaffId) {
+        throw new ForbiddenError('not_your_session', { message: 'This private session is not one you are teaching.' })
+      }
       startsAt = pt.startsAt
+    } else if (input.source === 'instructor') {
+      throw new ForbiddenError('not_your_session', { message: 'Workshops have no no-shows.' })
     }
 
     if (bk.state !== 'confirmed') throw new ConflictError('not_confirmed')

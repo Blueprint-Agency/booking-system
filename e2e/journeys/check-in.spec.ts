@@ -63,3 +63,31 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await member.reload()
   await expect(member.getByTestId('next-class-checked-in')).toBeVisible()
 })
+
+test('CHK-41 the desk opens an earlier day from its date and goes back to today, and a class days away offers no link to it', async ({ page }) => {
+  const { urls, catalogue, classes, staff } = studio()
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+
+  // The staff waitlist's class is days away: nobody to mark yet, so no link.
+  await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
+  await expect(page.getByRole('heading', { name: /^Booked customers \([1-9]/ })).toBeVisible()
+  await expect(page.getByTestId('open-in-check-in')).toHaveCount(0)
+
+  // Today opens on the scanner; an earlier day on its rosters, a scan being closed.
+  await page.goto(`${urls.portal}/admin/check-in`)
+  await expect(page.getByTestId('check-in-view-scan')).toHaveAttribute('aria-selected', 'true')
+  const day = page.getByTestId('check-in-day')
+  const today = await day.inputValue()
+  const earlier = new Date(new Date(`${today}T00:00:00Z`).getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  await day.fill(earlier)
+  await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?date=${earlier}$`))
+  await expect(page.getByTestId('check-in-view-rosters')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('No sessions that day')).toBeVisible()
+
+  await page.getByRole('link', { name: 'Back to today' }).click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(day).toHaveValue(today)
+  await page.getByTestId('check-in-view-rosters').click()
+  await expect(page.getByTestId('check-in-session').filter({ hasText: catalogue.checkInClassType })).toBeVisible()
+})

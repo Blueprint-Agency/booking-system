@@ -148,4 +148,8 @@ test("deskHref: today's desk has no query, another day's names the day and the s
     deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc" }),
     "/admin/check-in?date=2026-10-24&session=pt:abc",
   );
+  assert.equal(
+    deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc", location: "loc" }),
+    "/admin/check-in?date=2026-10-24&session=pt:abc&location=loc",
+  );
 });
