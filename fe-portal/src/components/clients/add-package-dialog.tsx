@@ -193,15 +193,18 @@ export function AddPackageDialog({
                 </option>
               ))}
             </select>
-            <label className="flex min-h-9 items-center gap-2 text-xs text-muted">
-              <input
-                type="checkbox"
-                checked={crossLocation}
-                onChange={(e) => setCrossLocation(e.target.checked)}
-              />
-              Include the Cross-Location Add-On
-              {crossLocation && ` (${gift ? "free with a gift" : `S$${addOnSgd} on top`})`}
-            </label>
+            {/* With one studio open there is no other for it to cover, and the sale is refused. */}
+            {studios.length > 1 && (
+              <label className="flex min-h-9 items-center gap-2 text-xs text-muted">
+                <input
+                  type="checkbox"
+                  checked={crossLocation}
+                  onChange={(e) => setCrossLocation(e.target.checked)}
+                />
+                Include the Cross-Location Add-On
+                {crossLocation && ` (${gift ? "free with a gift" : `S$${addOnSgd} on top`})`}
+              </label>
+            )}
           </div>
         )}
 
