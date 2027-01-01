@@ -97,8 +97,6 @@ export interface ClassDetail {
   /** Online plus buffer seats; the waitlist is not a seat. */
   attendanceCapacity: number
   seats: SeatCounts
-  /** When its attendance opens (`services/bookings/check-in-window.ts`). */
-  attendanceOpensAt: Date
   /** Every booking of it, as the attendance table shows them. */
   attendance: AttendanceTable
   // The two lists a portal bundle from before the table reads.
@@ -284,7 +282,6 @@ export async function getClassDetail(
     packageRule: await nameRule(db, tenantId, rule),
     attendanceCapacity: attendanceCapacity(row),
     seats,
-    attendanceOpensAt: session.attendanceOpensAt,
     attendance,
     attendees,
     cancelledBookings,

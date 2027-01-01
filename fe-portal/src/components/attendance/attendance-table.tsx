@@ -18,6 +18,7 @@ import { AddMember } from "@/components/schedule/add-member";
 import { Input } from "@/components/ui";
 import { Link } from "@/components/ui/link";
 import {
+  blockedDetail,
   changeRefusal,
   changeStatus,
   methodLabel,
@@ -44,7 +45,6 @@ export interface AttendanceSession {
   id: string;
   name: string;
   starts_at: string;
-  attendance_opens_at: string;
   instructor: string | null;
   place: string | null;
   cancelled: boolean;
@@ -175,7 +175,8 @@ export function AttendanceTable({
     onChoose: (choice: StatusChoice) => choose(row, choice),
     onHistory: () => setHistoryOf(row),
   });
-  const notOpen = !session.cancelled && table.rows.some((r) => r.blocked.some((b) => b.reason === "attendance_not_open"));
+  // The server's word for it, on the rows it holds back.
+  const notOpen = table.rows.flatMap((r) => r.blocked).find((b) => b.reason === "attendance_not_open");
 
   return (
     <section
@@ -215,9 +216,7 @@ export function AttendanceTable({
       </div>
 
       {notOpen && (
-        <p className="px-3 pb-2.5 text-sm text-muted">
-          Attendance opens at {formatTime(timezone, session.attendance_opens_at)}.
-        </p>
+        <p className="px-3 pb-2.5 text-sm text-muted">Attendance {blockedDetail(notOpen, timezone).toLowerCase()}.</p>
       )}
       {error && !error.inDialog && (
         <p

@@ -104,7 +104,6 @@ export function classSeatsJson(d: ClassDetail, opts: { admin: boolean }) {
     buffer_used: d.seats.bufferUsed,
     overbook_used: d.seats.overbookUsed,
     attending: d.seats.attending,
-    attendance_opens_at: d.attendanceOpensAt.toISOString(),
     attendance: attendanceTableJson(d.attendance),
     // TRANSITIONAL — `attendees` and `cancelled_bookings` are what a portal
     // bundle from before the attendance table draws its roster from. Remove once

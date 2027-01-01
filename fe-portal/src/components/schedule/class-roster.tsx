@@ -107,7 +107,6 @@ export function ClassRoster({
     instructor: { name: string } | null;
     location: { id: string; name: string } | null;
     room: { name: string } | null;
-    attendance_opens_at: string;
     attendance: AttendanceTableData;
   };
   /** Whether Add member is offered (`offersAddMember`): on any class but a cancelled one, started or not. */
@@ -132,7 +131,6 @@ export function ClassRoster({
           id: data.id,
           name: data.class_type?.name ?? "Class",
           starts_at: data.starts_at,
-          attendance_opens_at: data.attendance_opens_at,
           instructor: data.instructor?.name ?? null,
           place: [data.room?.name, data.location?.name].filter(Boolean).join(", ") || null,
           cancelled,

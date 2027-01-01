@@ -128,7 +128,6 @@ export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
   package_rule: NamedPackageRule;
   /** Every booking holding a seat, no-shows included — the same number as `attending`. */
   booked_count: number;
-  attendance_opens_at: string;
   /** Every booking of it, each with its Status. */
   attendance: AttendanceTable;
   created_at: string;

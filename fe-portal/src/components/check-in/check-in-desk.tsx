@@ -514,7 +514,6 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                   id: selected.id,
                   name: selected.name,
                   starts_at: selected.starts_at,
-                  attendance_opens_at: selected.check_in_opens_at,
                   instructor: selected.instructor?.name ?? null,
                   place: [selected.room?.name, selected.location?.name].filter(Boolean).join(", ") || null,
                   // The desk lists no cancelled session.
