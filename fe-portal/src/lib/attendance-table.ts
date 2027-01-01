@@ -7,12 +7,12 @@
  * its choices. This file words them, sorts and searches the rows, and sends the
  * change.
  *
- * Pure but for the two calls. See attendance-table.test.ts.
+ * Pure but for the one call. See attendance-table.test.ts.
  */
 import { permissionRefusal } from "./access-refusal";
 import { ApiError, type Api } from "./api";
 import type { StaffCancellation } from "./cancellations";
-import type { BookingSeat, BookingSource, StaffRole } from "./class-seats";
+import type { BookingSource, StaffRole } from "./class-seats";
 import { formatDate, formatTime } from "./formatters";
 import { localDay } from "./local-day";
 import type { RosterContact, RosterPackage } from "./roster-package";
@@ -83,16 +83,6 @@ export interface AttendanceTable {
   rows: AttendanceRow[];
   /** Listed under the table, newest first. */
   cancelled: AttendanceRow[];
-}
-
-export interface BookingHistory {
-  booking_id: string;
-  code: string;
-  /** Null on a private session. */
-  seat: BookingSeat | null;
-  promoted_from_waitlist: boolean;
-  /** Newest first. */
-  changes: StatusChange[];
 }
 
 /** What a missing value reads as. */
@@ -244,7 +234,7 @@ export function changedBy(c: Pick<StatusChange, "by" | "staff_name">): string | 
 
 /**
  * Who, and when: "Mei" and "1:22pm", with the date when it was not the day of
- * the class. Apart, so a long name can be cut short and the time never is.
+ * the class. Apart, so the time can go on a line of its own under a name.
  */
 export function updatedByParts(
   timezone: string,
@@ -260,28 +250,6 @@ export function updatedByParts(
 export function updatedByText(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
   const { who, when } = updatedByParts(timezone, c, sessionStartsAt);
   return [who, when].filter(Boolean).join(", ") || NONE;
-}
-
-/** The whole of it, for the details panel: "QR scan, Mei, 1:22pm". */
-export function updatedHow(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
-  const by = updatedByText(timezone, c, sessionStartsAt);
-  return [c?.method && methodLabel(c.method), by === NONE ? null : by].filter(Boolean).join(", ") || NONE;
-}
-
-/** A line of the history: what it was, and what it became. */
-export const historyTitle = (c: Pick<StatusChange, "from" | "to">): string =>
-  c.from ? `${STATUS_LABEL[c.from]} to ${STATUS_LABEL[c.to]}` : STATUS_LABEL[c.to];
-
-/** "QR scan, Mei, 31 Dec, 1:22pm". The year only when it is not this one. */
-export function historyLine(timezone: string, c: StatusChange, now: Date = new Date()): string {
-  const sameYear = c.at && localDay(timezone, c.at).slice(0, 4) === localDay(timezone, now).slice(0, 4);
-  const parts = [
-    c.method && METHOD_LABEL[c.method],
-    changedBy(c),
-    c.at && formatDate(timezone, c.at, sameYear ? "d MMM" : "d MMM yyyy"),
-    c.at && formatTime(timezone, c.at),
-  ].filter(Boolean);
-  return parts.length ? parts.join(", ") : "Not recorded";
 }
 
 /* ── The rows ──────────────────────────────────────────────────────── */
@@ -400,7 +368,7 @@ export function pageOf<T>(items: readonly T[], page: number): { items: T[]; page
   return { items: shown, page: at, pages, from: at * PAGE_SIZE + 1, to: at * PAGE_SIZE + shown.length };
 }
 
-/* ── The calls ─────────────────────────────────────────────────────── */
+/* ── The call ──────────────────────────────────────────────────────── */
 
 const bookingPath = (role: StaffRole, bookingId: string) => `/portal/${role}/bookings/${bookingId}`;
 
@@ -413,9 +381,6 @@ export function changeStatus(
 ): Promise<{ status: BookingStatus; attendance: AttendanceTable }> {
   return api.post(`${bookingPath(role, row.booking_id)}/status`, { from: row.status, to });
 }
-
-export const fetchBookingHistory = (api: Api, role: StaffRole, bookingId: string): Promise<BookingHistory> =>
-  api.get(`${bookingPath(role, bookingId)}/history`);
 
 const REFUSALS: Record<string, string> = {
   session_not_started: "This hasn't started yet. A no-show can be marked once it has.",
