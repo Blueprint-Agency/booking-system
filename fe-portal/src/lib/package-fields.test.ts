@@ -61,13 +61,13 @@ test("CUS-56 with no end date, a package waiting for a first booking says Not st
 
 test("CUS-56 none used reads 0, and a server that does not send the count a dash", () => {
   assert.equal(fields({ used_count: 0 }).used, "0");
-  assert.equal(fields({ used_count: undefined }).used, "—");
+  assert.equal(fields({ used_count: undefined }).used, "–");
 });
 
 test("CUS-56 under the name: where a plan covers, and whose sessions a private package holds", () => {
   const plan = { kind: "unlimited" as const, unlimited_location: { name: "North" } };
   assert.equal(fields(plan).about, "North");
-  assert.equal(fields({ ...plan, cross_location_paid_sgd: "50.00" }).about, "North · Both studios (Add-On S$50.00)");
+  assert.equal(fields({ ...plan, cross_location_paid_sgd: "50.00" }).about, "North, Both studios (Add-On S$50.00)");
   assert.equal(fields({ kind: "pt" }).about, "Open to any instructor");
   assert.equal(fields({ kind: "pt", bound_instructor: { name: "Coach One" } }).about, "Sessions with Coach One");
 });

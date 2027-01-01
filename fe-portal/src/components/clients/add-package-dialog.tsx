@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label, namedOptions, RadioGroup, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, namedOptions, Notice, RadioGroup, SelectMenu } from "@/components/ui";
 import {
   addPackagePayload,
   addPackageSummary,
@@ -305,13 +304,9 @@ export function AddPackageDialog({
         )}
 
         {clash && (
-          <p
-            role="alert"
-            className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-ink"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" aria-hidden />
+          <Notice tone="amber" role="alert">
             {workshopClashWarning(clash, timezone)}
-          </p>
+          </Notice>
         )}
 
         <DialogFooter>

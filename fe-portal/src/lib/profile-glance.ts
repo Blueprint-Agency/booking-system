@@ -38,7 +38,7 @@ export function leftToUse(packages: readonly GlancePackage[]): LeftToUse | null 
   ].filter(Boolean);
   const ends = usable.flatMap((p) => (p.expires_at ? [p.expires_at] : []));
   return {
-    value: parts.join(" · ") || "Nothing usable",
+    value: parts.join(", ") || "Nothing usable",
     firstEnds: ends.length > 0 ? ends.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : null,
     onHold: packages.length - usable.length,
   };
