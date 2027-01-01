@@ -21,22 +21,19 @@ import { PtRequestPickerDialog } from "@/components/schedule/pt-request-picker-d
 import {
   Legend,
   ScheduleCalendar,
-  ViewToggle,
   WeekStrip,
   type CalendarResolver,
 } from "@/components/schedule/schedule-calendar";
 import { ScheduleListView } from "@/components/schedule/schedule-list-view";
 import {
   AddKindButtons,
-  FilterPill,
-  FiltersButton,
-  FiltersRow,
   PickSlotBanner,
-  PrevTodayNext,
-  SCHEDULE_VIEW_OPTIONS,
+  ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
   stepCursor,
+  type AddKind,
+  type ScheduleFilter,
 } from "@/components/schedule/schedule-toolbar";
 import { slotHref, type Slot } from "@/lib/schedule";
 import { useSchedule, type ScheduleEntry } from "@/lib/use-schedule";
@@ -45,8 +42,9 @@ import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
 import { entityFilterOptions, entityFilterQuery } from "@/lib/schedule-entity-filter";
 import { useSchedulePosition } from "@/lib/use-schedule-position";
 import { myCalendarHref, myScheduleRow } from "@/lib/my-schedule";
+import { activeFilterCount } from "@/lib/schedule-filters";
 
-type AddKind = "class" | "pt";
+type Kind = "class" | "pt";
 type FilterType = "all" | ScheduleEntry["kind"];
 
 /** Where the tab keeps whether the page is on My schedule or the Full studio schedule. */
@@ -63,9 +61,9 @@ function readStoredScope(): string {
   }
 }
 
-const ADD_KINDS: { kind: AddKind; label: string; noun: string }[] = [
+const ADD_KINDS: (AddKind<Kind> & { noun: string })[] = [
   { kind: "class", label: "Class", noun: "class" },
-  { kind: "pt", label: "PT Session", noun: "PT session" },
+  { kind: "pt", label: "PT Session", short: "PT", noun: "PT session" },
 ];
 
 /**
@@ -114,8 +112,7 @@ export default function InstructorSchedulePage() {
   const [locationId, setLocationId] = useState("all");
   // An Entity id, or ALL_ENTITIES; on both My schedule and the Full studio schedule.
   const [entityPick, setEntityPick] = useState(ALL_ENTITIES);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [addMode, setAddMode] = useState<AddKind | null>(null);
+  const [addMode, setAddMode] = useState<Kind | null>(null);
   const [pickedSlot, setPickedSlot] = useState<Slot | null>(null);
   // The box the day and week grids scroll in.
   const scrollBox = useRef<HTMLDivElement>(null);
@@ -193,18 +190,44 @@ export default function InstructorSchedulePage() {
     }),
     [studio, instructorById, instructors.length, instructorsFailed, locationById, staffId],
   );
-  const activeFilters = [
-    type !== "all",
-    studio && instructorId !== "all",
-    studio && locationId !== "all",
-    entityId !== undefined,
-  ].filter(Boolean).length;
+  const activeFilters = activeFilterCount({ type, instructorId, locationId, entityId }, studio);
   const clearFilters = () => {
     setType("all");
     setInstructorId("all");
     setLocationId("all");
     setEntityPick(ALL_ENTITIES);
   };
+  const scopeOptions = SCOPE_OPTIONS.map((o) => ({ val: o.val, label: o.label }));
+  const filters: ScheduleFilter[] = [
+    // Beside the "+" buttons from `md` up; on a phone it is one of the filters.
+    // Not counted among them: it is which timetable, and the title says it.
+    { label: "Whose schedule", value: scope, options: scopeOptions, onChange: (v) => chooseScope(parseScope(v)), sheetOnly: true },
+    { label: "Type", value: type, options: TYPE_FILTER_OPTIONS, onChange: (v) => setType(v as FilterType) },
+    ...(studio
+      ? [
+          {
+            label: "Instructor",
+            value: instructorId,
+            options: [{ val: "all", label: "All" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
+            onChange: setInstructorId,
+          },
+        ]
+      : []),
+    // Still shown while a location is picked, so a filter in force can be undone.
+    ...(studio && (accessibleLocations.length > 1 || locationId !== "all")
+      ? [
+          {
+            label: "Location",
+            value: locationId,
+            options: [{ val: "all", label: "All" }, ...accessibleLocations.map((l) => ({ val: l.id, label: l.name }))],
+            onChange: setLocationId,
+          },
+        ]
+      : []),
+    ...(showEntityFilter(entityChoices)
+      ? [{ label: "Entity", value: entityId ?? ALL_ENTITIES, options: entityFilterOptions(entityChoices), onChange: setEntityPick }]
+      : []),
+  ];
   const viewer = { staffId, canScheduleClasses: canSchedule };
 
   const clearAdd = () => {
@@ -213,7 +236,7 @@ export default function InstructorSchedulePage() {
   };
 
   // A slot is picked on a grid, so arming a "+" from the List opens the week.
-  const arm = (kind: AddKind | null) => {
+  const arm = (kind: Kind | null) => {
     setAddMode(kind);
     if (kind && list) setView("week");
   };
@@ -239,7 +262,7 @@ export default function InstructorSchedulePage() {
               ariaLabel="Whose schedule"
               value={scope}
               onChange={(v) => chooseScope(parseScope(v))}
-              className="w-auto"
+              className="w-auto max-md:hidden"
               fitOptions
               options={SCOPE_OPTIONS.map((o) => ({ value: o.val, label: o.label }))}
             />
@@ -249,69 +272,18 @@ export default function InstructorSchedulePage() {
       />
 
       <div className="rounded-xl border border-border bg-card shadow-soft">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border p-3 sm:flex-nowrap sm:p-4">
-          <PrevTodayNext onStep={(dir) => setDate(stepCursor(view, cursor, today, dir))} />
-          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-ink sm:text-base">
-            {gridHeading(view, cursor, range.first, range.last)}
-          </div>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <ViewToggle
-              value={view}
-              options={SCHEDULE_VIEW_OPTIONS}
-              onChange={(v) => {
-                setView(v);
-                if (v === "list") setAddMode(null);
-              }}
-            />
-            <FiltersButton
-              open={filtersOpen}
-              active={activeFilters}
-              onToggle={() => setFiltersOpen((o) => !o)}
-            />
-          </div>
-        </div>
-
-        {filtersOpen && (
-          <FiltersRow onClear={activeFilters > 0 ? clearFilters : null}>
-            <FilterPill
-              label="Type"
-              value={type}
-              options={TYPE_FILTER_OPTIONS}
-              onChange={(v) => setType(v as FilterType)}
-            />
-            {studio && (
-              <FilterPill
-                label="Instructor"
-                value={instructorId}
-                options={[
-                  { val: "all", label: "All" },
-                  ...filterInstructors.map((i) => ({ val: i.id, label: i.name })),
-                ]}
-                onChange={setInstructorId}
-              />
-            )}
-            {/* Still shown while a location is picked, so a filter in force can be undone. */}
-            {studio && (accessibleLocations.length > 1 || locationId !== "all") && (
-              <FilterPill
-                label="Location"
-                value={locationId}
-                options={[
-                  { val: "all", label: "All" },
-                  ...accessibleLocations.map((l) => ({ val: l.id, label: l.name })),
-                ]}
-                onChange={setLocationId}
-              />
-            )}
-            {showEntityFilter(entityChoices) && (
-              <FilterPill
-                label="Entity"
-                value={entityId ?? ALL_ENTITIES}
-                options={entityFilterOptions(entityChoices)}
-                onChange={setEntityPick}
-              />
-            )}
-          </FiltersRow>
-        )}
+        <ScheduleToolbar
+          view={view}
+          heading={gridHeading(view, cursor, range.first, range.last)}
+          onStep={(dir) => setDate(stepCursor(view, cursor, today, dir))}
+          onView={(v) => {
+            setView(v);
+            if (v === "list") setAddMode(null);
+          }}
+          filters={filters}
+          active={activeFilters}
+          onClear={clearFilters}
+        />
 
         {studio && instructorsFailed && !error && (
           <LoadFailure

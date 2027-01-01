@@ -199,6 +199,90 @@
   }
 }
 
+/* ── Actions that stay on screen on a phone ──────────────────────────────────
+   `FormActions` keeps a long form's Save at the foot of the screen, above the
+   instructor's tab bar and the home bar, and `DialogFooter` does the same in a
+   dialog long enough to scroll (`data-scrolls`). Out of the layers, to outrank
+   the utilities on what they move. */
+@media (max-width: 767px) {
+  html {
+    --tab-bar-height: 0px;
+  }
+
+  html:has([data-tab-bar]) {
+    --tab-bar-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
+  }
+
+  /* The page is what scrolls. A scroll box of its own, `main` would hold the bar. */
+  main:has([data-pinned-actions]) {
+    overflow: visible;
+  }
+
+  /* A focused field, or a new error, is brought clear of the bar. */
+  html:has([data-pinned-actions]) {
+    scroll-padding-bottom: calc(max(var(--tab-bar-height), env(safe-area-inset-bottom)) + 6rem);
+  }
+
+  [data-pinned-actions] {
+    position: sticky;
+    bottom: var(--tab-bar-height);
+    z-index: 20;
+    margin-inline: -1rem;
+    padding: 0.75rem 1rem;
+    padding-bottom: calc(0.75rem + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
+    background: var(--color-card);
+    border-top: 1px solid var(--color-border);
+  }
+
+  /* Stacked buttons are two high. */
+  [data-scrolls] {
+    scroll-padding-bottom: 9rem;
+  }
+
+  /* The negative insets are the dialog body's own padding. */
+  [data-scrolls] [data-pinned-footer] {
+    position: sticky;
+    bottom: -1.25rem;
+    z-index: 10;
+    margin: 0.75rem -1rem -1.25rem;
+    padding: 0.75rem 1rem 1.25rem;
+    background: var(--color-card);
+    border-top: 1px solid var(--color-border);
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  }
+}
+
+@media (min-width: 640px) and (max-width: 767px) {
+  [data-scrolls] [data-pinned-footer] {
+    bottom: -1.5rem;
+    margin: 0.75rem -1.5rem -1.5rem;
+    padding: 0.75rem 1.5rem 1.5rem;
+  }
+}
+
+/* While a field is typed in, the keyboard is up: the actions go back to their
+   place at the end, where they can't cover the field. Date and time fields open
+   a picker instead, and keep focus after it. */
+@media (max-width: 767px) and (pointer: coarse) {
+  body:has(
+      :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"], [type="time"], [type="datetime-local"])):focus
+    )
+    [data-pinned-actions] {
+    position: static;
+  }
+}
+
+/* A dialog often opens on its first field with no keyboard up, so its footer
+   only lets go once the keyboard has left the screen short. */
+@media (max-width: 767px) and (max-height: 500px) and (pointer: coarse) {
+  [data-scrolls]:has(
+      :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"], [type="time"], [type="datetime-local"])):focus
+    )
+    [data-pinned-footer] {
+    position: static;
+  }
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;

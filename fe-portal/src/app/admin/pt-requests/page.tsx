@@ -173,7 +173,7 @@ function PtRequestsView() {
                           <span className="break-words font-medium text-ink">{r.client.name}</span>
                           {r.origin === "portal" && <Badge tone="neutral">Manual</Badge>}
                         </div>
-                        <div className="break-words text-xs text-muted">{ptRequestSummary(r)}</div>
+                        <div className="break-words text-xs text-muted">{ptRequestSummary(timezone, r)}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 sm:ml-auto lg:contents">
                         <Badge tone={PT_STATUS_TONE[r.status]} className="justify-self-start">

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Loader2, Check } from "lucide-react";
-import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, Badge } from "@/components/ui";
+import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, Badge, FormActions } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
@@ -277,7 +277,7 @@ export default function EditCorporatePackagePage() {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <FormActions className="items-center justify-between">
           <div className="text-xs text-muted">
             {savedAt && !saving && (
               <span className="inline-flex items-center gap-1 text-sage">
@@ -289,7 +289,7 @@ export default function EditCorporatePackagePage() {
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             Save
           </Button>
-        </div>
+        </FormActions>
       </form>
       {unsaved.dialog}
 

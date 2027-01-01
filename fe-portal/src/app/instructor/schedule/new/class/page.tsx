@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
-import { Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu } from "@/components/ui";
+import { Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -347,7 +347,7 @@ function InstructorNewClassForm() {
           </div>
         )}
 
-        <div className="flex justify-end gap-2">
+        <FormActions>
           <Link href="/instructor/schedule">
             <Button type="button" variant="ghost">
               Cancel
@@ -364,7 +364,7 @@ function InstructorNewClassForm() {
             )}
             {createClassesLabel(repeat, series.creating)}
           </Button>
-        </div>
+        </FormActions>
       </form>
       {unsaved.dialog}
     </div>

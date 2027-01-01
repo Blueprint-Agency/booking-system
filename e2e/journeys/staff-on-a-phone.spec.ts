@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { choose } from '../src/dropdown'
 import { adminHeaders, holdAdminSession, staffHeaders, studio } from '../src/studio'
 
 /**
@@ -92,6 +93,96 @@ test('ADM-24 on a phone no instructor page scrolls sideways, and every button an
 }) => {
   await holdAdminSession(page, await staffHeaders(request, 'instructor'))
   for (const path of INSTRUCTOR_PAGES) await test.step(path, () => expectToFit(page, `/instructor/${path}`))
+})
+
+/** How far down the screen the middle of something is. */
+async function middle(locator: Locator): Promise<number> {
+  const box = (await locator.boundingBox())!
+  return box.y + box.height / 2
+}
+
+test('ADM-25 on a phone the schedule has two rows of controls, adding is one tap, and Filters opens the rest, says how many are on and clears them', async ({
+  page,
+  request,
+}) => {
+  await holdAdminSession(page, await adminHeaders(request))
+  await page.goto(`${studio().urls.portal}/admin/schedule`)
+  const filters = page.getByRole('button', { name: /^Filters/ })
+  await expect(filters).toBeVisible()
+
+  // The arrows and date, then the views and Filters, then straight on to the days.
+  const day = page.getByRole('button', { name: 'Day', exact: true })
+  const today = page.getByRole('button', { name: 'Today', exact: true })
+  expect(Math.abs((await middle(today)) - (await middle(page.getByRole('button', { name: 'Previous' }))))).toBeLessThan(4)
+  expect(Math.abs((await middle(filters)) - (await middle(day)))).toBeLessThan(4)
+  const views = (await day.boundingBox())!
+  const strip = (await page.getByRole('group', { name: 'Days this week' }).boundingBox())!
+  expect(strip.y - (views.y + views.height)).toBeLessThan(20)
+
+  // A class or a private session is one tap; the other two are in the menu beside them.
+  for (const [name, noun] of [['Class', 'class'], ['PT Session', 'PT session']] as const) {
+    await page.getByRole('button', { name, exact: true }).tap()
+    await expect(page.getByText(`Pick a slot for the new ${noun}.`)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).tap()
+  }
+  for (const [name, noun] of [['Workshop', 'workshop'], ['Corporate', 'corporate session']] as const) {
+    await page.getByRole('button', { name: 'More to add' }).tap()
+    await page.getByRole('menuitem', { name }).tap()
+    await expect(page.getByText(`Pick a slot for the new ${noun}.`)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).tap()
+  }
+
+  await filters.tap()
+  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await choose(sheet.getByRole('combobox', { name: 'Type' }), 'Private')
+  await sheet.getByRole('button', { name: 'Done' }).tap()
+  await expect(filters).toHaveAccessibleName('Filters 1 on')
+  await filters.tap()
+  await sheet.getByRole('button', { name: 'Clear' }).tap()
+  await expect(sheet.getByRole('combobox', { name: 'Type' })).toContainText('All')
+  await sheet.getByRole('button', { name: 'Done' }).tap()
+  await expect(filters).toHaveAccessibleName('Filters')
+})
+
+test('ADM-25 on a phone an Instructor changes whose schedule it is from Filters', async ({ page, request }) => {
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
+  await page.goto(`${studio().urls.portal}/instructor/schedule`)
+  await page.getByRole('button', { name: /^Filters/ }).tap()
+  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  await choose(sheet.getByRole('combobox', { name: 'Whose schedule' }), 'Full studio schedule')
+  await sheet.getByRole('button', { name: 'Done' }).tap()
+  await expect(page.getByRole('heading', { level: 1, name: 'Studio schedule' })).toBeVisible()
+})
+
+test('ADM-26 on a phone a long form keeps Save at the foot of the screen, above the tab bar and clear of the field being typed in, and it saves', async ({
+  page,
+  request,
+}) => {
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
+  await page.goto(`${studio().urls.portal}/instructor/profile`)
+  const save = page.getByRole('button', { name: 'Save profile' })
+  const bio = page.getByLabel('Bio')
+  await expect(bio).toBeVisible()
+
+  // The form is longer than the screen, and Save is on it without scrolling.
+  await expect(save).toBeInViewport({ ratio: 1 })
+  const tabs = (await page.getByRole('navigation', { name: 'Main' }).boundingBox())!
+  const pinned = (await save.boundingBox())!
+  expect(pinned.y + pinned.height).toBeLessThanOrEqual(tabs.y)
+  expect((await page.getByLabel('Phone').boundingBox())!.y).toBeGreaterThan(pinned.y)
+
+  const words = `Teaches at ${studio().site.name}.`
+  await bio.fill(words)
+  const bar = page.locator('[data-pinned-actions]')
+  await expect(bar).toHaveCSS('position', 'static')
+  await bio.blur()
+  await expect(bar).toHaveCSS('position', 'sticky')
+
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  await save.tap()
+  await expect(page.getByText('Profile saved')).toBeVisible()
+  await page.reload()
+  await expect(bio).toHaveValue(words)
 })
 
 test('FIN-115 on a phone a transaction still says its type and where it was, and a receipt whose it is', async ({

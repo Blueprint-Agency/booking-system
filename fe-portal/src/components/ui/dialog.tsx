@@ -1,10 +1,11 @@
 "use client";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
+import { useRevealError } from "./form-actions";
 
 export interface DialogProps {
   open: boolean;
@@ -50,6 +51,17 @@ function OpenDialog({
   const titleId = useId();
   const descriptionId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  // Marks the body once it has to scroll: on a phone its footer then stays in view.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || !content.current) return;
+    const observer = new ResizeObserver(() => box.toggleAttribute("data-scrolls", box.scrollHeight > box.clientHeight));
+    observer.observe(box);
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, []);
   const [touched, setTouched] = useState(false);
   const [asking, setAsking] = useState(false);
   // Too late to discard anything, and the question must not come back after.
@@ -103,8 +115,8 @@ function OpenDialog({
                 {description && <p id={descriptionId} className="mt-1 break-words text-sm text-muted">{description}</p>}
               </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-4 sm:px-6 sm:pb-6">
-              {children}
+            <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-4 sm:px-6 sm:pb-6">
+              <div ref={content}>{children}</div>
             </div>
           </div>
         </div>,
@@ -153,10 +165,15 @@ export function DiscardChangesDialog({
 }
 
 export function DialogFooter({ children, className }: { children: React.ReactNode; className?: string }) {
+  const footer = useRef<HTMLDivElement>(null);
+  useRevealError(footer);
   // Stacked and full-width on a phone (primary action on top, thumb-reachable),
-  // right-aligned inline from sm up.
+  // right-aligned inline from sm up. On a phone, in a dialog long enough to
+  // scroll, it stays at the foot (`globals.css`).
   return (
     <div
+      ref={footer}
+      data-pinned-footer
       className={cn(
         "mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto",
         className
