@@ -6,6 +6,7 @@ import {
   addedMemberLine,
   bookingsToCancel,
   memberSearchNotice,
+  offersAddMember,
   packagePick,
   seatTag,
   seatsSummary,
@@ -73,6 +74,36 @@ test("a full class asks an admin whether to overbook", () => {
 test("a full class tells an instructor there are no seats, with nothing to override", () => {
   const refusal = staffBookingRefusal(new ApiError(409, { error: "class_full" }), "instructor", SINGAPORE);
   assert.deepStrictEqual(refusal, { kind: "full", message: "No seats left.", canOverbook: false });
+});
+
+test("BKG-61 Add member is offered on a class whether or not it has started, to staff who manage its roster, and never on a cancelled class or a private session", () => {
+  const open = { kind: "class", cancelled: false, managesRosters: true } as const;
+  assert.strictEqual(offersAddMember(open), true);
+  assert.strictEqual(offersAddMember({ ...open, cancelled: true }), false);
+  assert.strictEqual(offersAddMember({ ...open, managesRosters: false }), false);
+  assert.strictEqual(offersAddMember({ ...open, kind: "pt" }), false);
+});
+
+test("BKG-61 once a class has started, a refusal says a package that has ended can't pay, and sends an instructor to an admin for a full room", () => {
+  const started = { started: true };
+  assert.deepStrictEqual(
+    staffBookingRefusal(new ApiError(409, { error: "insufficient_credits" }), "admin", SINGAPORE, started),
+    {
+      kind: "error",
+      message: "This member has no package today that can pay for this class. One that has already ended can't be used.",
+    },
+  );
+  const full = new ApiError(409, { error: "class_full", waitlist_open: false });
+  assert.deepStrictEqual(staffBookingRefusal(full, "instructor", SINGAPORE, started), {
+    kind: "full",
+    message: "No seats left. Ask an admin to overbook them in.",
+    canOverbook: false,
+  });
+  assert.deepStrictEqual(staffBookingRefusal(full, "admin", SINGAPORE, started), {
+    kind: "full",
+    message: "No seats left. Overbook?",
+    canOverbook: true,
+  });
 });
 
 test("a member whose packages can't pay is explained in staff terms", () => {

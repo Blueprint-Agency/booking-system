@@ -100,6 +100,10 @@ export interface StaffBookClassInput {
  * (`seatFor`). Everything else — package selection
  * (staff's pick or the Default payer), the debit, Activation, the QR code — is
  * the member's booking, unchanged.
+ *
+ * Unlike a member, staff may still add someone once the class has started or
+ * ended. The package is judged, and a Dormant one Activated, as of now and not
+ * as of the class; the member is not checked in by it and is sent no email.
  */
 export async function staffBookClass(
   tenantId: string,
@@ -126,13 +130,16 @@ async function bookIntoClass(
   // selection and the Activation stamp all agree on what "now" is.
   const now = clockNow()
 
-  const booking = await db.transaction(async tx => {
+  const { booking, started } = await db.transaction(async tx => {
     // 1. Lock the class row so capacity is evaluated race-free.
     const cls = await lockClass(tx, tenantId, classId)
 
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertStaffReaches(cls, input.role, input.actorStaffId)
-    if (cls.startsAt <= now) throw new BadRequestError('class_already_started')
+    // Only a member is too late. Staff record who came to a class at any time
+    // after it, however long ago it ended.
+    const started = cls.startsAt <= now
+    if (started && input.role === 'member') throw new BadRequestError('class_already_started')
 
     // A member booked by staff must be one of this studio's members. RLS would
     // refuse the insert anyway; this makes it a 404 rather than a 500.
@@ -170,22 +177,27 @@ async function bookIntoClass(
     })
     if (!paid.ok) throw await refusalError(tx, tenantId, clientId, paid)
 
-    // Booked by hand while waiting in the line: the place in it is spent.
-    await settleWaitingOnBooking(tx, tenantId, {
-      classId,
-      clientId,
-      by: input.role === 'member' ? 'client' : input.actorStaffId!,
-      now,
-    })
+    // Booked by hand while waiting in the line: the place in it is spent. A
+    // class that has started is past its line, which the expiry sweep marks
+    // `expired` (spec-waitlist.md §6).
+    if (!started) {
+      await settleWaitingOnBooking(tx, tenantId, {
+        classId,
+        clientId,
+        by: input.role === 'member' ? 'client' : input.actorStaffId!,
+        now,
+      })
+    }
 
-    return paid.booking
+    return { booking: paid.booking, started }
   })
 
   // NTF-08: once the request's transaction has committed (`afterCommit`), so
   // the class lock is not held across the send and a mail fault cannot undo a
   // seat that is already the member's. A waitlist promotion books through
-  // `payAndBook` and sends its own email (../waitlist/promote.ts).
-  afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
+  // `payAndBook` and sends its own email (../waitlist/promote.ts). Nobody is
+  // told "you're booked" for a class that has already started.
+  if (!started) afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
   return booking
 }
 
