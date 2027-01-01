@@ -41,8 +41,8 @@ export function WaitlistRows({
   classId: string;
   /** The line, where the page has it. The Attendance page reads only who waits, so there it is read here. */
   read?: ClassWaitlist;
-  /** How many wait, as the page last read it: read again when that changes. */
-  waiting: number;
+  /** Who waits, as the page last read it: read again when that changes. */
+  waiting: string;
   /** Rows can be worked only while the class has not started, by staff who manage rosters. */
   canAct: boolean;
   query: string;
@@ -53,6 +53,12 @@ export function WaitlistRows({
   const [own, setOwn] = useState<ClassWaitlist | null>(null);
   const [failed, setFailed] = useState(false);
   const [page, setPage] = useState(0);
+  // Another search starts from its first page.
+  const [searched, setSearched] = useState(query);
+  if (searched !== query) {
+    setSearched(query);
+    setPage(0);
+  }
   const list = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {

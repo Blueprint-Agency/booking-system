@@ -15,7 +15,7 @@ import {
 import { SessionPage } from "@/components/schedule/session-page";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
 import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
-import { useClassDetail } from "@/lib/use-class-detail";
+import { useSessionDetail } from "@/lib/use-session-detail";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
@@ -47,7 +47,7 @@ function classError(err: unknown): string {
  */
 export default function InstructorClassPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { data, firstLoad, error, changed } = useClassDetail({
+  const { data, firstLoad, error, stale, changed } = useSessionDetail({
     id,
     read: fetchInstructorClass,
     describeError: classError,
@@ -55,10 +55,18 @@ export default function InstructorClassPage({ params }: { params: Promise<{ id: 
 
   if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
-  return <ClassPage data={data} onChanged={changed} />;
+  return <ClassPage data={data} stale={stale} onChanged={changed} />;
 }
 
-function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged: () => void | Promise<void> }) {
+function ClassPage({
+  data,
+  stale,
+  onChanged,
+}: {
+  data: InstructorClassDetail;
+  stale: boolean;
+  onChanged: () => void | Promise<void>;
+}) {
   const { may } = useWorkspace();
   const timezone = useStudioZone();
   // Add member (and its waitlist offer), Cancel and the Waitlist actions are
@@ -83,6 +91,7 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
       kind="class"
       title={title}
       data={data}
+      stale={stale}
       canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
       waitlist={data}
       canWorkWaitlist={managesRosters && state === "scheduled"}

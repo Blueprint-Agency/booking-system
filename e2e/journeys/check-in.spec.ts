@@ -149,6 +149,18 @@ test('CHK-98 Scan opens over the list with the camera on, and closing it, or goi
     await expect.poll(live).toBe(0)
   }
 
+  // Close pressed twice is one close: the second press does not leave the page.
+  await open.click()
+  await expect(camera).toHaveAttribute('data-camera', 'on')
+  await panel.getByRole('button', { name: 'Close' }).evaluate((el: HTMLElement) => {
+    el.click()
+    el.click()
+  })
+  await expect(panel).toHaveCount(0)
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(open).toBeVisible()
+
   // A link straight to it closes onto the page too.
   await page.goto(`${urls.portal}/admin/check-in?view=scan`)
   await expect(camera).toHaveAttribute('data-camera', 'on')

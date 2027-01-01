@@ -11,7 +11,10 @@ export function useScanPanel(): { open: boolean; openScan: () => void; closeScan
   const open = isScanView(useSearchParams());
   /** Opened from this page, so the browser's Back leads to it closed. */
   const openedHere = useRef(false);
+  /** Going back takes a moment, and a second press of Close meanwhile would leave the page. */
+  const closing = useRef(false);
   useEffect(() => {
+    closing.current = false;
     if (!open) openedHere.current = false;
   }, [open]);
 
@@ -28,6 +31,8 @@ export function useScanPanel(): { open: boolean; openScan: () => void; closeScan
       window.history.pushState(null, "", at(true));
     },
     closeScan: () => {
+      if (closing.current) return;
+      closing.current = true;
       if (openedHere.current) window.history.back();
       else window.history.replaceState(null, "", at(false));
     },
