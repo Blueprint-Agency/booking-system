@@ -521,8 +521,9 @@ export function SelectMenu({
                 "min-h-0 flex-1 overflow-y-auto overscroll-contain",
                 // No padding above a first heading: rows would show through it, above the stuck heading.
                 shown.length > 0 && (sections[0]?.group == null ? "p-1" : "px-1 pb-1"),
-                // The height of a heading, so the keyboard never leaves the highlighted row under the stuck one.
-                sections.some((s) => s.group !== null) && "scroll-pt-9",
+                // A little over a heading's height (2.24rem and its 1px rule), so the keyboard never
+                // leaves the highlighted row under the stuck one.
+                sections.some((s) => s.group !== null) && "scroll-pt-10",
               )}
             >
               {sections.map((s, n) =>

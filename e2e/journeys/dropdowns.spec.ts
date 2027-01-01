@@ -83,9 +83,10 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
         const heading = document.getElementById(row.closest('[role="group"]')!.getAttribute('aria-labelledby')!)!
         const [box, at, head] = [el, row, heading].map(e => e.getBoundingClientRect())
         return {
-          headingGone: head!.top < box!.top - 1,
-          rowUnderHeading: at!.top < head!.bottom - 1,
-          rowBelowList: at!.bottom > box!.bottom + 1,
+          // Half a pixel for rounding.
+          headingGone: head!.top < box!.top - 0.5,
+          rowUnderHeading: at!.top < head!.bottom - 0.5,
+          rowBelowList: at!.bottom > box!.bottom + 0.5,
         }
       })
       expect(hidden).toEqual({ headingGone: false, rowUnderHeading: false, rowBelowList: false })
