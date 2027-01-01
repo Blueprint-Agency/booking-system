@@ -1,0 +1,95 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { Link } from "@/components/ui/link";
+import type { CheckInAudience } from "@/lib/check-in";
+import { formatShortDay, LATEST_DATE } from "@/lib/formatters";
+import { localDay } from "@/lib/local-day";
+import { addDays } from "@/lib/studio-time";
+
+const CLOCK_TICK_MS = 30_000;
+
+const ARROW =
+  "flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg text-ink hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+/**
+ * The day the Attendance page shows, on the studio's clock: the day before, the
+ * day after, and any other from the date between them, which is a date field
+ * under its words. Another day has a way back to today beside it.
+ */
+export function DayStepper({ audience, date }: { audience: CheckInAudience; date: string | null }) {
+  const timezone = useStudioZone();
+  const router = useRouter();
+  // On a clock of its own, so a page left open past midnight moves to the new day.
+  const [today, setToday] = useState(() => localDay(timezone));
+  useEffect(() => {
+    const clock = window.setInterval(() => setToday(localDay(timezone)), CLOCK_TICK_MS);
+    return () => window.clearInterval(clock);
+  }, [timezone]);
+  const shown = date ?? today;
+  const [typed, setTyped] = useState<string | null>(null);
+  /** A date being typed a digit at a time keeps the field; one picked from the calendar closes it. */
+  const byKeys = useRef(false);
+
+  const path = `/${audience}/check-in`;
+  const go = (day: string) => router.replace(day === today ? path : `${path}?date=${day}`, { scroll: false });
+
+  return (
+    <div className="-ml-3 flex min-h-[44px] items-center gap-x-3">
+      <div role="group" aria-label="Day" className="flex items-center">
+        <button type="button" aria-label="Previous day" className={ARROW} onClick={() => go(addDays(shown, -1))}>
+          <ChevronLeft aria-hidden className="h-5 w-5" />
+        </button>
+        <div className="group relative flex h-[44px] items-center justify-center has-[:focus]:min-w-[150px]">
+          <span aria-live="polite" className="whitespace-nowrap px-1 text-[15px] font-semibold text-ink group-hover:underline group-hover:underline-offset-4">
+            {shown === today ? "Today" : formatShortDay(timezone, shown)}
+          </span>
+          {/* Over the words, and seen in their place while it has the focus. */}
+          <input
+            type="date"
+            aria-label="Choose a day"
+            title="Choose a day"
+            data-testid="check-in-day"
+            className="absolute inset-0 h-full w-full cursor-pointer rounded-md bg-card px-2 text-[16px] text-ink opacity-0 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            min="2000-01-01"
+            max={LATEST_DATE}
+            value={typed ?? shown}
+            onClick={(e) => {
+              byKeys.current = false;
+              try {
+                e.currentTarget.showPicker();
+              } catch {
+                // No picker to open from here: the field is there to type in.
+              }
+            }}
+            onKeyDown={() => {
+              byKeys.current = true;
+            }}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTyped(next);
+              // Only a complete day, not the half-typed years on the way to one.
+              if (!next || !e.target.validity.valid) return;
+              go(next);
+              if (!byKeys.current) e.target.blur();
+            }}
+            onBlur={() => setTyped(null)}
+          />
+        </div>
+        <button type="button" aria-label="Next day" className={ARROW} onClick={() => go(addDays(shown, 1))}>
+          <ChevronRight aria-hidden className="h-5 w-5" />
+        </button>
+      </div>
+      {shown !== today && (
+        <Link
+          href={path}
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-sm text-[14px] font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Back to today
+        </Link>
+      )}
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { closeBookedCelebration, openDayOf } from '../src/schedule'
-import { signInMember, signInStaff, studio } from '../src/studio'
+import { adminHeaders, holdAdminSession, signInMember, signInStaff, studio, studioTimezone } from '../src/studio'
 
 /**
  * Journey 4: a member books, shows their code at the desk, and is checked in.
@@ -49,48 +49,166 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await expect(entry).toHaveAttribute('data-status', 'booked')
 
   // Typed as a person reads it off a phone: lower case is fine.
+  await desk.getByRole('button', { name: 'Scan', exact: true }).click()
   await desk.getByTestId('check-in-code-input').fill(code.toLowerCase())
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'checked_in')
   await expect(entry).toHaveAttribute('data-status', 'attended')
-  // The table says how, and by whom.
-  await expect(entry).toContainText('Booking code')
-  await expect(entry).toContainText(`${staff.admin.name}, `)
 
   // The same code again is a friendly no-op.
   await desk.getByTestId('check-in-code-input').fill(code)
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'already_checked_in')
 
+  // The client's details say how, and by whom.
+  await desk.keyboard.press('Escape')
+  await entry.getByRole('button').first().click()
+  await expect(desk.getByTestId('client-panel')).toContainText(`Booking code, ${staff.admin.name}, `)
+
   // And the member sees it on their own phone.
   await member.reload()
   await expect(member.getByTestId('next-class-checked-in')).toBeVisible()
 })
 
-test('CHK-41 the desk opens an earlier day from its date and goes back to today, and a class days away offers no link to it', async ({ page }) => {
+test('CHK-41 the Attendance page opens another day from its arrows or its date and goes back to today, and a class days away offers no scan', async ({ page }) => {
   const { urls, catalogue, classes, staff } = studio()
   await signInStaff(page, staff.admin)
   await page.waitForURL(/\/admin/)
 
-  // The staff waitlist's class is days away: nobody to mark yet, so no link.
-  await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
+  // The staff waitlist's class is days away: nobody to scan yet.
+  await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}?tab=attendance`)
   await expect(page.getByTestId('attendance-row').first()).toBeVisible()
-  await expect(page.getByTestId('open-in-check-in')).toHaveCount(0)
+  await expect(page.getByTestId('scan-open')).toHaveCount(0)
 
-  // Today opens on the scanner; an earlier day on its rosters, a scan being closed.
+  // It opens on today's classes.
   await page.goto(`${urls.portal}/admin/check-in`)
-  await expect(page.getByTestId('check-in-view-scan')).toHaveAttribute('aria-selected', 'true')
+  const stepper = page.getByRole('group', { name: 'Day' })
+  await expect(stepper).toContainText('Today')
   const day = page.getByTestId('check-in-day')
   const today = await day.inputValue()
-  const earlier = new Date(new Date(`${today}T00:00:00Z`).getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  await day.fill(earlier)
-  await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?date=${earlier}$`))
-  await expect(page.getByTestId('check-in-view-rosters')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText('No sessions that day')).toBeVisible()
+  const from = (days: number) =>
+    new Date(new Date(`${today}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  await day.fill(from(-7))
+  await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?date=${from(-7)}$`))
+  await expect(page.getByText('No classes that day')).toBeVisible()
 
   await page.getByRole('link', { name: 'Back to today' }).click()
   await expect(page).toHaveURL(/\/admin\/check-in$/)
   await expect(day).toHaveValue(today)
-  await page.getByTestId('check-in-view-rosters').click()
   await expect(page.getByTestId('check-in-session').filter({ hasText: catalogue.checkInClassType })).toBeVisible()
+
+  // A day at a time, both ways.
+  await page.getByRole('button', { name: 'Previous day' }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?date=${from(-1)}$`))
+  await expect(stepper).not.toContainText('Today')
+  await page.getByRole('button', { name: 'Next day' }).click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(stepper).toContainText('Today')
+  await page.getByRole('button', { name: 'Next day' }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?date=${from(1)}$`))
+})
+
+test('CHK-98 Scan opens over the list with the camera on, and closing it, or going back, turns the camera off', async ({ page }) => {
+  const { urls, staff } = studio()
+  // A camera a headless browser can have: a blank picture, and a count of those left running.
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = []
+    Object.assign(window, { liveCameras: () => tracks.filter((t) => t.readyState === 'live').length })
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas')
+      canvas.getContext('2d')!.fillRect(0, 0, 10, 10)
+      const stream = canvas.captureStream(5)
+      tracks.push(...stream.getTracks())
+      return stream
+    }
+  })
+  const live = () => page.evaluate(() => (window as unknown as { liveCameras: () => number }).liveCameras())
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+
+  await page.goto(`${urls.portal}/admin/check-in`)
+  const open = page.getByRole('button', { name: 'Scan', exact: true })
+  const panel = page.getByRole('dialog', { name: 'Scan QR' })
+  const camera = panel.getByTestId('scan-camera')
+  await open.click()
+  await expect(page).toHaveURL(/\/admin\/check-in\?view=scan$/)
+  await expect(camera).toHaveAttribute('data-camera', 'on')
+  expect(await live()).toBe(1)
+
+  for (const close of [
+    () => panel.getByRole('button', { name: 'Close' }).click(),
+    () => page.keyboard.press('Escape'),
+    () => page.goBack(),
+  ]) {
+    if (!(await panel.isVisible())) await open.click()
+    await expect(camera).toHaveAttribute('data-camera', 'on')
+    await close()
+    await expect(panel).toHaveCount(0)
+    await expect(page).toHaveURL(/\/admin\/check-in$/)
+    await expect(open).toBeFocused()
+    await expect.poll(live).toBe(0)
+  }
+
+  // A link straight to it closes onto the page too.
+  await page.goto(`${urls.portal}/admin/check-in?view=scan`)
+  await expect(camera).toHaveAttribute('data-camera', 'on')
+  await panel.getByRole('button', { name: 'Close' }).click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(panel).toHaveCount(0)
+  await expect.poll(live).toBe(0)
+})
+
+test('CHK-102 the scan panel takes one client after another while the list behind follows, and a client for another class is marked on theirs, one press away', async ({
+  page,
+  request,
+}) => {
+  const { urls, catalogue, classes } = studio()
+  const headers = await adminHeaders(request)
+  // Three of the studio's members, put on the class whose doors are open.
+  const api = `${urls.api}/portal/admin/schedule/classes`
+  type Rows = { attendance: { rows: { name: string; client_id: string; code: string }[] } }
+  const read = async (id: string) => ((await (await request.get(`${api}/${id}`, { headers })).json()) as Rows).attendance.rows
+  const people = ['Farah Binte Osman', 'Jo Park', 'Lena Fitzgerald-Montgomery']
+  for (const who of (await read(classes.attendance.id)).filter(r => people.includes(r.name))) {
+    const res = await request.post(`${api}/${classes.checkIn.id}/bookings`, { headers, data: { client_id: who.client_id } })
+    expect(res.ok(), await res.text()).toBe(true)
+  }
+  const code = Object.fromEntries((await read(classes.checkIn.id)).map(r => [r.name, r.code]))
+
+  await holdAdminSession(page, headers)
+  const panel = page.getByRole('dialog', { name: 'Scan QR' })
+  const result = panel.getByTestId('check-in-result')
+  const type = async (typed: string) => {
+    await panel.getByLabel('Booking code').fill(typed)
+    await panel.getByRole('button', { name: 'Mark' }).click()
+  }
+  const row = (name: string) => page.locator(`[data-testid="attendance-row"][data-booking-code="${code[name]}"]`)
+
+  // From the class's own page, one after the other.
+  await page.goto(`${urls.portal}/admin/schedule/class/${classes.checkIn.id}?tab=attendance`)
+  await page.getByRole('button', { name: 'Scan', exact: true }).click()
+  for (const name of people.slice(0, 2)) {
+    await type(code[name]!)
+    await expect(result).toContainText(`${name} attended`)
+    await expect(result.getByRole('button')).toHaveCount(0)
+    await expect(row(name)).toHaveAttribute('data-status', 'attended')
+  }
+  // A code nobody has is refused in words, and the panel stays for the next.
+  await type('RT-000000')
+  await expect(result).toContainText('Not marked attended')
+
+  // From the Attendance page, with another class picked.
+  const timeZone = await studioTimezone(request)
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(classes.attendance.startsAt))
+  await page.goto(`${urls.portal}/admin/check-in?date=${day}&session=class:${classes.attendance.id}`)
+  await expect(page.getByTestId('client-list')).toHaveAccessibleName(`Clients of ${catalogue.attendanceClassType}`)
+  await page.getByRole('button', { name: 'Scan', exact: true }).click()
+  await type(code[people[2]!]!)
+  await expect(result).toContainText(`${people[2]} attended`)
+  await expect(result).toContainText(catalogue.checkInClassType)
+  // A button to pick it on this page, or a link to its own where the day is another.
+  await result.getByText(`Open ${catalogue.checkInClassType}`).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByTestId('client-list')).toHaveAccessibleName(`Clients of ${catalogue.checkInClassType}`)
+  await expect(row(people[2]!)).toHaveAttribute('data-status', 'attended')
 })

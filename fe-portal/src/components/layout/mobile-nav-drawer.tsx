@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Menu, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useModalFocus } from "@/lib/use-modal-focus";
 
 interface NavContents {
@@ -12,19 +12,17 @@ interface NavContents {
   children: (close: () => void) => React.ReactNode;
 }
 
-/** The menu button in the top bar, and the drawer of links it opens, below `lg`. */
-export function MobileNavDrawer({ brand, top, children }: NavContents) {
+/** The drawer of links below `lg`, and what opens it: `trigger` draws that, given how. */
+export function MobileNavDrawer({
+  brand,
+  top,
+  trigger,
+  children,
+}: NavContents & { trigger: (open: () => void, expanded: boolean) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Open menu"
-        className="-ml-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-ink hover:bg-paper lg:hidden"
-      >
-        <Menu className="h-5 w-5" />
-      </button>
+      {trigger(() => setOpen(true), open)}
       {open && (
         <Drawer brand={brand} top={top} onClose={() => setOpen(false)}>
           {children}

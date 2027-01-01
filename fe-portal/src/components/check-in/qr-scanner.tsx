@@ -1,19 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CameraOff, Loader2, ScanLine } from "lucide-react";
-import { Button } from "@/components/ui";
+import { Loader2 } from "lucide-react";
 
 /**
  * A camera that stays armed at the door and hands every QR it reads to
  * `onToken`. It does not decide what a QR means or whether it was just seen —
- * the desk does (`createScanGate` in lib/check-in.ts).
+ * the scan panel does (`createScanGate` in lib/check-in.ts).
  *
  * Decoding: the browser's own `BarcodeDetector` where it has one (Chrome on
  * Android, most desktop Chromium), else `jsqr` on a downscaled frame — loaded
  * only then, so a browser that can read QR codes itself never downloads it.
  *
- * The camera is asked for only when someone presses "Start camera"; after
- * that, this browser remembers and re-opens it on the next visit.
+ * The camera is on from when this is mounted until it is not: pressing Scan is
+ * what asks for it, and closing the panel is what turns it off.
  */
 
 interface DetectedBarcode {
@@ -33,8 +32,6 @@ type Decoder = (video: HTMLVideoElement) => Promise<string | null>;
 const SCAN_INTERVAL_MS = 200;
 /** jsqr's cost grows with pixels; a QR held at the door is large in frame, so 640px wide is plenty. */
 const FALLBACK_MAX_WIDTH = 640;
-/** Per browser, not per studio: whether this device last left its camera on. */
-const STORAGE_KEY_CAMERA = "rt.checkInCamera";
 
 async function nativeDecoder(): Promise<Decoder | null> {
   const Ctor = (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
@@ -71,7 +68,6 @@ async function fallbackDecoder(): Promise<Decoder> {
 }
 
 type CameraState =
-  | { kind: "off" }
   | { kind: "starting" }
   | { kind: "on" }
   | { kind: "failed"; message: string };
@@ -90,29 +86,12 @@ function cameraFailure(err: unknown): string {
   return "The camera couldn't be started. Type the booking code below instead.";
 }
 
-function readRemembered(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY_CAMERA) === "on";
-  } catch {
-    return false;
-  }
-}
-
-function remember(on: boolean) {
-  try {
-    if (on) window.localStorage.setItem(STORAGE_KEY_CAMERA, "on");
-    else window.localStorage.removeItem(STORAGE_KEY_CAMERA);
-  } catch {
-    // Private mode or blocked storage: the camera just won't auto-start next time.
-  }
-}
-
 export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const onTokenRef = useRef(onToken);
-  const [state, setState] = useState<CameraState>({ kind: "off" });
+  const [state, setState] = useState<CameraState>({ kind: "starting" });
 
   useEffect(() => {
     onTokenRef.current = onToken;
@@ -173,30 +152,18 @@ export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
         }
       };
       timerRef.current = window.setTimeout(tick, SCAN_INTERVAL_MS);
-      remember(true);
       setState({ kind: "on" });
     } catch (err) {
       halt();
-      remember(false);
       setState({ kind: "failed", message: cameraFailure(err) });
     }
   }, [halt]);
 
-  const stop = useCallback(() => {
-    halt();
-    remember(false);
-    setState({ kind: "off" });
-  }, [halt]);
-
-  // Re-open the camera if this device left it on last time — the desk
-  // shouldn't have to press Start every morning.
   useEffect(() => {
     let cancelled = false;
-    if (readRemembered()) {
-      queueMicrotask(() => {
-        if (!cancelled) void start();
-      });
-    }
+    queueMicrotask(() => {
+      if (!cancelled) void start();
+    });
     return () => {
       cancelled = true;
       halt();
@@ -206,70 +173,44 @@ export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
   const on = state.kind === "on";
 
   return (
-    <div>
-      <div
-        // Never so tall, on a wide screen, that its button falls off the bottom.
-        className="relative flex aspect-[4/3] max-h-[55dvh] w-full items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-paper text-muted"
-        aria-live="polite"
-      >
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          aria-label="Camera view for scanning booking QR codes"
-          className={`absolute inset-0 h-full w-full object-cover ${on ? "" : "invisible"}`}
-        />
-        {on ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-[18%] rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]"
-          />
-        ) : (
-          <div className="relative px-4 text-center text-sm">
-            {state.kind === "starting" ? (
-              <>
-                <Loader2 className="mx-auto mb-2 h-8 w-8 animate-spin" />
-                Opening the camera…
-              </>
-            ) : (
-              <>
-                <ScanLine className="mx-auto mb-2 h-10 w-10" />
-                {state.kind === "failed" ? (
-                  <span className="text-error">{state.message}</span>
-                ) : (
-                  "Hold a member's QR code in the frame."
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
+    <div
+      // Never so tall that what is under it falls off a short screen.
+      className="relative flex aspect-[4/3] max-h-[42dvh] w-full items-center justify-center overflow-hidden rounded-lg bg-ink text-white"
+      data-testid="scan-camera"
+      data-camera={state.kind}
+    >
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        aria-label="Camera view for scanning booking QR codes"
+        className={`absolute inset-0 h-full w-full object-cover ${on ? "" : "invisible"}`}
+      />
       {on ? (
-        <Button
-          type="button"
-          variant="secondary"
-          size="lg"
-          className="mt-3 w-full"
-          onClick={stop}
-          data-testid="check-in-camera-stop"
-        >
-          <CameraOff className="h-5 w-5" /> Stop camera
-        </Button>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[18%] rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]"
+        />
       ) : (
-        <Button
-          type="button"
-          variant="secondary"
-          size="lg"
-          className="mt-3 w-full"
-          onClick={() => void start()}
-          disabled={state.kind === "starting"}
-          data-testid="check-in-camera-start"
-        >
-          <Camera className="h-5 w-5" /> {state.kind === "failed" ? "Try the camera again" : "Start camera"}
-        </Button>
-      )}
-      {on && (
-        <p className="mt-2 text-center text-xs text-muted">Scanning</p>
+        <div className="relative px-5 text-center text-sm" role="status">
+          {state.kind === "starting" ? (
+            <>
+              <Loader2 aria-hidden className="mx-auto mb-2 h-8 w-8 animate-spin" />
+              Opening the camera…
+            </>
+          ) : (
+            <>
+              <p>{state.message}</p>
+              <button
+                type="button"
+                onClick={() => void start()}
+                className="mt-2 min-h-[44px] rounded-lg bg-white/15 px-4 font-semibold hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Try again
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

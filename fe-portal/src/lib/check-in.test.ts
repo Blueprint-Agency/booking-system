@@ -4,15 +4,13 @@ import { ApiError } from "./api";
 import {
   checkInErrorMessage,
   createScanGate,
-  deskHref,
-  expectedCount,
-  notMarkedCount,
-  nowLineIndex,
+  isScanView,
   parseDeskParams,
   pickActiveSession,
   notMarkedTitle,
   scanDetail,
-  sessionPhase,
+  sessionPlace,
+  toldApartBy,
   type CheckInSession,
   type ScanResult,
 } from "./check-in";
@@ -62,13 +60,6 @@ test("no sessions, nothing selected", () => {
   assert.equal(pickActiveSession([], at("12:00")), null);
 });
 
-test("a session's phase follows the Check-in Window the server sent", () => {
-  assert.equal(sessionPhase(noon, at("11:00")), "not_open");
-  assert.equal(sessionPhase(noon, at("11:30")), "open");
-  assert.equal(sessionPhase(noon, at("12:00")), "ongoing");
-  assert.equal(sessionPhase(noon, at("13:00")), "ended");
-});
-
 test("a refusal shows the server's own sentence", () => {
   const err = new ApiError(422, {
     error: "check_in_not_open",
@@ -109,23 +100,39 @@ test("reset lets the same QR through at once", () => {
   assert.equal(gate.admit("tok-1", 10), true);
 });
 
-test("nowLineIndex: the line falls after the sessions that have started", () => {
-  const day = [session("a", "07:00", "08:00"), session("b", "09:00", "10:00"), session("c", "12:00", "13:00")];
-  assert.equal(nowLineIndex(day, at("06:00")), 0);
-  assert.equal(nowLineIndex(day, at("07:30")), 1);
-  assert.equal(nowLineIndex(day, at("09:00")), 2);
-  assert.equal(nowLineIndex(day, at("20:00")), 3);
-  assert.equal(nowLineIndex([], at("09:00")), 0);
+test("CHK-93 a class names its teacher beside another at the same time, and its location on a day of several", () => {
+  const taught = (id: string, from: string, to: string, teacher: string, location: string): CheckInSession => ({
+    ...session(id, from, to),
+    instructor: { id: teacher, name: teacher },
+    location: { id: location, name: location },
+  });
+  const a = taught("a", "09:00", "10:00", "Mei", "North");
+  const b = taught("b", "09:30", "10:30", "Arun", "North");
+  const c = taught("c", "10:30", "11:30", "Arun", "North");
+  assert.equal(toldApartBy(a, [a, b, c]), "Mei");
+  assert.equal(toldApartBy(b, [a, b, c]), "Arun");
+  // The same teacher on both says nothing.
+  const d = taught("d", "09:15", "10:15", "Mei", "North");
+  assert.equal(toldApartBy(a, [a, d]), null);
+  // Straight after is not at the same time.
+  assert.equal(toldApartBy(c, [a, b, c]), null);
+  const south = taught("d", "10:30", "11:30", "Lee", "South");
+  assert.equal(toldApartBy(a, [a, south]), "North");
+  assert.equal(toldApartBy(c, [c, south]), "Arun, North");
 });
 
-test("CHK-47 a started class counts who was never marked, and a no-show is a mark", () => {
-  const totals = { booked: 3, attended: 2, no_show: 1, late_cancel: 4 };
-  const s = { ...noon, attendance: { ...noon.attendance, totals } };
-  assert.equal(notMarkedCount(s, at("11:59")), 0);
-  assert.equal(notMarkedCount(s, at("12:00")), 3);
-  assert.equal(notMarkedCount(s, at("21:00")), 3);
-  assert.equal(notMarkedCount(noon, at("12:30")), 0);
-  assert.equal(expectedCount(s), 6, "of everyone who still holds a place: a late cancel gave theirs up");
+test("a session's place is its room, with the location where the studio has several or no room is set", () => {
+  const s = { room: { name: "Studio 1" }, location: { name: "North" } };
+  assert.equal(sessionPlace(s, { manyLocations: false }), "Studio 1");
+  assert.equal(sessionPlace(s, { manyLocations: true }), "Studio 1, North");
+  assert.equal(sessionPlace({ ...s, room: null }, { manyLocations: false }), "North");
+  assert.equal(sessionPlace({ room: null, location: null }, { manyLocations: true }), null);
+});
+
+test("only view=scan opens the scan panel; every older link opens the page without it", () => {
+  assert.equal(isScanView("?view=scan"), true);
+  assert.equal(isScanView("?date=2026-10-24&session=pt:abc&view=scan"), true);
+  for (const link of ["", "?date=2026-10-24&session=class:abc", "?view=rosters"]) assert.equal(isScanView(link), false, link);
 });
 
 test("parseDeskParams: reads ?date= and ?session= from a link, and drops what isn't one", () => {
@@ -144,18 +151,6 @@ test("parseDeskParams: reads ?date= and ?session= from a link, and drops what is
   assert.deepEqual(parseDeskParams("?session=class:"), { date: null, session: null });
   // A session without a date is still a link to today's desk.
   assert.deepEqual(parseDeskParams(`?session=class:${id}`), { date: null, session: `class:${id}` });
-});
-
-test("deskHref: today's desk has no query, another day's names the day and the session", () => {
-  assert.equal(deskHref("/admin/check-in", {}), "/admin/check-in");
-  assert.equal(
-    deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc" }),
-    "/admin/check-in?date=2026-10-24&session=pt:abc",
-  );
-  assert.equal(
-    deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc", location: "loc" }),
-    "/admin/check-in?date=2026-10-24&session=pt:abc&location=loc",
-  );
 });
 
 const scanned = (over: Partial<ScanResult> = {}): ScanResult => ({

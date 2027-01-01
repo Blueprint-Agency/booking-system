@@ -5,6 +5,7 @@ export * from "./label";
 export * from "./radio-group";
 export * from "./select-menu";
 export * from "./dialog";
+export * from "./sheet";
 export * from "./tabs";
 export * from "./underline-tabs";
 export * from "./actions-menu";

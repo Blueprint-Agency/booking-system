@@ -8,15 +8,18 @@ import { Button, Dialog, DialogFooter, SelectMenu } from "@/components/ui";
 import {
   confirmCopy,
   STATUS_LABEL,
+  STATUS_TONE,
   statusMenuOptions,
   type AttendanceRow,
   type StatusChoice,
   type Unit,
 } from "@/lib/attendance-table";
+import { cn } from "@/lib/utils";
 
 /**
- * The status, and under it only what it may be changed to now. A booking with
- * nothing to change it to, as on a cancelled class, is the word alone.
+ * The status, and under it only what it may be changed to now. The word is
+ * coloured and has no icon. A booking with nothing to change it to, as on a
+ * cancelled class, is the word alone.
  */
 export function StatusMenu({
   row,
@@ -36,7 +39,8 @@ export function StatusMenu({
   const timezone = useStudioZone();
   const label = STATUS_LABEL[row.status];
   const options = statusMenuOptions(row, unit, timezone);
-  if (options.length === 0) return <span className="inline-flex min-h-[34px] items-center font-semibold text-ink">{label}</span>;
+  const tone = STATUS_TONE[row.status];
+  if (options.length === 0) return <span className={cn("inline-flex min-h-[44px] items-center font-semibold", tone)}>{label}</span>;
   return (
     <SelectMenu
       // What it says now comes first, so it can be asked for by the word on it.
@@ -51,12 +55,14 @@ export function StatusMenu({
         if (choice) onChoose(choice);
       }}
       triggerContent={
-        <span className="flex items-center gap-1.5 whitespace-nowrap font-semibold text-ink">
+        <span className={cn("flex items-center gap-1.5 whitespace-nowrap font-semibold", tone)}>
           {label}
           {busy && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin text-muted" />}
         </span>
       }
-      triggerClassName="min-h-[34px] rounded-md px-2.5 py-1 text-[14px] max-md:text-[14px]"
+      // The word and its arrow, with no box until it is pointed at or open.
+      className="w-fit"
+      triggerClassName="min-h-[44px] gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-[14px] hover:bg-paper aria-expanded:bg-paper max-md:text-[15px]"
     />
   );
 }

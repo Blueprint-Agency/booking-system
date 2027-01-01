@@ -10,6 +10,7 @@
 import { and, asc, count, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import type { BookingSeat, BookingSource, ClientPackageKind } from '../../db/enums'
 import { bookings, cancellations, checkIns, waitlistEntries } from '../../db/schema/bookings'
 import { clients, staffUsers } from '../../db/schema/identity'
@@ -235,6 +236,27 @@ export async function readRosterBookings(
     })
   }
   return bySession
+}
+
+/**
+ * How many bookings of each session are still Booked: on one that has started,
+ * the members nobody has marked. The table's `totals.booked`, counted in one
+ * query for a timetable that needs no rows.
+ */
+export async function bookedBySession(
+  tenantId: string,
+  kind: RosterSession['kind'],
+  sessionIds: string[],
+): Promise<Map<string, number>> {
+  if (sessionIds.length === 0) return new Map()
+  const on = kind === 'class' ? bookings.classId : bookings.ptSessionId
+  const rows = await db
+    .select({ id: on, n: count() })
+    .from(bookings)
+    .leftJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
+    .where(and(eq(bookings.tenantId, tenantId), anyOf(on, sessionIds), sql`${bookingStatusSql('bookings', 'cancellations')} = 'booked'`))
+    .groupBy(on)
+  return new Map(rows.map(r => [r.id!, Number(r.n)]))
 }
 
 /** Classes and private sessions each member has attended. A workshop is not a visit here, as on My practice. */

@@ -1,7 +1,7 @@
 "use client";
-// A booking's history: every change of its Status, newest first, with the
-// booking code, its seat and whether it came off the waitlist, which the
-// attendance table's rows no longer carry.
+// A booking's history: every change of its Status, newest first, with its seat
+// and whether it came off the waitlist, which the attendance table's rows do not
+// carry. The booking code is on the row.
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -55,13 +55,13 @@ function History({ role, row }: { role: StaffRole; row: AttendanceRow }) {
     };
   }, [api, role, row.booking_id, attempt]);
 
-  const facts: [string, string][] = [["Booking code", row.code]];
+  const facts: [string, string][] = [];
   if (history?.seat) facts.push(["Seat", seatTag(history.seat) ?? "Online"]);
   if (history?.promoted_from_waitlist) facts.push(["Waitlist", "Promoted from waitlist"]);
 
   return (
     <div data-testid="booking-history">
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-b border-border pb-4 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-b border-border pb-4 text-sm empty:hidden">
         {facts.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-muted">{name}</dt>

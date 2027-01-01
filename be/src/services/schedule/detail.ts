@@ -348,16 +348,18 @@ export interface PtSessionDetail {
   capacityWaitlist: number
   capacityBuffer: number
   clients: PtSessionAttendee[]
+  /** Every booking of it, as the client list shows them: the class page's own. */
+  attendance: AttendanceTable
   checkInState: SessionCheckInState
 }
 
-/** A private session the caller runs, for the instructor's session page. */
+/** A private session the caller runs, for the instructor's session page, without how to reach its members. */
 export async function getOwnPtSessionDetail(
   tenantId: string,
   id: string,
   instructorStaffId: string,
 ): Promise<PtSessionDetail> {
-  const detail = await getPtSessionDetail(tenantId, id)
+  const detail = await getPtSessionDetail(tenantId, id, { withContact: false })
   if (detail.mainInstructorId !== instructorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This session is not one you are teaching.' })
   }
@@ -367,6 +369,8 @@ export async function getOwnPtSessionDetail(
 export async function getPtSessionDetail(
   tenantId: string,
   id: string,
+  /** `withContact`: whether the reader is given members' phones and emails (Admins). */
+  reader: { withContact: boolean } = { withContact: true },
 ): Promise<PtSessionDetail> {
   const [row] = await db
     .select({
@@ -456,6 +460,21 @@ export async function getPtSessionDetail(
     .sort((a, b) => a.id.localeCompare(b.id))
   const supportingInstructorIds = supportingInstructors.map(s => s.id)
 
+  const session = {
+    kind: 'pt' as const,
+    id,
+    startsAt: row.startsAt,
+    attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
+    active: row.lifecycle === 'active',
+  }
+  const booked = await readRosterBookings(tenantId, [session], {
+    now: clockNow(),
+    timezone: await tenantTimezone(tenantId),
+    // A private session is never cancelled from its list.
+    mayCancel: false,
+    ...reader,
+  })
+
   return {
     id: row.id,
     ptRequestId: row.ptRequestId,
@@ -475,6 +494,7 @@ export async function getPtSessionDetail(
     capacityWaitlist: row.capacityWaitlist,
     capacityBuffer: row.capacityBuffer,
     clients: attendees,
+    attendance: attendanceTable(booked.get(id)!),
     checkInState: sessionCheckInState(attendees.map(a => a.checkInState)),
   }
 }

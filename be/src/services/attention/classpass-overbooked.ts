@@ -48,6 +48,8 @@ export const classpassOverbooked: AttentionProvider = {
     return ids.map((id): ProviderItem => {
       const c = perClass.get(id)!
       const at = locationOf.get(id)
+      // Who is on it, which is what an overbooked class is about.
+      const clientsOf = `/admin/schedule/class/${id}?tab=attendance`
       return {
         subjectId: id,
         location: at ? { id: at.locationId, name: at.locationName } : null,
@@ -55,7 +57,7 @@ export const classpassOverbooked: AttentionProvider = {
         deadlineAt: c.startsAt,
         title: `${c.className} overbooked by ${c.over}`,
         detail: joinParts(formatStart(c.startsAt, ctx.timezone, ctx.now), `expect ${total.get(id) ?? c.over}`),
-        href: at ? withLocation(`/admin/schedule/class/${id}`, at.locationId) : `/admin/schedule/class/${id}`,
+        href: at ? withLocation(clientsOf, at.locationId) : clientsOf,
       }
     })
   },

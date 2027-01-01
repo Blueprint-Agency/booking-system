@@ -32,6 +32,7 @@ export function timetableEntryJson(e: timetable.ScheduleEntryRow, opts: { admin:
     capacity: e.capacity,
     booked_count: e.bookedCount,
     ...seatFields(e),
+    to_mark: e.toMark,
     event_state: e.eventState,
     day_index: e.dayIndex,
     day_count: e.dayCount,
@@ -80,6 +81,8 @@ function timetableFor<Query extends Window>(spec: {
       from: q.from ? new Date(q.from) : undefined,
       to: q.to ? new Date(q.to) : undefined,
       type: q.type,
+      // An Instructor marks the sessions they lead, and is told of no others.
+      ...(spec.admin ? {} : { marksFor: c.get('staffUserId') }),
       ...spec.narrowing(q, c.get('staffUserId')),
     })
     return c.json({ entries: entries.map(e => timetableEntryJson(e, spec)) })

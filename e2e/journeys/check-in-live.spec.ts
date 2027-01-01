@@ -49,7 +49,7 @@ async function memberPhone(browser: Browser, member: { token: string }, path: st
 async function desk(browser: Browser): Promise<Page> {
   const page = await browser.newPage()
   await holdAdminSession(page, admin)
-  await page.goto(`${studio().urls.portal}/admin/check-in`)
+  await page.goto(`${studio().urls.portal}/admin/check-in?view=scan`)
   return page
 }
 

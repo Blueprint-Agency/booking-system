@@ -4,7 +4,7 @@
 // Instructor's alike, so the two show one page with different actions on it.
 
 import Link from "next/link";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ChevronLeft, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui";
 import type { ClassDifficulty } from "@/lib/schedule";
 import type { EventState } from "@/types";
@@ -33,9 +33,9 @@ export function DetailFrame({ back, children }: { back: DetailBack; children: Re
     <div>
       <Link
         href={back.href}
-        className="mb-2 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-ink sm:min-h-0 pointer-coarse:min-h-tap"
+        className="-ml-1 mb-1 inline-flex min-h-[44px] items-center gap-0.5 rounded-sm pr-1 text-[14px] font-semibold text-accent hover:underline sm:min-h-9 pointer-coarse:min-h-tap"
       >
-        <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
+        <ChevronLeft aria-hidden className="h-[18px] w-[18px]" /> {back.label}
       </Link>
       {children}
     </div>
@@ -70,11 +70,25 @@ export function DetailHeader({
   );
 }
 
-/** The Details card: a grid of read-only label/value pairs. */
-export function DetailSection({ children }: { children: React.ReactNode }) {
+/** The Details card: a grid of read-only label/value pairs, and what can be done to the whole session. */
+export function DetailSection({
+  title = "Details",
+  action,
+  children,
+}: {
+  /** Null where the page has said it already, as on a tab of that name. */
+  title?: string | null;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="mb-4 text-base font-semibold text-ink">Details</h2>
+      {(title || action) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
+          {action}
+        </div>
+      )}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
     </section>
   );

@@ -87,7 +87,7 @@ test('ADM-16, ADM-17 on a phone the menu changes the location from any page and 
     const inTopBar = page.getByRole('banner').getByRole('button', SWITCHER)
     await expect(inTopBar).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Open menu' }).click()
+    await page.getByRole('button', { name: /More$/ }).click()
     const menu = page.getByRole('dialog', { name: 'Menu' })
     const switcher = menu.getByRole('button', SWITCHER)
     const list = menu.getByRole('group', { name: 'Locations' })
@@ -127,7 +127,7 @@ test('ADM-18 a tablet turned on its side keeps the form opened from the menu, an
 }) => {
   await page.setViewportSize({ width: 820, height: 1180 })
   await openAsAdmin(page, '/admin/customers')
-  await page.getByRole('button', { name: 'Open menu' }).click()
+  await page.getByRole('button', { name: /More$/ }).click()
   const menu = page.getByRole('dialog', { name: 'Menu', includeHidden: true })
   await menu.getByRole('button', SWITCHER).click()
   await menu.getByRole('button', { name: 'Add location' }).click()
