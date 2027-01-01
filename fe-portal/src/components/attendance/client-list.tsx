@@ -55,7 +55,7 @@ export interface ListSession {
 /** Every row is a grid of the same template, so the columns line up however long a name is. */
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pl-4 pr-2",
-  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_84px_70px_118px] @[640px]:px-6",
+  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_92px_70px_118px] @[640px]:px-6",
   "@[930px]:grid-cols-[minmax(0,1.35fr)_96px_minmax(0,1.2fr)_96px_76px_124px_minmax(0,1fr)] @[930px]:gap-x-4",
 );
 /** Cells of their own only from the width named. */
@@ -67,7 +67,7 @@ export function ClientList({
   session,
   table,
   canAdd,
-  waiting = 0,
+  waiting = [],
   waitlist,
   canWorkWaitlist = false,
   initialFilter,
@@ -80,8 +80,8 @@ export function ClientList({
   table: AttendanceTable;
   /** Whether Add is offered (`offersAddMember`). */
   canAdd: boolean;
-  /** How many wait for a place on the class. */
-  waiting?: number;
+  /** Who waits for a place on the class, in order, by waitlist entry. */
+  waiting?: readonly string[];
   /** The waitlist itself, where the page has read it. Without it the list reads it when it is opened. */
   waitlist?: ClassWaitlist;
   /** Whether clients may be added from the waitlist or taken off it. */
@@ -139,6 +139,12 @@ export function ClientList({
     setFilter(to);
     setOrder(null);
     setPage(0);
+  }
+  // A link to a filter followed while the list is already up, as from the bell.
+  const [linked, setLinked] = useState(initialFilter);
+  if (linked !== initialFilter) {
+    setLinked(initialFilter);
+    if (initialFilter) choose(initialFilter);
   }
   function sortBy(by: AttendanceSort) {
     setSort((s) => ({ by, down: s.by === by && !s.down }));
@@ -224,7 +230,7 @@ export function ClientList({
               data-testid="client-filters"
               className="no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 @[640px]:-mx-6 @[640px]:basis-[calc(100%+3rem)] @[640px]:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0"
             >
-              {filterPills(table, waiting, filter).map((f) => {
+              {filterPills(table, waiting.length, filter).map((f) => {
                 const chosen = f.value === filter;
                 return (
                   <button
@@ -288,12 +294,10 @@ export function ClientList({
 
       {filter === "waitlist" ? (
         <WaitlistRows
-          // Another search starts from its first page.
-          key={term}
           role={role}
           classId={session.id}
           read={waitlist}
-          waiting={waiting}
+          waiting={waiting.join()}
           canAct={canWorkWaitlist}
           query={term}
           onChanged={onStale}
@@ -309,7 +313,7 @@ export function ClientList({
             <thead role="rowgroup" className={cn(WIDE, "border-b border-border text-sm text-muted")}>
               <tr role="row" className={cn(COLUMNS, "min-h-[42px]")}>
                 {head("name", "Client")}
-                <Head>Code</Head>
+                <Head>Booking code</Head>
                 {head("package", "Package")}
                 {head("expires", "Expires")}
                 {head("left", "Left")}
@@ -374,7 +378,7 @@ function Head({
   onSort?: () => void;
 }) {
   return (
-    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 text-left font-normal", className)}>
+    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 whitespace-nowrap text-left font-normal", className)}>
       {onSort ? (
         <button
           type="button"

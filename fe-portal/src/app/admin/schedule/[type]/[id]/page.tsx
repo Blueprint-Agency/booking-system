@@ -22,7 +22,7 @@ import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft
 import { payProblem, rosterEdit } from "@/lib/pay";
 import { PayInput } from "@/components/schedule/pay-input";
 import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
-import { useClassDetail } from "@/lib/use-class-detail";
+import { useSessionDetail } from "@/lib/use-session-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
@@ -124,6 +124,14 @@ const readFormOptions = async (api: Api) => {
 
 const classError = (err: unknown) => detailError(err, "Class not found.");
 
+/** What the Edit private session form's pickers list. */
+const readPtOptions = async (api: Api) => {
+  const [instructors, rooms] = await Promise.all([fetchActiveInstructors(api), fetchActiveRooms(api)]);
+  return { instructors, rooms };
+};
+
+const ptError = (err: unknown) => detailError(err, "Private session not found.");
+
 function ClassDetail({ id }: { id: string }) {
   const timezone = useStudioZone();
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -134,8 +142,9 @@ function ClassDetail({ id }: { id: string }) {
     alongside: options,
     firstLoad,
     error,
+    stale,
     changed,
-  } = useClassDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
+  } = useSessionDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
 
   if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data || !options) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
@@ -152,6 +161,7 @@ function ClassDetail({ id }: { id: string }) {
       kind="class"
       title={data.class_type?.name ?? "Class"}
       data={data}
+      stale={stale}
       edited={edited}
       canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
       waitlist={data}
@@ -573,38 +583,17 @@ function ClassEditor({
 function PtDetail({ id }: { id: string }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const [data, setData] = useState<SchedulePtDetail | null>(null);
-  const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
-  const [rooms, setRooms] = useState<CatalogRoom[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data,
+    alongside: options,
+    firstLoad,
+    error,
+    stale,
+    changed,
+  } = useSessionDetail({ id, read: fetchPtDetail, readAlongside: readPtOptions, describeError: ptError });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [edited, setEdited] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const [d, ins, rm] = await Promise.all([
-        fetchPtDetail(api, id),
-        fetchActiveInstructors(api),
-        fetchActiveRooms(api),
-      ]);
-      setData(d);
-      setInstructors(ins);
-      setRooms(rm);
-    } catch (err) {
-      setError(detailError(err, "Private session not found."));
-    } finally {
-      setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function handleCancelPt() {
     if (!api || !data) return;
@@ -620,13 +609,11 @@ function PtDetail({ id }: { id: string }) {
     if (!api || !data?.pt_request_id) return;
     // Cancellation is against the PT request, not this session.
     await cancelSession(api, "admin", data.pt_request_id, note);
-    await load();
+    await changed();
   }
 
-  // Only the first read shows the spinner: a re-read after an action on one tab
-  // keeps the page, and an edit begun on the other.
-  if (loading && !data) return <LoadingDetail back={BACK} label="private session" />;
-  if (error || !data)
+  if (firstLoad) return <LoadingDetail back={BACK} label="private session" />;
+  if (error || !data || !options)
     return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
 
   const state = computeEventState({
@@ -645,7 +632,8 @@ function PtDetail({ id }: { id: string }) {
       badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
       data={data}
       edited={edited}
-      onChanged={load}
+      stale={stale}
+      onChanged={changed}
       details={
         <div className={DETAILS}>
           {actionError && (
@@ -653,8 +641,8 @@ function PtDetail({ id }: { id: string }) {
               {actionError}
             </p>
           )}
-          <PtEditor data={data} instructors={instructors} rooms={rooms} onSaved={load} onEdited={setEdited} />
-          <PtSessionMembers role="admin" data={data} onChanged={load} />
+          <PtEditor data={data} instructors={options.instructors} rooms={options.rooms} onSaved={changed} onEdited={setEdited} />
+          <PtSessionMembers role="admin" data={data} onChanged={changed} />
           {/* What the form above does not say. */}
           <DetailSection
             title={null}

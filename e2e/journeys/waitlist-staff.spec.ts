@@ -20,8 +20,13 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
 
   const waitlist = page.getByRole('button', { name: /^Waitlist\s*\d+$/ })
   await expect(waitlist).toHaveText(/2$/)
-  await waitlist.click()
   const panel = page.getByRole('region', { name: 'Waitlist' })
+  // The bell's link to the waitlist works with the class already open.
+  await page.evaluate(() => window.history.pushState(null, '', `${window.location.href}&filter=waitlist`))
+  await expect(waitlist).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByTestId('waitlist-row').first()).toBeVisible()
+  await page.getByRole('button', { name: /^All\s*\d+$/ }).click()
+  await waitlist.click()
   const rows = panel.getByTestId('waitlist-row')
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(0)).toContainText('#1')
@@ -56,6 +61,18 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await waitlist.click()
   await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toContainText(second)
+  // Searching it reads nothing again: the line stays as each letter is typed.
+  let reads = 0
+  page.on('request', req => {
+    if (req.method() === 'GET' && req.url().endsWith(`/schedule/classes/${classes.staffWaitlist.id}`)) reads++
+  })
+  await page.getByRole('searchbox').pressSequentially(second.slice(0, 4), { delay: 50 })
+  await expect(rows).toHaveCount(1)
+  await page.getByRole('searchbox').fill('nobody by this name')
+  await expect(rows).toHaveCount(0)
+  await page.getByRole('searchbox').fill('')
+  await expect(rows).toHaveCount(1)
+  expect(reads, 'the class was not read again').toBe(0)
   // Remove: asked once, then gone, and the line is empty.
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()

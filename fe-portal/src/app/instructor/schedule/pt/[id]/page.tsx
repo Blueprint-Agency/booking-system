@@ -1,5 +1,5 @@
 "use client";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { Ban } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { PtSessionMembers } from "@/components/schedule/pt-session-members";
@@ -16,6 +16,7 @@ import { SessionPage } from "@/components/schedule/session-page";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
+import { useSessionDetail } from "@/lib/use-session-detail";
 import { formatDate, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { fetchInstructorPt, type InstructorPtDetail } from "@/lib/schedule";
@@ -30,6 +31,12 @@ import {
 
 const BACK: DetailBack = { href: "/instructor/schedule", label: "Schedule" };
 
+function ptError(err: unknown): string {
+  if (!(err instanceof ApiError)) return "Network error";
+  if (err.status === 403) return "This session is not one you are teaching.";
+  return err.status === 404 ? "Private session not found." : `HTTP ${err.status}`;
+}
+
 /**
  * A private session the instructor runs, drawn as the Admin's session page is:
  * its details, with the Admin's member actions on a manual one — remove a
@@ -38,44 +45,23 @@ const BACK: DetailBack = { href: "/instructor/schedule", label: "Schedule" };
  */
 export default function InstructorPtPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { api } = useWorkspace();
-  const [data, setData] = useState<InstructorPtDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, firstLoad, error, stale, changed } = useSessionDetail({ id, read: fetchInstructorPt, describeError: ptError });
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await fetchInstructorPt(api, id));
-    } catch (err) {
-      setError(
-        !(err instanceof ApiError)
-          ? "Network error"
-          : err.status === 403
-            ? "This session is not one you are teaching."
-            : err.status === 404
-              ? "Private session not found."
-              : `HTTP ${err.status}`,
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // Only the first read shows the spinner; a re-read after an action keeps the page.
-  if (loading && !data) return <LoadingDetail back={BACK} label="private session" />;
+  if (firstLoad) return <LoadingDetail back={BACK} label="private session" />;
   if (error || !data)
     return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
-  return <PrivateSession data={data} onChanged={load} />;
+  return <PrivateSession data={data} stale={stale} onChanged={changed} />;
 }
 
-function PrivateSession({ data, onChanged }: { data: InstructorPtDetail; onChanged: () => void | Promise<void> }) {
+function PrivateSession({
+  data,
+  stale,
+  onChanged,
+}: {
+  data: InstructorPtDetail;
+  stale: boolean;
+  onChanged: () => void | Promise<void>;
+}) {
   const { api, may } = useWorkspace();
   const timezone = useStudioZone();
   // Cancelling a private session they run is Take PT bookings'.
@@ -99,6 +85,7 @@ function PrivateSession({ data, onChanged }: { data: InstructorPtDetail; onChang
       title={`Private session · ${typeLabel}`}
       badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
       data={data}
+      stale={stale}
       onChanged={onChanged}
       details={
         <div className="flex flex-col gap-4 [&>section]:my-0">

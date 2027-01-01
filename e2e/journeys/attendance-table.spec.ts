@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test'
 import { adminHeaders, holdAdminSession, staffHeaders, studio, studioTimezone } from '../src/studio'
 
 /**
@@ -9,8 +9,8 @@ import { adminHeaders, holdAdminSession, staffHeaders, studio, studioTimezone } 
  * (be/src/test/booking-status.test.ts).
  */
 
-/** The widths it is used at, a phone's first. */
-const WIDTHS = [360, 390, 768, 1024, 1280, 1440, 1600]
+/** The widths it is used at, a phone's first. At 690 the list is as narrow as it is with columns. */
+const WIDTHS = [360, 390, 690, 768, 1024, 1280, 1440, 1600]
 
 /** One sign-in for the whole file: sign-ins are limited over every journey in the run. */
 let admin!: Record<string, string>
@@ -203,12 +203,14 @@ test('CHK-92 the list has seven columns on a desktop and two lines a client on a
   const heads = page.getByRole('columnheader').locator('visible=true')
   for (const width of [1440, 1600]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(heads).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+    await expect(heads).toHaveText(['Client', 'Booking code','Package', 'Expires', 'Left', 'Status', 'Updated'])
     const heights = await rows(page).evaluateAll(all => all.map(r => r.getBoundingClientRect().height))
     expect(Math.max(...heights), `${width}px`).toBeLessThan(64)
   }
   await page.setViewportSize({ width: 1024, height: 768 })
-  await expect(heads).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status'])
+  await expect(heads).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status'])
+  // Always with its year.
+  await expect(rowOf(page, 'Cleo Marsh').getByRole('cell').nth(3)).toHaveText(/^\d{1,2} \w{3} \d{4}$/)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(heads).toHaveCount(0)
@@ -422,6 +424,75 @@ test('CHK-96 the class page opens on its details, the address names the tab, and
   await expect(pay).not.toHaveValue('123')
 })
 
+/** Every read of `path` fails from now on, until `stop`. */
+async function failReads(page: Page, path: string) {
+  const matches = (url: URL) => url.pathname.endsWith(path)
+  const handler = (route: Route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          headers: { 'access-control-allow-origin': route.request().headers().origin ?? '*', vary: 'Origin' },
+          body: JSON.stringify({ error: 'internal_error' }),
+        })
+      : route.fallback()
+  await page.route(matches, handler)
+  return { stop: () => page.unroute(matches, handler) }
+}
+
+test('CHK-104 when the class cannot be read again after a change, its page stays with the change and the edit not saved, and says it may be out of date', async ({
+  page,
+}) => {
+  const { classes } = studio()
+  // Its doors are open and it has not started: it can be both marked and edited.
+  const { id } = classes.checkIn
+  await holdAdminSession(page, admin)
+  await page.goto(`${studio().urls.portal}/admin/schedule/class/${id}`)
+  const pay = page.getByLabel('Main instructor pay (S$)')
+  await pay.fill('321')
+  await page.getByRole('tab', { name: 'Attendance' }).click()
+
+  const reads = await failReads(page, `/portal/admin/schedule/classes/${id}`)
+  const who = page.locator('[data-testid="attendance-row"][data-status="booked"]').first()
+  const row = page.locator(`[data-booking-id="${await who.getAttribute('data-booking-id')}"]`)
+  await choose(row, 'Attended')
+  const stale = page.getByText("Couldn't refresh. This may be out of date.")
+  await expect(stale).toBeVisible()
+  await expect(row).toHaveAttribute('data-status', 'attended')
+  await expect(pay).toHaveValue('321')
+
+  await reads.stop()
+  await page.getByRole('button', { name: 'Try the page again' }).click()
+  await expect(stale).toHaveCount(0)
+  await expect(row).toHaveAttribute('data-status', 'attended')
+  await expect(pay).toHaveValue('321')
+  await choose(row, 'Booked')
+  await expect(row).toHaveAttribute('data-status', 'booked')
+})
+
+test('CHK-105 a private session’s page reads itself again when staff come back to it, and an edit not saved stays', async ({ page, request }) => {
+  const { urls } = studio()
+  const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const to = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+  const listed = await request.get(`${urls.api}/portal/admin/schedule?type=pt&from=${from}&to=${to}`, { headers: admin })
+  const { entries } = (await listed.json()) as { entries: { id: string; kind: string }[] }
+  const id = entries.find(e => e.kind === 'pt')!.id
+
+  await holdAdminSession(page, admin)
+  await page.goto(`${urls.portal}/admin/schedule/pt/${id}`)
+  const pay = page.getByLabel('Main instructor pay (S$)')
+  await pay.fill('321')
+  await page.getByRole('tab', { name: 'Attendance' }).click()
+  await expect(rows(page)).toHaveCount(1)
+
+  const again = page.waitForResponse(res => res.request().method() === 'GET' && res.url().endsWith(`/schedule/pt/${id}`))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect((await again).ok()).toBe(true)
+  await expect(rows(page)).toHaveCount(1)
+  await page.getByRole('tab', { name: 'Details, not saved' }).click()
+  await expect(pay).toHaveValue('321')
+})
+
 test('CHK-97 an instructor has the same list and pages without a client’s email, phone, profile or package change, or the edit form', async ({
   page,
   request,
@@ -430,7 +501,7 @@ test('CHK-97 an instructor has the same list and pages without a client’s emai
   await openClassPage(page, 'instructor')
   await expectNothingCutOff(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
   await page.getByRole('tab', { name: 'Details' }).click()
   await expect(page.getByText('Accepts', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
