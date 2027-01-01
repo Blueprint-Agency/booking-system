@@ -1,34 +1,26 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Pencil, Archive, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-import {
-  Button,
-  CardGrid,
-  PageHeader,
-  Badge,
-  EmptyState,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  Pagination,
-  usePaged,
-} from "@/components/ui";
+import { ActionsHead, Button, Cell, ColumnHead, PageHeader, TableHead, TableRow } from "@/components/ui";
 import { ClassPackageDialog } from "@/components/packages/class-package-dialog";
-import { EntityBadge, EntityFilter } from "@/components/packages/entity-filter";
-import { filterByEntity, packageEntityFromApi } from "@/lib/entities";
-import { useEntities } from "@/lib/use-entities";
+import { showsEntity, useEntityFilter } from "@/components/packages/entity-filter";
+import { FOLDED, ROOMY, StagedActions, StagedList } from "@/components/packages/staged-list";
+import { usePackageStages } from "@/components/packages/use-package-stages";
+import { packageEntityFromApi } from "@/lib/entities";
 import { formatSgd } from "@/lib/formatters";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
-import type { ClassPackage, ClassPackageKind, Promotion } from "@/types";
+import type { ClassPackage, ClassPackageKind } from "@/types";
 import {
   promotionFromApi,
   promotionToApiPayload,
   type ApiPromotion,
 } from "@/lib/promotions";
+
+const PATH = "/portal/admin/class-packages";
 
 interface ApiClassPackage {
   id: string;
@@ -68,44 +60,18 @@ function fromApi(r: ApiClassPackage): ClassPackage {
 
 export default function ClassPackagesPage() {
   const { api } = useWorkspace();
-  const [packages, setPackages] = useState<ClassPackage[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const list = useList(
+    "class-packages",
+    async (api) => inOrder((await api.get<{ class_packages: ApiClassPackage[] }>(PATH)).class_packages.map(fromApi)),
+    { scope: "class-packages" },
+  );
   const [dialog, setDialog] =
     useState<{ kind: "create" } | { kind: "edit"; pkg: ClassPackage } | null>(null);
-  const [view, setView] = useState<"active" | "archived">("active");
-  // The studio's Entities: for the filter, which is hidden at one. "" is every Entity.
-  const { entities, reload: reloadEntities } = useEntities();
-  const [entityFilter, setEntityFilter] = useState("");
-
-  // `loading` starts true and is never set again: a reload after a save refreshes
-  // the list in place, so the pager keeps the page the admin was on.
-  const load = useCallback(async () => {
-    if (!api) return;
-    setError(null);
-    try {
-      const data = await api.get<{ class_packages: ApiClassPackage[] }>(
-        "/portal/admin/class-packages",
-      );
-      setPackages(data.class_packages.map(fromApi));
-    } catch (err) {
-      setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const shown = filterByEntity(packages, entityFilter);
-  const active = shown.filter((p) => p.status === "active");
-  const archived = shown.filter((p) => p.status === "archived");
+  const entity = useEntityFilter();
+  const { archive, restore, remove } = usePackageStages(PATH, list);
 
   async function handleSave(pkg: ClassPackage) {
     if (!api) return;
-    const isEdit = packages.some((p) => p.id === pkg.id);
     const payload = {
       name: pkg.name,
       entity_id: pkg.entityId,
@@ -117,135 +83,79 @@ export default function ClassPackagesPage() {
       promotions: pkg.promotions.map(promotionToApiPayload),
     };
     try {
-      if (isEdit) {
-        await api.patch(`/portal/admin/class-packages/${pkg.id}`, payload);
+      if (dialog?.kind === "edit") {
+        await api.patch(`${PATH}/${pkg.id}`, payload);
       } else {
-        await api.post("/portal/admin/class-packages", { ...payload, kind: pkg.kind, is_trial: pkg.isTrial });
+        await api.post(PATH, { ...payload, kind: pkg.kind, is_trial: pkg.isTrial });
       }
       setDialog(null);
-      reloadEntities();
-      await load();
+      entity.reload();
+      await list.reload();
       toast.success("Package saved.");
     } catch (err) {
       toast.error(refusalMessage(err, err instanceof ApiError ? `Save failed (HTTP ${err.status}).` : "Save failed."));
     }
   }
 
-  async function archive(pkg: ClassPackage) {
-    if (!api) return;
-    try {
-      await api.post(`/portal/admin/class-packages/${pkg.id}/archive`);
-      await load();
-      toast.success("Package archived.");
-    } catch (err) {
-      toast.error(err instanceof ApiError ? `Archive failed (HTTP ${err.status}).` : "Archive failed.");
-    }
-  }
-
-  async function unarchive(pkg: ClassPackage) {
-    if (!api) return;
-    try {
-      await api.post(`/portal/admin/class-packages/${pkg.id}/unarchive`);
-      await load();
-      toast.success("Package restored.");
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Unarchive failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Unarchive failed.");
-      }
-    }
-  }
-
-  async function handleDelete(pkg: ClassPackage) {
-    if (!api) return;
-    if (!window.confirm("Delete this package? It will be removed from the UI and cannot be restored.")) {
-      return;
-    }
-    try {
-      await api.del(`/portal/admin/class-packages/${pkg.id}`);
-      setPackages((prev) => prev.filter((p) => p.id !== pkg.id));
-      toast.success("Package deleted.");
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Delete failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Delete failed.");
-      }
-    }
-  }
+  const withEntity = showsEntity(entity.entities, list.data);
+  const columns = withEntity ? WITH_ENTITY : COLUMNS;
 
   return (
     <div>
       <PageHeader
-        title="Class Packages"
-        actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
-            <Plus className="h-4 w-4" /> Add package
-          </Button>
-        }
+        title="Class packages"
+        actions={<Button onClick={() => setDialog({ kind: "create" })}>Add package</Button>}
+        overTabs
       />
-
-      {loading ? (
-        <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading packages…
-        </div>
-      ) : error ? (
-        <LoadFailure what="the class packages" onRetry={load} className="rounded-xl border border-border bg-card" />
-      ) : packages.length === 0 ? (
-        <EmptyState
-          title="No packages yet"
-          cta={
-            <Button onClick={() => setDialog({ kind: "create" })}>
-              <Plus className="h-4 w-4" /> Add package
-            </Button>
-          }
-        />
-      ) : (
-        <div>
-          <EntityFilter entities={entities} value={entityFilter} onChange={setEntityFilter} />
-          {packages.length > 0 && (
-            <Tabs value={view} onValueChange={(v) => setView(v as "active" | "archived")} className="mb-6">
-              <TabsList>
-                <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
-                <TabsTrigger value="archived">Archived ({archived.length})</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
-          {view === "active" && (
-            <div className="space-y-6">
-              <PackageGroup
-                title="Credit bundles"
-                packages={trialsFirst(active.filter((p) => p.kind === "credit_bundle"))}
-                onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                onArchive={archive}
-              />
-              <PackageGroup
-                title="Unlimited"
-                packages={trialsFirst(active.filter((p) => p.kind === "unlimited"))}
-                onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                onArchive={archive}
-              />
-            </div>
-          )}
-          {view === "archived" &&
-            (archived.length === 0 ? (
-              <EmptyState title="No archived packages" />
-            ) : (
-              <PackageGroup
-                title="Archived"
-                packages={archived}
-                onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                onArchive={archive}
-                onUnarchive={unarchive}
-                onDelete={handleDelete}
-                archived
-              />
+      <StagedList label="Class packages" noun="packages" list={list} entity={entity}>
+        {(packages) => (
+          <>
+            <TableHead columns={columns}>
+              <ColumnHead>Package</ColumnHead>
+              <ColumnHead className={HEAD}>Credits or length</ColumnHead>
+              <ColumnHead className={HEAD}>Valid for</ColumnHead>
+              {withEntity && <ColumnHead className={HEAD}>Entity</ColumnHead>}
+              <ColumnHead end>Price</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {packages.map((pkg) => (
+              <TableRow key={pkg.id} columns={columns}>
+                <Cell>
+                  <p className="font-semibold">{pkg.name}</p>
+                  <div className="text-xs text-muted">
+                    {pkg.isTrial && <p className={ROOMY}>Trial</p>}
+                    <p className={FOLDED}>
+                      {[
+                        pkg.isTrial && "Trial",
+                        amount(pkg),
+                        pkg.validityDays && `valid for ${pkg.validityDays} days`,
+                        withEntity && pkg.entityName,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </p>
+                    {pkg.description && <p>{pkg.description}</p>}
+                  </div>
+                </Cell>
+                <Cell className={ROOMY}>{amount(pkg)}</Cell>
+                <Cell className={ROOMY}>{pkg.validityDays ? `${pkg.validityDays} days` : "–"}</Cell>
+                {withEntity && <Cell className={ROOMY}>{pkg.entityName ?? "–"}</Cell>}
+                <Cell end className="whitespace-nowrap font-semibold">
+                  {formatSgd(pkg.priceSgd)}
+                </Cell>
+                <StagedActions
+                  name={pkg.name}
+                  status={pkg.status}
+                  onEdit={() => setDialog({ kind: "edit", pkg })}
+                  onArchive={() => archive(pkg)}
+                  onRestore={() => restore(pkg)}
+                  onDelete={pkg.status === "archived" ? () => remove(pkg) : undefined}
+                />
+              </TableRow>
             ))}
-        </div>
-      )}
+          </>
+        )}
+      </StagedList>
 
       {dialog && (
         <ClassPackageDialog
@@ -258,128 +168,21 @@ export default function ClassPackagesPage() {
   );
 }
 
-/** A group's trials ahead of the rest, each part smallest first (fewest credits, shortest plan). */
-function trialsFirst(pkgs: ClassPackage[]): ClassPackage[] {
+const NARROWER = "@[640px]:grid-cols-[minmax(0,1fr)_6rem_var(--actions)]";
+const COLUMNS = cn(NARROWER, "@[900px]:grid-cols-[minmax(0,1fr)_8rem_6rem_6rem_var(--actions)]");
+const WITH_ENTITY = cn(NARROWER, "@[900px]:grid-cols-[minmax(0,1fr)_8rem_6rem_7rem_6rem_var(--actions)]");
+const HEAD = "hidden @[900px]:flex";
+
+function amount(pkg: ClassPackage): string {
+  if (pkg.kind === "unlimited") return `${pkg.durationMonths}-month pass`;
+  return `${pkg.credits} ${pkg.credits === 1 ? "credit" : "credits"}`;
+}
+
+/** Credit bundles, then unlimited passes; in each the trials first, then smallest first (fewest credits, shortest pass). */
+function inOrder(pkgs: ClassPackage[]): ClassPackage[] {
   const size = (p: ClassPackage) => p.credits ?? p.durationMonths ?? 0;
-  return [...pkgs].sort((a, b) => Number(b.isTrial) - Number(a.isTrial) || size(a) - size(b));
-}
-
-function PackageGroup({
-  title,
-  packages,
-  onEdit,
-  onArchive,
-  onUnarchive,
-  onDelete,
-  archived,
-}: {
-  title: string;
-  packages: ClassPackage[];
-  onEdit: (pkg: ClassPackage) => void;
-  onArchive: (pkg: ClassPackage) => void;
-  onUnarchive?: (pkg: ClassPackage) => void;
-  onDelete?: (pkg: ClassPackage) => void;
-  archived?: boolean;
-}) {
-  const { visible, pagination } = usePaged(packages);
-  if (packages.length === 0) return null;
-  return (
-    <section>
-      <h2 className="mb-3 text-base font-semibold text-ink">{title}</h2>
-      <CardGrid>
-        {visible.map((pkg) => (
-          <PackageCard
-            key={pkg.id}
-            pkg={pkg}
-            archived={archived}
-            onEdit={() => onEdit(pkg)}
-            onArchive={() => onArchive(pkg)}
-            onUnarchive={onUnarchive ? () => onUnarchive(pkg) : undefined}
-            onDelete={onDelete ? () => onDelete(pkg) : undefined}
-          />
-        ))}
-      </CardGrid>
-      {/* A card grid has no card of its own to sit in, so the footer is its own. */}
-      <Pagination
-        {...pagination}
-        noun="packages"
-        className="mt-3 rounded-xl border border-border bg-card shadow-soft"
-      />
-    </section>
-  );
-}
-
-function PackageCard({
-  pkg,
-  archived,
-  onEdit,
-  onArchive,
-  onUnarchive,
-  onDelete,
-}: {
-  pkg: ClassPackage;
-  archived?: boolean;
-  onEdit: () => void;
-  onArchive: () => void;
-  onUnarchive?: () => void;
-  onDelete?: () => void;
-}) {
-  const heading =
-    pkg.kind === "credit_bundle"
-      ? `${pkg.credits} ${(pkg.credits ?? 0) === 1 ? "credit" : "credits"}`
-      : pkg.name;
-  const subtitleLines: string[] =
-    pkg.kind === "credit_bundle"
-      ? [pkg.name, `${pkg.validityDays}-day validity`]
-      : [`${pkg.durationMonths}-month pass`];
-  return (
-    <div
-      // A column, so the buttons of a row of cards line up along the bottom.
-      className={`flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
-        archived ? "opacity-90" : "hover:border-accent/40"
-      }`}
-    >
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="break-words text-base font-semibold text-ink sm:truncate">{heading}</h3>
-          {subtitleLines.map((line) => (
-            <p key={line} className="text-xs text-muted">
-              {line}
-            </p>
-          ))}
-        </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-1">
-          {pkg.isTrial && <Badge tone="accent">Trial</Badge>}
-          <EntityBadge name={pkg.entityName} />
-          {archived && <Badge tone="neutral">Archived</Badge>}
-        </div>
-      </div>
-      {pkg.description && (
-        <p className="mb-3 line-clamp-2 text-xs text-muted">{pkg.description}</p>
-      )}
-      <div className="mb-3 text-title font-semibold tabular-nums text-ink">
-        {formatSgd(pkg.priceSgd)}
-      </div>
-      <div className="mt-auto flex flex-wrap justify-end gap-1">
-        <Button size="sm" variant="ghost" onClick={onEdit}>
-          <Pencil className="h-3.5 w-3.5" /> Edit
-        </Button>
-        {pkg.status === "active" && (
-          <Button size="sm" variant="ghost" onClick={onArchive}>
-            <Archive className="h-3.5 w-3.5" /> Archive
-          </Button>
-        )}
-        {pkg.status === "archived" && onUnarchive && (
-          <Button size="sm" variant="ghost" onClick={onUnarchive}>
-            <RotateCcw className="h-3.5 w-3.5" /> Unarchive
-          </Button>
-        )}
-        {pkg.status === "archived" && onDelete && (
-          <Button size="sm" variant="ghost" onClick={onDelete}>
-            <Trash2 className="h-3.5 w-3.5" /> Delete
-          </Button>
-        )}
-      </div>
-    </div>
+  const unlimited = (p: ClassPackage) => Number(p.kind === "unlimited");
+  return pkgs.sort(
+    (a, b) => unlimited(a) - unlimited(b) || Number(b.isTrial) - Number(a.isTrial) || size(a) - size(b),
   );
 }
