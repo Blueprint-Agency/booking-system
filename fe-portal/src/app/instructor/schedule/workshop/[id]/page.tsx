@@ -15,7 +15,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { ApiError, type Api } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
 import { formatDate, formatTime } from "@/lib/formatters";
-import { useClassDetail } from "@/lib/use-class-detail";
+import { useSessionDetail } from "@/lib/use-session-detail";
 import { fetchWorkshopAttendees } from "@/lib/workshop-attendees";
 
 const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My schedule" };
@@ -36,7 +36,7 @@ function workshopError(err: unknown): string {
 export default function InstructorWorkshopPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const timezone = useStudioZone();
-  const { data, firstLoad, error } = useClassDetail({ id, read: readWorkshop, describeError: workshopError });
+  const { data, firstLoad, error } = useSessionDetail({ id, read: readWorkshop, describeError: workshopError });
 
   if (firstLoad) return <LoadingDetail back={BACK} label="workshop" />;
   if (error || !data) return <ErrorDetail back={BACK} kind="Workshop" message={error ?? "Workshop not found."} />;

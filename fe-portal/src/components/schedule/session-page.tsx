@@ -9,7 +9,7 @@ import { ClientList } from "@/components/attendance/client-list";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ScanButton, ScanPanel } from "@/components/check-in/scan-panel";
 import { DetailFrame, StateBadge, type DetailBack } from "@/components/schedule/event-detail";
-import { tabPanelProps, UnderlineTabs } from "@/components/ui";
+import { LoadFailure, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import type { AttendanceTable } from "@/lib/attendance-table";
 import type { StaffRole } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
@@ -27,6 +27,7 @@ export function SessionPage({
   badge,
   data,
   edited = false,
+  stale = false,
   details,
   canAdd = false,
   waitlist,
@@ -49,6 +50,8 @@ export function SessionPage({
   };
   /** The edit form holds something not saved: its tab says so from the other. */
   edited?: boolean;
+  /** Reading it again failed, so what shows may be out of date. */
+  stale?: boolean;
   details: ReactNode;
   /** Whether Add is offered on the list. */
   canAdd?: boolean;
@@ -102,6 +105,9 @@ export function SessionPage({
         </div>
         {scans && <ScanButton onClick={scan.openScan} />}
       </header>
+      {stale && (
+        <LoadFailure variant="inline" what="the page" sentence="Couldn't refresh. This may be out of date." onRetry={onChanged} className="my-2" />
+      )}
       <UnderlineTabs
         id="session"
         label={title}
