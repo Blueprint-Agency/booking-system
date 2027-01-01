@@ -154,37 +154,15 @@ function Day({
     reread();
   }
 
-  const scanPanel = scan.open && (
-    <ScanPanel
-      role={audience}
-      currentKey={selectedKey}
-      pick={{
-        has,
-        show: (key) => {
-          setPickedKey(key);
-          scan.closeScan();
-        },
-      }}
-      onScanned={reread}
-      onClose={scan.closeScan}
-    />
-  );
-
-  if (!day) {
-    return (
-      <>
-        {failed ? (
-          <LoadFailure what="the day’s classes" onRetry={load} className="mt-3 rounded-xl border border-border bg-card" />
-        ) : (
-          <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-            <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading classes…
-          </p>
-        )}
-        {scanPanel}
-      </>
-    );
-  }
-  return (
+  const classes = !day ? (
+    failed ? (
+      <LoadFailure what="the day’s classes" onRetry={load} className="mt-3 rounded-xl border border-border bg-card" />
+    ) : (
+      <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
+        <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading classes…
+      </p>
+    )
+  ) : (
     <>
       {failed && (
         <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-warning-ink">
@@ -240,7 +218,29 @@ function Day({
           </div>
         </>
       )}
-      {scanPanel}
+    </>
+  );
+
+  return (
+    <>
+      {classes}
+      {/* In one place whether or not the classes have been read: drawn in each, it would start over as they
+          arrive, and take a code half typed and the camera with it. */}
+      {scan.open && (
+        <ScanPanel
+          role={audience}
+          currentKey={selectedKey}
+          pick={{
+            has,
+            show: (key) => {
+              setPickedKey(key);
+              scan.closeScan();
+            },
+          }}
+          onScanned={reread}
+          onClose={scan.closeScan}
+        />
+      )}
     </>
   );
 }
