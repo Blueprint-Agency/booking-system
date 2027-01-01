@@ -1,11 +1,11 @@
 /**
- * The Customers page's filter pills and the `?filter=` address that selects
+ * The Customers page's filter and the `?filter=` address that selects
  * one. The bell links to `?filter=bouncing`.
  */
 export type CustomerFilter = "all" | "active" | "trials" | "blocked" | "no_email" | "bouncing";
 
 export const CUSTOMER_FILTER_LABEL: Record<CustomerFilter, string> = {
-  all: "All",
+  all: "All customers",
   active: "Active",
   trials: "Trials",
   blocked: "Blocked",
@@ -36,7 +36,7 @@ export function showCustomerEntityFilter(status: CustomerFilter, entityCount: nu
 
 /**
  * What the Trial Funnel says about the Entity it is read for: a heading naming
- * it ("Pilates trials") and the Converted tile's hint, which for an Entity means
+ * it ("Pilates trials") and what Converted means, which for an Entity is
  * paying for a package of that Entity. Unnamed, the studio-wide wording stays.
  */
 export function trialFunnelCopy(entityName: string | null | undefined): { heading: string | null; convertedHint: string } {

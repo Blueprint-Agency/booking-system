@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import PhoneInput, { isValidPhoneNumber } from "react-phone-number-input";
 import "react-phone-number-input/style.css";
 import { PhoneCountrySelect } from "@/components/clients/phone-country-select";
-import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, Notice, SelectMenu } from "@/components/ui";
 import type { ClientGender } from "@/components/clients/edit-profile-dialog";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { addCustomerError } from "@/lib/add-customer";
 
@@ -47,7 +47,7 @@ export function AddClientDialog({
   const [phone, setPhone] = useState<string | undefined>(undefined);
   const [gender, setGender] = useState<Gender | "">("");
   const [sendInvite, setSendInvite] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   const [error, setError] = useState<string | null>(null);
 
   // Reset fields whenever the dialog opens.
@@ -72,7 +72,6 @@ export function AddClientDialog({
     if (!phone || !isValidPhoneNumber(phone)) return setError("Enter a valid phone number.");
     if (!gender) return setError("Choose a gender, or “Prefer not to say”.");
     setError(null);
-    setSaving(true);
     try {
       await api.post("/portal/admin/clients", {
         name,
@@ -82,15 +81,13 @@ export function AddClientDialog({
         send_invite: sendInvite,
       });
       toast.success(
-        sendInvite ? "Customer created — an invite email has been sent." : "Customer created — no email sent.",
+        sendInvite ? "Customer added. An invite email has been sent." : "Customer added. No email was sent.",
       );
       onCreated();
     } catch (err) {
       const msg = addCustomerError(err);
       setError(msg);
       toast.error(msg);
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -167,27 +164,15 @@ export function AddClientDialog({
           />
           <span className="font-medium text-ink">Email them an invite</span>
         </label>
-        {error && (
-          <div className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">
-            {error}
-          </div>
-        )}
+        {error && <Notice tone="red">{error}</Notice>}
       </div>
 
       <DialogFooter>
         <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
           Cancel
         </Button>
-        <Button onClick={handleSubmit} disabled={saving}>
-          {saving ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" /> Creating…
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" /> Add customer
-            </>
-          )}
+        <Button onClick={() => void run(handleSubmit)} disabled={saving}>
+          {saving ? "Adding…" : "Add customer"}
         </Button>
       </DialogFooter>
     </Dialog>
