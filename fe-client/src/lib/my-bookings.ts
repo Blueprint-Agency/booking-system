@@ -127,21 +127,22 @@ export function bookingItems(src: BookingSources, now: number, timezone: string)
 export type PtStanding = "pending" | "confirmed" | "attended" | "no_show" | "cancelled" | "expired" | null;
 
 /**
- * A held private session reads by the member's own booking's check-in, as a
+ * A private session reads by the member's own booking's check-in, as a
  * class does: "Attended" only when ticked, "No-show" only when staff
  * marked them absent, and nothing for one held but never ticked. The request's
- * `attended` status says only that its session ended.
+ * `attended` status says only that its session ended; staff can mark a member
+ * before that, while it is still `scheduled`.
  */
 export function ptStanding(r: RawPtRequest): PtStanding {
+  const state = r.booking?.check_in_state;
+  const marked = state === "attended" || state === "no_show" ? state : null;
   switch (r.status) {
     case "pending":
       return "pending";
     case "scheduled":
-      return "confirmed";
-    case "attended": {
-      const ticked = r.booking?.check_in_state;
-      return ticked === "attended" || ticked === "no_show" ? ticked : null;
-    }
+      return marked ?? "confirmed";
+    case "attended":
+      return marked;
     default:
       return r.expired ? "expired" : "cancelled";
   }
