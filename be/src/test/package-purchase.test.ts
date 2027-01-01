@@ -683,6 +683,23 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal((await adminSees(bo, granted!.id)).refundable, true)
   })
 
+  test('PAY-132 the payment page for a new sale and the one for its Balance both hide Link, asked for in the API version that documents it', async () => {
+    const bundle = await catalogue(one.id, { kind: 'credit_bundle', credits: 10, validityDays: 90, name: `${NAME} no-link bundle` })
+    const cy = await member(one)
+    const before = sessionsAsked()
+    await expectStatus(await buyClass(cy, bundle), 200)
+    await expectStatus(await deliver({ intent: `pi_${randomUUID()}`, amountTotal: 5000 }), 200)
+    const [open] = await purchasesOf(cy)
+    await expectStatus(await post(cy, `/api/v1/me/purchases/${open!.id}/resume`, {}), 200)
+
+    const asked = fake.callsTo('checkout.sessions.create').slice(before)
+    assert.equal(asked.length, 2, 'the sale, then its Balance')
+    for (const { args } of asked) {
+      assert.deepEqual((args[0] as { wallet_options?: unknown }).wallet_options, { link: { display: 'never' } })
+      assert.deepEqual(args[1], { apiVersion: '2025-04-30.basil' })
+    }
+  })
+
   test('PAY-59 a PT package whose Bound Instructor was archived between checkout and payment is granted, bound to them, and the Admin sees it and can refund it', async () => {
     const [bound] = await harness.db
       .insert(schema.ptPackages)

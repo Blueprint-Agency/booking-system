@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import Stripe from 'stripe'
 
 import {
   buyerFor,
@@ -7,9 +8,11 @@ import {
   itemName,
   partPaymentLine,
   purchaseKindFor,
+  requestCheckoutSession,
   totalCents,
   type CheckoutSessionInput,
 } from './checkout-session'
+import { STRIPE_API_VERSION } from '../../lib/stripe'
 import { AppError } from '../../shared/errors'
 import { toSgd } from '../../shared/money'
 
@@ -93,6 +96,46 @@ test('PAY-86 Stripe is asked for cards only on every sale, so PayNow is never of
       assert.deepEqual(params.payment_method_types, ['card'], `${kind} ${JSON.stringify(over)}`)
     }
   }
+})
+
+test('PAY-132 Link is hidden on every sale, and the card is asked for nothing more', () => {
+  const kinds = ['class_package', 'pt_package', 'workshop', 'merch', 'cross_location_add_on', 'corporate_package']
+  for (const kind of kinds) {
+    const metadata = { kind, client_id: 'c-1' }
+    for (const over of [{}, { customerId: 'cus_1' }, { customerId: 'cus_1', saveCard: true }, { partPaymentCents: 300_00 }]) {
+      const params = checkoutSessionParams(sessionInput({ metadata, ...over }))
+      const sale = `${kind} ${JSON.stringify(over)}`
+      assert.deepEqual(params.wallet_options, { link: { display: 'never' } }, sale)
+      // 3-D Secure is the bank's to ask for: this platform neither forces nor waives it.
+      assert.equal(params.payment_method_options, undefined, sale)
+    }
+  }
+})
+
+test('PAY-132 the session request alone is sent in the API version that documents hiding Link', async () => {
+  const sent: Array<{ version: string | null; body: string }> = []
+  // The real SDK over a network that only records: what matters is the header
+  // that leaves, not the option this code hands over.
+  const stripe = new Stripe('sk_test_not_a_key', {
+    apiVersion: STRIPE_API_VERSION,
+    maxNetworkRetries: 0,
+    httpClient: Stripe.createFetchHttpClient(async (_url: unknown, init?: RequestInit) => {
+      sent.push({
+        version: new Headers(init?.headers).get('stripe-version'),
+        body: decodeURIComponent(String(init?.body ?? '')),
+      })
+      return Response.json({ id: 'cs_1', object: 'checkout.session', url: 'https://pay.example.test/cs_1' })
+    }),
+  })
+
+  const session = await requestCheckoutSession(stripe, sessionInput())
+  await stripe.checkout.sessions.retrieve(session.id)
+
+  assert.equal(session.url, 'https://pay.example.test/cs_1')
+  assert.deepEqual(sent.map(r => r.version), ['2025-04-30.basil', '2023-10-16'])
+  assert.match(sent[0]!.body, /wallet_options\[link\]\[display\]=never/)
+  // That version would otherwise capture asynchronously, which no sale here has done.
+  assert.match(sent[0]!.body, /payment_intent_data\[capture_method\]=automatic(&|$)/)
 })
 
 test('a part payment is ONE line for the instalment', () => {
