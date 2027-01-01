@@ -1,8 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
-import { LoadFailure, PageHeader } from "@/components/ui";
+import { ContentLoading, LoadFailure, PageHeader } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { cn } from "@/lib/utils";
@@ -18,6 +17,7 @@ import {
 import {
   AddKindButtons,
   PickSlotBanner,
+  ScheduleFilters,
   ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
@@ -45,7 +45,7 @@ interface ApiInstructor {
   archived_at: string | null;
 }
 
-const ADD_KINDS: (AddKind<Kind> & { noun: string })[] = [
+const ADD_KINDS: AddKind<Kind>[] = [
   { kind: "class", label: "Class", noun: "class" },
   { kind: "workshop", label: "Workshop", noun: "workshop", inMenu: true },
   { kind: "corporate", label: "Corporate", noun: "corporate session", inMenu: true },
@@ -194,7 +194,7 @@ export default function SchedulePage() {
     {
       label: "Instructor",
       value: instructorId,
-      options: [{ val: "all", label: "All" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
+      options: [{ val: "all", label: "All instructors" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
       onChange: setInstructorId,
     },
     ...(showEntityFilter(entityChoices)
@@ -226,8 +226,9 @@ export default function SchedulePage() {
         title="Schedule"
         actions={<AddKindButtons kinds={ADD_KINDS} armed={addMode} onArm={arm} />}
       />
+      <ScheduleFilters filters={filters} active={activeFilters} onClear={clearFilters} />
 
-      <div className="rounded-xl border border-border bg-card shadow-soft">
+      <div className="rounded-xl border border-border bg-card">
         <ScheduleToolbar
           view={view}
           heading={gridHeading(view, cursor, range.first, range.last)}
@@ -258,7 +259,7 @@ export default function SchedulePage() {
           ref={scrollBox}
           className={cn(
             "relative isolate overflow-auto",
-            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]"
+            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px] md:max-h-[calc(100dvh-18.5rem)]"
           )}
         >
           {instructorsFailed && !error && (
@@ -274,9 +275,7 @@ export default function SchedulePage() {
           {error ? (
             <LoadFailure what="the schedule" onRetry={reload} className="py-16" />
           ) : loading && !loaded && allEntries.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading schedule…
-            </div>
+            <ContentLoading label="Loading the schedule" />
           ) : view === "list" ? (
             <ScheduleListView
               key={range.first}

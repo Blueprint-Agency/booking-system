@@ -24,7 +24,8 @@ export function ConfirmHost() {
     <Dialog open onOpenChange={(open) => !open && store.answer(false)} title={title} description={body} dirty={false} className="max-w-md">
       <DialogFooter className="mt-0">
         <Button type="button" variant="ghost" onClick={() => store.answer(false)} autoFocus>
-          Cancel
+          {/* Two buttons reading Cancel would leave it a guess which one cancels the class. */}
+          {/^Cancel\b/.test(action) ? "Go back" : "Cancel"}
         </Button>
         <Button type="button" variant={danger ? "danger" : "primary"} onClick={() => store.answer(true)}>
           {action}

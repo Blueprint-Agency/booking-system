@@ -1,25 +1,24 @@
 "use client";
 // The controls around the timetable grid, shared by the Admin's Schedule and
-// an Instructor's My schedule so the two pages are one page: the "+ …" buttons
-// that arm the grid; the toolbar (the arrows and Today, the views, the Filters
-// button with its pills, or on a phone its dialog); and the band that says the
-// grid is waiting for a slot.
+// an Instructor's My schedule so the two pages are one page: the Add buttons
+// that arm the grid; the filters over it; the toolbar (the arrows and Today, the
+// views and, on a phone, the Filters button with its dialog); and the band that
+// says the grid is waiting for a slot.
 
 import { useId, useState } from "react";
-import { ChevronLeft, ChevronRight, Filter as FilterIcon, MousePointerClick, Plus } from "lucide-react";
-import { ActionsMenu, Button, Dialog, DialogFooter, Label, SelectMenu } from "@/components/ui";
+import { ChevronLeft, ChevronRight, Filter as FilterIcon, Plus } from "lucide-react";
+import { ActionsMenu, Button, Dialog, DialogFooter, FilterSelect, Label, Segments, SelectMenu } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { formatPlainDay } from "@/lib/formatters";
 import type { ScheduleView } from "@/lib/schedule-grid";
 import { addDays, addMonths } from "@/lib/studio-time";
-import { ViewToggle } from "./schedule-calendar";
 
-/** The view toggle's choices, the same on every timetable: the three grids, then the List. */
-export const SCHEDULE_VIEW_OPTIONS: readonly { v: ScheduleView; label: string }[] = [
-  { v: "day", label: "Day" },
-  { v: "week", label: "Week" },
-  { v: "month", label: "Month" },
-  { v: "list", label: "List" },
+/** The views, the same on every timetable: the three grids, then the List. */
+const VIEWS: readonly { value: ScheduleView; label: string }[] = [
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "list", label: "List" },
 ];
 
 /** The day, week or month the timetable shows, as its toolbar names it. */
@@ -39,17 +38,20 @@ export function stepCursor(view: ScheduleView, cursor: string, today: string, di
 
 export interface AddKind<K extends string = string> {
   kind: K;
+  /** What it adds: "Class". */
   label: string;
   /** What the button reads under 420px, where the label doesn't fit beside the page's name. */
   short?: string;
   /** Below `md` it is under the menu beside the buttons, so they stay on one row. */
   inMenu?: boolean;
+  /** What is being placed, as the band over the grid says it: "class". */
+  noun: string;
 }
 
 /**
- * The "+ Class", "+ PT Session" … buttons. Picking one arms the grid: slots
- * light up on hover and the next click chooses when the thing goes. Picking
- * the armed one again disarms it.
+ * The Add buttons: "Add class" and, on a phone, "+ Class". Picking one arms the
+ * grid: slots light up on hover and the next click chooses when the thing goes.
+ * Picking the armed one again disarms it.
  */
 export function AddKindButtons<K extends string>({
   kinds,
@@ -68,20 +70,22 @@ export function AddKindButtons<K extends string>({
         <Button
           key={k.kind}
           variant={armed === k.kind ? "primary" : "secondary"}
-          size="sm"
           aria-pressed={armed === k.kind}
-          aria-label={k.short ? k.label : undefined}
           onClick={() => toggle(k.kind)}
           className={cn("max-md:gap-1 max-md:px-2.5", k.inMenu && "max-md:hidden")}
         >
-          <Plus className="h-4 w-4" />{" "}
+          <Plus aria-hidden className="h-4 w-4 md:hidden" />
+          <span className="max-md:hidden">Add {k.noun}</span>
           {k.short ? (
             <>
-              <span className="max-[419px]:hidden">{k.label}</span>
-              <span className="min-[420px]:hidden">{k.short}</span>
+              <span className="max-[419px]:hidden md:hidden">{k.label}</span>
+              <span className="min-[420px]:hidden" aria-hidden>
+                {k.short}
+              </span>
+              <span className="sr-only min-[420px]:hidden">{k.label}</span>
             </>
           ) : (
-            k.label
+            <span className="md:hidden">{k.label}</span>
           )}
         </Button>
       ))}
@@ -129,7 +133,7 @@ function FiltersButton({
       type="button"
       onClick={onToggle}
       className={cn(
-        "ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:ml-0 md:h-8",
+        "ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:ml-0 md:hidden",
         active > 0 ? "border-accent/40 bg-accent/10 text-accent" : "bg-card text-muted hover:text-ink",
       )}
       aria-expanded={open}
@@ -147,57 +151,48 @@ function FiltersButton({
   );
 }
 
-/** The row of filter pills under the toolbar, with Clear all while any is set. */
-function FiltersRow({ children, onClear }: { children: React.ReactNode; onClear: (() => void) | null }) {
+/**
+ * What narrows the timetable, in one row over it, always in view. On a phone,
+ * where the days need the room, they are behind the toolbar's Filters button.
+ */
+export function ScheduleFilters({
+  filters,
+  active,
+  onClear,
+}: {
+  filters: readonly ScheduleFilter[];
+  /** How many filters are narrowing the grid (`activeFilterCount`). */
+  active: number;
+  onClear: () => void;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-border bg-paper/50 p-3 text-xs max-md:hidden">
-      {children}
-      {onClear && (
+    <div className="mb-4 flex flex-wrap items-center gap-2.5 max-md:hidden">
+      {filters.map((f) => (
+        <FilterSelect
+          key={f.label}
+          label={f.label}
+          value={f.value}
+          rest={f.options[0]?.val}
+          onChange={f.onChange}
+          options={f.options.map((o) => ({ value: o.val, label: o.label }))}
+        />
+      ))}
+      {active > 0 && (
         <button
           type="button"
           onClick={onClear}
-          className="ml-auto min-h-9 px-1 text-xs font-medium text-muted hover:text-ink sm:min-h-8"
+          className="min-h-9 rounded px-1 text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          Clear all
+          Clear filters
         </button>
       )}
     </div>
   );
 }
 
-function FilterPill({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: readonly { val: string; label: string }[];
-  onChange: (v: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="inline-flex min-h-9 min-w-0 max-w-full items-center rounded-md border border-border bg-card pl-2 focus-within:ring-2 focus-within:ring-accent sm:min-h-8">
-      <label htmlFor={id} className="text-xs font-medium text-muted">
-        {label}
-      </label>
-      <SelectMenu
-        id={id}
-        value={value}
-        onChange={onChange}
-        className="w-auto"
-        size="sm"
-        triggerClassName="border-0 bg-transparent px-2 focus-visible:ring-0"
-        options={options.map((o) => ({ value: o.val, label: o.label }))}
-      />
-    </div>
-  );
-}
-
 /** The Type filter's choices, the same on every timetable. */
 export const TYPE_FILTER_OPTIONS = [
-  { val: "all", label: "All" },
+  { val: "all", label: "All types" },
   { val: "class", label: "Class" },
   { val: "workshop", label: "Workshop" },
   { val: "pt", label: "Private" },
@@ -207,18 +202,14 @@ export const TYPE_FILTER_OPTIONS = [
 export interface ScheduleFilter {
   label: string;
   value: string;
+  /** The first narrows nothing, and says what the filter is of: "All types". */
   options: readonly { val: string; label: string }[];
   onChange: (value: string) => void;
-  /** Only in the phone's dialog: from `md` up it has a control of its own. */
-  sheetOnly?: boolean;
 }
-
-/** Below Tailwind's `md`: the filters open in a dialog, not as a row. */
-const PHONE = "(max-width: 767px)";
 
 /**
  * The toolbar over the grid: the arrows, Today and what is shown; then the
- * views and Filters, a second row on a phone.
+ * views, a second row on a phone with Filters beside them.
  */
 export function ScheduleToolbar({
   view,
@@ -238,9 +229,7 @@ export function ScheduleToolbar({
   active: number;
   onClear: () => void;
 }) {
-  const [rowOpen, setRowOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const clear = active > 0 ? onClear : null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border p-3 max-sm:gap-x-2 max-sm:gap-y-1.5 max-sm:p-2 sm:flex-nowrap sm:p-4">
@@ -253,29 +242,17 @@ export function ScheduleToolbar({
         </div>
 
         <div className="flex w-full items-center gap-2 max-[259px]:flex-wrap sm:w-auto">
-          <ViewToggle value={view} options={SCHEDULE_VIEW_OPTIONS} onChange={onView} />
-          <FiltersButton
-            open={rowOpen || sheetOpen}
-            active={active}
-            onToggle={() => {
-              if (window.matchMedia(PHONE).matches) setSheetOpen(true);
-              else setRowOpen((open) => !open);
-            }}
-          />
+          <Segments value={view} options={VIEWS} onChange={onView} />
+          <FiltersButton open={sheetOpen} active={active} onToggle={() => setSheetOpen(true)} />
         </div>
       </div>
 
-      {rowOpen && (
-        <FiltersRow onClear={clear}>
-          {filters
-            .filter((f) => !f.sheetOnly)
-            .map((f) => (
-              <FilterPill key={f.label} label={f.label} value={f.value} options={f.options} onChange={f.onChange} />
-            ))}
-        </FiltersRow>
-      )}
-
-      <FiltersDialog open={sheetOpen} onClose={() => setSheetOpen(false)} filters={filters} onClear={clear} />
+      <FiltersDialog
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        filters={filters}
+        onClear={active > 0 ? onClear : null}
+      />
     </>
   );
 }
@@ -323,8 +300,7 @@ function FiltersDialog({
 /** The band under the toolbar while the grid is armed. */
 export function PickSlotBanner({ what, onCancel }: { what: string; onCancel: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/30 bg-accent/[0.07] px-3 py-2 text-xs font-medium text-accent">
-      <MousePointerClick className="h-3.5 w-3.5 shrink-0" />
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/30 bg-accent/[0.07] px-4 py-2 text-sm font-medium text-accent">
       Pick a slot for the new {what}.
       <button
         type="button"

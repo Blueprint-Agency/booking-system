@@ -3,7 +3,6 @@ import { Suspense, useEffect, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { useSearchParams } from "next/navigation";
 import { purchaseParam, withWantedFirst } from "@/lib/attention";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAttention } from "@/components/attention/attention-provider";
@@ -11,7 +10,9 @@ import {
   Button,
   Cell,
   ColumnHead,
+  ContentLoading,
   DataTable,
+  EmptyState,
   Figures,
   LoadFailure,
   NARROW,
@@ -89,17 +90,13 @@ function UnfinishedPurchases() {
       <PageHeader title="Partial payments" />
 
       {read.status === "failed" ? (
-        <div className="rounded-xl border border-border bg-card">
-          <LoadFailure what="the partial payments" onRetry={load} />
-        </div>
-      ) : !data ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading partial payments…
-        </div>
-      ) : data.purchases.length === 0 ? (
         <TableCard>
-          <p className="px-6 py-10 text-center text-sm text-muted">No partial payments.</p>
+          <LoadFailure what="the partial payments" onRetry={load} />
         </TableCard>
+      ) : !data ? (
+        <ContentLoading label="Loading the partial payments" />
+      ) : data.purchases.length === 0 ? (
+        <EmptyState title="No partial payments." />
       ) : (
         <>
           <Figures

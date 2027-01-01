@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { ChevronDown, Repeat } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { StatusBadge } from "@/components/ui";
+import { StatusTag } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
@@ -104,11 +104,7 @@ function WeekSection({
             aria-hidden
           />
           <span className="text-xs font-semibold text-ink md:text-sm">{range}</span>
-          {thisWeek && (
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
-              This week
-            </span>
-          )}
+          {thisWeek && <span className="shrink-0 whitespace-nowrap text-xs font-medium text-accent">This week</span>}
           <span className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
             {week.count === 0 ? "Nothing on" : week.count === 1 ? "1 session" : `${week.count} sessions`}
           </span>
@@ -125,11 +121,7 @@ function WeekSection({
                   <h3 className="text-xs font-semibold text-muted">
                     {formatPlainDay(d.day, "EEEE d MMM")}
                   </h3>
-                  {d.day === today && (
-                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
-                      Today
-                    </span>
-                  )}
+                  {d.day === today && <span className="text-xs font-medium text-accent">Today</span>}
                 </div>
                 <ul className="space-y-1.5 px-3 pb-3 sm:px-4">
                   {d.entries.map((e) => (
@@ -214,7 +206,7 @@ function ListRow({
           {dayChip && (
             <span
               className={cn(
-                "shrink-0 rounded-sm px-1 text-label font-bold uppercase tracking-wide text-white",
+                "shrink-0 rounded-sm px-1 text-label font-semibold text-white",
                 kind.solid,
               )}
             >
@@ -225,11 +217,11 @@ function ListRow({
         <div className="break-words text-xs tabular-nums text-ink/70">{details}</div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        {cancelled && <StatusBadge status="cancelled" />}
-        {toMark && <span className="text-xs font-bold tabular-nums text-warning-ink">{toMark}</span>}
+        {cancelled && <StatusTag status="cancelled" />}
+        {toMark && <span className="text-xs font-semibold tabular-nums text-warning-ink">{toMark}</span>}
         {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
           <span
-            className="rounded-sm bg-ink/[0.07] px-1.5 py-0.5 text-label font-bold tabular-nums text-ink/75"
+            className="rounded-sm bg-ink/[0.07] px-1.5 py-0.5 text-label font-semibold tabular-nums text-ink/75"
             title={places ?? undefined}
           >
             {entry.bookedCount}/{entry.capacity}

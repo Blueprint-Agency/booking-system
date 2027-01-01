@@ -1,9 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, LoadFailure, PageHeader, SelectMenu } from "@/components/ui";
+import { Button, ContentLoading, LoadFailure, PageHeader } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { fetchInstructorNames, type InstructorName } from "@/lib/catalog";
 import {
@@ -28,6 +27,7 @@ import { ScheduleListView } from "@/components/schedule/schedule-list-view";
 import {
   AddKindButtons,
   PickSlotBanner,
+  ScheduleFilters,
   ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
@@ -61,7 +61,7 @@ function readStoredScope(): string {
   }
 }
 
-const ADD_KINDS: (AddKind<Kind> & { noun: string })[] = [
+const ADD_KINDS: AddKind<Kind>[] = [
   { kind: "class", label: "Class", noun: "class" },
   { kind: "pt", label: "PT Session", short: "PT", noun: "PT session" },
 ];
@@ -71,7 +71,7 @@ const ADD_KINDS: (AddKind<Kind> & { noun: string })[] = [
  * sessions they run, and the workshops and corporate sessions they are on), or,
  * switched to the Full studio schedule, the studio's whole one — every
  * instructor's, with booked counts — to pick a slot knowing what else is on.
- * The Admin's Schedule, drawn the same way — "+ Class" and "+ PT Session" arm
+ * The Admin's Schedule, drawn the same way — Add class and Add PT session arm
  * the grid and the slot picked seeds the form, and the List lays the month out
  * by week — with only what their Instructor Permissions allow. Only their own
  * class or private session opens a page.
@@ -197,18 +197,16 @@ export default function InstructorSchedulePage() {
     setLocationId("all");
     setEntityPick(ALL_ENTITIES);
   };
-  const scopeOptions = SCOPE_OPTIONS.map((o) => ({ val: o.val, label: o.label }));
   const filters: ScheduleFilter[] = [
-    // Beside the "+" buttons from `md` up; on a phone it is one of the filters.
-    // Not counted among them: it is which timetable, and the title says it.
-    { label: "Whose schedule", value: scope, options: scopeOptions, onChange: (v) => chooseScope(parseScope(v)), sheetOnly: true },
+    // Not counted as narrowing anything: it is which timetable, and the title says it.
+    { label: "Whose schedule", value: scope, options: SCOPE_OPTIONS, onChange: (v) => chooseScope(parseScope(v)) },
     { label: "Type", value: type, options: TYPE_FILTER_OPTIONS, onChange: (v) => setType(v as FilterType) },
     ...(studio
       ? [
           {
             label: "Instructor",
             value: instructorId,
-            options: [{ val: "all", label: "All" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
+            options: [{ val: "all", label: "All instructors" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
             onChange: setInstructorId,
           },
         ]
@@ -219,7 +217,7 @@ export default function InstructorSchedulePage() {
           {
             label: "Location",
             value: locationId,
-            options: [{ val: "all", label: "All" }, ...accessibleLocations.map((l) => ({ val: l.id, label: l.name }))],
+            options: [{ val: "all", label: "All locations" }, ...accessibleLocations.map((l) => ({ val: l.id, label: l.name }))],
             onChange: setLocationId,
           },
         ]
@@ -256,22 +254,11 @@ export default function InstructorSchedulePage() {
     <div>
       <PageHeader
         title={studio ? "Studio schedule" : "My schedule"}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectMenu
-              ariaLabel="Whose schedule"
-              value={scope}
-              onChange={(v) => chooseScope(parseScope(v))}
-              className="w-auto max-md:hidden"
-              fitOptions
-              options={SCOPE_OPTIONS.map((o) => ({ value: o.val, label: o.label }))}
-            />
-            {addKinds.length > 0 && <AddKindButtons kinds={addKinds} armed={addMode} onArm={arm} />}
-          </div>
-        }
+        actions={addKinds.length > 0 && <AddKindButtons kinds={addKinds} armed={addMode} onArm={arm} />}
       />
+      <ScheduleFilters filters={filters} active={activeFilters} onClear={clearFilters} />
 
-      <div className="rounded-xl border border-border bg-card shadow-soft">
+      <div className="rounded-xl border border-border bg-card">
         <ScheduleToolbar
           view={view}
           heading={gridHeading(view, cursor, range.first, range.last)}
@@ -308,16 +295,14 @@ export default function InstructorSchedulePage() {
           ref={scrollBox}
           className={cn(
             "relative isolate overflow-auto",
-            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px]",
+            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px] md:max-h-[calc(100dvh-18.5rem)]",
           )}
         >
           {/* A schedule that failed to load is never drawn as an empty week. */}
           {error ? (
             <LoadFailure what={studio ? "the studio schedule" : "your schedule"} onRetry={reload} className="py-16" />
           ) : loading && !loaded && entries.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading schedule…
-            </div>
+            <ContentLoading label="Loading the schedule" />
           ) : view === "list" ? (
             <ScheduleListView
               key={range.first}

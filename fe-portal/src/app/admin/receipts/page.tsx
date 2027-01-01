@@ -8,6 +8,7 @@ import {
   Button,
   Cell,
   ColumnHead,
+  ContentLoading,
   DataTable,
   FilterBar,
   FilterSelect,
@@ -68,13 +69,7 @@ const STATUS_OPTIONS = [
 export default function ReceiptsPageRoute() {
   // `useSearchParams` needs a Suspense boundary above it.
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading receipts…
-        </div>
-      }
-    >
+    <Suspense fallback={<ContentLoading label="Loading the receipts" />}>
       <ReceiptsList />
     </Suspense>
   );
@@ -201,9 +196,7 @@ function ReceiptsList() {
 
       <TableCard>
         {loading && !result ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading receipts…
-          </div>
+          <ContentLoading label="Loading the receipts" />
         ) : error && !loading ? (
           <LoadFailure what="the receipts" onRetry={() => setAttempt((n) => n + 1)} className="py-12" />
         ) : (

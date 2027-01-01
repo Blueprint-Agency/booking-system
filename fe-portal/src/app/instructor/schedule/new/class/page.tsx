@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { Loader2, Repeat, Save } from "lucide-react";
-import { BackLink, Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import { Button, FormSection, Input, Label, namedOptions, Notice, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -59,18 +59,13 @@ export default function InstructorNewClassPage() {
     );
   return (
     <div>
-      <BackToSchedule />
-      <PageHeader title="New class" />
-      <div className="rounded-lg border border-border bg-paper p-3 text-sm text-muted">
-        {PERMISSION_REFUSED}
-      </div>
+      <PageHeader back={BACK} title="New class" />
+      <Notice tone="amber">{PERMISSION_REFUSED}</Notice>
     </div>
   );
 }
 
-function BackToSchedule() {
-  return <BackLink href="/instructor/schedule">Back to My schedule</BackLink>;
-}
+const BACK = { href: "/instructor/schedule", label: "Schedule" };
 
 function InstructorNewClassForm() {
   const router = useRouter();
@@ -237,13 +232,12 @@ function InstructorNewClassForm() {
 
   return (
     <div>
-      <BackToSchedule />
-      <PageHeader title="New class" />
+      <PageHeader back={BACK} title="New class" />
 
       {catalogError && (
-        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
+        <Notice tone="red" className="mb-4">
           Failed to load catalog: {catalogError}
-        </div>
+        </Notice>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -335,9 +329,7 @@ function InstructorNewClassForm() {
         {repeat && <SeriesDatesSection dates={series} />}
 
         {(repeat ? series.error : submitError) && (
-          <div className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-            {repeat ? series.error : submitError}
-          </div>
+          <Notice tone="red">{repeat ? series.error : submitError}</Notice>
         )}
 
         <FormActions>
@@ -348,13 +340,7 @@ function InstructorNewClassForm() {
           </Link>
           {/* With Repeat weekly on, nothing is created until the dates are previewed. */}
           <Button type="submit" disabled={repeat ? !series.canCreate : submitting}>
-            {(repeat ? series.busy === "create" : submitting) ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : repeat ? (
-              <Repeat className="h-4 w-4" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
+            {(repeat ? series.busy === "create" : submitting) && <Loader2 className="h-4 w-4 animate-spin" />}
             {createClassesLabel(repeat, series.creating)}
           </Button>
         </FormActions>

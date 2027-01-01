@@ -1,13 +1,12 @@
 "use client";
 import { use } from "react";
-import { Badge } from "@/components/ui";
+import { PageHeader, StatusTag } from "@/components/ui";
 import {
   DetailField,
-  DetailFrame,
-  DetailHeader,
   DetailSection,
   ErrorDetail,
   LoadingDetail,
+  stateLabel,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { WorkshopAttendeeList } from "@/components/workshops/workshop-attendee-list";
@@ -18,7 +17,7 @@ import { formatDate, formatTime } from "@/lib/formatters";
 import { useSessionDetail } from "@/lib/use-session-detail";
 import { fetchWorkshopAttendees } from "@/lib/workshop-attendees";
 
-const BACK: DetailBack = { href: "/instructor/schedule", label: "Back to My schedule" };
+const BACK: DetailBack = { href: "/instructor/schedule", label: "Schedule" };
 
 const readWorkshop = (api: Api, id: string) => fetchWorkshopAttendees(api, "instructor", id);
 
@@ -38,27 +37,29 @@ export default function InstructorWorkshopPage({ params }: { params: Promise<{ i
   const timezone = useStudioZone();
   const { data, firstLoad, error } = useSessionDetail({ id, read: readWorkshop, describeError: workshopError });
 
-  if (firstLoad) return <LoadingDetail back={BACK} label="workshop" />;
-  if (error || !data) return <ErrorDetail back={BACK} kind="Workshop" message={error ?? "Workshop not found."} />;
+  if (firstLoad) return <LoadingDetail back={BACK} title="Workshop" />;
+  if (error || !data) return <ErrorDetail back={BACK} title="Workshop" message={error ?? "Workshop not found."} />;
 
   const first = data.days.at(0);
   const last = data.days.at(-1);
+  const state =
+    first && last
+      ? computeEventState({ startsAt: first.starts_at, endsAt: last.ends_at, lifecycle: data.lifecycle })
+      : data.lifecycle === "cancelled"
+        ? "cancelled"
+        : "scheduled";
+  const facts = ["Workshop", first && formatDate(timezone, first.starts_at), data.days.length > 1 && `${data.days.length} days`];
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={<Badge tone="cyan">Workshop</Badge>}
-        state={
-          first && last
-            ? computeEventState({ startsAt: first.starts_at, endsAt: last.ends_at, lifecycle: data.lifecycle })
-            : data.lifecycle === "cancelled"
-              ? "cancelled"
-              : "scheduled"
-        }
+    <div>
+      <PageHeader
+        back={BACK}
         title={data.name}
-        meta={first ? [formatDate(timezone, first.starts_at), data.days.length > 1 ? `${data.days.length} days` : ""].filter(Boolean) : []}
+        tag={state === "cancelled" && <StatusTag status="cancelled" />}
+        facts={facts.filter(Boolean).join(", ")}
       />
       <DetailSection>
-        <DetailField label="Location" value={data.location ?? "—"} />
+        <DetailField label="Status" value={stateLabel(state)} />
+        <DetailField label="Location" value={data.location ?? "–"} />
         {data.days.map((d, i) => (
           <DetailField
             key={d.starts_at}
@@ -69,6 +70,6 @@ export default function InstructorWorkshopPage({ params }: { params: Promise<{ i
         ))}
       </DetailSection>
       <WorkshopAttendeeList role="instructor" attending={data.attending} attendees={data.attendees} />
-    </DetailFrame>
+    </div>
   );
 }

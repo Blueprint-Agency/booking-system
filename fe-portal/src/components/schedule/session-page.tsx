@@ -8,8 +8,8 @@ import { useSearchParams } from "next/navigation";
 import { ClientList } from "@/components/attendance/client-list";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ScanButton, ScanPanel } from "@/components/check-in/scan-panel";
-import { DetailFrame, StateBadge, type DetailBack } from "@/components/schedule/event-detail";
-import { LoadFailure, PageTitle, tabPanelProps, UnderlineTabs } from "@/components/ui";
+import type { DetailBack } from "@/components/schedule/event-detail";
+import { LoadFailure, PageHeader, StatusTag, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import type { AttendanceTable } from "@/lib/attendance-table";
 import type { StaffRole } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
@@ -24,7 +24,7 @@ export function SessionPage({
   back,
   kind,
   title,
-  badge,
+  note,
   data,
   edited = false,
   stale = false,
@@ -39,8 +39,8 @@ export function SessionPage({
   back: DetailBack;
   kind: "class" | "pt";
   title: string;
-  /** What the title does not say, such as that staff added it. */
-  badge?: ReactNode;
+  /** What the title does not say, such as that staff added it: the last of the facts under it. */
+  note?: string;
   data: {
     id: string;
     lifecycle: "active" | "cancelled";
@@ -87,24 +87,18 @@ export function SessionPage({
   const isToday = day === localDay(timezone);
   // A scan is taken on the session's own day alone.
   const scans = tab === "attendance" && isToday && !cancelled;
-  const facts = [isToday ? "Today" : formatShortDay(timezone, data.starts_at), formatTime(timezone, data.starts_at), data.instructor?.name];
+  const facts = [isToday ? "Today" : formatShortDay(timezone, data.starts_at), formatTime(timezone, data.starts_at), data.instructor?.name, note];
 
   return (
-    <DetailFrame back={back}>
-      {/* As tall with Scan as without, so the tabs stay under the pointer. */}
-      <header className="flex min-h-12 items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <PageTitle>{title}</PageTitle>
-            {badge}
-            {cancelled && <StateBadge state="cancelled" />}
-          </div>
-          <p className="text-xs font-medium text-muted md:mt-0.5 md:text-sm md:font-normal" data-testid="session-facts">
-            {facts.filter(Boolean).join(", ")}
-          </p>
-        </div>
-        {scans && <ScanButton onClick={scan.openScan} />}
-      </header>
+    <div>
+      <PageHeader
+        back={back}
+        title={title}
+        tag={cancelled && <StatusTag status="cancelled" />}
+        facts={<p data-testid="session-facts">{facts.filter(Boolean).join(", ")}</p>}
+        actions={scans && <ScanButton onClick={scan.openScan} />}
+        overTabs
+      />
       {stale && (
         <LoadFailure variant="inline" what="the page" sentence="Couldn't refresh. This may be out of date." onRetry={onChanged} className="my-2" />
       )}
@@ -145,6 +139,6 @@ export function SessionPage({
         <ScanPanel role={role} currentKey={`${kind}:${data.id}`} onScanned={onChanged} onClose={scan.closeScan} />
       )}
       {children}
-    </DetailFrame>
+    </div>
   );
 }

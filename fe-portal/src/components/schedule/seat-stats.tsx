@@ -20,7 +20,7 @@ export function Stat({
   tone?: "ink" | "warning";
 }) {
   return (
-    <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-soft">
+    <div className="min-w-0 rounded-xl border border-border bg-card p-4">
       <div className="text-xs text-muted">{label}</div>
       <div
         className={`mt-1 text-title font-semibold ${name ? "break-words" : "whitespace-nowrap tabular-nums"} ${
@@ -29,7 +29,7 @@ export function Stat({
       >
         {value}
       </div>
-      {sub && <div className="truncate text-xs text-muted">{sub}</div>}
+      {sub && <div className="break-words text-xs text-muted">{sub}</div>}
     </div>
   );
 }
@@ -71,7 +71,7 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
         sub="of attendance capacity"
         tone={seats.attending > seats.attendance_capacity ? "warning" : "ink"}
       />
-      <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-soft">
+      <div className="min-w-0 rounded-xl border border-border bg-card p-4">
         <div className="mb-2 text-xs text-muted">Seats</div>
         <div className="space-y-2">
           <SeatLine label="Online" used={seats.online_used} capacity={seats.capacity_online} />

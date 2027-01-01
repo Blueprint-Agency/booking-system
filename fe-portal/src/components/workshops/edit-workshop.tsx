@@ -46,8 +46,8 @@ export function EditWorkshop({ back }: { back: DetailBack }) {
     void load();
   }, [load]);
 
-  if (loading) return <LoadingDetail back={back} label="workshop" />;
-  if (error || !workshop) return <ErrorDetail back={back} kind="Workshop" message={error ?? "Workshop not found."} />;
+  if (loading) return <LoadingDetail back={back} title="Workshop" />;
+  if (error || !workshop) return <ErrorDetail back={back} title="Workshop" message={error ?? "Workshop not found."} />;
   return (
     <WorkshopEditor
       initial={workshop}

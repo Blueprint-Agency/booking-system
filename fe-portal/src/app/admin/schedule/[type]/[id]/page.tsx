@@ -2,8 +2,23 @@
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
-import { Ban, Loader2, Save } from "lucide-react";
-import { Badge, Button, buttonStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu, FormActions } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import {
+  Button,
+  buttonStyles,
+  confirmAction,
+  Dialog,
+  DialogFooter,
+  FormActions,
+  Input,
+  Label,
+  LoadFailure,
+  namedOptions,
+  Notice,
+  PageHeader,
+  SelectMenu,
+  StatusTag,
+} from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
@@ -70,13 +85,11 @@ import {
 import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
 import {
   DetailField,
-  DifficultyBadge,
-  DetailFrame,
-  DetailHeader,
   DetailSection,
+  DIFFICULTY_LABEL,
   ErrorDetail,
   LoadingDetail,
-  StateBadge,
+  stateLabel,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { PtSessionMembers } from "@/components/schedule/pt-session-members";
@@ -107,7 +120,7 @@ export default function SessionDetailPage({
   if (type === "class") return <ClassDetail id={id} />;
   if (type === "pt") return <PtDetail id={id} />;
   if (type === "corporate") return <CorporateDetail id={id} />;
-  return <ErrorDetail back={BACK} kind="Unknown" message="Unknown session type." />;
+  return <ErrorDetail back={BACK} title="Session" message="Unknown session type." />;
 }
 
 /* ------------------------------- Class ------------------------------- */
@@ -146,8 +159,8 @@ function ClassDetail({ id }: { id: string }) {
     changed,
   } = useSessionDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
 
-  if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
-  if (error || !data || !options) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
+  if (firstLoad) return <LoadingDetail back={BACK} title="Class" />;
+  if (error || !data || !options) return <ErrorDetail back={BACK} title="Class" message={error ?? "Class not found."} />;
 
   const state = computeEventState({
     startsAt: data.starts_at,
@@ -188,15 +201,11 @@ function ClassDetail({ id }: { id: string }) {
           )}
           {/* What the form above does not say. */}
           <DetailSection title={null}>
-            <DetailField label="Status">
-              <StateBadge state={state} />
-            </DetailField>
-            <DetailField label="Difficulty">
-              <DifficultyBadge difficulty={data.difficulty} />
-            </DetailField>
+            <DetailField label="Status" value={stateLabel(state)} />
+            <DetailField label="Difficulty" value={DIFFICULTY_LABEL[data.difficulty]} />
             <DetailField
               label="Scheduled by"
-              value={data.scheduled_by?.name ?? "—"}
+              value={data.scheduled_by?.name ?? "–"}
               sub={`on ${formatDateTime(timezone, data.created_at)}`}
             />
           </DetailSection>
@@ -413,7 +422,6 @@ function ClassEditor({
       disabled={saving}
       className="text-error hover:text-error"
     >
-      <Ban className="h-4 w-4" />
       Cancel class
     </Button>
   );
@@ -421,7 +429,7 @@ function ClassEditor({
   return (
     <section
       id="edit-class"
-      className="mt-6 scroll-mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
+      className="mt-6 scroll-mt-6 rounded-xl border border-border bg-card p-4 sm:p-5"
     >
       <h2 className="mb-4 text-base font-semibold text-ink">Edit class</h2>
       {started && (
@@ -535,23 +543,15 @@ function ClassEditor({
       {/* Ending the class is not the form's main action: on a phone it is not pinned with Save. */}
       {!disabled && cancelButton && <div className="mt-4 flex justify-end md:hidden">{cancelButton}</div>}
       {err && (
-        <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {err}
-        </p>
+        </Notice>
       )}
       {!disabled && (
-        <FormActions className="mt-4 flex-wrap">
+        <FormActions className="mt-4 flex-wrap items-center">
           {cancelButton && <div className="max-md:hidden">{cancelButton}</div>}
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={saving || cannotSave}
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
+          <Button onClick={handleSave} disabled={saving || cannotSave}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             Save changes
           </Button>
         </FormActions>
@@ -612,9 +612,9 @@ function PtDetail({ id }: { id: string }) {
     await changed();
   }
 
-  if (firstLoad) return <LoadingDetail back={BACK} label="private session" />;
+  if (firstLoad) return <LoadingDetail back={BACK} title="Private session" />;
   if (error || !data || !options)
-    return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
+    return <ErrorDetail back={BACK} title="Private session" message={error ?? "Private session not found."} />;
 
   const state = computeEventState({
     startsAt: data.starts_at,
@@ -628,19 +628,15 @@ function PtDetail({ id }: { id: string }) {
       role="admin"
       back={BACK}
       kind="pt"
-      title={`Private session · ${typeLabel}`}
-      badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
+      title={`Private session, ${typeLabel}`}
+      note={isManual(data) ? "added by staff" : undefined}
       data={data}
       edited={edited}
       stale={stale}
       onChanged={changed}
       details={
         <div className={DETAILS}>
-          {actionError && (
-            <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-              {actionError}
-            </p>
-          )}
+          {actionError && <Notice tone="red">{actionError}</Notice>}
           <PtEditor data={data} instructors={options.instructors} rooms={options.rooms} onSaved={changed} onEdited={setEdited} />
           <PtSessionMembers role="admin" data={data} onChanged={changed} />
           {/* What the form above does not say. */}
@@ -649,15 +645,12 @@ function PtDetail({ id }: { id: string }) {
             action={
               canCancelSession(data) && (
                 <Button type="button" variant="ghost" size="sm" onClick={handleCancelPt} className="text-error hover:text-error">
-                  <Ban className="h-4 w-4" />
                   Cancel session
                 </Button>
               )
             }
           >
-            <DetailField label="Status">
-              <StateBadge state={state} />
-            </DetailField>
+            <DetailField label="Status" value={stateLabel(state)} />
             <DetailField label="Format" value={typeLabel} />
           </DetailSection>
         </div>
@@ -816,7 +809,7 @@ function PtEditor({
   }
 
   return (
-    <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="mt-6 rounded-xl border border-border bg-card p-4 sm:p-5">
       {unsaved.dialog}
       <h2 className="mb-4 text-base font-semibold text-ink">Edit private session</h2>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -924,22 +917,14 @@ function PtEditor({
         </div>
       </div>
       {err && (
-        <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {err}
-        </p>
+        </Notice>
       )}
       {!disabled && (
         <FormActions className="mt-4">
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={saving || !mainInstructorId || !locationId || !roomId}
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
+          <Button onClick={handleSave} disabled={saving || !mainInstructorId || !locationId || !roomId}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             Save changes
           </Button>
         </FormActions>
@@ -1005,10 +990,10 @@ function CorporateDetail({ id }: { id: string }) {
     }
   }
 
-  if (loading) return <LoadingDetail back={BACK} label="corporate session" />;
+  if (loading) return <LoadingDetail back={BACK} title="Corporate session" />;
   if (error || !data)
     return (
-      <ErrorDetail back={BACK} kind="Corporate session" message={error ?? "Corporate session not found."} />
+      <ErrorDetail back={BACK} title="Corporate session" message={error ?? "Corporate session not found."} />
     );
 
   const state = computeEventState({
@@ -1021,24 +1006,24 @@ function CorporateDetail({ id }: { id: string }) {
   const locationName =
     (data.location_id
       ? accessibleLocations.find((l) => l.id === data.location_id)?.name
-      : data.location_text) ?? "—";
-  const roomName = data.room_id ? rooms.find((r) => r.id === data.room_id)?.name ?? "—" : "—";
-  const meta = [
+      : data.location_text) ?? "–";
+  const roomName = data.room_id ? rooms.find((r) => r.id === data.room_id)?.name ?? "–" : "–";
+  const supporting = data.supporting_instructor_ids.map((sid) => instructors.find((i) => i.id === sid)?.name ?? "Unknown");
+  const facts = [
+    pkg && "Corporate session",
     formatDate(timezone, data.starts_at),
     `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`,
     mainName,
-    locationName,
-    roomName,
-  ].filter((x): x is string => Boolean(x));
+  ];
 
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={<Badge tone="neutral">Corporate</Badge>}
-        state={state}
+    <div>
+      <PageHeader
+        back={BACK}
         title={pkg?.name ?? "Corporate session"}
-        meta={meta}
-        action={
+        tag={state === "cancelled" && <StatusTag status="cancelled" />}
+        facts={facts.filter(Boolean).join(", ")}
+        actions={
           pkg && (
             <Link
               href={`/admin/packages/corporate/${pkg.id}/edit`}
@@ -1058,32 +1043,19 @@ function CorporateDetail({ id }: { id: string }) {
           className="mb-3"
         />
       )}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Customer" value={data.client_name} name />
-        <Stat
-          label="Supporting instructors"
-          value={
-            data.supporting_instructor_ids.length === 0
-              ? "—"
-              : String(data.supporting_instructor_ids.length)
-          }
-          sub={
-            data.supporting_instructor_ids.length > 0
-              ? data.supporting_instructor_ids
-                  .map((sid) => instructors.find((i) => i.id === sid)?.name ?? "Unknown")
-                  .join(", ")
-              : undefined
-          }
-        />
-        <Stat label="Room" value={roomName} sub={locationName} name />
-      </div>
+      <DetailSection title={null}>
+        <DetailField label="Customer" value={data.client_name} />
+        <DetailField label="Status" value={stateLabel(state)} />
+        <DetailField label="Room" value={roomName} sub={locationName} />
+        <DetailField label="Supporting instructors" value={supporting.join(", ") || "–"} />
+      </DetailSection>
       <CorporateEditor
         session={data}
         instructors={instructors}
         rooms={rooms}
         onSaved={load}
       />
-    </DetailFrame>
+    </div>
   );
 }
 
@@ -1197,7 +1169,12 @@ function CorporateEditor({
 
   async function handleCancel() {
     if (!api) return;
-    if (!confirm("Cancel this corporate session?")) return;
+    const agreed = await confirmAction({
+      title: "Cancel this corporate session?",
+      body: `${session.client_name}, ${formatDate(timezone, session.starts_at)}`,
+      action: "Cancel session",
+    });
+    if (!agreed) return;
     setCancelBusy(true);
     setErr(null);
     try {
@@ -1211,10 +1188,10 @@ function CorporateEditor({
   }
 
   return (
-    <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
       {unsaved.dialog}
       <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-ink">Session</h2>
+        <h2 className="text-base font-semibold text-ink">Edit session</h2>
         {!cancelled && (
           <Button
             type="button"
@@ -1224,11 +1201,7 @@ function CorporateEditor({
             disabled={cancelBusy || saving}
             className="text-error hover:text-error"
           >
-            {cancelBusy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Ban className="h-4 w-4" />
-            )}
+            {cancelBusy && <Loader2 className="h-4 w-4 animate-spin" />}
             Cancel session
           </Button>
         )}
@@ -1262,7 +1235,7 @@ function CorporateEditor({
               return (
                 <span
                   key={sid}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-ink"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-paper px-3 text-sm text-ink"
                 >
                   {name}
                   <button
@@ -1345,24 +1318,17 @@ function CorporateEditor({
         </div>
       </div>
       {err && (
-        <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {err}
-        </p>
+        </Notice>
       )}
       {!cancelled && (
         <FormActions className="mt-4">
           <Button
-            size="sm"
             onClick={handleSave}
-            disabled={
-              saving || !clientName.trim() || !mainInstructorId || !locationId || !roomId
-            }
+            disabled={saving || !clientName.trim() || !mainInstructorId || !locationId || !roomId}
           >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             Save changes
           </Button>
         </FormActions>
