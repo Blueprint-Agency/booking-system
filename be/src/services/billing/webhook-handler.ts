@@ -727,9 +727,10 @@ export function deliverPaynowPayment(
 }
 
 /**
- * The same, for a package, a workshop place or a Cross-Location Add-On staff add
- * from the member's page having taken the money themselves
- * (`packages/staff-sale.ts`, `workshops/staff-sale.ts`, `packages/adjust.ts`): `method` is how they say it was paid, null where they
+ * The same, for a package, a workshop place, Merch or a Cross-Location Add-On
+ * staff add from the member's page having taken the money themselves
+ * (`packages/staff-sale.ts`, `workshops/staff-sale.ts`, `catalog/merch-staff-sale.ts`,
+ * `packages/adjust.ts`): `method` is how they say it was paid, null where they
  * did not. Runs in the caller's transaction, and a refused grant throws, as above.
  */
 export function deliverStaffSale(
@@ -989,6 +990,8 @@ async function deliver(
       if (!(await settleAndMayGrant(tenantId, purchase, paymentIntentId, source, at, retry))) return
 
       await recordMerchOrder({
+        // One staff sold takes its Purchase's id (`catalog/merch-staff-sale.ts`).
+        id: source.provider === 'manual' ? purchase.id : undefined,
         tenantId,
         clientId,
         merchId,
