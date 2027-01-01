@@ -277,7 +277,7 @@ function NewClassForm() {
     <div>
       <Link
         href={after.href}
-        className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
+        className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> {fromClassPass ? "Back to ClassPass" : "Back to Schedule"}
       </Link>
@@ -350,8 +350,9 @@ function NewClassForm() {
         </FormSection>
 
         <FormSection title="When" aside={<RepeatWeeklySwitch checked={repeat} onChange={setRepeat} />}>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
+          {/* The date takes its own row on a phone; the two times pair up under it. */}
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <div className="col-span-2 space-y-1.5 sm:col-span-1">
               <Label htmlFor="d">{repeat ? "First date" : "Date"}</Label>
               <Input
                 id="d"

@@ -283,7 +283,7 @@ function DismissButton({ onClick }: { onClick: () => void }) {
       type="button"
       onClick={onClick}
       aria-label="Dismiss"
-      className="-m-1 shrink-0 rounded p-2 text-muted hover:bg-warm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="-m-1 inline-flex shrink-0 items-center justify-center rounded p-2 text-muted hover:bg-warm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <X className="h-4 w-4" />
     </button>

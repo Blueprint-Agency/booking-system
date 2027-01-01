@@ -237,7 +237,7 @@ export function QrScanner({ onToken }: { onToken: (token: string) => void }) {
                 {state.kind === "failed" ? (
                   <span className="text-error">{state.message}</span>
                 ) : (
-                  "Start the camera, then hold a member's QR code in the frame."
+                  "Hold a member's QR code in the frame."
                 )}
               </>
             )}

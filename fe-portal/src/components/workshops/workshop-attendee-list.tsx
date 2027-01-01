@@ -39,11 +39,11 @@ export function WorkshopAttendeeList({
                 <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
                 <div className="min-w-0 flex-1">
                   {role === "admin" ? (
-                    <Link href={`/admin/customers/${a.client.id}`} className="block truncate text-ink hover:text-accent">
+                    <Link href={`/admin/customers/${a.client.id}`} className="flex items-center wrap-anywhere text-ink hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate">
                       {a.client.name}
                     </Link>
                   ) : (
-                    <span className="block truncate text-ink">{a.client.name}</span>
+                    <span className="block break-words text-ink sm:truncate">{a.client.name}</span>
                   )}
                   <div className="break-words text-xs text-muted">{attendeeLine(a)}</div>
                 </div>

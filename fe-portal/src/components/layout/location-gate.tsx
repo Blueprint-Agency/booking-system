@@ -25,11 +25,7 @@ export function LocationGate({ children }: { children: React.ReactNode }) {
       <div className={`flex ${FILL} items-center justify-center p-6`}>
         <div className="max-w-lg rounded-2xl border border-border bg-card p-8 shadow-soft">
           <MapPin className="mb-4 h-8 w-8 text-accent" />
-          <h2 className="mb-2 text-lg font-semibold text-ink">Add your first location</h2>
-          <p className="mb-6 text-sm text-muted">
-            Workspace-level features (Schedule, Workshops, Attendance) need at least
-            one studio location. Add one to start configuring the rest of the system.
-          </p>
+          <h2 className="mb-6 text-lg font-semibold text-ink">Add your first location</h2>
           <Button onClick={() => setOpen(true)}>Add location</Button>
           {open && (
             <LocationFormDialog

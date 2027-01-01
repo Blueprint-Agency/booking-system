@@ -116,7 +116,7 @@ function DismissedRow({
     <li className="px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-ink">{who}</p>
+          <p className="break-words font-medium text-ink sm:truncate">{who}</p>
           {what && <p className="text-sm text-muted">{what}</p>}
           <p className="text-xs text-muted">
             Dismissed{item.dismissed_by && ` by ${item.dismissed_by}`}

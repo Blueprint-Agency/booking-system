@@ -32,7 +32,7 @@ function Notice({ title, body, showSignIn }: { title: string; body: React.ReactN
       {showSignIn && (
         <Link
           href="/login"
-          className="mt-4 inline-block rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-deep"
+          className="mt-4 inline-flex items-center pointer-coarse:min-h-tap rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-deep"
         >
           Go to sign in
         </Link>

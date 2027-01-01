@@ -28,7 +28,7 @@ export function DeskLink({
   return (
     <Link
       href={deskHref(`/${role}/check-in`, { date, session, location: role === "admin" ? locationId : null })}
-      className="inline-flex min-h-10 items-center text-xs font-medium text-accent hover:underline sm:min-h-0"
+      className="inline-flex min-h-10 items-center text-xs font-medium text-accent hover:underline sm:min-h-0 pointer-coarse:min-h-tap"
       data-testid="open-in-check-in"
     >
       Open attendance

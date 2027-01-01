@@ -62,7 +62,7 @@ export function ToDoGroup({
           key={link.href}
           href={link.href}
           onClick={() => actions.onFollow(link.href)}
-          className="flex min-h-11 items-center px-4 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+          className="flex min-h-11 pointer-coarse:min-h-tap items-center px-4 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
           {seeAllText(link, group.see_all.length)}
         </Link>

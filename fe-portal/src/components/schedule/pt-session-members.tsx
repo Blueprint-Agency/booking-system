@@ -135,7 +135,7 @@ export function PtSessionMembers({
             <li key={cl.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 text-sm">
               <div className="min-w-0 flex-1">
                 {role === "admin" ? (
-                  <Link href={`/admin/customers/${cl.id}`} className="text-ink hover:text-accent">
+                  <Link href={`/admin/customers/${cl.id}`} className="tap-area text-ink hover:text-accent">
                     {cl.name}
                   </Link>
                 ) : (
