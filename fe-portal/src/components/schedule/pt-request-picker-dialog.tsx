@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Dialog, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import { Button, ContentLoading, Dialog, LoadFailure, Pagination, usePaged } from "@/components/ui";
 import { rowsOf } from "@/lib/failed-read";
 import { useRead } from "@/lib/use-read";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -103,7 +103,7 @@ export function PtRequestPickerDialog({
       dirty={false}
     >
       {loading ? (
-        <p className="px-1 py-4 text-sm text-muted">Loading…</p>
+        <ContentLoading label="Loading the pending PT requests" className="min-h-24" />
       ) : failed ? (
         <div className="space-y-3">
           <LoadFailure what="the pending PT requests" onRetry={retry} className="py-4" />
@@ -131,19 +131,20 @@ export function PtRequestPickerDialog({
           <ul className="divide-y divide-border">
             {visible.map((r) => {
               const first = r.slots[0];
+              const asked = [
+                `${sessionTypeLabel(r.session_type)}, ${ptClassTypeName(r.class_type)}`,
+                namesLocation && r.location.name,
+              ];
               return (
                 <li key={r.id}>
                   <button
                     type="button"
                     onClick={() => setPicked(r)}
-                    className="block w-full px-3 py-2 text-left hover:bg-paper"
+                    className="block w-full px-3 py-2.5 text-left hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                   >
-                    <div className="text-sm font-medium text-ink">{r.client.name}</div>
-                    <div className="text-xs text-muted">
-                      {namesLocation && `${r.location.name} · `}
-                      {sessionTypeLabel(r.session_type)} · {ptClassTypeName(r.class_type)}
-                      {first ? ` · ${ptSlotLabel(timezone, first)}` : ""}
-                    </div>
+                    <div className="break-words text-sm font-semibold text-ink">{r.client.name}</div>
+                    <div className="text-xs text-muted">{asked.filter(Boolean).join(", ")}</div>
+                    {first && <div className="text-xs text-muted">{ptSlotLabel(timezone, first)}</div>}
                   </button>
                 </li>
               );

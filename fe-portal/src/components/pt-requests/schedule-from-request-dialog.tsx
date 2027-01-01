@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
+import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
@@ -134,6 +134,7 @@ export function ScheduleFromRequestDialog({
   // Partner must be a member before a 2on1 can be scheduled (BE enforces too).
   const partnerBlocked =
     currentRequest.session_type === "2on1" && !currentRequest.co_client?.clientId;
+  const partnerNamed = currentRequest.co_client?.name ?? currentRequest.co_client?.email;
 
   useEffect(() => {
     setLinkedRequest(null);
@@ -304,27 +305,31 @@ export function ScheduleFromRequestDialog({
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         {partnerBlocked && (
-          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink">
-            <p>
-              Partner ({currentRequest.co_client?.name ?? currentRequest.co_client?.email ?? "—"}) is
-              not linked to a member account yet.
+          <div className="space-y-2">
+            <Notice tone="amber">
+              The partner{partnerNamed ? `, ${partnerNamed},` : ""} isn’t linked to a member account yet.
               {!isAdmin && " Ask an admin to link their account before this can be scheduled."}
-            </p>
+            </Notice>
             {isAdmin && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                type="email"
-                value={partnerEmail}
-                onChange={(e) => setPartnerEmail(e.target.value)}
-                placeholder="partner@email.com"
-              />
-              <Button type="button" onClick={handleLinkPartner} disabled={partnerLinking}>
-                {partnerLinking && <Loader2 className="h-4 w-4 animate-spin" />}
-                {partnerLinking ? "Linking…" : "Link partner"}
-              </Button>
-            </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  type="email"
+                  aria-label="Partner’s account email"
+                  value={partnerEmail}
+                  onChange={(e) => setPartnerEmail(e.target.value)}
+                  placeholder="partner@email.com"
+                />
+                <Button type="button" variant="secondary" onClick={handleLinkPartner} disabled={partnerLinking}>
+                  {partnerLinking && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {partnerLinking ? "Linking…" : "Link partner"}
+                </Button>
+              </div>
             )}
-            {partnerLinkError && <p className="text-error">{partnerLinkError}</p>}
+            {partnerLinkError && (
+              <p role="alert" className="text-sm text-error">
+                {partnerLinkError}
+              </p>
+            )}
           </div>
         )}
         {currentRequest.slots.length > 0 && (
@@ -456,11 +461,7 @@ export function ScheduleFromRequestDialog({
         {offProposal && (
           <ScheduleNoteField id="pt-schedule-note" value={note} onChange={setNote} disabled={saving} />
         )}
-        {err && (
-          <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-            {err}
-          </p>
-        )}
+        {err && <Notice tone="red">{err}</Notice>}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving || partnerLinking}>
             Cancel
