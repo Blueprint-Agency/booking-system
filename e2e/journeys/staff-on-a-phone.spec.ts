@@ -25,6 +25,8 @@ const ADMIN_PAGES = [
   'receipts',
   'classes',
   'private-sessions',
+  'workshops',
+  'workshops/new',
   'packages/corporate',
   'merch',
   'packages/promo-codes',
