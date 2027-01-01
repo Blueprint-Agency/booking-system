@@ -30,7 +30,10 @@ Locations are workspaces. Surfaces are partitioned as follows:
 ### Location switcher
 
 - An admin's `<WorkspaceSwitcher />` lists the studio's active locations. It is at the top of the sidebar, **directly above the pages it filters**, with the studio-wide pages under a divider: where it sits is what says which pages it changes. In the icon rail it is a pin that opens the same list.
-- Below `lg` the sidebar is a drawer, so the switcher is in the top bar instead, and **only on the pages that follow it** (`followsLocation` in `nav-items.ts`: Schedule, Check-in, PT Requests, ClassPass, Rooms). Every other page shows the studio's mark there.
+- Below `lg` the sidebar is a drawer, and the switcher is in two places:
+  - **In the drawer**, above the pages it filters as on desktop, so the location can be changed from any page. Picking one there leaves the drawer open, to go on to a page; the counts beside the pages follow it. Escape closes the list before the drawer, and Add and Manage locations open over the drawer and return to it.
+  - **In the top bar, only on the pages that follow it** (`followsLocation` in `nav-items.ts`: Schedule, Check-in, PT Requests, ClassPass, Rooms), where it says whose page this is with the drawer closed. Every other page shows the studio's mark there.
+- It is a dropdown with a single location too: Add and Manage locations are in it, and nowhere else in the menu.
 - **An instructor has no switcher.** Their schedule and check-in have always covered every location; their PT Requests do too, each row naming its location when the studio has more than one, and their counts are studio-wide to match.
 - The sidebar has **no "Locations" entry**: locations are managed from this list's "Manage locations".
 - The active location is global state, persisted in localStorage under `rt.activeLocationId`. All workspace-scoped pages (Schedule, Rooms, Check-in, PT Requests) read it directly — there are **no per-page LocationFilterChips** and **no CheckinLocationPill**.
