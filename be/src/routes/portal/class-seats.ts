@@ -5,6 +5,8 @@ import {
   type BookClassResult,
   type MemberPackagesForClass,
 } from '../../services/bookings/book'
+import type { ClassMemberMatch } from '../../services/bookings/class-members'
+import { publicObjectUrl } from '../../lib/r2'
 import type { ClassDetail } from '../../services/schedule/detail'
 import type { ScheduleEntryRow } from '../../services/schedule/timetable'
 import { rosterPackageJson } from '../../services/bookings/roster-member'
@@ -49,6 +51,31 @@ export function staffPackagesJson(res: MemberPackagesForClass) {
   return {
     default_client_package_id: res.defaultPayerId,
     packages: res.packages.map(serializeMemberPackageForClass),
+  }
+}
+
+/** `GET …/schedule/classes/:id/members?q=`: part of a name, email or phone. */
+export const classMembersQuery = z.object({ q: z.string().trim().min(1).max(100) })
+
+/**
+ * Add member's search results. A phone is the Admin's alone. An email is nobody's:
+ * a member only it found says `matched_by: 'email'`.
+ */
+export function classMembersJson(res: { members: ClassMemberMatch[]; more: boolean }, opts: { admin: boolean }) {
+  return {
+    members: res.members.map(m => ({
+      id: m.id,
+      name: m.name,
+      photo_url: publicObjectUrl(m.photoR2Key),
+      ...(opts.admin ? { phone: m.phone } : {}),
+      matched_by: m.matchedBy,
+      on_class: m.onClass,
+      // What would pay if nobody picks, and how many could.
+      package: m.package && serializeMemberPackageForClass(m.package),
+      eligible_packages: m.eligible,
+      reason: m.reason,
+    })),
+    more: res.more,
   }
 }
 

@@ -29,7 +29,14 @@ import { countSeats, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
 import { debitCredits, withPackageHolds } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
-import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
+import { isActivated, isDormant } from '../packages/validity'
+import {
+  classifyPackages,
+  refusalOf,
+  selectPackage,
+  type CandidatePackage,
+  type SelectionRefusal,
+} from '../packages/selection'
 import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
 import { clashError, lockMemberTime, memberClash, type HeldWindow } from './member-time'
 import { readClassRule } from '../schedule/package-rules'
@@ -382,7 +389,7 @@ async function waitClassPass(
 }
 
 /** An instructor reaches their own classes only — the same rule as check-in. */
-function assertStaffReaches(cls: { mainInstructorId: string }, role: SeatRole, actorStaffId?: string) {
+export function assertStaffReaches(cls: { mainInstructorId: string }, role: SeatRole, actorStaffId?: string) {
   if (role === 'instructor' && cls.mainInstructorId !== actorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This class is not one you are teaching.' })
   }
@@ -494,15 +501,26 @@ export function serializePaidWith(p: PaidWith | null) {
  * about to spend one: the rows are then held before whether each is being
  * refunded is read.
  */
-export async function candidatePackages(
+export function candidatePackages(
   reader: Tx | typeof db,
   tenantId: string,
   clientId: string,
   opts: { lock?: boolean } = {},
 ) {
+  return candidatePackagesOf(reader, tenantId, [clientId], opts)
+}
+
+/** `candidatePackages` of several members in one read, each row saying whose it is. */
+async function candidatePackagesOf(
+  reader: Tx | typeof db,
+  tenantId: string,
+  clientIds: readonly string[],
+  opts: { lock?: boolean } = {},
+) {
   const query = reader
     .select({
       id: clientPackages.id,
+      clientId: clientPackages.clientId,
       kind: clientPackages.kind,
       sourceClassPackageId: clientPackages.sourceClassPackageId,
       // A held package belongs to the Entity of the catalogue package it was
@@ -524,7 +542,7 @@ export async function candidatePackages(
         // The credit-isolation rule, at the one place credits are chosen to be
         // spent: a plan sold by another studio is not a candidate here.
         eq(clientPackages.tenantId, tenantId),
-        eq(clientPackages.clientId, clientId),
+        inArray(clientPackages.clientId, [...clientIds]),
         eq(clientPackages.active, true),
       ),
     )
@@ -763,12 +781,19 @@ export interface MemberPackagesForClass {
   packages: MemberPackageForClass[]
   /** The first Eligible package — what pays when nobody picks. */
   defaultPayerId: string | null
+  /** With nothing Eligible, what a booking would be refused with; null otherwise. */
+  refusal: SelectionRefusal | null
+  /**
+   * Whether the member holds any live package, one that pays for no class at all
+   * (a PT package, another Entity's) included: `packages` leaves those out.
+   */
+  holdsAny: boolean
 }
 
 type BookableClass = NonNullable<Awaited<ReturnType<typeof readBookableClass>>>
 
 /** A class as the package reads need it; null unless it is still running. */
-async function readBookableClass(tenantId: string, classId: string) {
+export async function readBookableClass(tenantId: string, classId: string) {
   const [cls] = await db
     .select({
       id: classes.id,
@@ -788,8 +813,17 @@ async function readBookableClass(tenantId: string, classId: string) {
 }
 
 async function classifyForClass(tenantId: string, clientId: string, cls: BookableClass): Promise<MemberPackagesForClass> {
+  return (await classifyMembersForClass(tenantId, [clientId], cls)).get(clientId)!
+}
+
+/** The same read for several members at once, in as many queries as for one. Every id given has an answer. */
+export async function classifyMembersForClass(
+  tenantId: string,
+  clientIds: readonly string[],
+  cls: BookableClass,
+): Promise<Map<string, MemberPackagesForClass>> {
   const now = clockNow()
-  const pkgs = await candidatePackages(db, tenantId, clientId)
+  const pkgs = await candidatePackagesOf(db, tenantId, clientIds)
   const locationIds = [...new Set(pkgs.flatMap(p => (p.locationId ? [p.locationId] : [])))]
   const locationNames = new Map(
     locationIds.length === 0
@@ -802,31 +836,41 @@ async function classifyForClass(tenantId: string, clientId: string, cls: Bookabl
         ).map(l => [l.id, l.name] as const),
   )
 
-  const classified = classifyPackages({
-    packages: pkgs,
-    classLocationId: cls.locationId,
-    classStartsAt: cls.startsAt,
-    creditCost: cls.creditCost,
-    classEntityId: cls.entityId,
-    rule: await readClassRule(db, tenantId, cls),
-    now,
-  })
-  const packages = classified.map(({ pkg, running, reason, activateUntil }) => {
-    const p = pkgs.find(x => x.id === pkg.id)!
+  const rule = await readClassRule(db, tenantId, cls)
+  const forMember = (held: typeof pkgs): MemberPackagesForClass => {
+    const classified = classifyPackages({
+      packages: held,
+      classLocationId: cls.locationId,
+      classStartsAt: cls.startsAt,
+      creditCost: cls.creditCost,
+      classEntityId: cls.entityId,
+      rule,
+      now,
+    })
+    const packages = classified.map(({ pkg, running, reason, activateUntil }) => {
+      const p = held.find(x => x.id === pkg.id)!
+      return {
+        id: p.id,
+        name: packageDisplayName(p.kind, p.catalogueName),
+        kind: p.kind,
+        running,
+        remaining: p.kind === 'unlimited' ? null : p.creditsOrSessionsRemaining,
+        expiresAt: p.expiresAt,
+        activationEndIfPicked: activateUntil,
+        location: p.locationId ? { id: p.locationId, name: locationNames.get(p.locationId) ?? 'another studio' } : null,
+        eligible: reason === null,
+        reason,
+      }
+    })
+    const defaultPayerId = packages.find(p => p.eligible)?.id ?? null
     return {
-      id: p.id,
-      name: packageDisplayName(p.kind, p.catalogueName),
-      kind: p.kind,
-      running,
-      remaining: p.kind === 'unlimited' ? null : p.creditsOrSessionsRemaining,
-      expiresAt: p.expiresAt,
-      activationEndIfPicked: activateUntil,
-      location: p.locationId ? { id: p.locationId, name: locationNames.get(p.locationId) ?? 'another studio' } : null,
-      eligible: reason === null,
-      reason,
+      packages,
+      defaultPayerId,
+      refusal: defaultPayerId ? null : refusalOf(classified),
+      holdsAny: held.some(p => isDormant(p) || isActivated(p, now)),
     }
-  })
-  return { packages, defaultPayerId: packages.find(p => p.eligible)?.id ?? null }
+  }
+  return new Map(clientIds.map(id => [id, forMember(pkgs.filter(p => p.clientId === id))]))
 }
 
 /** One classified package as the member's Book sheet and the staff roster both read it. */
