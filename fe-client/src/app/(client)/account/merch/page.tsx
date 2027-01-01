@@ -21,8 +21,10 @@ interface ApiMerchOrder {
   title: string;
   amount_sgd: string;
   purchased_at: string;
-  /** The studio gave the money back, so there is nothing left to collect. */
+  /** The sale was refunded, or a gift taken back, so there is nothing left to collect. */
   refunded: boolean;
+  /** The studio gave it free. Absent from a server not yet redeployed. */
+  gift?: boolean;
 }
 
 export default function AccountMerchPage() {
@@ -96,7 +98,8 @@ export default function AccountMerchPage() {
                   {order.refunded && (
                     <>
                       {" · "}
-                      <span className="font-semibold text-error">Refunded</span>
+                      {/* A gift taken back returned no money, so it is not called refunded. */}
+                      <span className="font-semibold text-error">{order.gift ? "Cancelled by the studio" : "Refunded"}</span>
                     </>
                   )}
                 </p>

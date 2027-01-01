@@ -466,10 +466,10 @@ export async function sendPurchaseRefundedEmail(tenantId: string, purchaseId: st
         amount_refunded: amountPaid(
           toSgd(toCents(row.totalSgd) - partsReturnedCents(await paymentsForPurchase(tenantId, purchaseId))),
         ),
-        // A workshop place given free is the one S$0 sale a Refund takes back here: no money, so no word of it.
+        // A workshop place or Merch given free are the S$0 sales a Refund takes back here: no money, so no word of it.
         refund_line: toCents(row.totalSgd) === 0 ? '' : 'Your payment has been refunded in full.',
         cancelled_line: ended,
-        given: row.kind === 'workshop' ? 'workshop place' : '',
+        given: row.kind === 'workshop' ? 'workshop place' : row.kind === 'merch' ? 'item' : '',
       },
     })
   } catch (err) {

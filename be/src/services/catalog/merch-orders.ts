@@ -19,6 +19,7 @@ import {
   saleDescription,
   type CheckoutQuote,
 } from '../billing/checkout-session'
+import { isGift } from '../billing/gift-sale'
 import { openSettledPurchase } from '../billing/purchases'
 import type { BillingAddress } from '../billing-details/billing-details'
 import { saleLine } from '../billing/purchase-lines'
@@ -109,6 +110,8 @@ export async function beginMerchCheckout(input: {
  * one must not double-charge the history.
  */
 export async function recordMerchOrder(input: {
+  /** The Purchase's id, on a sale staff added (`merch-staff-sale.ts`). Made here otherwise. */
+  id?: string
   tenantId: string
   clientId: string
   merchId: string | null
@@ -121,6 +124,7 @@ export async function recordMerchOrder(input: {
   const [inserted] = await db
     .insert(merchOrders)
     .values({
+      id: input.id,
       tenantId: input.tenantId,
       clientId: input.clientId,
       merchId: input.merchId,
@@ -149,8 +153,11 @@ export async function recordMerchOrder(input: {
   return existing!
 }
 
-/** `refunded`: the sale's money went back, so there is nothing to collect. A free item has no payment and is never refunded. */
-type MerchOrderView = MerchOrderRow & { refunded: boolean }
+/**
+ * `refunded`: the sale was refunded or, a `gift`, taken back, so there is nothing
+ * to collect. A free item the member ordered has no payment and is never refunded.
+ */
+type MerchOrderView = MerchOrderRow & { refunded: boolean; gift: boolean }
 
 export async function listMerchOrders(
   tenantId: string,
@@ -160,6 +167,7 @@ export async function listMerchOrders(
     .select({
       ...getTableColumns(merchOrders),
       refunded: sql<boolean>`coalesce(${purchases.status} = 'refunded', false)`,
+      gift: isGift,
     })
     .from(merchOrders)
     .leftJoin(
@@ -169,9 +177,14 @@ export async function listMerchOrders(
         eq(stripePayments.paymentIntentId, merchOrders.stripePaymentIntentId),
       ),
     )
+    // Its sale: the one its payment is for, or, with none, the one of its own id
+    // that a gift staff added has.
     .leftJoin(
       purchases,
-      and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, stripePayments.purchaseId)),
+      and(
+        eq(purchases.tenantId, merchOrders.tenantId),
+        eq(purchases.id, sql`coalesce(${stripePayments.purchaseId}, ${merchOrders.id})`),
+      ),
     )
     .where(and(eq(merchOrders.tenantId, tenantId), eq(merchOrders.clientId, clientId)))
     .orderBy(desc(merchOrders.createdAt))
@@ -185,5 +198,6 @@ export function serializeMerchOrder(row: MerchOrderView) {
     amount_sgd: row.amountSgd,
     purchased_at: row.createdAt,
     refunded: row.refunded,
+    gift: row.gift,
   }
 }

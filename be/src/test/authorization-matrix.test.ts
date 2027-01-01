@@ -19,8 +19,8 @@ const THROWAWAY_SLUG = `matrix-${run}`
 
 /**
  * The authorization matrix: every `/me`, `/public` and `/platform` route
- * the app has, and the portal's admin Receipts routes, called as every
- * kind of caller, each answered by its gate as declared below.
+ * the app has, and the portal's surfaces named in `UNDER_THE_MATRIX`, called as
+ * every kind of caller, each answered by its gate as declared below.
  *
  * The routes come from the app's own route table, never from a list kept here,
  * so a route added without an expectation fails the first test, and an
@@ -310,6 +310,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
   // Resending a Receipt and exporting the list.
   'POST /api/v1/portal/admin/receipts/:id/resend': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/receipts/export.csv': { gate: STUDIO_ADMIN },
+  // Selling Merch from a customer's page: it records money the studio took.
+  'POST /api/v1/portal/admin/clients/:id/merch-orders': { gate: STUDIO_ADMIN },
   // The ClassPass page: the studio's ClassPass address and its switch, admins only.
   'GET /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN },
   'PATCH /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN, probe: { body: { enabled: false } } },
@@ -440,7 +442,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
 const UNDER_THE_MATRIX =
-  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/bookings|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/clients\/:id\/merch-orders|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/bookings|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {

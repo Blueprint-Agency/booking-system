@@ -135,7 +135,8 @@ export const merch = pgTable(
  * renamed, repriced or deleted afterwards and the member's history still reads
  * as what they actually bought. `merch_id` goes null on delete for the same
  * reason. A free item (price 0) is granted without the payment provider, so the
- * intent is nullable.
+ * intent is nullable. A row staff sold (`services/catalog/merch-staff-sale.ts`)
+ * takes its Purchase's id, which is how a gift, with no payment, finds its sale.
  */
 export const merchOrders = pgTable(
   'merch_orders',
