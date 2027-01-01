@@ -12,6 +12,8 @@
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
 import type { AttendanceTable } from "@/lib/attendance-table";
+import { formatDate, formatTime } from "@/lib/formatters";
+import type { RosterPackage } from "@/lib/roster-package";
 
 /** Which mount of the surface the page talks to. */
 export type CheckInAudience = "admin" | "instructor";
@@ -60,6 +62,34 @@ export interface ScanResult {
     starts_at: string;
     location: { id: string; name: string } | null;
   };
+  /** The package that paid, on the scan that marked them. Optional: a server not yet redeployed does not send it. */
+  package?: RosterPackage | null;
+}
+
+/**
+ * The line under a scan's headline: the session and its time, then the package
+ * that paid and when it ends. The Location is named where the studio has more
+ * than one, since a code can find a session at another.
+ */
+export function scanDetail(timezone: string, res: ScanResult, { showLocation }: { showLocation: boolean }): string {
+  const session = [
+    res.session.name,
+    formatTime(timezone, res.session.starts_at),
+    showLocation ? res.session.location?.name : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  if (!res.package) return session;
+  const { name, expires_at } = res.package;
+  const expires = expires_at ? `, expires ${formatDate(timezone, expires_at, "d MMM yyyy")}` : "";
+  return `${session}. ${name}${expires}`;
+}
+
+/** A refused scan's headline: by name when the server said whose booking it was. */
+export function notMarkedTitle(err: unknown): string {
+  const body = err instanceof ApiError ? (err.body as { member?: { name?: unknown } } | null) : null;
+  const name = body?.member?.name;
+  return typeof name === "string" && name ? `${name} was not marked` : "Not marked attended";
 }
 
 export const checkInBase = (audience: CheckInAudience) => `/portal/${audience}/check-in`;

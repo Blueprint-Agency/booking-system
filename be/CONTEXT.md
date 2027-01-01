@@ -524,7 +524,7 @@ _Avoid_: roster sync, roster import
 ### Check-in
 
 **Check-in**:
-Marking a member `attended` on a class or PT session they booked (`services/bookings/check-in.ts`). Three ways in, one set of rules: front desk **scans** the QR in the member's app, **types** the booking code printed under it (`RT-XXXXXX`, any case), or **ticks** the roster by hand. The code alone names the member and the session, so there is no wrong session to pick. Idempotent: a second scan answers "already checked in" and writes nothing, and the first scan stays the record (`check_ins.method`). A code from another Tenant is simply not found. An Instructor checks in their own sessions only. Workshops are not checked in.
+Marking a member `attended` on a class or PT session they booked (`services/bookings/check-in.ts`). Three ways in, one set of rules: front desk **scans** the QR in the member's app, **types** the booking code printed under it (`RT-XXXXXX`, any case), or **ticks** the roster by hand. The code alone names the member and the session, so there is no wrong session to pick. Idempotent: a second scan answers "already checked in" and writes nothing, and the first scan stays the record (`check_ins.method`). A code from another Tenant is simply not found. An Instructor checks in their own sessions only. Workshops are not checked in. A scan refused for a booking that was found is kept as that booking's **Scan refusal** (`scan_refusals`, the latest only), so the member's open QR can say so.
 _Avoid_: attendance marking, sign-in, arrival
 
 **Check-in Window**:

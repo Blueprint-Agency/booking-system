@@ -169,6 +169,11 @@ export type E2eStudio = {
      * private session, and a pending corporate request.
      */
     holder: { email: string; token: string }
+    /**
+     * Registered, holding the plan, with the check-in class booked: shows its QR
+     * and is scanned while it is open.
+     */
+    scanned: { email: string; token: string }
   }
   /** Every member's password (they choose one at sign-up), made for this run only. */
   memberPassword: string
@@ -505,6 +510,7 @@ export async function createE2eStudio({
   const merchBuyer = await register('merchbuyer', 'Merch Buyer')
   const returner = await register('returner', 'Returner')
   const holder = await register('holder', 'Holder')
+  const scanned = await register('scanned', 'Scanned')
   // Not handed to the journeys: they only need the seat taken, and the line
   // filled. One seated member per waitlist class, since the two run at the same
   // hour and nobody may be booked into both.
@@ -523,6 +529,7 @@ export async function createE2eStudio({
     ...queued,
     returner,
     holder,
+    scanned,
   ]) {
     const [row] = await db
       .select({ id: schema.clients.id })
@@ -572,6 +579,10 @@ export async function createE2eStudio({
   // the booking, one credit spent.
   await withTenant(tenant.id, () =>
     bookClass(tenant.id, { clientId: clientIds[lateCanceller.email]!, classId: classes.lateCancel.id }),
+  )
+  // The check-in class, booked for the member whose QR is scanned while open.
+  await withTenant(tenant.id, () =>
+    bookClass(tenant.id, { clientId: clientIds[scanned.email]!, classId: classes.checkIn.id }),
   )
   // The waitlist class's one online seat, booked the way the member would book it.
   await withTenant(tenant.id, () =>
@@ -694,7 +705,7 @@ export async function createE2eStudio({
     site,
     classes,
     staffWaitlistLine,
-    members: { buyer, canceller, lateCanceller, arriver, waiter, newcomer, shopper, merchBuyer, returner, holder },
+    members: { buyer, canceller, lateCanceller, arriver, waiter, newcomer, shopper, merchBuyer, returner, holder, scanned },
     memberPassword: password,
   }
 }

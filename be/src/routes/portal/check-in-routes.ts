@@ -54,6 +54,7 @@ function scanView(r: ScanCheckInResult) {
       starts_at: r.session.startsAt.toISOString(),
       location: r.session.location,
     },
+    package: rosterPackageJson(r.package),
   }
 }
 

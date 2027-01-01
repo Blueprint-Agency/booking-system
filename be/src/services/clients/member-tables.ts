@@ -133,6 +133,13 @@ export const MEMBER_TABLES: readonly MemberTable[] = [
     via: 'bookings',
     where: m => sql`booking_id IN (SELECT id FROM bookings WHERE client_id = ${m.clientId})`,
   },
+  // When the desk last refused their QR, and why.
+  {
+    table: 'scan_refusals',
+    columns: [],
+    via: 'bookings',
+    where: m => sql`booking_id IN (SELECT id FROM bookings WHERE client_id = ${m.clientId})`,
+  },
   // The purchase itself — list price, amount paid, the Cross-Location Add-On. No
   // longer anyone's, so no longer active either.
   byClientId('client_packages', [{ keptBecause: ACCOUNTS, set: sql`client_id = NULL, active = false`, where: clientIdIs }]),

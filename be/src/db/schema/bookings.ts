@@ -282,6 +282,28 @@ export const bookingStatusChanges = pgTable(
 )
 
 /**
+ * The last time the desk refused a booking's QR or typed code, for the member's
+ * open QR to read (`services/bookings/scan-result.ts`). One row a booking,
+ * overwritten by the next refusal. Kept apart from the booking, which a refused
+ * scan leaves as it was.
+ */
+export const scanRefusals = pgTable(
+  'scan_refusals',
+  {
+    tenantId: tenantIdColumn(),
+    bookingId: uuid('booking_id')
+      .primaryKey()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    /** The refusal's error code (`shared/error-codes.ts`). */
+    code: text('code').notNull(),
+    refusedAt: timestamp('refused_at', { withTimezone: true }).notNull(),
+  },
+  table => ({
+    tenantIdFkIdx: index('scan_refusals_tenant_id_fk_idx').on(table.tenantId),
+  }),
+)
+
+/**
  * A member's place in a class's waitlist (spec-waitlist.md §3). Not a booking:
  * it holds no seat and has spent nothing. The line is the `waiting` rows of one
  * class ordered by `(joined_at, id)`; a position is counted at read time and

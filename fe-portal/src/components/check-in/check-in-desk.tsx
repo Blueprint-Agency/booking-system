@@ -30,8 +30,10 @@ import {
   createScanGate,
   deskHref,
   expectedCount,
+  notMarkedTitle,
   parseDeskParams,
   pickActiveSession,
+  scanDetail,
   sessionKey,
   sessionPhase,
   type CheckInAudience,
@@ -95,15 +97,14 @@ function sessionLine(timezone: string, s: Pick<CheckInSession, "starts_at" | "en
   return `${formatTime(timezone, s.starts_at)}–${formatTime(timezone, s.ends_at)}`;
 }
 
-function scanBanner(timezone: string, res: ScanResult): Banner {
-  const where = res.session.location?.name;
-  const detail = [res.session.name, formatTime(timezone, res.session.starts_at), where].filter(Boolean).join(" · ");
+function scanBanner(timezone: string, res: ScanResult, showLocation: boolean): Banner {
+  const detail = scanDetail(timezone, res, { showLocation });
   const key = sessionKey(res.session);
   return res.outcome === "checked_in"
     ? {
         tone: "success",
         outcome: res.outcome,
-        title: `${res.member.name} is marked attended`,
+        title: `${res.member.name} attended`,
         detail,
         at: Date.now(),
         sessionKey: key,
@@ -124,7 +125,7 @@ function refusalBanner(err: unknown): Banner {
   return {
     tone: "error",
     outcome: code,
-    title: "Not marked attended",
+    title: notMarkedTitle(err),
     detail: checkInErrorMessage(err, "Couldn't mark attendance"),
     at: Date.now(),
   };
@@ -201,6 +202,8 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   // at the top of the portal); an instructor's desk is already narrowed to
   // their own sessions.
   const locationId = audience === "admin" && accessibleLocations.length > 1 ? activeLocationId : null;
+  // A scan's banner names its Location only where there is more than one it could mean.
+  const manyLocations = accessibleLocations.length > 1;
 
   // A link may name another day and a session on it (an overdue check-in); the
   // wrapper remounts this desk when the link changes.
@@ -290,7 +293,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       setScanning(true);
       try {
         const res = await api.post<ScanResult>(`${base}/scan`, body);
-        setBanner(scanBanner(timezone, res));
+        setBanner(scanBanner(timezone, res, manyLocations));
         setPickedKey(sessionKey(res.session));
         void load({ quiet: true });
         refreshAttention();
@@ -303,7 +306,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         setScanning(false);
       }
     },
-    [api, base, load, refreshAttention, timezone],
+    [api, base, load, refreshAttention, timezone, manyLocations],
   );
 
   const onQrToken = useCallback(
@@ -641,13 +644,14 @@ function ResultBanner({
       data-outcome={banner?.outcome ?? "none"}
       className={`min-h-[88px] rounded-xl border p-4 shadow-soft sm:p-5 ${styles}`}
     >
-      <div key={banner?.at ?? 0} className="flex items-center gap-4 animate-fade-in">
+      {/* Wraps: on a phone Open roster drops under the words rather than squeeze them. */}
+      <div key={banner?.at ?? 0} className="flex flex-wrap items-center gap-4 animate-fade-in">
         {scanning ? (
           <Loader2 className="h-8 w-8 shrink-0 animate-spin text-muted" />
         ) : (
           <Icon className="h-8 w-8 shrink-0" />
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           {banner ? (
             <>
               <p className="text-lg font-semibold break-words">{banner.title}</p>

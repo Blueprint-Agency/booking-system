@@ -13,6 +13,7 @@ import {
 } from '../../services/bookings/list'
 import { memberCancellationJson } from '../../services/bookings/cancellation-summary'
 import { memberAttendance } from '../../services/bookings/attendance'
+import { readScanResult } from '../../services/bookings/scan-result'
 import { ATTENDANCE_PERIODS } from '../../services/bookings/attendance-periods'
 import { isIsoDate } from '../../services/tenants/term-dates'
 import { tenantId } from '../../middleware/tenant'
@@ -117,6 +118,28 @@ const app = new Hono()
       },
     })
   })
+  // Asked every couple of seconds while the member's QR is on screen: it has a
+  // share of the address budget of its own (`middleware/rate-limit.ts`).
+  .get(
+    '/:id/attendance',
+    zValidator('param', z.object({ id: z.string().uuid() })),
+    zValidator('query', z.object({ since: z.string().datetime().optional() })),
+    async c => {
+      const { id } = c.req.valid('param')
+      const { since } = c.req.valid('query')
+      const r = await readScanResult(tenantId(c), c.get('clientId'), id, since ? new Date(since) : undefined)
+      return c.json({
+        state: r.state,
+        marked_at: r.markedAt?.toISOString() ?? null,
+        now: r.now.toISOString(),
+        refused: r.refused && {
+          reason: r.refused.reason,
+          at: r.refused.at.toISOString(),
+          ...(r.refused.opensAt ? { opens_at: r.refused.opensAt.toISOString() } : {}),
+        },
+      })
+    },
+  )
   .post(
     '/class',
     zValidator(

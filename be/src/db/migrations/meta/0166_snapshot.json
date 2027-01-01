@@ -1,5 +1,5 @@
 {
-  "id": "ff244474-034e-4a74-bce4-53c8373285c0",
+  "id": "3be02798-331f-4436-90a2-48f0bd796f44",
   "prevId": "12c6884d-a635-46be-add6-de2e3764c3b9",
   "version": "7",
   "dialect": "postgresql",
@@ -9654,171 +9654,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.booking_status_changes": {
-      "name": "booking_status_changes",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "booking_id": {
-          "name": "booking_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_status": {
-          "name": "from_status",
-          "type": "booking_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "to_status": {
-          "name": "to_status",
-          "type": "booking_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "method": {
-          "name": "method",
-          "type": "booking_change_method",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "actor": {
-          "name": "actor",
-          "type": "booking_change_actor",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "acted_by_staff_id": {
-          "name": "acted_by_staff_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        }
-      },
-      "indexes": {
-        "booking_status_changes_booking_created_idx": {
-          "name": "booking_status_changes_booking_created_idx",
-          "columns": [
-            {
-              "expression": "booking_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "booking_status_changes_acted_by_staff_id_fk_idx": {
-          "name": "booking_status_changes_acted_by_staff_id_fk_idx",
-          "columns": [
-            {
-              "expression": "acted_by_staff_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "booking_status_changes_tenant_id_fk_idx": {
-          "name": "booking_status_changes_tenant_id_fk_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "booking_status_changes_tenant_id_tenants_id_fk": {
-          "name": "booking_status_changes_tenant_id_tenants_id_fk",
-          "tableFrom": "booking_status_changes",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "booking_status_changes_booking_id_bookings_id_fk": {
-          "name": "booking_status_changes_booking_id_bookings_id_fk",
-          "tableFrom": "booking_status_changes",
-          "tableTo": "bookings",
-          "columnsFrom": [
-            "booking_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "booking_status_changes_acted_by_staff_id_staff_users_id_fk": {
-          "name": "booking_status_changes_acted_by_staff_id_staff_users_id_fk",
-          "tableFrom": "booking_status_changes",
-          "tableTo": "staff_users",
-          "columnsFrom": [
-            "acted_by_staff_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.bookings": {
       "name": "bookings",
       "schema": "",
@@ -10565,12 +10400,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "late_cancel": {
-          "name": "late_cancel",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
         "cancelled_at": {
           "name": "cancelled_at",
           "type": "timestamp with time zone",
@@ -10841,6 +10670,86 @@
             "id"
           ],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.scan_refusals": {
+      "name": "scan_refusals",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "booking_id": {
+          "name": "booking_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refused_at": {
+          "name": "refused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "scan_refusals_tenant_id_fk_idx": {
+          "name": "scan_refusals_tenant_id_fk_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "scan_refusals_tenant_id_tenants_id_fk": {
+          "name": "scan_refusals_tenant_id_tenants_id_fk",
+          "tableFrom": "scan_refusals",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "scan_refusals_booking_id_bookings_id_fk": {
+          "name": "scan_refusals_booking_id_bookings_id_fk",
+          "tableFrom": "scan_refusals",
+          "tableTo": "bookings",
+          "columnsFrom": [
+            "booking_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -17168,26 +17077,6 @@
         "platform"
       ]
     },
-    "public.booking_change_actor": {
-      "name": "booking_change_actor",
-      "schema": "public",
-      "values": [
-        "client",
-        "staff",
-        "system"
-      ]
-    },
-    "public.booking_change_method": {
-      "name": "booking_change_method",
-      "schema": "public",
-      "values": [
-        "qr",
-        "code",
-        "manual",
-        "client_app",
-        "system"
-      ]
-    },
     "public.booking_kind": {
       "name": "booking_kind",
       "schema": "public",
@@ -17221,17 +17110,6 @@
         "confirmed",
         "cancelled",
         "no_show"
-      ]
-    },
-    "public.booking_status": {
-      "name": "booking_status",
-      "schema": "public",
-      "values": [
-        "booked",
-        "attended",
-        "no_show",
-        "late_cancel",
-        "cancelled"
       ]
     },
     "public.cancellation_kind": {

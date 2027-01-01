@@ -17,6 +17,7 @@ import { useApi } from "@/lib/api";
 import { readBookingSources } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
 import { MissingBookingsNote } from "@/components/account/missing-bookings-note";
+import { useOnAttended } from "@/lib/use-attendance-watch";
 import { ptCancelResult } from "@/lib/cancellation-copy";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
 import { bookingItems, sessionsOnDay, type BookingSources } from "@/lib/my-bookings";
@@ -70,6 +71,11 @@ export function PracticeDayDialog({
   useEffect(() => {
     void load();
   }, [load]);
+  // A QR closed on Attended: the day and the month behind it are read again.
+  useOnAttended(() => {
+    onChanged();
+    void load();
+  });
 
   const items = useMemo(() => (src ? sessionsOnDay(bookingItems(src, Date.now(), tz), date, tz) : null), [src, date, tz]);
 

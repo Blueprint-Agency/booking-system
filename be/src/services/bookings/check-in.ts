@@ -23,13 +23,17 @@ import { bookings, checkIns } from '../../db/schema/bookings'
 import { classes, ptSessions, workshops } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
-import { auditLog } from '../../db/schema/ledger'
+import { auditLog, purchases } from '../../db/schema/ledger'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
+import { formatDayNamingYear } from '../attention/format'
 import { attendanceTable, readRosterBookings, type AttendanceTable, type RosterBooking } from './attendance-table'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
+import { rosterPackage, rosterPackageColumns, rosterPackageJoins, type RosterPackage } from './roster-member'
+import { recordScanRefusal } from './scan-refusal'
 import { BY_SYSTEM, byStaff, recordStatusChange } from './status-history'
 import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
@@ -133,7 +137,10 @@ async function refuseWorkshop(
     : bk.state === 'cancelled'
       ? `This was ${row.member || 'a member'}’s booking for the workshop ${row.workshop}, and it has been cancelled.`
       : `This is ${row.member || 'a member'}’s booking for the workshop ${row.workshop}.`
-  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshop attendance isn’t marked here.` })
+  throw new BadRequestError('workshop_check_in_unsupported', {
+    message: `${what} Workshop attendance isn’t marked here.`,
+    ...(mayKnow && row.member ? { member: { name: row.member } } : {}),
+  })
 }
 
 /** Class and PT carry the same facts under different column names; a workshop is refused. */
@@ -201,9 +208,12 @@ async function timezoneOf(tenantId: string): Promise<string> {
   return tenant.timezone
 }
 
-/** "09:30", in the studio's own time. */
+/** "9:30am", in the studio's own time. */
 const clockIn = (instant: Date, timezone: string) =>
-  zoneFormat(timezone, 'en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(instant)
+  zoneFormat(timezone, 'en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    .format(instant)
+    .replace(/\s+/g, '')
+    .toLowerCase()
 
 /**
  * The refusals every way in shares, in the order a person at the desk needs
@@ -239,13 +249,13 @@ async function refuseOutsideWindow(
     throw new AppError(422, 'check_in_not_open', {
       message: sameDay
         ? `Attendance for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
-        : `This booking is for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}, not today.`,
+        : `This booking is for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}, not today.`,
       opens_at: opensAt.toISOString(),
     })
   }
   if (state === 'closed') {
     throw new AppError(422, 'check_in_closed', {
-      message: `This booking was for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}. Mark it attended on that day's roster instead.`,
+      message: `This booking was for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}. Mark it attended on that day's roster instead.`,
     })
   }
 }
@@ -409,6 +419,22 @@ export interface ScanCheckInResult {
     location: { id: string; name: string } | null
   }
   message: string
+  /** The package that paid, on the scan that marked them; null when none did. */
+  package: RosterPackage | null
+}
+
+/** The package behind one booking, as the roster reads it (`./roster-member.ts`). */
+async function paidWith(tx: Tx, tenantId: string, bookingId: string): Promise<RosterPackage | null> {
+  const [row] = await tx
+    .select({ package: rosterPackageColumns })
+    .from(bookings)
+    .leftJoin(clientPackages, rosterPackageJoins.clientPackages)
+    .leftJoin(classPackages, rosterPackageJoins.classPackages)
+    .leftJoin(ptPackages, rosterPackageJoins.ptPackages)
+    .leftJoin(purchases, rosterPackageJoins.purchases)
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .limit(1)
+  return row ? rosterPackage(row.package, await timezoneOf(tenantId), clockNow()) : null
 }
 
 /** Codes are read aloud and typed; case and stray spaces are not meaningful. */
@@ -420,6 +446,10 @@ const normaliseBookingCode = (code: string) => code.trim().toUpperCase()
  *
  * Idempotent: a second scan of the same booking answers `already_checked_in`,
  * writes nothing, and keeps the first scan's row as the record.
+ *
+ * A refusal of a booking that was found is kept for the member's own phone
+ * (`./scan-refusal.ts`), and names them to staff who may know whose it is: an
+ * Admin, or the session's Instructor.
  */
 export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Promise<ScanCheckInResult> {
   const { staffId, source } = input
@@ -435,7 +465,6 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, key)
     const ses = await loadSession(tx, tenantId, bk, source, staffId)
-    refuseIneligible(bk, ses, source, staffId)
 
     const [client] = await tx
       .select({ id: clients.id, name: clients.name, photoKey: clients.photoR2Key })
@@ -445,6 +474,21 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
     const member = { id: bk.clientId, name: client?.name ?? 'Member', photo_url: publicObjectUrl(client?.photoKey) }
     const session = { kind: ses.kind, id: ses.id, name: ses.name, startsAt: ses.startsAt, location: ses.location }
 
+    const refused = (err: unknown): never => {
+      if (err instanceof AppError) {
+        recordScanRefusal(tenantId, bk.id, ses.lifecycle === 'active' ? err.code : 'session_cancelled')
+        if (client?.name && (source === 'admin' || ses.mainInstructorId === staffId)) {
+          err.details = { ...err.details, member: { name: client.name } }
+        }
+      }
+      throw err
+    }
+    try {
+      refuseIneligible(bk, ses, source, staffId)
+    } catch (err) {
+      refused(err)
+    }
+
     if (bk.checkInState === 'attended') {
       return {
         outcome: 'already_checked_in',
@@ -453,10 +497,11 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
         member,
         session,
         message: `${member.name} is already marked attended for ${ses.name}.`,
+        package: null,
       }
     }
 
-    await refuseOutsideWindow(tx, tenantId, ses, true)
+    await refuseOutsideWindow(tx, tenantId, ses, true).catch(refused)
     await writeCheckIn(tx, tenantId, bk.id, staffId, method)
     return {
       outcome: 'checked_in',
@@ -465,6 +510,7 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
       member,
       session,
       message: `${member.name} is marked attended for ${ses.name}.`,
+      package: await paidWith(tx, tenantId, bk.id),
     }
   })
 }

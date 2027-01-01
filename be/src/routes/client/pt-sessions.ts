@@ -77,6 +77,7 @@ function serializeRequest(r: Awaited<ReturnType<typeof listClientPtRequests>>[nu
       : null,
     booking: r.booking
       ? {
+          id: r.booking.id,
           qr_token: r.booking.qrToken,
           code: r.booking.code,
           check_in_state: r.booking.checkInState,

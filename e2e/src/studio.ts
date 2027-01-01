@@ -79,6 +79,7 @@ export type Studio = {
     merchBuyer: { email: string; token: string }
     returner: { email: string; token: string }
     holder: { email: string; token: string }
+    scanned: { email: string; token: string }
   }
   memberPassword: string
 }
