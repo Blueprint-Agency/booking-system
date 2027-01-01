@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { AtSign, Pencil, RotateCcw, ShieldOff } from "lucide-react";
 import { ResendInvitationButton } from "@/components/access/resend-invitation-button";
 import { SessionsPanel } from "@/components/access/sessions-panel";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
@@ -16,16 +15,16 @@ import { PermissionSwitches } from "./permission-switches";
 import { PendingEmailNotice, StaffEmailChange } from "./staff-email-change";
 import {
   Avatar,
-  Badge,
   Button,
   Dialog,
   DialogFooter,
   Input,
   Label,
   SelectMenu,
-  StatusBadge,
+  StatusTag,
   Textarea,
 } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 
 const GENDER_OPTIONS = [
   { value: "", label: "Not specified" },
@@ -40,11 +39,6 @@ const ROLE_LABEL = {
   instructor: "Instructor",
 } as const;
 
-const ROLE_TONE = {
-  admin: "accent",
-  instructor: "cyan",
-} as const;
-
 /** The context an admin is editing Remaining in, read-only: this year's Pool,
  *  how much of it was carried in, and the ceiling the server bounds against.
  *  The ceiling is Assigned + Carried and NOT the Pool — a previous adjustment
@@ -53,7 +47,7 @@ const ROLE_TONE = {
 function poolNote(pool?: number, carried?: number, ceiling?: number) {
   if (pool === undefined) return "";
   const composition = carried ? `, incl. ${carried} carried in` : "";
-  return `Pool ${pool} days${composition} — remaining can be set up to ${ceiling ?? pool}, their assigned plus carried days.`;
+  return `Pool ${pool} days${composition}. Remaining can be set up to ${ceiling ?? pool}, their assigned plus carried days.`;
 }
 
 /** An address saved but not yet confirmed by the link mailed to it. */
@@ -143,9 +137,9 @@ function hasLeaveYear(s: StaffEditableFields) {
 export interface StaffAccessActions {
   canRevoke: boolean;
   canResend: boolean;
-  /** Archive — how a staff member is blocked. Absent when not allowed. */
-  onBlock?: () => void;
-  onUnblock?: () => void;
+  /** How a staff member is shut out. Absent when not allowed. */
+  onArchive?: () => void;
+  onRestore?: () => void;
 }
 
 export function StaffEditDialog({
@@ -166,7 +160,7 @@ export function StaffEditDialog({
   /** Admin viewing someone other than themselves. The last-admin guard is the
    *  server's; its refusal comes back as the save's error. */
   canChangeRole: boolean;
-  /** An admin, for anyone not blocked — themselves included. */
+  /** An admin, for anyone not archived — themselves included. */
   canChangeEmail: boolean;
   /** The viewer is looking at their own row. */
   isSelf: boolean;
@@ -186,7 +180,7 @@ export function StaffEditDialog({
   const [current, setCurrent] = useState(staff);
   const [editing, setEditing] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, runSave] = useBusy();
   // What closing would lose. The dialog outlives each form in it, so it cannot
   // tell an edit in progress from one already saved: a new form starts untouched.
   const [profileTouched, setProfileTouched] = useState(false);
@@ -199,18 +193,14 @@ export function StaffEditDialog({
     setChangingEmail(true);
   }
 
-  async function save(patch: StaffEditPatch) {
-    setSubmitting(true);
-    try {
+  const save = (patch: StaffEditPatch) =>
+    runSave(async () => {
       const updated = await onSubmit(current.id, patch);
       if (updated) {
         setCurrent(updated);
         setEditing(false);
       }
-    } finally {
-      setSubmitting(false);
-    }
-  }
+    });
 
   const name = [current.first_name, current.last_name].filter(Boolean).join(" ");
   const shownEmail = isPlaceholderEmail(current.email) ? "No email on file" : current.email;
@@ -300,11 +290,11 @@ export function StaffEditDialog({
   );
 }
 
-/** The inline "Change" beside an email, in the view and the form alike. */
+/** Beside an email, in the view and the form alike. */
 function ChangeEmailButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={onClick}>
-      <AtSign className="h-3.5 w-3.5" /> Change
+    <Button type="button" size="sm" variant="ghost" className="shrink-0 text-accent" onClick={onClick}>
+      Change email
     </Button>
   );
 }
@@ -341,7 +331,7 @@ function StaffProfileView({
           <span className="flex items-center justify-between gap-2">
             <span className="min-w-0 break-all">
               {isPlaceholderEmail(staff.email) ? (
-                <span className="text-muted">No email — imported without one</span>
+                <span className="text-muted">No email, imported without one</span>
               ) : (
                 staff.email
               )}
@@ -367,14 +357,9 @@ function StaffProfileView({
         <Field label="Bio" full>
           {staff.bio ? <span className="whitespace-pre-wrap">{staff.bio}</span> : null}
         </Field>
-        <Field label="Role">
-          <Badge tone={ROLE_TONE[staff.role]}>{ROLE_LABEL[staff.role]}</Badge>
-        </Field>
+        <Field label="Role">{ROLE_LABEL[staff.role]}</Field>
         <Field label="Status">
-          <StatusBadge
-            status={staff.status}
-            label={staff.status === "archived" ? "Archived" : undefined}
-          />
+          {staff.status === "active" ? "Active" : <StatusTag status={staff.status} />}
         </Field>
         {staff.role === "instructor" && (
           <Field label="Permissions" full>
@@ -393,14 +378,14 @@ function StaffProfileView({
         actions={
           <>
             {access.canResend && <ResendInvitationButton staffId={staff.id} email={staff.email} />}
-            {access.onBlock && (
-              <Button size="sm" variant="ghost" onClick={access.onBlock}>
-                <ShieldOff className="h-3.5 w-3.5" /> Block
+            {access.onArchive && (
+              <Button size="sm" variant="ghost" className="text-accent" onClick={access.onArchive}>
+                Archive
               </Button>
             )}
-            {access.onUnblock && (
-              <Button size="sm" variant="ghost" onClick={access.onUnblock}>
-                <RotateCcw className="h-3.5 w-3.5" /> Unblock
+            {access.onRestore && (
+              <Button size="sm" variant="ghost" className="text-accent" onClick={access.onRestore}>
+                Restore
               </Button>
             )}
           </>
@@ -413,7 +398,7 @@ function StaffProfileView({
         </Button>
         {canEdit && (
           <Button type="button" onClick={onEdit}>
-            <Pencil className="h-3.5 w-3.5" /> Edit
+            Edit profile
           </Button>
         )}
       </DialogFooter>
@@ -433,8 +418,8 @@ function Field({
   return (
     <div className={`flex flex-col gap-1 ${full ? "col-span-2" : ""}`}>
       <dt className="text-xs text-muted">{label}</dt>
-      {/* An empty optional field reads as an em dash, never as blank space. */}
-      <dd className="text-ink">{children || <span className="text-muted">—</span>}</dd>
+      {/* An empty optional field reads as a dash, never as blank space. */}
+      <dd className="text-ink">{children || <span className="text-muted">–</span>}</dd>
     </div>
   );
 }
@@ -442,19 +427,15 @@ function Field({
 /** Each switch by name, held or not — "none" would hide which ones are off. */
 function PermissionsSummary({ granted }: { granted: InstructorPermission[] }) {
   return (
-    <ul className="flex flex-wrap gap-1.5">
-      {INSTRUCTOR_PERMISSIONS.map(key => (
-        <li key={key}>
-          {granted.includes(key) ? (
-            <Badge tone="sage">{PERMISSION_LABEL[key]}</Badge>
-          ) : (
-            <Badge tone="neutral" className="text-muted">
-              <span className="line-through">{PERMISSION_LABEL[key]}</span>
-              <span className="sr-only"> (off)</span>
-            </Badge>
-          )}
-        </li>
-      ))}
+    <ul className="space-y-1">
+      {INSTRUCTOR_PERMISSIONS.map(key => {
+        const on = granted.includes(key);
+        return (
+          <li key={key} className={on ? undefined : "text-muted"}>
+            {PERMISSION_LABEL[key]}: {on ? "on" : "off"}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -468,8 +449,7 @@ function LeaveView({ staff }: { staff: StaffEditableFields }) {
       <h3 className="text-sm font-medium text-ink">Leave</h3>
       {!assigned && !year ? (
         <p className="text-xs text-muted">
-          Leave figures unavailable — the API did not report them for this
-          staff member.
+          Leave figures aren’t available for this staff member.
         </p>
       ) : (
         <>
@@ -541,10 +521,10 @@ function LeaveRow({
   study?: number;
   strong?: boolean;
 }) {
-  // `undefined` is "the API did not send it" and shows as an em dash; 0 and 14
+  // `undefined` is "the API did not send it" and shows as a dash; 0 and 14
   // are real figures and print as themselves.
   const cell = (v?: number) =>
-    v === undefined ? <span className="text-muted">—</span> : v;
+    v === undefined ? <span className="text-muted">–</span> : v;
   return (
     <>
       <div className={strong ? "font-medium text-ink" : "text-muted"}>{label}</div>
@@ -805,8 +785,8 @@ function StaffProfileForm({
         </div>
         {!assigned && !year ? (
           <p className="text-xs text-muted">
-            Leave figures unavailable — the API did not report them for this
-            staff member, so there is nothing to edit here.
+            Leave figures aren’t available for this staff member, so there is
+            nothing to edit here.
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

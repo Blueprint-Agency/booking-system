@@ -117,12 +117,14 @@ test('ADM-03 when the staff list cannot be read, the Staff page says so with Try
     await expect(tryAgain(page, 'the staff list')).toBeVisible()
     await expect(page.getByText('No active admins yet.')).toHaveCount(0)
     await expect(page.getByText('No active instructors yet.')).toHaveCount(0)
-    await expect(page.getByText(/^Active \(/)).toHaveCount(0)
+    const tabs = page.getByRole('tablist', { name: 'Staff' }).getByRole('tab')
+    await expect(tabs).toHaveText(['Admins', 'Instructors', 'Archived'])
     expect(failing.served(), 'the journey served the 500 to the staff read').toBeGreaterThan(0)
 
     await failing.stop()
     await tryAgain(page, 'the staff list').click()
     await expect(page.getByText(staff.admin.name, { exact: true }).first()).toBeVisible()
+    await expect(tabs).toHaveText([/^Admins\d+$/, /^Instructors\d+$/, /^Archived\d+$/])
     await expect(page.getByText("Couldn't load the staff list.")).toHaveCount(0)
   } finally {
     await page.close()

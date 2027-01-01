@@ -16,12 +16,11 @@ const invitations = [
   { id: B, role: "admin" as const, status: "revoked" as const },
 ];
 
-test("ATN-116 ?invitation= selects the invitation's role tab and the active view and names the invitation", () => {
+test("ATN-116 ?invitation= selects the invitation's role tab and names the invitation", () => {
   assert.deepEqual(staffLinkTarget(`?invitation=${A}`, staff, invitations), {
     kind: "invitation",
     id: A,
     tab: "instructors",
-    view: "active",
   });
 });
 
@@ -29,14 +28,17 @@ test("ATN-116 ?staff= selects the person's role tab, and Archived for an archive
   assert.deepEqual(staffLinkTarget(`?staff=${A}`, staff, invitations), {
     kind: "staff",
     id: A,
-    tab: "admin",
-    view: "active",
+    tab: "admins",
+  });
+  assert.deepEqual(staffLinkTarget(`?staff=${B}`, staff, invitations), {
+    kind: "staff",
+    id: B,
+    tab: "instructors",
   });
   assert.deepEqual(staffLinkTarget(`?staff=${C}`, staff, invitations), {
     kind: "staff",
     id: C,
-    tab: "instructors",
-    view: "archived",
+    tab: "archived",
   });
 });
 
