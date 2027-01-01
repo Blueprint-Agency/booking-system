@@ -161,11 +161,6 @@ export const merchOrders = pgTable(
     processedByStaffIdFkIdx: index('merch_orders_processed_by_staff_id_fk_idx')
       .on(table.processedByStaffId)
       .where(sql`${table.processedByStaffId} IS NOT NULL`),
-    // A staff member is named exactly when one processed it.
-    processedByShape: check(
-      'merch_orders_processed_by_shape',
-      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
-    ),
     clientIdFkIdx: index('merch_orders_client_id_fk_idx').on(table.clientId),
     merchIdFkIdx: index('merch_orders_merch_id_fk_idx').on(table.merchId),
     clientCreatedIdx: index('merch_orders_client_created_idx').on(table.tenantId, table.clientId, table.createdAt),

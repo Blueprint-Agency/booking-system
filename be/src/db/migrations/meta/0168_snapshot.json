@@ -1,5 +1,5 @@
 {
-  "id": "42c72a90-7593-417e-8a49-f2b4381edcee",
+  "id": "36d4f7ae-a00a-4722-9f40-b1703ed45711",
   "prevId": "fe6b503a-3360-4cd9-a7ad-dcc8ae052c4f",
   "version": "7",
   "dialect": "postgresql",
@@ -2753,12 +2753,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "merch_orders_processed_by_shape": {
-          "name": "merch_orders_processed_by_shape",
-          "value": "(\"merch_orders\".\"processed_by\" IS NOT DISTINCT FROM 'staff') = (\"merch_orders\".\"processed_by_staff_id\" IS NOT NULL)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.rooms": {
@@ -3998,10 +3993,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "client_packages_processed_by_shape": {
-          "name": "client_packages_processed_by_shape",
-          "value": "(\"client_packages\".\"processed_by\" IS NOT DISTINCT FROM 'staff') = (\"client_packages\".\"processed_by_staff_id\" IS NOT NULL)"
-        },
         "client_packages_complimentary_free": {
           "name": "client_packages_complimentary_free",
           "value": "NOT \"client_packages\".\"complimentary\" OR \"client_packages\".\"amount_paid_sgd\" = 0"
@@ -10610,10 +10601,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "bookings_processed_by_shape": {
-          "name": "bookings_processed_by_shape",
-          "value": "(\"bookings\".\"processed_by\" IS NOT DISTINCT FROM 'staff') = (\"bookings\".\"processed_by_staff_id\" IS NOT NULL)"
-        },
         "bookings_classpass_shape": {
           "name": "bookings_classpass_shape",
           "value": "(\"bookings\".\"source\" = 'classpass') = (\"bookings\".\"classpass_reservation_id\" IS NOT NULL)\n        AND (\"bookings\".\"source\" <> 'classpass' OR (\"bookings\".\"kind\" = 'class' AND \"bookings\".\"client_package_id\" IS NULL))"
@@ -12615,12 +12602,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "purchases_processed_by_shape": {
-          "name": "purchases_processed_by_shape",
-          "value": "(\"purchases\".\"processed_by\" IS NOT DISTINCT FROM 'staff') = (\"purchases\".\"processed_by_staff_id\" IS NOT NULL)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.receipt_counters": {

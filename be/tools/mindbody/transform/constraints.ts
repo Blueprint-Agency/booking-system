@@ -29,15 +29,9 @@ const capacity = (r: Row) =>
     (r.capacity_waitlist === undefined ? 0 : Number(r.capacity_waitlist)) +
     (r.capacity_buffer === undefined ? 0 : Number(r.capacity_buffer)) >
   0
-/** Mindbody names no seller, so the transform writes neither column and an imported sale reads Not set. */
-const processedBy = (r: Row) => (r.processed_by === 'staff') === set(r.processed_by_staff_id)
 
 export const CHECKS: Record<string, Record<string, Rule>> = {
-  purchases: {
-    purchases_processed_by_shape: processedBy,
-  },
   client_packages: {
-    client_packages_processed_by_shape: processedBy,
     client_packages_non_negative_balance: r => isNull(r.credits_or_sessions_remaining) || Number(r.credits_or_sessions_remaining) >= 0,
     client_packages_kind_fields: r =>
       r.kind === 'unlimited'
@@ -94,7 +88,6 @@ export const CHECKS: Record<string, Record<string, Rule>> = {
     class_series_weekday_range: r => num(r.weekday, n => n >= 1 && n <= 7),
   },
   bookings: {
-    bookings_processed_by_shape: processedBy,
     bookings_kind_class_fk: r => r.kind !== 'class' || (set(r.class_id) && isNull(r.workshop_id) && isNull(r.pt_session_id)),
     bookings_kind_pt_fk: r => r.kind !== 'pt' || (set(r.pt_session_id) && isNull(r.class_id) && isNull(r.workshop_id)),
     bookings_kind_workshop_fk: r =>

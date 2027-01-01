@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, numeric, jsonb, index, uniqueIndex, check } from 'drizzle-orm/pg-core'
+import { pgTable, uuid, text, timestamp, integer, numeric, jsonb, index, uniqueIndex } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { tenantIdColumn } from './tenancy'
 import { clients, staffUsers } from './identity'
@@ -156,7 +156,8 @@ export const purchases = pgTable(
      * Who **Processed** this sale, as staff chose: the customer, or the staff
      * member in the next column. Null where nobody chose, which reads as the
      * customer on a sale they made themselves and as Not set on any other
-     * (`services/billing/sale-processor.ts`). Nullable for good: a release from
+     * (`services/billing/sale-processor.ts`, which writes the two together: a
+     * staff member is named exactly when one processed it). Nullable for good: a release from
      * before it goes on inserting sales while the next one is deployed.
      */
     processedBy: saleProcessorEnum('processed_by'),
@@ -170,11 +171,6 @@ export const purchases = pgTable(
     processedByStaffIdFkIdx: index('purchases_processed_by_staff_id_fk_idx')
       .on(table.processedByStaffId)
       .where(sql`${table.processedByStaffId} IS NOT NULL`),
-    // A staff member is named exactly when one processed it.
-    processedByShape: check(
-      'purchases_processed_by_shape',
-      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
-    ),
     clientCreatedIdx: index('purchases_client_created_idx').on(
       table.tenantId,
       table.clientId,

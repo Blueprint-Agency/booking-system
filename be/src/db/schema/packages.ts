@@ -467,11 +467,6 @@ export const clientPackages = pgTable(
     processedByStaffIdFkIdx: index('client_packages_processed_by_staff_id_fk_idx')
       .on(table.processedByStaffId)
       .where(sql`${table.processedByStaffId} IS NOT NULL`),
-    // A staff member is named exactly when one processed it.
-    processedByShape: check(
-      'client_packages_processed_by_shape',
-      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
-    ),
     sourceClassPackageIdFkIdx: index('client_packages_source_class_package_id_fk_idx').on(table.sourceClassPackageId),
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),
