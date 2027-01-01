@@ -1184,6 +1184,13 @@
       "when": 1798817970546,
       "tag": "0168_sale_processor",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1798827913398,
+      "tag": "0169_stripe_fees",
+      "breakpoints": true
     }
   ]
 }

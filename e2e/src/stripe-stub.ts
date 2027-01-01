@@ -77,6 +77,20 @@ function nested(params: URLSearchParams): Form {
   return out
 }
 
+/** What the payment did to the studio's balance, the fee priced as a card's: 3.4% and 50 cents. */
+function balanceTransaction(session: Session) {
+  const fee = Math.round(session.amount_total * 0.034) + 50
+  return {
+    id: id('txn'),
+    object: 'balance_transaction',
+    amount: session.amount_total,
+    currency: session.currency,
+    fee,
+    fee_details: [{ amount: fee, currency: session.currency, type: 'stripe_fee', description: 'Stripe processing fees', application: null }],
+    net: session.amount_total - fee,
+  }
+}
+
 const id = (prefix: string) => `${prefix}_stub_${randomBytes(12).toString('hex')}`
 
 async function readBody(req: http.IncomingMessage): Promise<string> {
@@ -234,6 +248,8 @@ export async function startStripeStub(): Promise<StripeStub> {
       return json(res, 200, { id: id('re'), object: 'refund', payment_intent: form.payment_intent ?? null, status: 'pending' })
     }
     if ((match = route.match(/^GET \/v1\/payment_intents\/([^/]+)$/))) {
+      // The fee job (`captureStripeFees`) asks for the balance transaction too.
+      const wantsFee = [...url.searchParams.values()].includes('latest_charge.balance_transaction')
       const session = [...sessions.values()].find(s => s.payment_intent === match![1])
       if (session) {
         return json(res, 200, {
@@ -243,7 +259,19 @@ export async function startStripeStub(): Promise<StripeStub> {
           currency: session.currency,
           status: 'succeeded',
           metadata: session.metadata,
-          latest_charge: { id: id('ch'), object: 'charge', receipt_url: null },
+          latest_charge: {
+            id: id('ch'),
+            object: 'charge',
+            receipt_url: null,
+            balance_transaction: wantsFee ? balanceTransaction(session) : id('txn'),
+          },
+        })
+      }
+      // That job also asks for payments an earlier run left in a database used
+      // again. This process never took them, and says so as Stripe does.
+      if (wantsFee) {
+        return json(res, 404, {
+          error: { type: 'invalid_request_error', code: 'resource_missing', message: `No such payment_intent: '${match[1]}'` },
         })
       }
     }

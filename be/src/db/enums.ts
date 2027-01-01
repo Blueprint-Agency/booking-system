@@ -297,7 +297,7 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
 ])
 
 /**
- * Who **Processed** a sale: the customer it was sold to, or a staff member, whom
+ * Who **Conducted** a sale: the customer it was sold to, or a staff member, whom
  * the row beside it names (be/CONTEXT.md § Money). Null is nobody said.
  */
 export const saleProcessorEnum = pgEnum('sale_processor', ['customer', 'staff'])
@@ -306,7 +306,7 @@ export const saleProcessorEnum = pgEnum('sale_processor', ['customer', 'staff'])
  * Who took a payment. `stripe` is the studio's own Stripe account. `paynow` is
  * the studio itself: the member paid its PayNow QR, and staff confirmed the
  * money arrived. `manual` is the studio too: staff took the money themselves (the
- * studio's own card machine, a PayNow transfer they saw) and added the package
+ * studio's own card machine, a PayNow transfer they saw, cash) and added the package
  * from the member's page, saying how it was paid (`services/packages/staff-sale.ts`).
  * No provider holds a `paynow` or `manual` payment, so nothing may ask one
  * about it, a Refund included.
