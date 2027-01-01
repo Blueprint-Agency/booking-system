@@ -66,7 +66,7 @@ async function openAttendancePage(page: Page, request: APIRequestContext, who: '
   await expect(rows(page).first()).toBeVisible()
 }
 
-test('CHK-15 a change of status shows on the class page, the Attendance page and the schedule alike, and its history says who made it', async ({
+test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance page and the schedule alike, and its history says who made it', async ({
   page,
   request,
 }) => {
