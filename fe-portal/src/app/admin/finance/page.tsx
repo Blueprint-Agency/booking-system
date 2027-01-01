@@ -86,13 +86,20 @@ function FinanceScreen() {
   }, [tab, range, filter]);
   // Our own writes come back round as `searchParams`, some after the next: the
   // address bar is what says whether anybody else has written since.
+  // Back pressed at once is heard from the browser itself: Next folds it into the
+  // step it undoes, and `searchParams` never changes.
   useEffect(() => {
-    const search = window.location.search;
-    if (written.current === null || search === written.current) return;
-    const to = readAddress(search);
-    setTab(to.tab);
-    setRange(to.range);
-    setFilter(to.filter);
+    function follow() {
+      const search = window.location.search;
+      if (written.current === null || search === written.current) return;
+      const to = readAddress(search);
+      setTab(to.tab);
+      setRange(to.range);
+      setFilter(to.filter);
+    }
+    follow();
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
   }, [searchParams, readAddress]);
 
   // Only the newest read may land: a slow answer for the period just left must
