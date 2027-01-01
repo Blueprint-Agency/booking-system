@@ -80,7 +80,7 @@ function Applicant({ applicant }: { applicant: ApiAdminLeaveRequest["applicant"]
         <span className="break-words font-medium text-ink">{applicant.name}</span>
         <Badge tone={ROLE_TONE[applicant.role]}>{ROLE_LABEL[applicant.role]}</Badge>
       </div>
-      <div className="break-words text-xs text-muted sm:truncate">{applicant.email}</div>
+      <div className="break-words text-xs text-muted sm:truncate" title={applicant.email}>{applicant.email}</div>
     </div>
   );
 }
@@ -354,7 +354,7 @@ function AdminLeaveView() {
           <div className="hidden overflow-x-auto md:block">
             {/* Without a min-width the wrapper never scrolls — the table just
                 shrinks and the six columns wrap to single characters. */}
-            <table className="w-full min-w-[820px] text-sm">
+            <table className="w-full min-w-[720px] text-sm xl:min-w-[820px]">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted">
                   <th className="px-3 py-2.5 font-medium">Staff member</th>
@@ -368,7 +368,8 @@ function AdminLeaveView() {
               <tbody className="divide-y divide-border">
                 {filtered.map((r) => (
                   <tr key={r.id} data-leave-id={r.id} className={`align-top hover:bg-warm/40${rowRing(r.id)}`}>
-                    <td className="px-3 py-2.5">
+                    {/* Its email gives way first: the dates and the decision have to be read whole. */}
+                    <td className="max-w-[12rem] px-3 py-2.5 xl:max-w-none">
                       <Applicant applicant={r.applicant} />
                     </td>
                     <td className="px-3 py-2.5">
