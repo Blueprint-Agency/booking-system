@@ -9,9 +9,12 @@ import { formatInZone, formatPlain, localClock } from "./studio-time";
  */
 const moneyFormats = new Map<number, Intl.NumberFormat>();
 
-/** Money as `S$1,234.50`. `Intl`'s own SGD style prints a bare `$` in this locale. */
-export function formatSgd(amount: number): string {
-  const decimals = amount % 1 === 0 ? 0 : 2;
+/**
+ * Money as `S$1,234.50`. `Intl`'s own SGD style prints a bare `$` in this locale.
+ * `cents` prints them on a whole amount too, for a column read down.
+ */
+export function formatSgd(amount: number, { cents = false }: { cents?: boolean } = {}): string {
+  const decimals = !cents && amount % 1 === 0 ? 0 : 2;
   let format = moneyFormats.get(decimals);
   if (!format) {
     format = new Intl.NumberFormat("en-SG", { minimumFractionDigits: decimals, maximumFractionDigits: 2 });
