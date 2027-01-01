@@ -119,7 +119,7 @@ export const refundActionLabel = (p: { paid_elsewhere?: boolean; gift?: boolean 
 export function refundIntro(byHand: boolean, gift = false): string {
   if (gift) return "Nothing was paid for this, so there is no money to give back.";
   return byHand
-    ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or on your card machine. Refunding here records it and undoes what they bought."
+    ? "This was paid to you directly, so you send the full amount back yourself, by PayNow, in cash or on your card machine. Refunding here records it and undoes what they bought."
     : "This is everything you still hold for it. It lands once Stripe confirms.";
 }
 

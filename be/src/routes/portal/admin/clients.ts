@@ -195,7 +195,7 @@ const staffSaleFields = {
   price_sgd: editedPriceField,
   /** The total the form showed, Add-On included: refused when the sale no longer comes to it. */
   total_sgd: editedPriceField,
-  payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow or gift.' }),
+  payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow, cash or gift.' }),
   note: z.string({ message: 'A note must be text.' }).max(2000, 'A note can be at most 2000 characters.').nullish(),
   processed_by: processedByField,
 }

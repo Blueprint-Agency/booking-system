@@ -1,6 +1,6 @@
 /**
- * Who **Processed** a sale (be/CONTEXT.md § Money): the customer it was sold to,
- * or a staff member. Finance shows, filters and exports it, the customer's page
+ * Who **Conducted** a sale (be/CONTEXT.md § Money), `processed_by` in code and
+ * columns: the customer it was sold to, or a staff member. Finance shows, filters and exports it, the customer's page
  * shows it, and both change it through `setSaleProcessor`.
  *
  * What staff chose is stored, and always wins. Where nobody chose, a sale the
@@ -157,7 +157,7 @@ export async function chosenProcessor(
 ): Promise<ProcessorColumns> {
   if (!chosen) {
     throw new BadRequestError('processed_by_required', {
-      message: 'Choose who processed this sale. If the form does not ask, reload the page and try again.',
+      message: 'Choose who conducted this sale.If the form does not ask, reload the page and try again.',
     })
   }
   if (chosen === CUSTOMER) return { processedBy: 'customer', processedByStaffId: null }
@@ -175,7 +175,7 @@ export async function chosenProcessor(
     .limit(1)
   if (!staff) {
     throw new BadRequestError('processed_by_invalid', {
-      message: 'A sale is processed by its customer or by someone on your staff. Reload the page and choose again.',
+      message: 'A sale is conducted by its customer or by someone on your staff. Reload the page and choose again.',
     })
   }
   return { processedBy: 'staff', processedByStaffId: staff.id }
@@ -269,7 +269,7 @@ export const orderStaffSale = and(eq(purchases.tenantId, merchOrders.tenantId), 
 export const orderPurchaseId = sql<string | null>`coalesce(${purchases.id}, ${stripePayments.purchaseId})`
 
 /** The audit entries a Staff Sale leaves, each naming its Purchase. */
-const STAFF_SALE_ACTIONS = ['package_added', 'workshop_place_added', 'merch_sold', 'add_on_sold']
+export const STAFF_SALE_ACTIONS = ['package_added', 'workshop_place_added', 'merch_sold', 'add_on_sold']
 
 export interface SaleDetails {
   /** Who typed a Staff Sale in. Null for any other sale, and for one from before that was recorded. */

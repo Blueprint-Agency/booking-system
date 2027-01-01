@@ -9,11 +9,12 @@ import type { SelectMenuOption } from "./select-menu";
 import { formatSgd } from "./formatters";
 import { tierPrice, workshopDates, type PricedWorkshop } from "./workshop-prices";
 
-export type StaffSaleMethod = "card" | "paynow" | "gift";
+export type StaffSaleMethod = "card" | "paynow" | "cash" | "gift";
 
 export const STAFF_SALE_METHODS: { value: StaffSaleMethod; label: string }[] = [
   { value: "card", label: "Card" },
   { value: "paynow", label: "PayNow" },
+  { value: "cash", label: "Cash" },
   { value: "gift", label: "Gift" },
 ];
 

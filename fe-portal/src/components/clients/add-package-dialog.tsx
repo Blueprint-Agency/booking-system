@@ -262,7 +262,7 @@ export function AddPackageDialog({
               setMethod(next);
             }}
             options={STAFF_SALE_METHODS}
-            className="grid grid-cols-3 gap-2 space-y-0"
+            className="grid grid-cols-2 gap-2 space-y-0"
           />
         </div>
 

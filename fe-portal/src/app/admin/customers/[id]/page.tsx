@@ -283,7 +283,7 @@ interface ApiWorkshopPurchase {
   refund_progress: RefundProgress;
   refund_amount_sgd: string;
   refund_promo_code: string | null;
-  /** Paid by PayNow, or before the studio came to the platform: the admin sends the money back themselves. */
+  /** Paid to the studio itself (PayNow, its card machine, cash), or before it came to the platform: the admin sends the money back themselves. */
   refund_by_hand?: boolean;
   /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
   paid_elsewhere?: boolean;
@@ -292,7 +292,7 @@ interface ApiWorkshopPurchase {
   processed_by?: ProcessedBy | null;
 }
 
-/** What the lists below need to say who processed each sale, and to change it. */
+/** What the lists below need to say who conducted each sale, and to change it. */
 interface Processing {
   customerName: string;
   /** Left out for a read-only viewer. */
@@ -304,7 +304,7 @@ function ProcessedByLine({ value, what, processing }: { value?: ProcessedBy | nu
   return (
     value && (
       <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-xs text-muted">
-        Processed by
+        Conducted by
         <ProcessedByValue value={value} what={what} {...processing} />
       </div>
     )
