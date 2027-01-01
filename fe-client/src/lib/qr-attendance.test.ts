@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   announcement,
+  outcomeAfter,
   outcomeOf,
   POLL,
   pollDelay,
@@ -63,6 +64,21 @@ describe("what a read settles", () => {
     });
   });
 
+  test("CHK-77 a refusal stays until the member is marked or refused anew", () => {
+    const first = outcomeOf(read({ refused: { reason: "not_open", at: NOW } }))!;
+    assert.equal(outcomeAfter(first, read()), first);
+    assert.deepEqual(outcomeAfter(first, read({ state: "attended", marked_at: NOW })), { kind: "attended", markedAt: NOW });
+    const newer = outcomeAfter(first, read({ refused: { reason: "booking_cancelled", at: STARTS } }));
+    assert.equal(newer?.kind === "refused" && newer.reason, "booking_cancelled");
+  });
+
+  test("CHK-77 a mark taken back brings the QR back, and one that stands changes nothing", () => {
+    const attended = outcomeOf(read({ state: "attended", marked_at: NOW }))!;
+    assert.equal(outcomeAfter(attended, read({ state: "attended", marked_at: NOW })), attended);
+    assert.equal(outcomeAfter(attended, read()), null);
+    assert.equal(outcomeAfter(null, read()), null);
+  });
+
   test("CHK-64 the moment asked from is the opening, on the server's clock, whatever the phone's says", () => {
     assert.equal(sinceOpened(NOW, 400), "2026-12-31T05:21:59.600Z");
     // Opened two minutes ago with no signal: what happened meanwhile still counts.
@@ -72,9 +88,9 @@ describe("what a read settles", () => {
 });
 
 describe("how often an open QR asks", () => {
-  test("CHK-70 every 2 seconds at first, then 3, then 10, then not at all", () => {
-    assert.equal(pollDelay(0), 2_000);
-    assert.equal(pollDelay(POLL.fastForMs - 1), 2_000);
+  test("CHK-70 every 2.5 seconds at first, then 3, then 10, then not at all", () => {
+    assert.equal(pollDelay(0), 2_500);
+    assert.equal(pollDelay(POLL.fastForMs - 1), 2_500);
     assert.equal(pollDelay(POLL.fastForMs), 3_000);
     assert.equal(pollDelay(POLL.steadyForMs - 1), 3_000);
     assert.equal(pollDelay(POLL.steadyForMs), 10_000);
@@ -83,7 +99,7 @@ describe("how often an open QR asks", () => {
   });
 
   test("CHK-70 failures in a row wait longer each time, to half a minute at most", () => {
-    assert.deepEqual([1, 2, 3, 4, 9].map((failures) => pollDelay(0, failures)), [4_000, 8_000, 16_000, 30_000, 30_000]);
+    assert.deepEqual([1, 2, 3, 4, 9].map((failures) => pollDelay(0, failures)), [5_000, 10_000, 20_000, 30_000, 30_000]);
     assert.equal(pollDelay(POLL.stopAfterMs, 3), null);
   });
 
@@ -99,8 +115,14 @@ describe("how often an open QR asks", () => {
       for (let at = from; at < to; at += pollDelay(at)!) reads += 1;
       return reads;
     };
-    assert.equal(40 * readsBetween(0, 60_000), 1_000);
+    assert.equal(40 * readsBetween(0, 60_000), 880);
     assert.equal(40 * readsBetween(60_000, 120_000), 800);
+  });
+
+  test("CHK-70 once attended shows, it asks at the slow pace, and stops when the QR would", () => {
+    assert.equal(pollDelay(0, 0, false, true), 10_000);
+    assert.equal(pollDelay(0, 1, false, true), 20_000);
+    assert.equal(pollDelay(POLL.stopAfterMs, 0, false, true), null);
   });
 
   test("CHK-70 only a failure that may pass is asked again", () => {

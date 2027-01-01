@@ -58,12 +58,14 @@ async function type(page: Page, code: string): Promise<void> {
   await page.getByTestId('check-in-code-submit').click()
 }
 
-test('CHK-75 a scan shows on the member’s open QR and on the desk at once, and the ticket behind says so', async ({ browser }) => {
+test('CHK-75, CHK-77 a scan shows on the member’s open QR and on the desk at once, taking it back does too, and the ticket behind says so', async ({ browser, request }) => {
   const { catalogue, members } = studio()
   const member = await memberPhone(browser, members.scanned, '/account')
   const card = member.getByTestId('next-class-card')
   await expect(card).toContainText(catalogue.checkInClassType)
+  const firstRead = member.waitForRequest(req => req.method() === 'GET' && /\/me\/bookings\/[^/]+\/attendance/.test(req.url()))
   await card.getByTestId('next-class-show-qr').click()
+  const bookingId = (await firstRead).url().match(/\/me\/bookings\/([^/]+)\/attendance/)![1]!
   const dialog = member.getByTestId('booking-qr-dialog')
   const code = (await dialog.getByTestId('booking-qr-code').innerText()).trim()
   const front = await desk(browser)
@@ -80,6 +82,19 @@ test('CHK-75 a scan shows on the member’s open QR and on the desk at once, and
   await expect(result).toContainText('Marked at')
   await expect(dialog.getByRole('img', { name: 'Attendance QR code' })).toHaveCount(0)
   await expect(dialog.getByRole('status')).toContainText('Attended.')
+
+  // Taken back at the desk, the phone's QR comes back; marked by hand, it says so again.
+  const mark = async (attended: boolean) => {
+    const res = await request.post(`${studio().urls.api}/portal/admin/check-in/manual`, {
+      headers: admin,
+      data: { booking_id: bookingId, attended },
+    })
+    expect(res.status(), await res.text()).toBe(200)
+  }
+  await mark(false)
+  await expect(dialog.getByRole('img', { name: 'Attendance QR code' })).toBeVisible({ timeout: 15_000 })
+  await mark(true)
+  await expect(result).toHaveAttribute('data-outcome', 'attended', { timeout: 10_000 })
 
   await result.getByRole('button', { name: 'Done' }).click()
   await expect(dialog).toHaveCount(0)

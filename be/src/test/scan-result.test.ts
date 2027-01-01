@@ -330,7 +330,9 @@ describe('a member watching their QR', { skip: integrationTestsEnabled ? false :
     try {
       const since = await opened(who, bookingId)
       harness.clock.advance(MINUTE)
-      assert.equal((await scan(adminAtOne, { code })).body.error, 'check_in_closed')
+      const refused = await scan(adminAtOne, { code })
+      assert.equal(refused.body.error, 'check_in_closed')
+      assert.match(refused.body.message, / on (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2}( \d{4})?\. Mark it attended /)
       const read = await watch(who, bookingId, since)
       assert.deepEqual(read.body.refused, { reason: 'closed', at: harness.clock.now().toISOString() })
     } finally {
@@ -412,7 +414,9 @@ describe('a member watching their QR', { skip: integrationTestsEnabled ? false :
       .returning({ id: schema.bookings.id })
     const since = await opened(who, booking!.id)
 
-    assert.equal((await scan(teacherAtOne, { code }, 'instructor')).body.error, 'check_in_not_open')
+    const refused = await scan(teacherAtOne, { code }, 'instructor')
+    assert.equal(refused.body.error, 'check_in_not_open')
+    assert.match(refused.body.message, / on (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2}( \d{4})?, not today\.$/)
 
     const read = await watch(who, booking!.id, since)
     assert.equal(read.body.refused.reason, 'not_open')

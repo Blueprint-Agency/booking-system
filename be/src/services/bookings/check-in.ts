@@ -30,6 +30,7 @@ import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
+import { formatDayNamingYear } from '../attention/format'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
 import { recordScanRefusal } from './scan-refusal'
 import {
@@ -255,13 +256,13 @@ async function refuseOutsideWindow(
     throw new AppError(422, 'check_in_not_open', {
       message: sameDay
         ? `Attendance for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
-        : `This booking is for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}, not today.`,
+        : `This booking is for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}, not today.`,
       opens_at: opensAt.toISOString(),
     })
   }
   if (state === 'closed') {
     throw new AppError(422, 'check_in_closed', {
-      message: `This booking was for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}. Mark it attended on that day's roster instead.`,
+      message: `This booking was for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}. Mark it attended on that day's roster instead.`,
     })
   }
 }

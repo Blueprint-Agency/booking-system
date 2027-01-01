@@ -599,7 +599,8 @@ Both QR views (**Show my QR** on the Up next ticket, full screen; the QR badge o
 - **Not marked**: a red cross, "Not marked", why in the member's words, "Please speak to the front desk." and **Show my QR again**. The reasons: "Attendance opens at 1:00 pm." (with the day when that is not today), "The day of this class has passed.", "This booking was cancelled.", "This class was cancelled.", and for anything else "We couldn't mark your attendance from that scan." ("session" for a private one).
 - Only a result that arrives while the QR is open counts: an old refusal never shows on opening, and after **Show my QR again** only a newer one does.
 - The result is announced to a screen reader, its animation is still under reduced motion, and the phone vibrates briefly where it can.
-- The phone asks every 2 seconds for the first 30, every 3 up to 3 minutes, every 10 up to 10 minutes, then stops; not while the page is hidden or the phone offline (it asks at once on return). A read unanswered after 8 seconds is given up. A failed or refused read backs off and changes nothing on screen: the QR stays up and scannable.
+- The result keeps up with the desk while it is open: **Not marked** turns to Attended when staff mark the member after all, or to the newer reason when they are refused again; **Attended** gives way to the QR if the mark is taken back.
+- The phone asks every 2.5 seconds for the first 30, every 3 up to 3 minutes, every 10 up to 10 minutes, then stops, and every 10 while Attended shows; not while the page is hidden or the phone offline (it asks at once on return). A read unanswered after 8 seconds is given up. A failed or refused read backs off and changes nothing on screen: the QR stays up and scannable.
 
 ### 8.1 My bookings `/account/bookings` (as built)
 

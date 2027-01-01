@@ -32,6 +32,17 @@ export function outcomeOf(read: AttendanceRead): QrOutcome | null {
 }
 
 /**
+ * What the screen shows after a read, given what it showed before. A result is
+ * not the end: a refused member may still be marked at the desk, and a mark may
+ * be taken back, which brings the QR back.
+ */
+export function outcomeAfter(shown: QrOutcome | null, read: AttendanceRead): QrOutcome | null {
+  const news = outcomeOf(read);
+  if (news?.kind === "attended" && shown?.kind === "attended") return shown;
+  return news ?? (shown?.kind === "refused" ? shown : null);
+}
+
+/**
  * The `since` to ask from: the moment the QR opened, on the server's clock, so
  * that a refusal from before it is never shown. `openForMs` is how long it has
  * been open by this phone's own count, so a wrong clock on the phone changes
@@ -47,7 +58,7 @@ export function sinceOpened(serverNow: string, openForMs: number): string {
  * quickly while the scan is likely, slower after, and not for ever.
  */
 export const POLL = {
-  fastMs: 2_000,
+  fastMs: 2_500,
   fastForMs: 30_000,
   steadyMs: 3_000,
   steadyForMs: 3 * 60_000,
@@ -66,11 +77,12 @@ export const POLL = {
 /**
  * How long to wait before the next read, or null to stop asking. `watchedMs` is
  * how long the QR has been in front of the member, counted afresh each time the
- * page comes back into view; `failures` is how many reads in a row failed.
+ * page comes back into view; `failures` is how many reads in a row failed. Once
+ * `attended` shows, only a mark taken back is left to learn: the slow pace.
  */
-export function pollDelay(watchedMs: number, failures = 0, rateLimited = false): number | null {
+export function pollDelay(watchedMs: number, failures = 0, rateLimited = false, attended = false): number | null {
   if (watchedMs >= POLL.stopAfterMs) return null;
-  const pace = watchedMs < POLL.fastForMs ? POLL.fastMs : watchedMs < POLL.steadyForMs ? POLL.steadyMs : POLL.slowMs;
+  const pace = attended ? POLL.slowMs : watchedMs < POLL.fastForMs ? POLL.fastMs : watchedMs < POLL.steadyForMs ? POLL.steadyMs : POLL.slowMs;
   if (failures === 0) return pace;
   const backedOff = Math.min(POLL.longestBackOffMs, pace * 2 ** failures);
   return rateLimited ? Math.max(backedOff, POLL.rateLimitedMs) : backedOff;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { X } from "lucide-react";
@@ -52,10 +52,18 @@ export function QrBadge({ value, label, subLabel, booking }: Props) {
   );
 }
 
+/** Result and QR replace each other: focus on a button that went away returns to the dialog, not the page. */
+function useFocusKept(dialog: RefObject<HTMLElement | null>, showing: unknown) {
+  useEffect(() => {
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
+  }, [dialog, showing]);
+}
+
 function QrDialog({ value, label, subLabel, booking, onClose }: Props & { onClose: () => void }) {
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
   const { outcome, showQrAgain } = useAttendanceWatch(booking?.bookingId ?? null);
+  useFocusKept(trapRef, outcome);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -157,6 +165,7 @@ export function QrFullScreen({ value, code, title, subtitle, booking, onClose }:
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   useBodyScrollLock(true);
   const { outcome, showQrAgain } = useAttendanceWatch(booking?.bookingId ?? null);
+  useFocusKept(trapRef, outcome);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();

@@ -1,3 +1,6 @@
+-- The foreign keys lock `bookings` and `tenants` against writes for a moment. Give up rather than queue:
+-- every booking write waits behind an ALTER that is itself waiting on a slow request.
+SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 CREATE TABLE "scan_refusals" (
 	"tenant_id" uuid NOT NULL,
 	"booking_id" uuid PRIMARY KEY NOT NULL,

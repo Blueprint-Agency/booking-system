@@ -28,8 +28,8 @@ export const RATE_LIMITS = {
    * A member's open QR asking whether it has been scanned
    * (`services/bookings/scan-result.ts`): a share of the signed-in budget, not
    * an addition to it, so that a class queueing at the door on the studio's
-   * wifi always leaves the desk 300 calls a minute. 40 phones ask 1,000 times
-   * in their first minute (every 2 seconds for 30, then every 3) and 800 a
+   * wifi always leaves the desk 300 calls a minute. 40 phones ask 880 times
+   * in their first minute (every 2.5 seconds for 30, then every 3) and 800 a
    * minute after; past the share, a phone waits and asks again.
    */
   scanResultPerAddress: 1_200,

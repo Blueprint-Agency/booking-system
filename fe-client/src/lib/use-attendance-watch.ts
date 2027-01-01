@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Watches one booking while its QR is on screen, until the desk's scan of it is
- * known. Mount it only with the QR view: closing it is what stops the asking,
+ * Watches one booking while its QR, or the result of the desk's scan of it, is
+ * on screen. Mount it only with the QR view: closing it is what stops the asking,
  * and opening it again starts afresh. The rules are in `qr-attendance.ts`.
  *
  * Nothing is asked while the page is hidden or the phone is offline, and a read
@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, useApi } from "@/lib/api";
 import {
-  outcomeOf,
+  outcomeAfter,
   POLL,
   pollDelay,
   sinceOpened,
@@ -58,9 +58,11 @@ export function useAttendanceWatch(bookingId: string | null): {
     let failures = 0;
     let reading = false;
     let over = false;
+    let shown: QrOutcome | null = null;
 
-    const again = (wait: number | null) => {
+    const again = (rateLimited = false) => {
       window.clearTimeout(timer);
+      const wait = pollDelay(performance.now() - watchedFrom, failures, rateLimited, shown?.kind === "attended");
       if (wait !== null) timer = window.setTimeout(() => void read(), wait);
     };
 
@@ -78,25 +80,26 @@ export function useAttendanceWatch(bookingId: string | null): {
         if (over) return;
         failures = 0;
         since.current ??= sinceOpened(res.now, performance.now() - openedAt);
-        const settled = outcomeOf(res);
-        if (!settled) {
-          sawWaiting.current = true;
-          again(pollDelay(performance.now() - watchedFrom));
-          return;
+        const next = outcomeAfter(shown, res);
+        if (next !== shown) {
+          shown = next;
+          // Told once: a mark taken back does not bring an earlier refusal with it.
+          if (next) since.current = next.kind === "refused" ? next.at : res.now;
+          attended.current ||= next?.kind === "attended";
+          // A buzz for news that arrived, not for a QR opened already attended.
+          if (next?.kind === "refused" || (next && sawWaiting.current)) {
+            navigator.vibrate?.(next.kind === "attended" ? 120 : [80, 60, 80]);
+          }
+          setOutcome(next);
         }
-        over = true;
-        attended.current ||= settled.kind === "attended";
-        // A buzz for news that arrived, not for a QR opened already attended.
-        if (settled.kind === "refused" || sawWaiting.current) {
-          navigator.vibrate?.(settled.kind === "attended" ? 120 : [80, 60, 80]);
-        }
-        setOutcome(settled);
+        if (next?.kind !== "attended") sawWaiting.current = true;
+        again();
       } catch (err) {
         if (over) return;
         const status = err instanceof ApiError ? err.status : null;
         if (!worthAskingAgain(status)) return;
         failures += 1;
-        again(pollDelay(performance.now() - watchedFrom, failures, status === 429));
+        again(status === 429);
       } finally {
         reading = false;
       }
@@ -134,10 +137,9 @@ export function useAttendanceWatch(bookingId: string | null): {
   );
 
   const showQrAgain = useCallback(() => {
-    if (outcome?.kind === "refused") since.current = outcome.at;
     setOutcome(null);
     setRound((r) => r + 1);
-  }, [outcome]);
+  }, []);
 
   return { outcome, showQrAgain };
 }
