@@ -7,13 +7,29 @@
   --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
 
-  /* The two small sizes, set against the 90% root (14.4px) so they land on
-     12px and 13px. The root stays at 90% because the spacing scale hangs off
-     it. Line boxes are 16px and 18px, so rows keep their height. */
-  --text-xs: calc(12rem / 14.4);
-  --text-xs--line-height: calc(16 / 12);
+  /* The type scale: one size for each thing text does, and no other. Tailwind's
+     own sizes are cleared, so `text-lg` is nothing, and `type-scale.test.ts`
+     fails on a size written by hand. A phone has its own set, further down.
+
+       text-title  the page's name, one a page; the figure a card is there for
+       text-base   what leads: a section's or a dialog's heading, a name
+       text-sm     the body: cells, fields, buttons, tabs, values
+       text-xs     what supports it: second lines, field labels, pills, heads of columns
+       text-label  badges, counts, initials, the calendar's grid, the tab bar
+
+     Set against the 90% root (14.4px), so here they are 22, 16, 13, 12 and
+     12px. The root stays at 90% because the spacing scale hangs off it. */
+  --text-*: initial;
+  --text-title: calc(22rem / 14.4);
+  --text-title--line-height: calc(28 / 22);
+  --text-base: calc(16rem / 14.4);
+  --text-base--line-height: calc(24 / 16);
   --text-sm: calc(13rem / 14.4);
   --text-sm--line-height: calc(18 / 13);
+  --text-xs: calc(12rem / 14.4);
+  --text-xs--line-height: calc(16 / 12);
+  --text-label: calc(12rem / 14.4);
+  --text-label--line-height: calc(16 / 12);
 
   /* Neutral foundation — cool off-white paired with navy brand */
   --color-paper: #f5f6fa;
@@ -49,16 +65,36 @@
   /* Photo overlay for hero legibility */
   --color-overlay: rgba(13, 26, 62, 0.5);
 
-  /* Radius — tighter than before */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
+  /* Radius, one for each kind of thing: 12px for a control and for a panel
+     inside a card, 16px for a card, a dialog and a sheet, 8px for what sits
+     inside a control (a switch's segment, a chip on the calendar). A pill is
+     `rounded-full`. Two names a size, since both are in use. */
+  --radius-*: initial;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 16px;
 
   /* Shadow — lighter, more layered */
   --shadow-soft: 0 1px 3px rgba(31, 29, 26, 0.06), 0 8px 24px rgba(31, 29, 26, 0.04);
   --shadow-hover: 0 4px 12px rgba(31, 29, 26, 0.08), 0 16px 40px rgba(31, 29, 26, 0.06);
   --shadow-modal: 0 16px 64px rgba(31, 29, 26, 0.18);
+}
+
+/* ── A phone's scale ────────────────────────────────────────────────────────
+   Four sizes, each a step up from a desktop's: 22/28, 16/24, 14/20 and 12/16.
+   The spacing step is 4px rather than the root's 3.6, so `p-4` is the 16px edge
+   of every page and `h-11` a 44px control. Out of the layers, to outrank
+   `@theme`. */
+@media (max-width: 767px) {
+  :root {
+    --spacing: calc(4rem / 14.4);
+    --text-sm: calc(16rem / 14.4);
+    --text-sm--line-height: calc(24 / 16);
+    --text-xs: calc(14rem / 14.4);
+    --text-xs--line-height: calc(20 / 14);
+  }
 }
 
 @layer base {
@@ -71,9 +107,9 @@
     font-family: var(--font-sans);
     background: var(--color-paper);
     color: var(--color-ink);
-    line-height: 1.6;
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
     font-weight: 400;
-    font-size: 1rem;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     /* Clear of the notch on a phone held sideways. */
@@ -82,14 +118,7 @@
 
   h1, h2, h3, h4 {
     font-family: var(--font-sans);
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-  }
-
-  h3, h4 {
-    font-weight: 700;
-    line-height: 1.25;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
 
@@ -99,20 +128,19 @@
     border-radius: 4px;
   }
 
-  /* iOS Safari zooms the whole page when a focused field is under 16px, and
-     here `text-sm` is 13px and even `text-base` is 14.4px (the 90% root).
-     On phones, floor the small text sizes at 16px on form controls only, so
-     focusing a field never zooms. Done through the size tokens rather than
-     `font-size` because a `text-sm` utility outranks this layer, and so that
-     larger sizes (the OTP digits' `text-lg`) are left alone. A phone on its side
-     and a tablet are wider than that, and zoom just the same. */
+  /* iOS Safari zooms the whole page when a focused field is under 16px. Floor
+     the sizes at that on form controls, so focusing a field never zooms. Done
+     through the size tokens rather than `font-size` because a `text-sm` utility
+     outranks this layer. A tablet is wider than a phone, and zooms just the
+     same. */
   @media (max-width: 767px), (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]),
     textarea {
-      font-size: max(16px, 1em);
-      --text-xs: max(16px, 0.75rem);
-      --text-sm: max(16px, 0.875rem);
-      --text-base: max(16px, 1rem);
+      --text-xs: max(16px, var(--text-base));
+      --text-xs--line-height: var(--text-base--line-height);
+      --text-sm: max(16px, var(--text-base));
+      --text-sm--line-height: var(--text-base--line-height);
+      font-size: var(--text-sm);
     }
   }
 
@@ -193,9 +221,9 @@
     touch-action: manipulation;
   }
 
-  /* A field brought into view stops clear of the instructor's tab bar. */
+  /* A field brought into view stops clear of the tab bar. */
   html {
-    scroll-padding-bottom: calc(3.5rem + env(safe-area-inset-bottom) + 1rem);
+    scroll-padding-bottom: calc(var(--spacing) * 20 + env(safe-area-inset-bottom));
   }
 }
 
@@ -210,7 +238,7 @@
   }
 
   html:has([data-tab-bar]) {
-    --tab-bar-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
+    --tab-bar-height: calc(var(--spacing) * 16 + 1px + env(safe-area-inset-bottom));
   }
 
   /* The page is what scrolls. A scroll box of its own, `main` would hold the bar. */
@@ -227,11 +255,24 @@
     position: sticky;
     bottom: var(--tab-bar-height);
     z-index: 20;
-    margin-inline: -1rem;
-    padding: 0.75rem 1rem;
-    padding-bottom: calc(0.75rem + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
+    margin-inline: calc(var(--spacing) * -4);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+    padding-bottom: calc(var(--spacing) * 3 + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
     background: var(--color-card);
     border-top: 1px solid var(--color-border);
+  }
+
+  /* Its buttons share the width: Save alone has all of it. */
+  [data-pinned-actions] > :is(button, a) {
+    flex: 1 1 0;
+  }
+
+  [data-pinned-actions] > a > button {
+    width: 100%;
+  }
+
+  [data-pinned-actions] > :empty {
+    display: none;
   }
 
   /* Stacked buttons are two high. */
@@ -242,21 +283,13 @@
   /* The negative insets are the dialog body's own padding. */
   [data-scrolls] [data-pinned-footer] {
     position: sticky;
-    bottom: -1.25rem;
+    bottom: calc(var(--spacing) * -4);
     z-index: 10;
-    margin: 0.75rem -1rem -1.25rem;
-    padding: 0.75rem 1rem 1.25rem;
+    margin: calc(var(--spacing) * 3) calc(var(--spacing) * -4) calc(var(--spacing) * -4);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) calc(var(--spacing) * 4);
     background: var(--color-card);
     border-top: 1px solid var(--color-border);
     border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-  }
-}
-
-@media (min-width: 640px) and (max-width: 767px) {
-  [data-scrolls] [data-pinned-footer] {
-    bottom: -1.5rem;
-    margin: 0.75rem -1.5rem -1.5rem;
-    padding: 0.75rem 1.5rem 1.5rem;
   }
 }
 

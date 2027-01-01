@@ -37,7 +37,7 @@ export function Avatar({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full text-label font-semibold",
         className
       )}
       style={{ width: size, height: size, ...style }}

@@ -10,7 +10,7 @@ const SRC = join(import.meta.dirname, "..");
 const CSS = readFileSync(join(SRC, "app", "globals.css"), "utf8");
 /** `html { font-size: 90% }`: what one rem is worth in this app. */
 const REM_PX = 16 * (Number(/html\s*\{[^}]*font-size:\s*([\d.]+)%/.exec(CSS)?.[1]) / 100);
-const MIN_TEXT_PX = 11;
+const MIN_TEXT_PX = 12;
 const MIN_RATIO = 4.5;
 
 type Rgb = [number, number, number];
@@ -138,11 +138,12 @@ test("ADM-13 white reads on the fills that carry it", () => {
 });
 
 test("ADM-13 the small text sizes are 12px and 13px under the scaled root", () => {
+  assert.equal(textPx("text-label").toFixed(2), "12.00");
   assert.equal(textPx("text-xs").toFixed(2), "12.00");
   assert.equal(textPx("text-sm").toFixed(2), "13.00");
 });
 
-test("ADM-13 no source file sets text under 11px", () => {
+test("ADM-13 no source file sets text under 12px", () => {
   const px = { px: 1, rem: REM_PX, em: REM_PX };
   const small = sourceLines().filter(({ line }) =>
     [...line.matchAll(/\btext-\[(?:length:)?([\d.]+)(px|rem|em)\]/g)].some(
