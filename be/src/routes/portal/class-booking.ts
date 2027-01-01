@@ -9,7 +9,8 @@ import { idParam } from './parse'
 import type { Surface } from './surface'
 
 /**
- * A staff member books a member onto a class from the session page, beside the
+ * A staff member books a member onto a class, before, during or after it, from
+ * the session page or the check-in desk, beside the
  * class waitlist (`./class-waitlist.ts`), mounted under `/schedule` by both the
  * Admin and the Instructor portal. The role is the mount's, never the body's;
  * an Instructor reaches only the classes they teach (the service checks).

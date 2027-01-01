@@ -159,6 +159,7 @@ The promoted booking is a normal booking: it cancels under the normal policy and
 
 - 409 `class_full { waitlist_open, waiting, capacity_waitlist }` when online and buffer are full and `overbook` is not set or the caller is an instructor. The portal turns this into the Mindbody prompt: admin sees "No seats left. Overbook, or add to the waitlist?"; instructor sees "No seats left. Add to the waitlist?".
 - Package selection errors as for members; a staff booking still debits (there is no "unpaid reservation" in v1).
+- A class that has started or ended can still be added to, unlike by a member. Its line is over (§6), so `waitlist_open` is false: a full one offers an admin Overbook alone, and an instructor "No seats left. Ask an admin to overbook them in.". A member's own entry still `waiting` on it is left to the expiry sweep. "Add to class" stays refused `class_already_started`.
 
 `POST …/waitlist/:entryId/promote` → books the member exactly as §5 does for one entry, regardless of the window, into an online seat if one is free, else a buffer seat, else 409 `class_full` unless `overbook: true` from an admin — the same order as "Add member", so the two staff actions agree. This is Mindbody's "Add to class" button.
 
