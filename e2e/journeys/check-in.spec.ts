@@ -53,6 +53,9 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'checked_in')
   await expect(entry).toHaveAttribute('data-status', 'attended')
+  // The table says how, and by whom.
+  await expect(entry).toContainText('Booking code')
+  await expect(entry).toContainText(`${staff.admin.name}, `)
 
   // The same code again is a friendly no-op.
   await desk.getByTestId('check-in-code-input').fill(code)
