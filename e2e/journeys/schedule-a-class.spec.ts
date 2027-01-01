@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { choose } from '../src/dropdown'
 import { openDayOf } from '../src/schedule'
 import { signInMember, signInStaff, studio, studioTimezone } from '../src/studio'
 
@@ -49,10 +50,10 @@ test('TEN-137, SCH-48 an admin creates a class at 10:00, and the instructor and 
   await admin.goto(`${urls.portal}/admin/schedule/new/class`)
   await expect(admin.getByRole('heading', { name: 'New class' })).toBeVisible()
   const field = (label: string) => admin.getByLabel(label, { exact: true })
-  await field('Class type').selectOption({ label: catalogue.portalClassType })
-  await field('Main instructor').selectOption({ label: staff.instructor.name })
+  await choose(field('Class type'), catalogue.portalClassType)
+  await choose(field('Main instructor'), staff.instructor.name)
   await field('Main instructor pay (S$) · optional').fill('50')
-  await field('Room').selectOption({ label: 'E2E Room' })
+  await choose(field('Room'), 'E2E Room')
   await field('Date').fill(date)
   await field('Start time').fill('10:00')
   await field('End time').fill('11:00')

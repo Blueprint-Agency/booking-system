@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test'
+import { choose } from '../src/dropdown'
+import { signInStaff, studio } from '../src/studio'
+
+/**
+ * Journey: the apps draw their own dropdowns, and each still does what a native
+ * select did for the form it is in. Nothing is saved, so it leaves no rows.
+ */
+test('ADM-20 a required dropdown left empty stops the form, says so and takes the focus; choosing clears it', async ({
+  page,
+}) => {
+  const { urls, staff, catalogue } = studio()
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+  await page.goto(`${urls.portal}/admin/schedule/new/class`)
+
+  const classType = page.getByLabel('Class type', { exact: true })
+  await expect(classType).toBeEnabled()
+  await page.getByRole('button', { name: 'Create class' }).click()
+
+  await expect(classType).toBeFocused()
+  await expect(classType).toHaveAttribute('aria-invalid', 'true')
+  await expect(classType).toHaveAccessibleDescription('Choose an option.')
+  await expect(page).toHaveURL(/\/admin\/schedule\/new\/class/)
+
+  await choose(classType, catalogue.portalClassType)
+  await expect(classType).not.toHaveAttribute('aria-invalid')
+  await expect(classType).toHaveAccessibleDescription('')
+})
+
+test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; Escape closes the list and not its dialog, and a pick counts as a change', async ({
+  page,
+}) => {
+  const { urls, staff, members, catalogue } = studio()
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+  await page.goto(`${urls.portal}/admin/customers?q=${encodeURIComponent(members.newcomer.email)}`)
+  await page.getByRole('link').filter({ hasText: members.newcomer.email }).first().click()
+  await page.getByRole('button', { name: 'Add package', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: /^Add a package/ })
+  const question = page.getByRole('dialog', { name: 'Discard changes?' })
+  const packages = dialog.getByLabel('Package', { exact: true })
+  const list = page.getByRole('listbox')
+  const search = page.getByRole('combobox', { name: 'Search options' })
+  await expect(packages).toBeEnabled()
+
+  await test.step('grouped, each with its price', async () => {
+    await packages.focus()
+    await page.keyboard.press('Enter')
+    const classes = list.getByRole('group', { name: 'Class packages' })
+    await expect(classes.getByRole('option', { name: catalogue.packageName })).toContainText('S$')
+    await expect(
+      list.getByRole('group', { name: 'Private training' }).getByRole('option', { name: catalogue.ptPackageName }),
+    ).toContainText('S$')
+  })
+
+  await test.step('a search that finds nothing says so', async () => {
+    await expect(search).toBeFocused()
+    await page.keyboard.type('zzzz')
+    await expect(page.getByText('No matches')).toBeVisible()
+    await expect(list.getByRole('option')).toHaveCount(0)
+  })
+
+  await test.step('Escape closes the list alone, and an untouched dialog still closes without asking', async () => {
+    await page.keyboard.press('Escape')
+    await expect(list).toBeHidden()
+    await expect(dialog).toBeVisible()
+    await expect(packages).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(question).toBeHidden()
+    await expect(dialog).toBeHidden()
+  })
+
+  await test.step('searched and chosen from the keyboard, it fills in the price, and closing then asks', async () => {
+    await page.getByRole('button', { name: 'Add package', exact: true }).click()
+    await expect(packages).toBeEnabled()
+    await packages.focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(search).toBeFocused()
+    await page.keyboard.type(catalogue.packageName)
+    await page.keyboard.press('Enter')
+    await expect(packages).toContainText(catalogue.packageName)
+    await expect(packages).toBeFocused()
+    await expect(dialog.getByLabel('Price (SGD)')).toHaveValue(catalogue.packagePriceSgd)
+    await page.keyboard.press('Escape')
+    await expect(question).toBeVisible()
+  })
+})

@@ -12,9 +12,10 @@ import {
   DEFAULT_PAGE_SIZE,
   Input,
   isPageSize,
+  namedOptions,
   PageHeader,
   Pagination,
-  Select,
+  SelectMenu,
 } from "@/components/ui";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -321,30 +322,29 @@ function CustomersList() {
           ))}
         </div>
         {showCustomerEntityFilter(status, entities.length) && (
-          <Select
+          <SelectMenu
             value={entities.some((e) => e.id === state.entity) ? state.entity : ""}
-            onChange={(e) => update({ entity: e.target.value })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter trials by entity"
-          >
-            <option value="">All entities</option>
-            {entities.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </Select>
+            onChange={(entity) => update({ entity })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter trials by entity"
+            options={[{ value: "", label: "All entities" }, ...namedOptions(entities)]}
+          />
         )}
         <div className="flex w-full items-center gap-3 sm:ml-auto sm:w-auto">
-          <Select
+          <SelectMenu
             value={state.sort}
-            onChange={(e) => update({ sort: e.target.value as SortKey })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Sort customers"
-          >
-            <option value="joined">Newest first</option>
-            <option value="name">Name A–Z</option>
-          </Select>
+            onChange={(sort) => update({ sort: sort as SortKey })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Sort customers"
+            options={[
+              { value: "joined", label: "Newest first" },
+              { value: "name", label: "Name A–Z" },
+            ]}
+          />
           <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
             {result ? `${total.toLocaleString()} customer${total === 1 ? "" : "s"}` : ""}
           </span>

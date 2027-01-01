@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo } from "react";
-import { Label } from "@/components/ui";
+import { Label, namedOptions, SelectMenu } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { CatalogRoom } from "@/lib/catalog";
 
@@ -18,9 +18,6 @@ import type { CatalogRoom } from "@/lib/catalog";
  * the first room of the chosen location instead of clearing the pick, and
  * unifying it would silently change which room a session gets booked into.
  */
-
-const SELECT_CLASS =
-  "flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
 
 export function LocationRoomFields({
   idPrefix,
@@ -67,47 +64,31 @@ export function LocationRoomFields({
     <>
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-loc`}>{locationLabel}</Label>
-        <select
+        <SelectMenu
           id={`${idPrefix}-loc`}
           value={locationId}
           required
           disabled={disabled}
-          onChange={(e) => onLocationChange(e.target.value)}
-          className={SELECT_CLASS}
-        >
-          <option value="">Select…</option>
-          {activeLocations.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
+          onChange={onLocationChange}
+          options={namedOptions(activeLocations)}
+        />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-room`}>
           {roomOptional ? "Room (optional)" : "Room"}
         </Label>
-        <select
+        <SelectMenu
           id={`${idPrefix}-room`}
           value={roomId}
           required={!roomOptional}
           disabled={disabled || !locationId}
-          onChange={(e) => onRoomChange(e.target.value)}
-          className={SELECT_CLASS}
-        >
-          <option value="">
-            {!locationId
-              ? `Pick a ${locationLabel.toLowerCase()} first`
-              : roomOptional
-                ? "No room"
-                : "Select…"}
-          </option>
-          {roomsForLocation.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
+          onChange={onRoomChange}
+          placeholder={locationId ? "Select…" : `Pick a ${locationLabel.toLowerCase()} first`}
+          options={[
+            ...(roomOptional && locationId ? [{ value: "", label: "No room" }] : []),
+            ...namedOptions(roomsForLocation),
+          ]}
+        />
       </div>
     </>
   );

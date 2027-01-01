@@ -4,6 +4,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { awayOverDays, halfOfDay, instructorOptionLabel, type HalfDay, type LeaveEntry } from "@/lib/leave";
 import type { CatalogInstructor } from "@/lib/catalog";
+import type { SelectMenuOption } from "@/lib/select-menu";
 
 /**
  * "Who is away on this date" for the instructor pickers on the scheduling
@@ -101,7 +102,7 @@ export function useInstructorsOnLeaveOver(
 }
 
 /**
- * One instructor in a `<select>`, labelled and greyed when they are away.
+ * One instructor in a `SelectMenu`, labelled and greyed when they are away.
  *
  * A whole-day absence is always `disabled`. A half day is disabled only when the
  * screen knows the intended `startTime` AND that start falls in the half they
@@ -110,24 +111,16 @@ export function useInstructorsOnLeaveOver(
  * boundary counts as the half it starts in: this is a hint, so it may be laxer
  * than the save, never stricter.
  */
-export function InstructorOption({
-  instructor,
-  onLeave,
-  startTime,
-}: {
-  instructor: CatalogInstructor;
-  onLeave: InstructorLeave;
+export function instructorOption(
+  instructor: CatalogInstructor,
+  onLeave: InstructorLeave,
   /** The class's intended start, `HH:MM`. Omitted where the form has no time. */
-  startTime?: string;
-}) {
+  startTime?: string,
+): SelectMenuOption {
   const half = onLeave.away.get(instructor.id);
-  return (
-    <option
-      value={instructor.id}
-      disabled={half === "none" || (half !== undefined && half === halfOfDay(startTime))}
-      className={half ? "text-muted" : undefined}
-    >
-      {instructorOptionLabel(instructor.name, half, onLeave.unchecked)}
-    </option>
-  );
+  return {
+    value: instructor.id,
+    label: instructorOptionLabel(instructor.name, half, onLeave.unchecked),
+    disabled: half === "none" || (half !== undefined && half === halfOfDay(startTime)),
+  };
 }

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Label, namedOptions, SelectMenu } from "@/components/ui";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
 import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -75,30 +75,24 @@ export function BoundInstructorDialog({
       >
         <div className="space-y-1.5">
           <Label htmlFor="bound-instructor">Bind to</Label>
-          <select
+          <SelectMenu
             id="bound-instructor"
             required
             disabled={instructors === null || loadError}
             value={choice}
-            onChange={(e) => setChoice(e.target.value)}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-60"
-          >
-            <option value="">
-              {loadError
+            onChange={setChoice}
+            placeholder={
+              loadError
                 ? "Could not load instructors"
                 : instructors === null
                   ? "Loading instructors…"
-                  : "Select an instructor"}
-            </option>
-            {currentInstructor && (
-              <option value={NONE}>No instructor — open to anyone</option>
-            )}
-            {choices.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </select>
+                  : "Select an instructor"
+            }
+            options={[
+              ...(currentInstructor ? [{ value: NONE, label: "No instructor — open to anyone" }] : []),
+              ...namedOptions(choices),
+            ]}
+          />
           <p className="text-xs text-muted">
             {currentInstructor
               ? `Currently with ${currentInstructor.name}.`

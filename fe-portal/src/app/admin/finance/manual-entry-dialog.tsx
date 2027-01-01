@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, Select } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { fetchPayableInstructors } from "@/lib/catalog";
 import { createManualEntry, financeErrorMessage } from "@/lib/finance";
 import { EARLIEST_DATE, LATEST_DATE } from "@/lib/formatters";
@@ -57,13 +57,6 @@ export function ManualEntryDialog({
   }
 
   const people = instructors.status === "loaded" ? instructors.data : [];
-  const archived = people.filter((i) => i.archived);
-  const options = (of: typeof people) =>
-    of.map((i) => (
-      <option key={i.id} value={i.id}>
-        {i.archived ? `${i.name} (archived)` : i.name}
-      </option>
-    ));
 
   return (
     <Dialog
@@ -75,24 +68,33 @@ export function ManualEntryDialog({
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label htmlFor="me-instructor">Instructor</Label>
-          <Select id="me-instructor" required value={instructorId} onChange={(e) => setInstructorId(e.target.value)}>
-            <option value="">{instructors.status === "loading" ? "Loading…" : "Select instructor…"}</option>
-            {options(people.filter((i) => !i.archived))}
-            {/* Somebody who has left may still be owed. */}
-            {archived.length > 0 && <optgroup label="Archived">{options(archived)}</optgroup>}
-          </Select>
+          <SelectMenu
+            id="me-instructor"
+            required
+            value={instructorId}
+            onChange={setInstructorId}
+            placeholder={instructors.status === "loading" ? "Loading…" : "Select instructor…"}
+            options={[
+              ...namedOptions(people.filter((i) => !i.archived)),
+              // Somebody who has left may still be owed.
+              ...people
+                .filter((i) => i.archived)
+                .map((i) => ({ value: i.id, label: `${i.name} (archived)`, group: "Archived" })),
+            ]}
+          />
           {instructors.status === "failed" && <LoadFailure what="the instructors" variant="inline" onRetry={retry} />}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="me-direction">Kind</Label>
-          <Select
+          <SelectMenu
             id="me-direction"
             value={direction}
-            onChange={(e) => setDirection(e.target.value === "deduct" ? "deduct" : "pay")}
-          >
-            <option value="pay">Extra pay</option>
-            <option value="deduct">Deduction</option>
-          </Select>
+            onChange={(v) => setDirection(v === "deduct" ? "deduct" : "pay")}
+            options={[
+              { value: "pay", label: "Extra pay" },
+              { value: "deduct", label: "Deduction" },
+            ]}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="me-amount">Amount (S$)</Label>
