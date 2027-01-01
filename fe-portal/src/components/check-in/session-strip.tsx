@@ -133,7 +133,9 @@ function SessionCard({
           data-testid="check-in-session"
           data-session-id={s.id}
           className={cn(
-            "flex h-full min-h-[64px] w-full flex-col rounded-md border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+            // `relative` holds the words only a screen reader gets: loose, those of
+            // a card past the strip's edge widen the whole page.
+            "relative flex h-full min-h-[64px] w-full flex-col rounded-md border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             active ? "border-accent bg-accent/10 text-accent" : "border-border bg-card text-ink hover:bg-paper",
           )}
         >

@@ -64,11 +64,13 @@ const COLUMNS: Record<StaffRole, string> = {
   ),
   instructor: cn(
     "grid-cols-[24px_minmax(0,1fr)_132px]",
-    "@[600px]:grid-cols-[24px_minmax(0,1fr)_44px_minmax(0,1.25fr)_136px]",
-    "@[900px]:grid-cols-[24px_minmax(0,1fr)_44px_minmax(0,1.1fr)_96px_76px_136px]",
-    "@[1100px]:grid-cols-[28px_minmax(0,1fr)_48px_minmax(0,1.25fr)_98px_80px_132px_96px_minmax(0,0.95fr)]",
+    "@[600px]:grid-cols-[24px_minmax(0,1fr)_60px_minmax(0,1.25fr)_136px]",
+    "@[900px]:grid-cols-[24px_minmax(0,1fr)_60px_minmax(0,1.1fr)_96px_76px_136px]",
+    "@[1100px]:grid-cols-[28px_minmax(0,1fr)_64px_minmax(0,1.25fr)_98px_80px_132px_96px_minmax(0,0.95fr)]",
   ),
 };
+/** Visits line up at the right, held off the package when no Email stands between them. */
+const VISITS: Record<StaffRole, string> = { admin: "text-right", instructor: "pr-4 text-right" };
 const ROW = "grid items-center gap-x-3 px-3";
 /** Cells of their own only from the width named; the row says the same another way below it. */
 const FROM_600 = "hidden @[600px]:block";
@@ -243,7 +245,7 @@ export function AttendanceTable({
             <tr role="row" className={cn(ROW, COLUMNS[role], "min-h-[42px] py-2")}>
               <Head>#</Head>
               <Head>Client name</Head>
-              <Head className="text-right">Visits</Head>
+              <Head className={VISITS[role]}>Visits</Head>
               {role === "admin" && <Head className="text-center">Email</Head>}
               {role === "admin" && <Head>Phone</Head>}
               <Head>Payment type</Head>
@@ -394,7 +396,7 @@ function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked,
       <Cell className="@max-[600px]:self-end">
         <ClientName row={row} role={role} newTab={profileInNewTab} />
       </Cell>
-      <Cell className={cn(FROM_600, "text-right tabular-nums")}>{row.visits}</Cell>
+      <Cell className={cn(FROM_600, VISITS[role], "tabular-nums")}>{row.visits}</Cell>
       {/* On a phone the two share the line under the package. */}
       {admin && (
         <Cell className="@max-[600px]:col-start-2 @max-[600px]:row-start-3 @max-[600px]:ml-[44px] @max-[600px]:w-[44px] @[600px]:text-center">
@@ -479,7 +481,7 @@ function PaymentType({ row }: { row: AttendanceRow }) {
       {line && (
         <div className="text-sm text-muted @[900px]:hidden">
           {line.left && `${line.left}, `}
-          <span className={cn(line.expiry.warn && "font-semibold text-error")}>{line.expiry.text}</span>
+          <span className={cn("whitespace-nowrap", line.expiry.warn && "font-semibold text-error")}>{line.expiry.text}</span>
         </div>
       )}
     </>
@@ -513,7 +515,8 @@ function UpdatedBy({
       aria-label={shown === "History" || shown === NONE ? `History for ${row.name}` : `${shown}, history for ${row.name}`}
       title="Booking code and history"
       className={cn(
-        "-mx-1 min-h-[28px] max-w-full break-words rounded-sm px-1 text-left hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        // As wide as its cell and the padding that hangs to the left of it.
+        "-ml-1 min-h-[28px] max-w-[calc(100%+0.25rem)] break-words rounded-sm px-1 text-left hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
         shown === NONE ? "min-w-[44px]" : "underline underline-offset-[3px]",
       )}
     >
@@ -569,7 +572,7 @@ function CancelledRow({ role, row, unit, startsAt, profileInNewTab, busy, locked
         {/* A whole class cancelled while they were there. */}
         {row.change?.from === "attended" && ". Was marked attended"}
       </div>
-      <div className="shrink-0 text-sm text-muted">
+      <div className="max-w-full shrink-0 text-sm text-muted">
         <UpdatedBy row={row} startsAt={startsAt} onOpen={onHistory} compact />
       </div>
       {changeable && (
