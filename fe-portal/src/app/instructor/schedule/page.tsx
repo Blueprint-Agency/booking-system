@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, LoadFailure, PageHeader, Select } from "@/components/ui";
+import { Button, LoadFailure, PageHeader, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { fetchInstructorNames, type InstructorName } from "@/lib/catalog";
 import {
@@ -235,18 +235,14 @@ export default function InstructorSchedulePage() {
         title={studio ? "Studio schedule" : "My schedule"}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label="Whose schedule"
+            <SelectMenu
+              ariaLabel="Whose schedule"
               value={scope}
-              onChange={(e) => chooseScope(parseScope(e.target.value))}
-              className="h-9 w-auto font-medium"
-            >
-              {SCOPE_OPTIONS.map((o) => (
-                <option key={o.val} value={o.val}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
+              onChange={(v) => chooseScope(parseScope(v))}
+              className="w-auto"
+              fitOptions
+              options={SCOPE_OPTIONS.map((o) => ({ value: o.val, label: o.label }))}
+            />
             {addKinds.length > 0 && <AddKindButtons kinds={addKinds} armed={addMode} onArm={arm} />}
           </div>
         }

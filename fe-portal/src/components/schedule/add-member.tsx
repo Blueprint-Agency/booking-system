@@ -10,7 +10,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Search, X } from "lucide-react";
 import { MatchRow } from "@/components/schedule/member-match-row";
-import { Button, Input, LoadFailure } from "@/components/ui";
+import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
+import { payingPackageOptions } from "@/lib/select-menu";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { memberCountLine, searchMembersForClass, type ClassMemberMatch } from "@/lib/member-search";
@@ -64,19 +65,15 @@ function PackageChoice({
         Pay with
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <SelectMenu
           id="roster-package"
           value={chosen}
           disabled={busy}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full min-w-0 rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-60 h-[44px] sm:w-auto sm:flex-1 sm:py-1 lg:h-9"
-        >
-          {pick.options.map((o) => (
-            <option key={o.id} value={o.id} disabled={o.disabled}>
-              {o.disabled ? `${o.label} — ${o.note}` : o.label}
-            </option>
-          ))}
-        </select>
+          onChange={onChange}
+          className="sm:w-auto sm:flex-1"
+          triggerClassName="min-h-[44px] sm:py-1 lg:min-h-9"
+          options={payingPackageOptions(pick.options)}
+        />
         <Button type="button" size="sm" className={`${TAP} max-sm:flex-1`} disabled={busy} onClick={onBook}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Book"}
         </Button>

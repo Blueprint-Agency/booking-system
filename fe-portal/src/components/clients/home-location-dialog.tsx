@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Label, namedOptions, SelectMenu } from "@/components/ui";
 import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -58,20 +58,14 @@ export function HomeLocationDialog({
       >
         <div className="space-y-1.5">
           <Label htmlFor="home-location">Move to</Label>
-          <select
+          <SelectMenu
             id="home-location"
             required
             value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-          >
-            <option value="">Select a studio</option>
-            {choices.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+            onChange={setLocationId}
+            placeholder="Select a studio"
+            options={namedOptions(choices)}
+          />
           <p className="text-xs text-muted">
             Currently {currentLocation?.name ?? "unset"}. A queued renewal moves too; bookings stay.
           </p>

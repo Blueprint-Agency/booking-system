@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Input, Label, Select, Textarea } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu, Textarea } from "@/components/ui";
 import type { Api } from "@/lib/api";
 import {
   RECEIPT_DETAIL_LIMITS,
@@ -228,14 +228,15 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="tenant-term">Term</Label>
-          <Select id="tenant-term" value={termMonths} onChange={e => setTermMonths(e.target.value)}>
-            {TERM_MONTHS.map(months => (
-              <option key={months} value={String(months)}>
-                {months} months from today
-              </option>
-            ))}
-            <option value="">No end date</option>
-          </Select>
+          <SelectMenu
+            id="tenant-term"
+            value={termMonths}
+            onChange={setTermMonths}
+            options={[
+              ...TERM_MONTHS.map(months => ({ value: String(months), label: `${months} months from today` })),
+              { value: "", label: "No end date" },
+            ]}
+          />
           <p className="text-xs text-muted">
             The studio is suspended automatically on the day its term ends. You can change the
             term later from the studio list.

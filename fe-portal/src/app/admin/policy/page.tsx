@@ -3,7 +3,7 @@ import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Save, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Select } from "@/components/ui";
+import { Button, FieldGrid, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -592,39 +592,29 @@ export default function PolicyPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-a">Instructor</Label>
-                <Select
+                <SelectMenu
                   id="conflict-a"
                   className="sm:w-56"
                   value={pickA}
-                  onChange={(e) => {
-                    setPickA(e.target.value);
+                  onChange={(a) => {
+                    setPickA(a);
                     setPickB("");
                   }}
-                >
-                  <option value="">Choose…</option>
-                  {pairable.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </Select>
+                  placeholder="Choose…"
+                  options={namedOptions(pairable)}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-b">Cannot be away with</Label>
-                <Select
+                <SelectMenu
                   id="conflict-b"
                   className="sm:w-56"
                   value={pickB}
                   disabled={pickA === ""}
-                  onChange={(e) => setPickB(e.target.value)}
-                >
-                  <option value="">Choose…</option>
-                  {pairableWith(pickA).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </Select>
+                  onChange={setPickB}
+                  placeholder="Choose…"
+                  options={namedOptions(pairableWith(pickA))}
+                />
               </div>
               <Button
                 type="button"

@@ -10,7 +10,7 @@ import {
   Label,
   LoadFailure,
   PageHeader,
-  Select,
+  SelectMenu,
   Textarea,
 } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -301,15 +301,16 @@ export function MyLeave() {
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
                 <Label htmlFor="leave-type">Type</Label>
-                <Select
+                <SelectMenu
                   id="leave-type"
                   value={type}
-                  onChange={(e) => setType(e.target.value as LeaveType)}
-                >
-                  <option value="annual">Annual</option>
-                  <option value="medical">Medical</option>
-                  <option value="study">Study</option>
-                </Select>
+                  onChange={(v) => setType(v as LeaveType)}
+                  options={[
+                    { value: "annual", label: "Annual" },
+                    { value: "medical", label: "Medical" },
+                    { value: "study", label: "Study" },
+                  ]}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="leave-start">First day</Label>
@@ -347,15 +348,16 @@ export function MyLeave() {
             {singleDate && (
               <div className="space-y-1.5 sm:max-w-[16rem]">
                 <Label htmlFor="leave-half">How much of the day</Label>
-                <Select
+                <SelectMenu
                   id="leave-half"
                   value={halfDay}
-                  onChange={(e) => setHalfDay(e.target.value as HalfDay)}
-                >
-                  <option value="none">Full day (1 day)</option>
-                  <option value="morning">Morning only, until 1pm (0.5 days)</option>
-                  <option value="afternoon">Afternoon only, from 1pm (0.5 days)</option>
-                </Select>
+                  onChange={(v) => setHalfDay(v as HalfDay)}
+                  options={[
+                    { value: "none", label: "Full day", trailing: "1 day" },
+                    { value: "morning", label: "Morning only, until 1pm", trailing: "0.5 days" },
+                    { value: "afternoon", label: "Afternoon only, from 1pm", trailing: "0.5 days" },
+                  ]}
+                />
               </div>
             )}
 

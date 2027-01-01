@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { PRESETS } from "@/components/date-range-filter";
-import { Input, Select } from "@/components/ui";
+import { Input, SelectMenu } from "@/components/ui";
 import { dropDrafts, noDrafts, shownDay, typeDay } from "@/lib/date-range-draft";
 import { presetRange, sameRange, type DateRange } from "@/lib/date-range";
 import { spanOf } from "@/lib/finance-view";
@@ -28,11 +28,6 @@ export function PeriodSelect({ value, onChange }: { value: DateRange; onChange: 
   const custom = picked === CUSTOM || !preset;
   const [drafts, setDrafts] = useState(() => noDrafts(value));
 
-  const labelled = (label: string, range: DateRange) => {
-    const span = spanOf(range, today);
-    return span ? `${label} (${span})` : label;
-  };
-
   function endpoint(which: "from" | "to", label: string) {
     return (
       <Input
@@ -54,24 +49,26 @@ export function PeriodSelect({ value, onChange }: { value: DateRange; onChange: 
 
   return (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-      <Select
-        aria-label="Period"
+      <SelectMenu
+        ariaLabel="Period"
         value={custom ? CUSTOM : preset.key}
-        onChange={(e) => {
-          const next = PRESETS.find((p) => p.key === e.target.value);
+        onChange={(key) => {
+          const next = PRESETS.find((p) => p.key === key);
           setPicked(next?.key ?? CUSTOM);
           setDrafts(dropDrafts(value));
           if (next) onChange(presetRange(timezone, next.key));
         }}
-        className="font-medium sm:w-auto"
-      >
-        {PRESETS.map((p) => (
-          <option key={p.key} value={p.key}>
-            {labelled(p.label, presetRange(timezone, p.key))}
-          </option>
-        ))}
-        <option value={CUSTOM}>Custom dates</option>
-      </Select>
+        className="sm:w-auto"
+        fitOptions
+        options={[
+          ...PRESETS.map((p) => ({
+            value: p.key,
+            label: p.label,
+            trailing: spanOf(presetRange(timezone, p.key), today) || undefined,
+          })),
+          { value: CUSTOM, label: "Custom dates" },
+        ]}
+      />
       {custom && (
         <div className="flex w-full items-center gap-2 sm:w-auto">
           {endpoint("from", "From date")}
