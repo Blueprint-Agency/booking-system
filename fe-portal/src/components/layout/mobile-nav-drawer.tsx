@@ -42,14 +42,23 @@ function Drawer({ brand, top, children, onClose }: NavContents & { onClose: () =
     close.current = onClose;
   });
   // Widened past `lg` (a tablet turned on its side) the drawer is hidden, and
-  // left open it would keep the page from scrolling.
+  // left open it would keep the page from scrolling. A dialog opened from it would
+  // go with it, and what was typed there, so it waits for that one to close:
+  // `useModalFocus` marks a covered dialog `aria-hidden`.
   useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
     const wide = window.matchMedia("(min-width: 1024px)");
     const onChange = () => {
-      if (wide.matches) close.current();
+      if (wide.matches && !el.hasAttribute("aria-hidden")) close.current();
     };
+    const uncovered = new MutationObserver(onChange);
+    uncovered.observe(el, { attributeFilter: ["aria-hidden"] });
     wide.addEventListener("change", onChange);
-    return () => wide.removeEventListener("change", onChange);
+    return () => {
+      uncovered.disconnect();
+      wide.removeEventListener("change", onChange);
+    };
   }, []);
   return createPortal(
     <div className="fixed inset-0 z-50 lg:hidden">

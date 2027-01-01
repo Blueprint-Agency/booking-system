@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { signInStaff, studio } from '../src/studio'
+import { adminHeaders, holdAdminSession, studio } from '../src/studio'
 
 /**
  * Journeys: an admin on a phone changes location, from the top bar and from the
@@ -10,50 +10,54 @@ import { signInStaff, studio } from '../src/studio'
  */
 const SECOND = 'E2E Upstairs'
 
-async function withSecondLocation(request: APIRequestContext, journey: () => Promise<void>) {
-  const { slug, urls, staff } = studio()
-  const headers = { Origin: urls.portal, 'X-Tenant-Slug': slug }
-  const signedIn = await request.post(`${urls.api}/auth/staff/sign-in/email`, {
-    headers,
-    data: { email: staff.admin.email, password: staff.password },
-  })
-  expect(signedIn.ok(), `admin sign-in: ${signedIn.status()}`).toBe(true)
-  const asAdmin = { ...headers, Authorization: `Bearer ${signedIn.headers()['set-auth-token']}` }
+/** One sign-in for the whole file. */
+let headers: Record<string, string>
 
-  const created = await request.post(`${urls.api}/portal/admin/locations`, {
-    headers: asAdmin,
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext()
+  try {
+    headers = await adminHeaders(request)
+  } finally {
+    await request.dispose()
+  }
+})
+
+async function withSecondLocation(request: APIRequestContext, journey: () => Promise<void>) {
+  const locationsUrl = `${studio().urls.api}/portal/admin/locations`
+  const created = await request.post(locationsUrl, {
+    headers,
     data: { name: SECOND, address: '2 E2E Street, Singapore 000002' },
   })
   expect(created.ok(), `second location: ${created.status()} ${await created.text()}`).toBe(true)
   try {
     await journey()
   } finally {
-    const listed = await request.get(`${urls.api}/portal/admin/locations`, { headers: asAdmin })
+    const listed = await request.get(locationsUrl, { headers })
     const { locations } = (await listed.json()) as { locations: Array<{ id: string; name: string }> }
     for (const { id } of locations.filter(l => l.name === SECOND)) {
-      const archived = await request.post(`${urls.api}/portal/admin/locations/${id}/archive`, { headers: asAdmin })
+      const archived = await request.post(`${locationsUrl}/${id}/archive`, { headers })
       expect(archived.ok(), `archive: ${archived.status()}`).toBe(true)
     }
   }
 }
 
-const switcherIn = (page: Page, where: 'banner' | 'menu') =>
-  (where === 'banner' ? page.getByRole('banner') : page.getByRole('dialog', { name: 'Menu' })).getByRole('button', {
-    name: /^Location: /,
-  })
+async function openAsAdmin(page: Page, path: string) {
+  await holdAdminSession(page, headers)
+  await page.goto(`${studio().urls.portal}${path}`)
+}
+
+const SWITCHER = { name: /^Location: / }
 
 test.use({ viewport: { width: 360, height: 740 } })
 
-test('LOC-03 switching location in the top bar shows only the chosen location on the page, and the choice survives a reload', async ({
+test('LOC-22 on a phone, switching location in the top bar of Rooms shows only the chosen location, and the choice survives a reload', async ({
   page,
   request,
 }) => {
-  const { urls, staff, site } = studio()
+  const { site } = studio()
   await withSecondLocation(request, async () => {
-    await signInStaff(page, staff.admin)
-    await page.waitForURL(/\/admin/)
-    await page.goto(`${urls.portal}/admin/rooms`)
-    const switcher = switcherIn(page, 'banner')
+    await openAsAdmin(page, '/admin/rooms')
+    const switcher = page.getByRole('banner').getByRole('button', SWITCHER)
     await expect(switcher).toHaveAccessibleName(`Location: ${site.locationName}`)
     await expect(page.getByText('E2E Room', { exact: true })).toBeVisible()
 
@@ -71,22 +75,21 @@ test('LOC-03 switching location in the top bar shows only the chosen location on
   })
 })
 
-test('ADM-16 on a phone the menu changes the location from any page and stays open, Escape closes its list before the menu, and Add location returns to it', async ({
+test('ADM-16, ADM-17 on a phone the menu changes the location from any page and stays open, and its list and dialogs close back to it', async ({
   page,
   request,
 }) => {
-  const { urls, staff, site } = studio()
+  const { site } = studio()
   await withSecondLocation(request, async () => {
-    await signInStaff(page, staff.admin)
-    await page.waitForURL(/\/admin/)
     // Not one of the pages the switcher filters, so the top bar has none.
-    await page.goto(`${urls.portal}/admin/customers`)
+    await openAsAdmin(page, '/admin/customers')
     await expect(page.getByRole('heading', { name: 'Customers' })).toBeVisible()
-    await expect(switcherIn(page, 'banner')).toHaveCount(0)
+    const inTopBar = page.getByRole('banner').getByRole('button', SWITCHER)
+    await expect(inTopBar).toHaveCount(0)
 
     await page.getByRole('button', { name: 'Open menu' }).click()
     const menu = page.getByRole('dialog', { name: 'Menu' })
-    const switcher = switcherIn(page, 'menu')
+    const switcher = menu.getByRole('button', SWITCHER)
     const list = menu.getByRole('group', { name: 'Locations' })
     await expect(switcher).toHaveAccessibleName(`Location: ${site.locationName}`)
 
@@ -115,6 +118,29 @@ test('ADM-16 on a phone the menu changes the location from any page and stays op
     await menu.getByRole('link', { name: 'Rooms' }).click()
     await page.waitForURL(/\/admin\/rooms/)
     await expect(menu).toHaveCount(0)
-    await expect(switcherIn(page, 'banner')).toHaveAccessibleName(`Location: ${SECOND}`)
+    await expect(inTopBar).toHaveAccessibleName(`Location: ${SECOND}`)
   })
+})
+
+test('ADM-18 a tablet turned on its side keeps the form opened from the menu, and the menu goes once the form closes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 })
+  await openAsAdmin(page, '/admin/customers')
+  await page.getByRole('button', { name: 'Open menu' }).click()
+  const menu = page.getByRole('dialog', { name: 'Menu', includeHidden: true })
+  await menu.getByRole('button', SWITCHER).click()
+  await menu.getByRole('button', { name: 'Add location' }).click()
+  const form = page.getByRole('dialog', { name: 'Add location' })
+  await form.getByLabel('Name').fill('Half typed')
+
+  await page.setViewportSize({ width: 1180, height: 820 })
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+  await expect(form.getByLabel('Name')).toHaveValue('Half typed')
+
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(form).toHaveCount(0)
+  await expect(menu).toHaveCount(0)
+  // Nothing is left holding the page still.
+  await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden')
 })
