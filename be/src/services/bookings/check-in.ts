@@ -24,12 +24,22 @@ import { bookings, checkIns, waitlistEntries } from '../../db/schema/bookings'
 import { classes, ptSessions, workshops } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
-import { auditLog } from '../../db/schema/ledger'
+import { auditLog, purchases } from '../../db/schema/ledger'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
+import {
+  rosterContact,
+  rosterContactColumns,
+  rosterPackage,
+  rosterPackageColumns,
+  rosterPackageJoins,
+  type RosterContact,
+  type RosterPackage,
+} from './roster-member'
 import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
 import {
@@ -476,6 +486,10 @@ export interface CheckInRosterEntry {
   promotedFromWaitlist: boolean
   /** `classpass` for a ClassPass booking, which ClassPass paid for. */
   bookingSource: BookingSource
+  /** The package that paid, as it stands now; null when none did. */
+  package: RosterPackage | null
+  /** How to reach them; null on an Instructor's desk, which is not given it. */
+  contact: RosterContact | null
 }
 
 /** A member still waiting for a seat on a class, in queue order (spec-waitlist.md §10). */
@@ -614,10 +628,16 @@ export async function listCheckInDay(
             seat: bookings.seat,
             bookingSource: bookings.source,
             promotedEntryId: waitlistEntries.id,
+            package: rosterPackageColumns,
+            contact: rosterContactColumns,
           })
           .from(bookings)
-          .innerJoin(clients, eq(clients.id, bookings.clientId))
+          .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
           .leftJoin(checkIns, eq(checkIns.bookingId, bookings.id))
+          .leftJoin(clientPackages, rosterPackageJoins.clientPackages)
+          .leftJoin(classPackages, rosterPackageJoins.classPackages)
+          .leftJoin(ptPackages, rosterPackageJoins.ptPackages)
+          .leftJoin(purchases, rosterPackageJoins.purchases)
           .leftJoin(
             waitlistEntries,
             and(eq(waitlistEntries.tenantId, bookings.tenantId), eq(waitlistEntries.bookingId, bookings.id)),
@@ -650,6 +670,8 @@ export async function listCheckInDay(
         seat: r.classId ? r.seat : null,
         promotedFromWaitlist: r.promotedEntryId !== null,
         bookingSource: r.bookingSource,
+        package: rosterPackage(r.package, timezone, now),
+        contact: mine ? null : rosterContact(r.contact),
       }))
 
   // A line on a class that has started is expired (spec-waitlist.md §6), so a

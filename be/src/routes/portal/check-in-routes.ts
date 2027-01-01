@@ -9,6 +9,7 @@ import {
   type CheckInSource,
   type ScanCheckInResult,
 } from '../../services/bookings/check-in'
+import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { BadRequestError } from '../../shared/errors'
 import { tenantId } from '../../middleware/tenant'
 import { plainDate } from '../../shared/plain-date'
@@ -16,8 +17,9 @@ import { plainDate } from '../../shared/plain-date'
 /**
  * The check-in surface, mounted twice: at `/admin/check-in` and at
  * `/instructor/check-in`. The two differ only in `source`, and what that
- * changes — an instructor reaches their own sessions only — is decided in the
- * service, so the two mounts cannot drift.
+ * changes — an instructor reaches their own sessions only, and is not given
+ * members' phone or email — is decided in the service, so the two mounts
+ * cannot drift.
  */
 
 // Exactly one of the two: the token a QR encodes, or the code printed under it.
@@ -81,6 +83,9 @@ function dayView(d: CheckInDay) {
         seat: r.seat,
         promoted_from_waitlist: r.promotedFromWaitlist,
         source: r.bookingSource,
+        package: rosterPackageJson(r.package),
+        // Absent, not null, on an Instructor's desk.
+        ...(r.contact ? { contact: r.contact } : {}),
       })),
       waitlist: s.waitlist.map(w => ({
         entry_id: w.entryId,

@@ -11,6 +11,7 @@
  */
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
+import type { RosterContact, RosterPackage } from "@/lib/roster-package";
 
 /** Which mount of the surface the page talks to. */
 export type CheckInAudience = "admin" | "instructor";
@@ -34,6 +35,10 @@ export interface CheckInRosterRow {
   promoted_from_waitlist?: boolean;
   /** `classpass` for a booking ClassPass paid for. */
   source?: "direct" | "classpass";
+  /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
+  package?: RosterPackage | null;
+  /** The admin desk's only. */
+  contact?: RosterContact;
 }
 
 /** A member still waiting for a seat on a class, in queue order. */

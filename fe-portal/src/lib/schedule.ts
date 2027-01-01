@@ -87,6 +87,7 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import type { BookingSeat, BookingSource, ClassSeats } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
+import type { RosterContact, RosterPackage } from "@/lib/roster-package";
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
 import type { StaffCancellation } from "@/lib/cancellations";
 import { atLocalTime } from "@/lib/local-day";
@@ -109,7 +110,11 @@ export type ClassDifficulty = "general" | "beginner" | "intermediate" | "advance
 export interface ScheduleClassAttendee {
   booking_id: string;
   client: NamedRef & { photo_url: string | null };
+  /** An admin's read only. */
+  contact?: RosterContact;
   package_kind: "credit_bundle" | "unlimited" | "trial" | "pt" | null;
+  /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
+  package?: RosterPackage | null;
   credits_used: number;
   check_in_state: "pending" | "attended" | "no_show" | "n_a";
   code: string;
