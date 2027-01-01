@@ -32,6 +32,7 @@ import {
   type CancellationFacts,
   type CancellationSummary,
 } from './cancellation-summary'
+import { placeMoney, type PlaceMoney } from '../billing/gift-sale'
 import { ptSessionCost } from '../pt-sessions/cost'
 import { pendingRefundOutcome, withheldPendingReturns } from '../pt-sessions/list'
 
@@ -98,6 +99,7 @@ type Raw = {
   class_moved_at: string | Date | null
   workshop_cancelled: boolean | null
   workshop_cancelled_by: string | null
+  workshop_money: PlaceMoney
 }
 
 export interface MemberCancelledRow extends Omit<MemberBookingRow, 'bookingId' | 'code'> {
@@ -161,6 +163,7 @@ export async function listCancelledMemberBookings(
           classMovedAt: raw.class_moved_at,
         }),
         by: workshopCanceller(raw),
+        money: raw.workshop_money,
       }),
     })),
     ...requests,
@@ -331,8 +334,10 @@ async function readBookings(
       xs.name as record_staff_name,
       b.class_moved_at,
       w.lifecycle = 'cancelled' as workshop_cancelled,
-      ws.name as workshop_cancelled_by
+      ws.name as workshop_cancelled_by,
+      ${placeMoney} as workshop_money
     from bookings b
+    left join purchases on purchases.id = b.purchase_id
     left join classes c on c.id = b.class_id
     left join class_types ct on ct.id = c.class_type_id
     left join pt_sessions ps on ps.id = b.pt_session_id

@@ -437,14 +437,16 @@ const COPY: Record<StudioEmailSlug, Copy> = {
   // A gift taken back returns no money, so it never says "refunded".
   purchase_refunded: (v, { studio, clientUrl }) => {
     const free = v.amount_refunded === 'S$0.00'
+    // What a gift was, where it wasn't a package.
+    const given = v.given || 'package'
     const subject = free ? `${v.package_name} has been removed from your account` : 'Your purchase has been refunded'
     return {
       subject,
       heading: subject,
       name: v.client_name,
-      line: free ? `${studio} has taken back this free package.` : undefined,
+      line: free ? `${studio} has taken back this free ${given}.` : undefined,
       details: [
-        [free ? 'Package' : 'Purchase', v.package_name!],
+        [free && given === 'package' ? 'Package' : 'Purchase', v.package_name!],
         ...(free ? [] : [['Refunded', v.amount_refunded!] as [string, string]]),
       ],
       outcome: [v.refund_line, v.cancelled_line].filter(Boolean).join(' '),

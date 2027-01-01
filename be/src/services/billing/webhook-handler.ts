@@ -727,9 +727,9 @@ export function deliverPaynowPayment(
 }
 
 /**
- * The same, for a package or a Cross-Location Add-On staff add from the member's
- * page having taken the money themselves (`packages/staff-sale.ts`,
- * `packages/adjust.ts`): `method` is how they say it was paid, null where they
+ * The same, for a package, a workshop place or a Cross-Location Add-On staff add
+ * from the member's page having taken the money themselves
+ * (`packages/staff-sale.ts`, `workshops/staff-sale.ts`, `packages/adjust.ts`): `method` is how they say it was paid, null where they
  * did not. Runs in the caller's transaction, and a refused grant throws, as above.
  */
 export function deliverStaffSale(
@@ -1160,7 +1160,9 @@ async function deliver(
           .update(bookings)
           .set({ bookedAt: at })
           .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, booked.bookingId)))
-        const clash = await tierDaysClash(tenantId, clientId, workshopId, workshopTierId)
+        // Staff selling a place were shown the clash before they went on (`workshops/staff-sale.ts`).
+        const clash =
+          source.provider === 'manual' ? null : await tierDaysClash(tenantId, clientId, workshopId, workshopTierId)
         if (clash) {
           reportError(new Error('workshop place granted over a time clash'), 'workshop time clash after payment', {
             tenantId,

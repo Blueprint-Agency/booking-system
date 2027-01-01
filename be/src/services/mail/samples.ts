@@ -56,6 +56,7 @@ const SAMPLE_VALUES: Record<string, string> = {
   amount: 'S$150.00',
   amount_paid: 'S$150.00',
   amount_refunded: 'S$150.00',
+  given: '',
   refund_line: '1 credit has been returned to your package.',
   cancelled_line: 'You had no upcoming bookings on it, so nothing was cancelled.',
   cancelled: `Morning Flow on ${CLASS_AT}; Private session on ${SESSION_AT}`,

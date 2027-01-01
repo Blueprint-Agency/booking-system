@@ -710,7 +710,7 @@ How the app looks for the member: **Theme** (Light, Dark) and **Text size** (Sma
 
 **Business logic**
 - Same Upcoming / Ongoing / Past / Cancelled split, scoped to workshops.
-- A cancelled workshop place is on Cancelled from the moment the studio cancels it (#351), with when and whether the money went back: `Refunded to your card` once refunded (`refund_outcome = stripe_refunded`), else `Cancelled by the studio · any refund is arranged by the studio`. A member does not cancel a workshop place in the app.
+- A cancelled workshop place is on Cancelled from the moment the studio cancels it (#351), with when and whether the money went back: `Refunded to your card` once refunded (`refund_outcome = stripe_refunded`), or `Refunded by the studio` where the studio had taken the money itself, `Cancelled by the studio · the place was free` for a gift, else `Cancelled by the studio · any refund is arranged by the studio`. A member does not cancel a workshop place in the app.
 
 **Where admin comes in**
 - Admin manages refunds and roster. Can move attendees between dates.

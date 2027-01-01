@@ -33,6 +33,7 @@ import { locations, merchOrders } from '../../db/schema/catalog'
 import { workshops } from '../../db/schema/schedule'
 import { clients } from '../../db/schema/identity'
 import { toSgd } from '../../shared/money'
+import { isGift } from '../billing/gift-sale'
 import { remainingCents } from '../billing/part-refunds'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
@@ -91,7 +92,7 @@ const base = {
   paidSgd: null,
   promoCode: null,
   refunded: false,
-  // Only a package purchase can be one, and only when its row says so.
+  // Only a package purchase or a workshop ticket can be one, and only when its row or its sale says so.
   complimentary: false,
   instructorId: null,
   instructorName: null,
@@ -444,6 +445,7 @@ async function ticketsOfDeletedMembers(tenantId: string, filter: FinanceFilter) 
       // A workshop sale is one line, for one place (services/workshops/checkout.ts).
       listPriceSgd: r.ticket?.list_price_sgd ?? r.lines[0]?.listPriceSgd ?? r.totalSgd,
       amountPaidSgd: r.ticket?.amount_paid_sgd ?? r.totalSgd,
+      gift: r.ticket?.gift ?? false,
       workshopName: r.workshopName ?? r.lines[0]?.description ?? null,
       locationId: r.locationId,
       locationName: r.locationName,
@@ -541,9 +543,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       promoCode: promoCodes.code,
       clientName: clients.name,
       purchaseId: bookings.purchaseId,
+      gift: isGift,
     })
     .from(bookings)
     .leftJoin(clients, eq(clients.id, bookings.clientId))
+    .leftJoin(purchases, eq(purchases.id, bookings.purchaseId))
     .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
     .leftJoin(locations, eq(locations.id, workshops.locationId))
     .leftJoin(promoCodes, eq(promoCodes.id, bookings.appliedPromoCodeId))
@@ -748,7 +752,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     // A Merch Order names its payment, and no Purchase.
     intents: merchRows.map(r => r.paymentIntentId),
   })
-  /** A free package's method: Gift where staff added it as a sale, none on one from before that, or imported. */
+  /** A free package's or workshop place's method: Gift where staff added it as a sale, none on one from before that, or imported. */
   const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
 
   // Which Entity each corporate sale and each Refund belongs to: neither row has
@@ -882,7 +886,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: r.amountPaidSgd,
       promoCode: r.promoCode,
       refunded: purchaseRefunded(r.purchaseId),
-      methods: paidWith.forPurchase(r.purchaseId),
+      complimentary: r.gift,
+      methods: r.gift ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
     })
   }
 
