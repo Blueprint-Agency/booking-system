@@ -361,7 +361,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.deepEqual(await ordersOf(packageFirst), [])
   })
 
-  test('MRC-19an archived item, another studio’s item or member, an instructor and a blocked member are refused, and nothing is recorded', async () => {
+  test('MRC-19 an archived item, another studio’s item or member, an instructor and a blocked member are refused, and nothing is recorded', async () => {
     const mat = await item()
     const archived = await item()
     const done = await call(admin.headers, 'PATCH', `/portal/admin/merch/${archived.id}`, { archived: true })
