@@ -128,6 +128,8 @@ const listQuery = z.object({ lifecycle: lifecycleEnum.optional() })
 
 const priceListQuery = z.object({
   view: z.enum(PRICE_LIST_VIEWS).default('upcoming'),
+  // A customer being sold a place: each workshop then says whether they already hold one.
+  client_id: z.string().uuid().optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce.number().int().min(1).max(100).default(25),
 })
@@ -234,6 +236,7 @@ function pricedWorkshopRow(w: PricedWorkshop) {
     starts_at: w.startsAt,
     ends_at: w.endsAt,
     days_count: w.daysCount,
+    already_booked: w.alreadyBooked,
     tiers: w.tiers.map(t => ({
       id: t.id,
       name: t.name,
@@ -241,6 +244,9 @@ function pricedWorkshopRow(w: PricedWorkshop) {
       price_sgd: t.priceSgd,
       reduction: t.reduction,
       places_left: t.placesLeft,
+      starts_at: t.startsAt,
+      ends_at: t.endsAt,
+      days_count: t.daysCount,
     })),
   }
 }
@@ -282,6 +288,7 @@ const app = new Hono()
       view: q.view,
       page: q.page,
       pageSize: q.page_size,
+      clientId: q.client_id,
     })
     return c.json({
       workshops: workshops.map(pricedWorkshopRow),

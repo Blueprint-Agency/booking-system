@@ -16,17 +16,25 @@
  * are new to a trial's type: staff may sell a trial to somebody who has held
  * other packages, never a second trial.
  */
-import { isDeepStrictEqual } from 'node:util'
 import { and, eq, isNull } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { locations } from '../../db/schema/catalog'
-import { clients } from '../../db/schema/identity'
 import { auditLog } from '../../db/schema/ledger'
 import { classPackages, ptPackages } from '../../db/schema/packages'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { sgdText, toCents, toSgd } from '../../shared/money'
-import { linesTotalCents, saleLine, type LineReduction } from '../billing/purchase-lines'
+import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, openSettledPurchase, purchaseById } from '../billing/purchases'
+import {
+  askedPrice,
+  assertAgreedTotal,
+  assertSameRequest,
+  holdMember,
+  staffPrice,
+  staffReduction,
+  type StaffSaleMethod,
+} from '../billing/staff-sale'
+import { SOLD_BY_STAFF } from '../billing/gift-sale'
 import { deliverStaffSale } from '../billing/webhook-handler'
 import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { receiptItem } from '../receipts/snapshot'
@@ -40,9 +48,6 @@ import {
 } from './purchase'
 import { classPackageTerms, ptPackageTerms, soldTermsMetadata, type SoldTerms } from './sold-terms'
 import type { PackageKind } from './validity'
-
-export const STAFF_SALE_METHODS = ['card', 'paynow', 'gift'] as const
-export type StaffSaleMethod = (typeof STAFF_SALE_METHODS)[number]
 
 const METHOD_NAME: Record<Exclude<StaffSaleMethod, 'gift'>, string> = { card: 'card', paynow: 'PayNow' }
 
@@ -82,7 +87,12 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       const clientPackageId =
         before.clientId === input.clientId ? await packageForPurchase(tenantId, before.id) : undefined
       if (!clientPackageId) throw new ConflictError('conflict')
-      await assertSameRequest(tenantId, clientPackageId, input, before.totalSgd)
+      await assertSameRequest(
+        tenantId,
+        { table: 'client_packages', id: clientPackageId, action: 'package_added' },
+        requested(input),
+        { totalSgd: before.totalSgd, listedUnder: 'packages' },
+      )
       return { clientPackageId }
     }
 
@@ -94,33 +104,19 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       ? await priceCrossLocationForNewPlan(tenantId, pkg.kind, pkg.terms.durationMonths, input.locationId)
       : null
 
-    const gift = input.method === 'gift'
-    const catalogueCents = toCents(pkg.terms.listPriceSgd)
-    const priceCents = toCents(input.priceSgd)
-    const note = input.note?.trim() ?? ''
-    if (gift && priceCents !== 0) {
-      throw new BadRequestError('invalid_price', { message: 'A gift is free, so its price must be S$0.' })
-    }
-    if (!note && (gift || priceCents !== catalogueCents)) {
-      throw new BadRequestError('reason_required', {
-        message: 'Add a note saying why this is a gift or why the price is different.',
-      })
-    }
+    const { gift, priceCents, note } = staffPrice(input, pkg.terms.listPriceSgd)
 
     // Sold above the catalogue price, the price charged is the List Price: the
     // money off a sale is List Price minus paid everywhere, and never negative.
-    const terms: SoldTerms = { ...pkg.terms, listPriceSgd: toSgd(Math.max(catalogueCents, priceCents)) }
-    const reduction = (priceSgd: string): LineReduction => ({
-      source: 'staff',
-      id: null,
-      label: gift ? 'Gift' : 'Discount',
-      priceSgd,
-    })
+    const terms: SoldTerms = {
+      ...pkg.terms,
+      listPriceSgd: toSgd(Math.max(toCents(pkg.terms.listPriceSgd), priceCents)),
+    }
     const lines = [
       saleLine({
         description: pkg.name,
         listPriceSgd: terms.listPriceSgd,
-        reductions: [reduction(toSgd(priceCents))],
+        reductions: [staffReduction(gift, toSgd(priceCents))],
       }),
     ]
     if (addOn) {
@@ -129,22 +125,13 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
           description: 'Cross-Location Add-On',
           listPriceSgd: addOn.rateSgd,
           quantity: addOn.months,
-          reductions: [gift ? reduction('0.00') : null],
+          reductions: [gift ? staffReduction(gift, '0.00') : null],
         }),
       )
     }
+    // The Add-On is priced here, at the rate as it stands now.
     const totalCents = linesTotalCents(lines)
-    if (!gift && totalCents === 0) {
-      throw new BadRequestError('invalid_price', { message: 'Nothing is being paid, so choose Gift as the payment method.' })
-    }
-
-    // The Add-On is priced here, at the rate as it stands now. Staff have already
-    // taken what the form showed, so any other total would record money nobody has.
-    if (totalCents !== toCents(input.totalSgd)) {
-      throw new ConflictError('conflict', {
-        message: `This now comes to ${sgdText(totalCents)}, not ${sgdText(toCents(input.totalSgd))}, because the plan or the Add-On’s price has changed. Close this form and open it again.`,
-      })
-    }
+    assertAgreedTotal(gift, totalCents, input.totalSgd, 'the plan or the Add-On’s price')
 
     const crossLocationSgd = addOn ? (gift ? '0.00' : addOn.priceSgd) : null
     const kind = input.packageKind === 'class' ? ('class_package' as const) : ('pt_package' as const)
@@ -159,8 +146,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
         package_id: input.packageId,
         client_id: input.clientId,
         item_name: receiptItem(lines),
-        // What tells a Staff Sale from a member's own checkout (`trial-standing.ts`).
-        sold_by: 'staff',
+        ...SOLD_BY_STAFF,
         ...soldTermsMetadata(terms),
         location_id: input.locationId ?? '',
         instructor_id: instructorId ?? '',
@@ -234,61 +220,13 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
 const requested = (input: StaffSaleInput) => ({
   packageKind: input.packageKind,
   packageId: input.packageId,
-  priceSgd: toSgd(toCents(input.priceSgd)),
+  priceSgd: askedPrice(input.priceSgd),
   method: input.method,
   note: input.note?.trim() ?? '',
   locationId: input.locationId ?? null,
   crossLocation: input.crossLocation ?? false,
   instructorId: input.instructorId ?? null,
 })
-
-/**
- * A request already answered gets the same answer only when it asks for the
- * same thing. The form can be changed after a reply that never arrived, and
- * "added" would then be said of a price or a package that was not.
- */
-async function assertSameRequest(
-  tenantId: string,
-  clientPackageId: string,
-  input: StaffSaleInput,
-  soldAtSgd: string,
-): Promise<void> {
-  const [entry] = await db
-    .select({ payload: auditLog.payload })
-    .from(auditLog)
-    .where(
-      and(
-        eq(auditLog.tenantId, tenantId),
-        eq(auditLog.targetTable, 'client_packages'),
-        eq(auditLog.targetId, clientPackageId),
-        eq(auditLog.action, 'package_added'),
-      ),
-    )
-    .limit(1)
-  // Invariant: the sale and this entry commit together.
-  if (!entry) throw new Error(`staff sale of ${clientPackageId} has no audit entry`)
-  const first = entry.payload as Record<string, unknown>
-  const again = requested(input)
-  if (isDeepStrictEqual(Object.fromEntries(Object.keys(again).map(key => [key, first[key]])), again)) return
-  throw new ConflictError('conflict', {
-    message: `This was already added, at ${sgdText(toCents(soldAtSgd))}, before your last change. Close this form and check the customer’s packages.`,
-  })
-}
-
-/**
- * The member must be this studio's, and not blocked: a package sold to somebody
- * who cannot sign in is one nobody can spend. Held for the whole sale, with the
- * lock the trial rule takes (`assertNoTrialInEntity`).
- */
-async function holdMember(tenantId: string, clientId: string): Promise<void> {
-  const [member] = await db
-    .select({ deletedAt: clients.deletedAt })
-    .from(clients)
-    .where(and(eq(clients.tenantId, tenantId), eq(clients.id, clientId)))
-    .for('no key update')
-  if (!member) throw new NotFoundError('client_not_found')
-  if (member.deletedAt) throw new ConflictError('client_blocked')
-}
 
 async function assertLocation(tenantId: string, locationId: string): Promise<void> {
   const [row] = await db

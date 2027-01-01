@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { ApiError } from "./api";
-import { timeClashOf, timeClashPrompt, timeClashRefusal, withClashConfirm } from "./time-clash";
+import { timeClashOf, timeClashPrompt, timeClashRefusal, withClashConfirm, workshopClashWarning } from "./time-clash";
 
 const SG = "Asia/Singapore";
 const SYDNEY = "Australia/Sydney";
@@ -40,6 +40,15 @@ test("TEN-124 the clash warning and refusal name the held booking's time on the 
   assert.match(timeClashRefusal(t, SYDNEY), /Inversion at 6:00 pm \(Riverside\)/);
   assert.match(timeClashPrompt(t, "class", "UTC"), /Inversion at 8:00 am \(Riverside\)/);
   assert.match(timeClashPrompt(t, "class", "America/Los_Angeles"), /Inversion at 1:00 am \(Riverside\)/);
+});
+
+test("WSP-88 a workshop place that overlaps another booking is warned of with its day, on the studio's clock", () => {
+  const t = timeClashOf(refusal())!;
+  assert.equal(
+    workshopClashWarning(t, SG),
+    "Ana Lim is already booked into Inversion at 4:00 pm (Riverside) on Wed 30 Sep, which overlaps this workshop.",
+  );
+  assert.match(workshopClashWarning(t, "Pacific/Auckland"), /at 9:00 pm \(Riverside\) on Wed 30 Sep/);
 });
 
 test("PT-124 a private session in the way is named as one, and the warning ends on the session", () => {

@@ -1,24 +1,32 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { Button, Dialog, DialogFooter, Input, Label, namedOptions, RadioGroup, SelectMenu } from "@/components/ui";
 import {
   addPackagePayload,
   addPackageSummary,
+  isWorkshopSale,
+  saleOption,
   STAFF_SALE_METHODS,
+  workshopChoices,
   type AddPackageForm,
-  type AddPackagePayload,
-  type PackageChoice,
+  type SaleChoice,
+  type SalePayload,
   type StaffSaleMethod,
 } from "@/lib/add-package";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
-import { formatSgd } from "@/lib/formatters";
+import { workshopClashWarning, type TimeClash } from "@/lib/time-clash";
 import { useBusy } from "@/lib/use-busy";
+import { fetchWorkshopsToSell } from "@/lib/workshop-prices";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
- * Add a package to a member's account as a sale: any package on sale, at the
- * catalogue price or the one staff type, and how it was paid. Nothing is charged
- * here: card and PayNow mean the studio has already taken the money.
+ * Add a package or a workshop place to a member's account as a sale: anything on
+ * sale, at the price now or the one staff type, and how it was paid. Nothing is
+ * charged here: card and PayNow mean the studio has already taken the money. A
+ * workshop place is booked with it; one that overlaps another booking of theirs
+ * comes back as a warning, and the same button then adds it anyway.
  *
  * The three extra choices appear only for the kinds that carry them — a Home
  * Location for an Unlimited Plan, the Cross-Location Add-On beside it, a Bound
@@ -42,18 +50,23 @@ interface CatalogPtPackage {
 }
 
 export function AddPackageDialog({
+  clientId,
   memberName,
   onAdd,
   onClose,
 }: {
+  clientId: string;
   memberName: string;
-  onAdd: (payload: AddPackagePayload) => Promise<void>;
+  /** The booking a workshop place overlaps, when that is why it was not added; null otherwise. */
+  onAdd: (payload: SalePayload) => Promise<TimeClash | null>;
   onClose: () => void;
 }) {
   const { api, locations } = useWorkspace();
-  const [choices, setChoices] = useState<PackageChoice[] | null>(null);
+  const timezone = useStudioZone();
+  const [choices, setChoices] = useState<SaleChoice[] | null>(null);
   const [crossLocationRateSgd, setCrossLocationRate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [workshopsMissing, setWorkshopsMissing] = useState(false);
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
 
   // One per opening of the form: pressing Add again after a reply that never
@@ -66,6 +79,8 @@ export function AddPackageDialog({
   const [locationId, setLocationId] = useState("");
   const [crossLocation, setCrossLocation] = useState(false);
   const [instructorId, setInstructorId] = useState("");
+  // What the workshop picked overlaps, once the backend has said so. Another pick forgets it.
+  const [clash, setClash] = useState<TimeClash | null>(null);
   const [busy, run] = useBusy();
 
   useEffect(() => {
@@ -76,8 +91,10 @@ export function AddPackageDialog({
       api.get<{ pt_packages: CatalogPtPackage[] }>("/portal/admin/pt-packages?status=active"),
       fetchBindableInstructors(api),
       api.get<{ global_policy: { cross_location_rate_sgd: string } }>("/portal/admin/policy"),
+      // Packages can still be sold without them, as long as the form says they are missing.
+      fetchWorkshopsToSell(api, clientId).catch(() => null),
     ])
-      .then(([cls, pt, roster, policy]) => {
+      .then(([cls, pt, roster, policy, workshops]) => {
         if (!live) return;
         setChoices([
           ...cls.class_packages.map((p) => ({
@@ -100,7 +117,9 @@ export function AddPackageDialog({
             durationMonths: null,
             instructorBound: p.instructor_bound,
           })),
+          ...workshopChoices(timezone, workshops ?? []),
         ]);
+        setWorkshopsMissing(workshops === null);
         setInstructors(roster);
         setCrossLocationRate(policy.global_policy.cross_location_rate_sgd);
       })
@@ -108,7 +127,7 @@ export function AddPackageDialog({
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, clientId, timezone]);
 
   const chosen = useMemo(
     () => (choices ?? []).find((c) => c.value === picked) ?? null,
@@ -130,18 +149,22 @@ export function AddPackageDialog({
   const { gift, addOnSgd, totalSgd, noteRequired } = addPackageSummary(form);
   const payload = addPackagePayload(form);
 
+  async function add(sale: SalePayload) {
+    setClash(await onAdd(clash && isWorkshopSale(sale) ? { ...sale, allow_clash: true } : sale));
+  }
+
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Add a package — ${memberName}`}
+      title={`Add a package or workshop — ${memberName}`}
       busy={busy}
     >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (payload) void run(() => onAdd(payload));
+          if (payload) void run(() => add(payload));
         }}
       >
         <div className="space-y-1.5">
@@ -158,21 +181,25 @@ export function AddPackageDialog({
               setLocationId("");
               setCrossLocation(false);
               setInstructorId("");
+              setClash(null);
             }}
             placeholder={
               loadError
-                ? "Could not load the packages"
+                ? "Could not load the packages and workshops"
                 : choices === null
                   ? "Loading…"
-                  : "Select a package"
+                  : "Select a package or workshop"
             }
-            options={(choices ?? []).map((c) => ({
-              value: c.value,
-              label: c.name,
-              trailing: formatSgd(Number(c.priceSgd)),
-              group: c.kind === "class" ? "Class packages" : "Private training",
-            }))}
+            options={(choices ?? []).map(saleOption)}
           />
+          {workshopsMissing && (
+            <p role="status" className="text-xs text-warning-ink">
+              Couldn’t load the workshops. Close this form and open it again to sell one.
+            </p>
+          )}
+          {chosen?.kind === "workshop" && (
+            <p className="text-xs text-muted">Their place is booked as soon as you add it.</p>
+          )}
         </div>
 
         {chosen?.unlimited && (
@@ -266,12 +293,22 @@ export function AddPackageDialog({
           </div>
         )}
 
+        {clash && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-ink"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" aria-hidden />
+            {workshopClashWarning(clash, timezone)}
+          </p>
+        )}
+
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button type="submit" disabled={busy || !payload}>
-            Add package
+            {clash ? "Add anyway" : chosen?.kind === "workshop" ? "Add and book place" : "Add package"}
           </Button>
         </DialogFooter>
       </form>

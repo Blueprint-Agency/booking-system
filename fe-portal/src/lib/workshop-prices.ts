@@ -22,6 +22,10 @@ export interface PricedTier {
   reduction: { by: "early_bird" | "promotion"; until: string } | null;
   /** Null when the tier covers no day. */
   places_left: number | null;
+  /** The days it covers, which may be fewer than the workshop's. */
+  starts_at: string | null;
+  ends_at: string | null;
+  days_count: number;
 }
 
 export interface PricedWorkshop {
@@ -31,6 +35,8 @@ export interface PricedWorkshop {
   starts_at: string | null;
   ends_at: string | null;
   days_count: number;
+  /** Whether the customer asked about (`client_id`) already holds a place in it. */
+  already_booked: boolean;
   tiers: PricedTier[];
 }
 
@@ -40,6 +46,24 @@ export interface WorkshopPrices {
   total: number;
   page: number;
   page_size: number;
+}
+
+/** Every upcoming workshop, for selling one to this customer: the list's pages, joined. */
+export async function fetchWorkshopsToSell(
+  api: { get: <T>(path: string, query?: Record<string, string | number>) => Promise<T> },
+  clientId: string,
+): Promise<PricedWorkshop[]> {
+  const all: PricedWorkshop[] = [];
+  for (let page = 1; ; page++) {
+    const { workshops, total } = await api.get<WorkshopPrices>("/portal/admin/workshops/price-list", {
+      view: "upcoming",
+      client_id: clientId,
+      page,
+      page_size: 100,
+    });
+    all.push(...workshops);
+    if (workshops.length === 0 || all.length >= total) return all;
+  }
 }
 
 export interface WorkshopListState {
