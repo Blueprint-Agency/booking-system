@@ -1,87 +1,85 @@
-# ReserveToday Booking System
+# ReserveToday
 
-Multi-tenant booking and management platform for yoga studios. One deployment of each app serves every studio; a studio is a **Tenant**, a row in `tenants`, and it is created or restored from the super portal — never by deploying anything.
+Booking and management software for yoga studios. Members book and pay online; staff run the schedule, attendance, packages and pay from one portal.
 
-No studio is named in this repo. A studio's name, premises, branding and copy are its own rows. The only studios in the code are two invented fixtures (`northwind`, `acme`) that exist so the isolation tests have two tenants to prove neither can read the other's data.
+**[reservetoday.app](https://reservetoday.app)** · [Releases](https://github.com/Blueprint-Agency/booking-system/releases)
 
-## Apps
+## What it does
 
-| App | Stack | Port | Purpose |
+- **Booking:** classes, workshops, private sessions and waitlists
+- **Packages:** credits, unlimited plans, trials and promo codes
+- **Payments:** cards through Stripe, and PayNow
+- **Attendance:** QR scanning, and a status with its history for every booking
+- **Team:** instructor pay, leave and permissions
+- **Many studios:** each has its own address, branding, members and logins
+
+## How it is built
+
+| Folder | What it is | Stack | Local port |
 |---|---|---|---|
-| `fe-client/` | Next.js | 3000 | Member-facing booking app |
-| `fe-portal/` | Next.js | 3001 | Staff app — admin + instructor views |
-| `be/` | Hono + Drizzle + Postgres | 4000 | Backend API |
+| `fe-client/` | Member app | Next.js, Tailwind | 3000 |
+| `fe-portal/` | Staff portal, and the super portal that manages studios | Next.js, Tailwind | 3001 |
+| `be/` | API and background jobs | Hono, Drizzle, Postgres | 4000 |
+| `cdn/` | Serves uploaded images | Vercel edge function | |
+| `e2e/` | Browser tests | Playwright | |
+| `docs/` | Specs, decisions and runbooks | | |
 
-## Prerequisites
+One deployment serves every studio. A studio is a row in the database, called a **Tenant**, and Postgres row-level security keeps each one's data apart. Adding a studio never needs a deploy.
 
-- Node.js 20+
-- Docker (for local Postgres)
-- `make` (via WSL or Git Bash on Windows)
+## Run it locally
 
-## Getting Started
+You need Node.js 22, Docker and `make` (WSL or Git Bash on Windows).
 
 ```bash
-# 1. Install dependencies for all apps
-make install
-
-# 2. Copy and fill in environment variables
-cp be/.env.example be/.env
-
-# 3. Start the Postgres container
-make up
-
-# 4. Run migrations and seed the database
-make init
-
-# 5. Start all apps in dev mode
-make dev
+cp be/.env.example be/.env   # then fill it in
+make init                    # install, start Postgres, migrate, seed, build
+make dev                     # start all three apps
 ```
 
-## Make Commands
+The seed creates no studios. Create one from the super portal.
 
-### Development
-
-| Command | Description |
+| Command | What it does |
 |---|---|
-| `make dev` | Start all 3 apps in dev mode (parallel) |
-| `make install` | Install dependencies for all 3 apps (parallel) |
-| `make build` | Build all 3 apps (parallel) |
-| `make preflight` | Run CI's checks for the apps you changed (optional; needs Docker) |
+| `make dev` | Start all three apps |
+| `make preflight` | Run CI's checks on the apps you changed |
+| `make migrate` | Apply database migrations |
+| `make generate` | Create a migration from a schema change |
+| `make studio` | Browse the local database |
+| `make up` / `make down` | Start or stop Postgres, keeping its data |
+| `make reset` | **Delete** the local database |
 
-### Database
+## Ship a change
 
-| Command | Description |
-|---|---|
-| `make up` | Start the Postgres Docker container |
-| `make down` | Stop the Postgres Docker container (keeps data) |
-| `make init` | Start DB, run migrations, and seed |
-| `make reset` | Stop DB and destroy all data (volume removed) |
-| `make generate` | Generate Drizzle migration files from schema changes |
-| `make studio` | Open Drizzle Studio (browser DB viewer) |
-
-## Project Structure
-
+```text
+branch ─> PR to staging ─> test on staging ─> release PR to main ─> production ─> tag and release notes
 ```
-booking-system/
-├── fe-client/       # Member-facing booking app (Next.js)
-├── fe-portal/       # Staff app — admin + instructor views (Next.js)
-├── be/              # Backend — Hono + Drizzle + Postgres
-├── docs/
-│   ├── md/          # Markdown specs (canonical source of truth)
-│   └── html/        # Static HTML mockups
-├── docker-compose.yml
-└── Makefile
-```
+
+1. Branch from `staging`, and open a PR back to it. CI must pass.
+2. Merging to `staging` updates the staging site. Try the change there.
+3. A release PR takes `staging` to `main`. Merging it updates production.
+4. Once the live site is checked, tag that commit (`v1.2.0`) and publish its release notes.
+
+Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org), with who is affected in brackets: `fix(staff): keep the scanner open after a refused scan`.
+
+## Rules worth knowing
+
+- **Never name a real studio in this repo.** Its name, branding and copy are its own rows. Tests use two invented ones, `northwind` and `acme`.
+- **Never commit secrets** or `.env` files.
+- **Migrations only add.** See [`be/src/db/migrations/README.md`](be/src/db/migrations/README.md).
+- **Never weaken a test to make it pass.**
 
 ## Docs
 
-Canonical specs live in `docs/md/`:
-
-| File | What it covers |
+| Read this | For |
 |---|---|
-| `prd.md` | Overall product requirements |
-| `fe-client-features.md` | Client app behaviour and user journeys |
-| `admin-restructure.md` | Staff/portal app behaviour |
-| `backend-architecture.md` | Backend stack, DB schema, integrations |
-| `be-portal.md` | Portal backend routes and endpoints |
-| `be-client.md` | Client backend routes and endpoints |
+| [`prd.md`](docs/md/prd.md) | What the product should do |
+| [`fe-client-features.md`](docs/md/fe-client-features.md) | The member app |
+| [`admin-restructure.md`](docs/md/admin-restructure.md) | The staff portal |
+| [`backend-architecture.md`](docs/md/backend-architecture.md) | The backend, database and integrations |
+| [`testing.md`](docs/md/testing.md) | Running and writing tests |
+| [`deployment.md`](docs/md/deployment.md) | Deploying, rolling back and maintenance mode |
+| [`docs/adr/`](docs/adr) | Why things are the way they are |
+
+## Licence
+
+Copyright © Blueprint Agency. All rights reserved.
