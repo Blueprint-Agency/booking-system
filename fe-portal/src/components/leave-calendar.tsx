@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button, LoadFailure, Segments } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatPlainDay } from "@/lib/formatters";
@@ -48,6 +48,11 @@ interface ApiLeaveCalendarEntry {
 
 type View = "month" | "week";
 
+const VIEWS: readonly { value: View; label: string }[] = [
+  { value: "month", label: "Month" },
+  { value: "week", label: "Week" },
+];
+
 /** The month view keeps each week to three stacked bars; the rest are a
  *  "+N more" that opens the week, where every lane is drawn. */
 const MONTH_LANES = 3;
@@ -56,11 +61,11 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 function tooltip(e: ApiLeaveCalendarEntry): string {
   const head =
-    `${e.staff.name} — ${e.status === "pending" ? "pending" : "on leave"}` +
+    `${e.staff.name}, ${e.status === "pending" ? "pending" : "on leave"}` +
     (e.half_day === "morning" ? " (morning)" : e.half_day === "afternoon" ? " (afternoon)" : "");
   const bits = [formatLeaveDayRange(e.start_date, e.end_date)];
   if (e.detail) {
-    bits.push(`${LEAVE_TYPE_LABEL[e.detail.type]} leave · ${e.detail.days} day(s)`, e.detail.reason);
+    bits.push(`${LEAVE_TYPE_LABEL[e.detail.type]} leave, ${e.detail.days} ${e.detail.days === 1 ? "day" : "days"}`, e.detail.reason);
     if (e.detail.over_cap)
       bits.push("⚠️ Breaches a leave conflict or the study leave cap — cover needs arranging");
     if (e.detail.decision_reason) bits.push(`Decision: ${e.detail.decision_reason}`);
@@ -103,7 +108,7 @@ export function LeaveCalendar() {
   const [cursor, setCursor] = useState(() => localDay(timezone));
   const [entries, setEntries] = useState<ApiLeaveCalendarEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   /** Picked out on the roster: their bars stay lit and lead each week. */
   const [pinned, setPinned] = useState<string | null>(null);
   /** Hovered or focused on the roster: lit, without reshuffling the lanes. */
@@ -122,7 +127,7 @@ export function LeaveCalendar() {
     if (!api) return;
     const req = ++latest.current;
     setLoading(true);
-    setError(null);
+    setFailed(false);
     try {
       const res = await api.get<{ leave: ApiLeaveCalendarEntry[] }>(
         "/portal/leave-calendar",
@@ -131,7 +136,7 @@ export function LeaveCalendar() {
       if (req === latest.current) setEntries(res.leave ?? []);
     } catch {
       if (req !== latest.current) return;
-      setError("Couldn't load the leave calendar.");
+      setFailed(true);
       setEntries([]);
     } finally {
       if (req === latest.current) setLoading(false);
@@ -181,14 +186,11 @@ export function LeaveCalendar() {
   const anyOverCap = entries.some((e) => e.detail?.over_cap);
 
   return (
-    <section className="mb-6">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-base font-semibold text-ink">Who is away</h2>
-        {/* One group, so on a phone the stepper wraps as a whole to the right
-            instead of stranding an arrow on its own line. */}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-muted" />}
-          <div className="flex items-center gap-1">
+    <section aria-label="Who’s away">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        {/* One group, so on a phone the switch wraps and never an arrow alone. */}
+        <div className="flex items-center gap-2">
+          <div className="-ml-2 flex items-center gap-1">
             <Button
               variant="ghost"
               size="icon"
@@ -212,23 +214,22 @@ export function LeaveCalendar() {
           <Button variant="secondary" size="sm" onClick={() => setCursor(localDay(timezone))}>
             Today
           </Button>
-          <ViewToggle value={view} onChange={setView} />
         </div>
+        <Segments label="Show a" options={VIEWS} value={view} onChange={setView} />
       </div>
 
-      {error && (
-        <div className="mb-2 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
-        </div>
-      )}
+      {failed && <LoadFailure what="the leave calendar" variant="inline" onRetry={load} className="mb-3" />}
 
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+      <div
+        aria-busy={loading}
+        className={cn("overflow-hidden rounded-xl border border-border bg-card transition-opacity", loading && "opacity-60")}
+      >
         {/* The roster: who is away in this period, in the colour they are drawn
             in. Hover to light someone up; click to keep them lit and on top. */}
         <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border px-3 py-2 md:pointer-coarse:gap-y-3">
           {people.length === 0 ? (
             !loading &&
-            !error && (
+            !failed && (
               <p className="text-xs text-muted">
                 Nobody is away this {view}.
               </p>
@@ -273,7 +274,7 @@ export function LeaveCalendar() {
                 return (
                   <div
                     key={WEEKDAYS[i]}
-                    className="flex items-center gap-1.5 px-2 py-1.5 text-label font-semibold uppercase tracking-wider text-muted"
+                    className="flex items-center gap-1.5 px-2 py-1.5 text-label font-medium text-muted"
                   >
                     {WEEKDAYS[i]}
                     {view === "week" && (
@@ -315,7 +316,7 @@ export function LeaveCalendar() {
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3 w-5 rounded-sm" style={barStyle("#5a6174", true, false, false)} />
-          Pending a decision — still blocks scheduling
+          Pending a decision, still blocks scheduling
         </span>
         {anyOverCap && (
           <span className="inline-flex items-center gap-1">
@@ -450,11 +451,11 @@ function Bar({
   // without seeing what kind of leave it is.
   const half = LEAVE_HALF_DAY_SHORT[e.half_day].trim();
   const detailLine = [
-    e.detail && `${LEAVE_TYPE_LABEL[e.detail.type]} · ${e.detail.days} ${e.detail.days === 1 ? "day" : "days"}`,
+    e.detail && `${LEAVE_TYPE_LABEL[e.detail.type]}, ${e.detail.days} ${e.detail.days === 1 ? "day" : "days"}`,
     pending && "Pending",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   return (
     <div
@@ -493,27 +494,3 @@ function Bar({
   );
 }
 
-function ViewToggle({ value, onChange }: { value: View; onChange: (v: View) => void }) {
-  const opts: { v: View; label: string }[] = [
-    { v: "month", label: "Month" },
-    { v: "week", label: "Week" },
-  ];
-  return (
-    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5">
-      {opts.map((o) => (
-        <button
-          key={o.v}
-          type="button"
-          aria-pressed={value === o.v}
-          onClick={() => onChange(o.v)}
-          className={cn(
-            "h-8 rounded-sm px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-7",
-            value === o.v ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
