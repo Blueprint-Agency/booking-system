@@ -834,6 +834,7 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 | source | enum | `client`, `admin`, `instructor`, `system` (a Void, a Remove, a Package rule change; #350), `classpass` (ClassPass's cancellation email for a ClassPass booking, refund outcome `n_a`; #412, migration 0125) — only `client` counts toward the cap |
 | cancelled_by_staff_id | uuid | FK → staff_users.id; the staff member behind an `admin` / `instructor` cancel, null for `client`, `system` and rows before #350 |
 | was_within_window, was_within_cap, refund_fired | boolean | not null |
+| late_cancel | boolean | Whether it stands as a **Late cancel** (be/CONTEXT.md § Booking status); false once staff return the credit. Null on rows before migration 0166, read from the outcome instead |
 | cancelled_at | timestamptz | not null |
 
 **Indexes:** `(client_id, cancelled_at)` — primary query is "count where source='client' AND cancelled_at >= cycle_anchor."
@@ -842,6 +843,15 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 
 id, booking_id (FK), checked_in_at, checked_in_by_staff_id (FK), method enum (`qr`, `code`, `manual`).
 **Indexes:** `(booking_id) unique` — at most one check-in per booking.
+
+#### `booking_status_changes` (migration 0166)
+
+A class or private session booking's **Status history**: one row for every change of its Status, whoever or whatever made it, written by `services/bookings/status-history.ts` in the same transaction as the change and never edited. `check_ins` loses a mark that is taken back, and `audit_log` holds only which route staff called.
+
+tenant_id, id, booking_id (FK, `ON DELETE cascade` — the booking's own history), from_status and to_status enum `booking_status` (`booked`, `attended`, `no_show`, `late_cancel`, `cancelled`; `from_status` null on the row that made the booking), method enum `booking_change_method` (`qr`, `code`, `manual`, `client_app`, `system`), actor enum `booking_change_actor` (`client`, `staff`, `system`), acted_by_staff_id (FK nullable), created_at (`clock_timestamp()`).
+**Indexes:** `(booking_id, created_at)`, and one per other FK. Row-Level Security like every Tenant-scoped table.
+
+Nothing was backfilled. A booking from before it reads what its `check_ins`, `cancellations` and `credit_movements` rows still say, and no name where they give none; an imported visit's check-in names the studio's owner as a stand-in (mindbody-import), so it is not read as one.
 
 ### 4i. Ledger
 

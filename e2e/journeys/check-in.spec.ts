@@ -45,14 +45,14 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await signInStaff(desk, staff.admin)
   await desk.waitForURL(/\/admin/)
   await desk.goto(`${urls.portal}/admin/check-in`)
-  const entry = desk.locator(`[data-testid="check-in-roster-row"][data-booking-code="${code}"]`)
-  await expect(entry).toHaveAttribute('data-check-in-state', 'pending')
+  const entry = desk.locator(`[data-testid="attendance-row"][data-booking-code="${code}"]`)
+  await expect(entry).toHaveAttribute('data-status', 'booked')
 
   // Typed as a person reads it off a phone: lower case is fine.
   await desk.getByTestId('check-in-code-input').fill(code.toLowerCase())
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'checked_in')
-  await expect(entry).toHaveAttribute('data-check-in-state', 'attended')
+  await expect(entry).toHaveAttribute('data-status', 'attended')
 
   // The same code again is a friendly no-op.
   await desk.getByTestId('check-in-code-input').fill(code)
@@ -71,7 +71,7 @@ test('CHK-41 the desk opens an earlier day from its date and goes back to today,
 
   // The staff waitlist's class is days away: nobody to mark yet, so no link.
   await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
-  await expect(page.getByRole('heading', { name: /^Booked customers \([1-9]/ })).toBeVisible()
+  await expect(page.getByTestId('attendance-row').first()).toBeVisible()
   await expect(page.getByTestId('open-in-check-in')).toHaveCount(0)
 
   // Today opens on the scanner; an earlier day on its rosters, a scan being closed.
