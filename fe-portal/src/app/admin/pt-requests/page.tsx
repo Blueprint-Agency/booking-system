@@ -1,40 +1,65 @@
 "use client";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { useRequestDeepLink } from "@/components/attention/deep-links";
+import { Fragment, Suspense, useMemo, useState } from "react";
 import { useAttention } from "@/components/attention/attention-provider";
 import {
-  Badge,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   EmptyState,
-  FilterChips,
-  LIST_ROW,
-  ListHeader,
   LoadFailure,
+  NARROW,
   PageHeader,
   Pagination,
+  PRESSED,
+  RowDetails,
+  RowToggle,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  tabPanelProps,
+  UnderlineTabs,
   usePaged,
+  WIDE,
 } from "@/components/ui";
-import { answeredElsewhere } from "@/lib/failed-read";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { PtRequestDrawer } from "@/components/pt-requests/pt-request-drawer";
-import { ScheduleFromRequestDialog } from "@/components/pt-requests/schedule-from-request-dialog";
 import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
+import { PtRequestDetails } from "@/components/pt-requests/pt-request-details";
+import { ScheduleFromRequestDialog } from "@/components/pt-requests/schedule-from-request-dialog";
+import { requestDetailsId, requestRowId, useOpenedRequest } from "@/components/pt-requests/use-opened-request";
+import { withWantedFirst } from "@/lib/attention";
 import { cancelSession, ptCancelWording, sessionActionErrorMessage } from "@/lib/pt-manual";
 import { formatRelative } from "@/lib/formatters";
 import {
   type ApiPtRequest,
   type PtFilter,
   PT_FILTER_LABEL,
-  PT_STATUS_TONE,
-  PT_STATUS_SHORT,
+  PT_STATUS,
   ptFilterFor,
   ptInFilter,
   ptRequestSummary,
-  ptStatusLabel,
+  ptSessionOutcome,
 } from "@/lib/pt-requests";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 
-const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_8rem_8rem]";
+const TABS: PtFilter[] = ["pending", "scheduled", "attended", "cancelled", "all"];
+
+const EMPTY: Record<PtFilter, string> = {
+  pending: "No pending requests.",
+  scheduled: "No scheduled requests yet.",
+  attended: "No attended sessions yet.",
+  cancelled: "No cancelled requests.",
+  all: "No requests yet.",
+};
+
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_9rem]";
+/** With what became of each: its status, or what a cancel did with its session. */
+const COLUMNS_WITH_STATE =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6.5rem_5.5rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_9rem_9rem]";
 
 // `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function PtRequestsPage() {
@@ -50,159 +75,155 @@ function PtRequestsView() {
   const timezone = useStudioZone();
   // The bell's count follows what this page resolves, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
+  const locationId = activeLocation?.id ?? null;
 
-  const [requests, setRequests] = useState<ApiPtRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<PtFilter>("pending");
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [schedFor, setSchedFor] = useState<ApiPtRequest | null>(null);
   const [cancelFor, setCancelFor] = useState<ApiPtRequest | null>(null);
 
-  // Fetch every status for the active workspace location; tabs filter client-side
-  // so the per-tab counts stay accurate.
-  const load = useCallback(async () => {
-    if (!api || !activeLocation) {
-      setRequests([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get<{ pt_requests: ApiPtRequest[] }>(
-        "/portal/admin/pt-sessions",
-        { status: "all", location_id: activeLocation.id },
-      );
-      setRequests(res.pt_requests ?? []);
-    } catch (err) {
-      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
-      if (!answeredElsewhere(err)) setError("Couldn't load PT requests.");
-      setRequests([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, activeLocation]);
+  // Every status of the active location's: the tabs filter here, so each count is right.
+  const { data, failed, loading, reload, setData } = useList(
+    `pt-requests-${locationId}`,
+    async (api) => {
+      if (!locationId) return [];
+      const res = await api.get<{ pt_requests: ApiPtRequest[] }>("/portal/admin/pt-sessions", {
+        status: "all",
+        location_id: locationId,
+      });
+      return res.pt_requests ?? [];
+    },
+    { scope: "pt-requests" },
+  );
+  const requests = wsLoading ? null : data;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // A link from the bell (`?request=`) opens that request's drawer, on the tab
-  // for the status it has now.
-  useRequestDeepLink(requests, loading || wsLoading, (r) => {
-    setTab(ptFilterFor(r));
-    setActiveId(r.id);
+  const { openId, toggle, close, linkedId, linkNo } = useOpenedRequest({
+    items: requests ?? [],
+    loading: loading || wsLoading,
+    ready: !wsLoading,
+    prepare: async (_id, opening) => {
+      if (!opening) await reload();
+    },
+    onLink: (r) => setTab(ptFilterFor(r)),
   });
 
-  const filtered = useMemo(
+  const shown = useMemo(
     () =>
-      requests
-        .filter((r) => ptInFilter(r, tab))
-        .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    [requests, tab],
+      withWantedFirst(
+        (requests ?? []).filter((r) => ptInFilter(r, tab)).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        linkedId,
+      ),
+    [requests, tab, linkedId],
   );
-  // Paged client-side: the tab counts need every request anyway.
-  const { visible, pagination } = usePaged(filtered, tab);
-  const active = requests.find((r) => r.id === activeId) ?? null;
-  const filters: PtFilter[] = ["pending", "scheduled", "cancelled", "attended", "all"];
+  const { visible, pagination } = usePaged(shown, `${tab}-${linkNo}`);
 
   async function cancelWithNote(req: ApiPtRequest, note: string | null) {
     if (!api) return;
     await cancelSession(api, "admin", req.id, note);
-    setActiveId(null);
-    await load();
+    close();
+    await reload();
     refreshAttention();
   }
 
-  return (
-    <div className="space-y-6">
-      <PageHeader title="PT Requests" />
+  const withState = tab === "all" || tab === "cancelled";
+  const columns = withState ? COLUMNS_WITH_STATE : COLUMNS;
 
-      <FilterChips
-        label="Filter requests"
+  return (
+    <div>
+      <PageHeader title="PT requests" overTabs />
+      <UnderlineTabs
+        id="pt-requests"
+        label="PT requests"
         value={tab}
-        onChange={setTab}
-        options={filters.map((f) => ({
-          value: f,
-          // No count for a list that failed to load: it would read as 0.
-          label: error
-            ? PT_FILTER_LABEL[f]
-            : `${PT_FILTER_LABEL[f]} (${requests.filter((r) => ptInFilter(r, f)).length})`,
+        onChange={(next) => {
+          setTab(next);
+          close();
+        }}
+        onPage
+        tabs={TABS.map((value) => ({
+          value,
+          label: PT_FILTER_LABEL[value],
+          count: requests?.filter((r) => ptInFilter(r, value)).length,
         }))}
       />
 
-      {error ? (
-        <div className="rounded-lg border border-border bg-card">
-          <LoadFailure what="the PT requests" onRetry={load} />
-        </div>
-      ) : loading || wsLoading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
-        </div>
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          title={
-            tab === "pending"
-              ? "No pending requests."
-              : tab === "scheduled"
-              ? "No scheduled PT requests yet."
-              : tab === "cancelled"
-              ? "No cancelled requests."
-              : tab === "attended"
-              ? "No attended sessions yet."
-              : "No requests."
-          }
-        />
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          <ListHeader columns={COLUMNS} labels={["Customer", "Request", "Status", "Received"]} />
-          <ul className="divide-y divide-border">
-            {visible.map((r) => {
-              return (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    onClick={() => setActiveId(r.id)}
-                    className="block w-full px-4 py-3 text-left transition hover:bg-paper"
-                  >
-                    <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 ${LIST_ROW} ${COLUMNS}`}>
-                      {/* Status and age go under it on a phone, where beside it they took half the width. */}
-                      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0 lg:contents">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-words font-medium text-ink">{r.client.name}</span>
-                          {r.origin === "portal" && <Badge tone="neutral">Manual</Badge>}
+      <div {...tabPanelProps("pt-requests", tab)} className="pt-4 md:pt-5">
+        {failed && requests && (
+          <LoadFailure what="the PT requests" variant="inline" detail="Showing what loaded earlier." onRetry={reload} className="mb-4" />
+        )}
+        {!requests ? (
+          failed ? (
+            <TableCard>
+              <LoadFailure what="the PT requests" onRetry={reload} />
+            </TableCard>
+          ) : (
+            <ContentLoading label="Loading the PT requests" />
+          )
+        ) : shown.length === 0 ? (
+          <EmptyState title={EMPTY[tab]} />
+        ) : (
+          <TableCard>
+            <DataTable label="PT requests">
+              <TableHead columns={columns}>
+                <ColumnHead>Customer</ColumnHead>
+                <ColumnHead>Request</ColumnHead>
+                <ColumnHead>{tab === "pending" ? "Proposed slot" : "Time"}</ColumnHead>
+                {withState && <ColumnHead>{tab === "all" ? "Status" : "Session"}</ColumnHead>}
+                <ColumnHead>Received</ColumnHead>
+              </TableHead>
+              {visible.map((r) => {
+                const { what, when, who } = ptRequestSummary(timezone, r);
+                const outcome = ptSessionOutcome(r);
+                const age = formatRelative(r.created_at);
+                const open = openId === r.id;
+                return (
+                  <Fragment key={r.id}>
+                    <TableRow
+                      id={requestRowId(r.id)}
+                      columns={columns}
+                      className={cn(PRESSED, "scroll-mt-20", open && "bg-paper")}
+                    >
+                      <Cell>
+                        <RowToggle open={open} onToggle={() => toggle(r.id)} controls={requestDetailsId(r.id)}>
+                          {r.client.name}
+                        </RowToggle>
+                        <div className={cn(NARROW, "pl-[22px] text-xs text-muted")}>
+                          <p>{what}</p>
+                          {when && <p>{when}</p>}
+                          {who && <p>{who}</p>}
+                          {withState && outcome && <p>Session {outcome.toLowerCase()}</p>}
+                          {tab === "all" && <p>{age}</p>}
                         </div>
-                        <div className="break-words text-xs text-muted">{ptRequestSummary(timezone, r)}</div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2 sm:ml-auto lg:contents">
-                        <Badge tone={PT_STATUS_TONE[r.status]} className="justify-self-start">
-                          {r.status === "cancelled_after_scheduled"
-                            ? ptStatusLabel(r)
-                            : PT_STATUS_SHORT[r.status]}
-                        </Badge>
-                        <span className="text-xs text-muted">
-                          {formatRelative(r.created_at)}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <Pagination {...pagination} noun="requests" />
-        </div>
-      )}
+                      </Cell>
+                      <Cell className={WIDE}>
+                        {what}
+                        {who && <p className="text-xs text-muted">{who}</p>}
+                      </Cell>
+                      <Cell className={WIDE}>{when ?? "–"}</Cell>
+                      {tab === "all" && (
+                        <Cell>
+                          <StatusTag status={PT_STATUS[r.status]} />
+                          {outcome && <p className={cn(WIDE, "mt-0.5 text-xs text-muted")}>Session {outcome.toLowerCase()}</p>}
+                        </Cell>
+                      )}
+                      {tab === "cancelled" && (
+                        <Cell className={WIDE}>{outcome ?? "–"}</Cell>
+                      )}
+                      <Cell className={cn("text-xs text-muted @[640px]:text-sm", tab === "all" && WIDE)}>{age}</Cell>
+                    </TableRow>
+                    {open && (
+                      <RowDetails id={requestDetailsId(r.id)}>
+                        <PtRequestDetails request={r} onSchedule={() => setSchedFor(r)} onCancel={() => setCancelFor(r)} />
+                      </RowDetails>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </DataTable>
+            <Pagination {...pagination} noun="requests" />
+          </TableCard>
+        )}
+      </div>
 
-      {active && (
-        <PtRequestDrawer
-          request={active}
-          onClose={() => setActiveId(null)}
-          onSchedule={() => setSchedFor(active)}
-          onCancel={() => setCancelFor(active)}
-        />
-      )}
       {cancelFor && (
         <CancelPtDialog
           open
@@ -218,13 +239,13 @@ function PtRequestsView() {
           request={schedFor}
           onClose={() => setSchedFor(null)}
           onRequestUpdated={(updated) => {
-            setRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+            setData((prev) => prev && prev.map((r) => (r.id === updated.id ? updated : r)));
             setSchedFor(updated);
           }}
           onScheduled={() => {
             setSchedFor(null);
-            setActiveId(null);
-            void load();
+            close();
+            void reload();
             refreshAttention();
           }}
         />

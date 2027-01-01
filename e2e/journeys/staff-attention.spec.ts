@@ -9,7 +9,7 @@ import { signInStaff, studio, studioTimezone } from '../src/studio'
  * A member asks for a private session. The admin signs in and the bell already
  * counts it, but the panel stays closed, on sign-in and on reload, until the
  * admin opens it from the bell. There the request is named by the member, and
- * clicking it lands on PT Requests with that request's drawer open. Scheduling
+ * clicking it lands on PT requests with that request's row open. Scheduling
  * it takes it off the admin's list, and the bubble is one lower. The studio is
  * shared with the other journeys, so the journey follows its own request rather
  * than a hard-coded number.
@@ -112,7 +112,7 @@ test('ATN-16, ATN-13 a member requests a private session, the admin sees the bel
   await item.click()
   await expect(panel).toBeHidden()
   await page.waitForURL(/\/admin\/pt-requests/)
-  await expect(page.getByRole('heading', { name: profile.name, level: 2 })).toBeVisible()
+  await expect(page.getByRole('button', { name: profile.name, exact: true, expanded: true })).toBeVisible()
   await expect(page.getByText('Proposed slots')).toBeVisible()
 
   // Scheduling it takes it off the list. The dialog starts on the member's

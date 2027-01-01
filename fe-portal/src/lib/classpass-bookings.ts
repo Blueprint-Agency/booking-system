@@ -4,6 +4,7 @@
 
 import type { Api } from "@/lib/api";
 import { staffCancelPath } from "@/lib/staff-cancel";
+import type { StatusKey } from "@/lib/status";
 import { addDays, localDate } from "@/lib/studio-time";
 
 export type ClassPassBookingRange = "upcoming" | "past";
@@ -111,37 +112,28 @@ export function isNew(b: ClassPassBooking, now: number = Date.now()): boolean {
   );
 }
 
-/** What a waitlist row says: still in line, or how its place in line ended. */
-export function waitlistStatus(w: NonNullable<ClassPassBooking["waitlist"]>): {
-  label: string;
-  tone: "warning" | "neutral";
-  detail: string | null;
-} {
-  switch (w.status) {
-    case "waiting":
-      return { label: "Waitlisted · class full", tone: "warning", detail: w.position ? `#${w.position} in line` : null };
-    case "expired":
-      return { label: "Didn’t get a seat", tone: "neutral", detail: null };
-    case "removed":
-      return { label: "Removed from waitlist", tone: "neutral", detail: null };
-    case "withdrawn":
-      return { label: "Cancelled", tone: "neutral", detail: null };
-  }
-}
-
-/** The status a row shows beside its member, in words. */
+/** A row's status (`lib/status.ts`), and what there is to say under it: a place in line, who confirmed it. */
 export function bookingStatus(
   b: ClassPassBooking,
   now: number = Date.now(),
-): { label: string; tone: "accent" | "sage" | "neutral" | "error" | "warning"; detail?: string | null } {
+): { status: StatusKey; detail: string | null } {
   if (b.kind === "waitlist") {
-    return b.waitlist ? waitlistStatus(b.waitlist) : { label: "Waitlisted · class full", tone: "warning", detail: null };
+    switch (b.waitlist?.status) {
+      case "expired":
+        return { status: "noSeat", detail: null };
+      case "removed":
+        return { status: "offWaitlist", detail: null };
+      case "withdrawn":
+        return { status: "cancelled", detail: null };
+      default:
+        return { status: "waitlisted", detail: b.waitlist?.position ? `Class full, #${b.waitlist.position} in line` : "Class full" };
+    }
   }
-  if (b.state === "cancelled") return { label: "Cancelled", tone: "neutral" };
-  if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
-  if (b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
-  if (isNew(b, now)) return { label: "New", tone: "accent" };
-  return { label: "Confirmed", tone: "neutral" };
+  if (b.state === "cancelled") return { status: "cancelled", detail: null };
+  if (b.check_in_state === "attended") return { status: "attended", detail: null };
+  if (b.check_in_state === "no_show") return { status: "noShow", detail: null };
+  if (isNew(b, now)) return { status: "new", detail: null };
+  return { status: "confirmed", detail: b.confirmed_by ? `By ${b.confirmed_by}` : null };
 }
 
 /**

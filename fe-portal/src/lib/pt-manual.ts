@@ -334,14 +334,14 @@ const PENDING_CANCEL_CONSEQUENCE =
 const SESSIONLESS_CANCEL_CONSEQUENCE =
   "Cancel this scheduled request? It has no session on the Schedule. The sessions it was holding go back to the requester's package, unless that package has been refunded.";
 
-/** The request as the PT Requests drawer holds it, enough to word its cancel. */
+/** The request as the PT requests page holds it, enough to word its cancel. */
 interface CancellableRequest {
   status: string;
   session: { starts_at: string } | null;
 }
 
 /**
- * What the drawer offers on a scheduled request: Cancel session before its
+ * What an opened row offers on a scheduled request: Cancel session before its
  * session starts, nothing once it has, and Cancel request when it has no
  * session (it named none, or its session is gone).
  */
