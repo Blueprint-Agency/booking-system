@@ -1,7 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { MapPin } from "lucide-react";
 import { StudioMark } from "@/components/brand/studio-mark";
 import { useAttention } from "@/components/attention/attention-provider";
 import { runsStudio, visibleToRole } from "@/lib/staff-role";
@@ -75,7 +74,7 @@ function useOpenGroup(pathname: string) {
 }
 
 function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
-  const { role, activeLocation } = useWorkspace();
+  const { role } = useWorkspace();
   const { byGroup } = useAttention();
   const { open, toggle } = useOpenGroup(pathname);
 
@@ -90,13 +89,6 @@ function NavContent({ pathname, onNavigate }: { pathname: string; onNavigate?: (
 
   return (
     <div className="px-2.5 pt-1 pb-4">
-      {/* The drawer covers the switcher, so it says whose pages these are. */}
-      {onNavigate && activeLocation && (
-        <div className="flex items-center gap-2 px-3 pb-1.5 pt-3 text-xs font-semibold text-muted">
-          <MapPin className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{activeLocation.name}</span>
-        </div>
-      )}
       {list("Location")}
       <div className="mx-3 my-2.5 border-t border-border" />
       {list("Studio")}
@@ -135,7 +127,7 @@ export function AdminNav() {
 export function AdminMobileNavTrigger() {
   const pathname = usePathname() ?? "";
   return (
-    <MobileNavDrawer brand={<NavBrand />}>
+    <MobileNavDrawer brand={<NavBrand />} top={<WorkspaceSwitcher placement="sidebar" />}>
       {(close) => <NavContent pathname={pathname} onNavigate={close} />}
     </MobileNavDrawer>
   );
