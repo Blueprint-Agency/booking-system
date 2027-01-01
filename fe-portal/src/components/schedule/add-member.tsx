@@ -266,8 +266,9 @@ export function AddMember({
     <Button
       ref={opener}
       type="button"
-      variant="ghost"
-      className="h-[44px] gap-1.5 px-2 text-[14px] font-semibold text-accent lg:h-10"
+      variant="secondary"
+      className="h-[44px] gap-1.5 px-3.5 text-[14px] font-semibold text-accent @max-[600px]:border-transparent @max-[600px]:px-2 lg:h-10"
+      aria-label="Add member"
       aria-expanded={open}
       onClick={() => {
         if (open) return close();
@@ -277,7 +278,9 @@ export function AddMember({
       }}
     >
       <Plus className="h-4 w-4" />
-      Add member
+      <span>
+        Add<span className="@max-[600px]:hidden"> member</span>
+      </span>
     </Button>
   );
 

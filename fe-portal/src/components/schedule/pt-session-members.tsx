@@ -11,7 +11,6 @@ import { useState } from "react";
 import { Link } from "@/components/ui/link";
 import { Loader2, Plus, UserMinus } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
-import { DeskLink } from "@/components/check-in/desk-link";
 import { AddSeatForm } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -114,17 +113,7 @@ export function PtSessionMembers({
         <h2 className="text-base font-semibold text-ink">
           Members ({data.clients.length} / {limit})
         </h2>
-        <div className="flex flex-wrap items-center gap-3">
-          {data.lifecycle === "active" && data.clients.length > 0 && (
-            <DeskLink
-              role={role}
-              session={`pt:${data.id}`}
-              startsAt={data.starts_at}
-              locationId={data.location?.id ?? null}
-            />
-          )}
-          {retypeControl}
-        </div>
+        {retypeControl}
       </div>
 
       {data.clients.length === 0 ? (

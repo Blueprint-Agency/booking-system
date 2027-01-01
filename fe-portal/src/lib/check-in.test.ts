@@ -6,13 +6,16 @@ import {
   createScanGate,
   deskHref,
   expectedCount,
+  isScanView,
   notMarkedCount,
-  nowLineIndex,
   parseDeskParams,
   pickActiveSession,
   notMarkedTitle,
   scanDetail,
+  sessionCardLine,
+  sessionCardPlace,
   sessionPhase,
+  sessionPlace,
   type CheckInSession,
   type ScanResult,
 } from "./check-in";
@@ -109,13 +112,60 @@ test("reset lets the same QR through at once", () => {
   assert.equal(gate.admit("tok-1", 10), true);
 });
 
-test("nowLineIndex: the line falls after the sessions that have started", () => {
-  const day = [session("a", "07:00", "08:00"), session("b", "09:00", "10:00"), session("c", "12:00", "13:00")];
-  assert.equal(nowLineIndex(day, at("06:00")), 0);
-  assert.equal(nowLineIndex(day, at("07:30")), 1);
-  assert.equal(nowLineIndex(day, at("09:00")), 2);
-  assert.equal(nowLineIndex(day, at("20:00")), 3);
-  assert.equal(nowLineIndex([], at("09:00")), 0);
+test("CHK-93 a class card says when attendance opens, how many have come, then who is left to mark", () => {
+  const withTotals = (totals: CheckInSession["attendance"]["totals"]) => ({
+    ...noon,
+    attendance: { ...noon.attendance, totals },
+  });
+  const s = withTotals({ booked: 3, attended: 2, no_show: 1, late_cancel: 4 });
+  const line = (x: CheckInSession, time: string) => sessionCardLine("UTC", x, at(time));
+  assert.deepEqual(line(s, "10:00"), { text: "Opens 11:30am, 6 booked", todo: false });
+  assert.deepEqual(line(s, "11:30"), { text: "2 of 6 attended", todo: false });
+  assert.deepEqual(line(s, "12:00"), { text: "3 not marked", todo: true });
+  assert.deepEqual(line(s, "21:00"), { text: "3 not marked", todo: true });
+  const done = withTotals({ booked: 0, attended: 5, no_show: 1, late_cancel: 0 });
+  assert.deepEqual(line(done, "12:30"), { text: "All marked", todo: false });
+  // Nobody holds a place: a late cancel gave theirs up.
+  const empty = withTotals({ booked: 0, attended: 0, no_show: 0, late_cancel: 1 });
+  assert.deepEqual(line(empty, "10:00"), { text: "Opens 11:30am, no bookings", todo: false });
+  assert.deepEqual(line(empty, "12:30"), { text: "No bookings", todo: false });
+});
+
+test("CHK-93 a card names its teacher beside another at the same time, and its location on a day of several", () => {
+  const taught = (id: string, from: string, to: string, teacher: string, location: string): CheckInSession => ({
+    ...session(id, from, to),
+    instructor: { id: teacher, name: teacher },
+    location: { id: location, name: location },
+  });
+  const a = taught("a", "09:00", "10:00", "Mei", "North");
+  const b = taught("b", "09:30", "10:30", "Arun", "North");
+  const c = taught("c", "10:30", "11:30", "Arun", "North");
+  assert.equal(sessionCardPlace(a, [a, b, c]), "Mei");
+  assert.equal(sessionCardPlace(b, [a, b, c]), "Arun");
+  // Straight after is not at the same time.
+  assert.equal(sessionCardPlace(c, [a, b, c]), null);
+  const south = taught("d", "10:30", "11:30", "Lee", "South");
+  assert.equal(sessionCardPlace(a, [a, south]), "North");
+  assert.equal(sessionCardPlace(c, [c, south]), "Arun, North");
+});
+
+test("a session's place is its room, with the location where the studio has several or no room is set", () => {
+  const s = { room: { name: "Studio 1" }, location: { name: "North" } };
+  assert.equal(sessionPlace(s, { manyLocations: false }), "Studio 1");
+  assert.equal(sessionPlace(s, { manyLocations: true }), "Studio 1, North");
+  assert.equal(sessionPlace({ ...s, room: null }, { manyLocations: false }), "North");
+  assert.equal(sessionPlace({ room: null, location: null }, { manyLocations: true }), null);
+});
+
+test("only view=scan opens the scan screen; every older link opens the list", () => {
+  assert.equal(isScanView("?view=scan"), true);
+  assert.equal(isScanView("?date=2026-10-24&session=pt:abc&view=scan"), true);
+  for (const link of ["", "?date=2026-10-24&session=class:abc", "?view=rosters"]) assert.equal(isScanView(link), false, link);
+  assert.equal(
+    deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc", scan: true, location: "loc" }),
+    "/admin/check-in?date=2026-10-24&session=pt:abc&view=scan&location=loc",
+  );
+  assert.equal(deskHref("/admin/check-in", { scan: true }), "/admin/check-in?view=scan");
 });
 
 test("CHK-47 a started class counts who was never marked, and a no-show is a mark", () => {

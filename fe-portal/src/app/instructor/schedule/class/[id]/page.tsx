@@ -1,21 +1,23 @@
 "use client";
 import { use, useState } from "react";
 import { Ban } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
 import { WaitlistPanel } from "@/components/schedule/waitlist-panel";
 import {
   DetailField,
   DetailFrame,
-  DetailHeader,
   DetailSection,
   DifficultyBadge,
   ErrorDetail,
   LoadingDetail,
+  StateBadge,
   type DetailBack,
 } from "@/components/schedule/event-detail";
+import { DeskLink } from "@/components/check-in/desk-link";
+import { SessionHeader, SessionTabs } from "@/components/schedule/session-tabs";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
-import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
+import { bookingsToCancel, offersAddMember, placesTaken } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
@@ -39,9 +41,9 @@ function classError(err: unknown): string {
 
 /**
  * An instructor's own class (spec-waitlist.md §10), drawn as the Admin's class
- * page is: its details, the seats, the roster with each member's seat and
- * check-in, Add member into a free online seat, else a buffer seat (or the
- * waitlist) before, during or after the class, and the Waitlist panel. Without
+ * page is: tabs for the roster, with Add member into a free online seat, else a
+ * buffer seat (or the waitlist) before, during or after the class; the
+ * waitlist; and the class's details and seats. Without
  * Manage rosters the roster and the
  * line stay; Add member, Cancel and the line's actions go. With Schedule
  * classes they may cancel the class. No pay and no editing — those are the
@@ -80,24 +82,15 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
 
   return (
     <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={<Badge tone="cyan">Class</Badge>}
-        state={state}
+      <SessionHeader
         title={title}
-        meta={[formatDate(timezone, data.starts_at), time]}
+        state={state}
+        session={data}
+        places={placesTaken(data)}
         action={
-          canCancel ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setCancelOpen(true)}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel class
-            </Button>
-          ) : undefined
+          data.lifecycle === "active" && (
+            <DeskLink role="instructor" session={`class:${data.id}`} startsAt={data.starts_at} locationId={null} />
+          )
         }
       />
 
@@ -115,37 +108,75 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
         }}
       />
 
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField label="Time" value={time} />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-        <DetailField label="Difficulty">
-          <DifficultyBadge difficulty={data.difficulty} />
-        </DetailField>
-        <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
-      </DetailSection>
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <SeatStats seats={data} />
-        <Stat
-          label="Credit cost"
-          value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`}
-        />
-      </div>
-
-      <ClassRoster
-        role="instructor"
-        data={data}
-        canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
-        onChanged={onChanged}
-      />
-      <WaitlistPanel
-        role="instructor"
-        classId={data.id}
-        data={data}
-        canAct={managesRosters && state === "scheduled"}
-        onChanged={onChanged}
+      <SessionTabs
+        label="This class"
+        tabs={[
+          {
+            value: "roster",
+            label: "Roster",
+            panel: (
+              <ClassRoster
+                role="instructor"
+                data={data}
+                canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
+                onChanged={onChanged}
+              />
+            ),
+          },
+          {
+            value: "waitlist",
+            label: `Waitlist (${data.waitlist.length})`,
+            panel: (
+              <WaitlistPanel
+                role="instructor"
+                classId={data.id}
+                data={data}
+                canAct={managesRosters && state === "scheduled"}
+                onChanged={onChanged}
+              />
+            ),
+          },
+          {
+            value: "details",
+            label: "Class details",
+            panel: (
+              <>
+                <DetailSection
+                  action={
+                    canCancel && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setCancelOpen(true)}
+                        className="text-error hover:text-error"
+                      >
+                        <Ban className="h-4 w-4" />
+                        Cancel class
+                      </Button>
+                    )
+                  }
+                >
+                  <DetailField label="Status">
+                    <StateBadge state={state} />
+                  </DetailField>
+                  <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
+                  <DetailField label="Time" value={time} />
+                  <DetailField label="Location" value={data.location?.name ?? "—"} />
+                  <DetailField label="Room" value={data.room?.name ?? "—"} />
+                  <DetailField label="Difficulty">
+                    <DifficultyBadge difficulty={data.difficulty} />
+                  </DetailField>
+                  <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
+                </DetailSection>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <SeatStats seats={data} />
+                  <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
+                </div>
+              </>
+            ),
+          },
+        ]}
       />
     </DetailFrame>
   );

@@ -108,6 +108,15 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** The word's colour. Nothing else marks a status: no icon, no tint. */
+export const STATUS_TONE: Record<BookingStatus, string> = {
+  booked: "text-ink",
+  attended: "text-sage",
+  no_show: "text-error",
+  late_cancel: "text-warning-ink",
+  cancelled: "text-muted",
+};
+
 /** A class spends credits, a private session spends sessions. */
 export type Unit = "credit" | "session";
 
@@ -237,11 +246,24 @@ export function changedBy(c: Pick<StatusChange, "by" | "staff_name">): string | 
   return c.by === "client" ? "Client" : c.by === "system" ? "System" : null;
 }
 
-/** "Mei, 1:22pm", with the date when it was not the day of the class (`sessionDay`). */
-export function updatedByText(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
-  if (!c) return NONE;
+/**
+ * Who, and when: "Mei" and "1:22pm", with the date when it was not the day of
+ * the class. Apart, so a long name can be cut short and the time never is.
+ */
+export function updatedByParts(
+  timezone: string,
+  c: StatusChange | null,
+  sessionStartsAt: string,
+): { who: string | null; when: string | null } {
+  if (!c) return { who: null, when: null };
   const day = c.at && localDay(timezone, c.at) !== localDay(timezone, sessionStartsAt) ? formatDate(timezone, c.at, "d MMM") : null;
-  return [changedBy(c), day, c.at && formatTime(timezone, c.at)].filter(Boolean).join(", ") || NONE;
+  return { who: changedBy(c), when: [day, c.at && formatTime(timezone, c.at)].filter(Boolean).join(", ") || null };
+}
+
+/** "Mei, 1:22pm". */
+export function updatedByText(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
+  const { who, when } = updatedByParts(timezone, c, sessionStartsAt);
+  return [who, when].filter(Boolean).join(", ") || NONE;
 }
 
 /** A line of the history: what it was, and what it became. */
@@ -285,6 +307,35 @@ export function sortRows(rows: readonly AttendanceRow[], sort: AttendanceSort): 
 export function rowMatches(row: Pick<AttendanceRow, "name" | "code">, query: string): boolean {
   const q = query.trim().toLowerCase();
   return !q || row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
+}
+
+export type AttendanceFilter = "all" | "booked" | "attended" | "no_show" | "late_cancel";
+
+/** The totals over the table, which are also what it can be narrowed to. */
+export function filterTabs(table: Pick<AttendanceTable, "rows" | "totals">): { value: AttendanceFilter; label: string; count: number }[] {
+  const { booked, attended, no_show, late_cancel } = table.totals;
+  return [
+    { value: "all", label: "All", count: table.rows.length },
+    { value: "booked", label: STATUS_LABEL.booked, count: booked },
+    { value: "attended", label: STATUS_LABEL.attended, count: attended },
+    { value: "no_show", label: STATUS_LABEL.no_show, count: no_show },
+    { value: "late_cancel", label: STATUS_LABEL.late_cancel, count: late_cancel },
+  ];
+}
+
+/**
+ * The bookings a filter shows: those with the status now, and those that had it
+ * at any time since the filter was pressed (`before`). A row just marked stays
+ * where the eye and the keyboard are until the filter is pressed again.
+ * Answers with `before` itself when there is nobody new.
+ */
+export function heldByFilter(
+  rows: readonly Pick<AttendanceRow, "booking_id" | "status">[],
+  filter: AttendanceFilter,
+  before: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const fresh = rows.filter((r) => r.status === filter && !before.has(r.booking_id));
+  return fresh.length === 0 ? before : new Set([...before, ...fresh.map((r) => r.booking_id)]);
 }
 
 /* ── The calls ─────────────────────────────────────────────────────── */

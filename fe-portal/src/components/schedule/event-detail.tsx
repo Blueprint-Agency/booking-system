@@ -70,11 +70,14 @@ export function DetailHeader({
   );
 }
 
-/** The Details card: a grid of read-only label/value pairs. */
-export function DetailSection({ children }: { children: React.ReactNode }) {
+/** The Details card: a grid of read-only label/value pairs, and what can be done to the whole session. */
+export function DetailSection({ action, children }: { action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="mb-4 text-base font-semibold text-ink">Details</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-ink">Details</h2>
+        {action}
+      </div>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
     </section>
   );

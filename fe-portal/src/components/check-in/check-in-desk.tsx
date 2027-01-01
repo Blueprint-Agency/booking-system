@@ -1,10 +1,10 @@
 "use client";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "@/components/ui/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   CalendarX,
   Check,
@@ -15,10 +15,10 @@ import {
   QrCode,
   RefreshCw,
   ScanLine,
-  Users,
 } from "lucide-react";
 import { AttendanceTable } from "@/components/attendance/attendance-table";
-import { Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
+import { Badge, Button, EmptyState, Input, Label } from "@/components/ui";
+import { DayStepper } from "@/components/check-in/day-stepper";
 import { QrScanner } from "@/components/check-in/qr-scanner";
 import { SessionStrip } from "@/components/check-in/session-strip";
 import { WaitingLine } from "@/components/check-in/waiting-line";
@@ -30,12 +30,14 @@ import {
   createScanGate,
   deskHref,
   expectedCount,
+  isScanView,
   notMarkedTitle,
   parseDeskParams,
   pickActiveSession,
   scanDetail,
   sessionKey,
   sessionPhase,
+  sessionPlace,
   type CheckInAudience,
   type CheckInDay,
   type DeskParams,
@@ -44,35 +46,33 @@ import {
   type SessionPhase,
 } from "@/lib/check-in";
 import { offersAddMember } from "@/lib/class-seats";
-import { formatPlainDay, formatTime } from "@/lib/formatters";
+import { formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
+import { useQuietRefresh } from "@/lib/use-quiet-refresh";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
 
 /**
- * The check-in desk — one component for both audiences. The admin desk
+ * The Attendance page — one component for both audiences. The admin's
  * sees every session of the day at the workspace switcher's location; the
- * instructor desk the sessions they teach. The day is today unless a past one
+ * instructor's the sessions they teach. The day is today unless another
  * is picked in the header or named by a link. That difference is the backend's
  * (the instructor mount refuses anyone else's booking), so here `audience`
  * only picks the endpoint and whether a member's name opens their profile.
  *
- * Two views. **Scan** is the door: the camera stays armed, the code box is the
- * fallback, and the banner says what the last scan did in the server's own
- * words. **Rosters** is the day's sessions in a strip and the picked one's
+ * It opens on the **list**: the day's sessions in a strip and the picked one's
  * attendance table under it, to change a booking's status by hand, or to add
- * someone who came to a class without booking, on the day or after it. Both stay mounted, so a
- * scan's roster and a half-typed search survive a switch; only the camera
- * closes while Rosters is up (it re-opens itself on the way back).
+ * someone who came to a class without booking, on the day or after it.
+ * **Scan QR** opens the scan screen over it (`?view=scan`): the camera stays
+ * armed, the code box is the fallback, and the banner says what the last scan
+ * did in the server's own words. Both stay mounted, so a scan's roster and a
+ * half-typed search survive a switch; only the camera closes while the list is
+ * up (it re-opens itself on the way back).
  */
 
-/** A roster that another desk is also ticking drifts; re-read it this often. */
-const ROSTER_REFRESH_MS = 60_000;
 /** The clock that moves "ongoing" / "next" along without a reload. */
 const CLOCK_TICK_MS = 30_000;
-
-type View = "scan" | "rosters";
 
 type Banner =
   | {
@@ -132,8 +132,9 @@ function refusalBanner(err: unknown): Banner {
 }
 
 /**
- * The desk reads `?date=&session=` (see `parseDeskParams`), so it sits under a
- * Suspense boundary and starts afresh whenever the link changes.
+ * The page reads `?date=&session=&view=` (see `parseDeskParams`), so it sits
+ * under a Suspense boundary. It starts afresh when the link names another day
+ * or session, and not when only the screen changes.
  */
 export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
   return (
@@ -146,52 +147,88 @@ export function CheckInDesk({ audience }: { audience: CheckInAudience }) {
 function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
   const search = useSearchParams();
   const params = parseDeskParams(search);
+  const scan = isScanView(search);
+  const title = useRef<HTMLHeadingElement>(null);
+  const scanButton = useRef<HTMLButtonElement>(null);
+  /** The scan screen was opened from the list, so the browser's Back leads there too. */
+  const openedHere = useRef(false);
+
+  const at = (view: { scan: boolean }) => deskHref(`/${audience}/check-in`, { ...params, ...view });
+  const openScan = () => {
+    openedHere.current = true;
+    window.history.pushState(null, "", at({ scan: true }));
+  };
+  const openList = () => {
+    if (openedHere.current) window.history.back();
+    else window.history.replaceState(null, "", at({ scan: false }));
+  };
+
+  // What was pressed is gone with its screen, so focus goes to the new one.
+  const shownScan = useRef(scan);
+  useEffect(() => {
+    if (shownScan.current === scan) return;
+    shownScan.current = scan;
+    if (scan) title.current?.focus();
+    else {
+      openedHere.current = false;
+      scanButton.current?.focus();
+    }
+  }, [scan]);
+
   return (
     <div>
+      {scan && (
+        <button
+          type="button"
+          onClick={openList}
+          data-testid="check-in-back"
+          className="-ml-1 mb-1 inline-flex min-h-[44px] items-center gap-1 rounded-sm px-1 text-sm text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <ArrowLeft aria-hidden className="h-3.5 w-3.5" /> Back to attendance
+        </button>
+      )}
       {/* Outside the keyed desk: a date typed a digit at a time keeps its focus as the day under it changes. */}
-      <PageHeader title="Attendance" actions={<DayPicker audience={audience} date={params.date} />} />
-      <Desk key={search.toString()} audience={audience} params={params} />
+      <header className="mb-3.5 flex flex-wrap items-center gap-x-5 gap-y-2.5">
+        <h1 ref={title} tabIndex={-1} className="text-xl font-semibold text-ink outline-none sm:text-2xl">
+          {scan ? "Scan QR" : "Attendance"}
+        </h1>
+        {!scan && (
+          <>
+            <DayStepper audience={audience} date={params.date} />
+            <Button
+              ref={scanButton}
+              type="button"
+              className="ml-auto h-[44px] font-semibold lg:h-10"
+              onClick={openScan}
+              data-testid="check-in-scan-open"
+            >
+              <ScanLine aria-hidden className="h-4 w-4" /> Scan QR
+            </Button>
+          </>
+        )}
+      </header>
+      <Desk
+        key={`${params.date} ${params.session}`}
+        audience={audience}
+        params={params}
+        view={scan ? "scan" : "list"}
+        onOpenList={openList}
+      />
     </div>
   );
 }
 
-/**
- * The day the desk shows: today, or a past one whose attendance needs putting
- * right. Only a complete day from the past or today is opened, so the
- * half-typed years a date field reports on the way to one are not.
- */
-function DayPicker({ audience, date }: { audience: CheckInAudience; date: string | null }) {
-  const timezone = useStudioZone();
-  const router = useRouter();
-  // On a clock of its own, so a desk left open past midnight moves to the new day.
-  const [today, setToday] = useState(() => localDay(timezone));
-  useEffect(() => {
-    const clock = window.setInterval(() => setToday(localDay(timezone)), CLOCK_TICK_MS);
-    return () => window.clearInterval(clock);
-  }, [timezone]);
-  const shown = date ?? today;
-  const [typed, setTyped] = useState<string | null>(null);
-  return (
-    <Input
-      type="date"
-      aria-label="Day"
-      data-testid="check-in-day"
-      className="h-[44px] w-auto lg:h-10"
-      min="2000-01-01"
-      max={today}
-      value={typed ?? shown}
-      onChange={(e) => {
-        const next = e.target.value;
-        setTyped(next);
-        if (!next || !e.target.validity.valid) return;
-        router.replace(deskHref(`/${audience}/check-in`, { date: next === today ? null : next }), { scroll: false });
-      }}
-      onBlur={() => setTyped(null)}
-    />
-  );
-}
-
-function Desk({ audience, params }: { audience: CheckInAudience; params: DeskParams }) {
+function Desk({
+  audience,
+  params,
+  view,
+  onOpenList,
+}: {
+  audience: CheckInAudience;
+  params: DeskParams;
+  view: "scan" | "list";
+  onOpenList: () => void;
+}) {
   const { api, accessibleLocations, activeLocationId, may } = useWorkspace();
   // A mark can finish a session the bell counts, so the bell is read again too.
   const { refresh: refreshAttention } = useAttention();
@@ -210,12 +247,11 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   const { date: linkDate, session: linkSession } = params;
   const otherDay = linkDate !== null && linkDate !== localDay(timezone);
 
-  // A scan closes with its session's day, so another day opens on its rosters.
-  const [view, setView] = useState<View>(linkSession || otherDay ? "rosters" : "scan");
   const what = otherDay ? "that day's sessions" : "today's sessions";
   const [day, setDay] = useState<CheckInDay | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  /** The last read failed: nothing to show, or what shows may be out of date. */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [pickedKey, setPickedKey] = useState<string | null>(linkSession);
   const [now, setNow] = useState(() => new Date());
 
@@ -230,40 +266,34 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   // overwrite the new one. `loading` is raised by whoever asks for a visible
   // reload (the Refresh button), never from inside here.
   const loadSeq = useRef(0);
-  const load = useCallback(
-    async (opts: { quiet?: boolean } = {}) => {
-      if (!api) return;
-      const seq = ++loadSeq.current;
-      try {
-        const query = {
-          ...(locationId ? { location_id: locationId } : {}),
-          ...(otherDay && linkDate ? { date: linkDate } : {}),
-        };
-        const res = await api.get<CheckInDay>(base, Object.keys(query).length ? query : undefined);
-        if (seq !== loadSeq.current) return;
-        setDay(res);
-        setLoadError(null);
-      } catch (err) {
-        if (seq !== loadSeq.current) return;
-        // A background refresh that fails keeps the roster on screen.
-        if (!opts.quiet) setLoadError(checkInErrorMessage(err, `Couldn't load ${what}`));
-      } finally {
-        if (seq === loadSeq.current) setLoading(false);
-      }
-    },
-    [api, base, locationId, otherDay, linkDate, what],
-  );
+  const load = useCallback(async () => {
+    if (!api) return;
+    const seq = ++loadSeq.current;
+    try {
+      const query = {
+        ...(locationId ? { location_id: locationId } : {}),
+        ...(otherDay && linkDate ? { date: linkDate } : {}),
+      };
+      const res = await api.get<CheckInDay>(base, Object.keys(query).length ? query : undefined);
+      if (seq !== loadSeq.current) return;
+      setDay(res);
+      setLoadFailed(false);
+    } catch {
+      // What was read before stays on screen, and the page says it may be old.
+      if (seq === loadSeq.current) setLoadFailed(true);
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
+    }
+  }, [api, base, locationId, otherDay, linkDate]);
 
-  // Subscribe to the backend: read now, then every minute. Both reads land in
-  // timer callbacks, so this effect itself sets no state.
+  // Read now, in a timer callback so this effect itself sets no state. Then
+  // every minute, and when staff come back to the tab: another desk, or a
+  // member's own cancel, changes the list too.
   useEffect(() => {
     const first = window.setTimeout(() => void load(), 0);
-    const refresh = window.setInterval(() => void load({ quiet: true }), ROSTER_REFRESH_MS);
-    return () => {
-      window.clearTimeout(first);
-      window.clearInterval(refresh);
-    };
+    return () => window.clearTimeout(first);
   }, [load]);
+  useQuietRefresh(load);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(new Date()), CLOCK_TICK_MS);
@@ -281,7 +311,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   // The session at the door right now — the one running, else the next.
   const currentKey = pickActiveSession(sessions, now);
   const current = sessions.find((s) => sessionKey(s) === currentKey) ?? null;
-  // What Rosters shows: whatever was picked (or last scanned), else the current one.
+  // What the list shows: whatever was picked (or last scanned), else the current one.
   const selectedKey =
     pickedKey && sessions.some((s) => sessionKey(s) === pickedKey) ? pickedKey : currentKey;
   const selected = sessions.find((s) => sessionKey(s) === selectedKey) ?? null;
@@ -295,7 +325,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         const res = await api.post<ScanResult>(`${base}/scan`, body);
         setBanner(scanBanner(timezone, res, manyLocations));
         setPickedKey(sessionKey(res.session));
-        void load({ quiet: true });
+        void load();
         refreshAttention();
         return true;
       } catch (err) {
@@ -335,7 +365,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     setDay((prev) =>
       prev && { ...prev, sessions: prev.sessions.map((s) => (sessionKey(s) === key ? { ...s, attendance } : s)) },
     );
-    void load({ quiet: true });
+    void load();
     refreshAttention();
   }
 
@@ -347,7 +377,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     const before = phaseRead.current;
     phaseRead.current = selectedPhase;
     if (before && selectedPhase && before !== selectedPhase && before.split(" ")[0] === selectedPhase.split(" ")[0]) {
-      void load({ quiet: true });
+      void load();
     }
   }, [selectedPhase, load]);
 
@@ -356,48 +386,29 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     void load();
   };
 
-  const openRoster = (key: string | null) => {
-    if (key) setPickedKey(key);
-    setView("rosters");
+  // The list reads itself again each minute; this is for whoever can't wait.
+  const refreshButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      className="h-[44px] w-[44px] px-0 text-muted lg:h-10 lg:w-10"
+      onClick={reload}
+      disabled={loading}
+      aria-label={`Refresh ${what}`}
+      title="Refresh"
+    >
+      <RefreshCw aria-hidden className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+    </Button>
+  );
+
+  const openRoster = (key: string) => {
+    setPickedKey(key);
+    onOpenList();
   };
 
   return (
     <div>
-      {otherDay && linkDate && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-soft">
-          <span>
-            Showing {formatPlainDay(linkDate)}, not today. You can still mark attendance.
-          </span>
-          <Link
-            href={deskHref(`/${audience}/check-in`, {})}
-            className="inline-flex min-h-[44px] items-center font-medium text-accent hover:underline lg:min-h-0"
-          >
-            Back to today
-          </Link>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ViewSwitch view={view} onChange={setView} sessionCount={day ? sessions.length : null} />
-        <Button
-          type="button"
-          variant="secondary"
-          className="h-[44px] lg:h-10"
-          onClick={reload}
-          disabled={loading}
-          aria-label={`Refresh ${what}`}
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
-      </div>
-
-      <div
-        id="check-in-panel-scan"
-        role="tabpanel"
-        aria-labelledby="check-in-tab-scan"
-        hidden={view !== "scan"}
-        className="mt-5"
-      >
+      <div hidden={view !== "scan"} data-testid="check-in-scan">
         <div className="space-y-4">
           <ResultBanner
             banner={banner}
@@ -417,7 +428,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 <QrCode className="h-4 w-4 text-muted" />
                 <h2 className="text-base font-semibold text-ink">Scan QR code</h2>
               </div>
-              {/* Unmounted while Rosters is up, so a hidden camera never checks anyone in unseen. */}
+              {/* Unmounted while the list is up, so a hidden camera never checks anyone in unseen. */}
               {view === "scan" && <QrScanner onToken={onQrToken} />}
             </section>
 
@@ -468,18 +479,17 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         </div>
       </div>
 
-      <div
-        id="check-in-panel-rosters"
-        role="tabpanel"
-        aria-labelledby="check-in-tab-rosters"
-        hidden={view !== "rosters"}
-        className="mt-5"
-      >
+      <div hidden={view !== "list"} data-testid="check-in-list">
+        {loadFailed && day && (
+          <p role="status" className="mb-3 text-sm text-warning-ink">
+            Couldn&apos;t refresh, so this may be out of date. Check the connection, then refresh.
+          </p>
+        )}
         {loading && !day ? (
           <div className="flex h-40 items-center justify-center gap-2 rounded-xl border border-border bg-card text-sm text-muted shadow-soft">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading {what}…
           </div>
-        ) : loadError && !day ? (
+        ) : loadFailed && !day ? (
           <LoadFailure
             what={what}
             onRetry={reload}
@@ -496,18 +506,21 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 ? "Nothing on the schedule here today. A scanned code still finds its own session."
                 : "You aren't teaching anything today."
             }
+            cta={refreshButton}
           />
         ) : (
-          <div className="space-y-4">
-            <SessionStrip
-              visible={view === "rosters"}
-              day={day}
-              otherDay={otherDay}
-              sessions={sessions}
-              selectedKey={selectedKey}
-              now={now}
-              onPick={setPickedKey}
-            />
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <SessionStrip
+                visible={view === "list"}
+                label={otherDay ? "That day's sessions" : "Today's sessions"}
+                sessions={sessions}
+                selectedKey={selectedKey}
+                now={now}
+                onPick={setPickedKey}
+              />
+              {refreshButton}
+            </div>
             {selected && selectedKey && (
               <AttendanceTable
                 key={selectedKey}
@@ -517,8 +530,9 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                   id: selected.id,
                   name: selected.name,
                   starts_at: selected.starts_at,
+                  ends_at: selected.ends_at,
                   instructor: selected.instructor?.name ?? null,
-                  place: [selected.room?.name, selected.location?.name].filter(Boolean).join(", ") || null,
+                  place: sessionPlace(selected, { manyLocations }),
                   // The desk lists no cancelled session.
                   cancelled: false,
                 }}
@@ -533,14 +547,14 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 // otherwise give way to the next, and the search with it.
                 onAdding={() => setPickedKey(selectedKey)}
                 onAdded={() => {
-                  void load({ quiet: true });
+                  void load();
                   refreshAttention();
                 }}
                 onChanged={(table) => {
                   setPickedKey(selectedKey);
                   showTable(selectedKey, table);
                 }}
-                onRefused={() => void load({ quiet: true })}
+                onRefused={() => void load()}
               >
                 <WaitingLine audience={audience} session={selected} />
               </AttendanceTable>
@@ -548,68 +562,6 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function ViewSwitch({
-  view,
-  onChange,
-  sessionCount,
-}: {
-  view: View;
-  onChange: (v: View) => void;
-  sessionCount: number | null;
-}) {
-  const tabs: { value: View; label: string; icon: typeof ScanLine; count?: number | null }[] = [
-    { value: "scan", label: "Scan", icon: ScanLine },
-    { value: "rosters", label: "Rosters", icon: Users, count: sessionCount },
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Attendance view"
-      className="inline-flex rounded-lg border border-border bg-card p-1 shadow-soft"
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-        e.preventDefault();
-        const next = view === "scan" ? "rosters" : "scan";
-        onChange(next);
-        document.getElementById(`check-in-tab-${next}`)?.focus();
-      }}
-    >
-      {tabs.map((t) => {
-        const active = t.value === view;
-        const Icon = t.icon;
-        return (
-          <button
-            key={t.value}
-            type="button"
-            role="tab"
-            id={`check-in-tab-${t.value}`}
-            aria-selected={active}
-            aria-controls={`check-in-panel-${t.value}`}
-            tabIndex={active ? 0 : -1}
-            data-testid={`check-in-view-${t.value}`}
-            onClick={() => onChange(t.value)}
-            className={`flex min-h-[44px] items-center lg:min-h-10 gap-2 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
-              active ? "bg-accent text-white" : "text-muted hover:text-ink"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {t.label}
-            {t.count != null && (
-              <span
-                className={`rounded-full px-1.5 text-xs tabular-nums ${
-                  active ? "bg-white/20 text-white" : "bg-warm text-ink"
-                }`}
-              >
-                {t.count}
-              </span>
-            )}
-          </button>
-        );
-      })}
     </div>
   );
 }

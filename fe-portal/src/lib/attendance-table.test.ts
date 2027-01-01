@@ -8,11 +8,14 @@ import {
   choiceDetail,
   confirmCopy,
   fetchBookingHistory,
+  filterTabs,
+  heldByFilter,
   historyLine,
   historyTitle,
   methodLabel,
   rowMatches,
   sortRows,
+  updatedByParts,
   updatedByText,
   type AttendanceRow,
   type BookingStatus,
@@ -158,6 +161,34 @@ test("CHK-87 by name or in attended order, late cancels last either way", () => 
   assert.deepEqual(names("name"), ["Bob", "Cat", "Dan", "Eve", "Zed", "Amy"]);
   assert.deepEqual(names("attended"), ["Zed", "Cat", "Eve", "Bob", "Dan", "Amy"]);
   assert.equal(rows[0].name, "Zed", "the rows it was given are left as they were");
+});
+
+test("CHK-94 the totals are what the table can be narrowed to, and All counts every row", () => {
+  const rows = [row("Amy", "booked"), row("Bob", "attended"), row("Cat", "late_cancel")];
+  const totals = { booked: 1, attended: 1, no_show: 0, late_cancel: 1 };
+  assert.deepEqual(
+    filterTabs({ rows, totals }).map((t) => `${t.label} ${t.count}`),
+    ["All 3", "Booked 1", "Attended 1", "No-show 0", "Late cancel 1"],
+  );
+});
+
+test("CHK-94 a row that changes while a filter is on stays until the filter is pressed again", () => {
+  const before = heldByFilter([row("Amy", "booked"), row("Bob", "booked"), row("Cat", "attended")], "booked", new Set());
+  assert.deepEqual([...before], ["Amy", "Bob"]);
+  // Amy is marked attended, and someone new is booked on.
+  const now = [row("Amy", "attended"), row("Bob", "booked"), row("Cat", "attended"), row("Dan", "booked")];
+  assert.deepEqual([...heldByFilter(now, "booked", before)], ["Amy", "Bob", "Dan"]);
+  // Pressed again, it starts from nobody.
+  assert.deepEqual([...heldByFilter(now, "booked", new Set())], ["Bob", "Dan"]);
+  // Nothing new: the same set, so the page does not draw itself again.
+  assert.equal(heldByFilter([row("Amy", "attended"), row("Bob", "booked")], "booked", before), before);
+});
+
+test("who changed it and when are told apart, so a long name can be cut and the time never is", () => {
+  assert.deepEqual(updatedByParts(ZONE, change(), CLASS_AT), { who: "Mei", when: "1:22pm" });
+  assert.deepEqual(updatedByParts(ZONE, change({ at: "2027-01-01T05:22:00.000Z" }), CLASS_AT), { who: "Mei", when: "1 Jan, 1:22pm" });
+  assert.deepEqual(updatedByParts(ZONE, change({ by: null, staff_name: null }), CLASS_AT), { who: null, when: "1:22pm" });
+  assert.deepEqual(updatedByParts(ZONE, null, CLASS_AT), { who: null, when: null });
 });
 
 test("the search finds part of a name or the booking code, ignoring case", () => {

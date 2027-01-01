@@ -7,12 +7,14 @@ import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
 import {
   DetailField,
   DetailFrame,
-  DetailHeader,
   DetailSection,
   ErrorDetail,
   LoadingDetail,
+  StateBadge,
   type DetailBack,
 } from "@/components/schedule/event-detail";
+import { DeskLink } from "@/components/check-in/desk-link";
+import { SessionHeader, SessionTabs } from "@/components/schedule/session-tabs";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
@@ -24,6 +26,7 @@ import {
   cancelSession,
   isManual,
   ptCancelConfirm,
+  seatLimit,
   sessionActionErrorMessage,
   sessionTypeLabel,
 } from "@/lib/pt-manual";
@@ -85,13 +88,6 @@ function SessionPage({ data, onChanged }: { data: InstructorPtDetail; onChanged:
   const state = computeEventState({ startsAt: data.starts_at, endsAt: data.ends_at, lifecycle: data.lifecycle });
   const typeLabel = sessionTypeLabel(data.session_type);
   const time = `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`;
-  const meta = [
-    formatDate(timezone, data.starts_at),
-    time,
-    data.instructor?.name,
-    data.location?.name,
-    data.room?.name,
-  ].filter((x): x is string => Boolean(x));
 
   async function cancelWithNote(note: string | null) {
     if (!api || !data.pt_request_id) return;
@@ -101,29 +97,17 @@ function SessionPage({ data, onChanged }: { data: InstructorPtDetail; onChanged:
 
   return (
     <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={
-          <>
-            <Badge tone="accent">Private session</Badge>
-            {isManual(data) && <Badge tone="neutral">Manual</Badge>}
-          </>
-        }
-        state={state}
+      <SessionHeader
         title={`Private session · ${typeLabel}`}
-        meta={meta}
+        badges={isManual(data) && <Badge tone="neutral">Manual</Badge>}
+        state={state}
+        session={data}
+        places={{ text: `${data.clients.length} of ${seatLimit(data.session_type)} places taken` }}
         action={
-          canCancelSession(data) && data.pt_request_id && canTakePt ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setCancelOpen(true)}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel session
-            </Button>
-          ) : undefined
+          data.lifecycle === "active" &&
+          data.clients.length > 0 && (
+            <DeskLink role="instructor" session={`pt:${data.id}`} startsAt={data.starts_at} locationId={null} />
+          )
         }
       />
 
@@ -136,16 +120,50 @@ function SessionPage({ data, onChanged }: { data: InstructorPtDetail; onChanged:
         errorMessage={(e) => sessionActionErrorMessage(e, "Couldn't cancel the session", timezone)}
       />
 
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField label="Time" value={time} />
-        <DetailField label="Format" value={typeLabel} />
-        <DetailField label="Instructor" value={data.instructor?.name ?? "—"} />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-      </DetailSection>
-
-      <PtSessionMembers role="instructor" data={data} onChanged={onChanged} />
+      <SessionTabs
+        label="This session"
+        tabs={[
+          {
+            value: "roster",
+            label: "Roster",
+            panel: <PtSessionMembers role="instructor" data={data} onChanged={onChanged} />,
+          },
+          {
+            value: "details",
+            label: "Session details",
+            panel: (
+              <DetailSection
+                action={
+                  canCancelSession(data) &&
+                  data.pt_request_id &&
+                  canTakePt && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCancelOpen(true)}
+                      className="text-error hover:text-error"
+                    >
+                      <Ban className="h-4 w-4" />
+                      Cancel session
+                    </Button>
+                  )
+                }
+              >
+                <DetailField label="Status">
+                  <StateBadge state={state} />
+                </DetailField>
+                <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
+                <DetailField label="Time" value={time} />
+                <DetailField label="Format" value={typeLabel} />
+                <DetailField label="Instructor" value={data.instructor?.name ?? "—"} />
+                <DetailField label="Location" value={data.location?.name ?? "—"} />
+                <DetailField label="Room" value={data.room?.name ?? "—"} />
+              </DetailSection>
+            ),
+          },
+        ]}
+      />
     </DetailFrame>
   );
 }

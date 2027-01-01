@@ -6,7 +6,6 @@
 
 import { useState } from "react";
 import { AttendanceTable } from "@/components/attendance/attendance-table";
-import { DeskLink } from "@/components/check-in/desk-link";
 import type { AttendanceTable as AttendanceTableData } from "@/lib/attendance-table";
 import { seatsSummary, type ClassSeats, type StaffRole } from "@/lib/class-seats";
 import { waitlistStat, type ClassWaitlist } from "@/lib/class-waitlist";
@@ -103,6 +102,7 @@ export function ClassRoster({
     id: string;
     lifecycle: "active" | "cancelled";
     starts_at: string;
+    ends_at: string;
     class_type: { name: string } | null;
     instructor: { name: string } | null;
     location: { id: string; name: string } | null;
@@ -123,38 +123,27 @@ export function ClassRoster({
   const table = answered?.over === data.attendance ? answered.table : data.attendance;
   const cancelled = data.lifecycle === "cancelled";
   return (
-    <div className="mt-6">
-      <AttendanceTable
-        role={role}
-        session={{
-          kind: "class",
-          id: data.id,
-          name: data.class_type?.name ?? "Class",
-          starts_at: data.starts_at,
-          instructor: data.instructor?.name ?? null,
-          place: [data.room?.name, data.location?.name].filter(Boolean).join(", ") || null,
-          cancelled,
-        }}
-        table={table}
-        canAdd={canAdd}
-        link={
-          !cancelled &&
-          table.rows.length > 0 && (
-            <DeskLink
-              role={role}
-              session={`class:${data.id}`}
-              startsAt={data.starts_at}
-              locationId={data.location?.id ?? null}
-            />
-          )
-        }
-        onChanged={(t) => {
-          setAnswered({ over: data.attendance, table: t });
-          onChanged();
-        }}
-        onRefused={onChanged}
-        onAdded={onChanged}
-      />
-    </div>
+    <AttendanceTable
+      role={role}
+      session={{
+        kind: "class",
+        id: data.id,
+        name: data.class_type?.name ?? "Class",
+        starts_at: data.starts_at,
+        ends_at: data.ends_at,
+        instructor: data.instructor?.name ?? null,
+        place: data.room?.name ?? data.location?.name ?? null,
+        cancelled,
+      }}
+      heading={false}
+      table={table}
+      canAdd={canAdd}
+      onChanged={(t) => {
+        setAnswered({ over: data.attendance, table: t });
+        onChanged();
+      }}
+      onRefused={onChanged}
+      onAdded={onChanged}
+    />
   );
 }
