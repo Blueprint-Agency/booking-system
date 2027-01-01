@@ -40,7 +40,11 @@ describe('a roster row’s package and contact over HTTP', { skip: integrationTe
     admin: Staff
     instructor: Staff
   }
-  type Row = { package: Record<string, unknown> | null; contact?: { phone: string | null; email: string | null } }
+  type Row = {
+    package: Record<string, unknown> | null
+    covered_by?: string | null
+    contact?: { phone: string | null; email: string | null }
+  }
 
   let one!: Studio
   let two!: Studio
@@ -316,7 +320,7 @@ describe('a roster row’s package and contact over HTTP', { skip: integrationTe
     }
   })
 
-  test('CHK-42 a private session’s row on the desk carries the PT package with its sessions left', async () => {
+  test('CHK-42 a private session’s row on the desk carries the PT package with its sessions left, and a 2-on-1 partner’s names whose package paid', async () => {
     const startsAt = new Date(Date.now() + 5 * MINUTE)
     const [session] = await harness.db
       .insert(schema.ptSessions)
@@ -327,8 +331,8 @@ describe('a roster row’s package and contact over HTTP', { skip: integrationTe
         roomId: one.roomId,
         startsAt,
         endsAt: new Date(startsAt.getTime() + 60 * MINUTE),
-        sessionType: '1on1',
-        capacityOnline: 1,
+        sessionType: '2on1',
+        capacityOnline: 2,
         scheduledAt: new Date(),
         scheduledByStaffId: one.admin.id,
       })
@@ -336,10 +340,19 @@ describe('a roster row’s package and contact over HTTP', { skip: integrationTe
     const { clientId } = await member(one)
     const clientPackageId = await holds(one, clientId, { kind: 'pt', creditsOrSessionsRemaining: 4 })
     const bookingId = await booked(one, { ptSessionId: session!.id }, clientId, { clientPackageId })
+    const [host] = await harness.db.select().from(schema.clients).where(eq(schema.clients.id, clientId))
+    // As scheduling a 2-on-1 request writes the partner's seat: no package, nothing spent.
+    const partner = await member(one)
+    const partnerBooking = await booked(one, { ptSessionId: session!.id }, partner.clientId, { creditsOrSessionsUsed: 0 })
 
     for (const role of ['admin', 'instructor'] as const) {
-      const pkg = (await desk(one, role, session!.id)).get(bookingId)!.package!
+      const rows = await desk(one, role, session!.id)
+      const row = rows.get(bookingId)!
+      const pkg = row.package!
       assert.deepEqual([pkg.name, pkg.kind, pkg.remaining, pkg.standing], [PT_NAME, 'pt', 4, 'running'])
+      assert.equal(row.covered_by, null)
+      assert.equal(rows.get(partnerBooking)!.package, null)
+      assert.equal(rows.get(partnerBooking)!.covered_by, host!.name)
     }
   })
 

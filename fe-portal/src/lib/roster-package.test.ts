@@ -26,7 +26,7 @@ test("CHK-42 a running package reads its name, what is left and its last day on 
   });
 });
 
-test("CHK-42 what needs renewing is worded, not only coloured", () => {
+test("CHK-45 what needs renewing is worded, not only coloured", () => {
   assert.deepEqual(cells({ ends_soon: true }).expiry, { text: "Ends soon, 15 Jan 2027", warn: true });
   assert.deepEqual(cells({ standing: "expired" }).expiry, { text: "Expired 15 Jan 2027", warn: true });
   assert.deepEqual(cells({ remaining: 1, running_low: true }).remaining, { text: "1 credit left", warn: true });
@@ -63,6 +63,7 @@ test("CHK-42 with no package, ClassPass is told from a visit with none recorded"
     expiry: null,
   });
   assert.equal(rosterPackageCells(ZONE, "direct", null).name, "No package recorded");
+  assert.equal(rosterPackageCells(ZONE, "direct", null, "Ana Host").name, "On Ana Host’s package");
 });
 
 test("CHK-43 a phone link dials digits and the plus alone", () => {

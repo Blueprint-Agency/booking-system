@@ -19,18 +19,21 @@ import {
 import { cn } from "@/lib/utils";
 
 const COLUMNS = {
-  withContact: "@lg:grid-cols-[minmax(0,1.2fr)_6.5rem_9.5rem_minmax(0,1.3fr)]",
-  packageOnly: "@lg:grid-cols-[minmax(0,1fr)_6.5rem_9.5rem]",
+  withContact: "@lg:grid-cols-[minmax(0,1.1fr)_7.25rem_9.5rem_minmax(0,1.3fr)]",
+  packageOnly: "@lg:grid-cols-[minmax(0,22rem)_7.25rem_9.5rem]",
 };
 
 export function RosterMemberDetails({
   pkg,
+  coveredBy,
   source,
   contact,
   className,
 }: {
   /** Undefined from a server not yet redeployed: the row then says nothing of it. */
   pkg: RosterPackage | null | undefined;
+  /** A private session's: the member whose package paid for this seat too. */
+  coveredBy?: string | null;
   source: BookingSource | undefined;
   /** Absent on an instructor's read. */
   contact: RosterContact | undefined;
@@ -38,7 +41,7 @@ export function RosterMemberDetails({
 }) {
   const timezone = useStudioZone();
   if (pkg === undefined) return null;
-  const { name, remaining, expiry } = rosterPackageCells(timezone, source, pkg);
+  const { name, remaining, expiry } = rosterPackageCells(timezone, source, pkg, coveredBy);
   return (
     <div className={cn("@container min-w-0 basis-full", className)} data-testid="roster-member-details">
       <div
@@ -63,13 +66,13 @@ function Cell({ cell }: { cell: RosterCell | null }) {
 }
 
 const CONTACT_LINK =
-  "inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 rounded-sm hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 @lg:min-h-6";
+  "inline-flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-sm hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 @lg:pointer-fine:min-h-6";
 
 function Contact({ contact: { phone, email } }: { contact: RosterContact }) {
   return (
-    <div className="flex min-w-0 basis-full flex-wrap gap-x-4 @lg:-mt-1 @lg:flex-col">
+    <div className="flex min-w-0 basis-full gap-x-4 @lg:flex-col @lg:items-start @lg:pointer-fine:-mt-1">
       {phone && (
-        <a href={telHref(phone)} className={CONTACT_LINK}>
+        <a href={telHref(phone)} className={cn(CONTACT_LINK, "shrink-0")}>
           <Phone aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span className="whitespace-nowrap">{phone}</span>
         </a>

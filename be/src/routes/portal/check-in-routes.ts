@@ -84,6 +84,7 @@ function dayView(d: CheckInDay) {
         promoted_from_waitlist: r.promotedFromWaitlist,
         source: r.bookingSource,
         package: rosterPackageJson(r.package),
+        covered_by: r.coveredBy,
         // Absent, not null, on an Instructor's desk.
         ...(r.contact ? { contact: r.contact } : {}),
       })),

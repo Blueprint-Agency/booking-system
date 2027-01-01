@@ -3,8 +3,9 @@ import { isCurrentStanding, packageStanding, type PackageStanding, type PackageV
 
 /**
  * How many of the studio's calendar days before its end a package counts as
- * ending soon. The reminder email goes out this many days ahead (`expire.ts`),
- * so the roster marks a package from the day its member is told.
+ * ending soon. Also how far ahead the expiry reminder email is sent
+ * (`expire.ts`), which goes to fewer packages: Credit Bundles with credits left,
+ * and only where the studio has switched it on.
  */
 export const ENDING_SOON_DAYS = 7
 

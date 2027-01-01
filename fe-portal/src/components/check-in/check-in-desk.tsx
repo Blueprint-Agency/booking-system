@@ -1189,7 +1189,14 @@ function RosterRow({
           </Button>
         </div>
       )}
-      <RosterMemberDetails pkg={row.package} source={row.source} contact={row.contact} className="sm:pl-12" />
+      {/* Under the name: in by the avatar and the gap beside it. */}
+      <RosterMemberDetails
+        pkg={row.package}
+        coveredBy={row.covered_by}
+        source={row.source}
+        contact={row.contact}
+        className="sm:pl-[calc(36px+0.75rem)]"
+      />
     </li>
   );
 }

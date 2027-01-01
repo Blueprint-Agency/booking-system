@@ -488,6 +488,11 @@ export interface CheckInRosterEntry {
   bookingSource: BookingSource
   /** The package that paid, as it stands now; null when none did. */
   package: RosterPackage | null
+  /**
+   * On a 2-on-1, the member whose package paid for this seat too
+   * (`pt-sessions/schedule.ts` books the partner's with none of its own).
+   */
+  coveredBy: string | null
   /** How to reach them; null on an Instructor's desk, which is not given it. */
   contact: RosterContact | null
 }
@@ -654,6 +659,11 @@ export async function listCheckInDay(
           )
           .orderBy(asc(clients.name))
 
+  const coveredBy = (r: (typeof rosterRows)[number]): string | null =>
+    r.ptSessionId && r.package.kind === null
+      ? (rosterRows.find(o => o.ptSessionId === r.ptSessionId && o.package.kind !== null)?.name ?? null)
+      : null
+
   const rosterOf = (sessionId: string): CheckInRosterEntry[] =>
     rosterRows
       .filter(r => r.classId === sessionId || r.ptSessionId === sessionId)
@@ -671,6 +681,7 @@ export async function listCheckInDay(
         promotedFromWaitlist: r.promotedEntryId !== null,
         bookingSource: r.bookingSource,
         package: rosterPackage(r.package, timezone, now),
+        coveredBy: coveredBy(r),
         contact: mine ? null : rosterContact(r.contact),
       }))
 

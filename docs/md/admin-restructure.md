@@ -575,6 +575,7 @@ Every scheduled item (class, workshop, PT) is clickable on the Schedule timetabl
 - Per-row booking actions where applicable
 
 **Class detail page additions:**
+- Each roster row carries the member's package and, for an Admin, their phone and email, as on the check-in desk (§11, **What each member's row says**).
 - Each roster row shows **Attended** once the member is checked in (or **No-show**). Checking in is not done here — that is the check-in desk's alone (§11) — but a wrong mark is put right here: **Attended** is undone in two taps, as on the desk, so a booking checked in by mistake can then be cancelled; a **No-show** is marked and undone here too, by an Admin or by the Instructor who leads the class. (Reversed: the class page used to show attendance and change none of it. Staff are on this page when they find a wrong mark.)
 - **Who taught it** — once a class has started or ended, Edit class keeps only its main and supporting instructors open, so the person who really taught is the one paid; every other field shows locked, with a line saying why. The amount beside the main instructor goes to whoever is picked and can be changed for them; the pay of someone who stays is changed in Finance. No member is emailed. Classes only.
 - Cancel-this-instance action (admin) → triggers full credit refund
@@ -619,6 +620,14 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 
 - **Scan** (the default): the result banner across the top (with **Open roster** after a check-in), the camera, the **Type a booking code** box, and an **At the door** card naming the session running now or next with its checked-in count. The camera closes while Rosters is up and re-opens on the way back, so nobody is checked in by a camera no one is watching.
 - **Rosters**: today's sessions down the side (and, just before midnight, tomorrow's first sessions once their Check-in Window has opened — a member arriving at 23:50 for a 00:05 class is checked in here), one line each (start and end time, name, instructor, checked-in / booked, waitlist count), with a **Now** line between the sessions that have started and those still to come; below `md` they are one swipeable strip. The picked session's roster sits beside it: kind and phase, time, instructor and room, a checked-in progress bar, a name-or-code search once there are more than 8 rows, then the members. On the admin desk each member's name (and each waitlisted name) opens their customer profile in a new tab.
+
+**What each member's row says**, on the desk's rosters and the class page's alike, so renewals can be followed up without opening profiles:
+
+- **The package that paid for this booking**, by its catalogue name (its kind when it has none), as it stands now and not as it stood when they booked: what is left ("4 credits left", "2 sessions left"; an Unlimited Plan reads "Unlimited classes", never a number) and its end date on the studio's clock ("Valid until 31 Jan 2027"). A Dormant one reads "Not started", a Voided one "Refunded". A ClassPass booking reads "Paid by ClassPass"; the partner on a 2-on-1 one member's package paid for reads "On {that member}'s package"; a visit with no package behind it (imported) "No package recorded".
+- **What needs renewing is marked** in the warning tone, and said in words: "Expired 30 Dec 2026"; "Ends soon, 5 Jan 2027", from seven studio-days before the end, as far ahead as the expiry reminder email is sent to those who get one; and the last credit or session, or none left. Both limits are constants in `be/src/services/packages/renewal.ts`. It is about the package that paid: a member who already holds another is marked all the same.
+- **Phone and email**, tapped to call or write, for an **Admin only**. An Instructor's response does not carry them. A placeholder address and a missing phone are left out.
+
+In columns where the roster is wide enough, stacked on a phone.
 
 **Another day.** The date in the header opens a past day's sessions, on Rosters (a scan closes with its session's day), to put its attendance right: every mark and undo works there as on the day. **Open in check-in**, on a class's roster and a private session's Members panel from the session's own day on, opens the desk on that day with the session picked.
 

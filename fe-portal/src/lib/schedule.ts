@@ -112,7 +112,6 @@ export interface ScheduleClassAttendee {
   client: NamedRef & { photo_url: string | null };
   /** An admin's read only. */
   contact?: RosterContact;
-  package_kind: "credit_bundle" | "unlimited" | "trial" | "pt" | null;
   /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
   package?: RosterPackage | null;
   credits_used: number;

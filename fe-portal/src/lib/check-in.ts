@@ -37,6 +37,8 @@ export interface CheckInRosterRow {
   source?: "direct" | "classpass";
   /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
   package?: RosterPackage | null;
+  /** On a 2-on-1, the member whose package paid for this seat too. */
+  covered_by?: string | null;
   /** The admin desk's only. */
   contact?: RosterContact;
 }

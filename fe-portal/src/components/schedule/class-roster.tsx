@@ -312,7 +312,13 @@ export function ClassRoster({
                     </Button>
                   )}
                 </div>
-                <RosterMemberDetails pkg={a.package} source={a.source} contact={a.contact} className="sm:pl-11" />
+                {/* Under the name: in by the avatar and the gap beside it. */}
+                <RosterMemberDetails
+                  pkg={a.package}
+                  source={a.source}
+                  contact={a.contact}
+                  className="sm:pl-[calc(32px+0.75rem)]"
+                />
               </li>
             );
           })}

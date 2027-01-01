@@ -62,13 +62,12 @@ export function rosterPackageCells(
   timezone: string,
   source: BookingSource | undefined,
   p: RosterPackage | null,
+  coveredBy?: string | null,
 ): RosterPackageCells {
   if (p) return { name: p.name, remaining: remainingCell(p), expiry: expiryCell(timezone, p) };
-  return {
-    name: source === "classpass" ? "Paid by ClassPass" : "No package recorded",
-    remaining: null,
-    expiry: null,
-  };
+  const name =
+    source === "classpass" ? "Paid by ClassPass" : coveredBy ? `On ${coveredBy}’s package` : "No package recorded";
+  return { name, remaining: null, expiry: null };
 }
 
 /** A phone number as a link dials it: digits and a leading plus, no spaces or brackets. */
