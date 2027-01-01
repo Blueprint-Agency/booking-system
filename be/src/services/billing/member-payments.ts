@@ -1,19 +1,22 @@
 import { and, desc, eq, inArray, notInArray, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
+import { merchOrders } from '../../db/schema/catalog'
 import { purchases, receipts, stripePayments } from '../../db/schema/ledger'
 import { toSgd } from '../../shared/money'
 import { disputeOpen, refundInFlight } from './balance'
+import { isGift } from './gift-sale'
 import { partRefundedCents } from './part-refunds'
 import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS } from './refunds'
 
 /**
- * A member's payments through the payment provider, newest first — the
- * "Payments" list on the portal's customer detail page.
+ * A member's payments, through the payment provider or taken by the studio,
+ * newest first — the "Payments" list on the portal's customer detail page.
  *
- * Only money that went through the provider has a row here. A package given
- * free, a $0 trial pass, and a package brought over from another system when a
- * studio migrated carry no payment: what was paid for those lives on the
- * package itself (`amount_paid_sgd`), and the page shows it there.
+ * A package given free, a $0 trial pass, and a package brought over from another
+ * system when a studio migrated carry no payment: what was paid for those lives
+ * on the package itself (`amount_paid_sgd`), and the page shows it there. Merch
+ * staff gave free has no package or place of its own, so it is listed here too,
+ * off its sale: this is where it is taken back.
  */
 export interface MemberPaymentView {
   id: string
@@ -45,6 +48,8 @@ export interface MemberPaymentView {
   /** The Refund of the sale it paid for, offered here only when it can be issued from nowhere else. */
   saleRefund: SaleRefund | null
   createdAt: Date
+  /** Merch staff gave free (`giftedMerch`): nothing was paid, and `status` is `refunded` once taken back. */
+  gift: boolean
 }
 
 /** What the Refund dialog says about Merch, a corporate package or an Add-On bought on its own. */
@@ -123,7 +128,7 @@ export async function listMemberPayments(
     }
   }
 
-  return rows.map(r => ({
+  const paid = rows.map((r): MemberPaymentView => ({
     id: r.id,
     itemName: (r.metadata as Record<string, string> | null)?.item_name || 'Purchase',
     kind: r.kind,
@@ -139,5 +144,47 @@ export async function listMemberPayments(
     dispute: disputeOpen(r.disputeStatus) ? 'open' : r.disputeStatus === 'lost' ? 'lost' : null,
     saleRefund: saleRefundOf(r),
     createdAt: r.createdAt,
+    gift: false,
+  }))
+  const gifts = await giftedMerch(tenantId, clientId)
+  return [...paid, ...gifts].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+}
+
+/** All of them, however old, as a sale refunded only from this list is. */
+async function giftedMerch(tenantId: string, clientId: string): Promise<MemberPaymentView[]> {
+  const rows = await db
+    .select({
+      id: purchases.id,
+      itemName: merchOrders.title,
+      status: purchases.status,
+      receiptId: receipts.id,
+      takenBackAt: receipts.refundedAt,
+      createdAt: merchOrders.createdAt,
+    })
+    .from(merchOrders)
+    // A gift's order has its Purchase's id (`catalog/merch-staff-sale.ts`).
+    .innerJoin(purchases, and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, merchOrders.id)))
+    .leftJoin(receipts, and(eq(receipts.tenantId, purchases.tenantId), eq(receipts.purchaseId, purchases.id)))
+    .where(and(eq(merchOrders.tenantId, tenantId), eq(merchOrders.clientId, clientId), isGift))
+
+  return rows.map(r => ({
+    id: r.id,
+    itemName: r.itemName,
+    kind: 'merch',
+    amountSgd: '0.00',
+    status: r.status === 'refunded' ? 'refunded' : 'succeeded',
+    purchaseStatus: r.status,
+    receiptId: r.receiptId,
+    receiptUrl: null,
+    refundedAt: r.takenBackAt,
+    refundProcessing: false,
+    partRefundedSgd: null,
+    dispute: null,
+    saleRefund:
+      r.status === 'paid'
+        ? { purchaseId: r.id, purchaseKind: 'merch', amountSgd: '0.00', paymentCount: 0, byHand: false }
+        : null,
+    createdAt: r.createdAt,
+    gift: true,
   }))
 }

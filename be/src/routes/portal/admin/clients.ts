@@ -55,6 +55,7 @@ import { removeComplimentaryPackage } from '../../../services/packages/complimen
 import { STAFF_SALE_METHODS } from '../../../services/billing/staff-sale'
 import { addPackageByStaff } from '../../../services/packages/staff-sale'
 import { sellWorkshopPlaceByStaff } from '../../../services/workshops/staff-sale'
+import { sellMerchByStaff } from '../../../services/catalog/merch-staff-sale'
 import { creditHistory, serializeCreditHistory } from '../../../services/packages/credit-history'
 import { changeClientEmail } from '../../../services/clients/change-email'
 import { editClientProfile } from '../../../services/clients/edit-profile'
@@ -195,6 +196,11 @@ const addPackageSchema = z.object({
   /** Sell the Cross-Location Add-On with an Unlimited Plan, at the studio's rate on top; free with a gift. */
   cross_location: z.boolean().optional(),
   instructor_id: z.string().uuid().nullish(),
+})
+// Selling one Merch item, the same way.
+const sellMerchSchema = z.object({
+  ...staffSaleFields,
+  merch_id: z.string().uuid(),
 })
 // Selling a workshop place, the same way. `allow_clash` is staff's "Add anyway"
 // after a `time_clash` refusal showed them what the member already holds.
@@ -403,6 +409,8 @@ function paymentView(p: MemberPaymentView) {
     part_refunded_sgd: p.partRefundedSgd,
     // `open` while the member's bank decides, `lost` once it took the money.
     dispute: p.dispute,
+    // Merch given free: nothing was paid, and the Refund button takes it back.
+    gift: p.gift,
     // The Refund button for what has no package or booking to hang one on.
     sale_refund: p.saleRefund && {
       purchase_id: p.saleRefund.purchaseId,
@@ -788,6 +796,23 @@ const app = new Hono()
     })
     c.set('auditTarget', { table: 'client_packages', id: clientPackageId })
     return c.json({ client_package_id: clientPackageId }, 201)
+  })
+  // A **Staff Sale** of one Merch item.
+  .post('/:id/merch-orders', zValidator('param', idParam), zValidator('json', sellMerchSchema, explainInvalid('That item could not be added.')), async c => {
+    const { id } = c.req.valid('param')
+    const body = c.req.valid('json')
+    const { orderId } = await sellMerchByStaff(tenantId(c), {
+      requestId: body.request_id,
+      clientId: id,
+      merchId: body.merch_id,
+      priceSgd: body.price_sgd,
+      totalSgd: body.total_sgd,
+      method: body.payment_method,
+      note: body.note ?? null,
+      actedByStaffId: c.get('staffUserId'),
+    })
+    c.set('auditTarget', { table: 'merch_orders', id: orderId })
+    return c.json({ order_id: orderId }, 201)
   })
   // A **Staff Sale** of a workshop place, booked at once.
   .post('/:id/workshop-bookings', zValidator('param', idParam), zValidator('json', sellWorkshopSchema, explainInvalid('That workshop could not be added.')), async c => {

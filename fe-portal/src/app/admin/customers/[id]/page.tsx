@@ -51,7 +51,7 @@ import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attentio
 import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { packageFields } from "@/lib/package-fields";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
-import { isWorkshopSale, type SalePayload } from "@/lib/add-package";
+import { saleRequest, type SalePayload } from "@/lib/add-package";
 import { timeClashOf, type TimeClash } from "@/lib/time-clash";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
@@ -564,15 +564,13 @@ export default function ClientProfilePage({
     }
   }
 
-  /** Sell what the Add package form holds. Answers the booking a workshop place overlaps, for the form to warn of. */
+  /** Sell what the Add sale form holds. Answers the booking a workshop place overlaps, for the form to warn of. */
   async function runSale(sale: SalePayload): Promise<TimeClash | null> {
     let clash: TimeClash | null = null;
-    const workshop = isWorkshopSale(sale);
+    const { path, done } = saleRequest(sale);
     await runEdit(
-      () => api!.post(`/portal/admin/clients/${id}/${workshop ? "workshop-bookings" : "packages"}`, sale),
-      workshop
-        ? "Workshop place booked. The receipt is in the customer’s account."
-        : "Package added. The receipt is in the customer’s account.",
+      () => api!.post(`/portal/admin/clients/${id}/${path}`, sale),
+      done,
       (err) => (clash = timeClashOf(err)) !== null,
     );
     return clash;
@@ -832,7 +830,7 @@ export default function ClientProfilePage({
                       className="max-sm:min-h-[44px]"
                       onClick={() => setAddOpen(true)}
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add package
+                      <Plus className="h-3.5 w-3.5" /> Add sale
                     </Button>
                   ) : null
                 }
@@ -2303,7 +2301,7 @@ function PaymentsPanel({
     <>
       <div ref={top} className={LIST_TOP} />
       {payments.length === 0 ? (
-        <EmptyLine>No payments. Imported packages and gifts are under Packages.</EmptyLine>
+        <EmptyLine>No payments. Imported and gifted packages are under Packages.</EmptyLine>
       ) : (
         <>
           <CutShort count={payments.length} className="border-b border-border px-4 py-2.5 sm:px-5" />
@@ -2329,7 +2327,7 @@ function PaymentsPanel({
                       </div>
                       {p.refunded_at && (
                         <div className="text-xs text-muted">
-                          Refunded {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
+                          {p.gift ? "Taken back" : "Refunded"} {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
                         </div>
                       )}
                       {!p.refunded_at && p.part_refunded_sgd && (
@@ -2344,10 +2342,10 @@ function PaymentsPanel({
                       <button
                         type="button"
                         onClick={() => onRefund(p)}
-                        aria-label={`Refund ${p.item_name}`}
+                        aria-label={`${p.gift ? "Take back gift" : "Refund"} ${p.item_name}`}
                         className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-error underline underline-offset-2 hover:text-ink"
                       >
-                        Refund…
+                        {p.gift ? "Take back gift…" : "Refund…"}
                       </button>
                     )}
                     {p.receipt_id ? (
