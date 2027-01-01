@@ -1,17 +1,29 @@
 import { expect, test } from '@playwright/test'
 import { choose } from '../src/dropdown'
-import { signInMember, signInStaff, studio } from '../src/studio'
+import { adminHeaders, holdAdminSession, signInMember, studio } from '../src/studio'
 
 /**
  * Journey: the apps draw their own dropdowns, and each still does what a native
  * select did for the form it is in. Nothing is saved, so it leaves no rows.
  */
+
+/** One sign-in for the whole file. */
+let headers: Record<string, string>
+
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext()
+  try {
+    headers = await adminHeaders(request)
+  } finally {
+    await request.dispose()
+  }
+})
+
 test('ADM-20 a required dropdown left empty stops the form, says so and takes the focus; choosing clears it', async ({
   page,
 }) => {
-  const { urls, staff, catalogue } = studio()
-  await signInStaff(page, staff.admin)
-  await page.waitForURL(/\/admin/)
+  const { urls, catalogue } = studio()
+  await holdAdminSession(page, headers)
   await page.goto(`${urls.portal}/admin/schedule/new/class`)
 
   const classType = page.getByLabel('Class type', { exact: true })
@@ -31,9 +43,8 @@ test('ADM-20 a required dropdown left empty stops the form, says so and takes th
 test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; Escape closes the list and not its dialog, and a pick counts as a change', async ({
   page,
 }) => {
-  const { urls, staff, members, catalogue } = studio()
-  await signInStaff(page, staff.admin)
-  await page.waitForURL(/\/admin/)
+  const { urls, members, catalogue } = studio()
+  await holdAdminSession(page, headers)
   await page.goto(`${urls.portal}/admin/customers?q=${encodeURIComponent(members.newcomer.email)}`)
   await page.getByRole('link').filter({ hasText: members.newcomer.email }).first().click()
   await page.getByRole('button', { name: 'Add package', exact: true }).click()
@@ -91,9 +102,8 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
 test('ADM-22 a dropdown whose choice has left its list, as a class type under an archived parent, can still be set to none', async ({
   page,
 }) => {
-  const { urls, staff, catalogue } = studio()
-  await signInStaff(page, staff.admin)
-  await page.waitForURL(/\/admin/)
+  const { urls, catalogue } = studio()
+  await holdAdminSession(page, headers)
   await page.route(/\/portal\/admin\/class-types\?/, async route => {
     const response = await route.fetch()
     const body = (await response.json()) as { class_types: { name: string; parent_id: string | null }[] }
