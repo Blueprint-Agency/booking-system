@@ -153,7 +153,7 @@ export function ClassPassSetupGuide({
                   href={confirmHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-1 flex h-9 w-fit items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep sm:h-8"
+                  className="mt-1 flex h-9 w-fit items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep pointer-coarse:min-h-tap sm:h-8"
                 >
                   <ExternalLink className="h-4 w-4" /> Confirm forwarding in Gmail
                 </a>

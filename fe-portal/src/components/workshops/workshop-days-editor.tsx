@@ -166,7 +166,7 @@ export function WorkshopDaysEditor({
                 <button
                   type="button"
                   onClick={() => removeDay(d.id)}
-                  className="-my-1 rounded p-2 text-muted hover:text-error"
+                  className="-my-1 inline-flex items-center justify-center rounded p-2 text-muted hover:text-error"
                   aria-label="Remove day"
                 >
                   <Trash2 className="h-3.5 w-3.5" />

@@ -547,7 +547,7 @@ function ClassTypeDialog({
             maxLength={500}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Short blurb shown to customers on /classes and workshop cards."
+            placeholder="Shown to customers"
           />
           <p className="text-xs text-muted">Optional. Up to 500 characters.</p>
         </div>

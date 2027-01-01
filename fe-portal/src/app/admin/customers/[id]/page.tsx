@@ -592,7 +592,7 @@ export default function ClientProfilePage({
     <div>
       <Link
         href="/admin/customers"
-        className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
+        className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> All customers
       </Link>
@@ -727,17 +727,17 @@ export default function ClientProfilePage({
                     </Badge>
                   )}
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted">
+                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted pointer-coarse:gap-y-0">
                   <a
                     href={`mailto:${profile.email}`}
-                    className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink"
+                    className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink pointer-coarse:min-h-tap"
                   >
                     <Mail className="h-3.5 w-3.5 shrink-0" /> {profile.email}
                   </a>
                   {profile.phone ? (
                     <a
                       href={telHref(profile.phone)}
-                      className="inline-flex items-center gap-1.5 hover:text-ink"
+                      className="inline-flex items-center gap-1.5 hover:text-ink pointer-coarse:min-h-tap"
                     >
                       <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone}
                     </a>
@@ -837,9 +837,7 @@ export default function ClientProfilePage({
                           showPastPackages && "rotate-90",
                         )}
                       />
-                      Past packages ({profile.past_packages.length})
-                      <span className="hidden font-normal sm:inline">· expired, used up or refunded</span>
-                    </button>
+                      Past packages ({profile.past_packages.length})                    </button>
                     {showPastPackages && (
                       <div className="border-t border-border">
                         <PackageList
@@ -1459,7 +1457,7 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
       value: (
         <Link
           href={`/admin/customers/${profile.referred_by.id}`}
-          className="text-accent underline-offset-2 hover:underline"
+          className="tap-area text-accent underline-offset-2 hover:underline"
         >
           {profile.referred_by.name}
         </Link>
@@ -1714,7 +1712,7 @@ function OpenPurchaseList({
           >
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink">{p.item_name}</p>
+                <p className="break-words text-sm font-medium text-ink @lg:truncate">{p.item_name}</p>
                 {p.refund_progress !== "none" && (
                   <div className="mt-1">{refundProgressBadge(p.refund_progress)}</div>
                 )}
@@ -2119,7 +2117,7 @@ function BookingRow({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="truncate text-sm font-medium text-ink">{bookingTitle(b)}</div>
+            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{bookingTitle(b)}</div>
             <SourceBadge source={b.source} />
           </div>
           {detail && (
@@ -2189,7 +2187,7 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="truncate text-sm font-medium text-ink">{title}</div>
+            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{title}</div>
             <SourceBadge source={b.source} />
           </div>
           <div className="break-words text-xs text-muted @lg:truncate" title={cancelled}>
@@ -2319,7 +2317,7 @@ function PaymentsPanel({
                       {formatDate(timezone, p.created_at, "d MMM yyyy")}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-ink" title={p.item_name}>
+                      <div className="break-words text-sm font-medium text-ink @lg:truncate" title={p.item_name}>
                         {p.item_name}
                       </div>
                       {p.refunded_at && (

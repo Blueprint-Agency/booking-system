@@ -105,7 +105,6 @@ function PtRequestsView() {
   // Paged client-side: the tab counts need every request anyway.
   const { visible, pagination } = usePaged(filtered, tab);
   const active = requests.find((r) => r.id === activeId) ?? null;
-  const pendingCount = requests.filter((r) => r.status === "pending").length;
   const filters: PtFilter[] = ["pending", "scheduled", "cancelled", "attended", "all"];
 
   async function cancelWithNote(req: ApiPtRequest, note: string | null) {
@@ -168,14 +167,15 @@ function PtRequestsView() {
                     className="block w-full px-4 py-3 text-left transition hover:bg-paper"
                   >
                     <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 ${LIST_ROW} ${COLUMNS}`}>
-                      <div className="min-w-0 flex-1 lg:contents">
+                      {/* Status and age go under it on a phone, where beside it they took half the width. */}
+                      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0 lg:contents">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="break-words font-medium text-ink">{r.client.name}</span>
                           {r.origin === "portal" && <Badge tone="neutral">Manual</Badge>}
                         </div>
                         <div className="break-words text-xs text-muted">{ptRequestSummary(r)}</div>
                       </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-2 lg:contents">
+                      <div className="flex shrink-0 items-center gap-2 sm:ml-auto lg:contents">
                         <Badge tone={PT_STATUS_TONE[r.status]} className="justify-self-start">
                           {r.status === "cancelled_after_scheduled"
                             ? ptStatusLabel(r)
@@ -228,13 +228,6 @@ function PtRequestsView() {
             refreshAttention();
           }}
         />
-      )}
-
-      {pendingCount > 0 && tab !== "pending" && (
-        <p className="text-xs text-muted">
-          {pendingCount} pending request{pendingCount === 1 ? "" : "s"} waiting for triage.
-        </p>
-      )}
-    </div>
+      )}    </div>
   );
 }

@@ -17,7 +17,7 @@ export function EmptyState({ icon: Icon, title, description, cta, bare }: EmptyS
   const ctaNode = isLinkCta ? (
     <Link
       href={(cta as { href: string }).href}
-      className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white hover:bg-accent-deep"
+      className="inline-flex min-h-[40px] pointer-coarse:min-h-tap items-center justify-center rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white hover:bg-accent-deep"
     >
       {(cta as { label: string }).label}
     </Link>

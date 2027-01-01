@@ -74,7 +74,7 @@ export function DevRoleSwitcher() {
                 <Link
                   href={href}
                   onClick={() => setOpen(false)}
-                  className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-paper"
+                  className="flex min-h-10 pointer-coarse:min-h-tap w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-ink hover:bg-paper"
                 >
                   <Icon className="h-4 w-4" /> {label}
                 </Link>

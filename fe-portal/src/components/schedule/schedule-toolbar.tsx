@@ -167,7 +167,7 @@ export function PickSlotBanner({ what, onCancel }: { what: string; onCancel: () 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/30 bg-accent/[0.07] px-3 py-2 text-xs font-medium text-accent">
       <MousePointerClick className="h-3.5 w-3.5 shrink-0" />
-      Pick a slot on the grid to place the new {what}.
+      Pick a slot for the new {what}.
       <button
         type="button"
         onClick={onCancel}

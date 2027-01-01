@@ -70,7 +70,7 @@ export function PendingPaynowPayments({
                     <>
                       <Link
                         href={`/admin/customers/${p.client_id}`}
-                        className="underline underline-offset-2 hover:text-ink"
+                        className="tap-area underline underline-offset-2 hover:text-ink"
                       >
                         {p.client_name}
                       </Link>

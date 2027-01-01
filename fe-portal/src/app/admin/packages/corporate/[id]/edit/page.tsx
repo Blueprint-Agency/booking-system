@@ -299,7 +299,7 @@ export default function EditCorporatePackagePage() {
             <div>
               <h2 className="text-sm font-semibold text-ink">Delete package</h2>
               <p className="mt-1 text-xs text-muted">
-                Removes this archived package from the UI. It cannot be restored.
+                It cannot be restored.
               </p>
             </div>
             <Button

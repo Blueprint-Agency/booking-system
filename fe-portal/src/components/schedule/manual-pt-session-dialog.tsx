@@ -257,25 +257,27 @@ export function ManualPtSessionDialog({
               onChange={(e) => setDate(e.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="manual-pt-start">Start time</Label>
-            <Input
-              id="manual-pt-start"
-              type="time"
-              required
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="manual-pt-end">End time</Label>
-            <Input
-              id="manual-pt-end"
-              type="time"
-              required
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3 sm:contents">
+            <div className="space-y-1.5">
+              <Label htmlFor="manual-pt-start">Start time</Label>
+              <Input
+                id="manual-pt-start"
+                type="time"
+                required
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="manual-pt-end">End time</Label>
+              <Input
+                id="manual-pt-end"
+                type="time"
+                required
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
           {/* No pay field beside it for an instructor, so it takes the row. */}
           <div className={role === "admin" ? "space-y-1.5" : "col-span-full space-y-1.5"}>

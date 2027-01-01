@@ -592,9 +592,12 @@ function StaffView() {
           )}
 
           <section>
-            <h2 className="mb-3 text-base font-semibold text-ink">
-              {tab === "instructors" ? "Instructors" : "Admins"}
-            </h2>
+            {/* The tab has said it; only under the invitations does the list need its name back. */}
+            {pendingInvites.length > 0 && (
+              <h2 className="mb-3 text-base font-semibold text-ink">
+                {tab === "instructors" ? "Instructors" : "Admins"}
+              </h2>
+            )}
             {active.length === 0 ? (
               <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
                 {tab === "instructors"
@@ -627,9 +630,6 @@ function StaffView() {
             <EmptyState title="No archived staff" />
           ) : (
             <section>
-              <h2 className="mb-3 text-base font-semibold text-ink">
-                Archived
-              </h2>
               <div className="rounded-xl border border-border bg-card opacity-90 shadow-soft">
                 <ul className="divide-y divide-border">
                   {archived.map(s => (
@@ -754,7 +754,7 @@ function StaffView() {
           onOpenChange={o => !o && setRevokeTarget(null)}
           busy={busyInviteId === revokeTarget.id}
           title={`Revoke invitation?`}
-          description={`This will cancel the pending invitation to ${revokeTarget.email}. They will not be able to sign up using the link.`}
+          description={`The link sent to ${revokeTarget.email} will stop working.`}
         >
           <DialogFooter>
             <Button
@@ -830,12 +830,12 @@ function StaffRow({
           {isPending && <Badge tone="warning">Pending invite</Badge>}
           {isSelf && <span className="text-xs text-muted">(you)</span>}
         </div>
-        <div className="truncate text-xs text-muted">
+        <div className="break-words text-xs text-muted sm:truncate">
           {isPlaceholderEmail(staff.email) ? "No email — no login" : staff.email}
         </div>
         {staff.pending_email && (
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="truncate text-ink">{staff.pending_email.email}</span>
+            <span className="min-w-0 break-words text-ink sm:truncate">{staff.pending_email.email}</span>
             {staff.pending_email.expired ? (
               <Badge tone="error">Link expired</Badge>
             ) : (

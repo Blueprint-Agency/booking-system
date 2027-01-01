@@ -27,7 +27,7 @@ export function CapacityFields({
       <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
         Capacity
       </div>
-      <div className="grid gap-3 min-[420px]:grid-cols-3">
+      <div className="grid grid-cols-3 gap-3 max-sm:items-end">
         <Field
           label={waitlistFieldLabel(waitlistsOn)}
           value={value.waitlist}
@@ -59,7 +59,7 @@ function Field({
   const id = useId();
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs">
+      <Label htmlFor={id} className="text-xs max-sm:block">
         {label}
       </Label>
       <input

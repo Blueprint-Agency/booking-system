@@ -319,21 +319,17 @@ export default function PrivateSessionsPage() {
               </Tabs>
             )}
             {view === "active" && (
-              <div className="space-y-6">
-                <PackageGroup
-                  title="Active"
-                  packages={active}
-                  onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                  onArchive={archive}
-                />
-              </div>
+              <PackageGroup
+                packages={active}
+                onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
+                onArchive={archive}
+              />
             )}
             {view === "archived" &&
               (archived.length === 0 ? (
                 <EmptyState title="No archived PT packages" />
               ) : (
                 <PackageGroup
-                  title="Archived"
                   packages={archived}
                   onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
                   onArchive={archive}
@@ -358,7 +354,6 @@ export default function PrivateSessionsPage() {
 }
 
 function PackageGroup({
-  title,
   packages,
   onEdit,
   onArchive,
@@ -366,7 +361,6 @@ function PackageGroup({
   onDelete,
   archived,
 }: {
-  title: string;
   packages: PtPackage[];
   onEdit: (pkg: PtPackage) => void;
   onArchive: (pkg: PtPackage) => void;
@@ -378,7 +372,6 @@ function PackageGroup({
   if (packages.length === 0) return null;
   return (
     <div>
-      <h3 className="mb-2 text-xs font-semibold text-muted">{title}</h3>
       <CardGrid>
         {visible.map((pkg) => (
           <div
@@ -389,7 +382,7 @@ function PackageGroup({
           >
             <div className="mb-2 flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h4 className="truncate text-base font-semibold text-ink">{pkg.name}</h4>
+                <h4 className="break-words text-base font-semibold text-ink sm:truncate">{pkg.name}</h4>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {pkg.isTrial && <Badge tone="accent">Trial</Badge>}
                   <EntityBadge name={pkg.entityName} />

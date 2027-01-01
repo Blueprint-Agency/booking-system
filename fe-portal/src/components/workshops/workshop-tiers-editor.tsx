@@ -84,7 +84,7 @@ export function WorkshopTiersEditor({
               <button
                 type="button"
                 onClick={() => remove(t.id)}
-                className="shrink-0 rounded p-2.5 text-muted hover:text-error"
+                className="inline-flex shrink-0 items-center justify-center rounded p-2.5 text-muted hover:text-error"
                 aria-label="Remove tier"
               >
                 <Trash2 className="h-4 w-4" />
@@ -99,7 +99,7 @@ export function WorkshopTiersEditor({
                 value={t.description}
                 onChange={(e) => update(t.id, { description: e.target.value })}
                 rows={2}
-                placeholder="One-line description shown on the customer purchase card."
+                placeholder="Shown to customers"
                 className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
               />
             </div>

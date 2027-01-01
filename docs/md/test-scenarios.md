@@ -2264,6 +2264,7 @@ Spec #476 (slice 1 is #477: the spine and `pt_request_pending`), reworded and cu
 | FIN-111 | FIN | system | **Given** a request that holds a table the Finance migration alters **When** the migration runs **Then** it gives up within seconds having changed nothing, rather than making every request wait behind it _(be/src/db/migrations/README.md rule 0)_ | data-loss | integration | `be/src/test/finance-as-sold-migration.test.ts` | covered |
 | FIN-112 | FIN | admin | **Given** an Add-On sold with a plan, or recorded by staff, whose amount staff corrected **When** the plan or the Add-On is refunded **Then** the sale reads what was charged, the Refund is what went back, and the two net to zero _(spec-finance §Dates)_ | money | integration | `be/src/test/finance-as-sold.test.ts` | covered |
 | FIN-113 | FIN | admin | **Given** the panel of a payment, a Refund or a pay row in Finance **When** it is opened **Then** the first two say they can't be edited there and what they show, and the pay row does not _(spec-finance §Editing)_ | UX | unit | `fe-portal/src/lib/finance-view.test.ts` | covered |
+| FIN-114 | FIN | admin | **Given** Transactions and Receipts on a phone, where there is no room for their columns **When** an Admin reads a row **Then** a transaction still says its type and where it was or how it was paid, and a receipt the member's email _(admin-restructure §Page layout)_ | UX | e2e | `e2e/journeys/staff-on-a-phone.spec.ts` | covered |
 
 ## PAYR — Payroll
 
@@ -2713,6 +2714,8 @@ ADM-01 to ADM-09 are the staff portal's counterpart of the member app's rule (`f
 | ADM-16 | ADM | admin | **Given** an Admin on a phone, on any page **When** they pick a location in the menu's switcher **Then** it applies and the menu stays open, to go on to a page _(admin-restructure §Location switcher)_ | UX | e2e | `e2e/journeys/phone-location-switcher.spec.ts` | covered |
 | ADM-17 | ADM | admin | **Given** the switcher's list, or a dialog opened from it, over the phone menu **When** an Admin presses Escape **Then** only that closes, and focus is back on the switcher in the menu _(admin-restructure §Location switcher)_ | UX | e2e | `e2e/journeys/phone-location-switcher.spec.ts` | covered |
 | ADM-18 | ADM | admin | **Given** Add location opened from the menu on a tablet and partly filled in **When** the tablet is turned on its side, where there is no menu **Then** the form and what was typed stay, and the menu goes once the form closes _(admin-restructure §Location switcher)_ | data-loss | e2e | `e2e/journeys/phone-location-switcher.spec.ts` | covered |
+| ADM-19 | ADM | admin | **Given** an Admin on a 360 px touch screen **When** they open each page of the menu **Then** none scrolls sideways, every button is at least 44 px both ways, and every typed field is set at 16 px or more _(admin-restructure §Page layout)_ | UX | e2e | `e2e/journeys/staff-on-a-phone.spec.ts` | covered |
+| ADM-20 | ADM | instructor | **Given** an Instructor on a 360 px touch screen **When** they open each page of the tab bar and their profile **Then** the same holds _(admin-restructure §Page layout)_ | UX | e2e | `e2e/journeys/staff-on-a-phone.spec.ts` | covered |
 
 ## AUD — Audit trail
 

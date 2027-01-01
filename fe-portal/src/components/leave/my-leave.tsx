@@ -367,7 +367,7 @@ export function MyLeave() {
                 maxLength={500}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Why you need these days — the admin sees this when deciding."
+                placeholder="The admin sees this"
               />
             </div>
 

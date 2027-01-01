@@ -364,8 +364,10 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
     >
       <span className="min-w-0">
         <span className="block break-words text-sm font-semibold text-ink">{row.user_name ?? "No name"}</span>
-        <span className="block break-words text-sm text-muted">
-          {whatFor(row) ?? <span className="@[680px]:hidden">{typeOf(row)}</span>}
+        <span className="block break-words text-sm text-muted">{whatFor(row)}</span>
+        {/* With no room for their columns, the type and how or where it was paid go under the name. */}
+        <span className="block break-words text-xs text-muted @[680px]:hidden">
+          {[typeOf(row), row.method_label ?? row.location_name].filter(Boolean).join(" · ")}
         </span>
       </span>
       <span className="hidden @[680px]:block">

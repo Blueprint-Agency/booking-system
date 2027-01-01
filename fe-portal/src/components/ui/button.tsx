@@ -16,7 +16,7 @@ const buttonStyles = cva(
         danger: "bg-error text-white hover:opacity-90",
       },
       size: {
-        // A size up on a phone, where these are thumbed rather than clicked.
+        // On a touch screen `globals.css` floors every one of these at 44px.
         sm: "h-9 px-3 text-sm sm:h-8",
         md: "h-10 px-4 text-sm",
         lg: "h-12 px-6 text-base",

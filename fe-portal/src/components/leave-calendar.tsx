@@ -386,11 +386,12 @@ function WeekRow({
               <button
                 key={d}
                 type="button"
+                data-compact
                 onClick={() => onOpenWeek(d)}
                 aria-label={`See the week of ${formatPlainDay(d, "d MMMM")}`}
                 style={{ gridColumn: i + 1, gridRow: 1 }}
                 className={cn(
-                  "m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
+                  "tap-area m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
                   isToday ? "bg-accent text-white" : out ? "text-muted hover:bg-paper" : "text-ink hover:bg-paper",
                 )}
               >
@@ -417,9 +418,10 @@ function WeekRow({
                 <button
                   key={i}
                   type="button"
+                  data-compact
                   onClick={() => onOpenWeek(days[i])}
                   style={{ gridColumn: i + 1, gridRow: laneRow(layout.laneCount) }}
-                  className="mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="tap-area mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   +{n} more
                 </button>

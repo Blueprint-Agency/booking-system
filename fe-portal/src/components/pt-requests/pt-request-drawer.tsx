@@ -46,12 +46,12 @@ export function PtRequestDrawer({
         aria-modal="true"
         aria-label={`${manual ? "Private session with" : "PT request from"} ${request.client.name}`}
         tabIndex={-1}
-        className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 shadow-xl outline-none sm:p-6"
+        className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl outline-none sm:p-6"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-2 top-2 rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink sm:right-4 sm:top-4 sm:p-1"
+          className="absolute right-2 top-2 inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink sm:right-4 sm:top-4 sm:p-1"
           aria-label="Close"
         >
           <X className="h-4 w-4" />
