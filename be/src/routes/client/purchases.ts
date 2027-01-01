@@ -65,8 +65,8 @@ const requestedCents = (sgd: number | undefined): number | null =>
  * "Save this card for next time" — the member's consent, carried from
  * our own checkout page.
  *
- * The provider's hosted page has no box of its own on the API version this
- * platform pins, so the box is ours and this is what it said. Absent is **no**:
+ * The provider's hosted page is never asked to show a box of its own, so the
+ * box is ours and this is what it said. Absent is **no**:
  * a card is only ever kept because somebody asked for it to be, and defaulting
  * a missing field to true would save a card for every member who is running an
  * older build of the app.
