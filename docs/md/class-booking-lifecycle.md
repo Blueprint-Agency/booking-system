@@ -52,7 +52,10 @@ and the build order to complete the lifecycle.
 ### What already works
 
 `book.ts` is correct and race-safe:
-1. Locks the `classes` row `FOR UPDATE`; rejects non-active, already-started.
+1. Locks the `classes` row `FOR UPDATE`; rejects non-active, and already-started for a member.
+   Staff may add a member once the class has started or ended, however long ago (BKG-53): the
+   package is judged as of now (one that has since ended can't pay, a Dormant one starts its clock
+   today), no email goes out, and the member is not checked in by it.
 2. Rejects double-book (one `confirmed` booking per client per class), and an overlapping
    booking — see §Overlapping bookings below.
 3. Capacity check against `capacity_online` only.

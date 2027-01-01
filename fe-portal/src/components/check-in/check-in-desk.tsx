@@ -24,7 +24,9 @@ import { Avatar, Badge, Button, EmptyState, Input, Label, PageHeader } from "@/c
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
 import { QrScanner } from "@/components/check-in/qr-scanner";
 import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
+import { AddMember } from "@/components/schedule/add-member";
 import { ApiError } from "@/lib/api";
+import { offersAddMember } from "@/lib/class-seats";
 import {
   checkInBase,
   checkInErrorMessage,
@@ -62,7 +64,8 @@ import { useAttention } from "@/components/attention/attention-provider";
  * Two views. **Scan** is the door: the camera stays armed, the code box is the
  * fallback, and the banner says what the last scan did in the server's own
  * words. **Rosters** is the day's sessions down the side and the picked one's
- * members beside it, to tick someone in by hand. Both stay mounted, so a
+ * members beside it, to tick someone in by hand, or to add someone who came to
+ * a class without booking, on the day or after it. Both stay mounted, so a
  * scan's roster and a half-typed search survive a switch; only the camera
  * closes while Rosters is up (it re-opens itself on the way back).
  */
@@ -544,6 +547,14 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                 error={rosterError}
                 now={now}
                 onMark={(row, attended) => void mark(row, attended)}
+                // Hold this session open: one that ends mid-search would
+                // otherwise give way to the next, and the search with it.
+                onAdding={() => setPickedKey(selectedKey)}
+                onAdded={() => {
+                  setRosterError(null);
+                  void load({ quiet: true });
+                  refreshAttention();
+                }}
                 onNoShow={(row) => {
                   setRosterError(null);
                   setNoShowFor({ bookingId: row.booking_id, name: row.name });
@@ -889,6 +900,8 @@ function Roster({
   now,
   onMark,
   onNoShow,
+  onAdding,
+  onAdded,
 }: {
   audience: CheckInAudience;
   session: CheckInSession;
@@ -898,8 +911,15 @@ function Roster({
   now: Date;
   onMark: (row: CheckInRosterRow, attended: boolean) => void;
   onNoShow: (row: CheckInRosterRow) => void;
+  /** Staff began adding a member to this class. */
+  onAdding: () => void;
+  /** A member was added: read the day again, so they are here to mark. */
+  onAdded: () => void;
 }) {
   const timezone = useStudioZone();
+  const { may } = useWorkspace();
+  // The desk lists no cancelled session.
+  const canAdd = offersAddMember({ kind: session.kind, cancelled: false, managesRosters: may("manage_rosters") });
   const [query, setQuery] = useState("");
   const rows = [...session.roster].sort((a, b) => a.name.localeCompare(b.name));
   const shown = rows.filter((r) => rosterRowMatches(r, query));
@@ -947,6 +967,22 @@ function Roster({
         >
           {error}
         </p>
+      )}
+
+      {canAdd && (
+        <div className="mx-4 mt-3 sm:mx-5">
+          <AddMember
+            role={audience}
+            classId={session.id}
+            startsAt={session.starts_at}
+            onOpen={onAdding}
+            onBooked={() => {
+              // A search left typed could hide the row just added.
+              setQuery("");
+              onAdded();
+            }}
+          />
+        </div>
       )}
 
       {rows.length > SEARCH_FROM_ROWS && (

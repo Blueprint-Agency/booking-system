@@ -3,8 +3,9 @@
  * See be-client.md §4a.
  *
  * A member (`bookClass`) and staff booking a member (`staffBookClass`) are the
- * same booking; they differ only in which seat they may take, which is
- * `./seats` (spec-waitlist.md §2).
+ * same booking; they differ in which seat they may take, which is `./seats`
+ * (spec-waitlist.md §2), and in that only staff may book a class that has
+ * started.
  *
  * Which package pays is `services/packages/selection` — a pure module, so the
  * Location, ordering and prospective-expiry rules are testable without a
@@ -100,6 +101,10 @@ export interface StaffBookClassInput {
  * (`seatFor`). Everything else — package selection
  * (staff's pick or the Default payer), the debit, Activation, the QR code — is
  * the member's booking, unchanged.
+ *
+ * Unlike a member, staff may still add someone once the class has started or
+ * ended. The package is judged, and a Dormant one Activated, as of now and not
+ * as of the class; the member is not checked in by it and is sent no email.
  */
 export async function staffBookClass(
   tenantId: string,
@@ -126,13 +131,16 @@ async function bookIntoClass(
   // selection and the Activation stamp all agree on what "now" is.
   const now = clockNow()
 
-  const booking = await db.transaction(async tx => {
+  const { booking, started } = await db.transaction(async tx => {
     // 1. Lock the class row so capacity is evaluated race-free.
     const cls = await lockClass(tx, tenantId, classId)
 
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertStaffReaches(cls, input.role, input.actorStaffId)
-    if (cls.startsAt <= now) throw new BadRequestError('class_already_started')
+    // Only a member is too late. Staff record who came to a class at any time
+    // after it, however long ago it ended.
+    const started = cls.startsAt <= now
+    if (started && input.role === 'member') throw new BadRequestError('class_already_started')
 
     // A member booked by staff must be one of this studio's members. RLS would
     // refuse the insert anyway; this makes it a 404 rather than a 500.
@@ -142,6 +150,11 @@ async function bookIntoClass(
 
     // 2. Already booked? (one confirmed booking per client per class)
     if (await holdsSeat(tx, tenantId, clientId, classId)) throw new ConflictError('already_booked')
+    // A no-show is paid for and keeps its seat. Someone who came after all is
+    // that booking undone, not a second one.
+    if (input.role !== 'member' && (await holdsSeat(tx, tenantId, clientId, classId, 'no_show'))) {
+      throw new ConflictError('already_no_show')
+    }
 
     // 3. Which seat — counted under the class lock, decided by the seat rules.
     const counts = await countSeats(tx, tenantId, classId)
@@ -170,22 +183,27 @@ async function bookIntoClass(
     })
     if (!paid.ok) throw await refusalError(tx, tenantId, clientId, paid)
 
-    // Booked by hand while waiting in the line: the place in it is spent.
-    await settleWaitingOnBooking(tx, tenantId, {
-      classId,
-      clientId,
-      by: input.role === 'member' ? 'client' : input.actorStaffId!,
-      now,
-    })
+    // Booked by hand while waiting in the line: the place in it is spent. A
+    // class that has started is past its line, which the expiry sweep marks
+    // `expired` (spec-waitlist.md §6).
+    if (!started) {
+      await settleWaitingOnBooking(tx, tenantId, {
+        classId,
+        clientId,
+        by: input.role === 'member' ? 'client' : input.actorStaffId!,
+        now,
+      })
+    }
 
-    return paid.booking
+    return { booking: paid.booking, started }
   })
 
   // NTF-08: once the request's transaction has committed (`afterCommit`), so
   // the class lock is not held across the send and a mail fault cannot undo a
   // seat that is already the member's. A waitlist promotion books through
-  // `payAndBook` and sends its own email (../waitlist/promote.ts).
-  afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
+  // `payAndBook` and sends its own email (../waitlist/promote.ts). Nobody is
+  // told "you're booked" for a class that has already started.
+  if (!started) afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
   return booking
 }
 
@@ -429,8 +447,14 @@ export async function lockClass(tx: Tx, tenantId: string, classId: string): Prom
   return cls
 }
 
-/** Whether the member already holds a confirmed booking on the class — one per member per class. */
-export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, classId: string): Promise<boolean> {
+/** Whether the member already holds a confirmed booking on the class — one per member per class — or, asked, a no-show. */
+export async function holdsSeat(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  classId: string,
+  state: 'confirmed' | 'no_show' = 'confirmed',
+): Promise<boolean> {
   const [row] = await tx
     .select({ id: bookings.id })
     .from(bookings)
@@ -439,7 +463,7 @@ export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, clas
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
+        eq(bookings.state, state),
       ),
     )
     .limit(1)

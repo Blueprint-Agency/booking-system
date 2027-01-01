@@ -17,6 +17,7 @@ export const ERROR_CODES = {
   already_accepted: 'already_accepted',
   already_booked: 'already_booked',
   already_member: 'already_member',
+  already_no_show: 'already_no_show',
   already_refunded: 'already_refunded',
   already_waitlisted: 'already_waitlisted',
   amount_off_sgd_required: 'amount_off_sgd_required',
