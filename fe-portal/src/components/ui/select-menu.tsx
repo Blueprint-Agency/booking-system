@@ -517,19 +517,26 @@ export function SelectMenu({
               role="listbox"
               aria-label={ariaLabel}
               aria-labelledby={ariaLabel ? undefined : baseId}
-              className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", shown.length > 0 && "p-1")}
+              className={cn(
+                "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+                // No padding above a first heading: rows would show through it, above the stuck heading.
+                shown.length > 0 && (sections[0]?.group == null ? "p-1" : "px-1 pb-1"),
+                // The height of a heading, so the keyboard never leaves the highlighted row under the stuck one.
+                sections.some((s) => s.group !== null) && "scroll-pt-9",
+              )}
             >
               {sections.map((s, n) =>
                 s.group === null ? (
                   s.indexes.map(row)
                 ) : (
                   <div key={`group-${n}`} role="group" aria-labelledby={`${baseId}-group-${n}`}>
+                    {/* Stays at the top of the list while its group scrolls under it. */}
                     <div
                       id={`${baseId}-group-${n}`}
                       role="presentation"
                       className={cn(
-                        "px-3 pb-1 pt-2 text-xs font-semibold text-muted",
-                        n > 0 && "mt-1 border-t border-border",
+                        "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-bold uppercase tracking-[0.12em] text-ink",
+                        n > 0 && "mt-1",
                       )}
                     >
                       {s.group}

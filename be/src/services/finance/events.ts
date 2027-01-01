@@ -14,9 +14,10 @@ import type { PaymentMethod } from './methods'
 /**
  * Money in. Every one of these carries a List Price and an amount paid.
  *
- * `merch` is a Merch Order — paid online, collected in person. It takes no Promo
+ * `merch` is a Merch Order — paid for and collected in person. It takes no Promo
  * Code and has no catalogue price frozen on it, so its List Price is what was
- * paid and its discount is always zero, same as `corporate`.
+ * paid and its discount is zero, same as `corporate` — except one staff sold,
+ * whose Purchase has the List Price (`catalog/merch-staff-sale.ts`).
  */
 const MONEY_IN_KINDS = [
   'purchase',

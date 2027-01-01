@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
+import { toCents } from '../../shared/money'
 
 /** On a Purchase's metadata: what tells a Staff Sale from a member's own checkout. */
 export const SOLD_BY_STAFF = { sold_by: 'staff' } as const
@@ -11,6 +12,10 @@ export const SOLD_BY_STAFF = { sold_by: 'staff' } as const
  * No database import, as `clients/kept-workshop-ticket.ts`, which reads it, has none.
  */
 export const isGift: SQL<boolean> = sql<boolean>`coalesce(purchases.total_sgd = 0 AND purchases.metadata->>'sold_by' = 'staff', false)`
+
+/** `isGift`, of a Purchase already read. */
+export const isGiftSale = (p: { totalSgd: string; metadata: unknown }): boolean =>
+  toCents(p.totalSgd) === 0 && (p.metadata as Record<string, string> | null)?.sold_by === SOLD_BY_STAFF.sold_by
 
 /** What a workshop place was paid with, as far as giving it back goes: a card the provider refunds, money the studio took itself, or nothing. */
 export type PlaceMoney = 'card' | 'studio' | 'gift'

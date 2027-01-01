@@ -1,8 +1,9 @@
 /**
  * What every **Staff Sale** shares, whatever it sells: who may be sold to, how
  * the price and the note are checked, and when a request sent again is the same
- * one. `packages/staff-sale.ts` sells a package with it, and
- * `workshops/staff-sale.ts` a workshop place.
+ * one. `packages/staff-sale.ts` sells a package with it,
+ * `workshops/staff-sale.ts` a workshop place, and
+ * `catalog/merch-staff-sale.ts` Merch.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { and, eq } from 'drizzle-orm'
@@ -91,7 +92,7 @@ export function assertAgreedTotal(gift: boolean, totalCents: number, shownSgd: s
  */
 export async function assertSameRequest(
   tenantId: string,
-  entry: { table: 'client_packages' | 'bookings'; id: string; action: string },
+  entry: { table: 'client_packages' | 'bookings' | 'merch_orders'; id: string; action: string },
   again: Record<string, unknown>,
   sale: { totalSgd: string; listedUnder: string },
 ): Promise<void> {
