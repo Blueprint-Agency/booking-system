@@ -412,9 +412,10 @@ test('CHK-101 every fact about a client is in their row on a desktop; narrower, 
   const phoneProfile = details.getByRole('link', { name: 'Profile, opens in a new tab' })
   await expect(phoneProfile).toHaveAttribute('href', /^\/admin\/customers\//)
   await expect(phoneProfile).toHaveAttribute('target', '_blank')
-  // Right under the row they belong to.
-  const [row, under] = [(await gus.boundingBox())!, (await details.boundingBox())!]
-  expect(under.y).toBeCloseTo(row.y + row.height, 0)
+  // Right under the row they belong to. Both measured at once: the page may still be settling to its new width.
+  const gap = await details.evaluate(el => el.getBoundingClientRect().top - el.previousElementSibling!.getBoundingClientRect().bottom)
+  expect(gap).toBeCloseTo(0, 0)
+  expect(await details.evaluate(el => el.previousElementSibling!.getAttribute('data-booking-code'))).toBe(code)
 
   // Another name opens in its place, and the same one pressed again closes.
   await openDetails(page, 'Cleo Marsh')
@@ -454,9 +455,15 @@ test('CHK-107 a change that is refused says so under the client’s row, in view
     const error = page.getByTestId('attendance-error')
     await expect(error).toContainText('Someone else changed this.')
     await expect(status).toBeFocused()
-    const [row, said] = [(await last.boundingBox())!, (await error.boundingBox())!]
-    expect(said.y - (row.y + row.height), `${width}px`).toBeLessThan(20)
-    expect(said.y).toBeGreaterThanOrEqual(row.y + row.height)
+    const gap = await error.evaluate(el => {
+      const line = el.closest('tr')!
+      return el.getBoundingClientRect().top - line.previousElementSibling!.getBoundingClientRect().bottom
+    })
+    expect(gap, `${width}px`).toBeGreaterThanOrEqual(0)
+    expect(gap, `${width}px`).toBeLessThan(20)
+    expect(await error.evaluate(el => el.closest('tr')!.previousElementSibling!.getAttribute('data-booking-id'))).toBe(
+      await last.getAttribute('data-booking-id'),
+    )
   }
 })
 
