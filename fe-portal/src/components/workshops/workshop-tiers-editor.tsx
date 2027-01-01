@@ -1,6 +1,6 @@
 "use client";
-import { Plus, Trash2 } from "lucide-react";
-import { Button, Input, Label } from "@/components/ui";
+import { Trash2 } from "lucide-react";
+import { Button, Input, Label, Textarea } from "@/components/ui";
 import type { WorkshopDay, WorkshopTier } from "@/types";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatPlainDay } from "@/lib/formatters";
@@ -20,9 +20,7 @@ export function WorkshopTiersEditor({
   const timezone = useStudioZone();
   if (days.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border bg-paper p-4 text-sm text-muted">
-        Add at least one day before creating pricing tiers.
-      </div>
+      <p className="text-sm text-muted">Choose the days first, then add the pricing tiers.</p>
     );
   }
 
@@ -94,13 +92,12 @@ export function WorkshopTiersEditor({
               <Label htmlFor={`${t.id}-description`}>
                 Description (optional)
               </Label>
-              <textarea
+              <Textarea
                 id={`${t.id}-description`}
                 value={t.description}
                 onChange={(e) => update(t.id, { description: e.target.value })}
                 rows={2}
                 placeholder="Shown to customers"
-                className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
               />
             </div>
             <div role="group" aria-labelledby={`${t.id}-days`}>
@@ -134,7 +131,7 @@ export function WorkshopTiersEditor({
                         onChange={() => toggleDay(t, d.id)}
                         className="h-3 w-3"
                       />
-                      Day {idx + 1} · {formatPlainDay(d.date, "d MMM")}
+                      Day {idx + 1}, {formatPlainDay(d.date, "d MMM")}
                     </label>
                   );
                 })}
@@ -161,7 +158,7 @@ export function WorkshopTiersEditor({
               </div>
               <div className="space-y-1">
                 <Label htmlFor={`${t.id}-early-price`}>
-                  Early-bird price (S$) · optional
+                  Early-bird price (S$), optional
                 </Label>
                 <Input
                   id={`${t.id}-early-price`}
@@ -206,8 +203,8 @@ export function WorkshopTiersEditor({
           </div>
         );
       })}
-      <Button type="button" size="sm" variant="ghost" onClick={add}>
-        <Plus className="h-3.5 w-3.5" /> Add tier
+      <Button type="button" size="sm" variant="secondary" onClick={add}>
+        Add tier
       </Button>
     </div>
   );

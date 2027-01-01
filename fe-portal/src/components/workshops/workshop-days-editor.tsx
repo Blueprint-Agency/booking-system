@@ -1,6 +1,6 @@
 "use client";
-import { Plus, Trash2 } from "lucide-react";
-import { Button, FilterChip, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
+import { Trash2 } from "lucide-react";
+import { Button, Input, Label, namedOptions, RadioGroup, SelectMenu } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
@@ -97,13 +97,16 @@ export function WorkshopDaysEditor({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {(["range", "individual"] as Mode[]).map((m) => (
-          <FilterChip key={m} pressed={mode === m} onClick={() => onModeChange(m)}>
-            {m === "range" ? "Date range" : "Individual dates"}
-          </FilterChip>
-        ))}
-      </div>
+      <RadioGroup
+        label="How the days are chosen"
+        value={mode}
+        onValueChange={onModeChange}
+        options={[
+          { value: "range", label: "Date range" },
+          { value: "individual", label: "Individual dates" },
+        ]}
+        className="grid gap-3 space-y-0 min-[340px]:grid-cols-2"
+      />
 
       {mode === "range" && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -230,7 +233,7 @@ export function WorkshopDaysEditor({
                 />
                 {locationChosen && rooms.length === 0 && !roomsUnknown && (
                   <p className="text-xs text-error">
-                    No rooms at this location yet — add one under Building Blocks → Rooms.
+                    No rooms at this location yet. Add one on the Rooms page.
                   </p>
                 )}
               </div>
@@ -244,8 +247,8 @@ export function WorkshopDaysEditor({
       </div>
 
       {mode === "individual" && (
-        <Button type="button" size="sm" variant="ghost" onClick={addIndividual}>
-          <Plus className="h-3.5 w-3.5" /> Add date
+        <Button type="button" size="sm" variant="secondary" onClick={addIndividual}>
+          Add date
         </Button>
       )}
       {days.length === 0 && mode === "range" && (

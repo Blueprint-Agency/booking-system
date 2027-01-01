@@ -1,8 +1,22 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Save, Ban, Loader2 } from "lucide-react";
+import { X } from "lucide-react";
 import { toast } from "sonner";
-import { BackLink, Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge, FormActions } from "@/components/ui";
+import {
+  Button,
+  confirmAction,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  namedOptions,
+  Notice,
+  PageHeader,
+  SelectMenu,
+  StatusTag,
+  Textarea,
+} from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
@@ -27,7 +41,6 @@ import { defaultWorkshopLocationId } from "@/lib/workshop-location";
 import { instructorOption, useInstructorsOnLeaveOver } from "@/components/schedule/instructor-leave";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
-import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -47,7 +60,7 @@ interface Catalog {
   rooms: CatalogRoom[];
 }
 
-interface ApiWorkshopDetail {
+export interface ApiWorkshopDetail {
   id: string;
   name: string;
   location_id: string;
@@ -124,7 +137,7 @@ function scheduleBody(
   };
 }
 
-function fromApiWorkshop(d: ApiWorkshopDetail, timezone: string): Workshop {
+export function fromApiWorkshop(d: ApiWorkshopDetail, timezone: string): Workshop {
   const mainInstructorId = d.main_instructor_id ?? d.instructor_ids[0] ?? "";
   const supportingInstructorIds =
     d.supporting_instructor_ids ??
@@ -273,8 +286,10 @@ export function WorkshopEditor({
     initial?.days[initial.days.length - 1]?.date ?? slot?.date ?? "",
   );
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [cancelling, runCancel] = useBusy();
+  // One at a time: a save, or cancelling the workshop.
+  const [busy, run] = useBusy();
+  // Once saved or cancelled, until the page it came from has opened.
+  const [done, setDone] = useState(false);
 
   // The location the form picked for itself, once the locations had loaded.
   const [defaultLocationId, setDefaultLocationId] = useState("");
@@ -372,8 +387,14 @@ export function WorkshopEditor({
     setSupportingInstructorIds((prev) => prev.filter((x) => x !== iid));
   }
 
+  function leave(id: string) {
+    setDone(true);
+    unsaved.saved();
+    onSave(id);
+  }
+
   async function handleSave() {
-    if (!api) return;
+    if (!api || done) return;
     if (!name.trim()) return setError("Name is required.");
     if (!locationId) return setError("Location is required.");
     if (!mainInstructorId) return setError("Main instructor is required.");
@@ -414,10 +435,9 @@ export function WorkshopEditor({
       }
     }
     if (hasPromotionOverlap(promotions)) {
-      return setError("Promotions overlap in time — each day can have at most one active promotion.");
+      return setError("Promotions overlap in time: each day can have only one.");
     }
     setError(null);
-    setSaving(true);
     try {
       if (isEdit && initial) {
         // Who and their pay only where edited here: pay may have been set in
@@ -435,8 +455,7 @@ export function WorkshopEditor({
           promotions: promotions.map(promotionToApiPayload),
         });
         toast.success("Workshop saved.");
-        unsaved.saved();
-        onSave(initial.id);
+        leave(initial.id);
       } else {
         const id = await createWorkshop(api, timezone, {
           name: name.trim(),
@@ -452,68 +471,62 @@ export function WorkshopEditor({
           tiers: prunedTiers,
           promotions,
         });
-        toast.success("Workshop created.");
-        unsaved.saved();
-        onSave(id);
+        toast.success("Workshop added.");
+        leave(id);
       }
     } catch (err) {
       const msg = workshopSaveError(err, timezone);
       setError(msg);
       toast.error(msg);
-    } finally {
-      setSaving(false);
     }
   }
 
   async function handleCancelWorkshop() {
-    if (!api || !initial) return;
-    if (!confirm(WORKSHOP_CANCEL_CONFIRM)) return;
+    if (!api || !initial || done) return;
+    const agreed = await confirmAction({
+      title: `Cancel ${initial.name}?`,
+      body: "Everyone booked loses their place. Nobody is refunded automatically: refund each person from their customer page. This can’t be undone.",
+      action: "Cancel workshop",
+    });
+    if (!agreed) return;
     try {
       await api.post(`/portal/admin/workshops/${initial.id}/cancel`);
       toast.success("Workshop cancelled.");
-      unsaved.saved();
-      onSave(initial.id);
+      leave(initial.id);
     } catch (err) {
       toast.error(refusalMessage(err, err instanceof ApiError ? `Cancel failed (HTTP ${err.status}).` : "Cancel failed."));
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <BackLink href={back.href}>{back.label}</BackLink>
-        <PageHeader
-          title={initial ? "Edit workshop" : "New workshop"}
-          actions={
-            !initial ? undefined : initial.lifecycle === "active" ? (
-              // One that has ended can't be cancelled, as an ended class can't.
-              workshopEnded(initial.days) ? undefined : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={cancelling}
-                  onClick={() => void runCancel(handleCancelWorkshop)}
-                >
-                  {cancelling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />} Cancel workshop
-                </Button>
-              )
-            ) : (
-              // A workshop has no page of its own, so the editor is where a cancelled workshop says so.
-              <StatusBadge status="cancelled" />
-            )
-          }
-        />
-      </div>
+  const header = (
+    <PageHeader
+      title={initial ? "Edit workshop" : "Add workshop"}
+      back={back}
+      tag={initial?.lifecycle === "cancelled" && <StatusTag status="cancelled" />}
+      actions={
+        // One that has ended can't be cancelled, as an ended class can't.
+        initial?.lifecycle === "active" &&
+        !workshopEnded(initial.days) && (
+          <Button
+            variant="secondary"
+            className="text-error"
+            disabled={busy || done}
+            onClick={() => void run(handleCancelWorkshop)}
+          >
+            Cancel workshop
+          </Button>
+        )
+      }
+    />
+  );
 
+  const form = (
+    <div className="space-y-6">
       {initial && <AdminWorkshopAttendees workshopId={initial.id} onShown={showPricing} />}
 
-      <Section title="Basics" step="1">
+      <FormSection title="Basics">
         {catalogFailed && (
-          <LoadFailure
-            what="the locations, instructors and rooms"
-            className="rounded-md border border-error/30 bg-error/5 py-3"
-            onRetry={loadCatalog}
-          />
+          <LoadFailure what="the locations, instructors and rooms" variant="inline" onRetry={loadCatalog} />
         )}
         <div className="space-y-1.5">
           <Label htmlFor="ws-name">Name</Label>
@@ -550,7 +563,7 @@ export function WorkshopEditor({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
+            <Label htmlFor="ws-main-pay">Main instructor pay (S$), optional</Label>
             <PayInput
               id="ws-main-pay"
               placeholder="Set later in Finance"
@@ -573,8 +586,8 @@ export function WorkshopEditor({
                     {ins?.name ?? (catalogLoaded ? "Unknown" : catalogFailed ? "Couldn't load this instructor" : "Loading…")}
                   </span>
                   <PayInput
-                    placeholder="Pay (S$) · optional"
-                    aria-label={`${ins?.name ?? "Instructor"} pay (S$) · optional`}
+                    placeholder="Pay (S$)"
+                    aria-label={`${ins?.name ?? "Instructor"} pay (S$), optional`}
                     value={supportingPay[sid] ?? ""}
                     onChange={(pay) => setSupportingPay((prev) => ({ ...prev, [sid]: pay }))}
                     wrapperClassName="w-32"
@@ -582,10 +595,10 @@ export function WorkshopEditor({
                   <button
                     type="button"
                     onClick={() => removeSupporting(sid)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-base text-muted hover:bg-warm hover:text-ink"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-warm hover:text-ink"
                     aria-label={`Remove ${ins?.name ?? "instructor"}`}
                   >
-                    ×
+                    <X aria-hidden className="h-4 w-4" />
                   </button>
                 </div>
               );
@@ -596,9 +609,7 @@ export function WorkshopEditor({
                 value=""
                 onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
                 className="sm:w-64"
-                placeholder={
-                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
-                }
+                placeholder="Add supporting instructor"
                 options={availableForSupporting.map((i) => instructorOption(i, onLeave))}
               />
             )}
@@ -611,18 +622,17 @@ export function WorkshopEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="ws-desc">Description (HTML)</Label>
-          <textarea
+          <Textarea
             id="ws-desc"
             rows={4}
             value={descriptionHtml}
             onChange={(e) => setDescriptionHtml(e.target.value)}
             placeholder="<p>What customers will experience…</p>"
-            className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>
-      </Section>
+      </FormSection>
 
-      <Section title="Days" step="2">
+      <FormSection title="Days">
         <WorkshopDaysEditor
           mode={mode}
           onModeChange={setMode}
@@ -640,69 +650,47 @@ export function WorkshopEditor({
           locationChosen={!!locationId}
           roomsUnknown={!catalogLoaded}
         />
-      </Section>
+      </FormSection>
 
       {/* The margin clears the sticky top bar. */}
       <div id={PRICING_ANCHOR} ref={pricing} className="scroll-mt-20">
-        <Section title="Pricing tiers" step="3">
+        <FormSection title="Pricing tiers">
           <WorkshopTiersEditor
             workshopId={initial?.id ?? "new"}
             days={days}
             tiers={tiers}
             onChange={setTiers}
           />
-        </Section>
+        </FormSection>
       </div>
 
-      <Section title="Promotions" step="4">
+      <FormSection title="Promotions">
         <PromotionsEditor
           titled={false}
           basePriceSgd={Math.max(0, ...tiers.map((t) => t.priceSgd))}
           value={promotions}
           onChange={setPromotions}
         />
-      </Section>
+      </FormSection>
 
-      {error && (
-        <div className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">
-          {error}
-        </div>
-      )}
+      {error && <Notice tone="red">{error}</Notice>}
 
       <FormActions className="flex-wrap">
         <Button variant="ghost" onClick={() => unsaved.leave(onCancel)}>
           Cancel
         </Button>
-        <Button onClick={handleSave} disabled={saving || !catalogLoaded}>
-          {saving ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" /> Saving…
-            </>
-          ) : (
-            <>
-              <Save className="h-4 w-4" /> Save workshop
-            </>
-          )}
+        <Button onClick={() => void run(handleSave)} disabled={busy || done || !catalogLoaded}>
+          {initial ? "Save workshop" : "Add workshop"}
         </Button>
       </FormActions>
+    </div>
+  );
+
+  return (
+    <div>
+      {header}
+      {form}
       {unsaved.dialog}
     </div>
   );
 }
-
-function Section({
-  title,
-  step,
-  children,
-}: {
-  title: string;
-  step: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <FormSection title={`${step}. ${title}`}>{children}</FormSection>
-  );
-}
-
-// Re-export for legacy callers that imported from this module.
-export { fromApiWorkshop };
