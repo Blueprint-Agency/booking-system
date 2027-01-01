@@ -64,6 +64,8 @@ export function InstructorTabBar() {
   return (
     <nav
       aria-label="Main"
+      // What pins to the foot of the screen sits above this (`globals.css`).
+      data-tab-bar
       className="sticky bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <ul className="mx-auto flex h-14 max-w-xl">

@@ -10,6 +10,8 @@ import {
 } from "@/components/pt-requests/schedule-from-request-dialog";
 import { ManualPtSessionDialog } from "@/components/schedule/manual-pt-session-dialog";
 import { type ApiPtRequest, ptClassTypeName, ptSlotLabel } from "@/lib/pt-requests";
+import { sessionTypeLabel } from "@/lib/pt-manual";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import type { StaffRole } from "@/lib/class-seats";
 import type { Slot } from "@/lib/schedule";
 
@@ -35,6 +37,7 @@ export function PtRequestPickerDialog({
   onScheduled: () => void;
 }) {
   const { activeLocation, accessibleLocations } = useWorkspace();
+  const timezone = useStudioZone();
   const [picked, setPicked] = useState<PickerRequest | null>(null);
   /** Add manually: a session agreed outside the app, with no request behind it. */
   const [manual, setManual] = useState(false);
@@ -138,10 +141,8 @@ export function PtRequestPickerDialog({
                     <div className="text-sm font-medium text-ink">{r.client.name}</div>
                     <div className="text-xs text-muted">
                       {namesLocation && `${r.location.name} · `}
-                      {r.session_type.toUpperCase()} ·{ptClassTypeName(r.class_type)}
-                      {first
-                        ? ` · ${ptSlotLabel(first)}`
-                        : ""}
+                      {sessionTypeLabel(r.session_type)} · {ptClassTypeName(r.class_type)}
+                      {first ? ` · ${ptSlotLabel(timezone, first)}` : ""}
                     </div>
                   </button>
                 </li>

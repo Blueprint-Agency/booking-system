@@ -3,7 +3,7 @@ import { useRef } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { Avatar, Badge, Button } from "@/components/ui";
-import { formatDateTime, formatRelative } from "@/lib/formatters";
+import { formatRelative, formatShortDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import {
@@ -96,7 +96,7 @@ export function PtRequestDrawer({
               <ul className="space-y-0.5">
                 {request.slots.map((s, i) => (
                   <li key={i} className="text-ink">
-                    {ptSlotLabel(s)}
+                    {ptSlotLabel(timezone, s)}
                   </li>
                 ))}
               </ul>
@@ -122,8 +122,8 @@ export function PtRequestDrawer({
           {request.session && (
             <Row label="Scheduled session">
               <div className="text-ink">
-                {formatDateTime(timezone, request.session.starts_at)} –{" "}
-                {formatDateTime(timezone, request.session.ends_at)}
+                {formatShortDateTime(timezone, request.session.starts_at)} –{" "}
+                {formatShortDateTime(timezone, request.session.ends_at)}
               </div>
               <div className="text-xs text-muted">
                 {[request.session.instructor_name, request.session.room_name]
@@ -161,7 +161,7 @@ export function PtRequestDrawer({
           <div className="mt-6 space-y-3">
             {request.resolved_at && (
               <div className="rounded-md bg-paper p-3 text-xs text-muted">
-                Scheduled on {formatDateTime(timezone, request.resolved_at)}.
+                Scheduled on {formatShortDateTime(timezone, request.resolved_at)}.
               </div>
             )}
             {cancelOffer === "started" ? (
@@ -180,7 +180,7 @@ export function PtRequestDrawer({
           request.status === "attended") &&
           request.resolved_at && (
             <div className="mt-6 rounded-md bg-paper p-3 text-xs text-muted">
-              {ptStatusLabel(request)} on {formatDateTime(timezone, request.resolved_at)}.
+              {ptStatusLabel(request)} on {formatShortDateTime(timezone, request.resolved_at)}.
             </div>
           )}
       </div>

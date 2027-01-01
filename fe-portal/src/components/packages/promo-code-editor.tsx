@@ -16,7 +16,7 @@ import { LATEST_DATE } from "@/lib/formatters";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Check } from "lucide-react";
-import { Badge, Button, FieldGrid, FormSection, Input, Label, PageHeader } from "@/components/ui";
+import { Badge, Button, FieldGrid, FormSection, Input, Label, PageHeader, FormActions } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay, localDayRange } from "@/lib/local-day";
 import { sameValue } from "@/lib/unsaved-changes";
@@ -508,7 +508,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <FormActions className="items-center justify-between">
           <div className="text-xs text-muted">
             {savedAt && !saving && (
               <span className="inline-flex items-center gap-1 text-sage">
@@ -520,7 +520,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             {isNew ? "Create" : "Save"}
           </Button>
-        </div>
+        </FormActions>
       </form>
       {unsaved.dialog}
     </div>
