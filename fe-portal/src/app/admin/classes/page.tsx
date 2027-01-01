@@ -341,7 +341,7 @@ function PackageCard({
     >
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-base font-semibold text-ink">{heading}</h3>
+          <h3 className="break-words text-base font-semibold text-ink sm:truncate">{heading}</h3>
           {subtitleLines.map((line) => (
             <p key={line} className="text-xs text-muted">
               {line}

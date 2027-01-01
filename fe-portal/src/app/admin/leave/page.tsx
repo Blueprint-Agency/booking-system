@@ -80,7 +80,7 @@ function Applicant({ applicant }: { applicant: ApiAdminLeaveRequest["applicant"]
         <span className="break-words font-medium text-ink">{applicant.name}</span>
         <Badge tone={ROLE_TONE[applicant.role]}>{ROLE_LABEL[applicant.role]}</Badge>
       </div>
-      <div className="truncate text-xs text-muted">{applicant.email}</div>
+      <div className="break-words text-xs text-muted sm:truncate">{applicant.email}</div>
     </div>
   );
 }
@@ -421,9 +421,8 @@ function AdminLeaveView() {
             maxLength={500}
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Why the request is being turned down"
           />
-          <p className="text-xs text-muted">Required. The person who filed it sees this on their Leave page.</p>
+          <p className="text-xs text-muted">Required. They will see it.</p>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setRejecting(null)} disabled={busyId !== null}>

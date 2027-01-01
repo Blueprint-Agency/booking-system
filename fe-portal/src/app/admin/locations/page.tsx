@@ -247,7 +247,7 @@ function LocationCard({
               href={location.gmapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-8 items-center text-xs text-accent hover:underline"
+              className="inline-flex min-h-8 pointer-coarse:min-h-tap items-center text-xs text-accent hover:underline"
             >
               View on Google Maps
             </a>

@@ -272,19 +272,23 @@ function BookingRow({
   const name = displayName(b.client.name);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-      <div className="min-w-0 flex-1">
+      {/* A line of its own on a phone: beside the buttons it kept a third of the width. */}
+      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <Link
           href={`/admin/customers/${b.client.id}`}
-          className={`block truncate font-medium hover:text-accent ${cancelled ? "text-muted line-through" : "text-ink"}`}
+          className={`flex items-center wrap-anywhere font-medium hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate ${cancelled ? "text-muted line-through" : "text-ink"}`}
         >
           {name}
         </Link>
-        <Link href={`/admin/schedule/class/${b.class.id}`} className="block truncate text-sm text-muted hover:text-ink">
+        <Link
+          href={`/admin/schedule/class/${b.class.id}`}
+          className="block break-words text-sm text-muted hover:text-ink pointer-coarse:min-h-tap sm:truncate"
+        >
           {formatTime(timezone, b.class.starts_at)} · {b.class.name}
           {b.class.location_name && ` · ${b.class.location_name}`}
         </Link>
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:shrink-0 sm:flex-nowrap">
         {b.seat === "overbook" && !cancelled && <Badge tone="warning">Overbook seat</Badge>}
         {status.detail && <span className="text-xs tabular-nums text-muted">{status.detail}</span>}
         {(waitlisted || status.label !== "Confirmed") && <Badge tone={status.tone}>{status.label}</Badge>}
@@ -293,7 +297,9 @@ function BookingRow({
             className="inline-flex items-center gap-1 text-xs text-muted"
             title={b.confirmed_by ? `Confirmed by ${b.confirmed_by}` : undefined}
           >
-            <Check aria-hidden className="h-3.5 w-3.5" /> Confirmed
+            <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> Confirmed
+            {/* No hover on a touch screen to read the tooltip with. */}
+            {b.confirmed_by && <span className="hidden pointer-coarse:inline">by {b.confirmed_by}</span>}
           </span>
         )}
         {fresh && (

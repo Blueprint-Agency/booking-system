@@ -491,25 +491,28 @@ function ClassEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cls-s">Start time</Label>
-          <Input
-            id="cls-s"
-            type="time"
-            value={typed.startTime}
-            disabled={locked || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cls-e">End time</Label>
-          <Input
-            id="cls-e"
-            type="time"
-            value={typed.endTime}
-            disabled={locked || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        {/* Side by side on a phone too, here and in the forms below. */}
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="cls-s">Start time</Label>
+            <Input
+              id="cls-s"
+              type="time"
+              value={typed.startTime}
+              disabled={locked || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cls-e">End time</Label>
+            <Input
+              id="cls-e"
+              type="time"
+              value={typed.endTime}
+              disabled={locked || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
         <fieldset disabled={locked || saving} className="min-w-0 disabled:opacity-50 sm:col-span-2">
           <CapacityFields value={typed.capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
@@ -925,25 +928,27 @@ function PtEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pt-s">Start time</Label>
-          <Input
-            id="pt-s"
-            type="time"
-            value={startTime}
-            disabled={disabled || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pt-e">End time</Label>
-          <Input
-            id="pt-e"
-            type="time"
-            value={endTime}
-            disabled={disabled || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="pt-s">Start time</Label>
+            <Input
+              id="pt-s"
+              type="time"
+              value={startTime}
+              disabled={disabled || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pt-e">End time</Label>
+            <Input
+              id="pt-e"
+              type="time"
+              value={endTime}
+              disabled={disabled || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
       </div>
       {err && (
@@ -1065,7 +1070,7 @@ function CorporateDetail({ id }: { id: string }) {
           pkg && (
             <Link
               href={`/admin/packages/corporate/${pkg.id}/edit`}
-              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs text-muted hover:border-accent/40 hover:text-ink sm:h-8"
+              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs text-muted hover:border-accent/40 hover:text-ink pointer-coarse:min-h-tap sm:h-8"
             >
               View package
             </Link>
@@ -1278,7 +1283,8 @@ function CorporateEditor({
         </div>
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Far enough apart on a touch screen that one × never answers for the next. */}
+          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
             {supportingInstructorIds.map((sid) => {
               const name = instructors.find((i) => i.id === sid)?.name ?? "Unknown";
               return (
@@ -1289,13 +1295,14 @@ function CorporateEditor({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     disabled={cancelled || saving}
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
                     aria-label={`Remove ${name}`}
                   >
                     ×
@@ -1342,25 +1349,27 @@ function CorporateEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cor-s">Start time</Label>
-          <Input
-            id="cor-s"
-            type="time"
-            value={startTime}
-            disabled={cancelled || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cor-e">End time</Label>
-          <Input
-            id="cor-e"
-            type="time"
-            value={endTime}
-            disabled={cancelled || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="cor-s">Start time</Label>
+            <Input
+              id="cor-s"
+              type="time"
+              value={startTime}
+              disabled={cancelled || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cor-e">End time</Label>
+            <Input
+              id="cor-e"
+              type="time"
+              value={endTime}
+              disabled={cancelled || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
       </div>
       {err && (

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
 import { Toaster } from "sonner";
 import { getBrand } from "@/lib/brand";
@@ -11,6 +11,12 @@ import { TelemetryUser } from "@/components/telemetry-user";
 import "./globals.css";
 
 const sans = Manrope({ subsets: ["latin"], variable: "--font-sans" });
+
+/**
+ * Without `cover` an iPhone reports every `env(safe-area-inset-*)` as 0, and the
+ * instructor's tab bar sits under the home indicator.
+ */
+export const viewport: Viewport = { viewportFit: "cover" };
 
 /**
  * The tab title is the studio's, resolved from the request's hostname

@@ -386,11 +386,12 @@ function WeekRow({
               <button
                 key={d}
                 type="button"
+                data-compact
                 onClick={() => onOpenWeek(d)}
                 aria-label={`See the week of ${formatPlainDay(d, "d MMMM")}`}
                 style={{ gridColumn: i + 1, gridRow: 1 }}
                 className={cn(
-                  "m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
+                  "tap-area m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
                   isToday ? "bg-accent text-white" : out ? "text-muted hover:bg-paper" : "text-ink hover:bg-paper",
                 )}
               >
@@ -417,9 +418,10 @@ function WeekRow({
                 <button
                   key={i}
                   type="button"
+                  data-compact
                   onClick={() => onOpenWeek(days[i])}
                   style={{ gridColumn: i + 1, gridRow: laneRow(layout.laneCount) }}
-                  className="mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="tap-area mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   +{n} more
                 </button>
@@ -467,7 +469,7 @@ function Bar({
         dimmed && "opacity-25",
       )}
     >
-      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold")}>
+      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold pointer-coarse:hidden")}>
         {/* Only ever on a row whose detail this viewer may see. */}
         {e.detail?.over_cap && (
           <span aria-label="Breaches a leave conflict or the study leave cap">⚠️</span>
@@ -477,9 +479,15 @@ function Bar({
         {half && <span className="shrink-0 text-[11px] font-medium text-ink/75">{half}</span>}
       </span>
       {view === "week" && detailLine && (
-        <span className="truncate text-xs text-ink/75">{detailLine}</span>
+        <span className="truncate text-xs text-ink/75 pointer-coarse:hidden">{detailLine}</span>
       )}
-      <span className="sr-only">
+      {/* No hover on a touch screen, so the week writes the tooltip out. A date in the month opens its week. */}
+      {view === "week" && (
+        <span className="hidden whitespace-pre-line first-line:font-semibold first-line:text-ink wrap-anywhere text-xs text-ink/75 pointer-coarse:block">
+          {tooltip(e)}
+        </span>
+      )}
+      <span className={cn("sr-only", view === "week" && "pointer-coarse:hidden")}>
         {`, ${pending ? "pending" : "approved"}, ${formatLeaveDayRange(e.start_date, e.end_date)}`}
       </span>
     </div>

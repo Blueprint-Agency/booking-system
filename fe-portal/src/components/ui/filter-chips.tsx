@@ -15,7 +15,7 @@ export interface FilterChipsProps<T extends string> {
  * scrolls: `scrollIntoView` would drag the page down to chips below the fold as
  * they mount.
  */
-function showChip(el: HTMLButtonElement | null) {
+export function showChip(el: HTMLButtonElement | null) {
   const row = el?.parentElement;
   if (!el || !row) return;
   const chip = el.getBoundingClientRect();

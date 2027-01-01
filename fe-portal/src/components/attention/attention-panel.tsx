@@ -360,7 +360,7 @@ export function AttentionPanel({
         tabIndex={-1}
         data-testid="attention-panel"
         className={cn(
-          "pointer-events-auto absolute inset-0 flex flex-col bg-card shadow-modal outline-none",
+          "pointer-events-auto absolute inset-0 flex flex-col bg-card shadow-modal outline-none max-lg:pb-[env(safe-area-inset-bottom)] max-lg:pl-[env(safe-area-inset-left)] max-lg:pr-[env(safe-area-inset-right)]",
           "lg:inset-auto lg:right-6 lg:top-[3.75rem] lg:max-h-[min(36rem,calc(100vh-5rem))] lg:w-[26rem] lg:overflow-hidden lg:rounded-xl lg:border lg:border-border",
         )}
       >
@@ -404,7 +404,7 @@ export function AttentionPanel({
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className="rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
+            className="inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
           >
             <X className="h-5 w-5" />
           </button>

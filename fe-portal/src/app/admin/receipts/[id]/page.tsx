@@ -62,7 +62,7 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
     <div>
       <Link
         href="/admin/receipts"
-        className="-ml-1 mb-3 inline-flex min-h-9 items-center gap-0.5 rounded-md pr-2 text-sm font-medium text-muted hover:text-ink"
+        className="-ml-1 mb-3 inline-flex min-h-9 pointer-coarse:min-h-tap items-center gap-0.5 rounded-md pr-2 text-sm font-medium text-muted hover:text-ink"
       >
         <ChevronLeft className="h-4 w-4" />
         Receipts

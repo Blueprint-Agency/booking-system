@@ -179,7 +179,7 @@ function ListRow({
     entry.kind === "workshop" && entry.dayCount > 1 ? `Day ${entry.dayIndex}/${entry.dayCount}` : null;
 
   const title = (
-    <span className={cn("truncate font-semibold text-ink", cancelled && "line-through")}>
+    <span className={cn("break-words font-semibold text-ink sm:truncate", cancelled && "line-through")}>
       {entry.kind === "pt" ? entry.fullLabel : entry.label}
     </span>
   );
@@ -199,7 +199,7 @@ function ListRow({
               href={href}
               // The overlay covers the chips, so the places tooltip rides on the link.
               title={places ?? undefined}
-              className="min-w-0 truncate rounded-sm after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
+              className="min-w-0 rounded-sm after:absolute sm:truncate after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
             >
               {title}
             </Link>

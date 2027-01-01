@@ -151,7 +151,7 @@ function ReceiptsList() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
             <Input
               type="search"
-              placeholder="Search by receipt number, name or email…"
+              placeholder="Search number, name or email…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="pl-9"
@@ -221,11 +221,12 @@ function ReceiptsList() {
                       <StatusBadge status={r.status} />
                       <span className="ml-auto text-sm font-medium tabular-nums text-ink">{receiptAmount(r.total_sgd)}</span>
                     </div>
-                    <div className="mt-1 truncate text-sm text-ink">{r.item}</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
-                      <span className="truncate">{buyerOf(r)}</span>
-                      <span>{formatDate(timezone, r.issued_at, "d MMM yyyy")}</span>
+                    <div className="mt-1 break-words text-sm text-ink">{r.item}</div>
+                    <div className="mt-0.5 text-xs text-muted">
+                      {receiptKindLabel(r.kind)} · {formatDate(timezone, r.issued_at, "d MMM yyyy")}
                     </div>
+                    <div className="mt-1 break-words text-xs text-ink">{r.buyer_name ?? "Deleted member"}</div>
+                    {r.buyer_email && <div className="break-words text-xs text-muted">{r.buyer_email}</div>}
                   </Link>
                 </li>
               ))}
@@ -250,7 +251,7 @@ function ReceiptsList() {
                       <td className="whitespace-nowrap px-5 py-3">
                         <Link
                           href={detailHref(r.id)}
-                          className="rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="tap-area rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           {r.number}
                         </Link>
@@ -319,8 +320,4 @@ function ReceiptsList() {
       </div>
     </div>
   );
-}
-
-function buyerOf(r: { buyer_name: string | null; buyer_email: string | null }): string {
-  return r.buyer_name ?? r.buyer_email ?? "Deleted member";
 }

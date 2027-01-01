@@ -54,7 +54,7 @@ export default function PaynowPaymentsPage() {
         actions={
           <Link
             href="/admin/paynow-settings"
-            className="inline-flex items-center gap-1.5 text-sm text-muted underline-offset-2 hover:text-ink hover:underline"
+            className="tap-area inline-flex items-center gap-1.5 text-sm text-muted underline-offset-2 hover:text-ink hover:underline"
           >
             <Settings className="h-4 w-4" /> PayNow settings
           </Link>
@@ -145,7 +145,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
                     <Badge tone={tag.tone}>{tag.label}</Badge>
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    <Link href={`/admin/customers/${p.client_id}`} className="underline underline-offset-2 hover:text-ink">
+                    <Link href={`/admin/customers/${p.client_id}`} className="tap-area underline underline-offset-2 hover:text-ink">
                       {p.client_name}
                     </Link>
                     {p.decided_at ? ` · ${formatDateTime(timezone, p.decided_at)}` : ""}
