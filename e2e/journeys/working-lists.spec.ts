@@ -5,6 +5,11 @@ import { adminHeaders, holdAdminSession, studio } from '../src/studio'
  * Journeys over the lists an admin works through, a row at a time: what one row
  * is doing never costs another its press, and a question backed out of leaves
  * the keyboard where it was. Each test makes the rows it changes.
+ *
+ * Files run in order of name, and every admin journey shares one admin and so
+ * one budget of calls a minute (be/src/middleware/rate-limit.ts). This name puts
+ * these last, after members' journeys: beside staff-on-a-phone, which opens
+ * every page of the menu, the two went over it together.
  */
 
 /** One sign-in for all of them: a studio's sign-ins are limited. */
