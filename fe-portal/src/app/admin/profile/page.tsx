@@ -28,7 +28,7 @@ export default function AdminProfilePage() {
               <dd className="text-sm capitalize text-ink">{currentStaff.role}</dd>
             </div>
           </dl>
-          <Link href="/admin/staff" className="inline-block text-sm text-accent hover:underline">
+          <Link href="/admin/staff" className="tap-area inline-block text-sm text-accent hover:underline">
             Edit on the Staff page
           </Link>
         </FormSection>

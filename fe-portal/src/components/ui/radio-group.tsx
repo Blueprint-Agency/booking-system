@@ -38,7 +38,8 @@ export function RadioGroup<V extends string>({
           <label
             key={o.value}
             className={cn(
-              "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors",
+              // Tighter on the narrowest phones, where three to a row cut "PayNow" short.
+              "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors max-[359px]:gap-1.5 max-[359px]:px-2",
               checked ? "border-accent bg-accent/5 text-ink" : "border-border bg-card text-ink hover:border-accent/40",
               disabled && "cursor-not-allowed opacity-50",
             )}

@@ -76,6 +76,8 @@
     font-size: 1rem;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Clear of the notch on a phone held sideways. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
 
   h1, h2, h3, h4 {
@@ -102,8 +104,9 @@
      On phones, floor the small text sizes at 16px on form controls only, so
      focusing a field never zooms. Done through the size tokens rather than
      `font-size` because a `text-sm` utility outranks this layer, and so that
-     larger sizes (the OTP digits' `text-lg`) are left alone. */
-  @media (max-width: 767px) {
+     larger sizes (the OTP digits' `text-lg`) are left alone. A phone on its side
+     and a tablet are wider than that, and zoom just the same. */
+  @media (max-width: 767px), (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]),
     textarea {
       font-size: max(16px, 1em);
@@ -135,6 +138,67 @@
     }
   }
 }
+
+/* ── Under a thumb ──────────────────────────────────────────────────────────
+   44px is the smallest target a thumb hits reliably. The 90% root makes every
+   rem size a tenth shorter than its name (`h-10` is 36px, `h-9` 32px), so a
+   control on a touch screen is floored here, in px, rather than one by one. A
+   mouse keeps the compact sizes at every width. Out of the layers on purpose: a
+   control's own `sm:min-h-0` must not undo it on a tablet.
+
+   `data-compact` opts out a button whose size is its meaning (a half-hour slot
+   of the timetable) or that widens its own hit area. Links are not floored: most
+   are words in a sentence. One drawn as a button takes
+   `pointer-coarse:min-h-tap`. */
+@theme {
+  --spacing-tap: 44px;
+}
+
+/* A name in a line of text, or a date in a grid: it stays the size it is, and
+   answers a touch 14px past its edge. */
+@utility tap-area {
+  @media (pointer: coarse) {
+    position: relative;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -14px;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  button:not([role="switch"], [data-compact]),
+  summary,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+  label:has(> :is([type="checkbox"], [type="radio"], [role="switch"])) {
+    min-height: var(--spacing-tap);
+  }
+
+  /* An icon, or a word as short as "All". */
+  button:not([role="switch"], [data-compact]) {
+    min-width: var(--spacing-tap);
+  }
+
+  /* The `before:` box every switch widens its hit area with, as far as 44px. */
+  [role="switch"]::before {
+    inset: -13px;
+  }
+
+  /* One tap, never the wait for a second. */
+  button,
+  a,
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* A field brought into view stops clear of the instructor's tab bar. */
+  html {
+    scroll-padding-bottom: calc(3.5rem + env(safe-area-inset-bottom) + 1rem);
+  }
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;

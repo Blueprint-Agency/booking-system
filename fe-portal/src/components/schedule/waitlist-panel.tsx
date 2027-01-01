@@ -157,7 +157,7 @@ function WaitlistEntry({
           <div className="min-w-0 break-words">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {role === "admin" ? (
-                <Link href={`/admin/customers/${row.client.id}`} className="text-ink hover:text-accent">
+                <Link href={`/admin/customers/${row.client.id}`} className="tap-area text-ink hover:text-accent">
                   {row.client.name}
                 </Link>
               ) : (

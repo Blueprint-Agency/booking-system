@@ -112,6 +112,8 @@ export function SidebarLink({
       className={cn(
         "group relative flex items-center rounded-lg text-sm transition-all duration-150",
         collapsed ? "h-9 justify-center" : "gap-3 px-3 py-2",
+        // The rows of the phone's drawer, and of a tablet's rail.
+        "pointer-coarse:min-h-tap",
         active
           ? "bg-accent/10 font-medium text-accent"
           : "text-ink/90 hover:bg-warm/70 hover:text-ink"

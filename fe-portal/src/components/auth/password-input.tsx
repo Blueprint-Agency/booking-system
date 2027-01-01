@@ -18,7 +18,7 @@ export function PasswordInput({ className, ...props }: PasswordInputProps) {
       <Input
         {...props}
         type={show ? "text" : "password"}
-        className={`pr-10 ${className ?? ""}`}
+        className={`pr-10 pointer-coarse:pr-13 ${className ?? ""}`}
       />
       <button
         type="button"
@@ -26,9 +26,9 @@ export function PasswordInput({ className, ...props }: PasswordInputProps) {
         onClick={() => setShow((s) => !s)}
         aria-label={show ? "Hide password" : "Show password"}
         aria-pressed={show}
-        // p-2 makes the eye a 32px target rather than its bare 16px glyph; it
-        // still fits inside the field's pr-10.
-        className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-2 text-muted transition-colors hover:text-ink"
+        // p-2 makes the eye a 32px target rather than its bare 16px glyph, and a
+        // touch screen makes it 44px; the field's padding keeps what is typed clear of both.
+        className="absolute right-1 top-1/2 inline-flex -translate-y-1/2 items-center justify-center rounded p-2 text-muted transition-colors hover:text-ink"
       >
         {show ? (
           <EyeOff className="h-4 w-4" aria-hidden />

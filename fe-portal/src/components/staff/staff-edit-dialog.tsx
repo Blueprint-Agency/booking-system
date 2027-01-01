@@ -260,7 +260,7 @@ export function StaffEditDialog({
             {isSelf ? (
               <>
                 Change your picture on{" "}
-                <Link href="/admin/profile" className="text-accent underline-offset-2 hover:underline">
+                <Link href="/admin/profile" className="tap-area text-accent underline-offset-2 hover:underline">
                   My profile
                 </Link>
                 .

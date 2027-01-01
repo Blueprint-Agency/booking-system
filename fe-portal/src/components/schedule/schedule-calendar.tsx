@@ -648,6 +648,7 @@ function SlotLayer({ day, onPick }: { day: string; onPick: (slot: Slot) => void 
           <button
             key={slot.start}
             type="button"
+            data-compact
             onClick={() => onPick(slot)}
             title={`${formatPlainDay(day, "EEE d MMM")} · ${formatSlot(minutes)}`}
             className="group absolute left-0 right-0 flex items-center justify-center transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 focus-visible:outline-none"

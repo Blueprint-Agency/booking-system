@@ -346,8 +346,8 @@ export function ScheduleFromRequestDialog({
             ))}
           </div>
         )}
-        {/* One column on a phone: two date/time inputs side by side in a
-            dialog that narrow clip their own values. */}
+        {/* One column on a phone, but for the two times: a date beside another
+            field in a dialog that narrow clips its own value. */}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Date</Label>
@@ -365,21 +365,23 @@ export function ScheduleFromRequestDialog({
               {currentRequest.session_type === "1on1" ? "1-on-1" : "2-on-1"}
             </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>Start time</Label>
-            <Input
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>End time</Label>
-            <Input
-              type="time"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3 sm:contents">
+            <div className="space-y-1.5">
+              <Label>Start time</Label>
+              <Input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>End time</Label>
+              <Input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
           {isAdmin && (
           <>

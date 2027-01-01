@@ -390,7 +390,7 @@ function EndDialog({
                       </span>
                       <Link
                         href={`/admin/schedule/class/${b.class_id}`}
-                        className="text-xs font-semibold text-accent underline underline-offset-2"
+                        className="inline-flex items-center text-xs font-semibold text-accent underline underline-offset-2 pointer-coarse:min-h-tap"
                         onClick={close}
                       >
                         Open to cancel

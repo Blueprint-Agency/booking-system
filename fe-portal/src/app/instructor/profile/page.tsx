@@ -123,7 +123,7 @@ export default function InstructorProfilePage() {
                   aria-describedby="bio-count"
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
-                  placeholder="A short intro members see next to your classes."
+                  placeholder="Members see this beside your classes"
                 />
                 <p id="bio-count" className="text-right text-xs tabular-nums text-muted">
                   {bio.length} / {BIO_MAX}

@@ -38,7 +38,7 @@ export default function Error({
           <Button onClick={() => retry()}>Try again</Button>
           <Link
             href="/"
-            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-ink transition-colors hover:bg-paper"
+            className="inline-flex h-10 pointer-coarse:min-h-tap items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-ink transition-colors hover:bg-paper"
           >
             Go home
           </Link>

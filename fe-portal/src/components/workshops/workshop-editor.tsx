@@ -484,7 +484,7 @@ export function WorkshopEditor({
       <div>
         <Link
           href={back.href}
-          className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
+          className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
         </Link>
@@ -662,6 +662,7 @@ export function WorkshopEditor({
 
       <Section title="Promotions" step="4">
         <PromotionsEditor
+          titled={false}
           basePriceSgd={Math.max(0, ...tiers.map((t) => t.priceSgd))}
           value={promotions}
           onChange={setPromotions}

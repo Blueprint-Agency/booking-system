@@ -80,9 +80,10 @@ function OpenDialog({
               if (e.currentTarget.contains(e.target as Node)) setTouched(true);
             }}
             // dvh, not vh: on mobile Safari the URL bar eats into vh, so a vh-sized
-            // dialog puts its own footer under the browser chrome.
+            // dialog puts its own footer under the browser chrome. The inset comes off
+            // twice because the dialog is centred: once for each end.
             className={cn(
-              "relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal outline-none animate-fade-up sm:max-h-[calc(100dvh-2rem)]",
+              "relative flex max-h-[calc(100dvh-1.5rem-2*env(safe-area-inset-bottom))] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal outline-none animate-fade-up sm:max-h-[calc(100dvh-2rem-2*env(safe-area-inset-bottom))]",
               className
             )}
           >
@@ -91,7 +92,7 @@ function OpenDialog({
               onClick={requestClose}
               disabled={busy}
               aria-label="Close"
-              className="absolute right-1.5 top-1.5 rounded-md p-3 text-muted hover:bg-paper hover:text-ink disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
+              className="absolute right-1.5 top-1.5 inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-paper hover:text-ink disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:right-2 sm:top-2 sm:p-2"
             >
               <X className="h-4 w-4" />
             </button>
