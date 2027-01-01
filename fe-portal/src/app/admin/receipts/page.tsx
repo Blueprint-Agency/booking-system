@@ -251,7 +251,7 @@ function ReceiptsList() {
                       <td className="whitespace-nowrap px-5 py-3">
                         <Link
                           href={detailHref(r.id)}
-                          className="rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="tap-area rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           {r.number}
                         </Link>

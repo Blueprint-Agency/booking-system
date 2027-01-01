@@ -444,7 +444,7 @@ function CustomersList() {
                       <td className="px-5 py-3">
                         <Link
                           href={`/admin/customers/${c.id}`}
-                          className="flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Avatar name={c.name} src={c.photo_url} size={32} />
                           <div className="min-w-0">
