@@ -31,6 +31,7 @@
  *     member read as theirs to keep when the studio was keeping it.
  */
 import type { CancellationSource, RefundOutcome } from '../../db/enums'
+import type { PlaceMoney } from '../billing/gift-sale'
 
 export type CancelKind = 'class' | 'pt' | 'workshop' | 'corporate'
 
@@ -81,6 +82,8 @@ export interface CancellationFacts {
    * booking. `expired` is nobody's cancel.
    */
   request?: 'cancelled' | 'expired'
+  /** Who held a workshop place's money, so who gives it back (`billing/gift-sale.ts:placeMoney`). Absent is a card. */
+  money?: PlaceMoney
 }
 
 export interface CancellationLines {
@@ -143,6 +146,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
     late,
     expired,
     request: !!f.request,
+    money: f.money ?? 'card',
     outcome,
   }
   return {
@@ -166,6 +170,7 @@ type Said = {
   late: boolean
   expired: boolean
   request: boolean
+  money: PlaceMoney
   outcome: CancellationOutcome
 }
 
@@ -173,7 +178,7 @@ function memberWho(s: Said): string {
   if (s.expired) return 'Expired'
   if (s.actor === 'member') return 'You cancelled'
   // The one outcome line that does not say who.
-  if (s.kind === 'workshop' && s.outcome === 'refunded') return 'Cancelled by the studio'
+  if (s.kind === 'workshop' && s.outcome === 'refunded' && s.money !== 'gift') return 'Cancelled by the studio'
   return 'Cancelled'
 }
 
@@ -197,8 +202,11 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 function outcomeLine(s: Said, whose: 'your' | 'their'): string {
   if (s.kind === 'corporate') return 'Cancelled by the studio'
   if (s.kind === 'workshop') {
+    if (s.money === 'gift') return 'Cancelled by the studio · the place was free'
     return s.outcome === 'refunded'
-      ? `Refunded to ${whose} card`
+      ? s.money === 'studio'
+        ? 'Refunded by the studio'
+        : `Refunded to ${whose} card`
       : 'Cancelled by the studio · any refund is arranged by the studio'
   }
   const unit = s.kind === 'pt' ? 'session' : 'credit'

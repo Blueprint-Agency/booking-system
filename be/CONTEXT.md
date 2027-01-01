@@ -304,7 +304,7 @@ A catalogue package, or a place in an upcoming workshop, an admin adds from the 
 _Avoid_: manual package, manual sale, offline purchase, issued package
 
 **Gift**:
-A Staff Sale at S$0, always with a note, and the only thing a Staff Sale at S$0 can be. It has a Purchase and a S$0.00 Receipt with no payments, and Finance shows its method as Gift. It is a **Complimentary Package**, so it is in no Finance total and makes nobody Converted. Taking one back is a Refund with no money in it: the package is Voided and the Receipt, kept, is stamped refunded. A workshop place can be a Gift too: it is in no Finance total either, and taking it back ends the place. A free tier a member registers for themselves is not a Gift, and is not refunded.
+A Staff Sale at S$0, always with a note, and the only thing a Staff Sale at S$0 can be. It has a Purchase and a S$0.00 Receipt with no payments, and Finance shows its method as Gift. It is a **Complimentary Package**, so it is in no Finance total and makes nobody Converted. Taking one back is a Refund with no money in it: the package is Voided and the Receipt, kept, is stamped refunded. A workshop place can be a Gift too. It is no package, so its Purchase is what says it is one (`services/billing/gift-sale.ts`); it is in no Finance total either, and taking it back ends the place. A free tier a member registers for themselves is not a Gift, and is not refunded.
 _Avoid_: comp, freebie, giveaway, promo package, free grant
 
 **Complimentary Package**:

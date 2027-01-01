@@ -66,6 +66,7 @@ export function AddPackageDialog({
   const [choices, setChoices] = useState<SaleChoice[] | null>(null);
   const [crossLocationRateSgd, setCrossLocationRate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [workshopsMissing, setWorkshopsMissing] = useState(false);
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
 
   // One per opening of the form: pressing Add again after a reply that never
@@ -90,7 +91,8 @@ export function AddPackageDialog({
       api.get<{ pt_packages: CatalogPtPackage[] }>("/portal/admin/pt-packages?status=active"),
       fetchBindableInstructors(api),
       api.get<{ global_policy: { cross_location_rate_sgd: string } }>("/portal/admin/policy"),
-      fetchWorkshopsToSell(api, clientId),
+      // Packages can still be sold without them, as long as the form says they are missing.
+      fetchWorkshopsToSell(api, clientId).catch(() => null),
     ])
       .then(([cls, pt, roster, policy, workshops]) => {
         if (!live) return;
@@ -115,8 +117,9 @@ export function AddPackageDialog({
             durationMonths: null,
             instructorBound: p.instructor_bound,
           })),
-          ...workshopChoices(timezone, workshops),
+          ...workshopChoices(timezone, workshops ?? []),
         ]);
+        setWorkshopsMissing(workshops === null);
         setInstructors(roster);
         setCrossLocationRate(policy.global_policy.cross_location_rate_sgd);
       })
@@ -189,6 +192,11 @@ export function AddPackageDialog({
             }
             options={(choices ?? []).map(saleOption)}
           />
+          {workshopsMissing && (
+            <p role="status" className="text-xs text-warning-ink">
+              Couldn’t load the workshops. Close this form and open it again to sell one.
+            </p>
+          )}
           {chosen?.kind === "workshop" && (
             <p className="text-xs text-muted">Their place is booked as soon as you add it.</p>
           )}

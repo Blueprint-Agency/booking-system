@@ -134,6 +134,13 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
   const refund = (clientId: string, bookingId: string) =>
     call(admin.headers, 'POST', `/portal/admin/clients/${clientId}/workshop-bookings/${bookingId}/refund`, { reason: 'Wrong customer' })
 
+  /** How their one cancelled place reads: to them in the member app, and to staff on their page. */
+  const cancelledLines = async (who: Member) => {
+    const theirs = await call(who.headers, 'GET', '/me/workshop-bookings')
+    const staffs = await profileOf(who.clientId)
+    return [theirs.body.workshop_bookings[0].outcome_line, staffs.cancelled_bookings[0].outcome_line]
+  }
+
   const books = (methods?: Array<'card' | 'paynow' | 'gift'>) => finance.getFinance(one.id, methods ? { methods } : {})
   const ticket = async (id: string, methods?: Array<'card' | 'paynow' | 'gift'>) =>
     (await books(methods)).rows.find(r => r.id === id && r.kind === 'workshop_ticket')
@@ -381,7 +388,8 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
 
   test('RFD-91 refunding a place staff sold is recorded by hand: the place goes, the Receipt is stamped, money goes out in Finance, and the member is told once', async () => {
     const w = await workshop({ capacity: 1 })
-    const { clientId } = await member()
+    const who = await member()
+    const { clientId } = who
     const id = await sold(sell(clientId, w, { payment_method: 'paynow' }))
     const done = await refund(clientId, id)
     assert.equal(done.status, 200, done.text)
@@ -397,13 +405,15 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
     assert.equal(back!.paid_sgd, -200)
     assert.equal((await mailTo(clientId, 'purchase_refunded')).length, 1)
     await refused(refund(clientId, id), 409, 'already_refunded')
+    assert.deepEqual(await cancelledLines(who), ['Refunded by the studio', 'Refunded by the studio'], 'no card was paid')
     // The place is free to sell again.
     await sold(sell((await member()).clientId, w))
   })
 
   test('RFD-92 a place given free is taken back by the same Refund, once, with no money and no word of one', async () => {
     const w = await workshop()
-    const { clientId } = await member()
+    const who = await member()
+    const { clientId } = who
     const id = await sold(sell(clientId, w, GIFT))
     const shown = (await profileOf(clientId)).workshop_purchases[0]
     assert.deepEqual([shown.gift, shown.refundable, shown.refund_amount_sgd], [true, true, '0.00'])
@@ -422,6 +432,8 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
     assert.equal(told.length, 1)
     assert.match(told[0]!.bodyRendered, /has taken back this free workshop place/)
     assert.doesNotMatch(told[0]!.bodyRendered, /refunded|free package/i)
+    const free = 'Cancelled by the studio · the place was free'
+    assert.deepEqual(await cancelledLines(who), [free, free])
   })
 
   test('RFD-93 cancelling the workshop leaves a place staff sold to be refunded by hand, and a free one with nothing to refund', async () => {
