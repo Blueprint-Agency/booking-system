@@ -1,9 +1,26 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
+import {
+  ActionsHead,
+  Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  Input,
+  Label,
+  LoadFailure,
+  namedOptions,
+  RowAction,
+  RowActions,
+  Section,
+  SelectMenu,
+  TableCard,
+  TableHead,
+  TableRow,
+} from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
 import {
@@ -14,6 +31,9 @@ import {
   removeClassPassLocationMapping,
   type ClassPassLocationMapping,
 } from "@/lib/classpass";
+import { useBusy } from "@/lib/use-busy";
+
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_16rem_6rem]";
 
 function refusal(err: unknown): string {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
@@ -51,13 +71,13 @@ export function ClassPassLocationMappings({
   onChanged?: () => void;
 }) {
   const [mappings, setMappings] = useState<ClassPassLocationMapping[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [busy, runOnce] = useBusy();
   const [name, setName] = useState("");
   const [locationId, setLocationId] = useState("");
   const options = useMemo(() => mappableLocations(locations), [locations]);
 
-  // Bumped to read the list again (after a write, or by Retry).
+  // Bumped to read the list again (after a write, or by Try again).
   const [version, setVersion] = useState(0);
   const load = useCallback(() => setVersion((n) => n + 1), []);
 
@@ -67,10 +87,10 @@ export function ClassPassLocationMappings({
       (rows) => {
         if (cancelled) return;
         setMappings(rows);
-        setLoadError(null);
+        setFailed(false);
       },
-      (err) => {
-        if (!cancelled) setLoadError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
+      () => {
+        if (!cancelled) setFailed(true);
       },
     );
     return () => {
@@ -78,116 +98,130 @@ export function ClassPassLocationMappings({
     };
   }, [api, version, revision]);
 
-  async function run(work: () => Promise<unknown>, done: string): Promise<boolean> {
-    if (busy) return false;
-    setBusy(true);
-    try {
-      await work();
-      toast.success(done);
-      onChanged?.();
-      return true;
-    } catch (err) {
-      toast.error(refusal(err));
-      return false;
-    } finally {
-      load();
-      setBusy(false);
-    }
-  }
+  const run = (work: () => Promise<unknown>, done: string, after?: () => void) =>
+    void runOnce(async () => {
+      try {
+        await work();
+        toast.success(done);
+        after?.();
+        onChanged?.();
+      } catch (err) {
+        toast.error(refusal(err));
+      } finally {
+        load();
+      }
+    });
 
-  async function add(e: FormEvent) {
+  function add(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !locationId) return;
-    const ok = await run(
+    run(
       () => addClassPassLocationMapping(api, { location_name: name, location_id: locationId }),
       "Mapping added.",
+      () => {
+        setName("");
+        setLocationId("");
+      },
     );
-    if (ok) {
-      setName("");
-      setLocationId("");
-    }
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="mb-4 text-base font-semibold text-ink">Location names</h2>
-
-      {loadError ? (
-        <LoadFailure what="the location mappings" variant="inline" onRetry={load} />
-      ) : mappings === null ? (
-        <div className="flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading mappings…
-        </div>
-      ) : mappings.length === 0 ? (
-        <p className="text-sm text-muted">No locations mapped yet.</p>
-      ) : (
-        <ul className="divide-y divide-border rounded-md border border-border">
-          {mappings.map((m) => (
-            <li key={m.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
-              <div className="min-w-0 flex-1">
-                <code className="break-all text-sm text-ink">{m.location_name}</code>
-                {m.location.archived_at && (
-                  <p className="mt-0.5 text-xs text-warning-ink">{m.location.name} is archived. Choose a live Location.</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 sm:w-72">
-                <SelectMenu
-                  ariaLabel={`Location for ${m.location_name}`}
-                  value={m.location_id}
-                  disabled={busy}
-                  onChange={(location_id) =>
-                    void run(
-                      () => changeClassPassLocationMapping(api, m.id, { location_id }),
-                      "Mapping changed.",
-                    )
-                  }
-                  options={[
-                    ...(options.some((o) => o.id === m.location_id)
-                      ? []
-                      : [{ value: m.location_id, label: `${m.location.name} (archived)`, disabled: true }]),
-                    ...namedOptions(options),
-                  ]}
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  aria-label={`Remove ${m.location_name}`}
-                  onClick={() => void run(() => removeClassPassLocationMapping(api, m.id), "Mapping removed.")}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+    <Section title="Location names">
+      {failed && mappings && (
+        <LoadFailure
+          what="the location mappings"
+          variant="inline"
+          detail="Showing what loaded earlier."
+          onRetry={load}
+          className="mb-4"
+        />
       )}
+      <TableCard>
+        {mappings === null ? (
+          failed ? (
+            <LoadFailure what="the location mappings" onRetry={load} />
+          ) : (
+            <ContentLoading label="Loading the location mappings" className="min-h-28" />
+          )
+        ) : mappings.length === 0 ? (
+          <EmptyState bare title="No locations mapped yet." />
+        ) : (
+          <DataTable label="Location names">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>ClassPass name</ColumnHead>
+              <ColumnHead>Location</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {mappings.map((m) => (
+              <TableRow key={m.id} columns={COLUMNS} className="items-center gap-y-2">
+                <Cell className="col-span-full font-semibold @[640px]:col-span-1">
+                  {m.location_name}
+                  {m.location.archived_at && (
+                    <p className="mt-0.5 text-xs font-normal text-warning-ink">
+                      {m.location.name} is archived. Choose a live Location.
+                    </p>
+                  )}
+                </Cell>
+                <Cell className="col-span-full @[640px]:col-span-1">
+                  <SelectMenu
+                    ariaLabel={`Location for ${m.location_name}`}
+                    value={m.location_id}
+                    disabled={busy}
+                    onChange={(location_id) =>
+                      run(() => changeClassPassLocationMapping(api, m.id, { location_id }), "Mapping changed.")
+                    }
+                    options={[
+                      ...(options.some((o) => o.id === m.location_id)
+                        ? []
+                        : [{ value: m.location_id, label: `${m.location.name} (archived)`, disabled: true }]),
+                      ...namedOptions(options),
+                    ]}
+                  />
+                </Cell>
+                <RowActions>
+                  <RowAction
+                    danger
+                    disabled={busy}
+                    aria-label={`Remove ${m.location_name}`}
+                    onClick={() => run(() => removeClassPassLocationMapping(api, m.id), "Mapping removed.")}
+                  >
+                    Remove
+                  </RowAction>
+                </RowActions>
+              </TableRow>
+            ))}
+          </DataTable>
+        )}
 
-      <form onSubmit={add} className="mt-4 grid gap-3 sm:grid-cols-[1fr_16rem_auto] sm:items-end">
-        <div>
-          <Label htmlFor="classpass-location-name">ClassPass name</Label>
-          <Input
-            id="classpass-location-name"
-            value={name}
-            maxLength={200}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="As written in ClassPass’s emails"
-          />
-        </div>
-        <div>
-          <Label htmlFor="classpass-location-id">Location</Label>
-          <SelectMenu
-            id="classpass-location-id"
-            value={locationId}
-            onChange={setLocationId}
-            placeholder="Choose a Location"
-            options={namedOptions(options)}
-          />
-        </div>
-        <Button type="submit" size="sm" disabled={busy || !name.trim() || !locationId}>
-          <Plus className="h-4 w-4" /> Add
-        </Button>
-      </form>
-    </section>
+        <form
+          onSubmit={add}
+          className="grid gap-x-4 gap-y-3 border-t border-border p-4 @[640px]:grid-cols-[minmax(0,1fr)_16rem_6rem] @[640px]:items-end @[640px]:px-6"
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="classpass-location-name">ClassPass name</Label>
+            <Input
+              id="classpass-location-name"
+              value={name}
+              maxLength={200}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="As written in ClassPass’s emails"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="classpass-location-id">Location</Label>
+            <SelectMenu
+              id="classpass-location-id"
+              value={locationId}
+              onChange={setLocationId}
+              placeholder="Choose a Location"
+              options={namedOptions(options)}
+            />
+          </div>
+          <Button type="submit" variant="secondary" className="px-3" disabled={busy || !name.trim() || !locationId}>
+            Add name
+          </Button>
+        </form>
+      </TableCard>
+    </Section>
   );
 }

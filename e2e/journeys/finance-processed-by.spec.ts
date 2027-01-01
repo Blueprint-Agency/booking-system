@@ -167,8 +167,10 @@ test('FIN-148 what an instructor is paid is added, read on the summary, opened f
   const line = readFileSync(await file.path(), 'utf8').split('\r\n').find(l => l.includes(reason))
   expect(line).toContain(',-1300,')
 
-  page.once('dialog', d => void d.accept())
   await entry.getByRole('button', { name: new RegExp(reason) }).click()
   await report(page).getByRole('button', { name: 'Delete this entry' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete this entry?' })
+  await expect(question).toContainText('This cannot be undone.')
+  await question.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(entry).toHaveCount(0)
 })

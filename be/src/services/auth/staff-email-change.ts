@@ -150,7 +150,7 @@ async function editableTarget(tenantId: string, targetStaffId: string, actorStaf
 function assertNotBlocked(target: { status: string }) {
   if (target.status === 'archived') {
     throw new ConflictError('staff_archived', {
-      message: 'This staff member is blocked. Unblock them before changing their email.',
+      message: 'This staff member is archived. Restore them before changing their email.',
     })
   }
 }

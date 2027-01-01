@@ -25,7 +25,7 @@ function NewWorkshop() {
     <WorkshopEditor
       initial={null}
       slot={slot ?? undefined}
-      back={{ href: back, label: "Back to Schedule" }}
+      back={{ href: back, label: "Schedule" }}
       onCancel={() => router.push(back)}
       onSave={() => router.push(back)}
     />

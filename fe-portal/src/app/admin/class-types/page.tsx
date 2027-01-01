@@ -1,27 +1,38 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { Fragment, useCallback, useEffect, useState } from "react";
-import { Plus, Archive, RotateCcw, Pencil, Loader2, CornerDownRight, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
+  ActionsHead,
   Button,
-  PageHeader,
-  Badge,
-  EmptyState,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   Dialog,
   DialogFooter,
+  EmptyState,
   Input,
   Label,
+  LoadFailure,
   namedOptions,
-  SelectMenu,
-  Textarea,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  NARROW,
+  PageHeader,
   Pagination,
+  RowAction,
+  RowActions,
+  SelectMenu,
+  TableCard,
+  TableHead,
+  TableRow,
+  tabPanelProps,
+  Textarea,
+  UnderlineTabs,
   usePaged,
+  WIDE,
 } from "@/components/ui";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
@@ -76,52 +87,39 @@ function fromApi(r: ApiClassType): ClassType {
 
 export default function ClassTypesPage() {
   const { api } = useWorkspace();
-  const [classTypes, setClassTypes] = useState<ClassType[]>([]);
-  // The studio's live Entities, in order: the dialog's choices, and the badge on each row.
-  const [entities, setEntities] = useState<Entity[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: "create" } | { kind: "edit"; ct: ClassType } | null>(
     null,
   );
   const [view, setView] = useState<"active" | "archived">("active");
+  const { run } = useRowBusy();
 
-  // `loading` starts true and is never set again: a reload after a save refreshes
-  // the list in place, so the pager keeps the page the admin was on.
-  const reload = useCallback(async () => {
-    if (!api) return;
-    setError(null);
-    try {
-      const [data, live] = await Promise.all([
+  const { data, failed, reload, setData } = useList(
+    "class-types",
+    async (api) => {
+      const [res, entities] = await Promise.all([
         api.get<{ class_types: ApiClassType[] }>("/portal/admin/class-types", { include_archived: "true" }),
         // A backend from before Entities has no such route: the page then simply has no Entity to show.
         readEntities(api).catch(() => [] as Entity[]),
       ]);
-      setClassTypes(data.class_types.map(fromApi));
-      setEntities(live);
-    } catch (err) {
-      setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  const active = classTypes.filter((c) => !c.archivedAt);
-  const archived = classTypes.filter((c) => c.archivedAt);
+      return { classTypes: res.class_types.map(fromApi), entities };
+    },
+    { scope: "class-types" },
+  );
+  // The studio's live Entities, in order: the dialog's choices, and the column of the list.
+  const entities = data?.entities ?? [];
+  const active = data?.classTypes.filter((c) => !c.archivedAt);
+  const archived = data?.classTypes.filter((c) => c.archivedAt);
+  const shown = view === "active" ? active : archived;
 
   // Only root-only (parentId === null) active rows are eligible as parents.
   // Per spec: depth capped at 1. A row already being a child can't become a parent.
   const parentCandidates = (excludeId?: string | null) =>
-    active.filter((c) => c.parentId === null && c.id !== excludeId);
+    (active ?? []).filter((c) => c.parentId === null && c.id !== excludeId);
 
   async function handleSave(ct: ClassType) {
     if (!api) return;
     try {
-      const exists = classTypes.some((c) => c.id === ct.id);
+      const exists = data?.classTypes.some((c) => c.id === ct.id);
       const body = classTypeBody({
         name: ct.name,
         description: ct.description ?? "",
@@ -165,7 +163,7 @@ export default function ClassTypesPage() {
     if (!api) throw new Error("Not signed in.");
     try {
       const made = await postEntity(api, { name });
-      setEntities((prev) => [...prev, made]);
+      setData((prev) => prev && { ...prev, entities: [...prev.entities, made] });
       return made;
     } catch (err) {
       throw new Error(entityRefusal(err, "Couldn't add that entity."));
@@ -197,21 +195,18 @@ export default function ClassTypesPage() {
           toast.error("In use — assigned to active classes, workshops, or instructors. Reassign first.");
           return;
         }
-        toast.error(`Archive failed (HTTP ${err.status}).`);
+        toast.error(`${ct.archivedAt ? "Restore" : "Archive"} failed (HTTP ${err.status}).`);
       } else {
-        toast.error("Archive failed.");
+        toast.error(`${ct.archivedAt ? "Restore" : "Archive"} failed.`);
       }
     }
   }
 
   async function handleDelete(ct: ClassType) {
     if (!api) return;
-    if (!window.confirm("Delete this class type? It will be removed from the UI and cannot be restored.")) {
-      return;
-    }
     try {
       await api.del(`/portal/admin/class-types/${ct.id}`);
-      setClassTypes((prev) => prev.filter((c) => c.id !== ct.id));
+      setData((prev) => prev && { ...prev, classTypes: prev.classTypes.filter((c) => c.id !== ct.id) });
       toast.success("Class type deleted.");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -226,48 +221,62 @@ export default function ClassTypesPage() {
   return (
     <div>
       <PageHeader
-        title="Class Types"
-        actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
-            <Plus className="h-4 w-4" /> Add class type
-          </Button>
-        }
+        title="Class types"
+        actions={<Button onClick={() => setDialog({ kind: "create" })}>Add class type</Button>}
+        overTabs
+      />
+      <UnderlineTabs
+        id="class-types"
+        label="Class types"
+        value={view}
+        onChange={setView}
+        onPage
+        tabs={[
+          { value: "active", label: "Active", count: active?.length },
+          { value: "archived", label: "Archived", count: archived?.length },
+        ]}
       />
 
-      {!loading && !error && active.length + archived.length > 0 && (
-        <Tabs value={view} onValueChange={(v) => setView(v as "active" | "archived")} className="mb-6">
-          <TabsList>
-            <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
-            <TabsTrigger value="archived">Archived ({archived.length})</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      )}
-
-      {loading ? (
-        <SkeletonList />
-      ) : error ? (
-        <ErrorBlock message={error} onRetry={reload} />
-      ) : classTypes.length === 0 ? (
-        <EmptyState title="No class types yet" />
-      ) : view === "active" ? (
-        <Tree
-          all={active}
-          entities={entities}
-          onEdit={(ct) => setDialog({ kind: "edit", ct })}
-          onArchive={(ct) => toggleArchive(ct)}
-        />
-      ) : archived.length === 0 ? (
-        <EmptyState title="No archived class types" />
-      ) : (
-        <Tree
-          all={archived}
-          entities={entities}
-          onEdit={(ct) => setDialog({ kind: "edit", ct })}
-          onArchive={(ct) => toggleArchive(ct)}
-          onDelete={(ct) => handleDelete(ct)}
-          dimmed
-        />
-      )}
+      <div {...tabPanelProps("class-types", view)} className="pt-4 md:pt-5">
+        {failed && shown && (
+          <LoadFailure
+            what="the class types"
+            variant="inline"
+            detail="Showing what loaded earlier."
+            onRetry={reload}
+            className="mb-4"
+          />
+        )}
+        {!shown ? (
+          failed ? (
+            <TableCard>
+              <LoadFailure what="the class types" onRetry={reload} />
+            </TableCard>
+          ) : (
+            <ContentLoading label="Loading the class types" />
+          )
+        ) : shown.length === 0 ? (
+          <EmptyState title={view === "active" ? "No class types yet." : "No archived class types."} />
+        ) : (
+          <ClassTypeTable
+            key={view}
+            all={shown}
+            entities={entities}
+            onEdit={(ct) => setDialog({ kind: "edit", ct })}
+            onArchive={(ct) => void run(ct.id, () => toggleArchive(ct))}
+            onDelete={
+              view === "archived"
+                ? (ct) =>
+                    void run(ct.id, () => handleDelete(ct), {
+                      title: `Delete ${ct.name}?`,
+                      body: "It can’t be brought back.",
+                      action: "Delete",
+                    })
+                : undefined
+            }
+          />
+        )}
+      </div>
 
       {dialog && (
         <ClassTypeDialog
@@ -284,39 +293,23 @@ export default function ClassTypesPage() {
   );
 }
 
-function SkeletonList() {
-  return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <li key={i} className="flex items-center gap-3 px-4 py-3">
-          <div className="h-4 w-32 animate-pulse rounded bg-paper" />
-          <div className="h-3 w-20 animate-pulse rounded bg-paper" />
-        </li>
-      ))}
-    </ul>
-  );
-}
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_7rem_15rem]";
+const COLUMNS_WITH_ENTITY =
+  "@[640px]:grid-cols-[minmax(0,1fr)_6.5rem_minmax(0,0.5fr)_14rem] @[900px]:grid-cols-[minmax(0,1fr)_8rem_minmax(0,0.4fr)_15rem]";
 
-function ErrorBlock({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <LoadFailure what="the class types" onRetry={onRetry} className="rounded-xl border border-border bg-card" />
-  );
-}
-
-function Tree({
+function ClassTypeTable({
   all,
   entities,
   onEdit,
   onArchive,
   onDelete,
-  dimmed,
 }: {
   all: ClassType[];
   entities: Entity[];
   onEdit: (ct: ClassType) => void;
+  /** Archives an active type, and brings an archived one back. */
   onArchive: (ct: ClassType) => void;
   onDelete?: (ct: ClassType) => void;
-  dimmed?: boolean;
 }) {
   // Group by parent. Roots = parentId === null. Children grouped under their parent.
   // Orphans (parentId points to something not in `all`, e.g. archived parent) render
@@ -337,108 +330,61 @@ function Tree({
   // on the next. The count in the footer is of top-level types.
   const { visible, pagination } = usePaged([...roots, ...orphans]);
   // A studio with one Entity sees no difference: the name is shown once there is a choice.
+  const showEntity = entities.length > 1;
+  // A sub-type's is its parent's.
   const entityName = (ct: ClassType) =>
-    entities.length > 1 ? (entities.find((e) => e.id === ct.entityId)?.name ?? null) : null;
+    entities.find((e) => e.id === (ct.entityId ?? all.find((p) => p.id === ct.parentId)?.entityId))?.name ?? "–";
 
-  return (
-    <div
-      className={`overflow-hidden rounded-xl border border-border bg-card shadow-soft ${
-        dimmed ? "opacity-90" : ""
-      }`}
-    >
-      <ul className="divide-y divide-border">
-        {visible.map((ct) => {
-          const children = byParent.get(ct.id) ?? [];
-          return (
-            <Fragment key={ct.id}>
-              <ClassTypeRow
-                ct={ct}
-                entityName={entityName(ct)}
-                onEdit={() => onEdit(ct)}
-                onArchive={() => onArchive(ct)}
-                onDelete={onDelete ? () => onDelete(ct) : undefined}
-              />
-              {children.map((child) => (
-                <ClassTypeRow
-                  key={child.id}
-                  ct={child}
-                  onEdit={() => onEdit(child)}
-                  onArchive={() => onArchive(child)}
-                  onDelete={onDelete ? () => onDelete(child) : undefined}
-                  indent
-                />
-              ))}
-            </Fragment>
-          );
-        })}
-      </ul>
-      <Pagination {...pagination} noun="class types" />
-    </div>
+  const columns = showEntity ? COLUMNS_WITH_ENTITY : COLUMNS;
+
+  const row = (ct: ClassType, indent: boolean) => (
+    <TableRow key={ct.id} columns={columns}>
+      <Cell className={cn(indent && "pl-5 @[640px]:pl-7")}>
+        <p className={indent ? "font-medium" : "font-semibold"}>{ct.name}</p>
+        {ct.description && <p className="text-xs text-muted">{ct.description}</p>}
+        {showEntity && <p className={cn(NARROW, "text-xs text-muted")}>{entityName(ct)}</p>}
+      </Cell>
+      <Cell className="max-w-32 text-right text-muted @[640px]:max-w-none @[640px]:text-left @[640px]:text-ink">
+        {DIFFICULTY_LABEL[ct.difficulty]}
+      </Cell>
+      {showEntity && <Cell className={WIDE}>{entityName(ct)}</Cell>}
+      {/* In line with its name, where the actions are under it. */}
+      <div role="presentation" className={cn("col-span-full @[640px]:col-span-1", indent && "pl-5 @[640px]:pl-0")}>
+        <RowActions>
+          <RowAction onClick={() => onEdit(ct)} aria-label={`Edit ${ct.name}`}>
+            Edit
+          </RowAction>
+          <RowAction onClick={() => onArchive(ct)} aria-label={`${ct.archivedAt ? "Restore" : "Archive"} ${ct.name}`}>
+            {ct.archivedAt ? "Restore" : "Archive"}
+          </RowAction>
+          {onDelete && (
+            <RowAction danger onClick={() => onDelete(ct)} aria-label={`Delete ${ct.name}`}>
+              Delete
+            </RowAction>
+          )}
+        </RowActions>
+      </div>
+    </TableRow>
   );
-}
 
-function ClassTypeRow({
-  ct,
-  entityName,
-  onEdit,
-  onArchive,
-  onDelete,
-  indent,
-}: {
-  ct: ClassType;
-  /** The Entity's name, on a top-level row of a studio with more than one; a sub-type shows its parent's by sitting under it. */
-  entityName?: string | null;
-  onEdit: () => void;
-  onArchive: () => void;
-  onDelete?: () => void;
-  indent?: boolean;
-}) {
-  const isArchived = !!ct.archivedAt;
   return (
-    <li
-      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper ${
-        indent ? "pl-8 sm:pl-10" : ""
-      }`}
-    >
-      {/* The actions drop under the name before they break it. */}
-      <div className="flex min-w-0 flex-1 basis-32 items-start gap-2">
-        {indent && <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />}
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 break-words text-sm font-medium text-ink">{ct.name}</span>
-            <Badge tone={ct.difficulty === "general" ? "neutral" : "accent"}>
-              {DIFFICULTY_LABEL[ct.difficulty]}
-            </Badge>
-            {entityName && <Badge tone="neutral">{entityName}</Badge>}
-            {isArchived && <Badge tone="neutral">Archived</Badge>}
-          </div>
-          {ct.description && (
-            <div className="mt-0.5 text-xs text-muted">{ct.description}</div>
-          )}
-        </div>
-      </div>
-      <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
-        <Button size="sm" variant="ghost" onClick={onEdit}>
-          <Pencil className="h-3.5 w-3.5" /> Edit
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onArchive}>
-          {isArchived ? (
-            <>
-              <RotateCcw className="h-3.5 w-3.5" /> Restore
-            </>
-          ) : (
-            <>
-              <Archive className="h-3.5 w-3.5" /> Archive
-            </>
-          )}
-        </Button>
-        {isArchived && onDelete && (
-          <Button size="sm" variant="ghost" onClick={onDelete}>
-            <Trash2 className="h-3.5 w-3.5" /> Delete
-          </Button>
-        )}
-      </div>
-    </li>
+    <TableCard>
+      <DataTable label="Class types">
+        <TableHead columns={columns}>
+          <ColumnHead>Class type</ColumnHead>
+          <ColumnHead>Level</ColumnHead>
+          {showEntity && <ColumnHead>Entity</ColumnHead>}
+          <ActionsHead />
+        </TableHead>
+        {visible.map((ct) => (
+          <Fragment key={ct.id}>
+            {row(ct, false)}
+            {(byParent.get(ct.id) ?? []).map((child) => row(child, true))}
+          </Fragment>
+        ))}
+      </DataTable>
+      <Pagination {...pagination} noun="class types" />
+    </TableCard>
   );
 }
 
@@ -556,7 +502,7 @@ function ClassTypeDialog({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="ct-difficulty">Difficulty</Label>
+          <Label htmlFor="ct-difficulty">Level</Label>
           <SelectMenu
             id="ct-difficulty"
             value={difficulty}
@@ -617,7 +563,7 @@ function ClassTypeDialog({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={busy}>{ct ? "Save" : "Create"}</Button>
+          <Button type="submit" disabled={busy}>{ct ? "Save" : "Add"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

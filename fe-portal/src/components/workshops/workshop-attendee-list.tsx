@@ -1,20 +1,30 @@
 "use client";
 // Who is coming to a workshop, on the Admin's workshop page and the
-// Instructor's. Drawn as a class's roster is (`schedule/class-roster.tsx`),
-// without check-in: workshops are not checked in.
+// Instructor's. Nothing is marked here: workshops are not checked in.
 
-import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { Loader2 } from "lucide-react";
-import { Avatar, Badge, LoadFailure } from "@/components/ui";
-import { useWorkspace } from "@/lib/workspace-context";
+import { useEffect } from "react";
 import {
-  attendeeLine,
-  fetchWorkshopAttendees,
-  paymentBadge,
-  type WorkshopAttendee,
-  type WorkshopAttendees,
-} from "@/lib/workshop-attendees";
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  LoadFailure,
+  NARROW,
+  PRESSED,
+  RowLink,
+  Section,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  WIDE,
+} from "@/components/ui";
+import { Avatar } from "@/components/ui/avatar";
+import { useList } from "@/lib/use-list";
+import { attendeeLine, fetchWorkshopAttendees, type WorkshopAttendee } from "@/lib/workshop-attendees";
+
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem]";
 
 export function WorkshopAttendeeList({
   role,
@@ -26,34 +36,45 @@ export function WorkshopAttendeeList({
   attendees: WorkshopAttendee[];
 }) {
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="mb-3 text-base font-semibold text-ink">Attendees ({attending})</h2>
+    // Those listed without a place are not attending, so the figure is said and not left to be counted.
+    <Section title="Attendees" aside={<span className="text-sm text-muted">{attending} attending</span>}>
       {attendees.length === 0 ? (
-        <p className="text-sm text-muted">No bookings yet.</p>
+        <EmptyState title="No bookings yet." />
       ) : (
-        <ul className="divide-y divide-border">
-          {attendees.map((a) => {
-            const badge = paymentBadge(a);
-            return (
-              <li key={a.client.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
-                <div className="min-w-0 flex-1">
-                  {role === "admin" ? (
-                    <Link href={`/admin/customers/${a.client.id}`} className="flex items-center wrap-anywhere text-ink hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate">
-                      {a.client.name}
-                    </Link>
-                  ) : (
-                    <span className="block break-words text-ink sm:truncate">{a.client.name}</span>
-                  )}
-                  <div className="break-words text-xs text-muted">{attendeeLine(a)}</div>
-                </div>
-                <Badge tone={badge.tone}>{badge.label}</Badge>
-              </li>
-            );
-          })}
-        </ul>
+        <TableCard>
+          <DataTable label="Attendees">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>Name</ColumnHead>
+              <ColumnHead>Ticket</ColumnHead>
+              <ColumnHead>Payment</ColumnHead>
+            </TableHead>
+            {attendees.map((a) => (
+              <TableRow
+                key={a.client.id}
+                columns={COLUMNS}
+                className={role === "admin" ? `${PRESSED} items-center` : "items-center"}
+              >
+                <Cell className="flex items-center gap-3">
+                  <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
+                  <div className="min-w-0">
+                    {role === "admin" ? (
+                      <RowLink href={`/admin/customers/${a.client.id}`}>{a.client.name}</RowLink>
+                    ) : (
+                      <p className="font-semibold">{a.client.name}</p>
+                    )}
+                    <p className={`${NARROW} text-xs text-muted`}>{attendeeLine(a)}</p>
+                  </div>
+                </Cell>
+                <Cell className={WIDE}>{attendeeLine(a)}</Cell>
+                <Cell>
+                  <StatusTag status={a.payment} />
+                </Cell>
+              </TableRow>
+            ))}
+          </DataTable>
+        </TableCard>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -66,36 +87,27 @@ export function AdminWorkshopAttendees({
   /** Called once the list, or its failure, has taken its place and moved what is below it. */
   onShown?: () => void;
 }) {
-  const { api } = useWorkspace();
-  const [data, setData] = useState<WorkshopAttendees | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data, failed, reload } = useList(
+    `workshop-attendees-${workshopId}`,
+    (api) => fetchWorkshopAttendees(api, "admin", workshopId),
+    { scope: "workshop-attendees" },
+  );
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    try {
-      setData(await fetchWorkshopAttendees(api, "admin", workshopId));
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
-  }, [api, workshopId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const shown = failed || data !== null;
+  const shown = failed !== null || data !== null;
   useEffect(() => {
     if (shown) onShown?.();
   }, [shown, onShown]);
 
-  if (failed) return <LoadFailure what="who is coming" onRetry={load} />;
-  if (!data) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading attendees…
-      </p>
-    );
-  }
-  return <WorkshopAttendeeList role="admin" attending={data.attending} attendees={data.attendees} />;
+  if (data) return <WorkshopAttendeeList role="admin" attending={data.attending} attendees={data.attendees} />;
+  return (
+    <Section title="Attendees">
+      {failed ? (
+        <TableCard>
+          <LoadFailure what="who is coming" onRetry={reload} />
+        </TableCard>
+      ) : (
+        <ContentLoading label="Loading the attendees" className="min-h-24" />
+      )}
+    </Section>
+  );
 }

@@ -1,7 +1,8 @@
 // Wire shape for the admin PT-request triage queue.
 // Mirrors be/src/routes/portal/pt-request-routes.ts `ptRequestJson()`.
-import { formatShortDay } from "./formatters";
+import { formatShortDateTime, formatShortDay } from "./formatters";
 import { sessionTypeLabel } from "./pt-manual";
+import type { StatusKey } from "./status";
 
 export type PtStatus =
   | "pending"
@@ -168,15 +169,8 @@ export const PT_FILTER_LABEL: Record<PtFilter, string> = {
   all: "All",
 };
 
-export const PT_STATUS_TONE: Record<PtStatus, "accent" | "sage" | "error"> = {
-  pending: "accent",
-  scheduled: "sage",
-  cancelled_before_scheduled: "error",
-  cancelled_after_scheduled: "error",
-  attended: "sage",
-};
-
-export const PT_STATUS_SHORT: Record<PtStatus, string> = {
+/** The request's state in `lib/status.ts`, its word and colour. */
+export const PT_STATUS: Record<PtStatus, StatusKey> = {
   pending: "pending",
   scheduled: "scheduled",
   cancelled_before_scheduled: "cancelled",
@@ -184,27 +178,13 @@ export const PT_STATUS_SHORT: Record<PtStatus, string> = {
   attended: "attended",
 };
 
-export const PT_STATUS_LABEL: Record<PtStatus, string> = {
-  pending: "pending",
-  scheduled: "scheduled",
-  // A PT request holds sessions, not money — what comes back is the session, and
-  // "refunded" is kept for money going back through Stripe.
-  cancelled_before_scheduled: "cancelled (session returned)",
-  cancelled_after_scheduled: "cancelled",
-  attended: "attended",
-};
-
-export function ptStatusLabel(r: ApiPtRequest): string {
-  if (r.status === "cancelled_after_scheduled") {
-    if (r.refund_outcome === "session_returned") return "cancelled (session returned)";
-    if (r.refund_outcome === "forfeited") return "cancelled (forfeited)";
-  }
-  return PT_STATUS_LABEL[r.status];
-}
-
-export function ptRefundLabel(outcome: PtRefundOutcome): string | null {
-  if (outcome === "session_returned") return "session returned";
-  if (outcome === "forfeited") return "session forfeited";
+/**
+ * What a cancel did with the session held, or null. A PT request holds
+ * sessions, not money: "refunded" is kept for money going back through Stripe.
+ */
+export function ptSessionOutcome(r: Pick<ApiPtRequest, "status" | "refund_outcome">): string | null {
+  if (r.refund_outcome === "forfeited") return "Forfeited";
+  if (r.refund_outcome === "session_returned" || r.status === "cancelled_before_scheduled") return "Returned";
   return null;
 }
 
@@ -225,37 +205,45 @@ export function ptInFilter(r: ApiPtRequest, f: PtFilter): boolean {
   return r.status === f;
 }
 
-/**
- * The queue row's line under the member's name. A manual session had
- * no request from the member — no proposed slots, class type or message — so
- * it reads "Manual" and names who and where it was put on instead.
- */
-export function ptRequestSummary(timezone: string, r: ApiPtRequest): string {
-  const type = sessionTypeLabel(r.session_type);
-  if (r.origin === "portal") {
-    return [
-      type,
-      "Manual",
-      r.co_client?.name ? `partner: ${r.co_client.name}` : null,
-      r.session?.instructor_name,
-      r.session?.room_name,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  const first = r.slots[0];
-  const more = r.slots.length - 1;
-  return (
-    `${type} · ${ptClassTypeName(r.class_type)}` +
-    (first ? ` · ${ptSlotLabel(timezone, first)}` : "") +
-    (more > 0 ? ` +${more} more` : "") +
-    (r.session_type === "2on1" && !r.co_client?.clientId ? " · partner: needs account" : "") +
-    (r.bound_instructor ? ` · with ${r.bound_instructor.name}` : "")
-  );
+/** Who the second person of a 2-on-1 is, and whether they still need an account; null on a 1-on-1. */
+function ptPartnerWords(r: Pick<ApiPtRequest, "session_type" | "co_client">): string | null {
+  if (r.session_type !== "2on1") return null;
+  const name = r.co_client?.name ?? r.co_client?.email;
+  if (!r.co_client?.clientId) return name ? `Partner ${name} needs an account` : "Partner needs an account";
+  return name ? `Partner ${name}` : null;
 }
 
-export function ptPartnerDisplay(r: ApiPtRequest): string {
-  if (!r.co_client) return "—";
+/**
+ * A request as its row says it: what was asked for, when, and who with. The
+ * time is the session's once there is one, and the first proposed slot before.
+ * A manual session had no request from the member (no proposed slots, class type
+ * or message), so it reads "manual" and names who and where it was put on.
+ */
+export function ptRequestSummary(
+  timezone: string,
+  r: Pick<ApiPtRequest, "origin" | "session_type" | "class_type" | "slots" | "co_client" | "bound_instructor" | "session">,
+): { what: string; when: string | null; who: string | null } {
+  const manual = r.origin === "portal";
+  const first = r.slots[0];
+  const more = r.slots.length - 1;
+  const instructor = r.session?.instructor_name ?? r.bound_instructor?.name;
+  return {
+    what: `${sessionTypeLabel(r.session_type)}, ${manual ? "manual" : ptClassTypeName(r.class_type)}`,
+    when: r.session
+      ? formatShortDateTime(timezone, r.session.starts_at)
+      : first
+        ? `${ptSlotLabel(timezone, first)}${more > 0 ? ` and ${more} more` : ""}`
+        : null,
+    who:
+      [ptPartnerWords(r), instructor && `with ${instructor}`, r.session?.room_name]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/^with/, "With") || null,
+  };
+}
+
+export function ptPartnerDisplay(r: Pick<ApiPtRequest, "co_client">): string {
+  if (!r.co_client) return "–";
   if (r.co_client.clientId) return r.co_client.name ?? "Existing member";
-  return [r.co_client.name, r.co_client.email].filter(Boolean).join(" · ") || "—";
+  return [r.co_client.name, r.co_client.email].filter(Boolean).join(", ") || "–";
 }

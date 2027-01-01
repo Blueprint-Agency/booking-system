@@ -10,6 +10,7 @@ import {
   rowKey,
   type ClassPassBooking,
 } from "./classpass-bookings";
+import { STATUS } from "./status";
 
 const NOW = Date.parse("2026-12-20T02:00:00Z"); // 10:00 on the 20th in Singapore
 const TZ = "Asia/Singapore";
@@ -38,6 +39,12 @@ const booking = (over: Partial<ClassPassBooking> & { starts_at?: string } = {}):
   };
 };
 
+/** A row's status as staff read it: its word, its colour and what is under it. */
+const shown = (b: ClassPassBooking) => {
+  const { status, detail } = bookingStatus(b, NOW);
+  return { ...STATUS[status], detail };
+};
+
 test("CPS-122 a ClassPass booking is New only while live, unconfirmed and on a class that hasn't ended", () => {
   assert.equal(isNew(booking(), NOW), true);
   assert.equal(isNew(booking({ confirmed_at: "2026-12-19T01:00:00Z" }), NOW), false);
@@ -46,11 +53,12 @@ test("CPS-122 a ClassPass booking is New only while live, unconfirmed and on a c
 });
 
 test("CPS-122 each ClassPass booking row reads its status in words, checked in and cancelled before New", () => {
-  assert.deepEqual(bookingStatus(booking(), NOW), { label: "New", tone: "accent" });
-  assert.equal(bookingStatus(booking({ confirmed_at: "2026-12-19T01:00:00Z" }), NOW).label, "Confirmed");
-  assert.equal(bookingStatus(booking({ state: "cancelled" }), NOW).label, "Cancelled");
-  assert.equal(bookingStatus(booking({ check_in_state: "attended" }), NOW).label, "Attended");
-  assert.equal(bookingStatus(booking({ check_in_state: "no_show", starts_at: "2026-12-19T10:00:00Z" }), NOW).label, "No-show");
+  assert.deepEqual(shown(booking()), { label: "New", tone: "amber", detail: null });
+  assert.deepEqual(shown(booking({ confirmed_at: "2026-12-19T01:00:00Z" })), { label: "Confirmed", tone: "green", detail: null });
+  assert.equal(shown(booking({ confirmed_at: "2026-12-19T01:00:00Z", confirmed_by: "Placeholder Admin" })).detail, "By Placeholder Admin");
+  assert.deepEqual(shown(booking({ state: "cancelled" })), { label: "Cancelled", tone: "red", detail: null });
+  assert.deepEqual(shown(booking({ check_in_state: "attended" })), { label: "Attended", tone: "green", detail: null });
+  assert.equal(shown(booking({ check_in_state: "no_show", starts_at: "2026-12-19T10:00:00Z" })).label, "No-show");
 });
 
 test("CPS-122 the list is grouped by the class's day on the studio's clock, Today and Tomorrow by name", () => {
@@ -89,15 +97,15 @@ const waitlisted = (
   });
 
 test("CPS-146 a ClassPass member waitlisted on a full class reads as waitlisted with their place in line, or how their place ended", () => {
-  assert.deepEqual(bookingStatus(waitlisted("waiting", 2), NOW), {
-    label: "Waitlisted · class full",
-    tone: "warning",
-    detail: "#2 in line",
+  assert.deepEqual(shown(waitlisted("waiting", 2)), {
+    label: "Waitlisted",
+    tone: "amber",
+    detail: "Class full, #2 in line",
   });
-  assert.equal(bookingStatus(waitlisted("waiting"), NOW).detail, null);
-  assert.equal(bookingStatus(waitlisted("expired"), NOW).label, "Didn’t get a seat");
-  assert.equal(bookingStatus(waitlisted("removed"), NOW).label, "Removed from waitlist");
-  assert.equal(bookingStatus(waitlisted("withdrawn"), NOW).label, "Cancelled");
+  assert.equal(shown(waitlisted("waiting")).detail, "Class full");
+  assert.deepEqual(shown(waitlisted("expired")), { label: "Didn’t get a seat", tone: "grey", detail: null });
+  assert.deepEqual(shown(waitlisted("removed")), { label: "Removed from waitlist", tone: "grey", detail: null });
+  assert.equal(shown(waitlisted("withdrawn")).label, "Cancelled");
 });
 
 test("CPS-147 a waitlisted ClassPass member is never New, never counted as new, and keyed apart from bookings", () => {

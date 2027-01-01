@@ -17,7 +17,7 @@ export interface FormSectionProps {
 export function FormSection({ title, aside, children, className }: FormSectionProps) {
   const fields = children != null;
   return (
-    <section className={cn("@container rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5", className)}>
+    <section className={cn("@container rounded-xl border border-border bg-card p-4 sm:p-5", className)}>
       <div className={cn("grid gap-x-10 gap-y-4", fields && "@[760px]:grid-cols-[14rem_minmax(0,1fr)]")}>
         <header
           className={cn(

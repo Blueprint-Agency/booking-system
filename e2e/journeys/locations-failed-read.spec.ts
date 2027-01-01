@@ -98,20 +98,21 @@ test('LOC-20 when the admin locations read fails, Manage locations says so and o
     await expect(manage.getByRole('button', { name: /Try loading .* again/ })).toBeVisible()
     // Add stays; nothing that changes an existing location is offered.
     await expect(manage.getByRole('button', { name: 'Add location' })).toBeVisible()
-    await expect(manage.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
-    await expect(manage.getByRole('button', { name: 'Archive', exact: true })).toHaveCount(0)
-    await expect(manage.getByRole('button', { name: 'Restore', exact: true })).toHaveCount(0)
+    await expect(manage.getByRole('button', { name: /^Edit\b/ })).toHaveCount(0)
+    await expect(manage.getByRole('button', { name: /^Archive\b/ })).toHaveCount(0)
+    await expect(manage.getByRole('button', { name: /^Restore\b/ })).toHaveCount(0)
     expect(failedReads, 'the journey served the 500 to the full read').toBeGreaterThan(0)
     expect(updates, 'no update request left the browser').toEqual([])
 
     // The read recovers; Try again brings the full list in and editing works.
     failing = false
     await manage.getByRole('button', { name: /Try loading .* again/ }).click()
-    await expect(manage.getByRole('button', { name: 'Edit', exact: true }).first()).toBeVisible()
+    const edit = manage.getByRole('button', { name: `Edit ${site.locationName}`, exact: true })
+    await expect(edit).toBeVisible()
     await expect(manage.getByRole('alert')).toHaveCount(0)
 
     const renamed = `${site.locationName} (renamed)`
-    await manage.getByRole('button', { name: 'Edit', exact: true }).first().click()
+    await edit.click()
     const form = page.getByRole('dialog').filter({ hasText: 'Edit location' })
     await expect(form.getByLabel('Phone number')).toHaveValue(phone)
     await expect(form.getByLabel('Google Maps link')).toHaveValue(gmapsUrl)

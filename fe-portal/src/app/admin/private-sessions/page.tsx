@@ -1,28 +1,29 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Pencil, Archive, Save, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import {
+  ActionsHead,
   Button,
-  CardGrid,
+  Cell,
+  ColumnHead,
   FormSection,
-  PageHeader,
-  Badge,
-  EmptyState,
   Input,
   Label,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  Pagination,
-  usePaged,
+  LoadFailure,
+  PageHeader,
+  TableCard,
+  TableHead,
+  TableRow,
 } from "@/components/ui";
 import { PtPackageDialog } from "@/components/packages/pt-package-dialog";
-import { EntityBadge, EntityFilter } from "@/components/packages/entity-filter";
-import { filterByEntity, packageEntityFromApi } from "@/lib/entities";
-import { useEntities } from "@/lib/use-entities";
+import { showsEntity, useEntityFilter } from "@/components/packages/entity-filter";
+import { FOLDED, ROOMY, StagedActions, StagedList } from "@/components/packages/staged-list";
+import { usePackageStages } from "@/components/packages/use-package-stages";
+import { packageEntityFromApi } from "@/lib/entities";
 import { formatSgd } from "@/lib/formatters";
+import { useBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
@@ -33,6 +34,8 @@ import {
   promotionToApiPayload,
   type ApiPromotion,
 } from "@/lib/promotions";
+
+const PATH = "/portal/admin/pt-packages";
 
 interface ApiPtPackage {
   id: string;
@@ -68,279 +71,118 @@ function fromApi(r: ApiPtPackage): PtPackage {
   };
 }
 
+const format = (pkg: PtPackage) => (pkg.sessionType === "1on1" ? "1-on-1" : "2-on-1");
+const sessions = (pkg: PtPackage) => `${pkg.numSessions} ${pkg.numSessions === 1 ? "session" : "sessions"}`;
+
+const NARROWER = "@[640px]:grid-cols-[minmax(0,1fr)_6rem_var(--actions)]";
+const COLUMNS = cn(NARROWER, "@[900px]:grid-cols-[minmax(0,1fr)_5rem_4rem_7rem_6rem_var(--actions)]");
+const WITH_ENTITY = cn(NARROWER, "@[900px]:grid-cols-[minmax(0,1fr)_4.5rem_4rem_6.5rem_6.5rem_6rem_var(--actions)]");
+const HEAD = "hidden @[900px]:flex";
+
 export default function PrivateSessionsPage() {
   const { api } = useWorkspace();
-  const [packages, setPackages] = useState<PtPackage[]>([]);
-  const [advance, setAdvance] = useState<number>(30);
-  const [draftAdvance, setDraftAdvance] = useState<number>(30);
-  // The earliest a member may propose, in days after today (3 by default).
-  const [minAdvance, setMinAdvance] = useState<number>(3);
-  const [draftMinAdvance, setDraftMinAdvance] = useState<number>(3);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [savingConfig, setSavingConfig] = useState(false);
+  const list = useList(
+    "pt-packages",
+    async (api) => (await api.get<{ pt_packages: ApiPtPackage[] }>(PATH)).pt_packages.map(fromApi),
+    { scope: "pt-packages" },
+  );
   const [dialog, setDialog] = useState<
     { kind: "create" } | { kind: "edit"; pkg: PtPackage } | null
   >(null);
-  const [view, setView] = useState<"active" | "archived">("active");
-  // The studio's Entities: for the filter, which is hidden at one. "" is every Entity.
-  const { entities, reload: reloadEntities } = useEntities();
-  const [entityFilter, setEntityFilter] = useState("");
-
-  // `loading` starts true and is never set again: a reload after a save refreshes
-  // the list in place, so the pager keeps the page the admin was on.
-  const load = useCallback(async () => {
-    if (!api) return;
-    setError(null);
-    try {
-      const [pkgs, policy] = await Promise.all([
-        api.get<{ pt_packages: ApiPtPackage[] }>("/portal/admin/pt-packages"),
-        api.get<{
-          pt_booking_config: { book_in_advance_days: number; min_book_in_advance_days: number };
-        }>("/portal/admin/policy"),
-      ]);
-      setPackages(pkgs.pt_packages.map(fromApi));
-      setAdvance(policy.pt_booking_config.book_in_advance_days);
-      setDraftAdvance(policy.pt_booking_config.book_in_advance_days);
-      setMinAdvance(policy.pt_booking_config.min_book_in_advance_days);
-      setDraftMinAdvance(policy.pt_booking_config.min_book_in_advance_days);
-    } catch (err) {
-      setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const configDirty = draftAdvance !== advance || draftMinAdvance !== minAdvance;
-  const shown = filterByEntity(packages, entityFilter);
-  const active = shown.filter((p) => p.status === "active");
-  const archived = shown.filter((p) => p.status === "archived");
+  const entity = useEntityFilter();
+  const { archive, restore, remove } = usePackageStages(PATH, list);
 
   async function handleSavePackage(pkg: PtPackage) {
     if (!api) return;
-    const isEdit = packages.some((p) => p.id === pkg.id);
+    const payload = {
+      name: pkg.name,
+      entity_id: pkg.entityId,
+      num_sessions: pkg.numSessions,
+      validity_days: pkg.validityDays,
+      instructor_bound: pkg.instructorBound,
+      price_sgd: String(pkg.priceSgd),
+      promotions: pkg.promotions.map(promotionToApiPayload),
+    };
     try {
-      const promosPayload = pkg.promotions.map(promotionToApiPayload);
-      if (isEdit) {
-        await api.patch(`/portal/admin/pt-packages/${pkg.id}`, {
-          name: pkg.name,
-          entity_id: pkg.entityId,
-          num_sessions: pkg.numSessions,
-          validity_days: pkg.validityDays,
-          instructor_bound: pkg.instructorBound,
-          price_sgd: String(pkg.priceSgd),
-          promotions: promosPayload,
-        });
+      if (dialog?.kind === "edit") {
+        await api.patch(`${PATH}/${pkg.id}`, payload);
       } else {
-        await api.post("/portal/admin/pt-packages", {
-          name: pkg.name,
-          entity_id: pkg.entityId,
-          session_type: pkg.sessionType,
-          num_sessions: pkg.numSessions,
-          validity_days: pkg.validityDays,
-          instructor_bound: pkg.instructorBound,
-          is_trial: pkg.isTrial,
-          price_sgd: String(pkg.priceSgd),
-          promotions: promosPayload,
-        });
+        await api.post(PATH, { ...payload, session_type: pkg.sessionType, is_trial: pkg.isTrial });
       }
       setDialog(null);
-      reloadEntities();
-      await load();
-      toast.success("PT package saved.");
+      entity.reload();
+      await list.reload();
+      toast.success("Package saved.");
     } catch (err) {
       toast.error(refusalMessage(err, err instanceof ApiError ? `Save failed (HTTP ${err.status}).` : "Save failed."));
     }
   }
 
-  async function archive(pkg: PtPackage) {
-    if (!api) return;
-    try {
-      await api.post(`/portal/admin/pt-packages/${pkg.id}/archive`);
-      await load();
-      toast.success("PT package archived.");
-    } catch (err) {
-      toast.error(err instanceof ApiError ? `Archive failed (HTTP ${err.status}).` : "Archive failed.");
-    }
-  }
-
-  async function unarchive(pkg: PtPackage) {
-    if (!api) return;
-    try {
-      await api.post(`/portal/admin/pt-packages/${pkg.id}/unarchive`);
-      await load();
-      toast.success("PT package restored.");
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Unarchive failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Unarchive failed.");
-      }
-    }
-  }
-
-  async function handleDelete(pkg: PtPackage) {
-    if (!api) return;
-    if (!window.confirm("Delete this PT package? It will be removed from the UI and cannot be restored.")) {
-      return;
-    }
-    try {
-      await api.del(`/portal/admin/pt-packages/${pkg.id}`);
-      setPackages((prev) => prev.filter((p) => p.id !== pkg.id));
-      toast.success("PT package deleted.");
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Delete failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Delete failed.");
-      }
-    }
-  }
-
-  async function handleSaveConfig(e: React.FormEvent) {
-    e.preventDefault();
-    if (!api) return;
-    const problem = ptBookingWindowProblem(draftMinAdvance, draftAdvance);
-    if (problem) {
-      toast.error(problem);
-      return;
-    }
-    setSavingConfig(true);
-    try {
-      await api.patch("/portal/admin/policy/pt", {
-        book_in_advance_days: draftAdvance,
-        min_book_in_advance_days: draftMinAdvance,
-      });
-      setAdvance(draftAdvance);
-      setMinAdvance(draftMinAdvance);
-      toast.success("Booking config saved.");
-    } catch (err) {
-      toast.error(
-        err instanceof ApiError
-          ? (err.body as { error?: string } | null)?.error === "min_book_in_advance_after_max"
-            ? "The minimum can't be more days ahead than the maximum."
-            : `Save failed (HTTP ${err.status}).`
-          : "Save failed.",
-      );
-    } finally {
-      setSavingConfig(false);
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <LoadFailure
-        what="the private session packages"
-        onRetry={load}
-        className="rounded-xl border border-border bg-card"
-      />
-    );
-  }
+  const withEntity = showsEntity(entity.entities, list.data);
+  const columns = withEntity ? WITH_ENTITY : COLUMNS;
 
   return (
-    <div className="space-y-8">
+    <div>
       <PageHeader
-        title="Private Sessions"
-        actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
-            <Plus className="h-4 w-4" /> Add package
-          </Button>
-        }
+        title="Private sessions"
+        actions={<Button onClick={() => setDialog({ kind: "create" })}>Add package</Button>}
       />
 
-      <form onSubmit={handleSaveConfig}>
-        <FormSection title="Booking window">
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="min-advance">Book in advance, at least (days)</Label>
-              <Input
-                id="min-advance"
-                type="number"
-                min={1}
-                max={365}
-                value={draftMinAdvance}
-                onChange={(e) => setDraftMinAdvance(Number(e.target.value))}
-                className="w-32"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="advance">Book in advance, at most (days)</Label>
-              <Input
-                id="advance"
-                type="number"
-                min={1}
-                max={365}
-                value={draftAdvance}
-                onChange={(e) => setDraftAdvance(Number(e.target.value))}
-                className="w-32"
-              />
-            </div>
-            <Button type="submit" className="ml-auto" disabled={!configDirty || savingConfig}>
-              {savingConfig ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Saving…
-                </>
-              ) : (
-                <>
-                  <Save className="h-4 w-4" /> Save
-                </>
-              )}
-            </Button>
-          </div>
-        </FormSection>
-      </form>
+      <BookingWindow />
 
-      <section>
-        <h2 className="mb-3 text-base font-semibold text-ink">Packages</h2>
-        {packages.length === 0 ? (
-          <EmptyState title="No PT packages yet" />
-        ) : (
-          <div>
-            <EntityFilter entities={entities} value={entityFilter} onChange={setEntityFilter} />
-            {packages.length > 0 && (
-              <Tabs value={view} onValueChange={(v) => setView(v as "active" | "archived")} className="mb-6">
-                <TabsList>
-                  <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
-                  <TabsTrigger value="archived">Archived ({archived.length})</TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
-            {view === "active" && (
-              <PackageGroup
-                packages={active}
-                onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                onArchive={archive}
-              />
-            )}
-            {view === "archived" &&
-              (archived.length === 0 ? (
-                <EmptyState title="No archived PT packages" />
-              ) : (
-                <PackageGroup
-                  packages={archived}
-                  onEdit={(pkg) => setDialog({ kind: "edit", pkg })}
-                  onArchive={archive}
-                  onUnarchive={unarchive}
-                  onDelete={handleDelete}
-                  archived
-                />
-              ))}
-          </div>
+      <StagedList label="Private session packages" noun="packages" list={list} entity={entity}>
+        {(packages) => (
+          <>
+            <TableHead columns={columns}>
+              <ColumnHead>Package</ColumnHead>
+              <ColumnHead className={HEAD}>Format</ColumnHead>
+              <ColumnHead end className={HEAD}>
+                Sessions
+              </ColumnHead>
+              <ColumnHead className={cn(HEAD, "pl-4")}>Valid for</ColumnHead>
+              {withEntity && <ColumnHead className={HEAD}>Entity</ColumnHead>}
+              <ColumnHead end>Price</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {packages.map((pkg) => {
+              const bound = pkg.instructorBound && (pkg.isTrial ? "bound to one instructor" : "Bound to one instructor");
+              const notes = [pkg.isTrial && "Trial", bound].filter(Boolean);
+              return (
+                <TableRow key={pkg.id} columns={columns}>
+                  <Cell>
+                    <p className="font-semibold">{pkg.name}</p>
+                    <div className="text-xs text-muted">
+                      {notes.length > 0 && <p>{notes.join(", ")}</p>}
+                      <p className={FOLDED}>
+                        {[format(pkg), sessions(pkg), `valid for ${pkg.validityDays} days`, withEntity && pkg.entityName]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </p>
+                    </div>
+                  </Cell>
+                  <Cell className={ROOMY}>{format(pkg)}</Cell>
+                  <Cell end className={ROOMY}>
+                    {pkg.numSessions}
+                  </Cell>
+                  <Cell className={cn(ROOMY, "pl-4")}>{pkg.validityDays} days</Cell>
+                  {withEntity && <Cell className={ROOMY}>{pkg.entityName ?? "–"}</Cell>}
+                  <Cell end className="whitespace-nowrap font-semibold">
+                    {formatSgd(pkg.priceSgd)}
+                  </Cell>
+                  <StagedActions
+                    name={pkg.name}
+                    status={pkg.status}
+                    onEdit={() => setDialog({ kind: "edit", pkg })}
+                    onArchive={() => archive(pkg)}
+                    onRestore={() => restore(pkg)}
+                    onDelete={pkg.status === "archived" ? () => remove(pkg) : undefined}
+                  />
+                </TableRow>
+              );
+            })}
+          </>
         )}
-      </section>
+      </StagedList>
 
       {dialog && (
         <PtPackageDialog
@@ -353,82 +195,95 @@ export default function PrivateSessionsPage() {
   );
 }
 
-function PackageGroup({
-  packages,
-  onEdit,
-  onArchive,
-  onUnarchive,
-  onDelete,
-  archived,
-}: {
-  packages: PtPackage[];
-  onEdit: (pkg: PtPackage) => void;
-  onArchive: (pkg: PtPackage) => void;
-  onUnarchive?: (pkg: PtPackage) => void;
-  onDelete?: (pkg: PtPackage) => void;
-  archived?: boolean;
-}) {
-  const { visible, pagination } = usePaged(packages);
-  if (packages.length === 0) return null;
-  return (
-    <div>
-      <CardGrid>
-        {visible.map((pkg) => (
-          <div
-            key={pkg.id}
-            className={`flex flex-col rounded-xl border border-border bg-card p-4 shadow-soft transition sm:p-5 ${
-              archived ? "opacity-90" : "hover:border-accent/40"
-            }`}
-          >
-            <div className="mb-2 flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="break-words text-base font-semibold text-ink sm:truncate">{pkg.name}</h3>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {pkg.isTrial && <Badge tone="accent">Trial</Badge>}
-                  <EntityBadge name={pkg.entityName} />
-                  <Badge tone={pkg.sessionType === "1on1" ? "accent" : "cyan"}>
-                    {pkg.sessionType === "1on1" ? "1-on-1" : "2-on-1"}
-                  </Badge>
-                  <Badge tone="neutral">{pkg.numSessions} sessions</Badge>
-                  <Badge tone="neutral">{pkg.validityDays}-day validity</Badge>
-                  {/* Only shown when on — an open package is the norm and needs
-                      no badge saying it is ordinary. */}
-                  {pkg.instructorBound && <Badge tone="accent">Instructor-bound</Badge>}
-                </div>
-              </div>
-            </div>
-            <div className="mb-3 text-title font-semibold tabular-nums text-ink">
-              {formatSgd(pkg.priceSgd)}
-            </div>
-            <div className="mt-auto flex flex-wrap justify-end gap-1">
-              <Button size="sm" variant="ghost" onClick={() => onEdit(pkg)}>
-                <Pencil className="h-3.5 w-3.5" /> Edit
-              </Button>
-              {pkg.status === "active" && (
-                <Button size="sm" variant="ghost" onClick={() => onArchive(pkg)}>
-                  <Archive className="h-3.5 w-3.5" /> Archive
-                </Button>
-              )}
-              {pkg.status === "archived" && onUnarchive && (
-                <Button size="sm" variant="ghost" onClick={() => onUnarchive(pkg)}>
-                  <RotateCcw className="h-3.5 w-3.5" /> Unarchive
-                </Button>
-              )}
-              {pkg.status === "archived" && onDelete && (
-                <Button size="sm" variant="ghost" onClick={() => onDelete(pkg)}>
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </Button>
-              )}
-            </div>
-          </div>
-        ))}
-      </CardGrid>
-      {/* A card grid has no card of its own to sit in, so the footer is its own. */}
-      <Pagination
-        {...pagination}
-        noun="PT packages"
-        className="mt-3 rounded-xl border border-border bg-card shadow-soft"
+interface Window {
+  book_in_advance_days: number;
+  min_book_in_advance_days: number;
+}
+
+/** How far ahead a member may ask for a private session. Read apart from the packages, so a change to one never resets what is typed here. */
+function BookingWindow() {
+  const { api } = useWorkspace();
+  const { data, failed, reload, setData } = useList(
+    "pt-booking-window",
+    async (api) => (await api.get<{ pt_booking_config: Window }>("/portal/admin/policy")).pt_booking_config,
+    { scope: "pt-booking-window" },
+  );
+  // What was typed; null while it is as stored.
+  const [typed, setTyped] = useState<Window | null>(null);
+  const [saving, run] = useBusy();
+
+  const draft = typed ?? data;
+  const dirty =
+    !!typed &&
+    !!data &&
+    (typed.book_in_advance_days !== data.book_in_advance_days ||
+      typed.min_book_in_advance_days !== data.min_book_in_advance_days);
+
+  async function save() {
+    if (!api || !typed) return;
+    const problem = ptBookingWindowProblem(typed.min_book_in_advance_days, typed.book_in_advance_days);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    try {
+      await api.patch("/portal/admin/policy/pt", typed);
+      setData(typed);
+      toast.success("Booking window saved.");
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? (err.body as { error?: string } | null)?.error === "min_book_in_advance_after_max"
+            ? "The minimum can't be more days ahead than the maximum."
+            : `Save failed (HTTP ${err.status}).`
+          : "Save failed.",
+      );
+    }
+  }
+
+  if (failed && !data) {
+    return (
+      <div className="mb-3">
+        <TableCard>
+          <LoadFailure what="the booking window" onRetry={reload} />
+        </TableCard>
+      </div>
+    );
+  }
+
+  const field = (id: string, label: string, key: keyof Window) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type="number"
+        min={1}
+        max={365}
+        disabled={!draft || saving}
+        value={draft?.[key] ?? ""}
+        onChange={(e) => draft && setTyped({ ...draft, [key]: Number(e.target.value) })}
+        className="w-32"
       />
     </div>
+  );
+
+  return (
+    <form
+      className="mb-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(save);
+      }}
+    >
+      <FormSection title="Booking window">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          {field("min-advance", "Book in advance, at least (days)", "min_book_in_advance_days")}
+          {field("advance", "Book in advance, at most (days)", "book_in_advance_days")}
+          <Button type="submit" variant="secondary" className="ml-auto" disabled={!dirty || saving}>
+            {saving ? "Saving…" : "Save booking window"}
+          </Button>
+        </div>
+      </FormSection>
+    </form>
   );
 }

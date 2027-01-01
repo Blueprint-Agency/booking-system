@@ -1,15 +1,14 @@
 "use client";
 import { use, useState } from "react";
-import { Ban } from "lucide-react";
 import { Button } from "@/components/ui";
 import { SeatStats, Stat } from "@/components/schedule/seat-stats";
 import {
   DetailField,
   DetailSection,
-  DifficultyBadge,
+  DIFFICULTY_LABEL,
   ErrorDetail,
   LoadingDetail,
-  StateBadge,
+  stateLabel,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { SessionPage } from "@/components/schedule/session-page";
@@ -53,8 +52,8 @@ export default function InstructorClassPage({ params }: { params: Promise<{ id: 
     describeError: classError,
   });
 
-  if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
-  if (error || !data) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
+  if (firstLoad) return <LoadingDetail back={BACK} title="Class" />;
+  if (error || !data) return <ErrorDetail back={BACK} title="Class" message={error ?? "Class not found."} />;
   return <ClassPage data={data} stale={stale} onChanged={changed} />;
 }
 
@@ -109,22 +108,17 @@ function ClassPage({
                   onClick={() => setCancelOpen(true)}
                   className="text-error hover:text-error"
                 >
-                  <Ban className="h-4 w-4" />
                   Cancel class
                 </Button>
               )
             }
           >
-            <DetailField label="Status">
-              <StateBadge state={state} />
-            </DetailField>
+            <DetailField label="Status" value={stateLabel(state)} />
             <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
             <DetailField label="Time" value={time} />
-            <DetailField label="Location" value={data.location?.name ?? "—"} />
-            <DetailField label="Room" value={data.room?.name ?? "—"} />
-            <DetailField label="Difficulty">
-              <DifficultyBadge difficulty={data.difficulty} />
-            </DetailField>
+            <DetailField label="Location" value={data.location?.name ?? "–"} />
+            <DetailField label="Room" value={data.room?.name ?? "–"} />
+            <DetailField label="Difficulty" value={DIFFICULTY_LABEL[data.difficulty]} />
             <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
           </DetailSection>
           <div className="grid grid-cols-2 gap-3 max-[259px]:grid-cols-1 lg:grid-cols-4">

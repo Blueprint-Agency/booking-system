@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Label, Notice } from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import {
   isGiftRefund,
   refundEffects,
@@ -60,7 +60,7 @@ export function RefundDialog({
   const effects = refundEffects(facts);
   const [splitHead, splitDetail] = splitPaymentLines(paymentCount);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
   return (
     <Dialog
       open
@@ -71,15 +71,9 @@ export function RefundDialog({
     >
       <form
         className="space-y-4"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          if (!reason.trim() || busy) return;
-          setBusy(true);
-          try {
-            await onConfirm(reason.trim());
-          } finally {
-            setBusy(false);
-          }
+          if (reason.trim()) void run(() => onConfirm(reason.trim()));
         }}
       >
         <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
@@ -88,26 +82,20 @@ export function RefundDialog({
           ))}
         </ul>
         {paymentCount > 1 && (
-          <div className="flex items-start gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
-            <div>
-              <div className="font-medium text-ink">{splitHead}</div>
-              <div className="text-xs text-muted">{splitDetail}</div>
-            </div>
-          </div>
+          <Notice tone="amber">
+            <p className="font-medium">{splitHead}</p>
+            <p className="text-xs">{splitDetail}</p>
+          </Notice>
         )}
         {notice && (
-          <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
-            <div>
-              <div className="font-medium text-ink">{notice}</div>
-              <div className="text-xs text-muted">
-                The studio does not normally {gift ? "take back" : "refund"} a{" "}
-                {facts.kind === "workshop" ? "workshop" : "package"} once a class on it has been
-                used. You can still do it — say why below.
-              </div>
-            </div>
-          </div>
+          <Notice tone="amber">
+            <p className="font-medium">{notice}</p>
+            <p className="text-xs">
+              The studio does not normally {gift ? "take back" : "refund"} a{" "}
+              {facts.kind === "workshop" ? "workshop" : "package"} once a class on it has been
+              used. You can still do it: say why below.
+            </p>
+          </Notice>
         )}
         <div className="space-y-1.5">
           <Label htmlFor="refund-reason">Reason (required)</Label>
@@ -128,10 +116,9 @@ export function RefundDialog({
           </Button>
           <Button
             type="submit"
+            variant="danger"
             disabled={!reason.trim() || busy}
-            className="bg-error text-white hover:bg-error/90"
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             {isUnfinished ? "Refund and close" : gift ? "Take back gift" : `Refund S$${facts.amountSgd}`}
           </Button>
         </DialogFooter>

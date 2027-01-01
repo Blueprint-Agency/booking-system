@@ -70,10 +70,10 @@ export function movementLine(m: CreditMovement, unit: "credit" | "session"): Mov
     case "returned":
       return line(m.package_changed ? "Moved to another package" : "Returned");
     case "kept":
-      if (m.actor === "staff") return line(`Staff cancel · ${kept}`);
-      return line(m.booking?.cancelled_late ? `Late cancel · ${kept}` : `Over the cancellation limit · ${kept}`);
+      if (m.actor === "staff") return line(`Staff cancel, ${kept}`);
+      return line(m.booking?.cancelled_late ? `Late cancel, ${kept}` : `Over the cancellation limit, ${kept}`);
     case "no_show":
-      return line(`No-show · ${kept}`);
+      return line(`No-show, ${kept}`);
     case "expired":
       // The stored balance stays (staff can extend the date), but none of it is usable.
       return {
@@ -86,6 +86,6 @@ export function movementLine(m: CreditMovement, unit: "credit" | "session"): Mov
     case "pt_requested":
       return line("Private session requested");
     case "pt_returned":
-      return line("Request cancelled · returned");
+      return line("Request cancelled, returned");
   }
 }

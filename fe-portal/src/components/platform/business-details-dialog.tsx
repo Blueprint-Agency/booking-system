@@ -1,9 +1,7 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Input, Label, Textarea } from "@/components/ui";
+import { Button, ContentLoading, Dialog, DialogFooter, Input, Label, LoadFailure, Textarea } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import type { PlatformTenant } from "@/lib/platform";
 import {
@@ -121,15 +119,13 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
             className="py-4"
           />
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
           </DialogFooter>
         </div>
       ) : !draft ? (
-        <div className="flex items-center gap-2 py-6 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+        <ContentLoading label="Loading the business details" className="min-h-32" />
       ) : (
         <form className="flex flex-col gap-4" onSubmit={submit}>
           <div className="flex flex-col gap-1.5">
@@ -203,12 +199,11 @@ export function BusinessDetailsDialog({ api, tenant, onOpenChange }: BusinessDet
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
               Cancel
             </Button>
             <Button type="submit" disabled={!dirty || submitting || Boolean(nameError) || Boolean(displayError) || Boolean(prefixError)}>
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Save
+              {submitting ? "Saving…" : "Save details"}
             </Button>
           </DialogFooter>
         </form>

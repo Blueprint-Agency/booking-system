@@ -1,7 +1,6 @@
 "use client";
 import { use, useState } from "react";
-import { Ban } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { PtSessionMembers } from "@/components/schedule/pt-session-members";
 import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
 import {
@@ -9,7 +8,7 @@ import {
   DetailSection,
   ErrorDetail,
   LoadingDetail,
-  StateBadge,
+  stateLabel,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { SessionPage } from "@/components/schedule/session-page";
@@ -47,9 +46,9 @@ export default function InstructorPtPage({ params }: { params: Promise<{ id: str
   const { id } = use(params);
   const { data, firstLoad, error, stale, changed } = useSessionDetail({ id, read: fetchInstructorPt, describeError: ptError });
 
-  if (firstLoad) return <LoadingDetail back={BACK} label="private session" />;
+  if (firstLoad) return <LoadingDetail back={BACK} title="Private session" />;
   if (error || !data)
-    return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
+    return <ErrorDetail back={BACK} title="Private session" message={error ?? "Private session not found."} />;
   return <PrivateSession data={data} stale={stale} onChanged={changed} />;
 }
 
@@ -82,8 +81,8 @@ function PrivateSession({
       role="instructor"
       back={BACK}
       kind="pt"
-      title={`Private session · ${typeLabel}`}
-      badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
+      title={`Private session, ${typeLabel}`}
+      note={isManual(data) ? "added by staff" : undefined}
       data={data}
       stale={stale}
       onChanged={onChanged}
@@ -102,20 +101,17 @@ function PrivateSession({
                   onClick={() => setCancelOpen(true)}
                   className="text-error hover:text-error"
                 >
-                  <Ban className="h-4 w-4" />
                   Cancel session
                 </Button>
               )
             }
           >
-            <DetailField label="Status">
-              <StateBadge state={state} />
-            </DetailField>
+            <DetailField label="Status" value={stateLabel(state)} />
             <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
             <DetailField label="Time" value={time} />
             <DetailField label="Format" value={typeLabel} />
-            <DetailField label="Location" value={data.location?.name ?? "—"} />
-            <DetailField label="Room" value={data.room?.name ?? "—"} />
+            <DetailField label="Location" value={data.location?.name ?? "–"} />
+            <DetailField label="Room" value={data.room?.name ?? "–"} />
           </DetailSection>
           <PtSessionMembers role="instructor" data={data} onChanged={onChanged} />
         </div>

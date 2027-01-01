@@ -15,8 +15,8 @@ export default function TwoFactorPage() {
   return (
     <>
       <PageHeader title="Two-factor" />
-      <section className="max-w-md rounded-xl border border-border bg-white p-4">
-        <h2 className="mb-2 font-medium text-ink">{codes ? "Your new backup codes" : "New backup codes"}</h2>
+      <section className="max-w-md rounded-xl border border-border bg-card p-4 sm:p-5">
+        <h2 className="mb-2 text-base font-semibold text-ink">{codes ? "Your new backup codes" : "New backup codes"}</h2>
         {codes ? (
           <BackupCodes codes={codes} done="Done" onSaved={() => setCodes(null)} />
         ) : (

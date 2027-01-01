@@ -16,7 +16,7 @@ test("CUS-48 what is left adds up credits and private sessions apart, and names 
       pack({ kind: "trial", credits_or_sessions_remaining: 1, expires_at: "2027-01-10T15:59:59.000Z" }),
       pack({ kind: "pt", credits_or_sessions_remaining: 1, expires_at: null }),
     ]),
-    { value: "7 credits · 1 PT session", firstEnds: "2027-01-10T15:59:59.000Z", onHold: 0 },
+    { value: "7 credits, 1 PT session", firstEnds: "2027-01-10T15:59:59.000Z", onHold: 0 },
   );
 });
 

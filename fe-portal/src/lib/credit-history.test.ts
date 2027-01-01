@@ -49,10 +49,10 @@ test("PKG-127 a class staff moved between packages reads as moved, never as canc
 test("CRD-28 a kept credit says why it stayed spent", () => {
   const kept = { ...base, cause: "kept" as const, delta: 0 };
   const late = { ...kept, booking: { ...base.booking!, cancelled_late: true } };
-  assert.equal(movementLine(late, "credit").label, "Late cancel · credit not returned");
-  assert.equal(movementLine({ ...kept, booking: { ...base.booking!, cancelled_late: false } }, "credit").label, "Over the cancellation limit · credit not returned");
-  assert.equal(movementLine({ ...late, actor: "staff" }, "credit").label, "Staff cancel · credit not returned");
-  assert.equal(movementLine({ ...kept, cause: "no_show" }, "session").label, "No-show · session not returned");
+  assert.equal(movementLine(late, "credit").label, "Late cancel, credit not returned");
+  assert.equal(movementLine({ ...kept, booking: { ...base.booking!, cancelled_late: false } }, "credit").label, "Over the cancellation limit, credit not returned");
+  assert.equal(movementLine({ ...late, actor: "staff" }, "credit").label, "Staff cancel, credit not returned");
+  assert.equal(movementLine({ ...kept, cause: "no_show" }, "session").label, "No-show, session not returned");
   assert.equal(movementLine(late, "credit").amount, null, "nothing moved, so no amount");
 });
 
@@ -68,5 +68,5 @@ test("CRD-28 staff adjustments and private session requests in words", () => {
   assert.deepEqual(movementLine(adjusted, "credit"), { label: "Adjusted by staff", amount: "+2", balance: 6 });
   assert.equal(movementLine({ ...adjusted, delta: 0 }, "credit").amount, null);
   assert.equal(movementLine({ ...base, cause: "pt_requested" }, "session").label, "Private session requested");
-  assert.equal(movementLine({ ...base, cause: "pt_returned", delta: 1 }, "session").label, "Request cancelled · returned");
+  assert.equal(movementLine({ ...base, cause: "pt_returned", delta: 1 }, "session").label, "Request cancelled, returned");
 });

@@ -141,7 +141,7 @@ test('ADM-22 a dropdown whose choice has left its list, as a class type under an
   })
   await page.goto(`${urls.portal}/admin/class-types`)
   await page
-    .getByRole('listitem')
+    .getByRole('row')
     .filter({ hasText: catalogue.portalClassType })
     .getByRole('button', { name: 'Edit' })
     .click()

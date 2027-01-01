@@ -8,12 +8,13 @@
 // here, and nothing is drawn: who is on it is its Attendance tab's.
 
 import { useState } from "react";
-import { Loader2, Plus, UserMinus } from "lucide-react";
-import { Button } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import { Button, confirmAction, Notice } from "@/components/ui";
 import { AddSeatForm } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { computeEventState } from "@/lib/event-state";
+import { keepFocus } from "@/lib/use-modal-focus";
 import type { StaffRole } from "@/lib/class-seats";
 import type { InstructorPtDetail, SchedulePtAttendee } from "@/lib/schedule";
 import {
@@ -56,6 +57,7 @@ export function PtSessionMembers({
 
   async function run(key: string, action: () => Promise<unknown>, fallback: string) {
     if (!api) return;
+    const restoreFocus = keepFocus();
     setBusy(key);
     setErr(null);
     try {
@@ -65,17 +67,27 @@ export function PtSessionMembers({
       setErr(sessionActionErrorMessage(e, fallback, timezone));
     } finally {
       setBusy(null);
+      restoreFocus();
     }
   }
 
-  function remove(cl: SchedulePtAttendee) {
+  async function remove(cl: SchedulePtAttendee) {
     if (!api) return;
-    if (!confirm(`Remove ${cl.name} from this session? They get their session back on their own package, unless that package has been refunded.`)) return;
+    const agreed = await confirmAction({
+      title: `Remove ${cl.name} from this session?`,
+      body: "They get their session back on their own package, unless that package has been refunded.",
+      action: "Remove",
+    });
+    if (!agreed) return;
     void run(cl.id, () => removeSessionMember(api, role, data.id, cl.id), "Couldn't remove them");
   }
 
-  function downgrade() {
-    if (!api || !confirm(downgradeConfirm(data.clients))) return;
+  async function downgrade() {
+    if (!api) return;
+    // The question, then who it takes off and what they get back.
+    const [title, body] = downgradeConfirm(data.clients).split("? ");
+    const agreed = await confirmAction({ title: body ? `${title}?` : title, body, action: "Change to 1-on-1" });
+    if (!agreed) return;
     void run("retype", () => retypeSession(api, timezone, data.id, { session_type: "1on1" }), "Couldn't change the type");
   }
 
@@ -108,10 +120,10 @@ export function PtSessionMembers({
 
   if (!editable) return null;
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-ink">
-          Members ({data.clients.length} / {limit})
+          Members, {data.clients.length} of {limit}
         </h2>
         {retypeControl}
       </div>
@@ -134,7 +146,7 @@ export function PtSessionMembers({
                   disabled={busy !== null}
                   aria-label={`Remove ${cl.name}`}
                 >
-                  {busy === cl.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserMinus className="h-4 w-4" />}
+                  {busy === cl.id && <Loader2 className="h-4 w-4 animate-spin" />}
                   Remove
                 </Button>
               )}
@@ -144,9 +156,9 @@ export function PtSessionMembers({
       )}
 
       {err && (
-        <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {err}
-        </p>
+        </Notice>
       )}
 
       {upgrading && api && (
@@ -196,7 +208,7 @@ export function PtSessionMembers({
               onClick={() => setAdding(true)}
               disabled={busy !== null}
             >
-              <Plus className="h-4 w-4" /> Add member
+              Add member
             </Button>
           )}
         </div>

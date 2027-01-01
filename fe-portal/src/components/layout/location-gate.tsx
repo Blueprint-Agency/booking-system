@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { MapPin, Lock } from "lucide-react";
 import { Button } from "@/components/ui";
 import { LocationFormDialog } from "@/components/locations/location-form-dialog";
 import { runsStudio } from "@/lib/staff-role";
@@ -23,9 +22,8 @@ export function LocationGate({ children }: { children: React.ReactNode }) {
   if (runsStudio(role)) {
     return (
       <div className={`flex ${FILL} items-center justify-center p-6`}>
-        <div className="max-w-lg rounded-2xl border border-border bg-card p-8 shadow-soft">
-          <MapPin className="mb-4 h-8 w-8 text-accent" />
-          <h2 className="mb-6 text-base font-semibold text-ink">Add your first location</h2>
+        <div className="max-w-lg rounded-xl border border-border bg-card p-8">
+          <h2 className="mb-4 text-base font-semibold text-ink">Add your first location</h2>
           <Button onClick={() => setOpen(true)}>Add location</Button>
           {open && (
             <LocationFormDialog
@@ -45,8 +43,7 @@ export function LocationGate({ children }: { children: React.ReactNode }) {
   // Anyone who doesn't run the studio has no way to add a location.
   return (
     <div className={`flex ${FILL} items-center justify-center p-6`}>
-      <div className="max-w-lg rounded-2xl border border-border bg-card p-8 shadow-soft">
-        <Lock className="mb-4 h-8 w-8 text-muted" />
+      <div className="max-w-lg rounded-xl border border-border bg-card p-8">
         <h2 className="mb-2 text-base font-semibold text-ink">No workspace access</h2>
         <p className="text-sm text-muted">
           Your studio has no locations yet. Contact an admin to add one.

@@ -94,6 +94,62 @@ function currentOpeners(): HTMLElement[] {
   return [active, ...(stack.find((m) => m.el.contains(active))?.openers ?? [])];
 }
 
+/** The `id` of the tab whose panel `el` is in. */
+const tabIdOf = (el: HTMLElement) => el.closest("[role=tabpanel]")?.getAttribute("aria-labelledby") ?? "";
+
+/**
+ * Remembers where focus is, and answers a function that puts it somewhere near
+ * if it has been lost by then: what had it was removed by its own action, as a
+ * request's row is once it is cancelled, or was off while that ran. In order:
+ * back where it was, what opened the dialog it was in, the tab its list is
+ * under, the page's name. Focus that is anywhere, or a page since left, is left
+ * alone.
+ */
+export function keepFocus(held: HTMLElement[] = currentOpeners()): () => void {
+  if (held.length === 0) return () => {};
+  const page = window.location.pathname;
+  // By `id`: the page may be drawn anew meanwhile, tabs and all.
+  const tabIds = held.map(tabIdOf);
+  const restore = () => {
+    if (window.location.pathname !== page) return;
+    if (!document.activeElement || document.activeElement === document.body) {
+      const open = stack.at(-1)?.el;
+      const reach = (el: HTMLElement | null) => !!el && (!open || open.contains(el));
+      if (!held.some((el) => reach(el) && focusOn(el))) {
+        // Off while its save runs: Tab still goes on from there, so it is waited for.
+        const off = held.find((el) => el.isConnected && reach(el) && el.matches(":disabled"));
+        if (off) return onceChanged(off, restore);
+        if (tabIds.some((id) => reach(document.getElementById(id)) && focusOn(document.getElementById(id)!))) return;
+        const last = open ?? document.querySelector<HTMLElement>("main h1");
+        if (last) focusOn(last);
+      }
+    }
+    const now = held.find((el) => el === document.activeElement);
+    if (now) onceChanged(now, restore);
+  };
+  // Once what the action changed has been drawn.
+  return () => void requestAnimationFrame(() => requestAnimationFrame(restore));
+}
+
+/** How long a save, and reading its list again, may take. */
+const SETTLE_MS = 5_000;
+
+/** Calls `then` if `el` shortly leaves the page, as a row's button does when its list is next read, or is no longer off. */
+function onceChanged(el: HTMLElement, then: () => void) {
+  const wasOff = el.matches(":disabled");
+  const observer = new MutationObserver(() => {
+    if (el.isConnected && !(wasOff && !el.matches(":disabled"))) return;
+    stop();
+    then();
+  });
+  const timer = setTimeout(() => observer.disconnect(), SETTLE_MS);
+  const stop = () => {
+    clearTimeout(timer);
+    observer.disconnect();
+  };
+  observer.observe(document.body, { childList: true, subtree: true, attributes: wasOff, attributeFilter: wasOff ? ["disabled"] : undefined });
+}
+
 /**
  * The keyboard and scroll behaviour of an open dialog or drawer. Call it from a
  * component that is mounted only while the dialog is open, with a ref to the
@@ -101,7 +157,8 @@ function currentOpeners(): HTMLElement[] {
  *
  * Focus moves in on open: to a child with `autoFocus`, else to the dialog
  * itself, so a screen reader says its title. Tab stays inside, Escape calls
- * `onEscape`, and focus goes back to the opener on close. With dialogs stacked,
+ * `onEscape`, and focus goes back to the opener on close, or near it when that
+ * has gone (`keepFocus`). With dialogs stacked,
  * only the topmost does any of this.
  */
 export function useModalFocus(
@@ -119,6 +176,7 @@ export function useModalFocus(
   },
 ) {
   const [openers] = useState(currentOpeners);
+  const [restore] = useState(() => keepFocus(openers));
   // Callers pass new functions every render. Reading them from here keeps the
   // effect below to one run per opening, so focus never moves as someone types.
   const latest = useRef(options);
@@ -157,9 +215,11 @@ export function useModalFocus(
       // Focus that has already gone somewhere else (another dialog, a field
       // pressed on the page) stays there.
       if ((!inside && active && active !== document.body) || latest.current.leavesFocus?.()) return;
+      // The opener may be on its way out with the dialog, or off until a save answers.
+      restore();
       if (modal.openers.some(focusOn)) return;
       const beneath = stack.at(-1);
       if (beneath) focusOn(beneath.el);
     };
-  }, [container, openers]);
+  }, [container, openers, restore]);
 }

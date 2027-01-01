@@ -75,7 +75,7 @@ export function LocationRoomFields({
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-room`}>
-          {roomOptional ? "Room (optional)" : "Room"}
+          {roomOptional ? "Room · optional" : "Room"}
         </Label>
         <SelectMenu
           id={`${idPrefix}-room`}

@@ -6,8 +6,8 @@
 // detail page's add-member row and 2-on-1 upgrade hold one.
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Loader2, Search, X } from "lucide-react";
-import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
+import { Loader2, Search, X } from "lucide-react";
+import { Button, Input, LoadFailure, Notice, SelectMenu } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -148,25 +148,24 @@ export function SeatRowView({
       )}
 
       {row.state === "ready" && warnings.length > 0 && (
-        <div
+        <Notice
+          tone="amber"
           role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-ink"
+          action={
+            row.accepted ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => onAccept(false)}>
+                Undo
+              </Button>
+            ) : (
+              <Button type="button" size="sm" variant="secondary" onClick={() => onAccept(true)}>
+                Add anyway
+              </Button>
+            )
+          }
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
-          <span className="min-w-0 flex-1">
-            {warnings.join(" ")}
-            {row.accepted ? " Adding anyway: one session is charged from it." : ""}
-          </span>
-          {row.accepted ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => onAccept(false)}>
-              Undo
-            </Button>
-          ) : (
-            <Button type="button" size="sm" variant="secondary" onClick={() => onAccept(true)}>
-              Add anyway
-            </Button>
-          )}
-        </div>
+          {warnings.join(" ")}
+          {row.accepted ? " Adding anyway: one session is charged from it." : ""}
+        </Notice>
       )}
     </li>
   );
@@ -399,9 +398,7 @@ export function AddSeatForm<T>({
         />
       )}
       {err && (
-        <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {err}
-        </p>
+        <Notice tone="red">{err}</Notice>
       )}
       <div className="flex flex-wrap justify-end gap-2">
         {onCancel && (

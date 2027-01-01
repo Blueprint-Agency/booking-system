@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Dialog, DialogFooter, Button, Input, Label } from "@/components/ui";
+import { Dialog, DialogFooter, Button, Input, Label, RadioGroup } from "@/components/ui";
 import { PromotionsEditor } from "./promotions-editor";
 import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
@@ -56,34 +56,24 @@ export function PtPackageDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={pkg ? "Edit PT package" : "Add PT package"}
+      title={pkg ? "Edit package" : "Add package"}
       busy={busy}
-      // The session type and the promotions are changed by buttons, which the dialog can't see.
-      dirty={
-        sessionType !== (pkg?.sessionType ?? "1on1") || !sameValue(promotions, pkg?.promotions ?? [])
-          ? true
-          : undefined
-      }
+      // Promotions are added and removed by buttons, which the dialog can't see.
+      dirty={sameValue(promotions, pkg?.promotions ?? []) ? undefined : true}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
-          <Label>Session type</Label>
-          <div className="flex gap-2">
-            {(["1on1", "2on1"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSessionType(t)}
-                className={`min-h-10 flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${
-                  sessionType === t
-                    ? "border-accent bg-accent/10 text-accent"
-                    : "border-border bg-paper text-muted hover:bg-warm hover:text-ink"
-                }`}
-              >
-                {t === "1on1" ? "1-on-1" : "2-on-1"}
-              </button>
-            ))}
-          </div>
+          <Label>Format</Label>
+          <RadioGroup
+            label="Format"
+            value={sessionType}
+            onValueChange={setSessionType}
+            options={[
+              { value: "1on1", label: "1-on-1" },
+              { value: "2on1", label: "2-on-1" },
+            ]}
+            className="grid gap-2 space-y-0 min-[340px]:grid-cols-2"
+          />
         </div>
 
         <TrialCheckbox
@@ -162,7 +152,7 @@ export function PtPackageDialog({
             onChange={(e) => setInstructorBound(e.target.checked)}
             className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent"
           />
-          <span className="min-w-0 text-sm font-medium text-ink">Instructor-bound</span>
+          <span className="min-w-0 text-sm font-medium text-ink">Bound to one instructor</span>
         </label>
 
         <PromotionsEditor
@@ -176,7 +166,7 @@ export function PtPackageDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={busy || promosOverlap ||!entityReady}>
-            {pkg ? "Save" : "Create"}
+            {pkg ? "Save" : "Add"}
           </Button>
         </DialogFooter>
       </form>

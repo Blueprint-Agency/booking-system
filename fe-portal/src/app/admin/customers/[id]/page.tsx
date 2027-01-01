@@ -1,43 +1,25 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { Link } from "@/components/ui/link";
-import { useRouter } from "next/navigation";
-import { Fragment, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Mail,
-  Pencil,
-  Phone,
-  ShieldOff,
-  ShieldCheck,
-  Loader2,
-  RotateCcw,
-  AlertTriangle,
-  CalendarX,
-  Download,
-  Trash2,
-  Plus,
-  ChevronRight,
-} from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import {
-  ActionsMenu,
   Avatar,
   BackLink,
-  Badge,
   Button,
-  Dialog,
-  DialogFooter,
-  FilterChips,
-  Input,
-  LIST_TOP,
-  Label,
-  PageTitle,
-  Pagination,
-  Textarea,
-  UnderlineTabs,
+  ContentLoading,
+  EmptyState,
+  LoadFailure,
+  Notice,
+  PageHeader,
+  Section,
+  StatusTag,
+  TableCard,
   tabPanelProps,
-  useSectionPaged,
+  UnderlineTabs,
 } from "@/components/ui";
+import { Link } from "@/components/ui/link";
+import { AdjustmentDialog, BlockClientDialog, DeleteClientDialog } from "@/components/clients/account-dialogs";
 import { PackageExpiryDialog } from "@/components/clients/package-expiry-dialog";
 import { CrossLocationDialog } from "@/components/clients/cross-location-dialog";
 import { HomeLocationDialog } from "@/components/clients/home-location-dialog";
@@ -45,23 +27,26 @@ import { BoundInstructorDialog } from "@/components/clients/bound-instructor-dia
 import { PackageSetBalanceDialog } from "@/components/clients/package-set-balance-dialog";
 import { RefundDialog } from "@/components/clients/refund-dialog";
 import { PendingPaynowPayments } from "@/components/paynow/pending-payments";
-import type { PaynowPayment } from "@/lib/paynow";
 import { customerEditFailure } from "@/lib/customer-refusals";
-import { MAX_PACKAGE_BALANCE } from "@/lib/package-balance";
-import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
-import { packageActions, type PackageAction } from "@/lib/package-actions";
-import { packageFields } from "@/lib/package-fields";
+import type {
+  ApiBooking,
+  ApiOpenPurchase,
+  ApiPackage,
+  ApiProfile,
+  ApiSaleRefund,
+  ApiWorkshopPurchase,
+} from "@/lib/customer-profile";
+import { answeredElsewhere } from "@/lib/failed-read";
+import { isWantedPurchase, purchaseParam } from "@/lib/attention";
+import type { PackageAction } from "@/lib/package-actions";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
 import { saleRequest, type SalePayload } from "@/lib/add-package";
 import { timeClashOf, type TimeClash } from "@/lib/time-clash";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
+import { atTime, BookingsPanel, bookingTitle, bookingWhat, PaymentsPanel } from "@/components/clients/profile-activity";
+import { OpenPurchaseList, PackageList, WorkshopPurchaseList, type Processing } from "@/components/clients/profile-purchases";
 import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog";
-import type { StaffCancelPreview } from "@/lib/staff-cancel";
-import { sourceBadge, type BookingSource } from "@/lib/class-seats";
-import { creditKept, type StaffCancellation } from "@/lib/cancellations";
-import { ProcessedByValue } from "@/components/sales/processed-by";
-import type { ProcessedBy } from "@/lib/processed-by";
 import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
 import { banEnd, BookingBanDialog } from "@/components/clients/booking-ban-dialog";
@@ -77,18 +62,11 @@ import { bookingParam, workshopPlaceKey } from "@/lib/workshop-places";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import {
-  PAYMENT_DISPUTED_LABEL,
-  paymentBadge,
-  refundActionLabel,
   refundFailureMessage,
-  refundProgressTag,
   refundReplyToast,
   unfinishedRefundSgd,
-  type PaymentStanding,
   type RefundKind,
-  type RefundProgress,
   type RefundReply,
-  type SaleSold,
 } from "@/lib/refund-copy";
 import { downloadFile } from "@/lib/download";
 import { getPortalToken } from "@/lib/portal-auth";
@@ -96,315 +74,17 @@ import { formatDate, formatRelative } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type { ClientPackage } from "@/types";
 
-type PackageKind = "credit_bundle" | "unlimited" | "trial" | "pt";
-
-interface ApiPackage {
-  id: string;
-  /** The Purchase that paid for it: what the bell's `?purchase=` names. */
-  purchase_id: string | null;
-  kind: PackageKind;
-  /** Sold as a trial, whatever its kind. Optional: a server from before PT trials does not send it. */
-  is_trial?: boolean;
-  source_package_id: string | null;
-  package_name: string;
-  credits_or_sessions_remaining: number | null;
-  credits_or_sessions_total: number | null;
-  expires_at: string | null;
-  purchased_at: string;
-  amount_paid_sgd: string;
-  /** Catalogue price frozen at purchase. The money off is derived from these two. */
-  list_price_sgd: string;
-  /** Backend-derived — never re-tested here as "unlimited and no end date". */
-  dormant: boolean;
-  unlimited_location: { id: string; name: string } | null;
-  duration_months: number | null;
-  /** What the member paid for the Cross-Location Add-On; null means Home Location only. */
-  cross_location_paid_sgd: string | null;
-  /** The Promo Code the member typed at purchase; null if none. */
-  promo_code: string | null;
-  /**
-   * The one instructor this PT Package's sessions go to; null means open to
-   * anyone. Still named after they are archived — the package stays bound until
-   * an admin rebinds it.
-   */
-  bound_instructor: { id: string; name: string } | null;
-  /** There is money to give back, or it is a gift that can be taken back (§14). */
-  refundable: boolean;
-  /**
-   * A gift, or a free package from before gifts were sales. Why S$0 against a
-   * real list price is not a discount on a sale.
-   */
-  complimentary: boolean;
-  /**
-   * Backend-composed — "3 classes used (attended or no-show) since 12 Jun 2026",
-   * or null when the purchase is Untouched. A notice, never a gate: the refund
-   * is still allowed.
-   */
-  refund_notice: string | null;
-  /** Classes attended or a no-show, as the notice counts them. Optional: a server not yet redeployed does not send it. */
-  used_count?: number;
-  /** How many refunds the Refund will put on the statement. */
-  refund_payment_count: number;
-  /** Whether a Refund is already on its way — the action is withheld while one is. */
-  refund_progress: RefundProgress;
-  /** What the Refund gives back — the whole Purchase, Add-On included when bought with it. */
-  refund_amount_sgd: string;
-  /** Add-On bought with the plan (true), separately (false), or none (null). */
-  refund_includes_add_on: boolean | null;
-  /** Bookings still ahead on this package — the Refund cancels every one. */
-  refund_upcoming_booking_count: number;
-  /** The Promo Code the Refund frees, or null. */
-  refund_promo_code: string | null;
-  /** The studio took the money itself: the admin gives it back themselves. */
-  refund_by_hand?: boolean;
-  /** Paid for before the studio came to the platform. Optional, as the next: a server not yet redeployed sends neither. */
-  paid_elsewhere?: boolean;
-  /** The member's bank wants its payment back, so it pays for nothing new. */
-  payment_disputed?: boolean;
-  /** Backend-derived; decides which list the package is in and its badge. */
-  standing: PackageStanding;
-  /**
-   * An online payment stands behind it. False on a comp, a $0 trial and a
-   * package imported from another system — none has a discount to derive.
-   */
-  paid_online: boolean;
-  voided: boolean;
-  /** Who processed the sale. Optional, here and below: a server not yet redeployed does not send it. */
-  processed_by?: ProcessedBy | null;
-}
-
-type PackageStanding = "running" | "dormant" | "expired" | "used_up" | "ended";
-
-/**
- * Running needs no badge: it is the normal state of a current package. A
- * dormant one says Not started where its end date would be.
- */
-const STANDING_BADGE: Partial<
-  Record<PackageStanding, { label: string; tone: "neutral" | "warning" | "error" }>
-> = {
-  expired: { label: "Expired", tone: "neutral" },
-  used_up: { label: "Used up", tone: "neutral" },
-  ended: { label: "Ended", tone: "error" },
-};
-
-interface ApiBooking {
-  booking_id: string;
-  kind: "class" | "workshop" | "pt";
-  /** Class type or workshop name; null for a private session. */
-  title: string | null;
-  tier_name: string | null;
-  session_type: "1on1" | "2on1" | null;
-  starts_at: string | null;
-  ends_at: string | null;
-  location: string | null;
-  instructor: string | null;
-  state: "confirmed" | "cancelled" | "no_show";
-  check_in_state: "pending" | "attended" | "no_show" | "n_a";
-  refund_outcome: "credit_returned" | "session_returned" | "stripe_refunded" | "forfeited" | "n_a";
-  credits_used: number | null;
-  package_name: string | null;
-  code: string;
-  /** `classpass` on a ClassPass booking, which ClassPass paid for. */
-  source: BookingSource;
-  booked_at: string;
-  cancelled_at: string | null;
-  /**
-   * What the cancel dialog asks Return / Keep credit from. Null when the
-   * booking cannot be cancelled from here.
-   */
-  cancel_preview: StaffCancelPreview | null;
-}
-
-/**
- * A cancelled booking with who cancelled and where the credit went. A
- * private-session request withdrawn or expired while pending never had a
- * booking: `booking_id` and `code` are null and `pt_request_id` names it.
- */
-interface ApiCancelledBooking
-  extends Omit<ApiBooking, "booking_id" | "code" | "cancelled_at">,
-    StaffCancellation {
-  booking_id: string | null;
-  pt_request_id: string | null;
-  code: string | null;
-}
-
-interface ApiAttendance {
-  attended: number;
-  no_shows: number;
-  late_cancels: number;
-  first_attended_at: string | null;
-  last_attended_at: string | null;
-}
-
-interface ApiPayment extends PaymentStanding {
-  id: string;
-  item_name: string;
-  kind: string;
-  amount_sgd: string;
-  purchase_status: "open" | "paid" | "refunded" | "abandoned";
-  /** The studio's Receipt for the sale; null while it is part-paid. */
-  receipt_id: string | null;
-  /** The provider's own receipt for this charge: shown only where there is no Receipt. */
-  receipt_url: string | null;
-  refunded_at: string | null;
-  /** Its Refund, where no package or booking on this page offers one. Optional: a server not yet redeployed does not send it. */
-  sale_refund?: ApiSaleRefund | null;
-  /** Null while nothing is sold yet. */
-  processed_by?: ProcessedBy | null;
-  created_at: string;
-}
-
-interface ApiSaleRefund {
-  purchase_id: string;
-  purchase_kind: SaleSold;
-  amount_sgd: string;
-  payment_count: number;
-  by_hand: boolean;
-}
-
-interface ApiWorkshopPurchase {
-  booking_id: string;
-  /** The Purchase that paid for it: what the bell's `?purchase=` names. */
-  purchase_id: string | null;
-  workshop_name: string;
-  tier_name: string | null;
-  amount_paid_sgd: string;
-  list_price_sgd: string;
-  purchased_at: string;
-  /** Its Workshop was cancelled and the money has not come back yet. */
-  cancelled: boolean;
-  /** Its money went back and the place still stands. Absent from a server not yet redeployed. */
-  refunded?: boolean;
-  /** Checked in or marked a no-show, so a Refund does not cancel the place. Absent from a server not yet redeployed. */
-  place_kept?: boolean;
-  refundable: boolean;
-  refund_notice: string | null;
-  refund_payment_count: number;
-  refund_progress: RefundProgress;
-  refund_amount_sgd: string;
-  refund_promo_code: string | null;
-  /** Paid to the studio itself (PayNow, its card machine, cash), or before it came to the platform: the admin sends the money back themselves. */
-  refund_by_hand?: boolean;
-  /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
-  paid_elsewhere?: boolean;
-  /** Given free by the studio: the Refund button takes it back. Absent from a server not yet redeployed. */
-  gift?: boolean;
-  processed_by?: ProcessedBy | null;
-}
-
-/** What the lists below need to say who conducted each sale, and to change it. */
-interface Processing {
-  customerName: string;
-  /** Left out for a read-only viewer. */
-  onChanged?: () => void;
-}
-
-/** One quiet line under what was sold. */
-function ProcessedByLine({ value, what, processing }: { value?: ProcessedBy | null; what: string; processing: Processing }) {
-  return (
-    value && (
-      <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-xs text-muted">
-        Conducted by
-        <ProcessedByValue value={value} what={what} {...processing} />
-      </div>
-    )
-  );
-}
-
-/**
- * A purchase the member started paying for and has not finished.
- *
- * Money the studio is holding against **nothing granted**: no plan, no place,
- * no credits. It is listed apart from the packages for exactly that reason —
- * a row among them would read as an entitlement, and the front desk would let
- * somebody into a class they have not finished paying for.
- */
-interface ApiOpenPurchase {
-  id: string;
-  kind: string;
-  item_name: string;
-  total_sgd: string;
-  paid_sgd: string;
-  outstanding_sgd: string;
-  part_paid_at: string | null;
-  created_at: string;
-  grants_nothing: boolean;
-  /** How many returns one press of Refund will put on the statement. */
-  refund_payment_count: number;
-  /** What the Refund gives back. Optional: a server not yet redeployed does not send it. */
-  refund_amount_sgd?: string;
-  refund_progress: RefundProgress;
-}
-
 /** What one press of a Refund button answers. */
 interface ApiRefundReply extends RefundReply {
   /** An unfinished purchase's reply names what went back — "2 payments returned, totalling S$120.00". */
   returned_line?: string;
 }
 
-/** The badge a purchase wears while its Refund is on its way, or none. */
-function refundProgressBadge(progress: RefundProgress): ReactNode {
-  const tag = refundProgressTag(progress);
-  return tag && <Badge tone={tag.tone}>{tag.label}</Badge>;
-}
-
-interface ApiProfile {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  photo_url: string | null;
-  status: "active" | "suspended";
-  joined_at: string;
-  suspended_at: string | null;
-  deleted_at: string | null;
-  deleted_by_staff_id: string | null;
-  /** While it runs. Optional: a backend not yet redeployed does not send it. */
-  booking_ban?: { until: string; reason: string | null } | null;
-  gender: "female" | "male" | "non_binary" | "prefer_not_to_say" | null;
-  /** yyyy-mm-dd, or null when never given. */
-  dob: string | null;
-  referred_by: { id: string; name: string } | null;
-  /** Current: running, or waiting for a first booking. */
-  packages: ApiPackage[];
-  /** Expired, used up, refunded — newest first. */
-  past_packages: ApiPackage[];
-  upcoming_bookings: ApiBooking[];
-  /** Held only, the most recent 50; `attendance` counts every booking ever. */
-  past_bookings: ApiBooking[];
-  /** Every kind, from the moment it is cancelled, newest cancellation first. */
-  cancelled_bookings: ApiCancelledBooking[];
-  attendance: ApiAttendance;
-  payments: ApiPayment[];
-  workshop_purchases: ApiWorkshopPurchase[];
-  open_purchases: ApiOpenPurchase[];
-  /** Optional: a backend not yet redeployed does not send it. */
-  paynow_pending?: PaynowPayment[];
-}
-
-/** The purchase the bell linked to (`?purchase=`): ringed so the eye lands on it. */
-const WANTED_RING = "ring-2 ring-accent ring-offset-2 ring-offset-background";
-/** The same on a row of a card, where a ring outside it would sit on its neighbours. */
-const WANTED_ROW = "ring-2 ring-inset ring-accent";
-
 const ACTIVITY_TABS = ["bookings", "payments", "credits"] as const;
 type ActivityTab = (typeof ACTIVITY_TABS)[number];
 const isActivityTab = (v: string | null): v is ActivityTab => (ACTIVITY_TABS as readonly (string | null)[]).includes(v);
 
-/** The most the backend sends of History, of Cancelled and of payments. */
-const LISTED_AT_MOST = 50;
-
-/** Said once a list is long enough to have been cut, or its count reads as every one there is. */
-function CutShort({ count, className }: { count: number; className?: string }) {
-  if (count < LISTED_AT_MOST) return null;
-  return <p className={cn("text-xs text-muted", className)}>Older ones may not be listed</p>;
-}
-
-/** List Price minus what was paid, as "S$12.34", or null when there's no discount. */
-function discountOff(listPriceSgd: string, amountPaidSgd: string): string | null {
-  const off = Number(listPriceSgd) - Number(amountPaidSgd);
-  return off > 0 ? `S$${off.toFixed(2)}` : null;
-}
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** Build the ClientPackage shape the shared edit dialogs expect. */
 function toClientPackage(clientId: string, p: ApiPackage): ClientPackage {
@@ -422,19 +102,28 @@ function toClientPackage(clientId: string, p: ApiPackage): ClientPackage {
   };
 }
 
+// `useSearchParams` needs a Suspense boundary above it.
 export default function ClientProfilePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  return (
+    <Suspense fallback={<ContentLoading label="Loading the customer" />}>
+      <ClientProfile key={id} id={id} />
+    </Suspense>
+  );
+}
+
+function ClientProfile({ id }: { id: string }) {
   const { api, role } = useWorkspace();
   const timezone = useStudioZone();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const canEdit = runsStudio(role);
 
   const [profile, setProfile] = useState<ApiProfile | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [adjustFor, setAdjustFor] = useState<ApiPackage | null>(null);
@@ -456,24 +145,73 @@ export default function ClientProfilePage({
   const [liftingBan, liftBan] = useBusy();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [permanentDeleteOpen, setPermanentDeleteOpen] = useState(false);
-  const [restoring, setRestoring] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [restoring, runRestore] = useBusy();
+  const [exporting, runExport] = useBusy();
   const [showPastPackages, setShowPastPackages] = useState(false);
 
+  // Only the newest read may land: one from before a save must not undo it.
+  const latest = useRef(0);
+  /** The newest read that has answered, or failed. */
+  const [answered, setAnswered] = useState(0);
+  const load = useCallback(async () => {
+    if (!api) return;
+    const seq = ++latest.current;
+    setError(null);
+    try {
+      const res = await api.get<ApiProfile>(`/portal/admin/clients/${id}`);
+      if (seq !== latest.current) return;
+      setProfile(res);
+      setAnswered(seq);
+    } catch (err) {
+      if (seq !== latest.current || answeredElsewhere(err)) return;
+      setAnswered(seq);
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "Customer not found."
+          : err instanceof ApiError
+            ? `HTTP ${err.status}`
+            : "Network error",
+      );
+    }
+  }, [api, id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   // The purchase the bell linked to (`?purchase=`): scrolled to and highlighted
-  // once the profile is in. Read off the address after mount rather than with
-  // `useSearchParams`, which would need a Suspense boundary round the page. One
-  // that nothing but a payment stands for (merch, a corporate package, an Add-On
-  // bought on its own) opens Payments. A workshop place imported with no purchase
-  // is named by its booking (`?booking=`) and treated the same.
+  // once the profile is in. One that nothing but a payment stands for (merch, a
+  // corporate package, an Add-On bought on its own) opens Payments. A workshop
+  // place imported with no purchase is named by its booking (`?booking=`) and
+  // treated the same.
   const [wanted, setWanted] = useState<string | null>(null);
+  /** The read that will hold it: before that one answers, where it is can't be told from the profile on screen. */
+  const [wantedFrom, setWantedFrom] = useState(0);
   const [tab, setTab] = useState<ActivityTab>("bookings");
   const [creditPackageId, setCreditPackageId] = useState<string | null>(null);
+  // Once per link: a later refresh, or opening a tab or Past packages, must not
+  // drag the page back.
+  const wantedShown = useRef(false);
+  /** The address as last read, or as written here. */
+  const address = useRef<string | null>(null);
+  // Read at first, and again when something else changes it: Back, or a link
+  // from the bell followed on this page.
   useEffect(() => {
-    setWanted(purchaseParam(window.location.search) ?? bookingParam(window.location.search));
-    const asked = new URLSearchParams(window.location.search).get("tab");
-    if (isActivityTab(asked)) setTab(asked);
-  }, []);
+    const search = window.location.search;
+    if (search === address.current) return;
+    const opened = address.current === null;
+    address.current = search;
+    const purchase = purchaseParam(search) ?? bookingParam(search);
+    wantedShown.current = false;
+    setWanted(purchase);
+    const asked = new URLSearchParams(search).get("tab");
+    setTab(isActivityTab(asked) ? asked : "bookings");
+    // It may have been bought since this page was read.
+    if (!opened && purchase) {
+      void load();
+      setWantedFrom(latest.current);
+    }
+  }, [searchParams, load]);
 
   // Kept in the address, so opening a receipt and pressing Back returns to Payments.
   function openTab(next: ActivityTab) {
@@ -481,6 +219,7 @@ export default function ClientProfilePage({
     const url = new URL(window.location.href);
     if (next === "bookings") url.searchParams.delete("tab");
     else url.searchParams.set("tab", next);
+    address.current = url.search;
     window.history.replaceState(null, "", url);
   }
 
@@ -493,25 +232,24 @@ export default function ClientProfilePage({
       document.getElementById("activity-tab-credits")?.focus({ preventScroll: true });
     });
   }
-  const wantedInPast = !!profile && !!wanted && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
+  const wantedRead = answered >= wantedFrom;
+  const wantedInPast = !!profile && !!wanted && wantedRead && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
   useEffect(() => {
     if (wantedInPast) setShowPastPackages(true);
-  }, [wantedInPast]);
+  }, [wantedInPast, wanted]);
   const wantedInPayments =
     !!profile &&
     !!wanted &&
+    wantedRead &&
     profile.payments.length > 0 &&
     ![...profile.packages, ...profile.past_packages].some((p) => isWantedPurchase(p.purchase_id, wanted)) &&
     !profile.workshop_purchases.some((w) => isWantedPurchase(workshopPlaceKey(w), wanted)) &&
     !profile.open_purchases.some((p) => isWantedPurchase(p.id, wanted));
   useEffect(() => {
     if (wantedInPayments) setTab("payments");
-  }, [wantedInPayments]);
-  // Once per link: a later refresh, or opening a tab or Past packages, must not
-  // drag the page back.
-  const wantedShown = useRef(false);
+  }, [wantedInPayments, wanted]);
   useEffect(() => {
-    if (!profile || !wanted || wantedShown.current) return;
+    if (!profile || !wanted || !wantedRead || wantedShown.current) return;
     const row = document.getElementById(`purchase-${wanted}`);
     // Still inside a closed tab: this runs again once it is open.
     const shown = row?.offsetParent ? row : null;
@@ -519,47 +257,21 @@ export default function ClientProfilePage({
     if (!target) return;
     wantedShown.current = true;
     target.scrollIntoView({ block: shown ? "center" : "start" });
-  }, [wanted, profile, showPastPackages, tab, wantedInPayments]);
+  }, [wanted, wantedRead, profile, showPastPackages, tab, wantedInPayments]);
 
   // Everything the studio holds about this member, for an access request.
   // Logged as a staff act on the member.
-  const downloadData = async () => {
-    setExporting(true);
-    try {
-      await downloadFile(getPortalToken, `/portal/admin/clients/${id}/export`, {
-        fallbackName: `member-${id.slice(0, 8)}.zip`,
-        failure: "The member's data could not be downloaded.",
-      });
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "The member's data could not be downloaded.");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get<ApiProfile>(`/portal/admin/clients/${id}`);
-      setProfile(res);
-    } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 404
-          ? "Customer not found."
-          : err instanceof ApiError
-            ? `HTTP ${err.status}`
-            : "Network error",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const downloadData = () =>
+    void runExport(async () => {
+      try {
+        await downloadFile(getPortalToken, `/portal/admin/clients/${id}/export`, {
+          fallbackName: `member-${id.slice(0, 8)}.zip`,
+          failure: "The member's data could not be downloaded.",
+        });
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : "The member's data could not be downloaded.");
+      }
+    });
 
   /** `answered` is for a refusal the open dialog shows itself: true, and nothing more is said of it. */
   async function runEdit(
@@ -625,6 +337,17 @@ export default function ClientProfilePage({
     await load();
   }
 
+  async function unblock() {
+    if (!api) return;
+    try {
+      await api.post(`/portal/admin/clients/${id}/restore`, {});
+      toast.success("Customer unblocked.");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? `Unblock failed (HTTP ${err.status}).` : "Unblock failed.");
+    }
+  }
+
   function onPackageAction(action: PackageAction, p: ApiPackage) {
     const open: Record<PackageAction, (p: ApiPackage) => void> = {
       balance: setBalanceFor,
@@ -639,237 +362,153 @@ export default function ClientProfilePage({
     open[action](p);
   }
 
-  const blocked = Boolean(profile?.deleted_at);
+  const back = { href: "/admin/customers", label: "Customers" };
+  if (!profile) {
+    return (
+      <div>
+        <BackLink href={back.href}>{back.label}</BackLink>
+        {error ? (
+          <TableCard>
+            <LoadFailure what="the customer" detail={error} onRetry={load} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the customer" />
+        )}
+      </div>
+    );
+  }
+
+  const blocked = Boolean(profile.deleted_at);
+  const mayChange = canEdit && !blocked;
   const processing: Processing = {
-    customerName: profile?.name ?? "Customer",
+    customerName: profile.name,
     onChanged: canEdit ? () => void load() : undefined,
+  };
+  const paynow = profile.paynow_pending ?? [];
+  const packageList = {
+    processing,
+    canEdit,
+    onAction: onPackageAction,
+    onHistory: openCreditHistory,
+    wanted,
   };
 
   return (
     <div>
-      <BackLink href="/admin/customers">All customers</BackLink>
+      <PageHeader
+        title={profile.name}
+        back={back}
+        tag={blocked ? <StatusTag status="blocked" /> : profile.booking_ban ? <StatusTag status="bookingBan" /> : undefined}
+        facts={<Contact profile={profile} onAddPhone={mayChange ? () => setProfileOpen(true) : undefined} />}
+        actions={
+          mayChange ? (
+            <Button variant="secondary" onClick={() => setProfileOpen(true)}>
+              Edit profile
+            </Button>
+          ) : undefined
+        }
+      />
 
-      {loading && !profile ? (
-        <div className="flex items-center justify-center gap-2 py-20 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading customer…
-        </div>
-      ) : !profile ? (
-        <LoadFailure
-          what="the customer"
-          detail={error ?? undefined}
-          onRetry={load}
-          className="rounded-xl border border-border bg-card"
-        />
-      ) : (
-        <div className="space-y-6">
-          {/* A refresh after a save that failed must not hide the page: it would
-              read as the save failing, and a sale would be recorded twice. */}
-          {error && (
-            <LoadFailure
-              what="the customer"
-              variant="inline"
-              sentence="Couldn't refresh this page, so it may be out of date. If you just saved a change, check it here before saving it again."
-              detail={error}
-              onRetry={load}
-            />
-          )}
+      <div className="space-y-6 md:space-y-8">
+        {/* A refresh after a save that failed must not hide the page: it would
+            read as the save failing, and a sale would be recorded twice. */}
+        {error && (
+          <LoadFailure
+            what="the customer"
+            variant="inline"
+            sentence="Couldn't refresh this page, so it may be out of date. If you just saved a change, check it here before saving it again."
+            detail={error}
+            onRetry={load}
+          />
+        )}
 
-          {!canEdit && (
-            <div className="rounded-lg border border-border bg-paper/60 px-3 py-2 text-xs text-muted">
-              Read-only view — only admins can modify customer packages and credits.
-            </div>
-          )}
+        {!canEdit && (
+          <p className="text-sm text-muted">You can only read this page. Admins change packages and credits.</p>
+        )}
 
-          {profile.deleted_at && (
-            <div className="flex flex-wrap items-start gap-3 rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-error" />
-              <div className="min-w-0 flex-1 basis-48">
-                <div className="font-medium text-error">
-                  Blocked {formatRelative(profile.deleted_at)}
-                </div>
-                <div className="mt-0.5 text-xs text-muted">
-                  This customer cannot sign in.
-                </div>
-              </div>
-              {canEdit && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={restoring}
-                  onClick={async () => {
-                    if (!api) return;
-                    setRestoring(true);
-                    try {
-                      await api.post(`/portal/admin/clients/${id}/restore`, {});
-                      toast.success("Customer unblocked.");
-                      await load();
-                    } catch (err) {
-                      toast.error(
-                        err instanceof ApiError
-                          ? `Unblock failed (HTTP ${err.status}).`
-                          : "Unblock failed.",
-                      );
-                    } finally {
-                      setRestoring(false);
-                    }
-                  }}
-                >
-                  {restoring ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  )}
-                  Unblock
+        {profile.deleted_at && (
+          <Notice
+            tone="amber"
+            action={
+              canEdit && (
+                <Button size="sm" variant="secondary" disabled={restoring} onClick={() => void runRestore(unblock)}>
+                  {restoring ? "Unblocking…" : "Unblock customer"}
                 </Button>
-              )}
-            </div>
-          )}
+              )
+            }
+          >
+            Blocked {formatRelative(profile.deleted_at)}. This customer cannot sign in.
+          </Notice>
+        )}
 
-          {!blocked && profile.booking_ban && (
-            <div className="flex flex-wrap items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
-              <CalendarX className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
-              <div className="min-w-0 flex-1 basis-48">
-                <div className="font-medium text-ink">
-                  Banned from booking until {banEnd(timezone, profile.booking_ban.until)}
-                </div>
-                {profile.booking_ban.reason && (
-                  <div className="mt-0.5 text-xs break-words text-muted">
-                    Reason: {profile.booking_ban.reason}
-                  </div>
-                )}
-              </div>
-              {canEdit && (
+        {!blocked && profile.booking_ban && (
+          <Notice
+            tone="amber"
+            action={
+              canEdit && (
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={liftingBan}
                   onClick={() =>
-                    liftBan(() => runEdit(() => api!.del(`/portal/admin/clients/${id}/booking-ban`), "Booking ban lifted."))
+                    void liftBan(() => runEdit(() => api!.del(`/portal/admin/clients/${id}/booking-ban`), "Booking ban lifted."))
                   }
                 >
-                  {liftingBan ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                  Lift ban
+                  {liftingBan ? "Lifting…" : "Lift ban"}
                 </Button>
-              )}
-            </div>
-          )}
+              )
+            }
+          >
+            Banned from booking until {banEnd(timezone, profile.booking_ban.until)}.
+            {profile.booking_ban.reason && ` Reason: ${profile.booking_ban.reason}`}
+          </Notice>
+        )}
 
-          {/* Who they are, what they have left, what is next and how they turn up:
-              what the front desk reads first. Everything that changes their
-              account sits in the side column, away from the name. */}
-          <header className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-            <div className="flex flex-wrap items-center gap-4 p-4 sm:p-5">
-              <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <PageTitle>{profile.name}</PageTitle>
-                  {profile.deleted_at ? (
-                    <Badge tone="error">
-                      <ShieldOff className="mr-1 h-3 w-3" /> Blocked
-                    </Badge>
-                  ) : profile.booking_ban ? (
-                    <Badge tone="warning">
-                      <CalendarX className="mr-1 h-3 w-3" /> Booking ban
-                    </Badge>
-                  ) : (
-                    <Badge tone="sage">
-                      <ShieldCheck className="mr-1 h-3 w-3" /> Active
-                    </Badge>
-                  )}
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted pointer-coarse:gap-y-0">
-                  <a
-                    href={`mailto:${profile.email}`}
-                    className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink pointer-coarse:min-h-tap"
-                  >
-                    <Mail className="h-3.5 w-3.5 shrink-0" /> {profile.email}
-                  </a>
-                  {profile.phone ? (
-                    <a
-                      href={telHref(profile.phone)}
-                      className="inline-flex items-center gap-1.5 hover:text-ink pointer-coarse:min-h-tap"
-                    >
-                      <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone}
-                    </a>
-                  ) : canEdit && !blocked ? (
-                    <button
-                      type="button"
-                      onClick={() => setProfileOpen(true)}
-                      className="inline-flex items-center gap-1.5 font-medium text-accent underline-offset-2 hover:underline"
-                    >
-                      <Phone className="h-3.5 w-3.5 shrink-0" /> Add phone
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              {canEdit && !blocked && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="w-full sm:w-auto"
-                  onClick={() => setProfileOpen(true)}
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Edit profile
-                </Button>
-              )}
-            </div>
-            <GlanceStrip profile={profile} />
-          </header>
+        <Glance profile={profile} />
 
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
-            {/* A container: its rows lay out by the room this column has, which at
-                lg is narrower than a tablet's whole screen. On the column and not
-                on each card, so an open menu is never under the next card. */}
-            <div className="@container min-w-0 space-y-6">
-              {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
-              {canEdit && (profile.paynow_pending ?? []).length > 0 && (
-                <Section bare title="PayNow payments to confirm" count={profile.paynow_pending!.length}>
-                  <PendingPaynowPayments payments={profile.paynow_pending!} onChanged={load} />
-                </Section>
-              )}
+        <div className="grid gap-6 md:gap-8 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-6">
+          <div className="min-w-0 space-y-6 md:space-y-8">
+            {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
+            {canEdit && paynow.length > 0 && (
+              <Section title="PayNow payments to confirm" aside={<Count>{counted(paynow.length, "payment")}</Count>}>
+                <PendingPaynowPayments payments={paynow} onChanged={load} />
+              </Section>
+            )}
 
-              {/* Unfinished purchases — money held against nothing granted.
-                  First, because it is the thing a member's arrival at the front
-                  desk turns into a question. */}
-              {profile.open_purchases.length > 0 && (
-                <Section bare title="Partial payments" count={profile.open_purchases.length}>
-                  <OpenPurchaseList
-                    purchases={profile.open_purchases}
-                    canEdit={canEdit}
-                    onRefund={setOpenPurchaseRefundFor}
-                    wanted={wanted}
-                  />
-                </Section>
-              )}
+            {/* Unfinished purchases — money held against nothing granted.
+                First, because it is the thing a member's arrival at the front
+                desk turns into a question. */}
+            {profile.open_purchases.length > 0 && (
+              <Section title="Partial payments" aside={<Count>{counted(profile.open_purchases.length, "purchase")}</Count>}>
+                <OpenPurchaseList
+                  purchases={profile.open_purchases}
+                  canEdit={canEdit}
+                  onRefund={setOpenPurchaseRefundFor}
+                  wanted={wanted}
+                />
+              </Section>
+            )}
 
-              <Section
-                title="Packages & memberships"
-                count={profile.packages.length}
-                aside={
-                  // Beside the wallet it lands in, not among the account actions.
-                  canEdit && !blocked ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setAddOpen(true)}
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add sale
+            <Section
+              title="Packages and memberships"
+              aside={
+                <>
+                  {profile.packages.length > 0 && <Count>{profile.packages.length} current</Count>}
+                  {/* Beside the wallet it lands in, not among the account actions. */}
+                  {mayChange && (
+                    <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                      Add sale
                     </Button>
-                  ) : null
-                }
-              >
+                  )}
+                </>
+              }
+            >
+              {/* Not clipped, and over the card under it: a row's menu opens past the edge. */}
+              <TableCard className="relative z-10 overflow-visible">
                 {profile.packages.length === 0 ? (
-                  <EmptyLine>No current packages.</EmptyLine>
+                  <EmptyState bare title="No current packages." />
                 ) : (
-                  <PackageList
-                    list={profile.packages}
-                    processing={processing}
-                    canEdit={canEdit}
-                    onAction={onPackageAction}
-                    onHistory={openCreditHistory}
-                    wanted={wanted}
-                    noun="current packages"
-                  />
+                  <PackageList label="Current packages" list={profile.packages} noun="current packages" {...packageList} />
                 )}
                 {/* Folded away until asked for. A past package keeps its
                     actions: an expired pack can still be extended or refunded. */}
@@ -878,53 +517,46 @@ export default function ClientProfilePage({
                     <button
                       type="button"
                       onClick={() => setShowPastPackages((v) => !v)}
-                      className="flex min-h-[44px] w-full items-center gap-1.5 rounded-b-lg px-4 text-left text-sm font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
+                      className="flex min-h-[44px] w-full items-center gap-1.5 rounded-b-xl px-4 text-left text-sm font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent @[640px]:px-6"
                       aria-expanded={showPastPackages}
                     >
                       <ChevronRight
+                        aria-hidden
                         className={cn(
-                          "h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                          "h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none",
                           showPastPackages && "rotate-90",
                         )}
                       />
-                      Past packages ({profile.past_packages.length})
+                      Past packages
+                      <span className="tabular-nums">{profile.past_packages.length}</span>
                     </button>
                     {showPastPackages && (
                       <div className="border-t border-border">
-                        <PackageList
-                          list={profile.past_packages}
-                          processing={processing}
-                          canEdit={canEdit}
-                          onAction={onPackageAction}
-                          onHistory={openCreditHistory}
-                          wanted={wanted}
-                          noun="past packages"
-                        />
+                        <PackageList label="Past packages" list={profile.past_packages} noun="past packages" {...packageList} />
                       </div>
                     )}
                   </div>
                 )}
-              </Section>
+              </TableCard>
+            </Section>
 
-              {/* What they booked, what they paid and what their credits did:
-                  three lists that only grow, so one card shows one at a time. */}
-              <section
-                id="activity"
-                aria-label="Activity"
-                // Not clipped on Credit history: its package picker opens past the card's edge.
-                className={cn("scroll-mt-20 rounded-xl border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
-              >
-                <UnderlineTabs
-                  label="Activity"
-                  id="activity"
-                  value={tab}
-                  onChange={openTab}
-                  tabs={[
-                    { value: "bookings", label: "Bookings" },
-                    { value: "payments", label: "Payments", count: profile.payments.length },
-                    { value: "credits", label: "Credit history" },
-                  ]}
-                />
+            {/* What they booked, what they paid and what their credits did:
+                three lists that only grow, so one card shows one at a time. */}
+            <section id="activity" aria-label="Activity" className="scroll-mt-20">
+              <TableCard>
+                <div className="[&>[role=tablist]]:px-4 @[640px]:[&>[role=tablist]]:px-6">
+                  <UnderlineTabs
+                    label="Activity"
+                    id="activity"
+                    value={tab}
+                    onChange={openTab}
+                    tabs={[
+                      { value: "bookings", label: "Bookings" },
+                      { value: "payments", label: "Payments", count: profile.payments.length },
+                      { value: "credits", label: "Credit history" },
+                    ]}
+                  />
+                </div>
                 {/* Hidden rather than unmounted, so coming back finds the same
                     filter and page. Credit history is read only when opened. */}
                 <div {...tabPanelProps("activity", "bookings")} hidden={tab !== "bookings"}>
@@ -958,80 +590,64 @@ export default function ClientProfilePage({
                     />
                   </div>
                 )}
-              </section>
+              </TableCard>
+            </section>
 
-              {profile.workshop_purchases.length > 0 && (
-                <Section title="Workshop purchases" count={profile.workshop_purchases.length}>
-                  <WorkshopPurchaseList
-                    purchases={profile.workshop_purchases}
-                    processing={processing}
-                    canEdit={canEdit}
-                    onRefund={setWorkshopRefundFor}
-                    wanted={wanted}
-                  />
-                </Section>
-              )}
+            {profile.workshop_purchases.length > 0 && (
+              <Section
+                title="Workshop purchases"
+                aside={<Count>{counted(profile.workshop_purchases.length, "purchase")}</Count>}
+              >
+                <WorkshopPurchaseList
+                  purchases={profile.workshop_purchases}
+                  processing={processing}
+                  canEdit={canEdit}
+                  onRefund={setWorkshopRefundFor}
+                  wanted={wanted}
+                />
+              </Section>
+            )}
+          </div>
 
-            </div>
+          <aside className="min-w-0 space-y-6 md:space-y-8">
+            <Details profile={profile} />
 
-            <aside className="min-w-0 space-y-6">
-              <DetailsCard profile={profile} />
-
-              <Section title="Account & access">
-                <div className="divide-y divide-border overflow-hidden rounded-b-lg">
+            <Section title="Account and access">
+              <TableCard>
+                <div className="divide-y divide-border">
                   {/* Read again when the block state changes: blocking ends their sessions too. */}
                   <SessionsRows
                     path={`/portal/admin/clients/${id}`}
                     canRevoke={canEdit}
                     refreshKey={profile.deleted_at}
                   />
-                  {canEdit && !blocked && (
-                    <ActionRow icon={Mail} label="Change email" onClick={() => setEmailOpen(true)} />
-                  )}
-                  {canEdit && !blocked && <SendSetPasswordButton clientId={id} email={profile.email} />}
+                  {mayChange && <ActionRow label="Change email" onClick={() => setEmailOpen(true)} />}
+                  {mayChange && <SendSetPasswordButton clientId={id} email={profile.email} />}
                   {canEdit && (
-                    <ActionRow
-                      icon={Download}
-                      busy={exporting}
-                      label="Download data"
-                      onClick={downloadData}
-                    />
+                    <ActionRow busy={exporting} label={exporting ? "Downloading…" : "Download data"} onClick={downloadData} />
                   )}
                   {/* Apart from the everyday ones, mildest first. */}
                   {canEdit && (
                     <div role="group" aria-labelledby="restrict-heading">
-                      <h3 id="restrict-heading" className="px-4 pb-1 pt-4 text-xs font-medium text-muted sm:px-5">
+                      <h3 id="restrict-heading" className="px-4 pb-1 pt-4 text-xs font-medium text-muted md:px-5">
                         Restrict or remove
                       </h3>
                       {!blocked && (
                         <ActionRow
-                          icon={CalendarX}
                           label={profile.booking_ban ? "Change booking ban" : "Ban from booking"}
                           onClick={() => setBanOpen(true)}
                         />
                       )}
-                      {!blocked && (
-                        <ActionRow
-                          icon={ShieldOff}
-                          danger
-                          label="Block"
-                          onClick={() => setDeleteOpen(true)}
-                        />
-                      )}
-                      <ActionRow
-                        icon={Trash2}
-                        danger
-                        label="Delete permanently"
-                        onClick={() => setPermanentDeleteOpen(true)}
-                      />
+                      {!blocked && <ActionRow danger label="Block customer" onClick={() => setDeleteOpen(true)} />}
+                      <ActionRow danger label="Delete permanently" onClick={() => setPermanentDeleteOpen(true)} />
                     </div>
                   )}
                 </div>
-              </Section>
-            </aside>
-          </div>
+              </TableCard>
+            </Section>
+          </aside>
         </div>
-      )}
+      </div>
 
       {canEdit && adjustFor && (
         <AdjustmentDialog
@@ -1087,7 +703,7 @@ export default function ClientProfilePage({
       {canEdit && crossLocationFor && (
         <CrossLocationDialog
           packageName={crossLocationFor.package_name}
-          memberName={profile?.name ?? "Customer"}
+          memberName={profile.name}
           currentPaidSgd={crossLocationFor.cross_location_paid_sgd}
           onSave={(payload) =>
             runEdit(
@@ -1190,7 +806,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && profile && (
+      {canEdit && (
         <CancelBookingDialog
           role="admin"
           target={
@@ -1213,7 +829,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && addOpen && profile && (
+      {canEdit && addOpen && (
         <AddPackageDialog
           clientId={id}
           memberName={profile.name}
@@ -1238,7 +854,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && emailOpen && profile && (
+      {canEdit && emailOpen && (
         <ChangeEmailDialog
           memberName={profile.name}
           currentEmail={profile.email}
@@ -1252,7 +868,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && profileOpen && profile && (
+      {canEdit && profileOpen && (
         <EditProfileDialog
           current={{ name: profile.name, phone: profile.phone, gender: profile.gender }}
           onSave={(edit) =>
@@ -1265,7 +881,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && banOpen && profile && (
+      {canEdit && banOpen && (
         <BookingBanDialog
           name={profile.name}
           current={profile.booking_ban ?? null}
@@ -1326,7 +942,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && deleteOpen && profile && (
+      {canEdit && deleteOpen && (
         <BlockClientDialog
           email={profile.email}
           name={profile.name}
@@ -1349,7 +965,7 @@ export default function ClientProfilePage({
         />
       )}
 
-      {canEdit && permanentDeleteOpen && profile && (
+      {canEdit && permanentDeleteOpen && (
         <DeleteClientDialog
           email={profile.email}
           name={profile.name}
@@ -1376,57 +992,43 @@ export default function ClientProfilePage({
   );
 }
 
-/**
- * One card for every block on the page: title, count, one action, then its rows.
- * `bare` leaves out the card, for a list whose items are cards themselves.
- */
-function Section({
-  title,
-  count,
-  aside,
-  bare,
-  children,
-}: {
-  title: string;
-  /** Left out at zero: the line beneath says there are none. */
-  count?: number;
-  aside?: ReactNode;
-  bare?: boolean;
-  children: ReactNode;
-}) {
+/** How many a section holds. */
+function Count({ children }: { children: ReactNode }) {
+  return <span className="text-sm tabular-nums text-muted">{children}</span>;
+}
+
+/** How to reach them, under their name. */
+function Contact({ profile, onAddPhone }: { profile: ApiProfile; onAddPhone?: () => void }) {
+  const link = "inline-flex min-w-0 items-center hover:text-ink hover:underline pointer-coarse:min-h-tap";
+  const phone = profile.phone ? (
+    <a href={telHref(profile.phone)} className={cn(link, "whitespace-nowrap tabular-nums")}>
+      {profile.phone}
+    </a>
+  ) : (
+    onAddPhone && (
+      <button type="button" onClick={onAddPhone} className="rounded font-semibold text-accent hover:underline">
+        Add phone
+      </button>
+    )
+  );
   return (
-    // Not overflow-hidden: a row's menu opens past the card's edge.
-    <section className={cn(!bare && "rounded-xl border border-border bg-card shadow-soft")}>
-      <header
-        className={cn("flex items-center gap-2 max-[259px]:flex-wrap", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
-      >
-        <h2 className="text-base font-semibold text-ink">{title}</h2>
-        {!!count && (
-          <span className="rounded-full bg-warm px-2 py-0.5 text-label font-medium tabular-nums text-muted">
-            {count}
-          </span>
-        )}
-        {aside && <div className="ml-auto flex items-center gap-2">{aside}</div>}
-      </header>
-      {children}
-    </section>
+    <>
+      <a href={`mailto:${profile.email}`} className={cn(link, "break-all")}>
+        {profile.email}
+        {/* In the link, or it starts the next line of a phone. */}
+        {phone && ","}
+      </a>{" "}
+      {phone}
+    </>
   );
 }
-
-/** Nothing here yet — one quiet line, not a card-sized hole in the page. */
-function EmptyLine({ children }: { children: ReactNode }) {
-  return <p className="px-4 py-4 text-sm text-muted sm:px-5">{children}</p>;
-}
-
-/** A pager under a grid of cards, which has no card of its own to sit in. */
-const GRID_PAGER = "mt-3 rounded-lg border border-border bg-card";
 
 /**
  * The three things asked at the front desk: what they have left, when they are
  * next in, and how they turn up. Attendance is over every booking ever — the
  * backend counts, not the lists below.
  */
-function GlanceStrip({ profile }: { profile: ApiProfile }) {
+function Glance({ profile }: { profile: ApiProfile }) {
   const timezone = useStudioZone();
   const left = leftToUse(profile.packages);
   const next = profile.upcoming_bookings.find((b) => b.starts_at);
@@ -1440,7 +1042,7 @@ function GlanceStrip({ profile }: { profile: ApiProfile }) {
       detail: left ? (
         <>
           {left.firstEnds
-            ? `${profile.packages.length - left.onHold > 1 ?"First ends" : "Ends"} ${formatDate(timezone, left.firstEnds, "d MMM yyyy")}`
+            ? `${profile.packages.length - left.onHold > 1 ? "First ends" : "Ends"} ${formatDate(timezone, left.firstEnds, "d MMM yyyy")}`
             : left.onHold < profile.packages.length && "No end date yet"}
           {left.onHold > 0 && (
             <span className="block text-warning-ink">
@@ -1449,7 +1051,7 @@ function GlanceStrip({ profile }: { profile: ApiProfile }) {
           )}
         </>
       ) : past > 0 ? (
-        `${past} past ${past === 1 ? "package" : "packages"}`
+        counted(past, "past package")
       ) : (
         "Never had one"
       ),
@@ -1457,7 +1059,7 @@ function GlanceStrip({ profile }: { profile: ApiProfile }) {
     {
       label: "Next booking",
       value: next?.starts_at ? atTime(timezone, next.starts_at, "EEE d MMM, h:mma") : "Nothing booked",
-      detail: next && [bookingTitle(next), next.location].filter(Boolean).join(" · "),
+      detail: next && [bookingTitle(next), next.location].filter(Boolean).join(", "),
     },
     {
       label: "Attendance",
@@ -1466,30 +1068,43 @@ function GlanceStrip({ profile }: { profile: ApiProfile }) {
         <>
           {attendance.parts.map((p, i) => (
             <span key={p.text}>
-              {i > 0 && " · "}
+              {i > 0 && ", "}
               <span className={cn(p.warn && "font-medium text-warning-ink")}>{p.text}</span>
             </span>
           ))}
-          {lastVisit && ` · last visit ${formatDate(timezone, lastVisit, "d MMM yyyy")}`}
+          {lastVisit && `, last visit ${formatDate(timezone, lastVisit, "d MMM yyyy")}`}
         </>
       ),
     },
   ];
+  const picture = <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />;
   return (
-    <dl className="grid divide-y divide-border border-t border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-      {cells.map((c) => (
-        <div key={c.label} className="min-w-0 px-4 py-3 sm:px-5">
-          <dt className="text-xs text-muted">{c.label}</dt>
-          <dd className="mt-0.5 break-words text-base font-semibold tabular-nums text-ink">{c.value}</dd>
-          {c.detail && <dd className="break-words text-xs text-muted">{c.detail}</dd>}
-        </div>
-      ))}
-    </dl>
+    <TableCard>
+      <div className="relative @[640px]:flex @[640px]:items-center">
+        <div className="absolute right-4 top-3 @[640px]:static @[640px]:pl-6">{picture}</div>
+        <dl className="grid min-w-0 flex-1 divide-y divide-border @[640px]:grid-cols-3 @[640px]:divide-x @[640px]:divide-y-0 @[640px]:py-4">
+          {cells.map((c, i) => (
+            <div key={c.label} className={cn("min-w-0 px-4 py-3 @[640px]:px-6 @[640px]:py-0", i === 0 && "pr-20")}>
+              <dt className="text-xs text-muted">{c.label}</dt>
+              <dd className="mt-0.5 break-words text-base font-semibold tabular-nums text-ink">{c.value}</dd>
+              {c.detail && <dd className="break-words text-xs text-muted">{c.detail}</dd>}
+            </div>
+          ))}
+        </dl>
+      </div>
+    </TableCard>
   );
 }
 
+const GENDER_LABEL: Record<"female" | "male" | "non_binary" | "prefer_not_to_say", string> = {
+  female: "Female",
+  male: "Male",
+  non_binary: "Non-binary",
+  prefer_not_to_say: "Prefer not to say",
+};
+
 /** The quieter facts about the member, out of the header so it stays short. */
-function DetailsCard({ profile }: { profile: ApiProfile }) {
+function Details({ profile }: { profile: ApiProfile }) {
   const timezone = useStudioZone();
   const rows: { label: string; value: ReactNode }[] = [
     { label: "Joined", value: formatDate(timezone, profile.joined_at, "d MMM yyyy") },
@@ -1517,906 +1132,16 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
   }
   return (
     <Section title="Details">
-      <dl className="px-4 py-2 text-sm sm:px-5">
-        {rows.map((r) => (
-          <div key={r.label} className="flex items-baseline justify-between gap-3 py-1.5">
-            <dt className="text-muted">{r.label}</dt>
-            <dd className="min-w-0 break-words text-right text-ink sm:truncate">{r.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Section>
-  );
-}
-
-function PackageList({
-  list,
-  processing,
-  canEdit,
-  onAction,
-  onHistory,
-  wanted,
-  noun,
-}: {
-  list: ApiPackage[];
-  processing: Processing;
-  canEdit: boolean;
-  onAction: (action: PackageAction, p: ApiPackage) => void;
-  onHistory: (p: ApiPackage) => void;
-  wanted: string | null;
-  noun: string;
-}) {
-  const { visible, pagination, top } = useSectionPaged(withWantedFirst(list, wanted, (p) => p.purchase_id));
-  return (
-    <>
-      <div ref={top} className={LIST_TOP} />
-      {/* Over the rows where they line up in columns. Each row carries its own
-          labels, so a screen reader skips these. */}
-      <div
-        aria-hidden
-        className={cn(
-          "hidden border-b border-border px-4 py-2 text-xs font-medium text-muted @[44rem]:grid sm:px-5",
-          PACKAGE_COLUMNS,
-        )}
-      >
-        {["Package", "Left", "Valid until", "Used", "Bought", "Paid"].map((l) => (
-          <span key={l}>{l}</span>
-        ))}
-      </div>
-      <ul className="divide-y divide-border">
-        {visible.map((p) => (
-          <PackageRow
-            key={p.id}
-            p={p}
-            processing={processing}
-            canEdit={canEdit}
-            onAction={onAction}
-            onHistory={onHistory}
-            wanted={wanted}
-          />
-        ))}
-      </ul>
-      <Pagination {...pagination} noun={noun} />
-    </>
-  );
-}
-
-/**
- * A package's columns, its header's and its rows': the fields, then History and
- * the menu. From 44rem, which the card has on a 1280px laptop with the sidebar
- * open and the side column beside it.
- */
-const PACKAGE_COLUMNS =
-  "gap-x-3 @[44rem]:gap-x-2 @[44rem]:grid-cols-[minmax(0,1fr)_4.5rem_5.625rem_2.25rem_5.625rem_6.25rem_3.75rem_2.25rem] @4xl:gap-x-4";
-
-/**
- * Only what the row does not say itself. Unlimited is under Left, and credits
- * are named beside their count; that sessions are private ones is said nowhere
- * else.
- */
-const KIND_BADGE: Partial<Record<PackageKind, { label: string; tone: "sage" | "cyan" }>> = {
-  trial: { label: "Trial", tone: "sage" },
-  pt: { label: "PT", tone: "cyan" },
-};
-
-/** One labelled value: beside its label where the row stacks, under the header where it is in columns. */
-function PackageField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="relative grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 @[44rem]:block">
-      <dt className="text-muted @[44rem]:sr-only">{label}</dt>
-      <dd className="min-w-0 break-words tabular-nums text-ink">{children}</dd>
-    </div>
-  );
-}
-
-function PackageRow({
-  p,
-  processing,
-  canEdit,
-  onAction,
-  onHistory,
-  wanted,
-}: {
-  p: ApiPackage;
-  processing: Processing;
-  canEdit: boolean;
-  onAction: (action: PackageAction, p: ApiPackage) => void;
-  onHistory: (p: ApiPackage) => void;
-  wanted: string | null;
-}) {
-  const timezone = useStudioZone();
-  const actions = canEdit ? packageActions(p) : [];
-  const kind = KIND_BADGE[p.kind];
-  const standing = STANDING_BADGE[p.standing];
-  const current = p.standing === "running" || p.standing === "dormant";
-  const { about, left, validUntil, used, bought, paid } = packageFields(p, timezone);
-
-  const remaining = p.credits_or_sessions_remaining;
-  const total = p.credits_or_sessions_total;
-  const share = remaining !== null && total ? Math.max(0, Math.min(1, remaining / total)) : null;
-
-  return (
-    // In columns where there is room for them; else the name with the menu
-    // beside it, then each field on a line of its own, then History.
-    <li
-      id={p.purchase_id ? `purchase-${p.purchase_id}` : undefined}
-      className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] items-start px-4 py-3.5 text-sm sm:px-5",
-        PACKAGE_COLUMNS,
-        isWantedPurchase(p.purchase_id, wanted) && WANTED_ROW,
-      )}
-    >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <div className="min-w-0 break-words font-semibold text-ink">{p.package_name}</div>
-          {kind && <Badge tone={kind.tone}>{kind.label}</Badge>}
-          {/* An Unlimited or PT trial: this says it was sold as a trial. A
-              Credit Bundle trial's kind badge already does. */}
-          {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
-          {/* Said here, because S$0.00 under Paid reads as a full discount
-              otherwise, and this one was a gift. */}
-          {p.complimentary && <Badge tone="neutral">Gift</Badge>}
-          {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
-          {refundProgressBadge(p.refund_progress)}
-          {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
-        </div>
-        {about && <div className="mt-0.5 break-words text-xs text-muted">{about}</div>}
-        <ProcessedByLine value={p.processed_by} what={p.package_name} processing={processing} />
-      </div>
-
-      {/* Steps aside in columns, so each field is a cell of the row. */}
-      <dl className="col-span-2 mt-2 space-y-1 @[44rem]:contents">
-        <PackageField label="Left">
-          <span className="font-semibold">{left.value}</span>
-          {left.total !== null && <span className="text-muted"> / {left.total}</span>}
-          {left.unit && <span className="text-xs text-muted @[44rem]:block"> {left.unit}</span>}
-          {share !== null && (
-            <div className="mt-1 h-1.5 max-w-32 overflow-hidden rounded-full bg-warm">
-              <div
-                className={cn(
-                  "h-full rounded-full",
-                  !current ? "bg-muted/40" : remaining !== null && remaining <= 1 ? "bg-warning" : "bg-accent",
-                )}
-                style={{ width: `${share * 100}%` }}
-              />
+      <TableCard>
+        <dl className="px-4 py-2 text-sm md:px-5">
+          {rows.map((r) => (
+            <div key={r.label} className="flex items-baseline justify-between gap-3 py-1.5">
+              <dt className="text-muted">{r.label}</dt>
+              <dd className="min-w-0 break-words text-right text-ink">{r.value}</dd>
             </div>
-          )}
-        </PackageField>
-        <PackageField label="Valid until">{validUntil}</PackageField>
-        <PackageField label="Used">{used}</PackageField>
-        <PackageField label="Bought">{bought}</PackageField>
-        <PackageField label="Paid">
-          {paid.amount}
-          {paid.notes.map((note) => (
-            <Fragment key={note}>
-              <span className="text-xs text-muted @[44rem]:hidden"> · </span>
-              <span className="inline-block max-w-full text-xs text-muted @[44rem]:block">{note}</span>
-            </Fragment>
           ))}
-        </PackageField>
-      </dl>
-
-      <Button
-        size="sm"
-        variant="ghost"
-        className="col-span-2 -ml-3 justify-self-start text-accent @[44rem]:col-span-1 @[44rem]:-mt-1.5 @[44rem]:ml-0 @[44rem]:px-1"
-        aria-label={`Credit history of ${p.package_name}`}
-        onClick={() => onHistory(p)}
-      >
-        History
-      </Button>
-      {actions.length > 0 && (
-        <div className="col-start-2 row-start-1 -mb-4 -mr-2 -mt-2 @[44rem]:col-start-8 @[44rem]:mr-0">
-          <ActionsMenu
-            label={`Actions for ${p.package_name}`}
-            actions={actions.map((a) => ({
-              key: a.action,
-              label: a.label,
-              danger: a.action === "refund" || a.action === "remove",
-              onSelect: () => onAction(a.action, p),
-            }))}
-          />
-        </div>
-      )}
-    </li>
-  );
-}
-
-function OpenPurchaseList({
-  purchases,
-  canEdit,
-  onRefund,
-  wanted,
-}: {
-  purchases: ApiOpenPurchase[];
-  canEdit: boolean;
-  onRefund: (p: ApiOpenPurchase) => void;
-  wanted: string | null;
-}) {
-  const timezone = useStudioZone();
-  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted));
-  return (
-    <>
-      <div ref={top} className={LIST_TOP} />
-      <div className="grid gap-3 @xl:grid-cols-2">
-        {visible.map((p) => (
-          <div
-            key={p.id}
-            id={`purchase-${p.id}`}
-            className={cn(
-              "rounded-lg border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5",
-              isWantedPurchase(p.id, wanted) && WANTED_RING,
-            )}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="break-words text-sm font-medium text-ink @lg:truncate">{p.item_name}</p>
-                {p.refund_progress !== "none" && (
-                  <div className="mt-1">{refundProgressBadge(p.refund_progress)}</div>
-                )}
-                <p className="mt-1 text-xs text-muted">
-                  S${p.paid_sgd} paid of S${p.total_sgd}
-                  {p.part_paid_at ? ` · since ${formatDate(timezone, p.part_paid_at)}` : ""}
-                </p>
-              </div>
-              <div className="shrink-0 text-right">
-                <p className="text-base font-semibold text-ink">S${p.outstanding_sgd}</p>
-                <p className="text-xs text-muted">Outstanding</p>
-              </div>
-            </div>
-            <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
-              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning-ink" />
-              <span>
-                Grants nothing — no plan, no credits, no place held. Do not check this member
-                in against it.
-              </span>
-            </p>
-            {/* The money's only way out. Nothing was delivered, so there
-                is no plan to void and no booking to cancel — the refund closes
-                the purchase and that is all it does. */}
-            {canEdit && p.refund_progress !== "processing" && (
-              <div className="mt-3 flex justify-end">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onRefund(p)}
-                  className="text-error hover:bg-error/10 hover:text-error"
-                >
-                  Refund S${unfinishedRefundSgd(p)}
-                </Button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-      <Pagination {...pagination} noun="purchases" className={GRID_PAGER} />
-    </>
-  );
-}
-
-function WorkshopPurchaseList({
-  purchases,
-  processing,
-  canEdit,
-  onRefund,
-  wanted,
-}: {
-  purchases: ApiWorkshopPurchase[];
-  processing: Processing;
-  canEdit: boolean;
-  onRefund: (w: ApiWorkshopPurchase) => void;
-  wanted: string | null;
-}) {
-  const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, workshopPlaceKey));
-  return (
-    <>
-      <div ref={top} className={LIST_TOP} />
-      <ul className="divide-y divide-border">
-        {visible.map((w) => (
-          <li
-            key={w.booking_id}
-            id={`purchase-${workshopPlaceKey(w)}`}
-            className={cn(
-              "flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 @lg:flex-nowrap sm:px-5",
-              isWantedPurchase(workshopPlaceKey(w), wanted) && WANTED_ROW,
-            )}
-          >
-            <div className="min-w-0 flex-1 basis-full @lg:basis-auto">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                <div className="mr-0.5 min-w-0 break-words text-sm font-semibold text-ink">{w.workshop_name}</div>
-                {w.cancelled && w.refund_progress === "none" && (
-                  <Badge tone="warning">Cancelled · not refunded</Badge>
-                )}
-                {w.gift && <Badge tone="neutral">Gift</Badge>}
-                {w.refunded && <Badge tone="neutral">Refunded</Badge>}
-                {refundProgressBadge(w.refund_progress)}
-                {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
-              </div>
-              <div className="mt-1 text-xs text-muted">
-                List S${w.list_price_sgd} · paid S${w.amount_paid_sgd}
-                {!w.gift && discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
-                  <span className="text-ink">
-                    {" "}
-                    · {discountOff(w.list_price_sgd, w.amount_paid_sgd)} off
-                  </span>
-                )}
-              </div>
-              <ProcessedByLine value={w.processed_by} what={w.workshop_name} processing={processing} />
-              {/* Same notice-not-gate treatment as the package rows (§14). */}
-              {w.refundable && w.refund_notice && (
-                <div className="mt-1 flex items-start gap-1 text-xs text-warning-ink">
-                  <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {w.refund_notice}
-                </div>
-              )}
-            </div>
-            {canEdit && w.refundable && w.refund_progress !== "processing" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="ml-auto text-error hover:bg-error/10 hover:text-error"
-                onClick={() => onRefund(w)}
-              >
-                {refundActionLabel(w)}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <Pagination {...pagination} noun="workshop purchases" />
-    </>
-  );
-}
-
-/**
- * Permanent deletion, beside blocking. Nothing about the member is left
- * to restore, so the dialog offers the download first and asks for the email
- * typed out, as blocking does.
- */
-function DeleteClientDialog({
-  email,
-  name,
-  exporting,
-  onDownload,
-  onClose,
-  onConfirm,
-}: {
-  email: string;
-  name: string;
-  exporting: boolean;
-  onDownload: () => Promise<void>;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
-  const matches = typed.trim().toLowerCase() === email.trim().toLowerCase();
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={`Delete ${name} permanently?`}
-      description="This can’t be undone. Payments stay in your accounts."
-      dirty={false}
-      busy={busy}
-    >
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!matches || busy) return;
-          setBusy(true);
-          try {
-            await onConfirm();
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-border bg-paper px-3 py-2 text-sm">
-          <span className="text-muted">Answering a data request? Download their data first.</span>
-          <Button type="button" variant="ghost" size="sm" onClick={onDownload} disabled={exporting || busy}>
-            {exporting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}
-            Download data
-          </Button>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="confirm-delete-email">
-            Type <span className="break-all text-ink">{email}</span> to confirm
-          </Label>
-          <Input
-            id="confirm-delete-email"
-            autoFocus
-            autoComplete="off"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder={email}
-          />
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            disabled={!matches || busy}
-            className="bg-error text-white hover:bg-error/90"
-          >
-            {busy ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Deleting…
-              </>
-            ) : (
-              <>
-                <Trash2 className="h-4 w-4" /> Delete permanently
-              </>
-            )}
-          </Button>
-        </DialogFooter>
-      </form>
-    </Dialog>
-  );
-}
-
-function BlockClientDialog({
-  email,
-  name,
-  onClose,
-  onConfirm,
-}: {
-  email: string;
-  name: string;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
-  const matches = typed.trim().toLowerCase() === email.trim().toLowerCase();
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={`Block ${name}?`}
-      description="They won’t be able to sign in."
-      dirty={false}
-      busy={busy}
-    >
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!matches || busy) return;
-          setBusy(true);
-          try {
-            await onConfirm();
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <div className="space-y-1.5">
-          <Label htmlFor="confirm-email">
-            Type <span className="break-all text-ink">{email}</span> to confirm
-          </Label>
-          <Input
-            id="confirm-email"
-            autoFocus
-            autoComplete="off"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder={email}
-          />
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            disabled={!matches || busy}
-            className="bg-error text-white hover:bg-error/90"
-          >
-            {busy ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Blocking…
-              </>
-            ) : (
-              <>
-                <ShieldOff className="h-4 w-4" /> Block customer
-              </>
-            )}
-          </Button>
-        </DialogFooter>
-      </form>
-    </Dialog>
-  );
-}
-
-function AdjustmentDialog({
-  pkg,
-  onSubmit,
-  onClose,
-}: {
-  pkg: ApiPackage;
-  onSubmit: (delta: number, reason: string) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [busy, run] = useBusy();
-  const [delta, setDelta] = useState("");
-  const [reason, setReason] = useState("");
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={`Manual adjustment — ${pkg.package_name}`}
-      busy={busy}
-    >
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const n = Number(delta);
-          if (!n || !reason.trim()) return;
-          void run(() => onSubmit(n, reason.trim()));
-        }}
-      >
-        <div className="text-sm text-muted">
-          Current balance:{" "}
-          <strong className="text-ink">{pkg.credits_or_sessions_remaining ?? 0}</strong>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="delta">Adjustment</Label>
-          <Input
-            id="delta"
-            required
-            type="number"
-            min={-MAX_PACKAGE_BALANCE}
-            max={MAX_PACKAGE_BALANCE}
-            value={delta}
-            onChange={(e) => setDelta(e.target.value)}
-            placeholder="+1, -2, …"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="reason">Reason (required)</Label>
-          <Textarea
-            id="reason"
-            required
-            maxLength={2000}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>Apply adjustment</Button>
-        </DialogFooter>
-      </form>
-    </Dialog>
-  );
-}
-
-const GENDER_LABEL: Record<"female" | "male" | "non_binary" | "prefer_not_to_say", string> = {
-  female: "Female",
-  male: "Male",
-  non_binary: "Non-binary",
-  prefer_not_to_say: "Prefer not to say",
-};
-
-function bookingTitle(b: Pick<ApiBooking, "kind" | "session_type" | "tier_name" | "title">): string {
-  if (b.kind === "pt") return b.session_type === "2on1" ? "Private session (2-on-1)" : "Private session";
-  if (b.kind === "workshop") return b.tier_name ? `${b.title ?? "Workshop"} · ${b.tier_name}` : (b.title ?? "Workshop");
-  return b.title ?? "Class";
-}
-
-/**
- * How a booking ended, in the words the front desk uses; null for one still
- * booked, which being under Upcoming already says. Cancellations have a list of
- * their own.
- */
-function bookingOutcome(b: ApiBooking, upcoming: boolean): { label: string; tone: "sage" | "error" | "neutral" } | null {
-  if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
-  if (b.state === "no_show" || b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
-  if (upcoming) return null;
-  // In the past, still confirmed and never marked attended.
-  return { label: "Not marked", tone: "neutral" };
-}
-
-function BookingRow({
-  b,
-  upcoming,
-  onCancel,
-}: {
-  b: ApiBooking;
-  upcoming: boolean;
-  /** Offered only on an upcoming booking the backend says can be cancelled. */
-  onCancel?: (b: ApiBooking) => void;
-}) {
-  const timezone = useStudioZone();
-  const outcome = bookingOutcome(b, upcoming);
-  const detail = [b.instructor, b.location, b.package_name ? `on ${b.package_name}` : null]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    // On a phone the outcome and Cancel drop under the title rather than
-    // squeezing it to a few letters; from sm up they sit at the row's end.
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5">
-      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
-        <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
-          {b.starts_at ? (
-            <>
-              <div className="font-medium text-ink">{formatDate(timezone, b.starts_at, "d MMM yyyy")}</div>
-              <div>{atTime(timezone, b.starts_at, "EEE h:mma")}</div>
-            </>
-          ) : (
-            "—"
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{bookingTitle(b)}</div>
-            <SourceBadge source={b.source} />
-          </div>
-          {detail && (
-            <div className="break-words text-xs text-muted @lg:truncate" title={detail}>
-              {detail}
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="flex w-full items-center justify-end gap-2 @lg:w-auto @lg:shrink-0">
-        {outcome && <Badge tone={outcome.tone}>{outcome.label}</Badge>}
-        {onCancel && upcoming && b.cancel_preview && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="-mr-3 text-error hover:bg-error/10 hover:text-error"
-            aria-label={`Cancel booking: ${bookingWhat(timezone, b)}`}
-            onClick={() => onCancel(b)}
-          >
-            Cancel booking…
-          </Button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-/** The ClassPass badge on a ClassPass booking; nothing on a direct one. */
-function SourceBadge({ source }: { source: BookingSource }) {
-  const label = sourceBadge(source);
-  return label ? <Badge tone="accent">{label}</Badge> : null;
-}
-
-const atTime = (timezone: string, iso: string, pattern: string) =>
-  formatDate(timezone, iso, pattern).replace(/(AM|PM)/, (m) => m.toLowerCase());
-
-/**
- * A cancellation as the front desk is asked about it: what and when it
- * was, where the credit went, when it was cancelled and by whom — the member,
- * the named staff member, or Automatic. Nothing here can be checked in or
- * cancelled again.
- */
-function CancelledRow({ b }: { b: ApiCancelledBooking }) {
-  const timezone = useStudioZone();
-  const request = b.booking_id === null;
-  const title = request ? `${bookingTitle(b)} request` : bookingTitle(b);
-  const detail = [b.instructor, b.location, b.package_name ? `on ${b.package_name}` : null]
-    .filter(Boolean)
-    .join(" · ");
-  const cancelled = [
-    b.cancelled_at ? `Cancelled ${atTime(timezone, b.cancelled_at, "d MMM, h:mma")}` : "Cancelled",
-    `by ${b.who_line}`,
-  ].join(" ");
-  return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5">
-      <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
-        <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
-          {b.starts_at ? (
-            <>
-              <div className="font-medium text-ink">{formatDate(timezone, b.starts_at, "d MMM yyyy")}</div>
-              <div>{atTime(timezone, b.starts_at, "EEE h:mma")}</div>
-            </>
-          ) : (
-            // A request withdrawn or expired before it was ever scheduled.
-            "Not scheduled"
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{title}</div>
-            <SourceBadge source={b.source} />
-          </div>
-          <div className="break-words text-xs text-muted @lg:truncate" title={cancelled}>
-            {cancelled}
-          </div>
-          {detail && (
-            <div className="break-words text-xs text-muted @lg:truncate" title={detail}>
-              {detail}
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="flex w-full items-center justify-end gap-2 @lg:w-auto @lg:shrink-0">
-        <Badge tone={creditKept(b) ? "warning" : "neutral"}>{b.outcome_line}</Badge>
-      </div>
-    </li>
-  );
-}
-
-/** "Vinyasa Flow on Tue 6 Oct, 7:00am" — the cancel dialog's line under its title. */
-function bookingWhat(timezone: string, b: ApiBooking): string {
-  const when = b.starts_at ? ` on ${atTime(timezone, b.starts_at, "EEE d MMM, h:mma")}` : "";
-  return `${bookingTitle(b)}${when}`;
-}
-
-/**
- * What the member has booked and what became of it, one of three lists at a time,
- * matching the member's own: Upcoming in full; History, what was held (the
- * most recent the backend sends — the glance strip in the header counts
- * every one); Cancelled, every kind from the moment it is cancelled, newest
- * first, with who cancelled and where the credit went.
- */
-function BookingsPanel({
-  upcoming,
-  past,
-  cancelled,
-  onCancel,
-}: {
-  upcoming: ApiBooking[];
-  past: ApiBooking[];
-  cancelled: ApiCancelledBooking[];
-  /** Absent for a read-only viewer. */
-  onCancel?: (b: ApiBooking) => void;
-}) {
-  const [show, setShow] = useState<"upcoming" | "history" | "cancelled">(
-    upcoming.length > 0 || past.length === 0 ? "upcoming" : "history",
-  );
-  const list: (ApiBooking | ApiCancelledBooking)[] =
-    show === "upcoming" ? upcoming : show === "history" ? past : cancelled;
-  const { visible, pagination, top } = useSectionPaged(list, show);
-  const empty = { upcoming: "Nothing booked.", history: "No past bookings.", cancelled: "No cancelled bookings." }[show];
-  return (
-    <>
-      <div ref={top} className={LIST_TOP} />
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2.5 sm:px-5">
-        <FilterChips
-          label="Which bookings"
-          value={show}
-          onChange={setShow}
-          options={[
-            { value: "upcoming", label: `Upcoming (${upcoming.length})` },
-            { value: "history", label: `History (${past.length})` },
-            { value: "cancelled", label: `Cancelled (${cancelled.length})` },
-          ]}
-        />
-        {show !== "upcoming" && <CutShort count={list.length} />}
-      </div>
-      {list.length === 0 ? (
-        <EmptyLine>{empty}</EmptyLine>
-      ) : (
-        <ul className="divide-y divide-border">
-          {visible.map((b) =>
-            "outcome" in b ? (
-              <CancelledRow key={b.booking_id ?? b.pt_request_id} b={b} />
-            ) : (
-              <BookingRow key={b.booking_id} b={b} upcoming={show === "upcoming"} onCancel={onCancel} />
-            ),
-          )}
-        </ul>
-      )}
-      <Pagination {...pagination} noun="bookings" />
-    </>
-  );
-}
-
-/**
- * Money paid here, online or taken by the studio itself. Packages that carry no
- * payment — a gift, or one brought over from another system — show what was
- * paid on their own row above, so this list being empty is not "never paid".
- */
-function PaymentsPanel({
-  payments,
-  processing,
-  wanted,
-  onRefund,
-}: {
-  payments: ApiPayment[];
-  processing: Processing;
-  wanted: string | null;
-  /** Null for staff who may not refund. */
-  onRefund: ((p: ApiPayment) => void) | null;
-}) {
-  const timezone = useStudioZone();
-  const { visible, pagination, top } = useSectionPaged(
-    withWantedFirst(payments, wanted, (p) => p.sale_refund?.purchase_id ?? null),
-  );
-  return (
-    <>
-      <div ref={top} className={LIST_TOP} />
-      {payments.length === 0 ? (
-        <EmptyLine>No payments. Imported and gifted packages are under Packages.</EmptyLine>
-      ) : (
-        <>
-          <CutShort count={payments.length} className="border-b border-border px-4 py-2.5 sm:px-5" />
-          <ul className="divide-y divide-border">
-            {visible.map((p) => {
-              const s = paymentBadge(p);
-              return (
-                <li
-                  key={p.id}
-                  id={p.sale_refund ? `purchase-${p.sale_refund.purchase_id}` : undefined}
-                  className={cn(
-                    "flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 @lg:flex-nowrap sm:px-5",
-                    isWantedPurchase(p.sale_refund?.purchase_id ?? null, wanted) && WANTED_ROW,
-                  )}
-                >
-                  <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @lg:basis-auto">
-                    <div className="w-20 shrink-0 text-xs tabular-nums text-muted sm:w-28">
-                      {formatDate(timezone, p.created_at, "d MMM yyyy")}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words text-sm font-medium text-ink @lg:truncate" title={p.item_name}>
-                        {p.item_name}
-                      </div>
-                      {p.refunded_at && (
-                        <div className="text-xs text-muted">
-                          {p.gift ? "Taken back" : "Refunded"} {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
-                        </div>
-                      )}
-                      {!p.refunded_at && p.part_refunded_sgd && (
-                        <div className="text-xs text-muted">S${p.part_refunded_sgd} went back to them</div>
-                      )}
-                      <ProcessedByLine value={p.processed_by} what={p.item_name} processing={processing} />
-                    </div>
-                  </div>
-                  <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 @lg:w-auto @lg:shrink-0">
-                    <span className="text-sm font-medium tabular-nums text-ink">S${p.amount_sgd}</span>
-                    <Badge tone={s.tone}>{s.label}</Badge>
-                    {onRefund && p.sale_refund && (
-                      <button
-                        type="button"
-                        onClick={() => onRefund(p)}
-                        aria-label={`${p.gift ? "Take back gift" : "Refund"} ${p.item_name}`}
-                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-error underline underline-offset-2 hover:text-ink"
-                      >
-                        {p.gift ? "Take back gift…" : "Refund…"}
-                      </button>
-                    )}
-                    {p.receipt_id ? (
-                      <Link
-                        href={`/admin/receipts/${p.receipt_id}`}
-                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
-                      >
-                        Receipt
-                      </Link>
-                    ) : (
-                      // No Receipt yet (a part-paid sale): the provider's
-                      // record of this one charge is all there is.
-                      p.receipt_url && (
-                        <a
-                          href={p.receipt_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
-                        >
-                          Card receipt
-                        </a>
-                      )
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          <Pagination {...pagination} noun="payments" />
-        </>
-      )}
-    </>
+        </dl>
+      </TableCard>
+    </Section>
   );
 }

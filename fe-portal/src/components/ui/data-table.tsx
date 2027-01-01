@@ -1,8 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button, type ButtonProps } from "./button";
+import { Link } from "./link";
 
 /**
  * A plain table: headings, rows that line up under them, and a phone's shape
@@ -117,6 +119,130 @@ export function Cell({ children, end, className }: { children?: ReactNode; end?:
     <div role="cell" className={cn("min-w-0 break-words", end && "text-right tabular-nums", className)}>
       {children}
     </div>
+  );
+}
+
+/** The heading over a column of `RowActions`. */
+export function ActionsHead() {
+  return (
+    <ColumnHead>
+      <span className="sr-only">Actions</span>
+    </ColumnHead>
+  );
+}
+
+/**
+ * The name of a row that has a page of its own, as the link to it. A press
+ * anywhere on the row follows it: give the row `className={PRESSED}`, and
+ * anything else on it that acts stands over the press (`RowActions` does).
+ */
+export function RowLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+  return (
+    <Link
+      href={href}
+      className={cn(
+        "font-semibold text-ink after:absolute after:inset-0 hover:text-accent focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent",
+        className,
+      )}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** A row that is pressed anywhere on it: `RowLink`, `RowToggle`. */
+export const PRESSED = "relative hover:bg-paper";
+
+/** The name of a row with no page of its own: pressed, its details open under it (`RowDetails`). The row is `PRESSED`. */
+export function RowToggle({
+  open,
+  onToggle,
+  controls,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  /** The `id` of its `RowDetails`. */
+  controls: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      data-compact
+      aria-expanded={open}
+      aria-controls={open ? controls : undefined}
+      onClick={onToggle}
+      className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+    >
+      <ChevronRight
+        aria-hidden
+        className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none max-md:mt-1", open && "rotate-90")}
+      />
+      <span className="min-w-0 break-words">{children}</span>
+    </button>
+  );
+}
+
+/** What an opened row holds: `Facts`, then what can be done. In line with the name over it. */
+export function RowDetails({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div role="row" id={id}>
+      <div role="cell" className="space-y-4 bg-paper px-4 pb-4 pl-[38px] pt-1 @[640px]:px-6 @[640px]:pb-5 @[640px]:pl-[44px]">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Labels with their values, side by side as they fit. One with nothing to say is left out. */
+export function Facts({ items }: { items: readonly (readonly [label: string, value: ReactNode])[] }) {
+  return (
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm min-[340px]:grid-cols-2 @[900px]:grid-cols-4">
+      {items.map(
+        ([label, value]) =>
+          value !== null &&
+          value !== undefined &&
+          value !== false &&
+          value !== "" && (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs text-muted">{label}</dt>
+              <dd className="whitespace-pre-line break-words font-medium text-ink">{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  );
+}
+
+/**
+ * What can be done to a row, in words, always in view: three at most. The row's
+ * last cell. On a phone it is a line of its own under the rest.
+ */
+export function RowActions({ children }: { children: ReactNode }) {
+  return (
+    <Cell className="relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3">
+      <div className="flex flex-wrap items-center @[640px]:justify-end">{children}</div>
+    </Cell>
+  );
+}
+
+export function RowAction({
+  danger,
+  className,
+  ...props
+}: Omit<ButtonProps, "variant" | "size"> & {
+  /** It deletes, cancels or refunds. */
+  danger?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className={cn(danger ? "text-error hover:bg-error/10 hover:text-error" : "text-accent", className)}
+      {...props}
+    />
   );
 }
 

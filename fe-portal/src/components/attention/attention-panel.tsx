@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import { X } from "lucide-react";
-import { LoadFailure } from "@/components/ui";
+import { LoadFailure, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import { answeredElsewhere, reportableFailure } from "@/lib/failed-read";
 import { useWorkspace } from "@/lib/workspace-context";
 import { reportError } from "@/lib/report-error";
@@ -20,9 +20,9 @@ import {
   openingTab,
   removeItemLocally,
   removeLineLocally,
-  toDoTabLabel,
+  toDoTabCount,
   unreadCount,
-  updatesTabLabel,
+  updatesTabCount,
   type AttentionItem,
   type AttentionLines,
   type AttentionPanelData,
@@ -33,7 +33,6 @@ import { useAttention } from "./attention-provider";
 import { ToDoGroup, UpdateRow } from "./attention-rows";
 
 type Tab = "to_do" | "updates";
-const TABS: readonly Tab[] = ["to_do", "updates"];
 
 /** Rows each group shows before "See all". */
 const ROWS_PER_GROUP = 5;
@@ -346,8 +345,6 @@ export function AttentionPanel({
     );
   }
 
-  const tabLabel: Record<Tab, string> = { to_do: toDoTabLabel(toDo), updates: updatesTabLabel(unread) };
-
   if (typeof document === "undefined") return null;
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-50">
@@ -364,58 +361,31 @@ export function AttentionPanel({
           "lg:inset-auto lg:right-6 lg:top-[3.75rem] lg:max-h-[min(36rem,calc(100vh-5rem))] lg:w-[26rem] lg:overflow-hidden lg:rounded-xl lg:border lg:border-border",
         )}
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-2">
-          <div
-            role="tablist"
-            aria-label="Notifications"
-            className="flex gap-1"
-            onKeyDown={(e) => {
-              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-              e.preventDefault();
-              const next = tab === "to_do" ? "updates" : "to_do";
+        <div className="relative">
+          <UnderlineTabs<Tab>
+            id="attention"
+            label="Notifications"
+            value={tab}
+            onChange={(t) => {
               setOpened(null);
-              setTab(next);
-              document.getElementById(`attention-tab-${next}`)?.focus();
+              setTab(t);
             }}
-          >
-            {TABS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                id={`attention-tab-${t}`}
-                aria-selected={tab === t}
-                aria-controls="attention-tabpanel"
-                tabIndex={tab === t ? 0 : -1}
-                onClick={() => {
-                  setOpened(null);
-                  setTab(t);
-                }}
-                className={cn(
-                  "min-h-10 rounded-md px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                  tab === t ? "bg-accent/10 font-medium text-accent" : "text-muted hover:text-ink",
-                )}
-              >
-                {tabLabel[t]}
-              </button>
-            ))}
-          </div>
+            tabs={[
+              { value: "to_do", label: "To do", count: toDoTabCount(toDo) },
+              { value: "updates", label: "Updates", count: updatesTabCount(unread) },
+            ]}
+          />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className="inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
+            className="absolute right-1 top-0.5 inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div
-          role="tabpanel"
-          id="attention-tabpanel"
-          aria-labelledby={`attention-tab-${tab}`}
-          className="flex-1 overflow-y-auto overscroll-contain"
-        >
+        <div {...tabPanelProps("attention", tab)} className="flex-1 overflow-y-auto overscroll-contain">
           {tabContent()}
         </div>
       </div>

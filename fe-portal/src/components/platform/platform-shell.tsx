@@ -2,9 +2,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { Link } from "@/components/ui/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
 import { TwoFactorSetup } from "@/components/platform/two-factor-setup";
-import { Button } from "@/components/ui";
+import { Button, ContentLoading } from "@/components/ui";
 import { signOutPortal, usePortalSession } from "@/lib/portal-auth";
 import { currentSetupStep, goToSetupStep, onSetupStep } from "@/lib/two-factor-setup";
 
@@ -106,9 +105,7 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
         ) : session && setupStep !== null && setupStep !== "sign_in" ? (
           <TwoFactorSetup step={setupStep} email={session.email} />
         ) : (
-          <div className="flex justify-center py-16">
-            <Loader2 className="h-5 w-5 animate-spin text-muted" />
-          </div>
+          <ContentLoading label="Loading the super portal" />
         )}
       </main>
     </div>

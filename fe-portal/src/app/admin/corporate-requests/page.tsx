@@ -1,57 +1,68 @@
 "use client";
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
-import { useRequestDeepLink } from "@/components/attention/deep-links";
+import { Fragment, Suspense, useMemo, useState } from "react";
 import { useAttention } from "@/components/attention/attention-provider";
-import { requestParam } from "@/lib/attention";
 import {
-  Badge,
+  Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   EmptyState,
-  FilterChips,
-  LIST_ROW,
-  ListHeader,
+  Facts,
   LoadFailure,
+  NARROW,
+  Notice,
   PageHeader,
   Pagination,
+  PRESSED,
+  RowDetails,
+  RowToggle,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  tabPanelProps,
+  UnderlineTabs,
   usePaged,
+  WIDE,
 } from "@/components/ui";
-import { answeredElsewhere } from "@/lib/failed-read";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
+import { withWantedFirst } from "@/lib/attention";
 import { scheduleErrorMessage } from "@/lib/schedule";
-import { CorporateRequestDrawer } from "@/components/corporate-requests/corporate-request-drawer";
+import { RequestText } from "@/components/pt-requests/request-text";
+import { requestDetailsId, requestRowId, useOpenedRequest } from "@/components/pt-requests/use-opened-request";
 import { ScheduleFromCorporateRequestDialog } from "@/components/corporate-requests/schedule-from-corporate-request-dialog";
-import { formatRelative, formatDateTime } from "@/lib/formatters";
+import { formatDateTime, formatRelative } from "@/lib/formatters";
+import { STATUS } from "@/lib/status";
+import { useRowBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 import type { CorporateRequest, CorporateRequestStatus } from "@/types";
 
 type Filter = CorporateRequestStatus | "all";
 
-const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_8rem_8rem]";
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,1fr)_6.5rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_9rem]";
+const COLUMNS_WITH_STATUS =
+  "@[640px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,1fr)_6rem_5.5rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_7rem_9rem]";
 
-const FILTER_LABEL: Record<Filter, string> = {
-  pending: "Pending",
-  scheduled: "Scheduled",
-  cancelled: "Cancelled",
-  attended: "Attended",
-  all: "All",
-};
-
-const STATUS_TONE: Record<CorporateRequestStatus, "accent" | "sage" | "error"> =
-  {
-    pending: "accent",
-    scheduled: "sage",
-    cancelled: "error",
-    attended: "sage",
-  };
-
-const FILTERS: Filter[] = [
-  "pending",
-  "scheduled",
-  "cancelled",
-  "attended",
-  "all",
+// No counts: the backend is asked for one stage at a time.
+const TABS: { value: Filter; label: string }[] = [
+  { value: "pending", label: "Pending" },
+  { value: "scheduled", label: "Scheduled" },
+  { value: "attended", label: "Attended" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "all", label: "All" },
 ];
+
+const EMPTY: Record<Filter, string> = {
+  pending: "No pending requests.",
+  scheduled: "No scheduled requests yet.",
+  attended: "No attended sessions yet.",
+  cancelled: "No cancelled requests.",
+  all: "No requests yet.",
+};
 
 // API JSON → camelCase domain shape (matches src/types CorporateRequest).
 interface ApiCorporateRequest {
@@ -108,194 +119,245 @@ function CorporateRequestsView() {
   const timezone = useStudioZone();
   // The bell's count follows what this page resolves, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
-  const search = useSearchParams();
-  const wanted = requestParam(`?${search.toString()}`);
   const [tab, setTab] = useState<Filter>("pending");
-  const [requests, setRequests] = useState<CorporateRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   // A cancel or mark-attended the backend refused, with its reason. Said in that
-  // request's drawer, or on the page when its drawer was closed meanwhile.
-  const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
-
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // request's row, or on the page when its row was closed meanwhile.
+  const [refused, setRefused] = useState<{ id: string; message: string } | null>(null);
   const [schedFor, setSchedFor] = useState<CorporateRequest | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
+  const { isBusy, run } = useRowBusy();
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get<{ corporate_requests: ApiCorporateRequest[] }>(
-        "/portal/admin/corporate-requests",
-        { status: tab },
-      );
-      setRequests(res.corporate_requests.map(fromApi));
-    } catch (err) {
-      // The previous tab's rows are not this tab's: none are kept. A `401` or
-      // maintenance is answered by the sign-in and the maintenance screen.
-      setRequests([]);
-      if (!answeredElsewhere(err)) setError(scheduleErrorMessage(err, "Failed", timezone));
-    } finally {
-      setLoading(false);
-    }
-  }, [api, tab, timezone]);
+  const { data: requests, failed, loading, reload } = useList(
+    `corporate-requests-${tab}`,
+    async (api) => {
+      const res = await api.get<{ corporate_requests: ApiCorporateRequest[] }>("/portal/admin/corporate-requests", {
+        status: tab,
+      });
+      return res.corporate_requests.map(fromApi);
+    },
+    { scope: "corporate-requests" },
+  );
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // A link from the bell (`?request=`) opens that request's drawer. The list
-  // shows one status at a time, so first move to the tab for the status the
-  // request has now; the drawer opens once that tab's list holds it.
-  useEffect(() => {
-    if (!api || !wanted) return;
-    let cancelled = false;
-    void (async () => {
+  const { openId, toggle, close, linkedId, linkNo } = useOpenedRequest({
+    items: requests ?? [],
+    loading,
+    ready: api !== null,
+    // The list holds one status at a time, so first the tab for the one the request has now.
+    prepare: async (id, opening) => {
+      if (!api) return;
       try {
-        const res = await api.get<{ corporate_request: ApiCorporateRequest }>(
-          `/portal/admin/corporate-requests/${wanted}`,
-        );
-        if (!cancelled) setTab(res.corporate_request.status);
+        const res = await api.get<{ corporate_request: ApiCorporateRequest }>(`/portal/admin/corporate-requests/${id}`);
+        const { status } = res.corporate_request;
+        if (status !== tab) setTab(status);
+        else if (!opening) await reload();
       } catch {
-        // Not found: the page opens as normal.
+        // Not found: the page stays as it is.
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [api, wanted]);
-  useRequestDeepLink(requests, loading, (r) => setActiveId(r.id));
+    },
+    onLink: () => setRefused(null),
+  });
 
-  const active = requests.find((r) => r.id === activeId) ?? null;
-  const { visible, pagination } = usePaged(requests, tab);
+  const shown = useMemo(() => withWantedFirst(requests ?? [], linkedId), [requests, linkedId]);
+  const { visible, pagination } = usePaged(shown, `${tab}-${linkNo}`);
 
-  async function runAction(
-    id: string,
-    action: "cancel" | "attended",
-  ) {
+  async function act(id: string, action: "cancel" | "attended") {
     if (!api) return;
-    setActionBusy(true);
-    setActionError(null);
+    setRefused(null);
     try {
-      await api.post(
-        `/portal/admin/corporate-requests/${id}/${action}`,
-      );
-      setActiveId(null);
-      await load();
-      refreshAttention();
+      await api.post(`/portal/admin/corporate-requests/${id}/${action}`);
     } catch (err) {
-      // A refused action keeps its reason; `error` is for a list that failed to load.
-      setActionError({ id, message: scheduleErrorMessage(err, "Failed", timezone) });
-    } finally {
-      setActionBusy(false);
+      setRefused({ id, message: scheduleErrorMessage(err, "Failed", timezone) });
+      return;
     }
+    close(id);
+    await reload();
+    refreshAttention();
   }
 
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Corporate Requests" />
+  const columns = tab === "all" ? COLUMNS_WITH_STATUS : COLUMNS;
+  const refusedInRow = refused !== null && refused.id === openId && visible.some((r) => r.id === openId);
 
-      <FilterChips
-        label="Filter requests"
+  return (
+    <div>
+      <PageHeader title="Corporate requests" overTabs />
+      <UnderlineTabs
+        id="corporate-requests"
+        label="Corporate requests"
         value={tab}
-        onChange={setTab}
-        options={FILTERS.map((f) => ({ value: f, label: FILTER_LABEL[f] }))}
+        onChange={(next) => {
+          setTab(next);
+          close();
+          setRefused(null);
+        }}
+        onPage
+        tabs={TABS}
       />
 
-      {actionError && actionError.id !== active?.id && (
-        <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {actionError.message}
-        </div>
-      )}
+      <div {...tabPanelProps("corporate-requests", tab)} className="pt-4 md:pt-5">
+        {refused && !refusedInRow && (
+          <Notice tone="red" className="mb-4">
+            {refused.message}
+          </Notice>
+        )}
+        {failed && requests && (
+          <LoadFailure
+            what="the corporate requests"
+            variant="inline"
+            detail="Showing what loaded earlier."
+            onRetry={reload}
+            className="mb-4"
+          />
+        )}
+        {!requests ? (
+          failed ? (
+            <TableCard>
+              <LoadFailure what="the corporate requests" onRetry={reload} />
+            </TableCard>
+          ) : (
+            <ContentLoading label="Loading the corporate requests" />
+          )
+        ) : requests.length === 0 ? (
+          <EmptyState title={EMPTY[tab]} />
+        ) : (
+          <TableCard>
+            <DataTable label="Corporate requests">
+              <TableHead columns={columns}>
+                <ColumnHead>Customer</ColumnHead>
+                <ColumnHead>Package</ColumnHead>
+                <ColumnHead>{tab === "pending" ? "Preferred location" : "Session"}</ColumnHead>
+                {tab === "all" && <ColumnHead>Status</ColumnHead>}
+                <ColumnHead>Received</ColumnHead>
+              </TableHead>
+              {visible.map((r) => {
+                const open = openId === r.id;
+                const when = r.session && formatDateTime(timezone, r.session.startsAt);
+                const age = formatRelative(r.createdAt);
+                return (
+                  <Fragment key={r.id}>
+                    <TableRow
+                      id={requestRowId(r.id)}
+                      columns={columns}
+                      className={cn(PRESSED, "scroll-mt-20", open && "bg-paper")}
+                    >
+                      <Cell>
+                        <RowToggle
+                          open={open}
+                          onToggle={() => {
+                            toggle(r.id);
+                            setRefused(null);
+                          }}
+                          controls={requestDetailsId(r.id)}
+                        >
+                          {r.client.name}
+                        </RowToggle>
+                        <div className={cn(NARROW, "pl-[22px] text-xs text-muted")}>
+                          <p>{r.package.name}</p>
+                          {when && <p>{when}</p>}
+                          {tab === "all" && <p>{age}</p>}
+                        </div>
+                      </Cell>
+                      <Cell className={WIDE}>{r.package.name}</Cell>
+                      <Cell className={WIDE}>{(tab === "pending" ? r.preferredLocation : when) || "–"}</Cell>
+                      {tab === "all" && (
+                        <Cell>
+                          <StatusTag status={r.status} />
+                        </Cell>
+                      )}
+                      <Cell className={cn("text-xs text-muted @[640px]:text-sm", tab === "all" && WIDE)}>{age}</Cell>
+                    </TableRow>
+                    {open && (
+                      <RowDetails id={requestDetailsId(r.id)}>
+                        <CorporateRequestDetails
+                          request={r}
+                          busy={isBusy(r.id)}
+                          refusal={refused?.id === r.id ? refused.message : null}
+                          onSchedule={() => setSchedFor(r)}
+                          onCancel={() => void run(r.id, () => act(r.id, "cancel"))}
+                          onAttended={() => void run(r.id, () => act(r.id, "attended"))}
+                        />
+                      </RowDetails>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </DataTable>
+            <Pagination {...pagination} noun="requests" />
+          </TableCard>
+        )}
+      </div>
 
-      {error ? (
-        <div className="rounded-xl border border-border bg-card">
-          <LoadFailure what="the corporate requests" onRetry={load} />
-        </div>
-      ) : loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
-        </div>
-      ) : requests.length === 0 ? (
-        <EmptyState
-          title={
-            tab === "pending"
-              ? "No pending requests."
-              : tab === "scheduled"
-                ? "No scheduled corporate requests yet."
-                : tab === "cancelled"
-                  ? "No cancelled requests."
-                  : tab === "attended"
-                    ? "No attended sessions yet."
-                    : "No requests."
-          }
-        />
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          <ListHeader columns={COLUMNS} labels={["Customer", "Request", "Status", "Received"]} />
-          <ul className="divide-y divide-border">
-            {visible.map((r) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  onClick={() => setActiveId(r.id)}
-                  className="block w-full px-4 py-3 text-left transition hover:bg-paper"
-                >
-                  <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 ${LIST_ROW} ${COLUMNS}`}>
-                    <div className="min-w-0 basis-full sm:flex-1 sm:basis-0 lg:contents">
-                      <div className="break-words font-medium text-ink">{r.client.name}</div>
-                      <div className="break-words text-xs text-muted">
-                        {r.package.name}
-                        {r.session
-                          ? ` · ${formatDateTime(timezone, r.session.startsAt)}`
-                          : ""}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 sm:ml-auto lg:contents">
-                      <Badge tone={STATUS_TONE[r.status]} className="justify-self-start">
-                        {r.status}
-                      </Badge>
-                      <span className="text-xs text-muted">
-                        {formatRelative(r.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Pagination {...pagination} noun="requests" />
-        </div>
-      )}
-
-      {active && (
-        <CorporateRequestDrawer
-          request={active}
-          busy={actionBusy}
-          error={actionError?.id === active.id ? actionError.message : null}
-          onClose={() => {
-            setActiveId(null);
-            setActionError(null);
-          }}
-          onSchedule={() => setSchedFor(active)}
-          onCancel={() => void runAction(active.id, "cancel")}
-          onAttended={() => void runAction(active.id, "attended")}
-        />
-      )}
       {schedFor && (
         <ScheduleFromCorporateRequestDialog
           request={schedFor}
           onClose={() => setSchedFor(null)}
           onScheduled={() => {
             setSchedFor(null);
-            setActiveId(null);
-            void load();
+            close();
+            void reload();
             refreshAttention();
           }}
         />
       )}
     </div>
+  );
+}
+
+function CorporateRequestDetails({
+  request: r,
+  busy,
+  refusal,
+  onSchedule,
+  onCancel,
+  onAttended,
+}: {
+  request: CorporateRequest;
+  busy: boolean;
+  /** Why the last action on this request was refused. */
+  refusal: string | null;
+  onSchedule: () => void;
+  onCancel: () => void;
+  onAttended: () => void;
+}) {
+  const timezone = useStudioZone();
+  return (
+    <>
+      <Facts
+        items={[
+          ["Email", r.client.email],
+          ["Package", r.package.name],
+          [
+            "Scheduled for",
+            r.session &&
+              `${formatDateTime(timezone, r.session.startsAt)} to ${formatDateTime(timezone, r.session.endsAt)}`,
+          ],
+          ["Location", r.session && (r.session.locationName ?? "–")],
+          ["Instructor", r.session && (r.session.instructorName ?? "–")],
+          ["Preferred location", r.preferredLocation],
+          ["Submitted", formatDateTime(timezone, r.createdAt)],
+          [STATUS[r.status].label, r.status !== "pending" && r.resolvedAt && formatDateTime(timezone, r.resolvedAt)],
+        ]}
+      />
+      <RequestText label="Notes">{r.message}</RequestText>
+      {refusal && <Notice tone="red">{refusal}</Notice>}
+      {r.status === "pending" && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onSchedule} disabled={busy}>
+            Schedule
+          </Button>
+          <Button variant="secondary" onClick={onCancel} disabled={busy}>
+            Cancel request
+          </Button>
+        </div>
+      )}
+      {r.status === "scheduled" && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onAttended} disabled={busy}>
+            Mark attended
+          </Button>
+          <Button variant="secondary" onClick={onCancel} disabled={busy}>
+            Cancel session
+          </Button>
+        </div>
+      )}
+    </>
   );
 }

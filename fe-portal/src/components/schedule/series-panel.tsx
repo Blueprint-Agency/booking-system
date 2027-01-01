@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { CalendarPlus, CalendarX, Loader2, Pencil, Repeat, Save } from "lucide-react";
-import { Badge, Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { SeriesPreviewList, blockingDates } from "@/components/schedule/series-preview";
 import { useWorkspace } from "@/lib/workspace-context";
 import { LATEST_DATE, formatDateTime, formatPlainDay } from "@/lib/formatters";
@@ -76,19 +76,16 @@ export function SeriesPanel({
   };
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="mb-6 rounded-xl border border-border bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-1.5 text-base font-semibold text-ink">
-            <Repeat className="h-4 w-4 text-muted" /> Part of a class series
-            {series?.ended_from && <Badge tone="neutral">Ended</Badge>}
-          </h2>
+          <h2 className="text-base font-semibold text-ink">Class series</h2>
           {series ? (
             <p className="mt-1 text-sm text-muted">
-              {seriesCadence(series)} · {dayLabel(series.first_date)} to {dayLabel(series.last_date)}
+              {seriesCadence(series)}, {dayLabel(series.first_date)} to {dayLabel(series.last_date)}
               {series.excluded_dates.length > 0 &&
-                ` · ${series.excluded_dates.length} skipped ${series.excluded_dates.length === 1 ? "date" : "dates"}`}
-              {series.ended_from && ` · ended from ${dayLabel(series.ended_from)}`}
+                `, ${series.excluded_dates.length} skipped ${series.excluded_dates.length === 1 ? "date" : "dates"}`}
+              {series.ended_from && `, ended from ${dayLabel(series.ended_from)}`}
             </p>
           ) : (
             <p className="mt-1 text-sm text-muted">{error ?? "Loading…"}</p>
@@ -104,7 +101,7 @@ export function SeriesPanel({
                   onClick={() => setEditingRule(true)}
                   className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-accent underline-offset-2 hover:underline sm:min-h-0"
                 >
-                  <Pencil className="h-3 w-3" /> Edit
+                  Edit
                 </button>
               )}
             </div>
@@ -114,11 +111,11 @@ export function SeriesPanel({
           <div className="flex flex-wrap gap-2">
             {!series.ended_from && (
               <Button variant="secondary" size="sm" onClick={() => setOpen("extend")}>
-                <CalendarPlus className="h-3.5 w-3.5" /> Extend
+                Extend series
               </Button>
             )}
             <Button variant="secondary" size="sm" onClick={() => setOpen("end")}>
-              <CalendarX className="h-3.5 w-3.5" /> End series
+              End series
             </Button>
           </div>
         )}
@@ -195,7 +192,7 @@ function SeriesRuleEditor({
           Cancel
         </Button>
         <Button size="sm" onClick={save} disabled={busy}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
           Save rule
         </Button>
       </div>

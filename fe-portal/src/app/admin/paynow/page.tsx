@@ -11,6 +11,7 @@ import {
   Button,
   Cell,
   ColumnHead,
+  ContentLoading,
   DataTable,
   Dialog,
   DialogFooter,
@@ -91,13 +92,11 @@ export default function PaynowPaymentsPage() {
       />
 
       {read.status === "failed" ? (
-        <div className="rounded-xl border border-border bg-card">
+        <TableCard>
           <LoadFailure what="the PayNow payments" onRetry={retry} />
-        </div>
+        </TableCard>
       ) : !shown ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading PayNow payments…
-        </div>
+        <ContentLoading label="Loading the PayNow payments" />
       ) : (
         <>
           <section aria-label="To confirm" className="space-y-5">

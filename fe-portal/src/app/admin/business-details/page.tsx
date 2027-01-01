@@ -1,11 +1,22 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { StudioLogoField } from "@/components/brand/studio-logo-field";
-import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Textarea, FormActions } from "@/components/ui";
+import {
+  Button,
+  ContentLoading,
+  FieldGrid,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  PageHeader,
+  TableCard,
+  Textarea,
+} from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -35,7 +46,7 @@ export default function BusinessDetailsPage() {
   const [draft, setDraft] = useState<ReceiptDetailsDraft>(emptyReceiptDetailsDraft);
   const [nextSequence, setNextSequence] = useState(1);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   // Bumped by Retry; loading until the attempt asked for has an answer.
   const [attempt, setAttempt] = useState(0);
   const [answered, setAnswered] = useState<number | null>(null);
@@ -77,10 +88,8 @@ export default function BusinessDetailsPage() {
   );
   const unsaved = useUnsavedChanges(dirty);
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function save() {
     if (!api || prefixError || nameError || displayError || !dirty) return;
-    setSaving(true);
     try {
       show(await saveReceiptDetails(api, receiptDetailsPayload(draft)));
       toast.success("Business details saved. Receipts issued from now on carry them.");
@@ -91,26 +100,21 @@ export default function BusinessDetailsPage() {
           ? ((err.body as { message?: string } | null)?.message ?? `Save failed (HTTP ${err.status}).`)
           : "Save failed.",
       );
-    } finally {
-      setSaving(false);
     }
   }
 
-  if (loading) {
+  if (loading || error) {
     return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading business details…
+      <div>
+        <PageHeader title="Business details" />
+        {loading ? (
+          <ContentLoading label="Loading the business details" />
+        ) : (
+          <TableCard>
+            <LoadFailure what="the business details" onRetry={() => setAttempt((n) => n + 1)} />
+          </TableCard>
+        )}
       </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <LoadFailure
-        what="the business details"
-        onRetry={() => setAttempt((n) => n + 1)}
-        className="rounded-xl border border-border bg-card"
-      />
     );
   }
 
@@ -121,13 +125,19 @@ export default function BusinessDetailsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div>
       {unsaved.dialog}
       <PageHeader title="Business details" />
 
       <StudioLogoField />
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(save);
+        }}
+        className="mt-6 space-y-6"
+      >
         <FormSection title="Your business">
           <FieldGrid>
             <div className="space-y-1.5">
@@ -224,7 +234,7 @@ export default function BusinessDetailsPage() {
             Reset
           </Button>
           <Button type="submit" disabled={!dirty || saving || Boolean(prefixError) || Boolean(nameError) || Boolean(displayError)}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
+            {saving ? "Saving…" : "Save details"}
           </Button>
         </FormActions>
       </form>

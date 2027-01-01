@@ -13,7 +13,7 @@ test('ADM-11 a dialog that was typed in asks "Discard changes?" on Escape, the X
   await page.waitForURL(/\/admin/)
   await page.goto(`${urls.portal}/admin/customers`)
 
-  const add = page.getByRole('button', { name: 'Customer', exact: true })
+  const add = page.getByRole('button', { name: 'Add customer', exact: true })
   const form = page.getByRole('dialog', { name: 'Add customer' })
   const question = page.getByRole('dialog', { name: 'Discard changes?' })
   const firstName = form.getByLabel('First name')

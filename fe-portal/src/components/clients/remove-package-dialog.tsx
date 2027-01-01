@@ -57,8 +57,8 @@ export function RemovePackageDialog({
           </Button>
           <Button
             type="submit"
+            variant="danger"
             disabled={busy || !reason.trim()}
-            className="bg-error text-white hover:bg-error/90"
           >
             Remove package
           </Button>

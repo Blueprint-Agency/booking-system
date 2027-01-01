@@ -37,7 +37,7 @@ export function assignedSessionsOf(err: unknown): AssignedSession[] | null {
 
 export const assignedSessionHref = (s: AssignedSession): string => `/admin/schedule/${PAGE[s.kind]}/${s.id}`;
 
-/** "Class · Flow basics"; a private session's title is only its kind. */
+/** "Class, Flow basics"; a private session's title is only its kind. */
 export function assignedSessionLabel(s: AssignedSession): string {
-  return s.title === KIND_LABEL[s.kind] ? s.title : `${KIND_LABEL[s.kind]} · ${s.title}`;
+  return s.title === KIND_LABEL[s.kind] ? s.title : `${KIND_LABEL[s.kind]}, ${s.title}`;
 }

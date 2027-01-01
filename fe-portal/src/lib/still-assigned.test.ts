@@ -20,10 +20,10 @@ test("STF-12 a refused archive lists each session still to teach, named and link
   ];
   assert.deepEqual(assignedSessionsOf(new ApiError(409, { error: "staff_still_assigned", sessions })), sessions);
   assert.deepEqual(sessions.map(assignedSessionLabel), [
-    "Class · Flow basics",
+    "Class, Flow basics",
     "Private session",
-    "Workshop · Weekend",
-    "Corporate session · Acme team",
+    "Workshop, Weekend",
+    "Corporate session, Acme team",
   ]);
   assert.deepEqual(sessions.map(assignedSessionHref), [
     "/admin/schedule/class/s1",

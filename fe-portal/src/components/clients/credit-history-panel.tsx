@@ -1,11 +1,26 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Badge, LIST_TOP, LoadFailure, Pagination, SelectMenu, useSectionPaged } from "@/components/ui";
+import {
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  LIST_TOP,
+  LoadFailure,
+  NARROW,
+  Pagination,
+  SelectMenu,
+  TableHead,
+  TableRow,
+  useSectionPaged,
+  WIDE,
+} from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { movementLine, noMovementsText, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
 import { formatDate, formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
 interface PackageOption {
@@ -47,22 +62,22 @@ export function CreditHistoryPanel({
   const [openedOn] = useState(packages[0]?.id);
   const pkg =
     packages.find((p) => p.id === packageId) ?? packages.find((p) => p.id === openedOn) ?? packages[0];
-  if (!pkg) return <p className="px-4 py-6 text-sm text-muted sm:px-5">No packages yet, so no credits have moved.</p>;
+  if (!pkg) return <EmptyState bare title="No packages yet, so no credits have moved." />;
 
   // Two packs of one kind share a name, so each says when it was bought and
   // what is left on it.
   const detailOf = (p: PackageOption) =>
     [
       `Bought ${formatDate(timezone, p.purchased_at, "d MMM yyyy")}`,
-      p.credits_or_sessions_remaining === null ? "Unlimited" : `${p.credits_or_sessions_remaining} left`,
-    ].join(" · ");
+      p.credits_or_sessions_remaining === null ? "unlimited" : `${p.credits_or_sessions_remaining} left`,
+    ].join(", ");
 
   return (
     <>
-      <div className="border-b border-border px-4 py-3 sm:px-5">
+      <div className="border-b border-border px-4 py-3 @[640px]:px-6">
         {packages.length === 1 ? (
           <>
-            <p className="break-words text-sm font-medium text-ink">{pkg.package_name}</p>
+            <p className="break-words text-sm font-semibold text-ink">{pkg.package_name}</p>
             <p className="text-xs text-muted">{detailOf(pkg)}</p>
           </>
         ) : (
@@ -83,6 +98,8 @@ export function CreditHistoryPanel({
     </>
   );
 }
+
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem_4rem_4rem]";
 
 function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | "session"; refreshKey: unknown }) {
   const { api } = useWorkspace();
@@ -119,26 +136,25 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
           setError(null);
           setAttempt((n) => n + 1);
         }}
-        className="py-6"
       />
     );
   }
-  if (!history) {
-    return (
-      <div role="status" className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading credit history…
-      </div>
-    );
-  }
+  if (!history) return <ContentLoading label="Loading the credit history" className="min-h-40" />;
+  const from = formatDate(timezone, history.history_from, "d MMM yyyy");
   return (
     <>
       <div ref={top} className={LIST_TOP} />
       {history.movements.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-muted sm:px-5">
-          {noMovementsText(history, unit, formatDate(timezone, history.history_from, "d MMM yyyy"))}
-        </p>
+        <EmptyState bare title={noMovementsText(history, unit, from)} />
       ) : (
-        <ul className="divide-y divide-border">
+        <DataTable label="Credit history">
+          <TableHead columns={COLUMNS}>
+            <ColumnHead>Change</ColumnHead>
+            <ColumnHead>When</ColumnHead>
+            <ColumnHead>By</ColumnHead>
+            <ColumnHead end>{unit === "session" ? "Sessions" : "Credits"}</ColumnHead>
+            <ColumnHead end>Balance</ColumnHead>
+          </TableHead>
           {visible.map((m) => {
             const line = movementLine(m, unit);
             const booking = m.booking
@@ -147,38 +163,38 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
                   m.booking.starts_at && formatDateTime(timezone, m.booking.starts_at),
                 ]
                   .filter(Boolean)
-                  .join(" · ")
+                  .join(", ")
               : null;
             const who = m.actor === "staff" ? (m.staff_name ?? "Staff") : m.actor === "member" ? "Member" : "System";
+            const at = formatDateTime(timezone, m.at);
             return (
-              <li key={m.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
-                <div className="w-12 shrink-0">
-                  {line.amount ? (
-                    <Badge tone={line.amount.startsWith("+") ? "sage" : "neutral"}>{line.amount}</Badge>
-                  ) : (
-                    <Badge tone="neutral">0</Badge>
+              <TableRow key={m.id} columns={COLUMNS} className="items-start">
+                <Cell>
+                  <p className="font-semibold">{line.label}</p>
+                  {booking && <p className="text-xs text-muted">{booking}</p>}
+                  {m.note && <p className="text-xs text-muted">{m.note}</p>}
+                  <p className={cn(NARROW, "text-xs text-muted")}>
+                    {who}, {at}
+                  </p>
+                </Cell>
+                <Cell className={cn(WIDE, "text-muted")}>{at}</Cell>
+                <Cell className={cn(WIDE, "text-muted")}>{who}</Cell>
+                <Cell end className="font-semibold">
+                  {line.amount ?? "0"}
+                  {line.balance !== null && (
+                    <p className={cn(NARROW, "text-xs font-normal text-muted")}>Balance {line.balance}</p>
                   )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="break-words text-sm font-medium text-ink">{line.label}</div>
-                  {booking && <div className="break-words text-xs text-muted">{booking}</div>}
-                  {m.note && <div className="break-words text-xs text-muted">{m.note}</div>}
-                  <div className="text-xs text-muted">
-                    {who} · {formatDateTime(timezone, m.at)}
-                  </div>
-                </div>
-                {line.balance !== null && (
-                  <span className="shrink-0 text-xs tabular-nums text-muted">Balance {line.balance}</span>
-                )}
-              </li>
+                </Cell>
+                <Cell end className={WIDE}>
+                  {line.balance ?? "–"}
+                </Cell>
+              </TableRow>
             );
           })}
-        </ul>
+        </DataTable>
       )}
       <Pagination {...pagination} noun="movements" />
-      <p className="border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
-        History from {formatDate(timezone, history.history_from, "d MMM yyyy")}
-      </p>
+      <p className="border-t border-border px-4 py-2.5 text-xs text-muted @[640px]:px-6">History from {from}</p>
     </>
   );
 }
