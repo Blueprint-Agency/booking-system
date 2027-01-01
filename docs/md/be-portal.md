@@ -52,7 +52,7 @@ Per `admin-restructure.md` Overview, admin surfaces partition into three buckets
 | Bucket | Surfaces | Gate |
 |---|---|---|
 | **Global** | Locations, Rooms, Class Types, Class Packages, Workshops, PT Packages, Promotions, Promo Codes, Global Policy, Emails, Staff | `requireRole('admin')` on the entire router |
-| **Workspace-scoped** | Schedule, Check-in | `requireRole('admin')`. Reads filter to the location the portal has selected as the active workspace; any active location may be selected. |
+| **Workspace-scoped** | Schedule, Attendance | `requireRole('admin')`. Reads filter to the location the portal has selected as the active workspace; any active location may be selected. |
 | **Workspace-agnostic** | PT Requests, Clients | `requireRole('admin')`. No location filter. |
 
 **Location grants are retired.** There is no per-staff location allow-list: `granted_location_ids` is not set on invite, edit or invitation accept, and the column is dropped. An admin sees and writes to every active location; the workspace is a view filter, not a permission.

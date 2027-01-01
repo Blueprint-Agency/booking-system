@@ -138,7 +138,7 @@ export function bookingStatus(
     return b.waitlist ? waitlistStatus(b.waitlist) : { label: "Waitlisted · class full", tone: "warning", detail: null };
   }
   if (b.state === "cancelled") return { label: "Cancelled", tone: "neutral" };
-  if (b.check_in_state === "attended") return { label: "Checked in", tone: "sage" };
+  if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
   if (b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
   if (isNew(b, now)) return { label: "New", tone: "accent" };
   return { label: "Confirmed", tone: "neutral" };

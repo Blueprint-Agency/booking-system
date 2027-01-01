@@ -62,7 +62,7 @@ test("WSP-78 the sidebar offers Workshops & Retreats under Packages to an admin,
 
 test("ADM-14 the location's pages and the everyday ones are always in view and everything else folds into four groups", () => {
   const labels = (place: string) => NAV_ITEMS.filter((item) => item.group === place).map((item) => item.label);
-  assert.deepEqual(labels("Location"), ["Schedule", "Check-in", "PT Requests", "ClassPass", "Rooms"]);
+  assert.deepEqual(labels("Location"), ["Schedule", "Attendance", "PT Requests", "ClassPass", "Rooms"]);
   assert.deepEqual(labels("Studio"), ["Customers", "Corporate Requests"]);
   assert.deepEqual(NAV_GROUPS.map((g) => g.group), ["Money", "Packages", "Team", "Settings"]);
   assert.deepEqual(labels("Settings"), [

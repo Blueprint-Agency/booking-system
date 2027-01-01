@@ -281,7 +281,7 @@ export default function PolicyPage() {
     !Number.isInteger(draft.checkInOpensMinutesBefore) ||
     draft.checkInOpensMinutesBefore < 0 ||
     draft.checkInOpensMinutesBefore > 1440
-      ? "Check-in must open a whole number of minutes between 0 and 1440 before the start."
+      ? "Attendance must open a whole number of minutes between 0 and 1440 before the start."
       : null;
 
   async function handleSave(e: React.FormEvent) {
@@ -459,7 +459,7 @@ export default function PolicyPage() {
           />
         </FormSection>
 
-        <FormSection title="Check-in">
+        <FormSection title="Attendance">
           <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="check-in-opens">Opens (minutes before start)</Label>

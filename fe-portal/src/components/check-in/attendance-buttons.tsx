@@ -1,5 +1,5 @@
 "use client";
-// Taking a check-in back, and marking a no-show: the same two controls on the
+// Taking an attendance mark back, and marking a no-show: the same two controls on the
 // check-in desk and on the class page's roster.
 
 import { useEffect, useState } from "react";
@@ -23,9 +23,9 @@ export const MARK_BUTTON = "h-[44px] w-[108px] px-2 font-semibold lg:h-[40px]";
 const UNDO_ARMED_MS = 4000;
 
 /**
- * A checked-in member's button, showing when they came. Undoing takes two taps
- * on the same spot: the first turns it into "Undo?", the second sends it.
- * Tapping elsewhere, or waiting, leaves them checked in.
+ * An attended member's button, showing when they were marked. Undoing takes two
+ * taps on the same spot: the first turns it into "Undo?", the second sends it.
+ * Tapping elsewhere, or waiting, leaves them attended.
  */
 export function UndoButton({
   name,
@@ -55,7 +55,6 @@ export function UndoButton({
 
   const hintId = `undo-hint-${bookingId}`;
   const time = checkedInAt ? formatTime(timezone, checkedInAt) : null;
-  const said = time ?? "Checked in";
   const how = method === "qr" ? " by QR" : method === "code" ? " by code" : "";
   return (
     <div className="relative shrink-0">
@@ -65,6 +64,8 @@ export function UndoButton({
         className={cn(
           MARK_BUTTON,
           "gap-1.5 tabular-nums",
+          // "Attended 12:58pm" on one line, where the roster has room for it.
+          time && "@[680px]:w-[156px]",
           armed
             ? "border-error/40 bg-error/10 text-error hover:bg-error/15"
             : "border-transparent bg-sage/15 text-sage hover:bg-sage/20",
@@ -85,13 +86,13 @@ export function UndoButton({
         data-testid="check-in-undo"
         data-armed={armed}
         data-mark-button
-        title={armed ? undefined : `Checked in${how}`}
+        title={armed ? undefined : how ? `Marked${how}` : "Attended"}
         aria-label={
           armed
-            ? `Undo? Tap again to take back the check-in for ${name}`
+            ? `Undo? Tap again to unmark ${name} as attended`
             : time
-              ? `${name} is checked in at ${time}${how}. Tap to undo`
-              : `${said}: ${name}. Tap to undo`
+              ? `${name} was marked attended at ${time}${how}. Tap to undo`
+              : `Attended: ${name}. Tap to undo`
         }
         aria-describedby={armed ? hintId : undefined}
       >
@@ -102,7 +103,17 @@ export function UndoButton({
         ) : (
           <Check className="h-4 w-4" />
         )}
-        {armed ? "Undo?" : said}
+        {armed ? (
+          "Undo?"
+        ) : time ? (
+          // Word over time on a narrower roster, so the button takes no room
+          // from the name beside it.
+          <span className="flex flex-col items-start leading-tight @[680px]:flex-row @[680px]:gap-1">
+            <span>Attended</span> <span>{time}</span>
+          </span>
+        ) : (
+          "Attended"
+        )}
       </Button>
       {armed && (
         <p

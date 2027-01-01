@@ -368,7 +368,7 @@ test("PT-112 a downgrade sends only the type; an upgrade needs the partner, who 
 
 test("PT-113 a refused remove, add, type change or cancel is worded from its code", () => {
   const says = (status: number, error: string) => sessionActionErrorMessage(new ApiError(status, { error }), "Couldn't remove them", SG);
-  assert.strictEqual(says(409, "booking_attended"), "That member has checked in, so their seat can't be given back.");
+  assert.strictEqual(says(409, "booking_attended"), "That member is marked attended, so their seat can't be given back.");
   assert.strictEqual(says(409, "session_ended"), "This session has ended, so its members can't change.");
   assert.strictEqual(says(409, "session_cancelled"), "This session has been cancelled.");
   assert.strictEqual(says(403, "not_your_session"), "This session is not one you are teaching.");

@@ -53,7 +53,7 @@ test("CHK-34 marking and undoing call the backend's own routes", async () => {
 
 test("a refused mark says why", () => {
   const refused = (error: string) => markRefusal(new ApiError(409, { error }, "/x"));
-  assert.equal(refused("booking_attended"), "They're checked in. Undo their check-in first.");
+  assert.equal(refused("booking_attended"), "They're marked attended. Undo that first.");
   assert.equal(refused("not_confirmed"), "This booking was already cancelled or marked a no-show.");
   assert.equal(refused("session_not_started"), "This hasn't started yet. A no-show can be marked once it has.");
   assert.equal(markRefusal(new TypeError("fetch failed")), "Couldn't save that — check the connection.");

@@ -271,7 +271,7 @@ export function refundEffects(f: RefundFacts): string[] {
   if (f.kind === "workshop") {
     lines.push(
       f.placeKept
-        ? "Their place stays on record, because they were checked in or marked a no-show."
+        ? "Their place stays on record, because they were marked attended or a no-show."
         : "Their place on the workshop is cancelled.",
     );
   } else {

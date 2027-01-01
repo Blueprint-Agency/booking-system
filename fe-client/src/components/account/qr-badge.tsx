@@ -100,7 +100,7 @@ export function QrBadge({ value, label, subLabel }: Props) {
               </div>
             </div>
             <p className="mt-4 text-center text-xs text-muted">
-              Show this code at the studio to check in.
+              Show this code at the studio to mark your attendance.
             </p>
           </div>
         </div>
@@ -176,7 +176,7 @@ export function QrFullScreen({ value, code, title, subtitle, onClose }: FullScre
             fgColor="#000000"
             className="block h-auto w-full"
             role="img"
-            aria-label="Check-in QR code"
+            aria-label="Attendance QR code"
           />
         </div>
         <p className="mt-4 text-center text-xs uppercase tracking-wider text-black/70">
@@ -189,7 +189,7 @@ export function QrFullScreen({ value, code, title, subtitle, onClose }: FullScre
           {code}
         </p>
         <p className="mt-4 text-center text-sm text-black/70">
-          Show this at the studio to check in.
+          Show this at the studio to mark your attendance.
         </p>
       </div>
     </div>,

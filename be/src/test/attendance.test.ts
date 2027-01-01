@@ -806,9 +806,9 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
       (await scan(who, { code: booking!.code }, audience)).body.message
     assert.equal(
       await said(adminAtOne, 'admin'),
-      `This is Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}. Workshops aren’t checked in here.`,
+      `This is Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}. Workshop attendance isn’t marked here.`,
     )
-    assert.equal(await said(teacherAtOne, 'instructor'), 'This is a workshop booking. Workshops aren’t checked in here.')
+    assert.equal(await said(teacherAtOne, 'instructor'), 'This is a workshop booking. Workshop attendance isn’t marked here.')
     await harness.db
       .insert(schema.workshopInstructors)
       .values({ tenantId: one.id, workshopId: workshop!.id, instructorId: teacherAtOne.staffId, role: 'main' })
@@ -816,7 +816,7 @@ describe('attendance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_
     await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, booking!.id))
     assert.equal(
       await said(adminAtOne, 'admin'),
-      `This was Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}, and it has been cancelled. Workshops aren’t checked in here.`,
+      `This was Ky Workshop’s booking for the workshop ${WORKSHOP_NAME}, and it has been cancelled. Workshop attendance isn’t marked here.`,
     )
   })
 

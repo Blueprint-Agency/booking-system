@@ -31,8 +31,8 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const PHASE_TEXT: Record<SessionPhase, { label: string; className: string }> = {
-  not_open: { label: "Check-in not open yet", className: "" },
-  open: { label: "Check-in open", className: "font-semibold text-accent" },
+  not_open: { label: "Attendance not open yet", className: "" },
+  open: { label: "Attendance open", className: "font-semibold text-accent" },
   ongoing: { label: "Ongoing", className: "font-semibold text-warning-ink" },
   ended: { label: "Ended", className: "" },
 };
@@ -137,7 +137,7 @@ export function DeskRoster({
               iconOnly={searchable}
               onOpen={onAdding}
               onBooked={() => {
-                // A search left typed, or the In filter, could hide the row just added.
+                // A search left typed, or the Attended filter, could hide the row just added.
                 setQuery("");
                 if (filter === "in") pickFilter("all");
                 onAdded();
@@ -149,7 +149,7 @@ export function DeskRoster({
 
       {notOpen && (
         <p className="mx-4 mb-3 rounded-md bg-paper px-3 py-2 text-xs text-muted @[560px]:mx-5">
-          Check-in opens at {formatTime(timezone, session.check_in_opens_at)}.
+          Attendance opens at {formatTime(timezone, session.check_in_opens_at)}.
         </p>
       )}
       {error && (
@@ -191,7 +191,7 @@ export function DeskRoster({
   );
 }
 
-/** How many are in. `large` is the roster's own, where a narrow one drops the bar. */
+/** How many have attended. `large` is the roster's own, where a narrow one drops the bar. */
 export function Progress({
   attended,
   total,
@@ -210,8 +210,7 @@ export function Progress({
         <span className={cn("tabular-nums text-ink", large ? "text-[20px] font-bold leading-none" : "font-semibold")}>
           {attended}
         </span>{" "}
-        of <span className="tabular-nums">{total}</span> {large && <span className="@[560px]:hidden">in</span>}
-        <span className={large ? "hidden @[560px]:inline" : undefined}>checked in</span>
+        of <span className="tabular-nums">{total}</span> attended
       </div>
       <div
         className={cn("overflow-hidden rounded-full bg-warm", large ? "mt-1.5 hidden h-2 @[560px]:block" : "h-1.5")}
@@ -223,7 +222,7 @@ export function Progress({
   );
 }
 
-const FILTER_LABEL: Record<RosterFilter, string> = { all: "All", out: "Not in", in: "In" };
+const FILTER_LABEL: Record<RosterFilter, string> = { all: "All", out: "Not attended", in: "Attended" };
 
 /** The search box and the filter on one line; on a phone the box is behind a button. */
 function SearchAndFilter({
@@ -274,11 +273,16 @@ function SearchAndFilter({
             onClick={() => onFilter(f)}
             data-testid={`check-in-filter-${f}`}
             className={cn(
-              "h-[44px] flex-1 whitespace-nowrap rounded-[14px] px-2 text-sm font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[560px]:px-3.5 lg:h-[36px]",
+              // Count under the label on a narrower roster, and a size down on the
+              // narrowest phones: otherwise the three leave no room on the line for
+              // the search and Add member, each at least 44px under a thumb.
+              // `flex-auto`, not equal thirds: that thumb floor replaces the
+              // content-sized minimum, and "Not attended" would spill out of a third.
+              "flex h-[44px] flex-auto flex-col items-center justify-center whitespace-nowrap rounded-[14px] px-1 text-xs font-semibold leading-tight tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[350px]:text-sm @[560px]:px-2 @[680px]:flex-row @[680px]:gap-1 @[680px]:px-3.5 lg:h-[36px]",
               filter === f ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
             )}
           >
-            {FILTER_LABEL[f]} {counts[f]}
+            <span>{FILTER_LABEL[f]}</span> <span>{counts[f]}</span>
           </button>
         ))}
       </div>

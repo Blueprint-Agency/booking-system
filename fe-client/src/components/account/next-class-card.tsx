@@ -122,7 +122,7 @@ export function NextTicketCard({
                 className="inline-flex shrink-0 items-center gap-1 rounded-full bg-inverse/15 px-2.5 py-1 text-xs font-semibold text-inverse"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Checked in
+                Attended
               </span>
             )}
           </div>

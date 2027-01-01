@@ -215,7 +215,7 @@ export function ClassBookingCard({
   const status: Status | null = cancelled
     ? { label: "Cancelled", tone: "muted" }
     : attended
-      ? { label: "Checked in", tone: "ok" }
+      ? { label: "Attended", tone: "ok" }
       : ongoing
         ? { label: "In progress", tone: "live" }
         : noShow
@@ -274,7 +274,7 @@ function ptStatus(r: RawPtRequest): Status | null {
     case "pending":
       return { label: "Pending", tone: "info" };
     case "confirmed":
-      return { label: "Confirmed", tone: "ok" };
+      return { label: "Booked", tone: "ok" };
     case "attended":
       return { label: "Attended", tone: "ok" };
     case "no_show":

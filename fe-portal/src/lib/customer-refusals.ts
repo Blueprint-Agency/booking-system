@@ -43,7 +43,7 @@ const REFUSALS: Record<string, string> = {
   balance_unchanged: "This package already has that balance. Reload the page to see it.",
   package_voided: "This package has been refunded, so it can no longer be changed.",
   booking_attended:
-    "They have already been checked in to this class. Untick them on the roster first if that was a mistake.",
+    "They're already marked attended for this class. If that was a mistake, undo it on the roster first.",
   not_cancellable: "This booking is no longer booked — it may already have been cancelled.",
   ...REFUND_REFUSALS,
 };

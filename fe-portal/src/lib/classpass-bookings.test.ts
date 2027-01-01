@@ -49,7 +49,7 @@ test("CPS-122 each ClassPass booking row reads its status in words, checked in a
   assert.deepEqual(bookingStatus(booking(), NOW), { label: "New", tone: "accent" });
   assert.equal(bookingStatus(booking({ confirmed_at: "2026-12-19T01:00:00Z" }), NOW).label, "Confirmed");
   assert.equal(bookingStatus(booking({ state: "cancelled" }), NOW).label, "Cancelled");
-  assert.equal(bookingStatus(booking({ check_in_state: "attended" }), NOW).label, "Checked in");
+  assert.equal(bookingStatus(booking({ check_in_state: "attended" }), NOW).label, "Attended");
   assert.equal(bookingStatus(booking({ check_in_state: "no_show", starts_at: "2026-12-19T10:00:00Z" }), NOW).label, "No-show");
 });
 
