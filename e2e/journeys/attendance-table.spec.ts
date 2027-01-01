@@ -161,6 +161,7 @@ test('CHK-92 nothing on the table is cut off or scrolls sideways, from a phone t
     expect(box!.width).toBeGreaterThanOrEqual(43.5)
     expect(box!.height).toBeGreaterThanOrEqual(43.5)
   }
-  const [name, status] = [await cleo.getByRole('link', { name: 'Cleo Marsh', exact: true }).boundingBox(), await cleo.getByRole('combobox').boundingBox()]
+  // The name opens the profile in a new tab here, and its label says so after it.
+  const [name, status] = [await cleo.getByRole('link', { name: /^Cleo Marsh/ }).boundingBox(), await cleo.getByRole('combobox').boundingBox()]
   expect(status!.x).toBeGreaterThan(name!.x + name!.width)
 })
