@@ -57,7 +57,7 @@ export const erasedPurchaseMetadata: SQL = sql`coalesce(
  * names the member.
  */
 export const openPurchasesForBareTickets = (tenantId: string, clientId: string): SQL => sql`
-  INSERT INTO purchases (tenant_id, client_id, kind, total_sgd, amount_paid_sgd, status, settled_at, created_at, source_sale_id, metadata)
-  SELECT b.tenant_id, NULL, 'workshop', b.amount_paid_sgd, 0, 'paid', b.booked_at, b.booked_at, b.id::text, ${metadataOf(sql`false`)}
+  INSERT INTO purchases (tenant_id, client_id, kind, total_sgd, amount_paid_sgd, status, settled_at, created_at, source_sale_id, processed_by, processed_by_staff_id, metadata)
+  SELECT b.tenant_id, NULL, 'workshop', b.amount_paid_sgd, 0, 'paid', b.booked_at, b.booked_at, b.id::text, b.processed_by, b.processed_by_staff_id, ${metadataOf(sql`false`)}
   FROM bookings b
   WHERE b.tenant_id = ${tenantId} AND b.client_id = ${clientId} AND b.kind = 'workshop' AND b.purchase_id IS NULL`

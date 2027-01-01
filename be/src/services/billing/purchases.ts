@@ -19,6 +19,7 @@ import { issueReceipt, stampReceiptRefunded } from '../receipts/issue'
 import { amountPaidCents, isSettled, outstandingCents, type PaymentEvidence } from './balance'
 import type { PartRefund, RefundReversal } from './part-refunds'
 import { linesTotalCents, type PurchaseLine } from './purchase-lines'
+import type { ProcessorColumns } from './sale-processor'
 
 export type PurchaseRow = typeof purchases.$inferSelect
 export type PurchaseKind = PurchaseRow['kind']
@@ -47,6 +48,8 @@ export interface OpenPurchaseInput {
    * before Purchases existed.
    */
   billTo?: BillingAddress | null
+  /** Who processed it, on a sale staff added. Left out of any other, which reads as its customer's. */
+  processor?: ProcessorColumns
 }
 
 /**
@@ -83,6 +86,7 @@ export async function openPurchase(input: OpenPurchaseInput): Promise<PurchaseRo
       metadata: input.metadata,
       lines: input.lines,
       billTo: input.billTo ?? null,
+      ...input.processor,
     })
     .returning()
   return row!
@@ -121,6 +125,7 @@ export async function openSettledPurchase(
       metadata: input.metadata,
       lines: input.lines,
       billTo: input.billTo ?? null,
+      ...input.processor,
       settledAt: new Date(),
     })
     .returning()

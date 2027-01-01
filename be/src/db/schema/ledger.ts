@@ -13,6 +13,7 @@ import {
   paymentProviderEnum,
   purchaseKindEnum,
   purchaseStatusEnum,
+  saleProcessorEnum,
   stripePaymentKindEnum,
   stripePaymentStatusEnum,
 } from '../enums'
@@ -151,12 +152,25 @@ export const purchases = pgTable(
      * plan's Home Location has moved since. Null means the plan still says it.
      */
     soldLocationId: uuid('sold_location_id').references(() => locations.id, { onDelete: 'restrict' }),
+    /**
+     * Who **Processed** this sale, as staff chose: the customer, or the staff
+     * member in the next column. Null where nobody chose, which reads as the
+     * customer on a sale they made themselves and as Not set on any other
+     * (`services/billing/sale-processor.ts`, which writes the two together: a
+     * staff member is named exactly when one processed it). Nullable for good: a release from
+     * before it goes on inserting sales while the next one is deployed.
+     */
+    processedBy: saleProcessorEnum('processed_by'),
+    processedByStaffId: uuid('processed_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   table => ({
     clientIdFkIdx: index('purchases_client_id_fk_idx').on(table.clientId),
     corporatePackageIdFkIdx: index('purchases_corporate_package_id_fk_idx').on(table.corporatePackageId),
     soldLocationIdFkIdx: index('purchases_sold_location_id_fk_idx').on(table.soldLocationId),
+    processedByStaffIdFkIdx: index('purchases_processed_by_staff_id_fk_idx')
+      .on(table.processedByStaffId)
+      .where(sql`${table.processedByStaffId} IS NOT NULL`),
     clientCreatedIdx: index('purchases_client_created_idx').on(
       table.tenantId,
       table.clientId,

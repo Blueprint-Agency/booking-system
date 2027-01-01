@@ -164,6 +164,8 @@ export interface PaymentStanding {
   dispute?: "open" | "lost" | null;
   /** Merch staff gave free. Absent from a server not yet redeployed. */
   gift?: boolean;
+  /** Taken free by the customer themselves. Absent from a server not yet redeployed. */
+  free?: boolean;
 }
 
 const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
@@ -182,6 +184,7 @@ const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "
 export function paymentBadge(p: PaymentStanding): { label: string; tone: "sage" | "warning" | "error" | "neutral" } {
   // Nothing was paid, so neither "Paid" nor "Refunded": the row dates it once taken back.
   if (p.gift) return { label: "Gift", tone: "neutral" };
+  if (p.free) return { label: "Free", tone: "neutral" };
   if (p.refund_processing) return { label: REFUND_PROCESSING_LABEL, tone: "warning" };
   if (p.dispute === "open") return { label: PAYMENT_DISPUTED_LABEL, tone: "warning" };
   if (p.dispute === "lost" && p.status === "refunded") return { label: "Lost to dispute", tone: "error" };

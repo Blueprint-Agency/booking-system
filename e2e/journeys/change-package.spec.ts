@@ -63,6 +63,7 @@ async function giveAnother(who: Booked): Promise<string> {
     price_sgd: '0.00',
     total_sgd: '0.00',
     payment_method: 'gift',
+    processed_by: 'customer',
     note: 'For the change package journey',
   })
   return client_package_id

@@ -48,6 +48,7 @@ type Line = {
   user_name: string | null
   location_id: string | null
   list_price_sgd: number | null
+  processed_by: { by: string; staff_id: string | null; name: string } | null
   paid_sgd: number | null
   discount_sgd: number | null
   promo_code: string | null
@@ -318,7 +319,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const res = await harness.app.request(`/api/v1/portal/admin/clients/${clientId}/packages/${planId}/cross-location`, {
       method: 'POST',
       headers: { ...admin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paid_sgd: paid, reason: 'Counter' }),
+      body: JSON.stringify({ paid_sgd: paid, processed_by: 'customer', reason: 'Counter' }),
     })
     assert.equal(res.status, 200, await res.text())
   }
@@ -519,9 +520,15 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     await ticket('70.00', '65.00', at(404))
 
     // The rows as a bookkeeper reads them: everything but whose they were, and
-    // the row's own key, which was the deleted booking's.
+    // the row's own key, which was the deleted booking's. Who processed each is
+    // still said, without the member's name.
     const read = (l: Ledger) =>
-      l.rows.map(({ id: _id, user_name: _name, ...figures }) => figures).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))
+      l.rows
+        .map(({ id: _id, user_name: _name, processed_by, ...figures }) => ({
+          ...figures,
+          processed_by: [processed_by!.by, processed_by!.staff_id],
+        }))
+        .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))
     const totals = { gross_sgd: 210, discounts_sgd: 14, refunds_sgd: 50, instructor_pay_sgd: 0, net_sgd: 146 }
     const atLocation = { ...TICKET_MONTH, location: locationId }
 

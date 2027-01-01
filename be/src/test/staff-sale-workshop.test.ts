@@ -96,6 +96,7 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
       price_sgd: '200.00',
       total_sgd: over.price_sgd ?? '200.00',
       payment_method: 'card',
+      processed_by: 'customer',
       ...over,
     })
   const GIFT = { price_sgd: '0', payment_method: 'gift', note: 'Prize winner' }
@@ -527,7 +528,7 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
       const buyer = await insert('clients', { email: fixtures.at(`copied-${n}`), name: `Copied ${n}`, phone: '+6580000000' })
       await sellWorkshopPlaceByStaff(source, {
         requestId: randomUUID(), clientId: buyer.id, workshopId: w.id, workshopTierId: tier.id,
-        totalSgd: how.priceSgd, actedByStaffId: staff.id, ...how,
+        totalSgd: how.priceSgd, processedBy: 'customer', actedByStaffId: staff.id, ...how,
       })
     }
 

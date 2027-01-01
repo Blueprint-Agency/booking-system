@@ -1877,6 +1877,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
         price_sgd: '0',
         total_sgd: '0',
         payment_method: 'gift',
+        processed_by: 'customer',
         note: 'welcome gift',
       })
 

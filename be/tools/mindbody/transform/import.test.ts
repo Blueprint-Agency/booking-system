@@ -513,6 +513,7 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
         totalSgd: '0',
         method: 'gift',
         note: 'a second trial',
+        processedBy: 'customer',
         actedByStaffId: studio.ownerId,
       }),
       (err: { code?: string }) => err.code === 'trial_already_used',

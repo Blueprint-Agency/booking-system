@@ -18,6 +18,7 @@ import { ERROR_CODES } from "@/lib/error-codes";
 import { atLocalTime } from "@/lib/local-day";
 import { downloadFile } from "@/lib/download";
 import { ALL_ENTITIES } from "@/lib/entities";
+import type { ProcessedBy } from "@/lib/processed-by";
 
 export {
   payrollErrorMessage as financeErrorMessage,
@@ -189,6 +190,8 @@ export interface FinanceRow {
    * PayNow" — so the table and the CSV say the same thing. Null when none.
    */
   method_label?: string | null;
+  /** Who processed the sale; a Refund's is its sale's. Null on instructor pay, and absent from a backend not deployed yet. */
+  processed_by?: ProcessedBy | null;
   instructor_id: string | null;
   instructor_name: string | null;
   pay_sgd: number | null;
@@ -260,6 +263,8 @@ export interface FinanceFilters {
   needsPay?: boolean;
   /** One method category, or empty for any. Money out is never paid any way, so it drops out. */
   method?: string;
+  /** `customer`, a staff id or `not_set` (`lib/processed-by.ts`), or empty for anyone. Instructor pay drops out. */
+  processedBy?: string;
   range: DateRange;
 }
 
@@ -317,6 +322,7 @@ const toParams = (timezone: string, f: FinanceFilters) => ({
   needs_pay: f.needsPay ? "true" : undefined,
   ...rangeToParams(timezone, f.range),
   ...(f.method ? { method: f.method } : {}),
+  ...(f.processedBy ? { processed_by: f.processedBy } : {}),
   ...(f.entity ? { entity: f.entity } : {}),
   ...(f.side ? { side: f.side } : {}),
 });

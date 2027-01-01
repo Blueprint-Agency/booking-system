@@ -17,20 +17,23 @@ export interface AddOnForm {
   currentPaidSgd: string | null;
   amount: string;
   method: AddOnMethod | null;
+  /** `customer` or a staff id; empty until staff pick one. */
+  processedBy: string;
   reason: string;
 }
 
 export interface AddOnPayload {
   paid_sgd: number | null;
   method?: AddOnMethod;
+  processed_by?: string;
   reason: string;
 }
 
-/** An Add-On already paid for is being corrected, so its sale keeps how it was paid. */
+/** An Add-On already paid for is being corrected, so its sale keeps how it was paid and who processed it. */
 export const isCorrection = (currentPaidSgd: string | null) => Number(currentPaidSgd ?? 0) > 0;
 
-/** Money taken now, so staff have to say how. A blank or impossible amount is not one yet. */
-export const needsMethod = (form: Pick<AddOnForm, "currentPaidSgd" | "amount">) =>
+/** Money taken now, so staff have to say how, and who processed it. A blank or impossible amount is not one yet. */
+export const isNewSale = (form: Pick<AddOnForm, "currentPaidSgd" | "amount">) =>
   !isCorrection(form.currentPaidSgd) && Number(form.amount) > 0;
 
 /** What to send, or null while the form cannot be saved. */
@@ -40,6 +43,7 @@ export function addOnPayload(form: AddOnForm): AddOnPayload | null {
   // An empty field is not zero: recording a S$0 Add-On is a decision staff must
   // type, never one a blank box makes for them.
   if (!reason || form.amount.trim() === "" || !(paid >= 0)) return null;
-  if (!needsMethod(form)) return { paid_sgd: paid, reason };
-  return form.method ? { paid_sgd: paid, method: form.method, reason } : null;
+  if (!isNewSale(form)) return { paid_sgd: paid, reason };
+  if (!form.method || !form.processedBy) return null;
+  return { paid_sgd: paid, method: form.method, processed_by: form.processedBy, reason };
 }

@@ -27,6 +27,14 @@ import {
 } from '../../../services/bookings/member-history'
 import { staffCancelPreviewJson } from '../../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../../services/bookings/cancellation-summary'
+import {
+  processedByView,
+  saleProcessors,
+  saleRef,
+  type ProcessedByView,
+  type SaleRef,
+} from '../../../services/billing/sale-processor'
+import { processedByField } from './processed-by'
 import { issuedRefundView } from './refund-view'
 import { paynowPaymentView } from './paynow-view'
 import { listPendingPaynowPayments } from '../../../services/paynow/payments'
@@ -146,6 +154,8 @@ const crossLocationSchema = z.object({
   // How a new sale was paid. The portal requires it above S$0; left out by one
   // from before it asked, and then recorded as not known.
   method: z.enum(ADD_ON_METHODS).nullish(),
+  // Who processed it: a new sale above S$0 is refused without it.
+  processed_by: processedByField,
   reason: z.string().min(1).max(2000),
 })
 // A Refund is always the full amount, so there is deliberately no amount field.
@@ -187,6 +197,7 @@ const staffSaleFields = {
   total_sgd: editedPriceField,
   payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow or gift.' }),
   note: z.string({ message: 'A note must be text.' }).max(2000, 'A note can be at most 2000 characters.').nullish(),
+  processed_by: processedByField,
 }
 const addPackageSchema = z.object({
   ...staffSaleFields,
@@ -283,8 +294,10 @@ function clientRow(c: ClientRow) {
   }
 }
 
-function packageView(p: ClientPackageWithSource, refund?: RefundState) {
+function packageView(p: ClientPackageWithSource, refund: RefundState | undefined, processedBy: ProcessedByView) {
   return {
+    // Who processed the sale, and the row Finance's own edit of it changes.
+    processed_by: processedBy,
     // The Refund button and the notice above it (§14). `refund_notice` is null
     // when the purchase is **Untouched**; the portal renders the sentence and
     // works nothing out for itself.
@@ -392,8 +405,10 @@ function cancelledBookingView(b: MemberCancelledRow) {
   }
 }
 
-function paymentView(p: MemberPaymentView) {
+function paymentView(p: MemberPaymentView, processedBy: ProcessedByView | null) {
   return {
+    // Null while nothing is sold yet: a part payment of an open sale, or one given back before it settled.
+    processed_by: processedBy,
     id: p.id,
     item_name: p.itemName,
     kind: p.kind,
@@ -411,6 +426,8 @@ function paymentView(p: MemberPaymentView) {
     dispute: p.dispute,
     // Merch given free: nothing was paid, and the Refund button takes it back.
     gift: p.gift,
+    // Taken free by the member themselves: nothing to refund or take back.
+    free: p.free,
     // The Refund button for what has no package or booking to hang one on.
     sale_refund: p.saleRefund && {
       purchase_id: p.saleRefund.purchaseId,
@@ -425,8 +442,9 @@ function paymentView(p: MemberPaymentView) {
 // A workshop purchase's row on the client detail page, beside the package rows
 // (§14). The booking IS the purchase, so there is no source-package
 // id or expiry to show — only what the Refund button and its notice need.
-function workshopPurchaseView(w: WorkshopPurchase) {
+function workshopPurchaseView(w: WorkshopPurchase, processedBy: ProcessedByView) {
   return {
+    processed_by: processedBy,
     booking_id: w.bookingId,
     purchase_id: w.purchaseId,
     workshop_name: w.workshopName,
@@ -582,15 +600,25 @@ const app = new Hono()
       listPendingPaynowPayments(tid, { clientId: id }),
     ])
     const { current, past: pastPackages } = splitWallet(wallet)
+    const packageSale = (p: ClientPackageWithSource) =>
+      saleRef(refunds[p.id]?.purchaseId ?? null, { of: 'package', id: p.id })
+    const workshopSale = (w: WorkshopPurchase) => saleRef(w.purchaseId, { of: 'booking', id: w.bookingId })
+    const processorOf = await saleProcessors(tid, [
+      ...wallet.map(packageSale),
+      ...workshopPurchases.map(workshopSale),
+      ...payments.flatMap(p => p.sale ?? []),
+    ])
+    const processedBy = (sale: SaleRef) => processedByView(sale, processorOf(sale), contact.client.name)
+    const packageRow = (p: ClientPackageWithSource) => packageView(p, refunds[p.id], processedBy(packageSale(p)))
     return c.json({
       ...clientRow(contact.client),
       dob: contact.client.dob,
       referred_by: contact.referredBy,
       // What the member can still use: running, or waiting for a first booking.
-      packages: current.map(p => packageView(p, refunds[p.id])),
+      packages: current.map(packageRow),
       // Expired, used up, refunded — newest first. Same shape, so the page
       // renders one card for both.
-      past_packages: pastPackages.map(p => packageView(p, refunds[p.id])),
+      past_packages: pastPackages.map(packageRow),
       upcoming_bookings: upcoming.map(memberBookingView),
       // Held only (attended, no-show, never ticked), capped at the most recent
       // PAST_BOOKINGS_LIMIT; `attendance` counts all.
@@ -605,9 +633,9 @@ const app = new Hono()
         first_attended_at: attendance.firstAttendedAt,
         last_attended_at: attendance.lastAttendedAt,
       },
-      payments: payments.map(paymentView),
+      payments: payments.map(p => paymentView(p, p.sale && processedBy(p.sale))),
       adjustments: adjustments.map(adjustmentView),
-      workshop_purchases: workshopPurchases.map(workshopPurchaseView),
+      workshop_purchases: workshopPurchases.map(w => workshopPurchaseView(w, processedBy(workshopSale(w)))),
       // Money held against nothing granted. Separate from `packages` on
       // purpose — see `openPurchaseView`.
       open_purchases: openPurchases.map(openPurchaseView),
@@ -690,6 +718,7 @@ const app = new Hono()
       clientPackageId: pid,
       paidSgd: body.paid_sgd === null ? null : body.paid_sgd.toFixed(2),
       method: body.method,
+      processedBy: body.processed_by,
       reason: body.reason,
       actedByStaffId: c.get('staffUserId'),
     })
@@ -792,6 +821,7 @@ const app = new Hono()
       locationId: body.location_id ?? null,
       crossLocation: body.cross_location ?? false,
       instructorId: body.instructor_id ?? null,
+      processedBy: body.processed_by,
       actedByStaffId: c.get('staffUserId'),
     })
     c.set('auditTarget', { table: 'client_packages', id: clientPackageId })
@@ -809,6 +839,7 @@ const app = new Hono()
       totalSgd: body.total_sgd,
       method: body.payment_method,
       note: body.note ?? null,
+      processedBy: body.processed_by,
       actedByStaffId: c.get('staffUserId'),
     })
     c.set('auditTarget', { table: 'merch_orders', id: orderId })
@@ -828,6 +859,7 @@ const app = new Hono()
       method: body.payment_method,
       note: body.note ?? null,
       allowClash: body.allow_clash ?? false,
+      processedBy: body.processed_by,
       actedByStaffId: c.get('staffUserId'),
     })
     c.set('auditTarget', { table: 'bookings', id: bookingId })

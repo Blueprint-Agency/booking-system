@@ -124,5 +124,13 @@ export const requestAlreadyUsed = () =>
       'This form has already added something else, so this was not added. Close this form, reload the page and check what was added first.',
   })
 
+/**
+ * Who processed the sale, as the audit log keeps it. Not compared when a request
+ * names nobody: a portal from before the form asked, sending again what the
+ * release before this one recorded, is told it was added and not that it was
+ * refused. A new sale that names nobody is refused (`chosenProcessor`).
+ */
+export const askedProcessor = (processedBy: string | null | undefined) => (processedBy ? { processedBy } : {})
+
 /** The price as the audit log keeps it, so 150 and 150.00 are one request. */
 export const askedPrice = (priceSgd: string): string => toSgd(toCents(priceSgd))

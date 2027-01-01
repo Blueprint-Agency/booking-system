@@ -15,7 +15,21 @@
 import { useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Badge, Button, DEFAULT_PAGE_SIZE, Dialog, EmptyState, Input, Label, LoadFailure, Pagination, SelectMenu } from "@/components/ui";
+import { ProcessedByValue, useProcessors } from "@/components/sales/processed-by";
+import {
+  Badge,
+  Button,
+  DEFAULT_PAGE_SIZE,
+  Dialog,
+  EmptyState,
+  Input,
+  Label,
+  LoadFailure,
+  namedOptions,
+  Pagination,
+  SelectMenu,
+  type SelectMenuOption,
+} from "@/components/ui";
 import { fetchActiveLocations, type CatalogLocation } from "@/lib/catalog";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import {
@@ -34,6 +48,7 @@ import {
 import { amountOf, byDay, cameBack, plural, readOnlyNote, rowKey,signedSgd, whatFor } from "@/lib/finance-view";
 import { formatDate, formatDateTime, formatPlainDay, formatSgd } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
+import { fetchSaleDetails, processorFilterOptions, type ProcessedBy, type SaleDetails } from "@/lib/processed-by";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -48,8 +63,9 @@ export interface LedgerNarrowing {
   type: string;
   location: string;
   method: string;
+  processedBy: string;
 }
-export const NOTHING_NARROWED: LedgerNarrowing = { side: "", q: "", type: "", location: "", method: "" };
+export const NOTHING_NARROWED: LedgerNarrowing = { side: "", q: "", type: "", location: "", method: "", processedBy: "" };
 
 const SIDES: { value: LedgerSide | ""; label: string }[] = [
   { value: "", label: "All" },
@@ -113,7 +129,7 @@ export function Transactions({
   const [data, setData] = useState<FinanceResponse | null>(null);
   const [error, setError] = useState<LoadError | null>(null);
   const [opened, setOpened] = useState<FinanceRow | null>(null);
-  const chosen = [narrowing.type, narrowing.location, narrowing.method].filter(Boolean).length;
+  const chosen = [narrowing.type, narrowing.location, narrowing.method, narrowing.processedBy].filter(Boolean).length;
   const [showFilters, setShowFilters] = useState(chosen > 0);
   const filtersId = useId();
   // Bumped by Clear, so a name still being typed goes with the rest.
@@ -122,6 +138,7 @@ export function Transactions({
   const { read: locations, retry: retryLocations } = useRead<CatalogLocation[]>("finance-locations", fetchActiveLocations, {
     scope: "finance-lists",
   });
+  const { read: processors, retry: retryProcessors } = useProcessors();
 
   // Only the newest read may land: a slow answer for the filters just left must
   // not be drawn under the ones now shown.
@@ -188,17 +205,17 @@ export function Transactions({
             label="Type"
             value={narrowing.type}
             onChange={(type) => onNarrow({ ...narrowing, type })}
-            options={FINANCE_TYPES.map((t) => ({ val: t, label: FINANCE_TYPE_LABEL[t] }))}
+            options={FINANCE_TYPES.map((t) => ({ value: t, label: FINANCE_TYPE_LABEL[t] }))}
           />
           <Filter
             label="Location"
             value={narrowing.location}
             onChange={(location) => onNarrow({ ...narrowing, location })}
             options={[
-              ...(locations.status === "loaded" ? locations.data.map((l) => ({ val: l.id, label: l.name })) : []),
+              ...(locations.status === "loaded" ? namedOptions(locations.data) : []),
               // Not a null hole: most purchases record no Location at all, and
               // the bucket is how that stays visible instead of vanishing.
-              { val: UNATTRIBUTED, label: "Unattributed" },
+              { value: UNATTRIBUTED, label: "Unattributed" },
             ]}
           />
           {/* One payout channel at a time, for reconciling against the bank or
@@ -207,9 +224,25 @@ export function Transactions({
             label="Method"
             value={narrowing.method}
             onChange={(method) => onNarrow({ ...narrowing, method })}
-            options={METHOD_CATEGORIES.map((m) => ({ val: m, label: METHOD_CATEGORY_LABEL[m] }))}
+            options={METHOD_CATEGORIES.map((m) => ({ value: m, label: METHOD_CATEGORY_LABEL[m] }))}
+          />
+          {/* A refund goes with the sale it returned, so In and Out answer for
+              one person's sales; instructor pay is nobody's sale and drops out. */}
+          <Filter
+            label="Processed by"
+            value={narrowing.processedBy}
+            onChange={(processedBy) => onNarrow({ ...narrowing, processedBy })}
+            options={processorFilterOptions(processors.status === "loaded" ? processors.data : [])}
           />
         </div>
+        {processors.status === "failed" && (
+          <LoadFailure
+            what="your staff"
+            variant="inline"
+            detail="The Processed by filter is incomplete."
+            onRetry={retryProcessors}
+          />
+        )}
         {locations.status === "failed" && (
           <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
         )}
@@ -261,14 +294,21 @@ export function Transactions({
         )
       ) : (
         <div className={cn(CARD, "@container")}>
-          {byDay(timezone, visible).map((d) => (
+          {byDay(timezone, visible).map((d, i) => (
             <section key={d.day} aria-labelledby={`${filtersId}-${d.day}`} className="border-t border-border first:border-t-0">
-              <h2
-                id={`${filtersId}-${d.day}`}
-                className="bg-paper px-4 py-2 text-sm font-semibold tracking-normal text-muted @[680px]:px-5"
-              >
-                {formatPlainDay(d.day, d.day.startsWith(thisYear) ? "EEE d MMM" : "EEE d MMM yyyy")}
-              </h2>
+              <div className={cn("bg-paper px-4 py-2 text-sm text-muted @[680px]:grid @[680px]:px-5", ROW_COLUMNS)}>
+                <h2 id={`${filtersId}-${d.day}`} className="text-sm font-semibold tracking-normal text-muted">
+                  {formatPlainDay(d.day, d.day.startsWith(thisYear) ? "EEE d MMM" : "EEE d MMM yyyy")}
+                </h2>
+                {/* Over the page's first rows alone. A row says its own to a screen reader. */}
+                {i === 0 && (
+                  <>
+                    <span aria-hidden className="hidden @[680px]:block">Type</span>
+                    <span aria-hidden className="hidden @[680px]:block">Method or location</span>
+                    <span aria-hidden className="hidden @[860px]:block">Processed by</span>
+                  </>
+                )}
+              </div>
               <ul>
                 {d.rows.map((r) => (
                   <li key={rowKey(r)} className="border-t border-border/60">
@@ -296,6 +336,12 @@ export function Transactions({
         <TransactionPanel
           row={opened}
           onClose={() => setOpened(null)}
+          onProcessedBy={(processed_by) => {
+            setOpened({ ...opened, processed_by });
+            // The list, its totals and who the filter offers follow.
+            void load();
+            retryProcessors();
+          }}
           onEditPay={() => {
             setOpened(null);
             onEditPay(opened);
@@ -323,7 +369,7 @@ function Filter({
   label: string;
   value: string;
   onChange: (v: string) => void;
-  options: { val: string; label: string }[];
+  options: SelectMenuOption[];
 }) {
   const id = useId();
   return (
@@ -335,7 +381,7 @@ function Filter({
         onChange={onChange}
         className="sm:w-auto sm:min-w-44"
         fitOptions
-        options={[{ value: "", label: "Any" }, ...options.map((o) => ({ value: o.val, label: o.label }))]}
+        options={[{ value: "", label: "Any" }, ...options]}
       />
     </div>
   );
@@ -352,6 +398,14 @@ const typeOf = (row: FinanceRow) =>
     ? `PT Session, ${row.session_type === "2on1" ? "2-on-1" : "1-on-1"}`
     : FINANCE_TYPE_LABEL[row.type];
 
+/**
+ * The columns of a row and of the labels over them: who it is with, the type,
+ * how it was paid, who processed it, the amount. Who processed it has one from
+ * 860px; narrower, it is said under the name.
+ */
+const ROW_COLUMNS =
+  "gap-x-3.5 @[680px]:grid-cols-[minmax(0,1.6fr)_9.5rem_minmax(0,11rem)_8rem_1rem] @[860px]:grid-cols-[minmax(0,1.5fr)_9rem_minmax(0,9rem)_minmax(0,11rem)_8rem_1rem]";
+
 function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }) {
   const amount = amountOf(row);
   const off = row.discount_sgd ?? 0;
@@ -360,7 +414,10 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
       type="button"
       aria-haspopup="dialog"
       onClick={onOpen}
-      className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 px-4 py-2.5 text-left hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent @[680px]:grid-cols-[minmax(0,1.6fr)_9.5rem_minmax(0,11rem)_8rem_1rem] @[680px]:px-5"
+      className={cn(
+        "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center px-4 py-2.5 text-left hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent @[680px]:px-5",
+        ROW_COLUMNS,
+      )}
     >
       <span className="min-w-0">
         <span className="block break-words text-sm font-semibold text-ink">{row.user_name ?? "No name"}</span>
@@ -369,11 +426,18 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
         <span className="block break-words text-xs text-muted @[680px]:hidden">
           {[typeOf(row), row.method_label ?? row.location_name].filter(Boolean).join(" · ")}
         </span>
+        {row.processed_by && (
+          <span className="block break-words text-xs text-muted @[860px]:hidden">Processed by: {row.processed_by.name}</span>
+        )}
       </span>
       <span className="hidden @[680px]:block">
         <Badge tone={isGone(row) ? "error" : "neutral"}>{typeOf(row)}</Badge>
       </span>
       <span className="hidden min-w-0 break-words text-sm text-muted @[680px]:block">{row.method_label ?? row.location_name}</span>
+      <span className={cn("hidden min-w-0 break-words text-sm @[860px]:block", row.processed_by?.by === "not_set" ? "text-muted" : "text-ink")}>
+        {row.processed_by && <span className="sr-only">Processed by </span>}
+        {row.processed_by?.name}
+      </span>
       <span className="text-right">
         {amount === null ? (
           <Badge tone="warning">Needs pay</Badge>
@@ -398,8 +462,28 @@ function TransactionRow({ row, onOpen }: { row: FinanceRow; onOpen: () => void }
 
 /* ---------------------------------- Panel ---------------------------------- */
 
-function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClose: () => void; onEditPay: () => void }) {
+function TransactionPanel({
+  row,
+  onClose,
+  onProcessedBy,
+  onEditPay,
+}: {
+  row: FinanceRow;
+  onClose: () => void;
+  /** Another person processed it now, as saved. */
+  onProcessedBy: (now: ProcessedBy) => void;
+  onEditPay: () => void;
+}) {
   const timezone = useStudioZone();
+  const processed = row.processed_by;
+  // A Refund says whose sale it returned; who added that sale is on the sale.
+  const ownSale = processed && row.kind !== "refund" ? processed : null;
+  const { read: details, retry: retryDetails } = useRead<SaleDetails>(
+    `sale-details:${ownSale?.sale.id}`,
+    (api) => fetchSaleDetails(api, ownSale!),
+    { enabled: ownSale !== null, scope: "finance-sale-details" },
+  );
+  const known = details.status === "loaded" ? details.data : null;
   const amount = amountOf(row);
   const note = readOnlyNote(row);
   const sale = row.list_price_sgd !== null;
@@ -413,6 +497,20 @@ function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClos
     ["Promo code", row.promo_code],
     ["Paid", sale && row.paid_sgd !== null && formatSgd(row.paid_sgd)],
     ["Method", row.method_label],
+    [
+      "Processed by",
+      processed && (
+        <ProcessedByValue
+          value={processed}
+          what={row.variant ?? typeOf(row)}
+          customerName={row.user_name ?? "Customer"}
+          onChanged={ownSale ? onProcessedBy : undefined}
+          className="justify-end"
+        />
+      ),
+    ],
+    ["Added by", known?.added_by],
+    ["PayNow confirmed by", known?.paynow_confirmed_by],
     ["Location", row.unattributed ? "Unattributed" : row.location_name],
     ["Entity", row.entity_name ?? NO_ENTITY_LABEL],
   ];
@@ -444,6 +542,9 @@ function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClos
             ),
         )}
       </dl>
+      {ownSale && details.status === "failed" && (
+        <LoadFailure what="who added this sale" variant="inline" onRetry={retryDetails} className="mt-2" />
+      )}
       {row.pay_kind !== null && (
         <div className="mt-2 border-t border-border pt-4">
           <h3 className="mb-2 text-sm font-semibold text-ink">Changes to this amount</h3>

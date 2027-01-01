@@ -103,6 +103,10 @@ test("FIN-113 a payment's or refund's panel says it can't be edited here, and a 
   for (const kind of ["purchase", "addon", "merch", "refund"] as const) {
     assert.match(readOnlyNote(money(kind))!, /^Payments and refunds can't be edited here\. /);
   }
+  // All but who processed a sale, where the backend says who did.
+  const processed_by = { by: "customer" as const, staff_id: null, name: "Mia", sale: { of: "purchase", id: "s" } };
+  assert.match(readOnlyNote({ ...money("merch"), processed_by })!, /Only who processed a sale can be changed\.$/);
+  assert.doesNotMatch(readOnlyNote({ ...money("refund"), processed_by })!, /can be changed/);
   assert.equal(readOnlyNote(pay("2", "Anya", 40)), null);
   assert.equal(readOnlyNote(pay("3", "Anya", 40, { kind: "manual", pay_kind: "manual" })), null);
 });

@@ -1,19 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addOnPayload, needsMethod, type AddOnForm } from "./cross-location";
+import { addOnPayload, isNewSale, type AddOnForm } from "./cross-location";
 
 const form = (over: Partial<AddOnForm> = {}): AddOnForm => ({
   currentPaidSgd: null,
   amount: "60",
   method: null,
+  processedBy: "customer",
   reason: "Paid at the counter",
   ...over,
 });
 
 test("FIN-105 an Add-On with a price cannot be saved until staff say how it was paid", () => {
-  assert.equal(needsMethod(form()), true);
+  assert.equal(isNewSale(form()), true);
   assert.equal(addOnPayload(form()), null);
-  assert.deepEqual(addOnPayload(form({ method: "cash" })), { paid_sgd: 60, method: "cash", reason: "Paid at the counter" });
+  assert.deepEqual(addOnPayload(form({ method: "cash" })), {
+    paid_sgd: 60,
+    method: "cash",
+    processed_by: "customer",
+    reason: "Paid at the counter",
+  });
+  assert.equal(addOnPayload(form({ method: "cash", processedBy: "" })), null, "FIN-117 nor until they say who processed it");
   // One given free before is a sale once there is a price on it.
   assert.equal(addOnPayload(form({ currentPaidSgd: "0.00" })), null);
 });

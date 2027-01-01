@@ -93,7 +93,7 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     }
   }
   const setAddOn = (who: Member, planId: string, paid: number | null, method?: string) =>
-    call('POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, { paid_sgd: paid, method, reason: 'Counter' })
+    call('POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, { paid_sgd: paid, method, processed_by: 'customer', reason: 'Counter' })
   const moveHome = (who: Member, planId: string, locationId: string) =>
     call('POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/location`, { location_id: locationId, reason: 'Wrong studio' })
 

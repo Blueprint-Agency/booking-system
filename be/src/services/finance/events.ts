@@ -9,6 +9,7 @@
  * Money is `numeric(10,2)` — Postgres hands it over as a string, and it stays a
  * string until `summarizeFinance` turns it into cents. Nothing here parses.
  */
+import type { ProcessedByView } from '../billing/sale-processor'
 import type { PaymentMethod } from './methods'
 
 /**
@@ -135,6 +136,13 @@ export interface MoneyEvent {
    * out and on a Complimentary Package, which nobody paid.
    */
   methods?: readonly PaymentMethod[]
+
+  /**
+   * Who **Processed** the sale. A Refund's is the sale's it returned, so the
+   * sale and its Refund stay together under the filter. Absent on money out:
+   * instructor pay is nobody's sale.
+   */
+  processedBy?: ProcessedByView
 
   // ---- money out ----------------------------------------------------------
   instructorId: string | null

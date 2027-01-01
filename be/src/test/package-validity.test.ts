@@ -498,6 +498,7 @@ describe('package activation and expiry over HTTP', { skip: integrationTestsEnab
         price_sgd: '0',
         total_sgd: '0',
         payment_method: 'gift',
+        processed_by: 'customer',
         note: 'test: goodwill',
       }),
       201,

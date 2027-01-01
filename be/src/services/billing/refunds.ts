@@ -718,6 +718,9 @@ async function openImportedPurchase(args: {
       status: 'paid',
       settledAt: pkg.purchasedAt,
       createdAt: pkg.purchasedAt,
+      // Said here from now on, as of any sale with a Purchase.
+      processedBy: pkg.processedBy,
+      processedByStaffId: pkg.processedByStaffId,
       sourceSaleId: pkg.id,
       metadata: { item_name: named?.name ?? 'Package' },
     })
@@ -748,6 +751,8 @@ async function openImportedPlacePurchase(tenantId: string, bookingId: string): P
       status: 'paid',
       settledAt: place.bookedAt,
       createdAt: place.bookedAt,
+      processedBy: place.processedBy,
+      processedByStaffId: place.processedByStaffId,
       sourceSaleId: place.id,
       metadata: { item_name: workshop?.name ?? 'Workshop' },
     })
@@ -947,6 +952,17 @@ export async function listUnrefundedWorkshopPlaces(
   }))
 }
 
+/**
+ * Which workshop places `listWorkshopPurchases` lists, over `bookings` left
+ * joined to `purchases`. The rest are only history, and the customer's Payments
+ * list shows those no payment stands for (`member-payments.ts`).
+ */
+export const workshopPurchaseListed = () =>
+  or(
+    eq(bookings.state, 'confirmed'),
+    and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
+  )!
+
 export async function listWorkshopPurchases(
   tenantId: string,
   clientId: string,
@@ -976,10 +992,7 @@ export async function listWorkshopPurchases(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.kind, 'workshop'),
-        or(
-          eq(bookings.state, 'confirmed'),
-          and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
-        ),
+        workshopPurchaseListed(),
       ),
     )
   if (rows.length === 0) return []
