@@ -13,8 +13,11 @@ import {
   rosterCounts,
   rosterFilterMatches,
   rosterRowMatches,
+  notMarkedTitle,
+  scanDetail,
   sessionPhase,
   type CheckInSession,
+  type ScanResult,
 } from "./check-in";
 
 const at = (hhmm: string) => new Date(`2026-09-22T${hhmm}:00Z`);
@@ -183,4 +186,50 @@ test("deskHref: today's desk has no query, another day's names the day and the s
     deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc", location: "loc" }),
     "/admin/check-in?date=2026-10-24&session=pt:abc&location=loc",
   );
+});
+
+const scanned = (over: Partial<ScanResult> = {}): ScanResult => ({
+  outcome: "checked_in",
+  message: "Alex Morgan is marked attended for Vinyasa.",
+  booking_id: "b1",
+  method: "qr",
+  member: { id: "m1", name: "Alex Morgan" },
+  session: {
+    kind: "class",
+    id: "c1",
+    name: "Vinyasa",
+    starts_at: "2026-12-31T05:30:00.000Z",
+    location: { id: "l1", name: "Downtown" },
+  },
+  package: {
+    name: "Unlimited 3",
+    kind: "unlimited",
+    remaining: null,
+    expires_at: "2027-01-24T04:00:00.000Z",
+    standing: "running",
+    voided: false,
+    ends_soon: false,
+    running_low: false,
+  },
+  ...over,
+});
+
+test("CHK-73 a mark's banner names the session, the package that paid and when it ends", () => {
+  const line = (res: ScanResult, showLocation = false) => scanDetail("Asia/Singapore", res, { showLocation });
+  assert.equal(line(scanned()), "Vinyasa, 1:30pm. Unlimited 3, expires 24 Jan 2027");
+  // More than one Location: the code may have found a session at another.
+  assert.equal(line(scanned(), true), "Vinyasa, 1:30pm, Downtown. Unlimited 3, expires 24 Jan 2027");
+  // ClassPass paid, or an older server: the session alone.
+  assert.equal(line(scanned({ package: null })), "Vinyasa, 1:30pm");
+  assert.equal(line(scanned({ package: undefined })), "Vinyasa, 1:30pm");
+  // A Dormant package has no end date yet.
+  assert.equal(line(scanned({ package: { ...scanned().package!, expires_at: null } })), "Vinyasa, 1:30pm. Unlimited 3");
+});
+
+test("CHK-74 a refused scan is headed by name when the server said whose it was, and by none otherwise", () => {
+  const refused = (body: unknown) => notMarkedTitle(new ApiError(422, body));
+  assert.equal(refused({ error: "check_in_not_open", member: { name: "Alex Morgan" } }), "Alex Morgan was not marked");
+  assert.equal(refused({ error: "booking_not_found" }), "Not marked attended");
+  assert.equal(refused({ error: "not_your_session", member: { name: "" } }), "Not marked attended");
+  assert.equal(notMarkedTitle(new TypeError("fetch failed")), "Not marked attended");
 });

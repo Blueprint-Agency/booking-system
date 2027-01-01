@@ -187,6 +187,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/bookings/cancelled': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/bookings/:id/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'DELETE /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/bookings/class': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/cards': { gate: MEMBER_OF_THE_STUDIO },

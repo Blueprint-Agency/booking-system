@@ -67,7 +67,7 @@ be/
     │   │   │                          #   workshop_tier_days, workshop_images, workshop_instructors,
     │   │   │                          #   pt_requests, pt_sessions, pt_session_clients
     │   │   ├── # availability.ts      # REMOVED in v1 — see §4f (replaced by pt_requests)
-    │   │   ├── bookings.ts            # bookings, cancellations, check_ins
+    │   │   ├── bookings.ts            # bookings, cancellations, check_ins, scan_refusals
     │   │   ├── ledger.ts              # manual_adjustments, credit_movements, audit_log, audit_log_archive, stripe_payments
     │   │   ├── content.ts             # email_templates, email_switches, email_log, marketing_content
     │   │   ├── ops.ts                 # feature_flags
@@ -842,6 +842,10 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 
 id, booking_id (FK), checked_in_at, checked_in_by_staff_id (FK), method enum (`qr`, `code`, `manual`).
 **Indexes:** `(booking_id) unique` — at most one check-in per booking.
+
+#### `scan_refusals`
+
+tenant_id, booking_id (PK, FK `ON DELETE cascade`), code (the refusal's error code), refused_at. The last time the desk refused a booking's QR or typed code, for the member's open QR (be-client § `/bookings/:id/attendance`). One row a booking, overwritten, so it never grows past the bookings; kept apart from the booking, which a refused scan leaves as it was. Row-Level Security like every Tenant-scoped table.
 
 ### 4i. Ledger
 
