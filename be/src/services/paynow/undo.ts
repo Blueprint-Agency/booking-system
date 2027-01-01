@@ -23,6 +23,7 @@ import { toCents } from '../../shared/money'
 import { openPurchase, paymentsForPurchase, purchaseById, type PurchaseRow } from '../billing/purchases'
 import { unwindRefundForTenant } from '../billing/refunds'
 import { sendPaynowUndoneEmail } from '../notifications/send-notices'
+import { forfeitStandsSql } from '../packages/ledger'
 import { reholdPromoCode } from '../packages/promo-redemption'
 import { audit, lockPayment, promoCodeOf } from './payments'
 
@@ -132,8 +133,9 @@ async function isInUse(tenantId: string, purchase: PurchaseRow): Promise<boolean
     .limit(1)
   if (ptRequest) return true
 
-  // A credit a late cancel or a no-show kept, or a balance staff have changed:
-  // confirming again would grant the whole package afresh.
+  // A credit a late cancel or a no-show kept, unless staff returned it since, or
+  // a balance staff have changed: confirming again would grant the whole
+  // package afresh.
   const [movement] = await db
     .select({ id: creditMovements.id })
     .from(creditMovements)
@@ -141,7 +143,10 @@ async function isInUse(tenantId: string, purchase: PurchaseRow): Promise<boolean
       and(
         eq(creditMovements.tenantId, tenantId),
         eq(creditMovements.clientPackageId, pkg.id),
-        inArray(creditMovements.cause, ['kept', 'no_show', 'adjusted']),
+        or(
+          eq(creditMovements.cause, 'adjusted'),
+          and(inArray(creditMovements.cause, ['kept', 'no_show']), forfeitStandsSql('credit_movements')),
+        ),
       ),
     )
     .limit(1)

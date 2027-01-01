@@ -9,6 +9,7 @@ import { paynowPayments } from '../../db/schema/paynow'
 import { ConflictError } from '../../shared/errors'
 import { heldPackageEntityId } from '../catalog/entities'
 import { entitiesMatch } from '../catalog/entity-rules'
+import { forfeitStandsSql } from './ledger'
 
 /**
  * Who may buy a trial, read per Entity and per Trial Type (be/CONTEXT.md
@@ -118,7 +119,8 @@ const confirmationUndone = sql`(
  *
  * Used is a class they came to or missed, one that ran with nobody marking it
  * (taking a package back cancels only what is still to come, so a booking left
- * standing is one of these), or a credit a late cancel kept.
+ * standing is one of these), or a credit a late cancel kept and staff have not
+ * returned since.
  *
  * `cp` is the name `client_packages` goes by in the query, never user input.
  */
@@ -144,6 +146,7 @@ export const staffSaleTakenBackUnused = (cp: string) => {
       where spent.tenant_id = ${alias}.tenant_id
         and spent.client_package_id = ${alias}.id
         and spent.cause in ('kept', 'no_show')
+        and ${forfeitStandsSql('spent')}
     )
   )`
 }

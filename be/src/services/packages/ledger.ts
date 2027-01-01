@@ -385,6 +385,22 @@ export async function keepCredit(
 }
 
 /**
+ * Whether a forfeit (`kept` or `no_show`) still holds its credit: staff can
+ * return a Late cancel's later, or cancel a No-show with the credit returned, and
+ * the forfeit stays in the history beside the return. `m` is the name
+ * `credit_movements` goes by in the query, never user input.
+ */
+export const forfeitStandsSql = (m: string) => {
+  const movement = sql.raw(m)
+  return sql<boolean>`not exists (
+    select 1 from ${creditMovements} back
+    where back.tenant_id = ${movement}.tenant_id
+      and back.booking_id = ${movement}.booking_id
+      and back.cause = 'returned'
+  )`
+}
+
+/**
  * A staff edit to a package: the `manual_adjustments` audit row and its Credit
  * movement, together. `delta` is what the edit already did to the balance —
  * 0 for an expiry, Home Location, Bound instructor or Add-On edit.

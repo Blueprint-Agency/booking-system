@@ -1163,6 +1163,13 @@
       "when": 1798708437816,
       "tag": "0165_resend_quota_used_today",
       "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1798791913726,
+      "tag": "0166_booking_status_changes",
+      "breakpoints": true
     }
   ]
 }

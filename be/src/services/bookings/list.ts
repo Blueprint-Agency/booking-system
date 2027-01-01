@@ -199,6 +199,7 @@ export async function listCancelledClassBookings(
       recordWithinWindow: cancellations.wasWithinWindow,
       recordWithinCap: cancellations.wasWithinCap,
       recordCancelledAt: cancellations.cancelledAt,
+      recordLateCancel: cancellations.lateCancel,
     })
     .from(bookings)
     .innerJoin(classes, eq(classes.id, bookings.classId))
@@ -235,6 +236,7 @@ export async function listCancelledClassBookings(
           wasWithinCap: r.recordWithinCap,
           cancelledAt: r.recordCancelledAt,
           classMovedAt: r.classMovedAt,
+          lateCancel: r.recordLateCancel,
         }),
       }),
     }

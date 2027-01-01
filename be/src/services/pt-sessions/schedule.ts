@@ -32,6 +32,7 @@ import { tenantTimezone } from '../tenants/tenants'
 import { resetEarlyCheckIns } from '../bookings/check-in'
 import { generateBookingCodes } from '../bookings/qr'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
+import { byStaff, recordBooked, recordStatusChange } from '../bookings/status-history'
 import { assertRoomInLocation } from '../schedule/room-conflicts'
 import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from '../schedule/occupancy'
 import {
@@ -227,17 +228,21 @@ export async function schedulePtRequest(
     // is covered by the requester, hence 0 and no package.
     for (const clientId of clientIds) {
       const { qrToken, code } = generateBookingCodes()
-      await tx.insert(bookings).values({
-        tenantId,
-        clientId,
-        kind: 'pt',
-        ptSessionId: sessionId,
-        clientPackageId: clientId === req.clientId ? req.debitedClientPackageId : null,
-        state: 'confirmed',
-        creditsOrSessionsUsed: clientId === req.clientId ? cost : 0,
-        qrToken,
-        code,
-      })
+      const [seat] = await tx
+        .insert(bookings)
+        .values({
+          tenantId,
+          clientId,
+          kind: 'pt',
+          ptSessionId: sessionId,
+          clientPackageId: clientId === req.clientId ? req.debitedClientPackageId : null,
+          state: 'confirmed',
+          creditsOrSessionsUsed: clientId === req.clientId ? cost : 0,
+          qrToken,
+          code,
+        })
+        .returning({ id: bookings.id })
+      await recordBooked(tx, tenantId, seat!.id, byStaff(input.actorStaffId))
     }
 
     if (req.debitedClientPackageId) {
@@ -449,16 +454,20 @@ async function reconcileSessionType(
       .insert(ptSessionClients)
       .values({ tenantId, ptSessionId: args.sessionId, clientId: partnerId! })
     const { qrToken, code } = generateBookingCodes()
-    await tx.insert(bookings).values({
-      tenantId,
-      clientId: partnerId!,
-      kind: 'pt',
-      ptSessionId: args.sessionId,
-      state: 'confirmed',
-      creditsOrSessionsUsed: 0,
-      qrToken,
-      code,
-    })
+    const [seat] = await tx
+      .insert(bookings)
+      .values({
+        tenantId,
+        clientId: partnerId!,
+        kind: 'pt',
+        ptSessionId: args.sessionId,
+        state: 'confirmed',
+        creditsOrSessionsUsed: 0,
+        qrToken,
+        code,
+      })
+      .returning({ id: bookings.id })
+    await recordBooked(tx, tenantId, seat!.id, byStaff(args.actorStaffId))
   } else if (plan.partner === 'remove') {
     // Anyone on the session who isn't the requester loses their seat. The booking
     // is cancelled rather than deleted, matching cancel.ts (a co-client's seat
@@ -472,17 +481,18 @@ async function reconcileSessionType(
           ne(ptSessionClients.clientId, req.clientId),
         ),
       )
+    const partnerSeats = and(
+      eq(bookings.tenantId, tenantId),
+      eq(bookings.ptSessionId, args.sessionId),
+      ne(bookings.clientId, req.clientId),
+      eq(bookings.state, 'confirmed'),
+    )
+    const leaving = await tx.select({ id: bookings.id }).from(bookings).where(partnerSeats).for('update')
+    await recordStatusChange(tx, tenantId, leaving.map(b => b.id), 'cancelled', byStaff(args.actorStaffId))
     await tx
       .update(bookings)
       .set({ state: 'cancelled', refundOutcome: 'n_a', checkInState: 'n_a', cancelledAt: new Date() })
-      .where(
-        and(
-          eq(bookings.tenantId, tenantId),
-          eq(bookings.ptSessionId, args.sessionId),
-          ne(bookings.clientId, req.clientId),
-          eq(bookings.state, 'confirmed'),
-        ),
-      )
+      .where(partnerSeats)
   }
 
   // The request is what cancel.ts reads to price its refund, and what the portal
