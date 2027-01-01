@@ -1,22 +1,36 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Search, Plus, Loader2, KeyRound } from "lucide-react";
 import { toast } from "sonner";
-import { Link } from "@/components/ui/link";
 import {
+  ActionsHead,
   Avatar,
-  Badge,
   Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   DEFAULT_PAGE_SIZE,
-  FilterChips,
-  Input,
+  Figures,
+  FilterBar,
+  FilterSelect,
   isPageSize,
+  ListCount,
+  LoadFailure,
   namedOptions,
+  NARROW,
   PageHeader,
   Pagination,
-  SelectMenu,
+  PRESSED,
+  RowAction,
+  RowActions,
+  RowLink,
+  SearchField,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  WIDE,
 } from "@/components/ui";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -32,24 +46,22 @@ import {
   trialFunnelCopy,
   type CustomerFilter,
 } from "@/lib/customer-filter";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { reportError } from "@/lib/report-error";
 import { useBusy } from "@/lib/use-busy";
 import { useEntities } from "@/lib/use-entities";
+import { cn } from "@/lib/utils";
 
 const loadAddClientDialog = () => import("@/components/clients/add-client-dialog").then((m) => m.AddClientDialog);
 /** Ahead of the press. One that fails is nobody's business yet: the press asks again, and says so. */
 const fetchAddClientDialog = () => void loadAddClientDialog().catch(() => {});
 
-type StatusFilter = CustomerFilter;
 type SortKey = "joined" | "name";
 
-/** Wait this long after the last keystroke before searching the whole studio. */
-const SEARCH_DEBOUNCE_MS = 300;
-
-/** Nothing outside the Trials filter has a trial date, so nothing else asks. */
-function trialStarted(timezone: string, c: ApiClient): string {
-  return c.trial_started_at ? formatDate(timezone, c.trial_started_at) : "—";
-}
+const SORT_OPTIONS = [
+  { value: "joined", label: "Newest first" },
+  { value: "name", label: "Name A to Z" },
+];
 
 interface ApiClient {
   id: string;
@@ -93,7 +105,7 @@ interface ApiClientPage {
  */
 interface ListState {
   q: string;
-  status: StatusFilter;
+  status: CustomerFilter;
   /** An Entity id, under Trials only; "" is every Entity. */
   entity: string;
   sort: SortKey;
@@ -134,13 +146,7 @@ function writeState(s: ListState) {
 // of prerendering the whole route.
 export default function CustomersPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading customers…
-        </div>
-      }
-    >
+    <Suspense fallback={<ContentLoading label="Loading the customers" />}>
       <CustomersList />
     </Suspense>
   );
@@ -148,17 +154,16 @@ export default function CustomersPage() {
 
 function CustomersList() {
   const { api, currentStaff } = useWorkspace();
-  const timezone = useStudioZone();
   const { entities } = useEntities();
   const isAdmin = runsStudio(currentStaff?.role);
   const searchParams = useSearchParams();
-  // Read once: afterwards the list owns its position and writes it back.
+  // Read at first, and again when something else changes it: Back, or a link to
+  // this page followed on it. Otherwise the list owns its position and writes it back.
   const [state, setState] = useState<ListState>(() => readState(searchParams.toString()));
-  // Moved on to empty the search box: a new box starts from `state.q`.
-  const [searchBox, setSearchBox] = useState(0);
-  const [result, setResult] = useState<ApiClientPage | null>(null);
+  /** What was last read, and the request it answers. */
+  const [result, setResult] = useState<{ asked: string; page: ApiClientPage } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   // The Add customer dialog, once its script is here, and whether it is open.
   const [AddClientDialog, setAddClientDialog] = useState<Awaited<ReturnType<typeof loadAddClientDialog>> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -177,42 +182,55 @@ function CustomersList() {
   // Mirror the position into the address bar after commit, not inside the
   // updater: Next patches `replaceState` to update its Router, and updaters
   // run during render.
+  const written = useRef<string | null>(null);
   useEffect(() => {
     writeState(state);
+    written.current = window.location.search;
   }, [state]);
+  // Our own writes come back round as `searchParams`, some after the next: the
+  // address bar is what says whether anybody else has written since.
+  useEffect(() => {
+    const search = window.location.search;
+    if (written.current === null || search === written.current) return;
+    setState(readState(search));
+  }, [searchParams]);
 
   const search = useCallback((q: string) => update({ q }), [update]);
+
+  const query = {
+    q: state.q.trim() || undefined,
+    filter: state.status === "all" ? undefined : state.status,
+    entity: customerEntityFor(state.status, state.entity) || undefined,
+    sort: state.sort,
+    page: state.page,
+    page_size: state.pageSize,
+    // Blocked clients are filtered out server-side unless asked for.
+    include_deleted: isAdmin ? "true" : undefined,
+  };
+  const asked = JSON.stringify(query);
 
   const load = useCallback(async () => {
     if (!api) return;
     const seq = ++requestSeq.current;
     setLoading(true);
-    setError(null);
+    setFailed(false);
     try {
-      const res = await api.get<ApiClientPage>("/portal/admin/clients", {
-        q: state.q || undefined,
-        filter: state.status === "all" ? undefined : state.status,
-        entity: customerEntityFor(state.status, state.entity) || undefined,
-        sort: state.sort,
-        page: state.page,
-        page_size: state.pageSize,
-        // Blocked clients are filtered out server-side unless asked for.
-        include_deleted: isAdmin ? "true" : undefined,
-      });
+      const page = await api.get<ApiClientPage>("/portal/admin/clients", JSON.parse(asked));
       if (seq !== requestSeq.current) return;
-      setResult(res);
+      setResult({ asked, page });
+      setLoading(false);
     } catch (err) {
-      if (seq !== requestSeq.current) return;
-      setError(err instanceof ApiError ? `HTTP ${err.status}` : "Network error");
-    } finally {
-      if (seq === requestSeq.current) setLoading(false);
+      if (seq !== requestSeq.current || answeredElsewhere(err)) return;
+      setFailed(true);
+      setLoading(false);
     }
-  }, [api, state, isAdmin]);
+  }, [api, asked]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const [openingApp, openApp] = useBusy();
   async function accessAsClient(clientId: string) {
     if (!api) return;
     try {
@@ -225,13 +243,13 @@ function CustomersList() {
     } catch (err) {
       const reason = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
       if (reason === "client_blocked") {
-        toast.error("This customer is blocked. Restore them to impersonate.");
+        toast.error("This customer is blocked. Unblock them to open their app.");
       } else if (err instanceof ApiError && err.status === 422) {
         toast.error("This customer hasn't activated their account yet.");
       } else if (err instanceof ApiError && err.status === 403) {
-        toast.error("Only admins can impersonate.");
+        toast.error("Only admins can open a customer's app.");
       } else {
-        toast.error("Failed to start impersonation.");
+        toast.error("Their app didn't open. Try again.");
       }
     }
   }
@@ -262,8 +280,15 @@ function CustomersList() {
 
   const { status, page, pageSize } = state;
   const showTrials = status === "trials";
-  const rows = result?.clients ?? [];
-  const total = result?.total ?? 0;
+  const showEntity = showCustomerEntityFilter(status, entities.length);
+  // A failure leaves only what answers this same request standing.
+  const shown = result && (!failed || result.asked === asked) ? result.page : null;
+  const rows = shown?.clients ?? [];
+  const total = shown?.total ?? 0;
+  const filtered = state.q.trim() !== "" || status !== "all";
+  const filters: CustomerFilter[] = isAdmin
+    ? ["all", "active", "trials", "blocked", "no_email", "bouncing"]
+    : ["all", "active", "trials"];
 
   return (
     <div>
@@ -280,221 +305,86 @@ function CustomersList() {
             onPointerEnter={fetchAddClientDialog}
             onFocus={fetchAddClientDialog}
           >
-            {openingAdd ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Customer
+            Add customer
           </Button>
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <SearchBox key={searchBox} q={state.q} onSearch={search} />
-        <FilterChips
+      <FilterBar
+        on={(status !== "all" ? 1 : 0) + (showEntity && state.entity ? 1 : 0)}
+        search={
+          <SearchField label="Search customers" placeholder="Search name, email or phone" value={state.q} onSearch={search} />
+        }
+      >
+        <FilterSelect
           label="Filter customers"
+          rest="all"
           value={status}
-          onChange={(s) => update({ status: s, entity: customerEntityFor(s, state.entity) })}
-          options={((isAdmin
-            ? ["all", "active", "trials", "blocked", "no_email", "bouncing"]
-            : ["all", "active", "trials"]) as StatusFilter[]).map((s) => ({ value: s, label: CUSTOMER_FILTER_LABEL[s] }))}
+          onChange={(s) => update({ status: s as CustomerFilter, entity: customerEntityFor(s as CustomerFilter, state.entity) })}
+          options={filters.map((s) => ({ value: s, label: CUSTOMER_FILTER_LABEL[s] }))}
         />
-        {showCustomerEntityFilter(status, entities.length) && (
-          <SelectMenu
+        {showEntity ? (
+          <FilterSelect
+            label="Filter trials by entity"
             value={entities.some((e) => e.id === state.entity) ? state.entity : ""}
             onChange={(entity) => update({ entity })}
-            className="w-auto"
-            size="sm"
-            fitOptions
-            ariaLabel="Filter trials by entity"
             options={[{ value: "", label: "All entities" }, ...namedOptions(entities)]}
           />
-        )}
-        <div className="flex w-full items-center gap-3 sm:ml-auto sm:w-auto">
-          <SelectMenu
+        ) : null}
+        {/* The headings sort, where there are headings and one for each order. */}
+        <div className={showTrials ? undefined : "md:hidden"}>
+          <FilterSelect
+            label="Sort customers"
+            rest={state.sort}
             value={state.sort}
             onChange={(sort) => update({ sort: sort as SortKey })}
-            className="w-auto"
-            size="sm"
-            fitOptions
-            ariaLabel="Sort customers"
-            options={[
-              { value: "joined", label: "Newest first" },
-              { value: "name", label: "Name A–Z" },
-            ]}
+            options={SORT_OPTIONS}
           />
-          <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
-            {result ? `${total.toLocaleString()} customer${total === 1 ? "" : "s"}` : ""}
-          </span>
         </div>
+      </FilterBar>
+      <div className="my-2">
+        <ListCount onClear={filtered ? () => update({ q: "", status: "all", entity: "" }) : undefined}>
+          {shown && <span>{total === 1 ? "1 customer" : `${total.toLocaleString()} customers`}</span>}
+        </ListCount>
       </div>
 
-      {showTrials && result?.funnel && !error && (
+      {showTrials && shown?.funnel && (
         <TrialFunnel
-          funnel={result.funnel}
-          entityName={
-            showCustomerEntityFilter(status, entities.length)
-              ? (entities.find((e) => e.id === state.entity)?.name ?? null)
-              : null
-          }
+          funnel={shown.funnel}
+          entityName={showEntity ? (entities.find((e) => e.id === state.entity)?.name ?? null) : null}
         />
       )}
 
-      <div className="rounded-xl border border-border bg-card shadow-soft">
-        {loading && !result ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading customers…
-          </div>
-        ) : error ? (
-          <LoadFailure what="the customers" onRetry={load} className="py-12" />
+      {failed && shown && (
+        <LoadFailure what="the customers" variant="inline" detail="Showing what loaded earlier." onRetry={load} className="mb-4" />
+      )}
+      {!shown ? (
+        failed ? (
+          <TableCard>
+            <LoadFailure what="the customers" onRetry={load} />
+          </TableCard>
         ) : (
-          // Dimmed rather than blanked while the next page loads, so the pager
-          // does not jump under the admin's cursor.
-          <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
-            {/* Mobile cards */}
-            <ul className="divide-y divide-border md:hidden">
-              {rows.map((c) => (
-                <li key={c.id} className="flex items-center gap-2 pr-3 hover:bg-paper">
-                  <Link
-                    href={`/admin/customers/${c.id}`}
-                    className="flex min-w-0 flex-1 items-start gap-3 py-3.5 pl-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                  >
-                    <Avatar name={c.name} src={c.photo_url} size={36} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 break-words font-medium text-ink">{c.name}</span>
-                        <span className="shrink-0">
-                          <StatusCell client={c} showTrials={showTrials} />
-                        </span>
-                      </div>
-                      <div className="break-words text-xs text-muted">{c.email}</div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
-                        <span className="tabular-nums">{c.phone || "—"}</span>
-                        {showTrials && (
-                          <span className={c.attended === 0 ? "text-warning-ink" : undefined}>
-                            {c.attended} attended
-                          </span>
-                        )}
-                        <span>
-                          {/* Its column says which date it is; here the line has to. */}
-                          {showTrials
-                            ? `Trial ${trialStarted(timezone, c)}`
-                            : `Joined ${formatDate(timezone, c.joined_at, "d MMM yyyy")}`}
-                        </span>
-                      </div>
-                    </div>
-                  </Link>
-                  {isAdmin && !c.deleted_at && (
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      onClick={() => void accessAsClient(c.id)}
-                      aria-label={`Access as ${c.name}`}
-                      title="Access as this customer"
-                    >
-                      <KeyRound className="h-4 w-4" />
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-
-            {/* Desktop table */}
-            <div className="hidden overflow-x-auto md:block">
-              {/* Tablet width still needs the scroll: min-w gives the wrapper
-                  something to scroll rather than crushing the columns. */}
-              <table className="w-full min-w-[720px]">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-3 py-3 xl:px-5 font-medium">Customer</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">Phone</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">
-                      {showTrials ? "Trial started" : "Joined"}
-                    </th>
-                    {showTrials && <th className="px-3 py-3 xl:px-5 font-medium">Attended</th>}
-                    <th className="px-3 py-3 xl:px-5 font-medium">Status</th>
-                    {isAdmin && <th className="px-3 py-3 xl:px-5 font-medium" />}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {rows.map((c) => (
-                    <tr key={c.id} className="hover:bg-paper">
-                      <td className="px-3 py-3 xl:px-5">
-                        <Link
-                          href={`/admin/customers/${c.id}`}
-                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] max-xl:max-w-[18rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          <Avatar name={c.name} src={c.photo_url} size={32} />
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-ink">{c.name}</div>
-                            <div className="truncate text-xs text-muted" title={c.email}>
-                              {c.email}
-                            </div>
-                          </div>
-                        </Link>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm tabular-nums text-muted">
-                        {c.phone || "—"}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm text-muted">
-                        {showTrials ? trialStarted(timezone, c) : formatDate(timezone, c.joined_at, "d MMM yyyy")}
-                      </td>
-                      {showTrials && (
-                        <td
-                          className={`px-3 py-3 xl:px-5 text-sm tabular-nums ${
-                            c.attended === 0 ? "text-warning-ink" : "text-ink"
-                          }`}
-                        >
-                          {c.attended}
-                        </td>
-                      )}
-                      <td className="px-3 py-3 xl:px-5">
-                        <StatusCell client={c} showTrials={showTrials} />
-                      </td>
-                      {isAdmin && (
-                        <td className="px-3 py-3 xl:px-5 text-right">
-                          {!c.deleted_at && (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                void accessAsClient(c.id);
-                              }}
-                              className="ml-auto"
-                            >
-                              <KeyRound className="h-3.5 w-3.5" /> Access
-                            </Button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {rows.length === 0 && (
-              <div className="px-4 py-12 text-center text-sm text-muted">
-                {total > 0 ? (
-                  "Nothing on this page."
-                ) : state.q || status !== "all" ? (
-                  <>
-                    No customers match.
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="ml-1"
-                      onClick={() => {
-                        setSearchBox((n) => n + 1);
-                        update({ q: "", status: "all" });
-                      }}
-                    >
-                      Clear search and filter
-                    </Button>
-                  </>
-                ) : (
-                  "No customers yet."
-                )}
-              </div>
+          <ContentLoading label="Loading the customers" />
+        )
+      ) : (
+        <TableCard>
+          {/* Dimmed rather than blanked while the next page loads, so the pager
+              does not jump under the admin's cursor. */}
+          <div className={cn("transition-opacity", loading && "opacity-60")}>
+            {rows.length === 0 ? (
+              <p className="px-6 py-10 text-center text-sm text-muted">
+                {total > 0 ? "Nothing on this page." : filtered ? "Nothing matches these filters." : "No customers yet."}
+              </p>
+            ) : (
+              <CustomerTable
+                rows={rows}
+                trials={showTrials}
+                sort={state.sort}
+                onSort={(sort) => update({ sort })}
+                onOpenApp={isAdmin ? (c) => void openApp(() => accessAsClient(c.id)) : undefined}
+                openingApp={openingApp}
+              />
             )}
-
             <Pagination
               page={page}
               pageSize={pageSize}
@@ -505,8 +395,8 @@ function CustomersList() {
               onPageSizeChange={(n) => update({ pageSize: n })}
             />
           </div>
-        )}
-      </div>
+        </TableCard>
+      )}
 
       {addOpen && AddClientDialog && (
         <AddClientDialog
@@ -522,51 +412,131 @@ function CustomersList() {
   );
 }
 
-/**
- * What is typed, ahead of the debounced `q` the backend is asked for. It holds
- * the typing itself, so a keystroke draws this box and not the whole list.
- */
-function SearchBox({ q, onSearch }: { q: string; onSearch: (q: string) => void }) {
-  const [query, setQuery] = useState(q);
-  useEffect(() => {
-    if (query.trim() === q) return;
-    const t = setTimeout(() => onSearch(query.trim()), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [query, q, onSearch]);
+const COLUMNS = {
+  all: {
+    admin: "@[640px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem_8rem]",
+    other: "@[640px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem]",
+  },
+  trials: {
+    admin:
+      "@[640px]:grid-cols-[minmax(0,1fr)_6rem_4.5rem_6rem_8rem] @[900px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem_5rem_7rem_8rem]",
+    other: "@[640px]:grid-cols-[minmax(0,1fr)_6rem_4.5rem_6rem] @[900px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem_5rem_7rem]",
+  },
+};
+
+function CustomerTable({
+  rows,
+  trials,
+  sort,
+  onSort,
+  onOpenApp,
+  openingApp,
+}: {
+  rows: ApiClient[];
+  /** The Trials filter is on: when each trial started, and what came of it. */
+  trials: boolean;
+  sort: SortKey;
+  onSort: (sort: SortKey) => void;
+  /** Left out for staff who may not. */
+  onOpenApp?: (c: ApiClient) => void;
+  openingApp: boolean;
+}) {
+  const timezone = useStudioZone();
+  const day = (iso: string | null) => (iso ? formatDate(timezone, iso, "d MMM yyyy") : "–");
+  const columns = COLUMNS[trials ? "trials" : "all"][onOpenApp ? "admin" : "other"];
+  // Trials has more columns, so a tablet reads the phone under the email.
+  const phoneColumn = trials ? "hidden @[900px]:block" : WIDE;
+  const phoneLine = trials ? "@[900px]:hidden" : NARROW;
   return (
-    // The filters take a line of their own before they squeeze it.
-    <div className="relative w-full sm:max-w-md sm:flex-[1_0_14rem]">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-      <Input
-        type="search"
-        placeholder="Search by name, email or phone…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        className="pl-9"
-        aria-label="Search customers"
-      />
-    </div>
+    <DataTable label="Customers">
+      <TableHead columns={columns}>
+        <ColumnHead sorted={sort === "name" ? "ascending" : "none"} onSort={() => onSort("name")}>
+          Customer
+        </ColumnHead>
+        <ColumnHead className={trials ? "hidden @[900px]:flex" : undefined}>Phone</ColumnHead>
+        {trials ? (
+          <>
+            <ColumnHead>Trial started</ColumnHead>
+            <ColumnHead end>Attended</ColumnHead>
+            <ColumnHead>Status</ColumnHead>
+          </>
+        ) : (
+          <ColumnHead sorted={sort === "joined" ? "descending" : "none"} onSort={() => onSort("joined")}>
+            Joined
+          </ColumnHead>
+        )}
+        {onOpenApp && <ActionsHead />}
+      </TableHead>
+      {rows.map((c) => (
+        <TableRow key={c.id} columns={columns} className={cn(PRESSED, "items-center")}>
+          <Cell className="flex items-center gap-3">
+            <Avatar name={c.name} src={c.photo_url} size={36} className="max-md:self-start" />
+            <div className="min-w-0">
+              <RowLink href={`/admin/customers/${c.id}`} className="block">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="min-w-0 break-words">{c.name}</span>
+                  <Exception client={c} />
+                </span>
+                <span className="block break-words text-xs font-normal text-muted">{c.email}</span>
+              </RowLink>
+              {c.phone && <p className={cn(phoneLine, "text-xs tabular-nums text-muted")}>{c.phone}</p>}
+              <p className={cn(NARROW, "text-xs text-muted")}>
+                {trials ? (
+                  <>
+                    <span className={c.attended === 0 ? "text-warning-ink" : undefined}>{c.attended} attended</span>, trial{" "}
+                    {day(c.trial_started_at)}
+                  </>
+                ) : (
+                  `Joined ${day(c.joined_at)}`
+                )}
+              </p>
+            </div>
+          </Cell>
+          <Cell className={cn(phoneColumn, "tabular-nums text-muted")}>{c.phone || "–"}</Cell>
+          <Cell className={cn(WIDE, "text-muted")}>{day(trials ? c.trial_started_at : c.joined_at)}</Cell>
+          {trials && (
+            <>
+              <Cell end className={cn(WIDE, c.attended === 0 && "text-warning-ink")}>
+                {c.attended}
+              </Cell>
+              {/* One that is blocked has nobody to follow up. */}
+              <Cell className="max-md:self-start">
+                {c.deleted_at ? <span className={WIDE}>–</span> : <StatusTag status={c.converted ? "converted" : "followUp"} />}
+              </Cell>
+            </>
+          )}
+          {onOpenApp &&
+            (c.deleted_at ? (
+              <Cell className={WIDE} />
+            ) : (
+              <RowActions>
+                <RowAction
+                  disabled={openingApp}
+                  onClick={() => onOpenApp(c)}
+                  aria-label={`Open their app, as ${c.name}`}
+                  title="Opens the member app, signed in as this customer"
+                >
+                  Open their app
+                </RowAction>
+              </RowActions>
+            ))}
+        </TableRow>
+      ))}
+    </DataTable>
   );
 }
 
-function StatusCell({ client: c, showTrials }: { client: ApiClient; showTrials: boolean }) {
+/** What sets this customer apart from the rest, beside their name. */
+function Exception({ client: c }: { client: ApiClient }) {
   const timezone = useStudioZone();
-  if (c.deleted_at) return <Badge tone="error">Blocked</Badge>;
-  if (c.email_problem) {
-    return (
-      <Badge tone="warning">
-        {EMAIL_PROBLEM_LABEL[c.email_problem.status]} {formatDate(timezone, c.email_problem.at, "d MMM")}
-      </Badge>
-    );
-  }
-  if (showTrials) {
-    return (
-      <Badge tone={c.converted ? "sage" : "warning"}>
-        {c.converted ? "Converted" : "Follow up"}
-      </Badge>
-    );
-  }
-  return <Badge tone="sage">Active</Badge>;
+  if (c.deleted_at) return <StatusTag status="blocked" />;
+  if (!c.email_problem) return null;
+  return (
+    <StatusTag
+      status="emailBouncing"
+      label={`${EMAIL_PROBLEM_LABEL[c.email_problem.status]} ${formatDate(timezone, c.email_problem.at, "d MMM")}`}
+    />
+  );
 }
 
 /**
@@ -576,36 +546,26 @@ function StatusCell({ client: c, showTrials }: { client: ApiClient; showTrials: 
  */
 function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: string | null }) {
   const copy = trialFunnelCopy(entityName);
-  const steps = [
-    { label: "Bought a trial", value: funnel.trials },
-    { label: "Attended their trial", value: funnel.attended },
-    { label: "Converted", value: funnel.converted, hint: copy.convertedHint },
-  ];
+  // Share of trials, not of the previous step — an owner asks "how many of the
+  // people who tried", never "how many of the ones who turned up".
+  const withShare = (n: number) =>
+    funnel.trials > 0 && n !== funnel.trials
+      ? `${n.toLocaleString()} (${Math.round((n / funnel.trials) * 100)}%)`
+      : n.toLocaleString();
   return (
-    <div className="mb-4">
-      {copy.heading && <h2 className="mb-2 text-sm font-medium text-ink">{copy.heading}</h2>}
-      <div className="grid gap-2 sm:grid-cols-3">
-      {steps.map((s) => (
-        <div key={s.label} className="rounded-xl border border-border bg-card p-3 shadow-soft">
-          <div className="text-xs text-muted">{s.label}</div>
-          <div className="mt-0.5 flex items-baseline gap-2">
-            <span className="text-title font-semibold tabular-nums text-ink">
-              {s.value.toLocaleString()}
-            </span>
-            {/* Share of trials, not of the previous step — an owner asks "how
-                many of the people who tried", never "how many of the ones who
-                turned up". */}
-            {funnel.trials > 0 && s.value !== funnel.trials && (
-              <span className="text-xs text-muted tabular-nums">
-                {Math.round((s.value / funnel.trials) * 100)}%
-              </span>
-            )}
-          </div>
-          {s.hint && <div className="mt-0.5 text-xs text-muted">{s.hint}</div>}
-        </div>
-      ))}
-      </div>
-    </div>
+    <section aria-label="Trials" className="mb-4 md:mb-5">
+      {copy.heading && <h2 className="mb-2 text-sm font-semibold text-ink">{copy.heading}</h2>}
+      <Figures
+        items={[
+          { label: "Bought a trial", value: funnel.trials.toLocaleString() },
+          { label: "Attended their trial", value: withShare(funnel.attended) },
+          { label: "Converted", value: withShare(funnel.converted) },
+        ]}
+      />
+      <p className="mt-1 text-xs text-muted">
+        Converted: {copy.convertedHint[0].toLowerCase()}
+        {copy.convertedHint.slice(1)}
+      </p>
+    </section>
   );
 }
-

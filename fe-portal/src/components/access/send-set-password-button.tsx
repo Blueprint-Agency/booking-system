@@ -1,9 +1,8 @@
 "use client";
-import { useState } from "react";
-import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { ActionRow } from "@/components/access/action-row";
 import { ApiError } from "@/lib/api";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
@@ -12,11 +11,10 @@ import { useWorkspace } from "@/lib/workspace-context";
  */
 export function SendSetPasswordButton({ clientId, email }: { clientId: string; email: string }) {
   const { api } = useWorkspace();
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
 
   async function send() {
     if (!api) return;
-    setBusy(true);
     try {
       await api.post<{ sent: true }>(`/portal/admin/clients/${clientId}/send-set-password`, {});
       toast.success(`Set-password link sent to ${email}.`);
@@ -28,12 +26,8 @@ export function SendSetPasswordButton({ clientId, email }: { clientId: string; e
           ? "Too many links sent just now. Wait a few minutes, then try again."
           : reason ?? (err instanceof ApiError ? `Sending failed (HTTP ${err.status}).` : "Sending failed."),
       );
-    } finally {
-      setBusy(false);
     }
   }
 
-  return (
-    <ActionRow icon={KeyRound} busy={busy} label={busy ? "Sending…" : "Send set-password link"} onClick={send} />
-  );
+  return <ActionRow busy={busy} label={busy ? "Sending…" : "Send set-password link"} onClick={() => void run(send)} />;
 }

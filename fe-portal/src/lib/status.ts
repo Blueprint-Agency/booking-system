@@ -18,9 +18,11 @@ export const STATUS = {
 
   // Amber: waiting on someone.
   disputed: { label: "Payment disputed", tone: "amber" },
+  emailBouncing: { label: "Email bouncing", tone: "amber" },
   followUp: { label: "Follow up", tone: "amber" },
   new: { label: "New", tone: "amber" },
   noWayIn: { label: "No way in", tone: "amber" },
+  notRefunded: { label: "Cancelled, not refunded", tone: "amber" },
   pending: { label: "Pending", tone: "amber" },
   refundProcessing: { label: "Refund processing", tone: "amber" },
   unpaid: { label: "Unpaid", tone: "amber" },
@@ -31,9 +33,11 @@ export const STATUS = {
   blocked: { label: "Blocked", tone: "red" },
   bookingBan: { label: "Booking ban", tone: "red" },
   cancelled: { label: "Cancelled", tone: "red" },
+  disputeLost: { label: "Lost to dispute", tone: "red" },
   expired: { label: "Expired", tone: "red" },
   failed: { label: "Failed", tone: "red" },
   noShow: { label: "No-show", tone: "red" },
+  partRefunded: { label: "Part refunded", tone: "red" },
   refundIncomplete: { label: "Refund incomplete", tone: "red" },
   refunded: { label: "Refunded", tone: "red" },
   rejected: { label: "Rejected", tone: "red" },
@@ -47,10 +51,12 @@ export const STATUS = {
   free: { label: "Free", tone: "grey" },
   gift: { label: "Gift", tone: "grey" },
   noSeat: { label: "Didn’t get a seat", tone: "grey" },
+  notMarked: { label: "Not marked", tone: "grey" },
   notStarted: { label: "Not started", tone: "grey" },
   offWaitlist: { label: "Removed from waitlist", tone: "grey" },
   ongoing: { label: "Ongoing", tone: "grey" },
   scheduled: { label: "Scheduled", tone: "grey" },
+  usedUp: { label: "Used up", tone: "grey" },
   withdrawn: { label: "Withdrawn", tone: "grey" },
 } as const satisfies Record<string, { label: string; tone: TagTone }>;
 

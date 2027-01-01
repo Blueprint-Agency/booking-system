@@ -43,7 +43,7 @@ function aboutLine(p: PackageFieldsInput): string | null {
     p.unlimited_location?.name,
     p.cross_location_paid_sgd !== null && `Both studios (Add-On ${money(p.cross_location_paid_sgd)})`,
   ].filter(Boolean);
-  return parts.join(" · ") || null;
+  return parts.join(", ") || null;
 }
 
 /**
@@ -77,7 +77,7 @@ export function packageFields(p: PackageFieldsInput, timezone: string): PackageF
             unit: `${p.kind === "pt" ? "session" : "credit"}${(total ?? remaining) === 1 ? "" : "s"}`,
           },
     validUntil: p.expires_at ? day(p.expires_at) : p.dormant ? "Not started" : "No expiry",
-    used: p.used_count === undefined ? "—" : String(p.used_count),
+    used: p.used_count === undefined ? "–" : String(p.used_count),
     bought: day(p.purchased_at),
     paid: { amount: money(p.amount_paid_sgd), notes: paidNotes(p) },
   };
