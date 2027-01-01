@@ -106,6 +106,13 @@ test("BKG-61 once a class has started, a refusal says a package that has ended c
   });
 });
 
+test("BKG-62 adding a member marked a no-show tells staff to undo that instead", () => {
+  assert.deepStrictEqual(staffBookingRefusal(new ApiError(409, { error: "already_no_show" }), "admin", SINGAPORE), {
+    kind: "error",
+    message: "This member is on the roster as a no-show. Undo the no-show instead of adding them again.",
+  });
+});
+
 test("a member whose packages can't pay is explained in staff terms", () => {
   assert.deepStrictEqual(staffBookingRefusal(new ApiError(409, { error: "insufficient_credits" }), "admin", SINGAPORE), {
     kind: "error",

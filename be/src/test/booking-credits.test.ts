@@ -938,6 +938,23 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await assertLedger(bundle)
   })
 
+  test('BKG-62 a member marked a no-show is not added and charged a second time: staff undo the no-show instead', async () => {
+    const nia = await member(one, 'nia-late')
+    const bundle = await give(one, nia, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one, { startsIn: -30 * 60 * 1000 })
+    const added = await expectStatus(await staffBook('instructor', one.instructor, classId, nia), 201)
+    await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/bookings/${added.booking_id}/no-show`, { method: 'POST', headers: one.admin.headers }),
+      200,
+    )
+
+    await expectStatus(await staffBook('admin', one.admin, classId, nia), 409, 'already_no_show')
+    await expectStatus(await staffBook('instructor', one.instructor, classId, nia), 409, 'already_no_show')
+    assert.equal((await bookingsOf(nia, classId)).length, 1)
+    assert.equal(await balanceOf(bundle), 4)
+    await assertLedger(bundle)
+  })
+
   test('BKG-58 a past class is paid by what the member holds now: a package that has since ended pays nothing, a Dormant one starts its clock today', async () => {
     // Running when the class ran, ended yesterday.
     const lou = await member(one, 'lou-lapsed')

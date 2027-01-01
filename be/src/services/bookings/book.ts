@@ -3,8 +3,9 @@
  * See be-client.md §4a.
  *
  * A member (`bookClass`) and staff booking a member (`staffBookClass`) are the
- * same booking; they differ only in which seat they may take, which is
- * `./seats` (spec-waitlist.md §2).
+ * same booking; they differ in which seat they may take, which is `./seats`
+ * (spec-waitlist.md §2), and in that only staff may book a class that has
+ * started.
  *
  * Which package pays is `services/packages/selection` — a pure module, so the
  * Location, ordering and prospective-expiry rules are testable without a
@@ -149,6 +150,11 @@ async function bookIntoClass(
 
     // 2. Already booked? (one confirmed booking per client per class)
     if (await holdsSeat(tx, tenantId, clientId, classId)) throw new ConflictError('already_booked')
+    // A no-show is paid for and keeps its seat. Someone who came after all is
+    // that booking undone, not a second one.
+    if (input.role !== 'member' && (await holdsSeat(tx, tenantId, clientId, classId, 'no_show'))) {
+      throw new ConflictError('already_no_show')
+    }
 
     // 3. Which seat — counted under the class lock, decided by the seat rules.
     const counts = await countSeats(tx, tenantId, classId)
@@ -441,8 +447,14 @@ export async function lockClass(tx: Tx, tenantId: string, classId: string): Prom
   return cls
 }
 
-/** Whether the member already holds a confirmed booking on the class — one per member per class. */
-export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, classId: string): Promise<boolean> {
+/** Whether the member already holds a confirmed booking on the class — one per member per class — or, asked, a no-show. */
+export async function holdsSeat(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  classId: string,
+  state: 'confirmed' | 'no_show' = 'confirmed',
+): Promise<boolean> {
   const [row] = await tx
     .select({ id: bookings.id })
     .from(bookings)
@@ -451,7 +463,7 @@ export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, clas
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
+        eq(bookings.state, state),
       ),
     )
     .limit(1)

@@ -98,7 +98,7 @@ export interface StaffBookingResult {
 }
 
 /**
- * Book a member onto a class from the session page: a free online seat, else a
+ * Book a member onto a class, from its page or the desk: a free online seat, else a
  * buffer seat, as the response's `seat` says. An admin's `overbook` takes a
  * seat past a full room; the instructor route ignores it. `clientPackageId`
  * is staff's pick of the member's packages; null lets the Default payer pay.
@@ -280,6 +280,7 @@ const REFUSAL_COPY: Record<string, string> = {
   package_refund_in_progress: "This member's package is being refunded, so it can't be used.",
   package_payment_disputed: "This member's bank is disputing the payment for this package, so it can't be used until that's settled.",
   already_booked: "This member is already booked on this class.",
+  already_no_show: "This member is on the roster as a no-show. Undo the no-show instead of adding them again.",
   class_already_started: "This class has already started.",
   class_not_found: "This class is no longer running.",
   client_not_found: "That member can't be found.",
