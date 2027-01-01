@@ -5,7 +5,8 @@ import { useEffect, useRef, type RefObject } from "react";
  * While `open`, a press or the focus landing outside `ref` closes what it holds,
  * and so does Escape. `ref` wraps the button that opened it too: Escape from
  * inside puts the focus back on that button, its first, rather than losing it
- * with what closes.
+ * with what closes. That Escape is spent: a drawer or dialog this sits in stays
+ * open (`use-modal-focus.ts`).
  */
 export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
   const latest = useRef(close);
@@ -19,6 +20,7 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, cl
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
       if (ref.current?.contains(document.activeElement)) ref.current.querySelector("button")?.focus();
       latest.current();
     };

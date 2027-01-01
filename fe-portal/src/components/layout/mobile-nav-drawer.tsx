@@ -6,12 +6,14 @@ import { useModalFocus } from "@/lib/use-modal-focus";
 
 interface NavContents {
   brand: React.ReactNode;
+  /** Kept in view above the links, which scroll under it, as in `SidebarFrame`. */
+  top?: React.ReactNode;
   /** The links, given what closes the drawer as one is followed. */
   children: (close: () => void) => React.ReactNode;
 }
 
 /** The menu button in the top bar, and the drawer of links it opens, below `lg`. */
-export function MobileNavDrawer({ brand, children }: NavContents) {
+export function MobileNavDrawer({ brand, top, children }: NavContents) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -24,7 +26,7 @@ export function MobileNavDrawer({ brand, children }: NavContents) {
         <Menu className="h-5 w-5" />
       </button>
       {open && (
-        <Drawer brand={brand} onClose={() => setOpen(false)}>
+        <Drawer brand={brand} top={top} onClose={() => setOpen(false)}>
           {children}
         </Drawer>
       )}
@@ -32,7 +34,7 @@ export function MobileNavDrawer({ brand, children }: NavContents) {
   );
 }
 
-function Drawer({ brand, children, onClose }: NavContents & { onClose: () => void }) {
+function Drawer({ brand, top, children, onClose }: NavContents & { onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
   useModalFocus(panel, { onEscape: onClose });
   const close = useRef(onClose);
@@ -71,7 +73,8 @@ function Drawer({ brand, children, onClose }: NavContents & { onClose: () => voi
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto">{children(onClose)}</div>
+        {top && <div className="shrink-0 px-2.5 pb-1 pt-2.5">{top}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto">{children(onClose)}</div>
       </aside>
     </div>,
     document.body,

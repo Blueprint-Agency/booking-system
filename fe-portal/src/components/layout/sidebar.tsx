@@ -51,7 +51,10 @@ export function useRailTip(label: string) {
   return {
     onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showTip(label, e.currentTarget),
     onMouseLeave: hideTip,
-    onFocus: (e: React.FocusEvent<HTMLElement>) => showTip(label, e.currentTarget),
+    // Only the keyboard's: a dialog closed with the mouse puts focus back here too.
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (e.currentTarget.matches(":focus-visible")) showTip(label, e.currentTarget);
+    },
     onBlur: hideTip,
   };
 }
