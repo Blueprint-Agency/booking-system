@@ -24,6 +24,18 @@ export async function openDayOf(page: Page, className: string): Promise<void> {
 }
 
 /**
+ * Set a page's clock to when a class starts, from where it runs on. The check-in
+ * class starts 15 minutes from now (be/src/e2e/studio.ts): late in the studio's
+ * evening that is tomorrow, and the portal offers Scan only on a class's own day.
+ * Only the browser's clock moves, and never by more than those minutes; whether
+ * the class can be checked in to is still the server's to say, by its own. Call
+ * before the first page.
+ */
+export async function atStartOf(page: Page, startsAt: string): Promise<void> {
+  await page.clock.install({ time: new Date(startsAt) })
+}
+
+/**
  * The celebration a booked class opens (fe-client-features.md §3.1): it says
  * the class is booked, offers it to the member's calendar, and is closed with
  * Done, as a member does before going on with the schedule underneath.
