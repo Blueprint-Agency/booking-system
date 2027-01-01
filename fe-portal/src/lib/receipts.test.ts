@@ -17,6 +17,7 @@ test("INV-53 amounts read to the cent, as the member's Receipt prints them", () 
   assert.equal(receiptAmount("150"), "S$150.00");
   assert.equal(receiptAmount("135.5"), "S$135.50");
   assert.equal(receiptAmount("0.00"), "S$0.00");
+  assert.equal(receiptAmount("1150.00"), "S$1,150.00");
 });
 
 test("INV-53 every kind of sale and both statuses have a name", () => {

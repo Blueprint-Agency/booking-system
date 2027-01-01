@@ -2,11 +2,28 @@
 import { Link } from "@/components/ui/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Download, Loader2, ReceiptText, Search } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, SelectMenu } from "@/components/ui";
-import { DateRangeFilter } from "@/components/date-range-filter";
-import { ReceiptStatusBadge as StatusBadge } from "@/components/receipts/receipt-status-badge";
+import {
+  Button,
+  Cell,
+  ColumnHead,
+  DataTable,
+  FilterBar,
+  FilterSelect,
+  ListCount,
+  LoadFailure,
+  NARROW,
+  PageHeader,
+  Pagination,
+  PeriodControl,
+  SearchField,
+  TableCard,
+  TableHead,
+  TableRow,
+  WIDE,
+} from "@/components/ui";
+import { ReceiptStatusBadge } from "@/components/receipts/receipt-status-badge";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
@@ -22,13 +39,25 @@ import {
   receiptsQuery,
   receiptsSearch,
   type ReceiptKind,
+  type ReceiptListRow,
   type ReceiptsPage,
   type ReceiptsState,
   type ReceiptStatus,
 } from "@/lib/receipts";
+import { cn } from "@/lib/utils";
 
-/** Wait this long after the last keystroke before searching the whole studio. */
-const SEARCH_DEBOUNCE_MS = 300;
+const COLUMNS =
+  "@[640px]:grid-cols-[5.5rem_5.5rem_minmax(0,1.1fr)_minmax(0,1fr)_5rem_6rem] @[900px]:grid-cols-[6.5rem_7rem_minmax(0,1.3fr)_minmax(0,1.3fr)_6rem_7rem]";
+
+const KIND_OPTIONS = [
+  { value: "all", label: "Any kind" },
+  ...RECEIPT_KINDS.map((k) => ({ value: k, label: receiptKindLabel(k) })),
+];
+const STATUS_OPTIONS = [
+  { value: "all", label: "Any status" },
+  { value: "issued", label: "Issued" },
+  { value: "refunded", label: "Refunded" },
+];
 
 /**
  * Every Receipt in the studio, newest first: searched by receipt
@@ -53,12 +82,9 @@ export default function ReceiptsPageRoute() {
 
 function ReceiptsList() {
   const { api } = useWorkspace();
-  const timezone = useStudioZone();
   const searchParams = useSearchParams();
   // Read once: afterwards the list owns its position and writes it back.
   const [state, setState] = useState<ReceiptsState>(() => readReceiptsState(searchParams.toString()));
-  // What is typed, ahead of the debounced `state.q` the backend is asked for.
-  const [query, setQuery] = useState(state.q);
   const [result, setResult] = useState<ReceiptsPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped by Retry, to ask for the same list again.
@@ -78,11 +104,8 @@ function ReceiptsList() {
     window.history.replaceState(null, "", qs || window.location.pathname);
   }, [state]);
 
-  useEffect(() => {
-    if (query.trim() === state.q) return;
-    const t = setTimeout(() => update({ q: query.trim() }), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [query, state, update]);
+  // As typed, spaces and all: the field shows it, and the request trims it.
+  const search = useCallback((q: string) => update({ q }), [update]);
 
   // Only the newest request may paint: a newer one cancels the one before.
   useEffect(() => {
@@ -108,8 +131,9 @@ function ReceiptsList() {
 
   const rows = result?.receipts ?? [];
   const total = result?.total ?? 0;
-  const filtered = Boolean(state.q || state.from || state.to || state.kind !== "all" || state.status !== "all");
-  const detailHref = (id: string) => `/admin/receipts/${id}`;
+  const filters = (state.kind !== "all" ? 1 : 0) + (state.status !== "all" ? 1 : 0);
+  const filtered = Boolean(state.q.trim() || state.from || state.to || filters);
+  const clear = () => update({ q: "", from: "", to: "", kind: "all", status: "all" });
 
   // Every Receipt the search and filters keep, every page of them, for the
   // bookkeeper. Fetched with the staff session, as the PDF is.
@@ -130,182 +154,79 @@ function ReceiptsList() {
 
   return (
     <div>
-      <PageHeader
-        title="Receipts"
-        actions={
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={exporting || total === 0}
-            onClick={() => void exportCsv()}
-          >
-            {exporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-            Export CSV
-          </Button>
-        }
-      />
+      <PageHeader title="Receipts" />
 
-      <div className="mb-4 space-y-3 rounded-xl border border-border bg-card p-4 shadow-soft">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="relative w-full sm:max-w-md sm:flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <Input
-              type="search"
-              placeholder="Search number, name or email…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="pl-9"
-              aria-label="Search receipts"
-            />
-          </div>
-          <SelectMenu
-            value={state.kind}
-            onChange={(kind) => update({ kind: kind as ReceiptKind | "all" })}
-            className="w-auto"
-            size="sm"
-            fitOptions
-            ariaLabel="Filter by kind"
-            options={[
-              { value: "all", label: "Every kind" },
-              ...RECEIPT_KINDS.map((k) => ({ value: k, label: receiptKindLabel(k) })),
-            ]}
-          />
-          <SelectMenu
-            value={state.status}
-            onChange={(status) => update({ status: status as ReceiptStatus | "all" })}
-            className="w-auto"
-            size="sm"
-            fitOptions
-            ariaLabel="Filter by status"
-            options={[
-              { value: "all", label: "Issued and refunded" },
-              { value: "issued", label: "Issued" },
-              { value: "refunded", label: "Refunded" },
-            ]}
-          />
-          <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
-            {result ? `${total.toLocaleString()} receipt${total === 1 ? "" : "s"}` : ""}
-          </span>
-        </div>
-        <DateRangeFilter
+      <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+        <PeriodControl
           value={state.from && state.to ? { from: state.from, to: state.to } : null}
           onChange={(r) => update({ from: r?.from ?? "", to: r?.to ?? "" })}
         />
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full md:ml-auto md:w-auto"
+          disabled={exporting || total === 0}
+          onClick={() => void exportCsv()}
+        >
+          {exporting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          Export CSV
+        </Button>
+      </div>
+      <FilterBar
+        on={filters}
+        search={
+          <SearchField label="Search receipts" placeholder="Search number, name or email" value={state.q} onSearch={search} />
+        }
+      >
+        <FilterSelect
+          label="Kind"
+          rest="all"
+          value={state.kind}
+          onChange={(kind) => update({ kind: kind as ReceiptKind | "all" })}
+          options={KIND_OPTIONS}
+        />
+        <FilterSelect
+          label="Status"
+          rest="all"
+          value={state.status}
+          onChange={(status) => update({ status: status as ReceiptStatus | "all" })}
+          options={STATUS_OPTIONS}
+        />
+      </FilterBar>
+      <div className="my-2">
+        <ListCount onClear={filtered ? clear : undefined}>
+          {result && (!error || loading) && <span>{total === 1 ? "1 receipt" : `${total.toLocaleString()} receipts`}</span>}
+        </ListCount>
       </div>
 
-      <div className="rounded-xl border border-border bg-card shadow-soft">
+      <TableCard>
         {loading && !result ? (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading receipts…
           </div>
         ) : error && !loading ? (
           <LoadFailure what="the receipts" onRetry={() => setAttempt((n) => n + 1)} className="py-12" />
-        ) : rows.length === 0 && total === 0 && !filtered ? (
-          <EmptyState
-            bare
-            icon={ReceiptText}
-            title="No receipts yet"
-          />
         ) : (
-          <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
-            {/* Mobile cards */}
-            <ul className="divide-y divide-border md:hidden">
-              {rows.map((r) => (
-                <li key={r.id}>
-                  <Link
-                    href={detailHref(r.id)}
-                    className="block px-4 py-3.5 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                  >
-                    <div className="flex flex-wrap items-center gap-x-2">
-                      <span className="font-medium tabular-nums text-ink">{r.number}</span>
-                      <StatusBadge status={r.status} />
-                      <span className="ml-auto text-sm font-medium tabular-nums text-ink">{receiptAmount(r.total_sgd)}</span>
-                    </div>
-                    <div className="mt-1 break-words text-sm text-ink">{r.item}</div>
-                    <div className="mt-0.5 text-xs text-muted">
-                      {receiptKindLabel(r.kind)} · {formatDate(timezone, r.issued_at, "d MMM yyyy")}
-                    </div>
-                    <div className="mt-1 break-words text-xs text-ink">{r.buyer_name ?? "Deleted member"}</div>
-                    {r.buyer_email && <div className="break-words text-xs text-muted">{r.buyer_email}</div>}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-
-            {/* Desktop table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[700px]">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-3 py-3 xl:px-5 font-medium">Receipt</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">Date</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">Member</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">Item</th>
-                    <th className="px-3 py-3 xl:px-5 text-right font-medium">Total</th>
-                    <th className="px-3 py-3 xl:px-5 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {rows.map((r) => (
-                    <tr key={r.id} className="hover:bg-paper">
-                      <td className="whitespace-nowrap px-3 py-3 xl:px-5">
-                        <Link
-                          href={detailHref(r.id)}
-                          className="tap-area rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          {r.number}
-                        </Link>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
-                      <td className="max-w-[13rem] px-3 py-3 xl:max-w-[18rem] xl:px-5">
-                        <div className="truncate text-sm text-ink">{r.buyer_name ?? "Deleted member"}</div>
-                        {r.buyer_email && (
-                          <div className="truncate text-xs text-muted" title={r.buyer_email}>
-                            {r.buyer_email}
-                          </div>
-                        )}
-                      </td>
-                      <td className="max-w-[13rem] px-3 py-3 xl:max-w-[18rem] xl:px-5">
-                        <div className="truncate text-sm text-ink" title={r.item}>
-                          {r.item}
-                        </div>
-                        <div className="text-xs text-muted">{receiptKindLabel(r.kind)}</div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-right text-sm font-medium tabular-nums text-ink">
-                        {receiptAmount(r.total_sgd)}
-                      </td>
-                      <td className="px-3 py-3 xl:px-5">
-                        <StatusBadge status={r.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {rows.length === 0 && (
-              <div className="px-4 py-12 text-center text-sm text-muted">
-                {total > 0 ? (
-                  "Nothing on this page."
-                ) : (
-                  <>
-                    No receipts match.
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="ml-1"
-                      onClick={() => {
-                        setQuery("");
-                        update({ q: "", from: "", to: "", kind: "all", status: "all" });
-                      }}
-                    >
-                      Clear search and filters
-                    </Button>
-                  </>
-                )}
-              </div>
+          <div className={cn("transition-opacity", loading && "opacity-60")}>
+            {rows.length === 0 ? (
+              <p className="px-6 py-10 text-center text-sm text-muted">
+                {total > 0 ? "Nothing on this page." : filtered ? "Nothing matches these filters." : "No receipts yet."}
+              </p>
+            ) : (
+              <DataTable label="Receipts">
+                <TableHead columns={COLUMNS}>
+                  <ColumnHead>Date</ColumnHead>
+                  <ColumnHead>Receipt</ColumnHead>
+                  <ColumnHead>Customer</ColumnHead>
+                  <ColumnHead>Item</ColumnHead>
+                  <ColumnHead>Status</ColumnHead>
+                  <ColumnHead end>Amount</ColumnHead>
+                </TableHead>
+                {rows.map((r) => (
+                  <ReceiptRow key={r.id} receipt={r} />
+                ))}
+              </DataTable>
             )}
-
             <Pagination
               page={state.page}
               pageSize={state.pageSize}
@@ -317,7 +238,49 @@ function ReceiptsList() {
             />
           </div>
         )}
-      </div>
+      </TableCard>
     </div>
+  );
+}
+
+function ReceiptRow({ receipt: r }: { receipt: ReceiptListRow }) {
+  const timezone = useStudioZone();
+  const href = `/admin/receipts/${r.id}`;
+  const day = formatDate(timezone, r.issued_at, "d MMM yyyy");
+  const kind = receiptKindLabel(r.kind);
+  return (
+    <TableRow columns={COLUMNS} className="relative items-start hover:bg-paper">
+      <Cell className={cn(WIDE, "text-muted")}>{day}</Cell>
+      <Cell className={WIDE}>
+        <Link href={href} className="tap-area rounded-sm font-semibold tabular-nums text-accent hover:underline">
+          {r.number}
+        </Link>
+      </Cell>
+      <Cell>
+        <p className="font-semibold">{r.buyer_name ?? "Deleted member"}</p>
+        {r.buyer_email && <p className="text-xs text-muted">{r.buyer_email}</p>}
+        <div className={cn(NARROW, "text-xs text-muted")}>
+          <p>{r.item}</p>
+          <p>
+            {/* The whole row opens it. */}
+            <Link href={href} className="font-semibold tabular-nums text-accent after:absolute after:inset-0">
+              {r.number}
+            </Link>
+            , {kind}, {day}
+            {r.status === "refunded" && <span className="text-error">, refunded</span>}
+          </p>
+        </div>
+      </Cell>
+      <Cell className={WIDE}>
+        {r.item}
+        <p className="text-xs text-muted">{kind}</p>
+      </Cell>
+      <Cell className={WIDE}>
+        <ReceiptStatusBadge status={r.status} />
+      </Cell>
+      <Cell end className="font-semibold">
+        {receiptAmount(r.total_sgd)}
+      </Cell>
+    </TableRow>
   );
 }

@@ -264,6 +264,26 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.deepEqual(fake.calls, [])
   })
 
+  test('PAY-134 what the payments to confirm come to is their sum, and what Finance says is waiting', async () => {
+    const waiting = async () => {
+      const page = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+      const finance = (await call(admin.headers, 'GET', '/portal/admin/finance/attention')).body.paynow
+      assert.equal(page.pending.length, finance.count)
+      assert.equal(Number(page.pending_sgd), finance.amount_sgd)
+      return Math.round(Number(page.pending_sgd) * 100)
+    }
+    const before = await waiting()
+    const ona = await member()
+    const id = await buyBundle(ona)
+    assert.equal(await waiting(), before, 'not before they say they paid')
+    await submit(ona, id)
+    const { pending } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    const row = pending.find((p: { id: string }) => p.id === id)
+    assert.equal((await waiting()) - before, Math.round(Number(row.amount_sgd) * 100))
+    assert.equal((await confirm(id)).status, 200)
+    assert.equal(await waiting(), before, 'nor once it is confirmed')
+  })
+
   test('PAY-90 two staff confirming at the same moment grant one package', async () => {
     const mia = await member()
     const id = await buyBundle(mia)

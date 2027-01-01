@@ -493,6 +493,103 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
     assert.equal(refunded.returned_sgd, '75.00')
   })
 
+  test('RFD-96 Partial payments lists every open Purchase with money on it, quietest first, and marks the silent ones', async () => {
+    const ana = await member(one, 'Ana Quietest')
+    const ben = await member(one, 'Ben Recent')
+    const quiet = await partPaid(one, ana, { payments: ['40.00', '30.00'], daysAgo: 41 })
+    const fortnight = await partPaid(one, ben, { payments: ['20.00'], daysAgo: 14 })
+    const recent = await partPaid(one, ben, { payments: ['50.00'], daysAgo: 3 })
+    const settled = await partPaid(one, ben, { payments: ['200.00'], daysAgo: 30, status: 'paid' })
+    const untouched = await partPaid(one, ben, { payments: [], daysAgo: 30 })
+
+    const res = await ok(get('/portal/admin/purchases', adminAtOne.headers))
+    assert.equal(res.silent_after_days, 14)
+    const rows = res.purchases as any[]
+    const ours = [quiet, fortnight, recent, settled, untouched].map(p => p.purchaseId)
+    assert.deepEqual(
+      rows.filter(p => ours.includes(p.id)).map(p => [p.id, p.silent, p.days_silent]),
+      [
+        [quiet.purchaseId, true, 41],
+        [fortnight.purchaseId, true, 14],
+        [recent.purchaseId, false, 3],
+      ],
+    )
+    const paidAt = rows.map(p => Date.parse(p.last_payment_at))
+    assert.deepEqual(paidAt, [...paidAt].sort((a, b) => a - b), 'quietest first, the whole list')
+    assert.deepEqual(
+      rows.filter(p => p.silent).map(p => p.id).sort(),
+      (await silentList(adminAtOne)).map(p => p.id).sort(),
+      'marked exactly where the silent list has it',
+    )
+
+    const row = rows.find(p => p.id === quiet.purchaseId)
+    assert.equal(row.client_id, ana.clientId)
+    assert.equal(row.client_name, 'Ana Quietest')
+    assert.equal(row.client_phone, '+6580000000')
+    assert.equal(row.item_name, BUNDLE_NAME)
+    assert.equal(row.paid_sgd, '70.00')
+    assert.equal(row.outstanding_sgd, '130.00')
+    assert.equal(row.payment_count, 2)
+    assert.equal(row.refund_progress, 'none')
+  })
+
+  test('RFD-97 what Partial payments holds and lists is Finance’s part payments figure, through a part refund, a card returned and a deleted member', async () => {
+    const both = async () => {
+      const page = await ok(get('/portal/admin/purchases', adminAtOne.headers))
+      const { part_payments: finance } = await ok(get('/portal/admin/finance/attention', adminAtOne.headers))
+      assert.equal(page.purchases.length, finance.count, 'as many as Finance counts')
+      assert.equal(Number(page.held_sgd), finance.held_sgd, 'holding what Finance says')
+      const cents = (key: string) => (page.purchases as any[]).reduce((sum, p) => sum + Math.round(Number(p[key]) * 100), 0)
+      assert.equal(Math.round(Number(page.held_sgd) * 100), cents('refund_amount_sgd'), 'the rows add up to it')
+      assert.equal(Math.round(Number(page.outstanding_sgd) * 100), cents('outstanding_sgd'))
+      return page
+    }
+    const held = async () => Math.round(Number((await both()).held_sgd) * 100)
+    const start = await held()
+
+    const cara = await member(one, 'Cara Counted')
+    const first = await partPaid(one, cara, { payments: ['60.10', '40.20'], daysAgo: 21 })
+    await partPaid(one, cara, { payments: ['0.30'], daysAgo: 2 })
+    assert.equal((await held()) - start, 10060)
+
+    const partBack = await deliverRefund(first.intents[0]!, 2505, 6010)
+    assert.equal(partBack.status, 200, JSON.stringify(partBack.body))
+    assert.equal((await held()) - start, 7555, 'less what went back in part')
+
+    const cardBack = await deliverRefund(first.intents[1]!, 4020)
+    assert.equal(cardBack.status, 200, JSON.stringify(cardBack.body))
+    assert.equal((await held()) - start, 3535, 'less the card returned')
+
+    // Permanently deleted: the sale and its money stay, emptied of the member.
+    const dee = await member(one, 'Dee Deleted')
+    const left = await partPaid(one, dee, { payments: ['15.00'], daysAgo: 30 })
+    await harness.db.update(schema.purchases).set({ clientId: null }).where(eq(schema.purchases.id, left.purchaseId))
+    try {
+      const page = await both()
+      const row = (page.purchases as any[]).find(p => p.id === left.purchaseId)
+      assert.ok(row, 'the money is still held, so it is still listed')
+      assert.deepEqual([row.client_id, row.client_name, row.client_phone, row.silent], [null, null, null, false])
+    } finally {
+      await harness.db.update(schema.purchases).set({ clientId: dee.clientId }).where(eq(schema.purchases.id, left.purchaseId))
+    }
+  })
+
+  test('RFD-98 Partial payments is this studio’s admins’ alone: members and instructors are refused, and another studio sees none of it', async () => {
+    const eli = await member(one, 'Eli Guarded')
+    const held = await partPaid(one, eli, { payments: ['25.00'], daysAgo: 5 })
+    const list = '/portal/admin/purchases'
+
+    assert.equal((await get(list, eli.headers)).status, 401)
+    assert.equal((await get(list, teacherAtOne.headers)).status, 403)
+    assert.ok([401, 403].includes((await get(list, { ...adminAtTwo.headers, 'X-Tenant-Slug': one.slug })).status))
+
+    const before = await ok(get(list, adminAtTwo.headers))
+    assert.ok(!(before.purchases as any[]).some(p => p.id === held.purchaseId))
+    await partPaid(one, eli, { payments: ['35.00'], daysAgo: 5 })
+    const after = await ok(get(list, adminAtTwo.headers))
+    assert.deepEqual([after.held_sgd, after.outstanding_sgd], [before.held_sgd, before.outstanding_sgd], 'nor is it in their totals')
+  })
+
   test('RFD-08 the purchase refund refuses a granted Purchase, a missing reason, and nothing-paid; no money moves', async () => {
     const quinn = await member(one, 'Quinn Paid')
     const granted = await partPaid(one, quinn, { payments: ['200.00'], daysAgo: 30, status: 'paid' })

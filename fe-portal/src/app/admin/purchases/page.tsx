@@ -1,64 +1,49 @@
 "use client";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { useSearchParams } from "next/navigation";
 import { purchaseParam, withWantedFirst } from "@/lib/attention";
-import { AlertTriangle, Loader2, Wallet } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAttention } from "@/components/attention/attention-provider";
-import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
+import {
+  Button,
+  Cell,
+  ColumnHead,
+  DataTable,
+  Figures,
+  LoadFailure,
+  NARROW,
+  PageHeader,
+  Pagination,
+  TableCard,
+  TableHead,
+  TableRow,
+  Tag,
+  usePaged,
+  WIDE,
+} from "@/components/ui";
 import { useRead } from "@/lib/use-read";
 import { RefundDialog } from "@/components/clients/refund-dialog";
-import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { runsStudio } from "@/lib/staff-role";
 import { ApiError } from "@/lib/api";
-import {
-  refundFailureMessage,
-  refundProgressTag,
-  refundReplyToast,
-  unfinishedRefundSgd,
-  type RefundProgress,
-  type RefundReply,
-} from "@/lib/refund-copy";
-import { formatDate } from "@/lib/formatters";
+import { lastPaid, listPartialPayments, returnedSgd, type PartialPayment } from "@/lib/partial-payments";
+import { refundFailureMessage, refundProgressTag, refundReplyToast, type RefundReply } from "@/lib/refund-copy";
+import { formatSgd } from "@/lib/formatters";
+import { cn } from "@/lib/utils";
 
 /**
- * Purchases a member part-paid and never came back to.
+ * Every purchase a member has part-paid and not finished: money the studio is
+ * holding against nothing granted, the longest without a payment first. What it
+ * holds is the figure Finance shows.
  *
- * Money the studio is holding against nothing granted — no plan, no credits, no
- * place — that nobody has touched for a long time. It is a list and a button and
- * nothing else: **nothing is swept**, because money moving back to a member
- * without a person choosing it is not an improvement on money sitting still.
- *
- * Refund is the only exit offered here, deliberately. A studio that would rather
- * keep the money and be generous grants a comp package, which is a different
- * action on the member's own page.
+ * **Nothing is swept**: money moving back to a member without a person choosing
+ * it is not an improvement on money sitting still. Refund is the only exit
+ * offered here. A studio that would rather keep the money and be generous gives
+ * a package, which is a different action on the member's own page.
  */
-interface ApiSilentPurchase {
-  id: string;
-  kind: string;
-  item_name: string;
-  client_id: string;
-  client_name: string;
-  client_email: string;
-  total_sgd: string;
-  paid_sgd: string;
-  outstanding_sgd: string;
-  part_paid_at: string | null;
-  last_payment_at: string;
-  days_silent: number;
-  /** The backend's own sentence. The portal derives no domain rule. */
-  silence_notice: string;
-  payment_count: number;
-  /** What the studio still holds, so what the Refund gives back. Optional: a server not yet redeployed does not send it. */
-  refund_amount_sgd?: string;
-  /** Whether a Refund is already on its way — the button is withheld while one is. */
-  refund_progress: RefundProgress;
-  created_at: string;
-  grants_nothing: boolean;
-}
 
 // `useSearchParams` (the bell's `?purchase=` link) needs a Suspense boundary.
 export default function UnfinishedPurchasesPage() {
@@ -69,149 +54,91 @@ export default function UnfinishedPurchasesPage() {
   );
 }
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_6rem_6rem_minmax(0,1.1fr)_5rem] @[900px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_7rem_7rem_13rem_5rem]";
+
+const money = (sgd: string) => formatSgd(Number(sgd), { cents: true });
+
 function UnfinishedPurchases() {
   const { api, role } = useWorkspace();
   // The menu's count and the bell follow a refund made here, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
-  const timezone = useStudioZone();
   const search = useSearchParams();
   // The purchase the bell linked to: listed first and highlighted. If it is gone
   // (refunded, paid, dismissed) the page opens as normal.
   const wanted = purchaseParam(`?${search.toString()}`);
-  const highlighted = useRef<HTMLDivElement | null>(null);
   // The same gate the member detail page puts on its Refund buttons.
   const canRefund = runsStudio(role);
 
-  const [refundFor, setRefundFor] = useState<ApiSilentPurchase | null>(null);
+  const [refundFor, setRefundFor] = useState<PartialPayment | null>(null);
 
-  // Held money is never drawn as "nothing": a failed read has no rows, no count
-  // and no total, only the failure line.
-  const { read, retry: load } = useRead(
-    "silent",
-    (client) =>
-      client.get<{ purchases: ApiSilentPurchase[]; silent_after_days: number }>(
-        "/portal/admin/purchases/silent",
-      ),
-    { scope: "purchases-silent" },
-  );
-  const rows: readonly ApiSilentPurchase[] = read.status === "loaded" ? read.data.purchases : [];
-  const loading = read.status === "loading";
-  const error = read.status === "failed";
+  // Held money is never drawn as "nothing": a failed read has no rows and no
+  // figures, only the failure line.
+  const { read, retry: load } = useRead("held", listPartialPayments, { scope: "purchases-held" });
+  const data = read.status === "loaded" ? read.data : null;
+  const { visible, pagination } = usePaged(withWantedFirst(data?.purchases ?? [], wanted));
 
-  // Count and held total cover every row, not just the page on screen.
-  const heldTotal = rows.reduce((sum, r) => sum + Number(unfinishedRefundSgd(r)), 0);
-  const { visible, pagination } = usePaged(withWantedFirst(rows, wanted));
-
+  const loaded = data !== null;
   useEffect(() => {
-    highlighted.current?.scrollIntoView({ block: "center" });
-  }, [loading, wanted]);
+    if (loaded && wanted) document.getElementById(`purchase-${wanted}`)?.scrollIntoView({ block: "center" });
+  }, [loaded, wanted]);
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader title="Partial payments" />
 
-      {error ? (
+      {read.status === "failed" ? (
         <div className="rounded-xl border border-border bg-card">
           <LoadFailure what="the partial payments" onRetry={load} />
         </div>
-      ) : loading ? (
+      ) : !data ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading partial payments…
         </div>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={Wallet}
-          title="Nothing has gone quiet"
-        />
+      ) : data.purchases.length === 0 ? (
+        <TableCard>
+          <p className="px-6 py-10 text-center text-sm text-muted">No partial payments.</p>
+        </TableCard>
       ) : (
         <>
-          <div className="flex items-baseline justify-between text-xs text-muted">
-            <span>
-              {rows.length} {rows.length === 1 ? "purchase" : "purchases"}
-            </span>
-            <span>
-              Holding <span className="font-medium text-ink">S${heldTotal.toFixed(2)}</span>
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {visible.map((p) => (
-              <div
-                key={p.id}
-                ref={p.id === wanted ? highlighted : undefined}
-                data-highlighted={p.id === wanted ? "true" : undefined}
-                className={`rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5 ${
-                  p.id === wanted ? "ring-2 ring-accent" : ""
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                  {/* Wraps rather than truncates: on a phone the amount leaves
-                      the name too little room to be read in one line. */}
-                  <div className="min-w-0 flex-1">
-                    <p className="break-words text-sm font-medium text-ink">{p.item_name}</p>
-                    <p className="mt-1 text-xs text-muted">
-                      <Link
-                        href={`/admin/customers/${p.client_id}`}
-                        className="tap-area underline underline-offset-2 hover:text-ink"
-                      >
-                        {p.client_name}
-                      </Link>{" "}
-                      · started {formatDate(timezone, p.created_at)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted">{p.silence_notice}</p>
-                    {refundProgressTag(p.refund_progress) && (
-                      <div className="mt-1.5">
-                        <Badge tone={refundProgressTag(p.refund_progress)!.tone}>
-                          {refundProgressTag(p.refund_progress)!.label}
-                        </Badge>
-                      </div>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-base font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
-                    <p className="text-xs text-muted">
-                      Held · S${p.outstanding_sgd} unpaid
-                    </p>
-                  </div>
-                </div>
-
-                <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
-                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning-ink" />
-                  <span>
-                    Grants nothing — no plan, no credits, no place held. Do not check this
-                    customer in against it.
-                  </span>
-                </p>
-
-                {canRefund && p.refund_progress !== "processing" && (
-                  <div className="mt-3 flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setRefundFor(p)}
-                      className="text-error hover:bg-error/10 hover:text-error"
-                    >
-                      Refund S${unfinishedRefundSgd(p)}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* The rows are standalone cards, so the pager is a card of its own. */}
-          <Pagination
-            {...pagination}
-            noun="purchases"
-            className="rounded-xl border border-border bg-card shadow-soft"
+          <Figures
+            items={[
+              { label: "Holding", value: money(data.held_sgd) },
+              { label: "Still to collect", value: money(data.outstanding_sgd) },
+            ]}
           />
+          <p className="mb-3 mt-5 text-xs text-muted">Customers can’t use these until they’ve paid in full.</p>
+          <TableCard>
+            <DataTable label="Partial payments">
+              <TableHead columns={COLUMNS}>
+                <ColumnHead>Customer</ColumnHead>
+                <ColumnHead>Item</ColumnHead>
+                <ColumnHead end>Paid</ColumnHead>
+                <ColumnHead end>Still owes</ColumnHead>
+                <ColumnHead>Last paid</ColumnHead>
+                <ColumnHead>
+                  <span className="sr-only">Refund</span>
+                </ColumnHead>
+              </TableHead>
+              {visible.map((p) => (
+                <PartialPaymentRow
+                  key={p.id}
+                  payment={p}
+                  silentAfterDays={data.silent_after_days}
+                  highlighted={p.id === wanted}
+                  onRefund={canRefund && p.refund_progress !== "processing" ? () => setRefundFor(p) : undefined}
+                />
+              ))}
+            </DataTable>
+            <Pagination {...pagination} noun="purchases" />
+          </TableCard>
         </>
       )}
 
       {canRefund && refundFor && (
         <RefundDialog
           packageName={refundFor.item_name}
-          facts={{ kind: "unfinished", amountSgd: unfinishedRefundSgd(refundFor) }}
+          facts={{ kind: "unfinished", amountSgd: refundFor.refund_amount_sgd }}
           notice={null}
           paymentCount={refundFor.payment_count}
           onConfirm={async (reason) => {
@@ -239,5 +166,95 @@ function UnfinishedPurchases() {
         />
       )}
     </div>
+  );
+}
+
+function PartialPaymentRow({
+  payment: p,
+  silentAfterDays,
+  highlighted,
+  onRefund,
+}: {
+  payment: PartialPayment;
+  silentAfterDays: number;
+  /** The one a bell link named. */
+  highlighted: boolean;
+  /** Left out where there is nothing to refund, or a refund is already on its way. */
+  onRefund?: () => void;
+}) {
+  const name = p.client_name ?? "Deleted member";
+  const progress = refundProgressTag(p.refund_progress);
+  const returned = returnedSgd(p);
+  const when = lastPaid(p.days_silent);
+  const returnedLine = returned && <p className="text-xs text-muted">{money(returned)} refunded</p>;
+  const progressTag = progress && <Tag tone={progress.tone === "error" ? "red" : "amber"}>{progress.label}</Tag>;
+  return (
+    <TableRow
+      columns={COLUMNS}
+      id={`purchase-${p.id}`}
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn("grid-rows-[auto_1fr] items-start @[640px]:grid-rows-none", highlighted && "ring-2 ring-inset ring-accent")}
+    >
+      <Cell className="row-span-2 @[640px]:row-span-1">
+        {p.client_id ? (
+          <Link href={`/admin/customers/${p.client_id}`} className="font-semibold hover:text-accent hover:underline">
+            {name}
+          </Link>
+        ) : (
+          <span className="font-semibold">{name}</span>
+        )}
+        {p.client_phone && (
+          <p className="text-xs">
+            <a href={`tel:${p.client_phone.replace(/\s/g, "")}`} className="inline-block font-medium text-accent hover:underline pointer-coarse:py-1.5">
+              {p.client_phone}
+            </a>
+          </p>
+        )}
+        <div className={cn(NARROW, "text-xs text-muted")}>
+          <p>{p.item_name}</p>
+          <p>
+            Paid {money(p.paid_sgd)}, {when.charAt(0).toLowerCase() + when.slice(1)}
+          </p>
+          {returnedLine}
+        </div>
+      </Cell>
+      <Cell className={WIDE}>{p.item_name}</Cell>
+      <Cell end className={WIDE}>
+        {money(p.paid_sgd)}
+        {returnedLine}
+      </Cell>
+      <Cell end className="font-semibold">
+        <span className={cn(NARROW, "block text-xs font-medium text-muted")}>Still owes</span>
+        {money(p.outstanding_sgd)}
+      </Cell>
+      <Cell className={WIDE}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {when}
+          {p.silent && <Tag tone="amber">{silentAfterDays}+ days</Tag>}
+          {progressTag}
+        </div>
+      </Cell>
+      <Cell end className="col-start-2 @[640px]:col-start-auto">
+        {onRefund && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRefund}
+            aria-label={`Refund ${money(p.refund_amount_sgd)} to ${name}`}
+            className="-mr-3 text-error hover:bg-error/10 hover:text-error @[640px]:-my-1.5"
+          >
+            Refund
+          </Button>
+        )}
+      </Cell>
+      {(p.silent || progressTag) && (
+        <Cell className={cn(NARROW, "col-span-full mt-1.5")}>
+          <div className="flex flex-wrap gap-1.5">
+            {p.silent && <Tag tone="amber">No payment for {silentAfterDays}+ days</Tag>}
+            {progressTag}
+          </div>
+        </Cell>
+      )}
+    </TableRow>
   );
 }
