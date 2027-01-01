@@ -352,7 +352,7 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     id: string
     gender: string | null
     packages: { id: string; standing: string; paid_online: boolean; credits_or_sessions_remaining: number; package_name: string }[]
-    past_packages: { standing: string; paid_online: boolean }[]
+    past_packages: { id: string; standing: string; paid_online: boolean }[]
     upcoming_bookings: { title: string; kind: string; instructor: string; location: string | null; package_name: string; state: string }[]
     past_bookings: { title: string; check_in_state: string }[]
     attendance: {
@@ -393,6 +393,36 @@ describe('customers directory and detail', { skip: integrationTestsEnabled ? fal
     assert.ok(body.attendance.last_attended_at)
 
     assert.deepEqual(body.payments, [], 'nothing went through the payment provider')
+  })
+
+  test('CUS-55 every package says how many of its classes were attended or missed, whether or not it can be refunded', async () => {
+    // Named apart from PREFIX, which the directory tests count.
+    const id = await member(one.id, 62, { name: `Counted ${run}` })
+    const ago = (days: number) => new Date(Date.now() - days * DAY)
+    const running = await pkg(id, { expiresAt: new Date(Date.now() + 20 * DAY) })
+    const expired = await pkg(id, { expiresAt: ago(90), purchasedAt: ago(200) })
+    // Free, with no sale behind it: nothing to give back, so no Refund is offered.
+    const free = await pkg(id, { amountPaidSgd: '0.00', expiresAt: new Date(Date.now() + 25 * DAY) })
+    const unused = await pkg(id, { expiresAt: new Date(Date.now() + 30 * DAY) })
+
+    await booking(id, await klass(ago(3)), running, { checkInState: 'attended' })
+    await booking(id, await klass(ago(4)), running, { checkInState: 'attended' })
+    await booking(id, await klass(ago(5)), running, { state: 'no_show', checkInState: 'no_show' })
+    // Cancelled late, held but never marked, and still to come: none is a use.
+    await booking(id, await klass(ago(6)), running, { state: 'cancelled', refundOutcome: 'forfeited', checkInState: 'n_a' })
+    await booking(id, await klass(ago(2)), running)
+    await booking(id, await klass(new Date(Date.now() + 2 * DAY)), running)
+    await booking(id, await klass(ago(120)), expired, { checkInState: 'attended' })
+    await booking(id, await klass(ago(8)), free, { checkInState: 'attended' })
+
+    type Counted = { id: string; used_count: number; refundable: boolean; refund_notice: string | null }
+    const { status, body } = await get<{ packages: Counted[]; past_packages: Counted[] }>(`/${id}`, adminOne.headers)
+    assert.equal(status, 200, JSON.stringify(body))
+    const used = (list: Counted[]) => Object.fromEntries(list.map(p => [p.id, p.used_count]))
+    assert.deepEqual(used(body.packages), { [running]: 3, [free]: 1, [unused]: 0 })
+    assert.deepEqual(used(body.past_packages), { [expired]: 1 })
+    assert.equal(body.packages.find(p => p.id === free)!.refundable, false)
+    assert.match(body.packages.find(p => p.id === running)!.refund_notice ?? '', /^3 classes used/, 'the notice says the same number')
   })
 
   test('CUS-37 first and last visit are the earliest and latest attended, and empty before any', async () => {
