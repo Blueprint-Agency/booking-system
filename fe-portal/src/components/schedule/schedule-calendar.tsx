@@ -936,11 +936,11 @@ function EventBlock({
   const className = cn(
     // Pointer events on either way, so the title tooltip shows on a block too
     // short to print its time.
-    "pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-md border border-l-4 px-2 py-1 leading-tight shadow-sm",
+    "@container pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-md border border-l-4 px-2 py-1 leading-tight shadow-sm",
     href && "transition-all duration-150 hover:z-20 hover:-translate-y-px hover:shadow-hover",
     kindClasses(entry)
   );
-  // In the tooltip too: a block too short for its last row drops it.
+  // In the tooltip too: a block too short or too narrow for it drops it.
   const toMark = toMarkTag(entry);
   const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}${toMark ? ` · ${toMark}` : ""}`;
 
@@ -1001,7 +1001,10 @@ function EventBlock({
               </span>
             )}
           </span>
-          {toMark && <span className="shrink-0 text-[11px] font-bold tabular-nums text-warning-ink">{toMark}</span>}
+          {/* Whole or not at all: beside others at its time a block can be narrower than the words. */}
+          {toMark && (
+            <span className="shrink-0 whitespace-nowrap text-[11px] font-bold tabular-nums text-warning-ink @max-[70px]:hidden">{toMark}</span>
+          )}
           {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
             <span className="shrink-0 rounded bg-ink/[0.07] px-1 text-[11px] font-bold tabular-nums text-ink/75">
               {entry.bookedCount}/{entry.capacity}
