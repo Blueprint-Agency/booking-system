@@ -1,6 +1,6 @@
 "use client";
 import { Plus, Trash2 } from "lucide-react";
-import { Button, Input, Label } from "@/components/ui";
+import { Button, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
@@ -227,26 +227,16 @@ export function WorkshopDaysEditor({
                     *
                   </span>
                 </Label>
-                <select
+                <SelectMenu
                   id={`${d.id}-room`}
                   value={d.roomId}
                   required
                   disabled={!locationChosen}
-                  onChange={(e) => updateDay(d.id, { roomId: e.target.value })}
+                  onChange={(roomId) => updateDay(d.id, { roomId })}
                   aria-invalid={locationChosen && !d.roomId}
-                  className={`flex h-10 w-full rounded-lg border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
-                    locationChosen && !d.roomId ? "border-error" : "border-border"
-                  }`}
-                >
-                  <option value="">
-                    {locationChosen ? "Select room…" : "Pick a location first"}
-                  </option>
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder={locationChosen ? "Select room…" : "Pick a location first"}
+                  options={namedOptions(rooms)}
+                />
                 {locationChosen && rooms.length === 0 && !roomsUnknown && (
                   <p className="text-xs text-error">
                     No rooms at this location yet — add one under Building Blocks → Rooms.

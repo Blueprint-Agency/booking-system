@@ -3,7 +3,7 @@ import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Input, Label, Select } from "@/components/ui";
+import { Button, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { ERROR_CODES } from "@/lib/error-codes";
 import {
@@ -131,28 +131,23 @@ export function ClassPassLocationMappings({
                 )}
               </div>
               <div className="flex items-center gap-2 sm:w-72">
-                <Select
-                  aria-label={`Location for ${m.location_name}`}
+                <SelectMenu
+                  ariaLabel={`Location for ${m.location_name}`}
                   value={m.location_id}
                   disabled={busy}
-                  onChange={(e) =>
+                  onChange={(location_id) =>
                     void run(
-                      () => changeClassPassLocationMapping(api, m.id, { location_id: e.target.value }),
+                      () => changeClassPassLocationMapping(api, m.id, { location_id }),
                       "Mapping changed.",
                     )
                   }
-                >
-                  {!options.some((o) => o.id === m.location_id) && (
-                    <option value={m.location_id} disabled>
-                      {m.location.name} (archived)
-                    </option>
-                  )}
-                  {options.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </Select>
+                  options={[
+                    ...(options.some((o) => o.id === m.location_id)
+                      ? []
+                      : [{ value: m.location_id, label: `${m.location.name} (archived)`, disabled: true }]),
+                    ...namedOptions(options),
+                  ]}
+                />
                 <Button
                   size="sm"
                   variant="ghost"
@@ -181,14 +176,13 @@ export function ClassPassLocationMappings({
         </div>
         <div>
           <Label htmlFor="classpass-location-id">Location</Label>
-          <Select id="classpass-location-id" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-            <option value="">Choose a Location</option>
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </Select>
+          <SelectMenu
+            id="classpass-location-id"
+            value={locationId}
+            onChange={setLocationId}
+            placeholder="Choose a Location"
+            options={namedOptions(options)}
+          />
         </div>
         <Button type="submit" size="sm" disabled={busy || !name.trim() || !locationId}>
           <Plus className="h-4 w-4" /> Add

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { useBusy } from "@/lib/use-busy";
 
 export type ClientGender = "female" | "male" | "non_binary" | "prefer_not_to_say";
@@ -89,19 +89,12 @@ export function EditProfileDialog({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="profile-gender">Gender</Label>
-          <select
+          <SelectMenu
             id="profile-gender"
             value={gender}
-            onChange={(e) => setGender(e.target.value as ClientGender | "")}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-          >
-            <option value="">Not set</option>
-            {GENDERS.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setGender(v as ClientGender | "")}
+            options={[{ value: "", label: "Not set" }, ...GENDERS]}
+          />
         </div>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
