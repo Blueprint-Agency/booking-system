@@ -6,6 +6,8 @@ import {
   formatDateTime,
   formatPlainDay,
   formatSgd,
+  formatShortDateTime,
+  formatShortDay,
   formatTime,
   isFilterDay,
   todayIso,
@@ -81,6 +83,29 @@ test("TEN-125 today's date and the hour a time field starts on are the studio's"
     assert.equal(currentHourTime(SINGAPORE), "22:00");
     assert.equal(currentHourTime(SINGAPORE, 1), "23:00");
     assert.equal(currentHourTime(SINGAPORE, 2), "00:00");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("PT-223 a short day carries the year only when it is not the studio's current one, and a plain day never moves", () => {
+  const realNow = Date.now;
+  // 14:30 UTC on 31 December: 2027 already in Sydney, still 2026 in Singapore.
+  const at = "2026-12-31T14:30:00.000Z";
+  Date.now = () => Date.parse(at);
+  try {
+    assert.equal(formatShortDay(SYDNEY, "2027-01-03"), "Sun 3 Jan");
+    assert.equal(formatShortDay(SINGAPORE, "2027-01-03"), "Sun 3 Jan 2027");
+    assert.equal(formatShortDay(SINGAPORE, "2026-12-31"), "Thu 31 Dec");
+    assert.equal(formatShortDay(SYDNEY, "2026-12-31"), "Thu 31 Dec 2026");
+    // Far ahead of UTC and far behind it, the day a plain date names is the day shown.
+    for (const zone of ["Pacific/Kiritimati", "America/Los_Angeles", "UTC"]) {
+      assert.match(formatShortDay(zone, "2028-01-01"), /^Sat 1 Jan 2028$/, zone);
+    }
+    // An instant is the day it falls on at the studio.
+    assert.equal(formatShortDay(SYDNEY, at), "Fri 1 Jan");
+    assert.equal(formatShortDateTime(SYDNEY, at), "Fri 1 Jan, 1:30am");
+    assert.equal(formatShortDateTime(SINGAPORE, at), "Thu 31 Dec, 10:30pm");
   } finally {
     Date.now = realNow;
   }
