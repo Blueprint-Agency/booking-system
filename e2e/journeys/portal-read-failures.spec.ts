@@ -138,7 +138,7 @@ test('ADM-04 when the member search on a class roster fails, it says it could no
     await page.goto(portalUrl(`/admin/schedule/class/${classes.staffWaitlist.id}`))
     await page.getByRole('button', { name: 'Add member' }).click()
 
-    const failing = await failRead(page, '/portal/admin/clients')
+    const failing = await failRead(page, `/portal/admin/schedule/classes/${classes.staffWaitlist.id}/members`)
     await page.getByLabel('Search members').fill('ab')
     await expect(page.getByText("Couldn't search members.")).toBeVisible()
     await expect(page.getByText('No members match.')).toHaveCount(0)

@@ -25,10 +25,12 @@ import { ptSessionDetailJson } from '../pt-session-detail'
  *                                    supporting: who is coming, their ticket
  *                                    and whether it is paid, no amounts. 403
  *                                    `not_your_session` otherwise.
- *   GET /clients?q=               — find a member to add to the roster.
+ *   GET /clients?q=               — find a member to seat on a private session.
+ *                                    A class's Add member has its own search
+ *                                    (`../class-booking.ts`).
  *
  * The roster read is what an Instructor needs to teach and is ungated; the
- * member search serves only Add member, so it is the **Manage rosters**
+ * member search serves only adding someone, so it is the **Manage rosters**
  * Instructor Permission (be/docs/adr/0012).
  */
 

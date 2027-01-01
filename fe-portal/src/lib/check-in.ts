@@ -222,3 +222,36 @@ export function rosterRowMatches(row: Pick<CheckInRosterRow, "name" | "code">, q
   if (!q) return true;
   return row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
 }
+
+/** The roster's filter: everyone, who is not checked in (a no-show included), or who is. */
+export type RosterFilter = "all" | "out" | "in";
+
+export function rosterFilterMatches(row: Pick<CheckInRosterRow, "check_in_state">, filter: RosterFilter): boolean {
+  return filter === "all" || (filter === "in") === (row.check_in_state === "attended");
+}
+
+/** How many rows each filter holds. `out` and `in` always add up to `all`. */
+export function rosterCounts(rows: Pick<CheckInRosterRow, "check_in_state">[]): Record<RosterFilter, number> {
+  const attended = rows.filter((r) => r.check_in_state === "attended").length;
+  return { all: rows.length, out: rows.length - attended, in: attended };
+}
+
+/**
+ * Members nobody has decided on a session that has started, for the class
+ * list's "2 of 6 not marked". A no-show is a mark; before the start there is
+ * nothing to have missed.
+ */
+export function notMarkedCount(s: Pick<CheckInSession, "starts_at" | "roster">, now: Date): number {
+  if (now.getTime() < new Date(s.starts_at).getTime()) return 0;
+  return s.roster.filter((r) => r.check_in_state === "pending").length;
+}
+
+/** What a roster with members on it says when its search and filter leave none to list. */
+export function emptyRosterLine(filter: RosterFilter, query: string): string {
+  const q = query.trim();
+  if (q) {
+    const who = { all: "No one here", out: "No one under Not in", in: "No one under In" }[filter];
+    return `${who} matches “${q}”.`;
+  }
+  return filter === "in" ? "No one is checked in yet." : "Everyone is checked in.";
+}

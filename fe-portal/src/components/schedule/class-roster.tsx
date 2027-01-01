@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { Check, ChevronRight, Loader2 } from "lucide-react";
-import { Avatar, Badge, Button } from "@/components/ui";
+import { Badge, Button } from "@/components/ui";
 import { AddMember } from "@/components/schedule/add-member";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
@@ -19,7 +19,8 @@ import { DeskLink } from "@/components/check-in/desk-link";
 import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
 import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
-import { seatTag, seatsSummary, sourceBadge, type ClassSeats, type StaffRole } from "@/lib/class-seats";
+import { cn } from "@/lib/utils";
+import { seatsSummary, type ClassSeats, type StaffRole } from "@/lib/class-seats";
 import { waitlistStat, type ClassWaitlist } from "@/lib/class-waitlist";
 import type { ScheduleClassAttendee, ScheduleClassCancelled } from "@/lib/schedule";
 import { formatDate, formatTime } from "@/lib/formatters";
@@ -116,6 +117,9 @@ function useNow(): Date {
   return now;
 }
 
+/** A row's quieter actions. Thumb-sized below `lg`. */
+const ROW_BUTTON = "h-[44px] px-3 lg:h-9";
+
 export function ClassRoster({
   role,
   classId,
@@ -197,7 +201,7 @@ export function ClassRoster({
         </p>
       )}
       {canAdd && (
-        <div className="mb-3">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <AddMember role={role} classId={classId} startsAt={startsAt} onBooked={onChanged} />
         </div>
       )}
@@ -208,38 +212,31 @@ export function ClassRoster({
             : "No bookings yet."}
         </p>
       ) : (
-        <ul className="divide-y divide-border">
+        <ul className="@container divide-y divide-border">
           {rows.map((a) => {
             const attended = a.check_in_state === "attended";
             const noShow = a.check_in_state === "no_show";
-            const tag = seatTag(a.seat);
             return (
               <li
                 key={a.booking_id}
-                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 text-sm"
+                className="flex flex-wrap items-center gap-x-2 py-2 text-sm @[560px]:flex-nowrap @[560px]:gap-x-4"
               >
-                <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {role === "admin" ? (
-                      <Link
-                        href={`/admin/customers/${a.client.id}`}
-                        className="min-w-0 truncate text-ink hover:text-accent"
-                      >
-                        {a.client.name}
-                      </Link>
-                    ) : (
-                      <span className="min-w-0 truncate text-ink">{a.client.name}</span>
-                    )}
-                    {sourceBadge(a.source) && <Badge tone="accent">{sourceBadge(a.source)}</Badge>}
-                    {a.promoted_from_waitlist && <Badge tone="cyan">Promoted from waitlist</Badge>}
-                    {tag && (
-                      <Badge tone={a.seat === "overbook" ? "warning" : "neutral"}>{tag}</Badge>
-                    )}
-                  </div>
-                  <div className="whitespace-nowrap font-mono text-xs text-muted">{a.code}</div>
-                </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
+                <RosterMemberDetails
+                  member={{
+                    name: a.client.name,
+                    photoUrl: a.client.photo_url,
+                    code: a.code,
+                    pkg: a.package,
+                    source: a.source,
+                    contact: a.contact,
+                    seat: a.seat,
+                    promoted: a.promoted_from_waitlist,
+                    noShow,
+                  }}
+                  profile={role === "admin" ? { href: `/admin/customers/${a.client.id}`, newTab: false } : null}
+                />
+                {/* On a narrow roster they drop under the member when there is no room beside. */}
+                <div className="ml-auto flex shrink-0 items-center justify-end gap-1 @[560px]:min-w-[150px]">
                   {attended &&
                     (cancelled ? (
                       <Badge tone="sage">
@@ -255,13 +252,12 @@ export function ClassRoster({
                         onUndo={() => void undo(a)}
                       />
                     ))}
-                  {noShow && !attended && <Badge tone="error">No-show</Badge>}
                   {noShow && !cancelled && (
                     <Button
                       type="button"
-                      size="sm"
                       variant="ghost"
-                      className="h-10 sm:h-8"
+                      className={ROW_BUTTON}
+                      aria-label={`Undo no-show for ${a.client.name}`}
                       disabled={undoing !== null}
                       onClick={() => void undo(a)}
                     >
@@ -272,9 +268,9 @@ export function ClassRoster({
                   {!cancelled && offersNoShow(a, startsAt, now) && (
                     <Button
                       type="button"
-                      size="sm"
                       variant="ghost"
-                      className="h-10 sm:h-8"
+                      className={ROW_BUTTON}
+                      aria-label={`Mark ${a.client.name} as a no-show`}
                       onClick={() => setNoShowFor({ bookingId: a.booking_id, name: a.client.name })}
                     >
                       No-show
@@ -284,9 +280,9 @@ export function ClassRoster({
                   {canCancel && !cancelled && a.cancel_preview && (
                     <Button
                       type="button"
-                      size="sm"
                       variant="ghost"
-                      className="h-10 text-error hover:bg-error/10 hover:text-error sm:h-8"
+                      className={cn(ROW_BUTTON, "text-error hover:bg-error/10 hover:text-error")}
+                      aria-label={`Cancel the booking for ${a.client.name}`}
                       onClick={() =>
                         setCancelling({ bookingId: a.booking_id, name: a.client.name, preview: a.cancel_preview! })
                       }
@@ -295,13 +291,6 @@ export function ClassRoster({
                     </Button>
                   )}
                 </div>
-                {/* Under the name: in by the avatar and the gap beside it. */}
-                <RosterMemberDetails
-                  pkg={a.package}
-                  source={a.source}
-                  contact={a.contact}
-                  className="sm:pl-[calc(32px+0.75rem)]"
-                />
               </li>
             );
           })}

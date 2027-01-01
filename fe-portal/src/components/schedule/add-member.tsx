@@ -3,24 +3,25 @@
 // roster and the check-in desk's, in both portals. Offered whether the class is
 // to come, running or over (`offersAddMember`, lib/class-seats).
 //
-// Used at the door on a phone: below `sm` every control is thumb-sized, every
-// field is 16px (iOS zooms the page into a smaller one), and opening it brings
-// it to the top of the screen so its results show above the keyboard.
+// Used at the door on a phone: below `lg` every control is thumb-sized, below
+// `sm` every field is 16px (iOS zooms the page into a smaller one), and opening
+// it brings it to the top of the screen so its results show above the keyboard.
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Search, X } from "lucide-react";
+import { MatchRow } from "@/components/schedule/member-match-row";
 import { Button, Input, LoadFailure } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere } from "@/lib/failed-read";
+import { memberCountLine, searchMembersForClass, type ClassMemberMatch } from "@/lib/member-search";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   addedMemberLine,
   memberPackagesForClass,
   memberSearchNotice,
   packagePick,
-  searchMembers,
   staffBookClass,
-  type MemberMatch,
   type PackagePick,
   type StaffRole,
 } from "@/lib/class-seats";
@@ -31,8 +32,8 @@ import {
   type StaffBookingPrompt,
 } from "@/lib/class-waitlist";
 
-/** Thumb-sized on a phone. In px: the portal's rem is 14.4px, so `h-11` falls short of 44. */
-const TAP = "max-sm:h-[44px]";
+/** Thumb-sized below `lg`. In px: the portal's rem is 14.4px, so `h-11` falls short of 44. */
+const TAP = "h-[44px] sm:h-[44px] lg:h-9";
 
 const hasStarted = (startsAt: string) => Date.now() >= new Date(startsAt).getTime();
 
@@ -68,7 +69,7 @@ function PackageChoice({
           value={chosen}
           disabled={busy}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full min-w-0 rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-60 max-sm:h-[44px] sm:h-8 sm:w-auto sm:flex-1 sm:py-1"
+          className="w-full min-w-0 rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-60 h-[44px] sm:w-auto sm:flex-1 sm:py-1 lg:h-9"
         >
           {pick.options.map((o) => (
             <option key={o.id} value={o.id} disabled={o.disabled}>
@@ -94,11 +95,16 @@ function PackageChoice({
  * the refusal becomes a question — "Overbook, or add to the waitlist?" for an
  * admin, "Add to the waitlist?" for an instructor, without the waitlist when
  * the class's line is closed, as it is once the class has started.
+ *
+ * Its button, and what opens under it, are items of the caller's wrapping flex
+ * row: the button sits in line with the row's other controls, and the panel
+ * and the confirmation each take a whole line after them.
  */
 export function AddMember({
   role,
   classId,
   startsAt,
+  iconOnly = false,
   onOpen,
   onBooked,
 }: {
@@ -106,6 +112,8 @@ export function AddMember({
   classId: string;
   /** Once past, a refusal is worded for a class that has started. */
   startsAt: string;
+  /** The button is its plus sign alone where the `@container` around it is under 560px. */
+  iconOnly?: boolean;
   /** Staff began adding someone. */
   onOpen?: () => void;
   /** Someone was booked, or put in the line: read the roster again. */
@@ -115,7 +123,8 @@ export function AddMember({
   const timezone = useStudioZone();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [matches, setMatches] = useState<MemberMatch[]>([]);
+  const [matches, setMatches] = useState<ClassMemberMatch[]>([]);
+  const [more, setMore] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
   // Bumped by Try again, to search the same term once more.
@@ -126,13 +135,13 @@ export function AddMember({
    * kept so Overbook books with the same one.
    */
   const [refusal, setRefusal] = useState<{
-    member: MemberMatch;
+    member: ClassMemberMatch;
     refusal: StaffBookingPrompt;
     packageId: string | null;
   } | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   /** A member with more than one package that can pay, while staff choose which. */
-  const [choosing, setChoosing] = useState<{ member: MemberMatch; pick: PackagePick; chosen: string } | null>(null);
+  const [choosing, setChoosing] = useState<{ member: ClassMemberMatch; pick: PackagePick; chosen: string } | null>(null);
 
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -150,8 +159,11 @@ export function AddMember({
       setSearching(true);
       setSearchFailed(false);
       try {
-        const rows = await searchMembers(api, role, term);
-        if (live) setMatches(rows);
+        const found = await searchMembersForClass(api, role, classId, term);
+        if (live) {
+          setMatches(found.members);
+          setMore(found.more);
+        }
       } catch (e) {
         if (live) {
           setMatches([]);
@@ -165,10 +177,13 @@ export function AddMember({
       live = false;
       clearTimeout(t);
     };
-  }, [api, open, q, role, searchAttempt]);
+  }, [api, open, q, role, classId, searchAttempt]);
 
+  const opener = useRef<HTMLButtonElement>(null);
   function close() {
     setOpen(false);
+    // The field or button that had focus goes with the panel.
+    opener.current?.focus();
     setQ("");
     setSearchFailed(false);
     setMatches([]);
@@ -183,7 +198,7 @@ export function AddMember({
    * Add: read the member's packages first. With more than one that can pay,
    * staff choose which (as the member would); otherwise book straight away.
    */
-  async function add(member: MemberMatch) {
+  async function add(member: ClassMemberMatch) {
     if (!api || busyId) return;
     setBusyId(member.id);
     setRefusal(null);
@@ -202,7 +217,7 @@ export function AddMember({
     else await book(member);
   }
 
-  async function book(member: MemberMatch, overbook = false, packageId: string | null = null) {
+  async function book(member: ClassMemberMatch, overbook = false, packageId: string | null = null) {
     if (!api || busyId) return;
     setBusyId(member.id);
     setRefusal(null);
@@ -222,7 +237,7 @@ export function AddMember({
     }
   }
 
-  async function waitlist(member: MemberMatch) {
+  async function waitlist(member: ClassMemberMatch) {
     if (!api || busyId) return;
     setBusyId(member.id);
     setRefusal(null);
@@ -244,59 +259,73 @@ export function AddMember({
   const shown = searchable ? matches : [];
   const notice = memberSearchNotice({ searchable, searching, failed: searchFailed, shown: shown.length });
 
-  if (!open) {
-    return (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className={`${TAP} max-sm:w-full`}
-          onClick={() => {
-            setOpen(true);
-            onOpen?.();
-          }}
-        >
-          <Plus className="h-4 w-4" /> Add member
-        </Button>
-        <span role="status" className="min-w-0 break-words text-xs text-sage empty:hidden">
-          {added}
-        </span>
-      </div>
-    );
-  }
+  /** Said aloud, and shown unless it is only how many rows are listed. */
+  const said =
+    notice === "searching"
+      ? "Searching…"
+      : notice === "none"
+        ? "No members match."
+        : shown.length > 0
+          ? memberCountLine(shown.length, more)
+          : "";
 
-  return (
+  const button = (
+    <Button
+      ref={opener}
+      type="button"
+      variant="secondary"
+      className={cn("h-[44px] lg:h-10", iconOnly && "w-[44px] px-0 @[560px]:w-auto @[560px]:px-4")}
+      aria-expanded={open}
+      onClick={() => {
+        if (open) return close();
+        setAdded(null);
+        setOpen(true);
+        onOpen?.();
+      }}
+    >
+      <Plus className="h-4 w-4" />
+      <span className={cn(iconOnly && "sr-only @[560px]:not-sr-only")}>Add member</span>
+    </Button>
+  );
+
+  const search = (
     // The scroll margin clears the sticky top bar. On a phone the panel fills
     // the screen below it, so even a short page can scroll it to the top.
     <div
       ref={panel}
-      className="scroll-mt-16 rounded-lg border border-border bg-paper p-3 max-sm:min-h-[calc(100svh-4.5rem)]"
+      className="order-last min-w-0 basis-full scroll-mt-16 rounded-lg border border-border bg-card p-2 max-sm:min-h-[calc(100svh-4.5rem)]"
     >
-      <div className="flex items-center gap-2">
-        <Search className="h-4 w-4 shrink-0 text-muted max-sm:hidden" />
-        <Input
-          autoFocus
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            // A new term starts clean: the last term's failure or rows are not this term's.
-            setSearchFailed(false);
-            setMatches([]);
-            setChoosing(null);
-          }}
-          className="min-w-0 max-sm:h-[44px]"
-          autoComplete="off"
-          autoCorrect="off"
-          enterKeyHint="search"
-          placeholder="Search members by name, email or phone"
-          aria-label="Search members"
-        />
+      <div className="flex items-center gap-1">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+          />
+          <Input
+            autoFocus
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              // A new term starts clean: the last term's failure or rows are not this term's.
+              setSearchFailed(false);
+              setMatches([]);
+              setChoosing(null);
+              // From the first letter and not the request a moment later, or the gap reads as no matches.
+              setSearching(e.target.value.trim().length >= 2);
+            }}
+            className="h-[44px] pl-9 lg:h-10"
+            autoComplete="off"
+            autoCorrect="off"
+            enterKeyHint="search"
+            placeholder="Search members by name, email or phone"
+            aria-label="Search members"
+          />
+        </div>
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="max-sm:h-[44px] max-sm:w-[44px] sm:h-10 sm:w-10"
+          className="h-[44px] w-[44px] sm:h-[44px] sm:w-[44px] lg:h-10 lg:w-10"
           onClick={close}
           aria-label="Close"
         >
@@ -357,52 +386,60 @@ export function AddMember({
         </p>
       )}
 
-      <ul className="mt-2 divide-y divide-border">
-        {notice === "searching" && <li className="py-2 text-xs text-muted">Searching…</li>}
-        {notice === "none" && <li className="py-2 text-xs text-muted">No members match.</li>}
-        {notice === "failed" && (
-          <li className="py-2">
-            <LoadFailure
-              variant="inline"
-              what="the member search"
-              sentence="Couldn't search members."
-              onRetry={() => setSearchAttempt((n) => n + 1)}
-            />
-          </li>
-        )}
-        {shown.map((m) => (
-          <li key={m.id} className="py-2 text-sm">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="truncate text-ink">{m.name}</div>
-                <div className="truncate text-xs text-muted">{m.email}</div>
-              </div>
-              {choosing?.member.id !== m.id && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className={`${TAP} max-sm:px-5`}
-                  disabled={busyId !== null}
-                  onClick={() => add(m)}
-                >
-                  {busyId === m.id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
-                </Button>
+      {notice === "failed" && (
+        <LoadFailure
+          variant="inline"
+          what="the member search"
+          sentence="Couldn't search members."
+          onRetry={() => setSearchAttempt((n) => n + 1)}
+          className="mt-2 max-lg:[&_button]:min-h-[44px]"
+        />
+      )}
+      {shown.length > 0 && (
+        <ul className="mt-1 divide-y divide-warm">
+          {shown.map((m) => (
+            <MatchRow
+              key={m.id}
+              member={m}
+              term={q}
+              busy={busyId === m.id}
+              locked={busyId !== null}
+              onAdd={choosing?.member.id === m.id ? null : () => void add(m)}
+            >
+              {choosing?.member.id === m.id && (
+                <PackageChoice
+                  pick={choosing.pick}
+                  chosen={choosing.chosen}
+                  busy={busyId === m.id}
+                  onChange={(chosen) => setChoosing({ ...choosing, chosen })}
+                  onBook={() => book(m, false, choosing.chosen)}
+                  onCancel={() => setChoosing(null)}
+                />
               )}
-            </div>
-            {choosing?.member.id === m.id && (
-              <PackageChoice
-                pick={choosing.pick}
-                chosen={choosing.chosen}
-                busy={busyId === m.id}
-                onChange={(chosen) => setChoosing({ ...choosing, chosen })}
-                onBook={() => book(m, false, choosing.chosen)}
-                onCancel={() => setChoosing(null)}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
+            </MatchRow>
+          ))}
+        </ul>
+      )}
+      <p
+        role="status"
+        className={shown.length > 0 && !more ? "sr-only" : "px-2 pb-1 pt-2 text-sm text-muted empty:p-0"}
+      >
+        {said}
+      </p>
     </div>
+  );
+
+  return (
+    <>
+      {button}
+      {/* Always there, so a screen reader hears it fill. */}
+      <p
+        role="status"
+        className={added ? "order-last min-w-0 basis-full break-words text-sm font-medium text-sage" : "sr-only"}
+      >
+        {added}
+      </p>
+      {open && search}
+    </>
   );
 }

@@ -4,33 +4,48 @@
 
 import { useEffect, useState } from "react";
 import { Check, Loader2, Undo2 } from "lucide-react";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { Button, Dialog, DialogFooter } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { markNoShow, markRefusal, noShowConfirmCopy } from "@/lib/attendance";
-import type { CheckInAudience } from "@/lib/check-in";
+import type { CheckInAudience, CheckInMethod } from "@/lib/check-in";
+import { formatTime } from "@/lib/formatters";
 import { untickConfirmCopy } from "@/lib/untick-confirm";
+import { cn } from "@/lib/utils";
 
-/** How long "Undo?" waits for its second tap before settling back to Attended. */
+/**
+ * The size every attendance button shares, so a row is the same before a mark
+ * and after it. In px: the portal's rem is 14.4px, so `h-11` falls short of 44.
+ */
+export const MARK_BUTTON = "h-[44px] w-[108px] px-2 font-semibold lg:h-[40px]";
+
+/** How long "Undo?" waits for its second tap before settling back. */
 const UNDO_ARMED_MS = 4000;
 
 /**
- * An attended member's button. Unmarking takes two taps on the same spot:
- * the first turns "Attended" into "Undo?", the second sends it. Tapping
- * elsewhere, or waiting, leaves them attended.
+ * A checked-in member's button, showing when they came. Undoing takes two taps
+ * on the same spot: the first turns it into "Undo?", the second sends it.
+ * Tapping elsewhere, or waiting, leaves them checked in.
  */
 export function UndoButton({
   name,
   bookingId,
+  checkedInAt,
+  method,
   busy,
   locked,
   onUndo,
 }: {
   name: string;
   bookingId: string;
+  /** Where the read carries it; the button otherwise says just that they are in. */
+  checkedInAt?: string | null;
+  method?: CheckInMethod | null;
   busy: boolean;
   locked: boolean;
   onUndo: () => void;
 }) {
+  const timezone = useStudioZone();
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -39,16 +54,21 @@ export function UndoButton({
   }, [armed]);
 
   const hintId = `undo-hint-${bookingId}`;
+  const time = checkedInAt ? formatTime(timezone, checkedInAt) : null;
+  const said = time ?? "Checked in";
+  const how = method === "qr" ? " by QR" : method === "code" ? " by code" : "";
   return (
     <div className="relative shrink-0">
       <Button
         type="button"
         variant="secondary"
-        className={`h-11 w-40 px-3 ${
+        className={cn(
+          MARK_BUTTON,
+          "gap-1.5 tabular-nums",
           armed
             ? "border-error/40 bg-error/10 text-error hover:bg-error/15"
-            : "border-sage/40 bg-sage/10 text-sage hover:bg-sage/15"
-        }`}
+            : "border-transparent bg-sage/15 text-sage hover:bg-sage/20",
+        )}
         disabled={locked}
         onClick={() => {
           if (armed) {
@@ -64,7 +84,15 @@ export function UndoButton({
         }}
         data-testid="check-in-undo"
         data-armed={armed}
-        aria-label={armed ? `Undo check-in for ${name}? Tap again to confirm` : `${name} is attended. Tap to undo`}
+        data-mark-button
+        title={armed ? undefined : `Checked in${how}`}
+        aria-label={
+          armed
+            ? `Undo? Tap again to take back the check-in for ${name}`
+            : time
+              ? `${name} is checked in at ${time}${how}. Tap to undo`
+              : `${said}: ${name}. Tap to undo`
+        }
         aria-describedby={armed ? hintId : undefined}
       >
         {busy ? (
@@ -74,7 +102,7 @@ export function UndoButton({
         ) : (
           <Check className="h-4 w-4" />
         )}
-        {armed ? "Undo?" : "Attended"}
+        {armed ? "Undo?" : said}
       </Button>
       {armed && (
         <p

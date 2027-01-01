@@ -102,6 +102,13 @@ test("ADM-13 status text reads on its own tints", () => {
   }
 });
 
+test("ADM-13 what the picked class says on the check-in desk reads on its own tint", () => {
+  const picked = over(colour("accent"), colour("card"), 10);
+  for (const text of ["accent", "muted", "warning-ink", "sage"]) {
+    assertReadable(colour(text), picked, `${text} on accent/10`);
+  }
+});
+
 test("ADM-13 text on a schedule block reads, at rest and hovered", () => {
   const blocks: [text: string, tint: string, percents: number[]][] = [
     ["cyan-ink", "cyan", [20, 30]],
