@@ -158,6 +158,28 @@ test('CHK-98 Scan opens over the list with the camera on, and closing it, or goi
   await expect.poll(live).toBe(0)
 })
 
+test('CHK-103 a code typed while the day’s classes are still being read is kept when they arrive', async ({ page, request }) => {
+  const { urls } = studio()
+  await holdAdminSession(page, await adminHeaders(request))
+  let arrive = () => {}
+  const held = new Promise<void>((resolve) => (arrive = resolve))
+  await page.route(
+    (url) => url.pathname.endsWith('/portal/admin/check-in'),
+    async (route) => {
+      await held
+      await route.fallback()
+    },
+  )
+  await page.goto(`${urls.portal}/admin/check-in?view=scan`)
+  const code = page.getByRole('dialog', { name: 'Scan QR' }).getByLabel('Booking code')
+  await code.fill('RT-123')
+  await expect(page.getByText('Loading classes…')).toBeVisible()
+  arrive()
+  await expect(page.getByTestId('client-list')).toBeVisible()
+  await expect(code).toHaveValue('RT-123')
+  await expect(code).toBeFocused()
+})
+
 test('CHK-102 the scan panel takes one client after another while the list behind follows, and a client for another class is marked on theirs, one press away', async ({
   page,
   request,
