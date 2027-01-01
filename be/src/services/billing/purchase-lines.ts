@@ -15,7 +15,7 @@ import { toCents, toSgd } from '../../shared/money'
 
 /**
  * Where a discount came from. An early-bird price is a workshop tier's own, and
- * `staff` is a price staff typed for a package they added: neither has an id.
+ * `staff` is a price staff typed for a package or a workshop place they added: neither has an id.
  */
 export type DiscountSource = 'promotion' | 'promo_code' | 'early_bird' | 'staff'
 

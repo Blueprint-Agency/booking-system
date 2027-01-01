@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { adminHeaders, holdAdminSession, signInStaff, studio } from '../src/studio'
+import { adminHeaders, holdAdminSession, staffHeaders, studio } from '../src/studio'
 
 /**
  * Journeys: staff work from a small touch screen. Every page of the menus fits
@@ -88,9 +88,9 @@ test('ADM-23 on a phone no admin page scrolls sideways, and every button and fie
 
 test('ADM-24 on a phone no instructor page scrolls sideways, and every button and field is big enough for a thumb', async ({
   page,
+  request,
 }) => {
-  await signInStaff(page, studio().staff.instructor)
-  await page.waitForURL(/\/instructor\/schedule/)
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
   for (const path of INSTRUCTOR_PAGES) await test.step(path, () => expectToFit(page, `/instructor/${path}`))
 })
 

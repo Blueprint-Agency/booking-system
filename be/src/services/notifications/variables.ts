@@ -70,7 +70,8 @@ export const TEMPLATE_VARIABLES: Record<StudioEmailSlug, readonly string[]> = {
   // `item_name` in the Receipt's own phrase; `withReceipt` fills the last two.
   purchase_receipt: ['client_name', 'item_name', 'amount_paid', 'receipt_url', 'receipt_number'],
   // `cancelled_line` names what the Refund cancelled, or says that nothing was.
-  purchase_refunded: ['client_name', 'package_name', 'amount_refunded', 'refund_line', 'cancelled_line'],
+  // `given` is what a gift taken back was, empty for a package.
+  purchase_refunded: ['client_name', 'package_name', 'amount_refunded', 'refund_line', 'cancelled_line', 'given'],
   paynow_payment_rejected: ['client_name', 'item_name', 'amount', 'reason', 'payment_url'],
   paynow_confirmation_undone: ['client_name', 'item_name', 'amount', 'payment_url'],
   // `remaining_line` is `./purchase-email.ts:contentsLine`: a trial pass holds classes, not credits.

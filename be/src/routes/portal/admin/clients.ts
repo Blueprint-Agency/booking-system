@@ -52,7 +52,9 @@ import {
   type WorkshopPurchase,
 } from '../../../services/billing/refunds'
 import { removeComplimentaryPackage } from '../../../services/packages/complimentary'
-import { addPackageByStaff, STAFF_SALE_METHODS } from '../../../services/packages/staff-sale'
+import { STAFF_SALE_METHODS } from '../../../services/billing/staff-sale'
+import { addPackageByStaff } from '../../../services/packages/staff-sale'
+import { sellWorkshopPlaceByStaff } from '../../../services/workshops/staff-sale'
 import { creditHistory, serializeCreditHistory } from '../../../services/packages/credit-history'
 import { changeClientEmail } from '../../../services/clients/change-email'
 import { editClientProfile } from '../../../services/clients/edit-profile'
@@ -175,21 +177,32 @@ const boundInstructorSchema = z.object({
 // Instructor are the same three choices a checkout makes, and the service
 // refuses the combinations that make no sense, as it does a gift with a price or
 // a price with no note, so nothing is conditioned here.
-const addPackageSchema = z.object({
+const staffSaleFields = {
   /** Made by the form when it opens: sent twice, it is one sale. */
   request_id: z.string().uuid(),
-  package_kind: z.enum(['class', 'pt']),
-  package_id: z.string().uuid(),
   // Any whole number of cents: no card is charged here, so Stripe's least does not apply.
   price_sgd: editedPriceField,
   /** The total the form showed, Add-On included: refused when the sale no longer comes to it. */
   total_sgd: editedPriceField,
   payment_method: z.enum(STAFF_SALE_METHODS, { message: 'Choose how it was paid: card, PayNow or gift.' }),
   note: z.string({ message: 'A note must be text.' }).max(2000, 'A note can be at most 2000 characters.').nullish(),
+}
+const addPackageSchema = z.object({
+  ...staffSaleFields,
+  package_kind: z.enum(['class', 'pt']),
+  package_id: z.string().uuid(),
   location_id: z.string().uuid().nullish(),
   /** Sell the Cross-Location Add-On with an Unlimited Plan, at the studio's rate on top; free with a gift. */
   cross_location: z.boolean().optional(),
   instructor_id: z.string().uuid().nullish(),
+})
+// Selling a workshop place, the same way. `allow_clash` is staff's "Add anyway"
+// after a `time_clash` refusal showed them what the member already holds.
+const sellWorkshopSchema = z.object({
+  ...staffSaleFields,
+  workshop_id: z.string().uuid(),
+  workshop_tier_id: z.string().uuid(),
+  allow_clash: z.boolean().optional(),
 })
 // Changing a member's email. Trimming and lower-casing are the service's, so
 // one rule covers this route and every other path onto the column.
@@ -425,6 +438,8 @@ function workshopPurchaseView(w: WorkshopPurchase) {
     refund_by_hand: w.byHand,
     // Paid for before the studio came to the platform: a Refund only records it.
     paid_elsewhere: w.paidElsewhere,
+    // Given free by the studio: the Refund button takes it back.
+    gift: w.gift,
   }
 }
 
@@ -773,6 +788,26 @@ const app = new Hono()
     })
     c.set('auditTarget', { table: 'client_packages', id: clientPackageId })
     return c.json({ client_package_id: clientPackageId }, 201)
+  })
+  // A **Staff Sale** of a workshop place, booked at once.
+  .post('/:id/workshop-bookings', zValidator('param', idParam), zValidator('json', sellWorkshopSchema, explainInvalid('That workshop could not be added.')), async c => {
+    const { id } = c.req.valid('param')
+    const body = c.req.valid('json')
+    const { bookingId } = await sellWorkshopPlaceByStaff(tenantId(c), {
+      requestId: body.request_id,
+      clientId: id,
+      workshopId: body.workshop_id,
+      workshopTierId: body.workshop_tier_id,
+      priceSgd: body.price_sgd,
+      totalSgd: body.total_sgd,
+      method: body.payment_method,
+      note: body.note ?? null,
+      allowClash: body.allow_clash ?? false,
+      actedByStaffId: c.get('staffUserId'),
+    })
+    c.set('auditTarget', { table: 'bookings', id: bookingId })
+    if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
+    return c.json({ booking_id: bookingId }, 201)
   })
   // Removing a Complimentary Package no sale stands behind (given before gifts
   // were sales, or imported), while it is Untouched. Not the Refund route: there

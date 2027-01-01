@@ -51,6 +51,8 @@ import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attentio
 import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { packageFields } from "@/lib/package-fields";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
+import { isWorkshopSale, type SalePayload } from "@/lib/add-package";
+import { timeClashOf, type TimeClash } from "@/lib/time-clash";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
 import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog";
@@ -278,6 +280,8 @@ interface ApiWorkshopPurchase {
   refund_by_hand?: boolean;
   /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
   paid_elsewhere?: boolean;
+  /** Given free by the studio: the Refund button takes it back. Absent from a server not yet redeployed. */
+  gift?: boolean;
 }
 
 /**
@@ -530,7 +534,12 @@ export default function ClientProfilePage({
     void load();
   }, [load]);
 
-  async function runEdit(action: () => Promise<unknown>, successMsg: string) {
+  /** `answered` is for a refusal the open dialog shows itself: true, and nothing more is said of it. */
+  async function runEdit(
+    action: () => Promise<unknown>,
+    successMsg: string,
+    answered: (err: unknown) => boolean = () => false,
+  ) {
     try {
       await action();
       toast.success(successMsg);
@@ -551,8 +560,22 @@ export default function ClientProfilePage({
       setOpenPurchaseRefundFor(null);
       await load();
     } catch (err) {
-      toast.error(customerEditFailure(err));
+      if (!answered(err)) toast.error(customerEditFailure(err));
     }
+  }
+
+  /** Sell what the Add package form holds. Answers the booking a workshop place overlaps, for the form to warn of. */
+  async function runSale(sale: SalePayload): Promise<TimeClash | null> {
+    let clash: TimeClash | null = null;
+    const workshop = isWorkshopSale(sale);
+    await runEdit(
+      () => api!.post(`/portal/admin/clients/${id}/${workshop ? "workshop-bookings" : "packages"}`, sale),
+      workshop
+        ? "Workshop place booked. The receipt is in the customer’s account."
+        : "Package added. The receipt is in the customer’s account.",
+      (err) => (clash = timeClashOf(err)) !== null,
+    );
+    return clash;
   }
 
   /**
@@ -1166,13 +1189,9 @@ export default function ClientProfilePage({
 
       {canEdit && addOpen && profile && (
         <AddPackageDialog
+          clientId={id}
           memberName={profile.name}
-          onAdd={(payload) =>
-            runEdit(
-              () => api!.post(`/portal/admin/clients/${id}/packages`, payload),
-              "Package added. The receipt is in the customer’s account.",
-            )
-          }
+          onAdd={runSale}
           onClose={() => setAddOpen(false)}
         />
       )}
@@ -1774,13 +1793,14 @@ function WorkshopPurchaseList({
                 {w.cancelled && w.refund_progress === "none" && (
                   <Badge tone="warning">Cancelled · not refunded</Badge>
                 )}
+                {w.gift && <Badge tone="neutral">Gift</Badge>}
                 {w.refunded && <Badge tone="neutral">Refunded</Badge>}
                 {refundProgressBadge(w.refund_progress)}
                 {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
               </div>
               <div className="mt-1 text-xs text-muted">
                 List S${w.list_price_sgd} · paid S${w.amount_paid_sgd}
-                {discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
+                {!w.gift && discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
                   <span className="text-ink">
                     {" "}
                     · {discountOff(w.list_price_sgd, w.amount_paid_sgd)} off

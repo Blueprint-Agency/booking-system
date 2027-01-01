@@ -210,16 +210,24 @@ export async function completeMemberLogin(page: Page, member: { email: string })
 }
 
 /** The headers of a call the studio's admin makes to the backend, signed in for it. */
-export async function adminHeaders(request: APIRequestContext): Promise<Record<string, string>> {
+export function adminHeaders(request: APIRequestContext): Promise<Record<string, string>> {
+  return staffHeaders(request, 'admin')
+}
+
+/** The same for either of the studio's staff. */
+export async function staffHeaders(
+  request: APIRequestContext,
+  who: 'admin' | 'instructor',
+): Promise<Record<string, string>> {
   const { slug, urls, staff } = studio()
   const headers = { Origin: urls.portal, 'X-Tenant-Slug': slug }
   const signedIn = await request.post(`${urls.api}/auth/staff/sign-in/email`, {
     headers,
-    data: { email: staff.admin.email, password: staff.password },
+    data: { email: staff[who].email, password: staff.password },
   })
-  if (!signedIn.ok()) throw new Error(`admin sign-in refused (${signedIn.status()}): ${await signedIn.text()}`)
+  if (!signedIn.ok()) throw new Error(`${who} sign-in refused (${signedIn.status()}): ${await signedIn.text()}`)
   const token = signedIn.headers()['set-auth-token']
-  if (!token) throw new Error('admin sign-in returned no session token')
+  if (!token) throw new Error(`${who} sign-in returned no session token`)
   return { ...headers, Authorization: `Bearer ${token}` }
 }
 

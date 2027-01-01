@@ -14,12 +14,19 @@ import {
   saleDescription,
   type CheckoutQuote,
 } from '../billing/checkout-session'
-import { promoCodeReduction, promotionReduction, saleLine, type LineReduction } from '../billing/purchase-lines'
+import { promoCodeReduction, saleLine } from '../billing/purchase-lines'
 import { tenantBusinessName } from '../tenants/mail-identity'
 import { listActivePromotionsFor } from '../packages/promotions'
 import { applyPromoCode, type AppliedPromoCode } from '../packages/promo-redemption'
 import type { BillingAddress } from '../billing-details/billing-details'
-import { assertWorkshopBookable, assertWorkshopOnSale, bookWorkshopFree, tierDaysClash, tierEffectivePrice } from './book'
+import {
+  assertWorkshopBookable,
+  assertWorkshopOnSale,
+  bookWorkshopFree,
+  tierDaysClash,
+  tierEffectivePrice,
+  tierReduction,
+} from './book'
 import { holdWorkshopAgainstTierRemoval } from './tiers'
 import { assertMemberMayBook } from '../clients/booking-ban'
 import { now as clockNow } from '../../lib/clock'
@@ -32,7 +39,7 @@ type WorkshopCheckout = CheckoutQuote<{ bookingId: string }>
  * a class booked while the member is paying is not seen here, and the paid
  * place is granted anyway — the webhook reports it (billing/webhook-handler).
  */
-async function assertTierDaysFree(tenantId: string, clientId: string, workshopId: string, workshopTierId: string) {
+export async function assertTierDaysFree(tenantId: string, clientId: string, workshopId: string, workshopTierId: string) {
   const clash = await tierDaysClash(tenantId, clientId, workshopId, workshopTierId)
   if (clash) throw await clashError(db, tenantId, clientId, clash)
 }
@@ -113,11 +120,8 @@ export async function beginWorkshopCheckout(
   const totalCents = toCents(applied?.effectivePriceSgd ?? eff.baseSgd)
 
   // The place as the Purchase records it: the tier's regular price, then
-  // whatever lowered it — a Promotion, or else the early-bird price, which
-  // `tierEffectivePrice` lets win while its cutoff is live — then the code.
-  const lowered: LineReduction = eff.appliedPromotionId
-    ? promotionReduction(promos[workshopId] ?? [], eff.appliedPromotionId, eff.baseSgd)!
-    : { source: 'early_bird', id: null, label: 'Early bird', priceSgd: eff.baseSgd }
+  // whatever lowered it, then the code.
+  const lowered = tierReduction(eff, promos[workshopId] ?? [])
   const lines = [
     saleLine({ description: name, listPriceSgd: tier.regularPriceSgd, reductions: [lowered, promoCodeReduction(applied)] }),
   ]

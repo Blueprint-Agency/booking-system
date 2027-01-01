@@ -109,6 +109,20 @@ test('ACC-35 a cancelled workshop says whether the money went back to the card; 
   })
 })
 
+test('RFD-91, RFD-92 a workshop place no card paid for never says a card was refunded: the studio gives its own money back, and a gift had none', () => {
+  const place = { kind: 'workshop', record: null, creditsUsed: 0, by: { actor: 'automatic' } } as const
+  assert.deepEqual(member({ ...place, refundOutcome: 'stripe_refunded', money: 'studio' }), {
+    who: 'Cancelled by the studio',
+    outcome: 'Refunded by the studio',
+  })
+  for (const refundOutcome of ['stripe_refunded', 'n_a'] as const) {
+    assert.deepEqual(member({ ...place, refundOutcome, money: 'gift' }), {
+      who: 'Cancelled',
+      outcome: 'Cancelled by the studio · the place was free',
+    })
+  }
+})
+
 test('ACC-35 no private-session line calls a returned session a refund', () => {
   const bys = [{ actor: 'member' }, { actor: 'host' }, { actor: 'staff', staffName: 'Ana Tan' }, { actor: 'automatic' }] as const
   for (const request of [undefined, 'cancelled', 'expired'] as const) {

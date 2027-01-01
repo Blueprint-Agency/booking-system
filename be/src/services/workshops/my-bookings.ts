@@ -8,6 +8,8 @@ import {
   workshopDays,
 } from '../../db/schema/schedule'
 import { locations } from '../../db/schema/catalog'
+import { purchases } from '../../db/schema/ledger'
+import { placeMoney } from '../billing/gift-sale'
 import type { RefundOutcome } from '../../db/enums'
 import { summarizeCancellation } from '../bookings/cancellation-summary'
 
@@ -63,8 +65,10 @@ export async function listMyWorkshopBookings(
       workshopName: workshops.name,
       workshopLocationId: workshops.locationId,
       tierName: workshopTiers.name,
+      money: placeMoney,
     })
     .from(bookings)
+    .leftJoin(purchases, eq(purchases.id, bookings.purchaseId))
     .leftJoin(workshops, eq(workshops.id, bookings.workshopId))
     .leftJoin(workshopTiers, eq(workshopTiers.id, bookings.workshopTierId))
     .where(
@@ -133,6 +137,7 @@ export async function listMyWorkshopBookings(
             creditsUsed: 0,
             bookingCancelledAt: r.cancelledAt,
             record: null,
+            money: r.money,
             by: { actor: r.refundOutcome === 'stripe_refunded' ? 'automatic' : 'studio' },
           }).member
         : null
