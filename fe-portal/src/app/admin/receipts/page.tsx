@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Download, Loader2, ReceiptText, Search } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, Select } from "@/components/ui";
+import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, SelectMenu } from "@/components/ui";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { ReceiptStatusBadge as StatusBadge } from "@/components/receipts/receipt-status-badge";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -158,29 +158,31 @@ function ReceiptsList() {
               aria-label="Search receipts"
             />
           </div>
-          <Select
+          <SelectMenu
             value={state.kind}
-            onChange={(e) => update({ kind: e.target.value as ReceiptKind | "all" })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter by kind"
-          >
-            <option value="all">Every kind</option>
-            {RECEIPT_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {receiptKindLabel(k)}
-              </option>
-            ))}
-          </Select>
-          <Select
+            onChange={(kind) => update({ kind: kind as ReceiptKind | "all" })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter by kind"
+            options={[
+              { value: "all", label: "Every kind" },
+              ...RECEIPT_KINDS.map((k) => ({ value: k, label: receiptKindLabel(k) })),
+            ]}
+          />
+          <SelectMenu
             value={state.status}
-            onChange={(e) => update({ status: e.target.value as ReceiptStatus | "all" })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter by status"
-          >
-            <option value="all">Issued and refunded</option>
-            <option value="issued">Issued</option>
-            <option value="refunded">Refunded</option>
-          </Select>
+            onChange={(status) => update({ status: status as ReceiptStatus | "all" })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter by status"
+            options={[
+              { value: "all", label: "Issued and refunded" },
+              { value: "issued", label: "Issued" },
+              { value: "refunded", label: "Refunded" },
+            ]}
+          />
           <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
             {result ? `${total.toLocaleString()} receipt${total === 1 ? "" : "s"}` : ""}
           </span>

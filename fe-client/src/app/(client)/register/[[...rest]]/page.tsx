@@ -14,6 +14,7 @@ import { Suspense, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import PhoneInput, { isValidPhoneNumber } from "react-phone-number-input";
 import "react-phone-number-input/style.css";
+import { PhoneCountrySelect } from "@/components/ui/phone-country-select";
 import Link from "next/link";
 import { ApiError, publicApi } from "@/lib/api";
 import { safeNextPath, signedInRedirectTarget } from "@/lib/auth-redirect";
@@ -245,6 +246,7 @@ function RegisterContent() {
             defaultCountry="SG"
             value={phone}
             onChange={setPhone}
+            countrySelectComponent={PhoneCountrySelect}
             className="phone-input"
           />
         </div>

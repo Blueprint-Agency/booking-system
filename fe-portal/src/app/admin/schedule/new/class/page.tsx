@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, Input, Label, PageHeader } from "@/components/ui";
+import { Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -27,7 +27,7 @@ import {
   type SupportingRow,
 } from "@/components/schedule/supporting-instructors-field";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -294,12 +294,12 @@ function NewClassForm() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="ct">Class type</Label>
-              <SelectField
+              <SelectMenu
                 id="ct"
+                required
                 value={classTypeId}
                 onChange={setClassTypeId}
-                placeholder="Select…"
-                options={classTypes.map((c) => ({ val: c.id, label: c.name }))}
+                options={namedOptions(classTypes)}
               />
             </div>
             {/* Holds the right column empty on a wide screen; on a phone it
@@ -307,21 +307,13 @@ function NewClassForm() {
             <div className="hidden sm:block" />
             <div className="space-y-1.5">
               <Label htmlFor="ins">Main instructor</Label>
-              <SelectField
+              <SelectMenu
                 id="ins"
+                required
                 value={mainInstructorId}
                 onChange={setMainInstructorId}
-                placeholder="Select…"
-              >
-                {instructors.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </SelectField>
+                options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="main-pay">
@@ -344,13 +336,14 @@ function NewClassForm() {
             />
             <div className="space-y-1.5">
               <Label htmlFor="room">Room</Label>
-              <SelectField
+              <SelectMenu
                 id="room"
+                required
                 value={roomId}
                 onChange={setRoomId}
                 disabled={!locationId}
                 placeholder={locationId ? "Select…" : "No workspace selected"}
-                options={roomsForLocation.map((r) => ({ val: r.id, label: r.name }))}
+                options={namedOptions(roomsForLocation)}
               />
             </div>
           </div>
@@ -447,43 +440,5 @@ function NewClassForm() {
       </form>
       {unsaved.dialog}
     </div>
-  );
-}
-
-function SelectField({
-  id,
-  value,
-  onChange,
-  placeholder,
-  options,
-  children,
-  disabled,
-}: {
-  id?: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  options?: { val: string; label: string }[];
-  /** Pre-rendered `<option>`s, for callers that need more than a flat label. */
-  children?: React.ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <select
-      id={id}
-      value={value}
-      disabled={disabled}
-      required
-      onChange={(e) => onChange(e.target.value)}
-      className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-    >
-      <option value="">{placeholder}</option>
-      {children ??
-        options?.map((o) => (
-          <option key={o.val} value={o.val}>
-            {o.label}
-          </option>
-        ))}
-    </select>
   );
 }

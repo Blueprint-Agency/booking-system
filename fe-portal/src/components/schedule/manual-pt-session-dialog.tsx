@@ -9,9 +9,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
-import { InstructorOption, useInstructorsOnLeave } from "@/components/schedule/instructor-leave";
+import { instructorOption, useInstructorsOnLeave } from "@/components/schedule/instructor-leave";
 import { MemberSearch, SeatRowView, toSeat, type SeatRow } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -33,9 +33,6 @@ import {
   sessionTypeLabel,
   type PtSessionType,
 } from "@/lib/pt-manual";
-
-const SELECT_CLASS =
-  "flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
 
 export function ManualPtSessionDialog({
   role,
@@ -235,15 +232,15 @@ export function ManualPtSessionDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="manual-pt-type">Session type</Label>
-            <select
+            <SelectMenu
               id="manual-pt-type"
               value={sessionType}
-              onChange={(e) => setSessionType(e.target.value as PtSessionType)}
-              className={SELECT_CLASS}
-            >
-              <option value="1on1">1-on-1</option>
-              <option value="2on1">2-on-1</option>
-            </select>
+              onChange={(v) => setSessionType(v as PtSessionType)}
+              options={[
+                { value: "1on1", label: "1-on-1" },
+                { value: "2on1", label: "2-on-1" },
+              ]}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-pt-date">Date</Label>
@@ -283,19 +280,14 @@ export function ManualPtSessionDialog({
           <div className={role === "admin" ? "space-y-1.5" : "col-span-full space-y-1.5"}>
             <Label htmlFor="manual-pt-instructor">Instructor</Label>
             {role === "admin" ? (
-              <select
+              <SelectMenu
                 id="manual-pt-instructor"
                 value={instructorId}
                 required
                 disabled={refLoading}
-                onChange={(e) => setInstructorId(e.target.value)}
-                className={SELECT_CLASS}
-              >
-                <option value="">Select…</option>
-                {instructors.map((i) => (
-                  <InstructorOption key={i.id} instructor={i} onLeave={onLeave} startTime={startTime} />
-                ))}
-              </select>
+                onChange={setInstructorId}
+                options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             ) : (
               <div
                 id="manual-pt-instructor"

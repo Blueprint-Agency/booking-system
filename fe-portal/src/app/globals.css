@@ -104,27 +104,9 @@
      On phones, floor the small text sizes at 16px on form controls only, so
      focusing a field never zooms. Done through the size tokens rather than
      `font-size` because a `text-sm` utility outranks this layer, and so that
-     larger sizes (the OTP digits' `text-lg`) are left alone. */
-  @media (max-width: 767px) {
-    input:not([type="checkbox"]):not([type="radio"]),
-    select,
-    textarea {
-      font-size: max(16px, 1em);
-      --text-xs: max(16px, 0.75rem);
-      --text-sm: max(16px, 0.875rem);
-      --text-base: max(16px, 1rem);
-    }
-
-    /* A browser centres a select's text itself. At 16px the fields' own
-       vertical padding leaves it too short a box, and cuts the tails off. */
-    select {
-      padding-block: 0 !important;
-    }
-  }
-
-  /* A phone on its side and a tablet are wider than that, and zoom a typed
-     field just the same. */
-  @media (pointer: coarse) {
+     larger sizes (the OTP digits' `text-lg`) are left alone. A phone on its side
+     and a tablet are wider than that, and zoom just the same. */
+  @media (max-width: 767px), (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]),
     textarea {
       font-size: max(16px, 1em);

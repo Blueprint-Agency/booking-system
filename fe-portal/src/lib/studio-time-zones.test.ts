@@ -72,20 +72,22 @@ test("TEN-106 the zone field is a select over the list, or a text field when the
   const picker = renderToStaticMarkup(
     createElement(StudioZoneField, { zone: "Australia/Sydney", onChange: () => {}, choices: studioZoneChoices("Australia/Sydney", SHORT_LIST) }),
   );
-  assert.match(picker, /<select[^>]+id="tenant-timezone"[^>]+aria-describedby="tenant-timezone-help"/);
-  assert.match(picker, /<option value="Australia\/Sydney" selected/);
+  assert.match(picker, /<button[^>]+id="tenant-timezone"[^>]+role="combobox"[^>]+aria-describedby="tenant-timezone-help"/);
+  assert.match(picker, /<button[^>]+id="tenant-timezone".*Australia\/Sydney.*<\/button>/, "it shows the zone it starts on");
+  assert.match(picker, /<input[^>]+required=""[^>]+value="Australia\/Sydney"/, "and that is the value the form checks");
   assert.match(picker, /<p id="tenant-timezone-help"/);
   assert.doesNotMatch(picker, /Choose a time zone/, "a pre-filled zone needs no placeholder option");
 
   const noZone = renderToStaticMarkup(
     createElement(StudioZoneField, { zone: "", onChange: () => {}, choices: studioZoneChoices("", SHORT_LIST) }),
   );
-  assert.match(noZone, /<option value="" selected[^>]*>Choose a time zone/);
+  assert.match(noZone, /<button[^>]+id="tenant-timezone".*Choose a time zone.*<\/button>/);
+  assert.match(noZone, /<input[^>]+required=""[^>]+value=""/, "nothing is chosen for them");
 
   const typed = renderToStaticMarkup(
     createElement(StudioZoneField, { zone: "", onChange: () => {}, choices: studioZoneChoices("", null) }),
   );
-  assert.doesNotMatch(typed, /<select/);
+  assert.doesNotMatch(typed, /role="combobox"/);
   assert.match(typed, /<input[^>]+id="tenant-timezone"[^>]+aria-describedby="tenant-timezone-help"/);
 });
 

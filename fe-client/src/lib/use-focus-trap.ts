@@ -28,7 +28,8 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
 
     const focusables = () =>
       Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (el) => el.getClientRects().length > 0,
+        // `Select` keeps a field no one tabs to, for its form.
+        (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
       );
 
     (focusables()[0] ?? node).focus();

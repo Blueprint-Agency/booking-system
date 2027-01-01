@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Badge, Button, LoadFailure, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, LoadFailure, PageHeader, SelectMenu } from "@/components/ui";
 import { presetRange, type DateRange } from "@/lib/date-range";
 import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -208,14 +208,17 @@ function FinanceScreen() {
             {/* Only a studio with two or more Entities has one to choose: with
                 one it would narrow nothing. */}
             {showEntityFilter(entities) && (
-              <Select aria-label="Entity" value={entity} onChange={(e) => setEntity(e.target.value)} className="font-medium sm:w-auto">
-                <option value={ALL_ENTITIES}>All entities</option>
-                {entityFilterOptions(entities).map((o) => (
-                  <option key={o.val} value={o.val}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
+              <SelectMenu
+                ariaLabel="Entity"
+                value={entity}
+                onChange={setEntity}
+                className="sm:w-auto"
+                fitOptions
+                options={[
+                  { value: ALL_ENTITIES, label: "All entities" },
+                  ...entityFilterOptions(entities).map((o) => ({ value: o.val, label: o.label })),
+                ]}
+              />
             )}
             <Button
               type="button"

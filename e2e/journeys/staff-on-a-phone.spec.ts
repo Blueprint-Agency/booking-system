@@ -77,7 +77,7 @@ async function expectToFit(page: Page, path: string) {
   await expect.poll(() => misfits(page), { message: path }).toEqual([])
 }
 
-test('ADM-19 on a phone no admin page scrolls sideways, and every button and field is big enough for a thumb', async ({
+test('ADM-23 on a phone no admin page scrolls sideways, and every button and field is big enough for a thumb', async ({
   page,
   request,
 }) => {
@@ -86,7 +86,7 @@ test('ADM-19 on a phone no admin page scrolls sideways, and every button and fie
   for (const path of ADMIN_PAGES) await test.step(path, () => expectToFit(page, `/admin/${path}`))
 })
 
-test('ADM-20 on a phone no instructor page scrolls sideways, and every button and field is big enough for a thumb', async ({
+test('ADM-24 on a phone no instructor page scrolls sideways, and every button and field is big enough for a thumb', async ({
   page,
 }) => {
   await signInStaff(page, studio().staff.instructor)
@@ -94,7 +94,7 @@ test('ADM-20 on a phone no instructor page scrolls sideways, and every button an
   for (const path of INSTRUCTOR_PAGES) await test.step(path, () => expectToFit(page, `/instructor/${path}`))
 })
 
-test('FIN-114 on a phone a transaction still says its type and where it was, and a receipt whose it is', async ({
+test('FIN-115 on a phone a transaction still says its type and where it was, and a receipt whose it is', async ({
   page,
   request,
 }) => {

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Button, Dialog, DialogFooter, Input, Label, RadioGroup } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, namedOptions, RadioGroup, SelectMenu } from "@/components/ui";
 import {
   addPackagePayload,
   addPackageSummary,
@@ -11,6 +11,7 @@ import {
   type StaffSaleMethod,
 } from "@/lib/add-package";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { formatSgd } from "@/lib/formatters";
 import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -39,8 +40,6 @@ interface CatalogPtPackage {
   price_sgd: string;
   instructor_bound: boolean;
 }
-
-const SELECT = "h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm";
 
 export function AddPackageDialog({
   memberName,
@@ -147,52 +146,46 @@ export function AddPackageDialog({
       >
         <div className="space-y-1.5">
           <Label htmlFor="add-package">Package</Label>
-          <select
+          <SelectMenu
             id="add-package"
             required
+            search
             disabled={choices === null || loadError}
             value={picked}
-            onChange={(e) => {
-              setPicked(e.target.value);
-              setPrice((choices ?? []).find((c) => c.value === e.target.value)?.priceSgd ?? "");
+            onChange={(next) => {
+              setPicked(next);
+              setPrice((choices ?? []).find((c) => c.value === next)?.priceSgd ?? "");
               setLocationId("");
               setCrossLocation(false);
               setInstructorId("");
             }}
-            className={SELECT}
-          >
-            <option value="">
-              {loadError
+            placeholder={
+              loadError
                 ? "Could not load the packages"
                 : choices === null
                   ? "Loading…"
-                  : "Select a package"}
-            </option>
-            {(choices ?? []).map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.name} — S${c.priceSgd}
-              </option>
-            ))}
-          </select>
+                  : "Select a package"
+            }
+            options={(choices ?? []).map((c) => ({
+              value: c.value,
+              label: c.name,
+              trailing: formatSgd(Number(c.priceSgd)),
+              group: c.kind === "class" ? "Class packages" : "Private training",
+            }))}
+          />
         </div>
 
         {chosen?.unlimited && (
           <div className="space-y-1.5">
             <Label htmlFor="add-location">Home studio</Label>
-            <select
+            <SelectMenu
               id="add-location"
               required
               value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
-              className={SELECT}
-            >
-              <option value="">Select a studio</option>
-              {studios.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+              onChange={setLocationId}
+              placeholder="Select a studio"
+              options={namedOptions(studios)}
+            />
             {/* With one studio open there is no other for it to cover, and the sale is refused. */}
             {studios.length > 1 && (
               <label className="flex min-h-9 items-center gap-2 text-xs text-muted">
@@ -211,20 +204,14 @@ export function AddPackageDialog({
         {chosen?.instructorBound && (
           <div className="space-y-1.5">
             <Label htmlFor="add-instructor">Bound instructor</Label>
-            <select
+            <SelectMenu
               id="add-instructor"
               required
               value={instructorId}
-              onChange={(e) => setInstructorId(e.target.value)}
-              className={SELECT}
-            >
-              <option value="">Select an instructor</option>
-              {instructors.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name}
-                </option>
-              ))}
-            </select>
+              onChange={setInstructorId}
+              placeholder="Select an instructor"
+              options={namedOptions(instructors)}
+            />
           </div>
         )}
 

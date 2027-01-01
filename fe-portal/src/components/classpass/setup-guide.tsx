@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, PartyPopper } from "lucide-react";
 import { toast } from "sonner";
-import { Button, LoadFailure, Select } from "@/components/ui";
+import { Button, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { formatDateTime } from "@/lib/formatters";
@@ -369,20 +369,15 @@ function UnmappedLocations({
               {n.count === 1 ? "1 booking waiting" : `${n.count} bookings waiting`}
             </span>
           </span>
-          <Select
-            aria-label={`Location for ${n.name}`}
+          <SelectMenu
+            ariaLabel={`Location for ${n.name}`}
             value={choice[n.itemId] ?? ""}
             disabled={busy || mapping}
-            onChange={(e) => setChoice((c) => ({ ...c, [n.itemId]: e.target.value }))}
+            onChange={(id) => setChoice((c) => ({ ...c, [n.itemId]: id }))}
             className="sm:w-56"
-          >
-            <option value="">Map this location to…</option>
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </Select>
+            placeholder="Map this location to…"
+            options={namedOptions(options)}
+          />
           <Button
             size="sm"
             variant="secondary"

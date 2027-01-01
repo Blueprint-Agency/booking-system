@@ -4,8 +4,9 @@
 // that arm the grid, the arrows and Today, the Filters button and its pills,
 // and the band that says the grid is waiting for a slot.
 
+import { useId } from "react";
 import { ChevronLeft, ChevronRight, Filter as FilterIcon, MousePointerClick, Plus } from "lucide-react";
-import { Button } from "@/components/ui";
+import { Button, SelectMenu } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { formatPlainDay } from "@/lib/formatters";
 import type { ScheduleView } from "@/lib/schedule-grid";
@@ -135,21 +136,22 @@ export function FilterPill({
   options: { val: string; label: string }[];
   onChange: (v: string) => void;
 }) {
+  const id = useId();
   return (
-    <label className="inline-flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border bg-card px-2 focus-within:ring-2 focus-within:ring-accent sm:h-8">
-      <span className="text-xs font-semibold uppercase tracking-wider text-muted">{label}</span>
-      <select
+    <div className="inline-flex min-h-9 min-w-0 max-w-full items-center rounded-md border border-border bg-card pl-2 focus-within:ring-2 focus-within:ring-accent sm:min-h-8">
+      <label htmlFor={id} className="text-xs font-semibold uppercase tracking-wider text-muted">
+        {label}
+      </label>
+      <SelectMenu
+        id={id}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-full min-w-0 truncate bg-transparent text-xs font-medium text-ink focus:outline-none"
-      >
-        {options.map((o) => (
-          <option key={o.val} value={o.val}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        onChange={onChange}
+        className="w-auto"
+        size="sm"
+        triggerClassName="border-0 bg-transparent px-2 focus-visible:ring-0"
+        options={options.map((o) => ({ value: o.val, label: o.label }))}
+      />
+    </div>
   );
 }
 

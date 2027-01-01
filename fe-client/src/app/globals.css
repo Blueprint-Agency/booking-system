@@ -154,7 +154,6 @@ html[data-theme="dark"] .brand-scope {
      the Large text setting) are left alone. */
   @media (max-width: 767px) {
     input:not([type="checkbox"]):not([type="radio"]),
-    select,
     textarea {
       font-size: max(16px, 1em);
       --text-xs: max(16px, 0.75rem);
@@ -595,4 +594,3 @@ body:has(.page-loader[data-navigating="true"]) main {
   .phone-input .PhoneInputInput { font-size: 16px; }
 }
 .phone-input .PhoneInputInput:focus { outline: none; border-color: var(--color-accent); }
-.phone-input .PhoneInputCountry { border-radius: 0.75rem; border: 1px solid color-mix(in srgb, var(--color-ink) 10%, transparent); padding: 0 0.75rem; }

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import PhoneInput from "react-phone-number-input";
 import "react-phone-number-input/style.css";
+import { PhoneCountrySelect } from "@/components/ui/phone-country-select";
 import { ChangePasswordCard } from "@/components/account/change-password-card";
 import { SavedCardsCard } from "@/components/account/saved-cards-card";
 import { AccountPageHeader } from "@/components/account/account-page-header";
@@ -246,6 +247,7 @@ export default function ProfilePage() {
                     value={newPhone}
                     onChange={setNewPhone}
                     disabled={saving}
+                    countrySelectComponent={PhoneCountrySelect}
                     className="phone-input"
                   />
                 ) : (
