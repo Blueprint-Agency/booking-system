@@ -105,7 +105,7 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
         role="instructor"
         target={
           cancelOpen
-            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: bookingsToCancel(data.attendees), waitingCount: data.waiting }
+            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: bookingsToCancel(data.attendance.totals), waitingCount: data.waiting }
             : null
         }
         onClose={() => setCancelOpen(false)}
@@ -136,14 +136,8 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
 
       <ClassRoster
         role="instructor"
-        classId={data.id}
-        startsAt={data.starts_at}
-        locationId={data.location?.id ?? null}
-        attendees={data.attendees}
-        cancelledBookings={data.cancelled_bookings}
-        cancelled={data.lifecycle === "cancelled"}
+        data={data}
         canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
-        canCancel={managesRosters}
         onChanged={onChanged}
       />
       <WaitlistPanel

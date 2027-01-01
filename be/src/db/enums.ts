@@ -185,6 +185,19 @@ export const checkinMethodEnum = pgEnum('checkin_method', ['qr', 'code', 'manual
 export type RefundOutcome = (typeof refundOutcomeEnum.enumValues)[number]
 export type CancellationSource = (typeof cancellationSourceEnum.enumValues)[number]
 
+// A booking's Status as the attendance table shows it (be/CONTEXT.md § Booking
+// status). Never stored on the booking: `services/bookings/status.ts` reads it
+// from what the booking holds. Stored only in its history.
+export const bookingStatusEnum = pgEnum('booking_status', ['booked', 'attended', 'no_show', 'late_cancel', 'cancelled'])
+export type BookingStatus = (typeof bookingStatusEnum.enumValues)[number]
+// How a status change was made: a scanned QR, a typed booking code, by a staff
+// member by hand, by the client in the member app, or by the studio's machinery
+// (a waitlist promotion, a Refund's Void, a ClassPass email).
+export const bookingChangeMethodEnum = pgEnum('booking_change_method', ['qr', 'code', 'manual', 'client_app', 'system'])
+export type BookingChangeMethod = (typeof bookingChangeMethodEnum.enumValues)[number]
+export const bookingChangeActorEnum = pgEnum('booking_change_actor', ['client', 'staff', 'system'])
+export type BookingChangeActor = (typeof bookingChangeActorEnum.enumValues)[number]
+
 // Credit movements: why a package's balance moved, or — for kept,
 // no_show and expired — why it did not come back. `opening` is the balance the
 // history starts from, written once by migration 0103 for packages bought before it.

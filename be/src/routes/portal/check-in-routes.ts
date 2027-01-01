@@ -13,6 +13,7 @@ import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { BadRequestError } from '../../shared/errors'
 import { tenantId } from '../../middleware/tenant'
 import { plainDate } from '../../shared/plain-date'
+import { attendanceTableJson } from './attendance-view'
 
 /**
  * The check-in surface, mounted twice: at `/admin/check-in` and at
@@ -71,6 +72,10 @@ function dayView(d: CheckInDay) {
       location: s.location,
       room: s.room,
       instructor: s.instructor,
+      attendance: attendanceTableJson(s.attendance),
+      // TRANSITIONAL — remove once no open portal is from before the attendance
+      // table. Such a bundle draws its roster from this and marks it through
+      // `/manual` and `/bookings/:id/no-show`.
       roster: s.roster.map(r => ({
         booking_id: r.bookingId,
         client_id: r.clientId,
@@ -106,6 +111,7 @@ export function checkInRoutes(source: CheckInSource) {
       const day = await listCheckInDay(tenantId(c), {
         staffId: c.get('staffUserId'),
         source,
+        managesRosters: c.get('staffPermissions').has('manage_rosters'),
         ...(location_id ? { locationId: location_id } : {}),
         ...(date ? { date } : {}),
       })

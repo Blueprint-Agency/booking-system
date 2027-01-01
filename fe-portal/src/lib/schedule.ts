@@ -85,11 +85,9 @@ export function afterClassCreated(fromClassPass: boolean): { href: string; toast
 
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
-import type { BookingSeat, BookingSource, ClassSeats } from "@/lib/class-seats";
+import type { ClassSeats } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
-import type { RosterContact, RosterPackage } from "@/lib/roster-package";
-import type { StaffCancelPreview } from "@/lib/staff-cancel";
-import type { StaffCancellation } from "@/lib/cancellations";
+import type { AttendanceTable } from "@/lib/attendance-table";
 import { atLocalTime } from "@/lib/local-day";
 import { sessionTimes } from "@/lib/session-times";
 import { localClock, localDate } from "@/lib/studio-time";
@@ -106,33 +104,6 @@ export interface NamedRef {
 }
 
 export type ClassDifficulty = "general" | "beginner" | "intermediate" | "advanced";
-
-export interface ScheduleClassAttendee {
-  booking_id: string;
-  client: NamedRef & { photo_url: string | null };
-  /** An admin's read only. */
-  contact?: RosterContact;
-  /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
-  package?: RosterPackage | null;
-  credits_used: number;
-  check_in_state: "pending" | "attended" | "no_show" | "n_a";
-  code: string;
-  seat: BookingSeat;
-  /** `classpass` on a ClassPass booking: ClassPass paid, no package did. */
-  source: BookingSource;
-  /** Booked by a waitlist promotion, automatic or by staff. */
-  promoted_from_waitlist: boolean;
-  /** What the cancel dialog asks from; null on a row Cancel is not offered on. */
-  cancel_preview: StaffCancelPreview | null;
-}
-
-/** A booking cancelled off a class, with who cancelled and where the credit went. */
-export interface ScheduleClassCancelled extends StaffCancellation {
-  booking_id: string;
-  client: NamedRef;
-  /** Set when the class was cancelled with them checked in. */
-  checked_in_at?: string | null;
-}
 
 export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
   id: string;
@@ -157,9 +128,8 @@ export interface ScheduleClassDetail extends ClassSeats, ClassWaitlist {
   package_rule: NamedPackageRule;
   /** Every booking holding a seat, no-shows included — the same number as `attending`. */
   booked_count: number;
-  attendees: ScheduleClassAttendee[];
-  /** Bookings cancelled off the class, newest first; apart from the roster, never checked in. */
-  cancelled_bookings: ScheduleClassCancelled[];
+  /** Every booking of it, each with its Status. */
+  attendance: AttendanceTable;
   created_at: string;
   scheduled_by: NamedRef | null;
   /** The Class Series that created this class, if any. */

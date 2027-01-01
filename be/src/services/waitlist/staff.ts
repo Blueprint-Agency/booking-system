@@ -190,6 +190,7 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
         { clientId: entry.clientId, reservationId: entry.classpassReservationId },
         decision.seat,
         now,
+        { staffId: input.actor.staffId },
       )
       if (!booked) throw new ConflictError('classpass_reservation_taken')
       booking = booked

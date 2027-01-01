@@ -2,7 +2,6 @@
 import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { RosterLineText } from "@/components/check-in/roster-member-details";
 import { Avatar, Button } from "@/components/ui";
 import { matchRange, memberRow, phoneMatchRange, type ClassMemberMatch, type MatchRange } from "@/lib/member-search";
 
@@ -54,7 +53,16 @@ export function MatchRow({
               {matchedBy && <span className="max-sm:basis-full">{matchedBy}</span>}
             </div>
           )}
-          {line && <RosterLineText line={line} className="break-words" />}
+          {line && (
+            <div className="break-words text-muted">
+              {/* What needs action is set apart by weight and a filled shape as well as colour. */}
+              {line.warn ? (
+                <span className="inline-block rounded-sm bg-warning/20 px-1.5 font-semibold text-warning-ink">{line.text}</span>
+              ) : (
+                line.text
+              )}
+            </div>
+          )}
         </div>
         {action.kind === "on_class" && <span className="shrink-0 px-2 text-sm font-semibold text-muted">{action.label}</span>}
         {action.kind === "add" && onAdd && (

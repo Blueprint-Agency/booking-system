@@ -201,7 +201,7 @@ export async function bookClassPassReviewItem(
 ): Promise<ClassPassReviewItem> {
   const item = await lockOpenItem(tenantId, id)
   if (item.kind !== 'booking') throw new BadRequestError('classpass_review_not_booking')
-  const placed = await placeClassPassBooking(tenantId, parseClassPassBooking(item), { classId })
+  const placed = await placeClassPassBooking(tenantId, parseClassPassBooking(item), { classId, staffId })
   if (placed.outcome === 'unparsed') throw new BadRequestError('classpass_review_incomplete')
   if (placed.outcome === 'review') {
     throw placed.reason === 'already_booked'

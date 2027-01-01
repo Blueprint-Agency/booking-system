@@ -12,6 +12,7 @@ import type { ScheduleEntryRow } from '../../services/schedule/timetable'
 import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { staffCancelPreviewJson } from '../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../services/bookings/cancellation-summary'
+import { attendanceTableJson } from './attendance-view'
 
 /**
  * The seat shapes the admin and instructor portals share (spec-waitlist.md §2,
@@ -103,6 +104,10 @@ export function classSeatsJson(d: ClassDetail, opts: { admin: boolean }) {
     buffer_used: d.seats.bufferUsed,
     overbook_used: d.seats.overbookUsed,
     attending: d.seats.attending,
+    attendance: attendanceTableJson(d.attendance),
+    // TRANSITIONAL — `attendees` and `cancelled_bookings` are what a portal
+    // bundle from before the attendance table draws its roster from. Remove once
+    // none is open.
     attendees: d.attendees.map(a => ({
       booking_id: a.bookingId,
       client: a.client,

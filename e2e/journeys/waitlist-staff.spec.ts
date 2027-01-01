@@ -32,13 +32,20 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toContainText('#1')
   await expect(rows.nth(0)).toContainText(second)
-  const booked = page.locator('li').filter({ hasText: first }).filter({ hasText: 'Promoted from waitlist' })
-  await expect(booked).toBeVisible()
-  await expect(booked.getByText('Buffer', { exact: true })).toBeVisible()
+  const booked = page.getByTestId('attendance-row').filter({ hasText: first })
+  await expect(booked).toHaveAttribute('data-status', 'booked')
+  // The seat and where the booking came from are in its history.
+  await booked.getByRole('button', { name: /history for/i }).locator('visible=true').click()
+  const history = page.getByTestId('booking-history')
+  await expect(history.getByText('Promoted from waitlist', { exact: true })).toBeVisible()
+  await expect(history.getByText('Buffer', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
 
   // Remove: asked once, then gone, and the line is empty.
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()
   await expect(panel.getByText('Nobody is waiting.')).toBeVisible()
   await expect(page.locator('li').filter({ hasText: second })).toHaveCount(0)
+  await expect(page.getByTestId('attendance-row').filter({ hasText: second })).toHaveCount(0)
 })

@@ -48,6 +48,7 @@ import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors } from '../schedule/roster'
 import { assertMemberFree, lockMemberTime } from '../bookings/member-time'
 import { SEAT_HOLDING_STATES } from '../bookings/seats'
+import { byCancelSource, byStaff, recordBooked, recordStatusChange } from '../bookings/status-history'
 import { ptSessionCost, type PtSessionType } from './cost'
 import { refuseOnceStarted, refuseTypeChangeOnceStarted, startAlreadyPast } from './started'
 import {
@@ -311,6 +312,7 @@ async function seatMember(
       code,
     })
     .returning({ id: bookings.id })
+  await recordBooked(tx, tenantId, booking!.id, byStaff(actor.actorStaffId))
 
   // Paid once the seat's booking exists, so its Credit movement can name it;
   // an overdraw refused here rolls the seat back with it.
@@ -607,6 +609,13 @@ export async function settleSessionAfterBookingCancel(
   const staffFreedSeat = input.source === 'admin' || input.source === 'instructor'
   if (req.origin === 'portal' && (left.length || staffFreedSeat)) return followRoster(tx, tenantId, ptSessionId, req)
   if (req.origin !== 'portal' && input.clientId !== req.clientId) return
+  await recordStatusChange(
+    tx,
+    tenantId,
+    left.map(s => s.id),
+    'cancelled',
+    byCancelSource(input.source, input.cancelledByStaffId),
+  )
   for (const seat of left) {
     await tx
       .update(bookings)
@@ -692,6 +701,7 @@ async function cancelSeat(
     })
   }
   const refundOutcome: RefundOutcome = refunded ? 'session_returned' : kept ? 'forfeited' : 'n_a'
+  await recordStatusChange(tx, tenantId, [seat.id], 'cancelled', byCancelSource(input.source, input.actorStaffId))
   await tx
     .update(bookings)
     .set({ state: 'cancelled', refundOutcome, checkInState: 'n_a', cancelledAt: input.now })

@@ -11,38 +11,14 @@
  */
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
+import type { AttendanceTable } from "@/lib/attendance-table";
 import { formatDate, formatTime } from "@/lib/formatters";
-import type { RosterContact, RosterPackage } from "@/lib/roster-package";
+import type { RosterPackage } from "@/lib/roster-package";
 
 /** Which mount of the surface the page talks to. */
 export type CheckInAudience = "admin" | "instructor";
 
-export type CheckInState = "pending" | "attended" | "no_show" | "n_a";
 export type CheckInMethod = "qr" | "code" | "manual";
-
-export interface CheckInRosterRow {
-  booking_id: string;
-  client_id: string;
-  name: string;
-  photo_url: string | null;
-  code: string;
-  state: "confirmed" | "no_show";
-  check_in_state: CheckInState;
-  method: CheckInMethod | null;
-  checked_in_at: string | null;
-  /** The seat a class booking holds; null on a private session. */
-  seat?: "online" | "buffer" | "overbook" | null;
-  /** The booking came from the class's waitlist. */
-  promoted_from_waitlist?: boolean;
-  /** `classpass` for a booking ClassPass paid for. */
-  source?: "direct" | "classpass";
-  /** The package that paid, as it stands now. Optional: a server not yet redeployed does not send it. */
-  package?: RosterPackage | null;
-  /** On a 2-on-1, the member whose package paid for this seat too. */
-  covered_by?: string | null;
-  /** The admin desk's only. */
-  contact?: RosterContact;
-}
 
 /** A member still waiting for a seat on a class, in queue order. */
 export interface CheckInWaitingRow {
@@ -62,7 +38,7 @@ export interface CheckInSession {
   location: { id: string; name: string } | null;
   room: { id: string; name: string } | null;
   instructor: { id: string; name: string } | null;
-  roster: CheckInRosterRow[];
+  attendance: AttendanceTable;
   /** The class's live waitlist — empty once the class has started, and on a private session. */
   waitlist?: CheckInWaitingRow[];
 }
@@ -245,42 +221,16 @@ export function nowLineIndex(sessions: Pick<CheckInSession, "starts_at">[], now:
   return sessions.filter((s) => new Date(s.starts_at).getTime() <= t).length;
 }
 
-/** Whether a roster row answers the desk's search: any part of the name, or the booking code. */
-export function rosterRowMatches(row: Pick<CheckInRosterRow, "name" | "code">, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
-}
-
-/** The roster's filter: everyone, who has not attended (a no-show included), or who has. */
-export type RosterFilter = "all" | "out" | "in";
-
-export function rosterFilterMatches(row: Pick<CheckInRosterRow, "check_in_state">, filter: RosterFilter): boolean {
-  return filter === "all" || (filter === "in") === (row.check_in_state === "attended");
-}
-
-/** How many rows each filter holds. `out` and `in` always add up to `all`. */
-export function rosterCounts(rows: Pick<CheckInRosterRow, "check_in_state">[]): Record<RosterFilter, number> {
-  const attended = rows.filter((r) => r.check_in_state === "attended").length;
-  return { all: rows.length, out: rows.length - attended, in: attended };
+/** How many a session expects: everyone who still holds a place, a no-show's included. A late cancel gave theirs up. */
+export function expectedCount({ attendance: { totals } }: Pick<CheckInSession, "attendance">): number {
+  return totals.booked + totals.attended + totals.no_show;
 }
 
 /**
  * Members nobody has decided on a session that has started, for the class
- * list's "2 of 6 not marked". A no-show is a mark; before the start there is
+ * strip's "2 of 6 not marked". A no-show is a mark; before the start there is
  * nothing to have missed.
  */
-export function notMarkedCount(s: Pick<CheckInSession, "starts_at" | "roster">, now: Date): number {
-  if (now.getTime() < new Date(s.starts_at).getTime()) return 0;
-  return s.roster.filter((r) => r.check_in_state === "pending").length;
-}
-
-/** What a roster with members on it says when its search and filter leave none to list. */
-export function emptyRosterLine(filter: RosterFilter, query: string): string {
-  const q = query.trim();
-  if (q) {
-    const who = { all: "No one here", out: "No one under Not attended", in: "No one under Attended" }[filter];
-    return `${who} matches “${q}”.`;
-  }
-  return filter === "in" ? "No one is marked attended yet." : "Everyone is marked attended.";
+export function notMarkedCount(s: Pick<CheckInSession, "starts_at" | "attendance">, now: Date): number {
+  return now.getTime() < new Date(s.starts_at).getTime() ? 0 : s.attendance.totals.booked;
 }

@@ -161,7 +161,7 @@ function ClassDetail({ id }: { id: string }) {
                 id: data.id,
                 label: data.class_type?.name ?? "Class",
                 startsAt: data.starts_at,
-                bookedCount: bookingsToCancel(data.attendees),
+                bookedCount: bookingsToCancel(data.attendance.totals),
                 waitingCount: data.waiting,
               }
             : null
@@ -206,14 +206,8 @@ function ClassDetail({ id }: { id: string }) {
       </div>
       <ClassRoster
         role="admin"
-        classId={data.id}
-        startsAt={data.starts_at}
-        locationId={data.location?.id ?? null}
-        attendees={data.attendees ?? []}
-        cancelledBookings={data.cancelled_bookings ?? []}
-        cancelled={data.lifecycle === "cancelled"}
+        data={data}
         canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
-        canCancel
         onChanged={changed}
       />
       <WaitlistPanel

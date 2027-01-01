@@ -39,6 +39,7 @@ import {
 } from '../packages/selection'
 import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
 import { clashError, lockMemberTime, memberClash, type HeldWindow } from './member-time'
+import { byBooker, recordBooked } from './status-history'
 import { readClassRule } from '../schedule/package-rules'
 import type { PackageRuleMode } from '../../db/enums'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
@@ -219,6 +220,8 @@ export interface ClassPassBookClassInput {
   classId: string
   /** ClassPass's reservation ID: one booking per reservation in a studio. */
   reservationId: string
+  /** The Admin who placed it from ClassPass review; absent for the import, which placed it itself. */
+  actorStaffId?: string
 }
 
 /**
@@ -270,7 +273,7 @@ export async function classPassBookClass(tenantId: string, input: ClassPassBookC
         classPass: { reservationId: input.reservationId },
         allowClash: true,
         now,
-        by: 'system',
+        by: input.actorStaffId ? { staffId: input.actorStaffId } : 'system',
       })
       if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
 
@@ -313,6 +316,8 @@ export async function bookClassPassEntry(
   entry: { clientId: string; reservationId: string },
   seat: BookingSeat,
   now: Date,
+  /** The staff member who added them to the class; `system` when a freed seat did. */
+  by: { staffId: string } | 'system' = 'system',
 ): Promise<BookClassResult | null> {
   const [taken] = await tx
     .select({ id: bookings.id })
@@ -327,7 +332,7 @@ export async function bookClassPassEntry(
     classPass: { reservationId: entry.reservationId },
     allowClash: true,
     now,
-    by: 'system',
+    by,
   })
   if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
   return paid.booking
@@ -598,7 +603,7 @@ export async function payAndBook(
     /** Staff were shown the member's clash and booked anyway. */
     allowClash?: boolean
     now: Date
-    /** Who booked, for the Credit movement: a staff member's id, or no one (the member, or a waitlist promotion). */
+    /** Who booked, for the Credit movement and the Status history: a staff member's id, or no one (the member, or a waitlist promotion). */
     by: { staffId: string } | 'member' | 'system'
   },
 ): Promise<PayAndBookResult> {
@@ -638,6 +643,7 @@ export async function payAndBook(
         code,
       })
       .returning({ id: bookings.id })
+    await recordBooked(tx, tenantId, row!.id, byBooker(input.by))
     return { ok: true, booking: { bookingId: row!.id, qrToken, code, seat: input.seat, paidWith: null } }
   }
 
@@ -693,6 +699,7 @@ export async function payAndBook(
       code,
     })
     .returning({ id: bookings.id })
+  await recordBooked(tx, tenantId, row!.id, byBooker(input.by))
 
   // Paid after the booking exists, so the debit's Credit movement can name it;
   // an overdraw refused here rolls the booking back with it.

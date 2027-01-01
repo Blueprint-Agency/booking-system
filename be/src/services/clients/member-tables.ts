@@ -126,6 +126,13 @@ export const MEMBER_TABLES: readonly MemberTable[] = [
     via: 'bookings',
     where: m => sql`booking_id IN (SELECT id FROM bookings WHERE client_id = ${m.clientId})`,
   },
+  // What became of each of their bookings, when and by whom.
+  {
+    table: 'booking_status_changes',
+    columns: [],
+    via: 'bookings',
+    where: m => sql`booking_id IN (SELECT id FROM bookings WHERE client_id = ${m.clientId})`,
+  },
   // When the desk last refused their QR, and why.
   {
     table: 'scan_refusals',

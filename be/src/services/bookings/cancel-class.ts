@@ -20,6 +20,7 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { bookings, cancellations } from '../../db/schema/bookings'
+import { byStaff, recordStatusChange } from './status-history'
 import { lockPackages, refundCredits } from '../packages/ledger'
 import { computeEventState } from '../policy/event-state'
 import { staffCancelInTime } from '../policy/evaluate-cancellation'
@@ -171,6 +172,8 @@ export async function cancelClassInTx(
   // one booking records it: never acted on, every credit comes back.
   const wasWithinWindow = await staffCancelInTime(tenantId, 'class', cls.startsAt, now)
 
+  await recordStatusChange(tx, tenantId, confirmed.map(b => b.id), 'cancelled', byStaff(actorStaffId))
+
   let refundedCount = 0
   const notices: StudioCancelNotice[] = []
   for (const bk of confirmed) {
@@ -210,6 +213,7 @@ export async function cancelClassInTx(
       wasWithinWindow,
       wasWithinCap: true,
       refundFired,
+      lateCancel: false,
       cancelledAt: now,
     })
 
