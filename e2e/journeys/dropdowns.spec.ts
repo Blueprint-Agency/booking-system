@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { choose } from '../src/dropdown'
-import { signInStaff, studio } from '../src/studio'
+import { signInMember, signInStaff, studio } from '../src/studio'
 
 /**
  * Journey: the apps draw their own dropdowns, and each still does what a native
@@ -42,7 +42,7 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
   const question = page.getByRole('dialog', { name: 'Discard changes?' })
   const packages = dialog.getByLabel('Package', { exact: true })
   const list = page.getByRole('listbox')
-  const search = page.getByRole('combobox', { name: 'Search options' })
+  const search = page.getByRole('combobox', { name: 'Search Package' })
   await expect(packages).toBeEnabled()
 
   await test.step('grouped, each with its price', async () => {
@@ -86,4 +86,58 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
     await page.keyboard.press('Escape')
     await expect(question).toBeVisible()
   })
+})
+
+test('ADM-22 a dropdown whose choice has left its list, as a class type under an archived parent, can still be set to none', async ({
+  page,
+}) => {
+  const { urls, staff, catalogue } = studio()
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+  await page.route(/\/portal\/admin\/class-types\?/, async route => {
+    const response = await route.fetch()
+    const body = (await response.json()) as { class_types: { name: string; parent_id: string | null }[] }
+    for (const type of body.class_types) {
+      if (type.name === catalogue.portalClassType) type.parent_id = '00000000-0000-4000-8000-000000000000'
+    }
+    await route.fulfill({ response, json: body })
+  })
+  await page.goto(`${urls.portal}/admin/class-types`)
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: catalogue.portalClassType })
+    .getByRole('button', { name: 'Edit' })
+    .click()
+
+  const parent = page.getByRole('dialog', { name: 'Edit class type' }).getByLabel('Parent class')
+  await expect(parent).toHaveText('Select…')
+  await choose(parent, 'None (top-level)')
+})
+
+test("ACC-71 in a member's billing details, the country is searched for and chosen, and Escape closes the list and not the sheet", async ({
+  page,
+}) => {
+  const { urls, members } = studio()
+  await signInMember(page, members.newcomer)
+  await page.goto(`${urls.client}/account/billing-details`)
+  await page.getByRole('button', { name: /^Add/ }).first().click()
+
+  const sheet = page.getByRole('dialog')
+  const country = sheet.getByLabel('Country', { exact: true })
+  const search = page.getByRole('combobox', { name: 'Search Country' })
+  const list = page.getByRole('listbox')
+
+  await country.click()
+  await search.fill('zealand')
+  await page.keyboard.press('Escape')
+  await expect(list).toBeHidden()
+  await expect(sheet).toBeVisible()
+  await expect(country).toBeFocused()
+
+  await country.click()
+  await search.fill('zealand')
+  await expect(list.getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(list).toBeHidden()
+  await expect(country).toHaveText('New Zealand')
 })

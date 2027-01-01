@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Search, X } from "lucide-react";
 import { MatchRow } from "@/components/schedule/member-match-row";
 import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
-import { payingPackageOptions } from "@/lib/select-menu";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { memberCountLine, searchMembersForClass, type ClassMemberMatch } from "@/lib/member-search";
@@ -22,6 +21,7 @@ import {
   memberPackagesForClass,
   memberSearchNotice,
   packagePick,
+  payingPackageOptions,
   staffBookClass,
   type PackagePick,
   type StaffRole,

@@ -75,6 +75,8 @@ run's studio, and the seed opens its member app and prints its portal URL and st
      with `studio()` and the sign-in helpers in `e2e/src/studio.ts`. The next run's studio has
      different ones.
    - Role and label locators (`getByRole`, `getByLabel`), not CSS.
+   - Both apps draw their own dropdowns, so `selectOption` does not work on them: use `choose`
+     (`e2e/src/dropdown.ts`).
    - A journey that needs something the studio lacks (a member with an expired plan, a full class)
      gets it from `be/src/e2e/studio.ts`, with the `Studio` type in `e2e/src/studio.ts` to match.
 3. **Heal** — the `playwright-test-healer` runs and repairs failing journeys. It may fix a

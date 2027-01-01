@@ -60,6 +60,7 @@ export function PeriodSelect({ value, onChange }: { value: DateRange; onChange: 
         }}
         className="sm:w-auto"
         fitOptions
+        search={false}
         options={[
           ...PRESETS.map((p) => ({
             value: p.key,

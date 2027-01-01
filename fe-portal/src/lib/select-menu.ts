@@ -17,17 +17,6 @@ export interface SelectMenuOption {
 export const namedOptions = (rows: readonly { id: string; name: string }[]): SelectMenuOption[] =>
   rows.map((r) => ({ value: r.id, label: r.name }));
 
-/** A "Pay with" list: a package that cannot pay stays in it, greyed over its reason, so staff can say why. */
-export const payingPackageOptions = (
-  packages: readonly { id: string; label: string; disabled: boolean; note: string | null }[],
-): SelectMenuOption[] =>
-  packages.map((p) => ({
-    value: p.id,
-    label: p.label,
-    disabled: p.disabled,
-    detail: (p.disabled && p.note) || undefined,
-  }));
-
 /** From this many options a list is long enough to search. */
 export const SEARCH_FROM = 10;
 

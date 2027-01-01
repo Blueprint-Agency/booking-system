@@ -130,6 +130,7 @@ export function SelectMenu({
   const [active, setActive] = useState(-1);
   const [query, setQuery] = useState("");
   const [upward, setUpward] = useState(false);
+  const [searchName, setSearchName] = useState("Search");
   const [refused, setRefused] = useState(false);
   const typed = useRef({ text: "", at: 0 });
   /** True while the pointer, not the keyboard, moves the highlight: a hover must not scroll the list. */
@@ -144,7 +145,11 @@ export function SelectMenu({
   const missing = refused && required && !selected?.value;
 
   const openList = () => {
-    if (disabled) return;
+    const trigger = triggerRef.current;
+    if (disabled || !trigger) return;
+    // Safari does not focus a button that is pressed, and the keys are heard on it.
+    trigger.focus({ preventScroll: true });
+    setSearchName(["Search", ariaLabel ?? trigger.labels[0]?.textContent?.trim()].filter(Boolean).join(" "));
     byPointer.current = false;
     typed.current = { text: "", at: 0 };
     setQuery("");
@@ -165,6 +170,9 @@ export function SelectMenu({
     const field = fieldRef.current;
     const option = options[i];
     if (!field || !option || option.disabled || option.value === value) return;
+    setRefused(false);
+    // The value has left the list, so the field is empty already: writing "" to it is no event.
+    if (field.value === option.value) return onChange(option.value);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, option.value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
@@ -185,7 +193,8 @@ export function SelectMenu({
     if (popup.showPopover && !popup.matches(":popover-open")) popup.showPopover();
     popup.style.width = "";
     popup.style.maxWidth = "";
-    const natural = popup.offsetWidth;
+    // Rounded up: a fraction short, and the longest option wraps.
+    const natural = popup.offsetWidth + 1;
     // The class's limit is on what the options ask for; a wider trigger has a list as wide.
     popup.style.maxWidth = "none";
     let side: boolean | undefined;
@@ -381,7 +390,16 @@ export function SelectMenu({
         aria-describedby={[describedBy, missing && errorId].filter(Boolean).join(" ") || undefined}
         disabled={disabled}
         autoFocus={autoFocus}
-        onClick={() => (open ? close(true) : openList())}
+        onClick={(e) => {
+          // A press on its label comes here too, and a label only gives focus.
+          const pressed = (el?: HTMLElement) => {
+            const at = el?.getBoundingClientRect();
+            return at && e.clientX >= at.left && e.clientX <= at.right && e.clientY >= at.top && e.clientY <= at.bottom;
+          };
+          if (open) close(true);
+          else if (pressed(e.currentTarget.labels[0]) && !pressed(e.currentTarget)) e.currentTarget.focus();
+          else openList();
+        }}
         onKeyDown={onKeyDown}
         className={cn(
           "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-left text-ink",
@@ -475,7 +493,7 @@ export function SelectMenu({
                   aria-expanded="true"
                   aria-controls={listId}
                   aria-activedescendant={activeId}
-                  aria-label={ariaLabel ? `Search ${ariaLabel}` : "Search options"}
+                  aria-label={searchName}
                   placeholder="Search"
                   autoComplete="off"
                   autoCorrect="off"
