@@ -43,7 +43,7 @@ import {
 } from './part-payment'
 import { attachCheckoutSession, paymentsForPurchase, type PurchaseRow } from './purchases'
 import { heldPaymentsFor, lessParts, type HeldPayments } from './refunds'
-import { checkoutSessionParams, type CheckoutLine } from './checkout-session'
+import { requestCheckoutSession, type CheckoutLine } from './checkout-session'
 import { createSessionSurvivingStaleCustomer, providerCustomerFor } from './payment-customers'
 import { daysSilent, silenceNotice, silentCutoff } from './refund-notice'
 import { tenantTimezone } from '../tenants/tenants'
@@ -496,31 +496,27 @@ export async function resumePurchaseCheckout(args: {
   const session = await createSessionSurvivingStaleCustomer(
     { tenantId: args.tenantId, clientId: args.clientId, customerId },
     customer =>
-      stripe.checkout.sessions.create(
-        checkoutSessionParams(
-          {
-            tenantId: args.tenantId,
-            email: args.email,
-            lines,
-            // An open Purchase does not expire. A Hold that once capped this
-            // sale was Consumed by the first payment and the price locked with
-            // it, so there is nothing left for an expiry to protect.
-            expiresAt: null,
-            metadata: { ...metadata, purchase_id: purchase.id },
-            successUrl: `${clientUrl}/booking/confirmation?type=balance&session_id={CHECKOUT_SESSION_ID}`,
-            cancelUrl: `${clientUrl}/account?resumed=${purchase.id}`,
-            // Always a part-payment session, even when it settles the Balance:
-            // it is the second card on a split purchase either way, and
-            // cards-only is what makes it land while the member watches.
-            partPaymentCents: charge,
-            // The Customer, so the hosted page lists the cards this member
-            // already kept and the second instalment is a click rather than a
-            // card number. `saveCard` is their answer to our own box.
-            customerId: customer,
-            saveCard: args.saveCard,
-          },
-        ),
-      ),
+      requestCheckoutSession(stripe, {
+        tenantId: args.tenantId,
+        email: args.email,
+        lines,
+        // An open Purchase does not expire. A Hold that once capped this
+        // sale was Consumed by the first payment and the price locked with
+        // it, so there is nothing left for an expiry to protect.
+        expiresAt: null,
+        metadata: { ...metadata, purchase_id: purchase.id },
+        successUrl: `${clientUrl}/booking/confirmation?type=balance&session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${clientUrl}/account?resumed=${purchase.id}`,
+        // Always a part-payment session, even when it settles the Balance:
+        // it is the second card on a split purchase either way, and
+        // cards-only is what makes it land while the member watches.
+        partPaymentCents: charge,
+        // The Customer, so the hosted page lists the cards this member
+        // already kept and the second instalment is a click rather than a
+        // card number. `saveCard` is their answer to our own box.
+        customerId: customer,
+        saveCard: args.saveCard,
+      }),
   )
   await attachCheckoutSession(args.tenantId, purchase.id, session.id)
 
