@@ -55,7 +55,7 @@ export interface ListSession {
 /** Every row is a grid of the same template, so the columns line up however long a name is. */
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pl-4 pr-2",
-  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_84px_70px_118px] @[640px]:px-6",
+  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_92px_70px_118px] @[640px]:px-6",
   "@[930px]:grid-cols-[minmax(0,1.35fr)_96px_minmax(0,1.2fr)_96px_76px_124px_minmax(0,1fr)] @[930px]:gap-x-4",
 );
 /** Cells of their own only from the width named. */
@@ -313,7 +313,7 @@ export function ClientList({
             <thead role="rowgroup" className={cn(WIDE, "border-b border-border text-sm text-muted")}>
               <tr role="row" className={cn(COLUMNS, "min-h-[42px]")}>
                 {head("name", "Client")}
-                <Head>Code</Head>
+                <Head>Booking code</Head>
                 {head("package", "Package")}
                 {head("expires", "Expires")}
                 {head("left", "Left")}
@@ -378,7 +378,7 @@ function Head({
   onSort?: () => void;
 }) {
   return (
-    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 text-left font-normal", className)}>
+    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 whitespace-nowrap text-left font-normal", className)}>
       {onSort ? (
         <button
           type="button"

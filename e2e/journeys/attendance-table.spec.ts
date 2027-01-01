@@ -9,8 +9,8 @@ import { adminHeaders, holdAdminSession, staffHeaders, studio, studioTimezone } 
  * (be/src/test/booking-status.test.ts).
  */
 
-/** The widths it is used at, a phone's first. */
-const WIDTHS = [360, 390, 768, 1024, 1280, 1440, 1600]
+/** The widths it is used at, a phone's first. At 690 the list is as narrow as it is with columns. */
+const WIDTHS = [360, 390, 690, 768, 1024, 1280, 1440, 1600]
 
 /** One sign-in for the whole file: sign-ins are limited over every journey in the run. */
 let admin!: Record<string, string>
@@ -203,12 +203,14 @@ test('CHK-92 the list has seven columns on a desktop and two lines a client on a
   const heads = page.getByRole('columnheader').locator('visible=true')
   for (const width of [1440, 1600]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(heads).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+    await expect(heads).toHaveText(['Client', 'Booking code','Package', 'Expires', 'Left', 'Status', 'Updated'])
     const heights = await rows(page).evaluateAll(all => all.map(r => r.getBoundingClientRect().height))
     expect(Math.max(...heights), `${width}px`).toBeLessThan(64)
   }
   await page.setViewportSize({ width: 1024, height: 768 })
-  await expect(heads).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status'])
+  await expect(heads).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status'])
+  // Always with its year.
+  await expect(rowOf(page, 'Cleo Marsh').getByRole('cell').nth(3)).toHaveText(/^\d{1,2} \w{3} \d{4}$/)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(heads).toHaveCount(0)
@@ -499,7 +501,7 @@ test('CHK-97 an instructor has the same list and pages without a client’s emai
   await openClassPage(page, 'instructor')
   await expectNothingCutOff(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
   await page.getByRole('tab', { name: 'Details' }).click()
   await expect(page.getByText('Accepts', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
