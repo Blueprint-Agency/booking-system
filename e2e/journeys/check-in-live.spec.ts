@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { signInMember, signInStaff, studio } from '../src/studio'
+import { adminHeaders, holdAdminSession, signInMember, studio } from '../src/studio'
 
 /**
  * The member's phone and the desk show a scan's result at once. Two browsers:
@@ -7,6 +7,21 @@ import { signInMember, signInStaff, studio } from '../src/studio'
  * camera cannot be pointed at a headless browser; the backend suite covers the
  * scan by token). Neither page is reloaded.
  */
+
+/**
+ * One sign-in for the whole file, and not through the portal's form: its email
+ * step is limited per email over every journey in the run.
+ */
+let admin: Record<string, string>
+
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext()
+  try {
+    admin = await adminHeaders(request)
+  } finally {
+    await request.dispose()
+  }
+})
 
 async function memberPhone(browser: Browser, member: { token: string }, path: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -32,11 +47,9 @@ async function memberPhone(browser: Browser, member: { token: string }, path: st
 }
 
 async function desk(browser: Browser): Promise<Page> {
-  const { urls, staff } = studio()
   const page = await browser.newPage()
-  await signInStaff(page, staff.admin)
-  await page.waitForURL(/\/admin/)
-  await page.goto(`${urls.portal}/admin/check-in`)
+  await holdAdminSession(page, admin)
+  await page.goto(`${studio().urls.portal}/admin/check-in`)
   return page
 }
 
