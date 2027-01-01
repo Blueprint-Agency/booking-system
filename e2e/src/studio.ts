@@ -209,12 +209,8 @@ export async function completeMemberLogin(page: Page, member: { email: string })
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
 
-/**
- * Switch one of the studio's feature flags as its admin would, through the
- * running backend's own route. Not written by the studio command: the backend
- * caches flags per process, so a row written elsewhere would not reach it.
- */
-export async function setStudioFlag(request: APIRequestContext, key: string, enabled: boolean): Promise<void> {
+/** The headers of a call the studio's admin makes to the backend, signed in for it. */
+export async function adminHeaders(request: APIRequestContext): Promise<Record<string, string>> {
   const { slug, urls, staff } = studio()
   const headers = { Origin: urls.portal, 'X-Tenant-Slug': slug }
   const signedIn = await request.post(`${urls.api}/auth/staff/sign-in/email`, {
@@ -224,8 +220,34 @@ export async function setStudioFlag(request: APIRequestContext, key: string, ena
   if (!signedIn.ok()) throw new Error(`admin sign-in refused (${signedIn.status()}): ${await signedIn.text()}`)
   const token = signedIn.headers()['set-auth-token']
   if (!token) throw new Error('admin sign-in returned no session token')
-  const switched = await request.patch(`${urls.api}/portal/admin/feature-flags/${key}`, {
-    headers: { ...headers, Authorization: `Bearer ${token}` },
+  return { ...headers, Authorization: `Bearer ${token}` }
+}
+
+/**
+ * Open the portal as the admin of those headers: their session in this
+ * hostname's own storage (fe-portal/src/lib/portal-auth.ts). For a journey that
+ * is not about signing in: the form is rate limited per email, over every
+ * journey in the run. Call before the first page.
+ */
+export async function holdAdminSession(page: Page, headers: Record<string, string>): Promise<void> {
+  const { portal } = studio().urls
+  await ownAddress(page)
+  await page.addInitScript(
+    ([origin, token]) => {
+      if (window.location.origin === origin) window.localStorage.setItem('rt.staff.session', token)
+    },
+    [portal, headers.Authorization!.replace('Bearer ', '')] as const,
+  )
+}
+
+/**
+ * Switch one of the studio's feature flags as its admin would, through the
+ * running backend's own route. Not written by the studio command: the backend
+ * caches flags per process, so a row written elsewhere would not reach it.
+ */
+export async function setStudioFlag(request: APIRequestContext, key: string, enabled: boolean): Promise<void> {
+  const switched = await request.patch(`${studio().urls.api}/portal/admin/feature-flags/${key}`, {
+    headers: await adminHeaders(request),
     data: { enabled },
   })
   if (!switched.ok()) throw new Error(`switching ${key} refused (${switched.status()}): ${await switched.text()}`)

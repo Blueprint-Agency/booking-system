@@ -88,8 +88,9 @@ test('LOC-20 when the admin locations read fails, Manage locations says so and o
 
     // The switcher still names the location: choosing a workspace needs only names.
     await page.getByRole('button', { name: new RegExp(site.locationName) }).first().click()
-    // The trigger and the one list entry both carry the name.
-    await expect(page.getByRole('button', { name: site.locationName, exact: true })).toHaveCount(2)
+    // The trigger ("Location: …") and the one list entry both carry the name.
+    await expect(page.getByRole('button', { name: `Location: ${site.locationName}`, exact: true })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: site.locationName, exact: true })).toHaveCount(1)
     await page.getByRole('button', { name: 'Manage locations' }).click()
 
     const manage = page.getByRole('dialog').filter({ hasText: 'Manage locations' })
