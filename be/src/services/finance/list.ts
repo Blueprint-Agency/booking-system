@@ -626,7 +626,10 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   //
   // A Merch Order takes no Promo Code and has no Location — one shelf, both
   // studios hand it over — so its List Price is what was paid, its discount is
-  // always zero, and it reports as Unattributed.
+  // zero, and it reports as Unattributed. One staff sold is the exception: they
+  // typed its price or gave it, so its Purchase, which has the order's own id
+  // (`catalog/merch-staff-sale.ts`), says the List Price and whether it was a
+  // gift. Read off the lines and the total, which outlive a deleted member.
   const merchRows = await db
     .select({
       id: merchOrders.id,
@@ -635,9 +638,13 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       amountSgd: merchOrders.amountSgd,
       clientName: clients.name,
       paymentIntentId: merchOrders.stripePaymentIntentId,
+      staffSaleId: purchases.id,
+      listPriceSgd: sql<string>`coalesce(${purchases.lines}->0->>'listPriceSgd', ${merchOrders.amountSgd}::text)`,
+      gift: sql<boolean>`coalesce(${purchases.totalSgd} = 0, false)`,
     })
     .from(merchOrders)
     .leftJoin(clients, eq(clients.id, merchOrders.clientId))
+    .leftJoin(purchases, and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, merchOrders.id)))
     .where(and(eq(merchOrders.tenantId, tenantId), ...within(merchOrders.createdAt, filter)))
 
   // -- refunds ----------------------------------------------------------------
@@ -752,7 +759,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     // A Merch Order names its payment, and no Purchase.
     intents: merchRows.map(r => r.paymentIntentId),
   })
-  /** A free package's or workshop place's method: Gift where staff added it as a sale, none on one from before that, or imported. */
+  /** A free package's, workshop place's or Merch's method: Gift where staff added it as a sale, none on one from before that, or imported. */
   const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
 
   // Which Entity each corporate sale and each Refund belongs to: neither row has
@@ -934,11 +941,13 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       // The title frozen on the order, not the catalogue's current one.
       variant: r.title,
       party: r.clientName,
-      listPriceSgd: r.amountSgd,
+      listPriceSgd: r.listPriceSgd,
       paidSgd: r.amountSgd,
-      refunded: isRefunded(r.paymentIntentId),
+      // A gift taken back has no payment to read it off.
+      refunded: isRefunded(r.paymentIntentId) || purchaseRefunded(r.staffSaleId),
+      complimentary: r.gift,
       // A free item never reached the provider, and has no intent to look up.
-      methods: paidWith.forIntent(r.paymentIntentId),
+      methods: r.gift ? givenWith(r.staffSaleId) : paidWith.forIntent(r.paymentIntentId),
     })
   }
 

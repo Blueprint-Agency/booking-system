@@ -47,23 +47,50 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
   await holdAdminSession(page, headers)
   await page.goto(`${urls.portal}/admin/customers?q=${encodeURIComponent(members.newcomer.email)}`)
   await page.getByRole('link').filter({ hasText: members.newcomer.email }).first().click()
-  await page.getByRole('button', { name: 'Add package', exact: true }).click()
+  await page.getByRole('button', { name: 'Add sale', exact: true }).click()
 
-  const dialog = page.getByRole('dialog', { name: /^Add a package/ })
+  const dialog = page.getByRole('dialog', { name: /^Add a sale/ })
   const question = page.getByRole('dialog', { name: 'Discard changes?' })
-  const packages = dialog.getByLabel('Package', { exact: true })
+  const packages = dialog.getByLabel('Item', { exact: true })
   const list = page.getByRole('listbox')
-  const search = page.getByRole('combobox', { name: 'Search Package' })
+  const search = page.getByRole('combobox', { name: 'Search Item' })
   await expect(packages).toBeEnabled()
 
   await test.step('grouped, each with its price', async () => {
     await packages.focus()
     await page.keyboard.press('Enter')
+    const groups = ['Class packages', 'Private training', 'Merch', 'Workshops & retreats']
+    for (const [at, name] of groups.entries()) await expect(list.getByRole('group').nth(at)).toHaveAccessibleName(name)
     const classes = list.getByRole('group', { name: 'Class packages' })
     await expect(classes.getByRole('option', { name: catalogue.packageName })).toContainText('S$')
     await expect(
       list.getByRole('group', { name: 'Private training' }).getByRole('option', { name: catalogue.ptPackageName }),
     ).toContainText('S$')
+    await expect(
+      list.getByRole('group', { name: 'Merch' }).getByRole('option', { name: catalogue.merchName }),
+    ).toContainText('S$')
+  })
+
+  await test.step('scrolled, a group’s heading stays over it and the keyboard’s row is never under it', async () => {
+    // Short enough that the list scrolls, whatever the studio sells.
+    await list.evaluate(el => (el.parentElement!.style.maxHeight = '180px'))
+    await page.keyboard.press('PageDown')
+    const rows = await list.getByRole('option').count()
+    for (let n = 0; n < rows; n++) {
+      await page.keyboard.press('ArrowUp')
+      const hidden = await list.evaluate(el => {
+        const row = document.getElementById(document.activeElement!.getAttribute('aria-activedescendant')!)!
+        const heading = document.getElementById(row.closest('[role="group"]')!.getAttribute('aria-labelledby')!)!
+        const [box, at, head] = [el, row, heading].map(e => e.getBoundingClientRect())
+        return {
+          // Half a pixel for rounding.
+          headingGone: head!.top < box!.top - 0.5,
+          rowUnderHeading: at!.top < head!.bottom - 0.5,
+          rowBelowList: at!.bottom > box!.bottom + 0.5,
+        }
+      })
+      expect(hidden).toEqual({ headingGone: false, rowUnderHeading: false, rowBelowList: false })
+    }
   })
 
   await test.step('a search that finds nothing says so', async () => {
@@ -84,7 +111,7 @@ test('ADM-21 the packages to sell are grouped, priced and searched by keyboard; 
   })
 
   await test.step('searched and chosen from the keyboard, it fills in the price, and closing then asks', async () => {
-    await page.getByRole('button', { name: 'Add package', exact: true }).click()
+    await page.getByRole('button', { name: 'Add sale', exact: true }).click()
     await expect(packages).toBeEnabled()
     await packages.focus()
     await page.keyboard.press('ArrowDown')
