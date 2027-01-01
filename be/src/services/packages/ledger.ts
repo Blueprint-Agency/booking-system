@@ -79,6 +79,8 @@ interface CreditMovementInput {
   bookingId?: string | null
   /** Staff actor, when one initiated it (admin cancel). */
   actedByStaffId?: string | null
+  /** What a staff member wrote about it, kept on the Credit movement. Staff-only: never sent to the member. */
+  note?: string | null
   /**
    * Write the `manual_adjustments` audit row. Default true.
    *
@@ -186,6 +188,7 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
     balanceAfter: result.remaining,
     actor: input.actor,
     actedByStaffId: input.actedByStaffId ?? null,
+    note: input.note ?? null,
   })
 
   if (input.audit !== false) {
@@ -382,6 +385,26 @@ export async function keepCredit(
   if (await isVoided(tx, m.tenantId, m.clientPackageId)) return false
   await recordMovement(tx, { ...m, cause: 'kept' })
   return true
+}
+
+/**
+ * Whether a forfeit (`kept` or `no_show`) still holds its credit. The forfeit
+ * stays in the history for good, so one whose credit went back to the same
+ * package afterwards is told by the later return beside it: a No-show booking
+ * moved to another package (`services/bookings/package-change.ts`) forfeits
+ * that one's credit, and this one's no longer. `m` is the name
+ * `credit_movements` goes by in the query, never user input.
+ */
+export const forfeitStandsSql = (m: string) => {
+  const movement = sql.raw(m)
+  return sql<boolean>`not exists (
+    select 1 from ${creditMovements} back
+    where back.tenant_id = ${movement}.tenant_id
+      and back.client_package_id = ${movement}.client_package_id
+      and back.booking_id = ${movement}.booking_id
+      and back.cause = 'returned'
+      and back.created_at > ${movement}.created_at
+  )`
 }
 
 /**

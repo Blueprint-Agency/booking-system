@@ -382,6 +382,13 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'PUT /api/v1/portal/admin/schedule/series/:id/package-rule': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/schedule/series/:id/end': { gate: STUDIO_ADMIN },
 
+  // One booking: cancel, no-show, and which package pays for it, which is the Admin's alone.
+  'POST /api/v1/portal/admin/bookings/:id/cancel': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/no-show': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/package-options': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
+
   // The Admin's private session (PT Request) surface.
   'GET /api/v1/portal/admin/pt-sessions': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/pt-sessions/seat-candidates': { gate: STUDIO_ADMIN },
@@ -428,7 +435,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
 const UNDER_THE_MATRIX =
-  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {

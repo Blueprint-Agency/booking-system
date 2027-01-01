@@ -9,7 +9,8 @@ import type { Tx } from '../schedule/roster'
  * class or session before its booking, each kind in id order. A member's cancel
  * of one of them takes the package last, so a pass that holds their package
  * from its first cancel on (a Refund's Void, a Complimentary Package's Remove)
- * takes this before it.
+ * takes this before it. A Package change holds its one booking through it too
+ * (`./package-change.ts`), before both packages.
  *
  * `tx` is the handle of the attempt `retryingTransaction` passes in. Postgres
  * can abort one of these locks to break a deadlock, and an abort met on the
