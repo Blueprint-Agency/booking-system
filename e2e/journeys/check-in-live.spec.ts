@@ -10,6 +10,22 @@ import { signInMember, signInStaff, studio } from '../src/studio'
 
 async function memberPhone(browser: Browser, member: { token: string }, path: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  // The holder may have an approved private session still to be celebrated, and
+  // that sheet takes every tap (as member-read-failures.spec.ts sets it aside).
+  // Answered for this page only: nothing is marked seen on the server.
+  await page.route(
+    url => url.pathname.endsWith('/me/approvals'),
+    route => {
+      const request = route.request()
+      if (request.method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': request.headers().origin ?? '*', vary: 'Origin' },
+        body: JSON.stringify({ approvals: [] }),
+      })
+    },
+  )
   await signInMember(page, member)
   await page.goto(`${studio().urls.client}${path}`)
   return page
