@@ -26,7 +26,7 @@ export interface ClassMemberMatch extends FoundMember {
   /** The Default payer; null when nothing can pay. */
   package: MemberPackageForClass | null
   /** How many packages could pay, the Default payer included. */
-  eligible: number
+  eligibleCount: number
   /**
    * Why nothing can pay; null when something can. A booking answers
    * `insufficient_credits` for a member with no package to read: here that is
@@ -74,7 +74,7 @@ export async function searchMembersForClass(
         // Tested in the order a booking tests them.
         onClass: states.includes('confirmed') ? 'booked' : states.includes('no_show') ? 'no_show' : null,
         package: packages.find(p => p.id === defaultPayerId) ?? null,
-        eligible: packages.filter(p => p.eligible).length,
+        eligibleCount: packages.filter(p => p.eligible).length,
         reason: packages.length > 0 ? refusal : holdsAny ? 'no_package_for_class' : 'no_package',
       }
     }),

@@ -217,7 +217,7 @@ export function AddMember({
     else await book(member);
   }
 
-  async function book(member: ClassMemberMatch,overbook = false, packageId: string | null = null) {
+  async function book(member: ClassMemberMatch, overbook = false, packageId: string | null = null) {
     if (!api || busyId) return;
     setBusyId(member.id);
     setRefusal(null);
@@ -310,6 +310,8 @@ export function AddMember({
               setSearchFailed(false);
               setMatches([]);
               setChoosing(null);
+              // From the first letter and not the request a moment later, or the gap reads as no matches.
+              setSearching(e.target.value.trim().length >= 2);
             }}
             className="h-[44px] pl-9 lg:h-10"
             autoComplete="off"
@@ -390,7 +392,7 @@ export function AddMember({
           what="the member search"
           sentence="Couldn't search members."
           onRetry={() => setSearchAttempt((n) => n + 1)}
-          className="mt-2"
+          className="mt-2 max-lg:[&_button]:min-h-[44px]"
         />
       )}
       {shown.length > 0 && (

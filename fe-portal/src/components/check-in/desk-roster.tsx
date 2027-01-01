@@ -69,9 +69,9 @@ export function DeskRoster({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<RosterFilter>("all");
   /**
-   * Rows that stay listed until the filter is picked again, though they no
-   * longer match it: a row that left as it was tapped would put the next
-   * member's button under the finger, and its own undo out of reach.
+   * Rows marked here, which stay listed until the filter is picked again though
+   * they no longer match it: a row that left as it was tapped would put the
+   * next member's button under the finger, and its own undo out of reach.
    */
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
 
@@ -83,7 +83,7 @@ export function DeskRoster({
 
   function pickFilter(next: RosterFilter) {
     setFilter(next);
-    setHeld(new Set(rows.filter((r) => rosterFilterMatches(r, next)).map((r) => r.booking_id)));
+    setHeld(new Set());
   }
   const hold = (row: CheckInRosterRow) => setHeld((prev) => new Set(prev).add(row.booking_id));
 

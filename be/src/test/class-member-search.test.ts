@@ -373,6 +373,15 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
     assert.equal((await found(one, classId, `zq${run}son`)).more, false)
   })
 
+  test('CUS-51 a term is matched as it is typed: an underscore or a percent sign is not a wildcard', async () => {
+    const byEmail = await member(one, 'Plain Underscore', { email: fixtures.at(`wi_ld${run}`) })
+    await member(one, `Wixld${run} Tan`)
+    const classId = await addClass(one)
+    const { members: rows } = await found(one, classId, `wi_ld${run}`)
+    assert.deepEqual(rows.map(r => [r.id, r.matched_by]), [[byEmail, 'email']])
+    assert.deepEqual((await found(one, classId, `wi%${run}`)).members, [])
+  })
+
   test('CUS-52 no response carries an email, and an Instructor’s no phone, though both still find the member', async () => {
     const email = fixtures.at(`hidden-${run}`)
     const clientId = await member(one, `Plain Name`, { email, phone: '+65 8765 4321' })

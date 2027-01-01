@@ -6,7 +6,8 @@
 //
 // Sized by the list it sits in (an `@container`), not the screen: on a tablet
 // the desk's roster shares the width with the class list. Under 560px it is the
-// name over one line; from 560px columns, the same on every row so the eye runs
+// name over one line, with the code and the email icon from 400px (wider than
+// any phone upright); from 560px columns, the same on every row so the eye runs
 // down them; from 800px the phone number in full.
 
 import type { ReactNode } from "react";
@@ -73,7 +74,7 @@ export function RosterMemberDetails({
               {m.promoted && <Tag>Promoted from waitlist</Tag>}
               {seat && <Tag tone={m.seat === "overbook" ? "warning" : "neutral"}>{seat}</Tag>}
             </div>
-            <div className={cn("whitespace-nowrap font-mono text-xs text-muted", profile && "hidden @[560px]:block")}>
+            <div className={cn("whitespace-nowrap font-mono text-xs text-muted", profile && "hidden @[400px]:block")}>
               {m.code}
             </div>
           </div>
@@ -98,7 +99,7 @@ function Name({ name, profile }: { name: string; profile: ProfileLink | null }) 
   const text = "line-clamp-2 min-w-0 break-words text-[15px] font-semibold leading-snug text-ink";
   if (!profile) return <span className={text}>{name}</span>;
   const link =
-    "group relative min-w-0 rounded-sm after:absolute after:inset-x-0 after:-inset-y-[13px]focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:after:inset-y-0";
+    "group relative min-w-0 rounded-sm after:absolute after:inset-x-0 after:-inset-y-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:after:inset-y-0";
   const words = <span className={cn(text, "group-hover:text-accent group-hover:underline")}>{name}</span>;
   if (!profile.newTab) {
     return (
@@ -127,7 +128,7 @@ function PackageText({ member: m }: { member: RosterMember }) {
   if (m.pkg === undefined) return <div className="hidden flex-[1.2] @[560px]:block" />;
   const { name, detail, short } = rosterPackageText(timezone, m.source, m.pkg, { coveredBy: m.coveredBy });
   return (
-    <div className="min-w-0 text-sm @[560px]:flex-[1.2]"data-testid="roster-member-details">
+    <div className="min-w-0 text-sm @[560px]:flex-[1.2]" data-testid="roster-member-details">
       <RosterLineText line={short} className="@[560px]:hidden" />
       <div className="hidden @[560px]:block">
         <div className="break-words text-ink">{name}</div>
@@ -168,7 +169,7 @@ function Contact({ name, contact: { phone, email } }: { name: string; contact: R
           href={`mailto:${email}`}
           aria-label={`Email ${name}`}
           title={email}
-          className={cn(CONTACT_LINK, "ml-auto hidden @[560px]:flex")}
+          className={cn(CONTACT_LINK, "ml-auto hidden @[400px]:flex")}
         >
           <Mail aria-hidden className="h-[18px] w-[18px]" />
         </a>

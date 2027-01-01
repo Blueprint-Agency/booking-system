@@ -271,9 +271,9 @@ function matchesTerm(term: string): SQL {
 }
 
 /**
- * Members matching `q` by name, email or phone, for the session page's Add
- * member search (spec-waitlist.md §10). A handful of rows and nothing but the
- * row: no trial facts, no paging. Blocked (soft-deleted) members are left out,
+ * Members matching `q` by name, email or phone, for seating one on a private
+ * session (a class's Add member searches with `findMembers`). A handful of rows
+ * and nothing but the row: no trial facts, no paging. Blocked (soft-deleted) members are left out,
  * since they can't be booked.
  */
 export async function searchClients(tenantId: string, q: string, limit = 10): Promise<ClientRow[]> {
@@ -303,14 +303,17 @@ export async function findMembers(
   limit = 10,
 ): Promise<{ members: FoundMember[]; more: boolean }> {
   const term = q.trim()
-  const wordStart = `% ${term}%`
+  // As typed: a `_` in an email is not a wildcard that puts a name first.
+  const literal = term.replace(/[\\%_]/g, '\\$&')
+  const anywhere = `%${literal}%`
+  const wordStart = `% ${literal}%`
   const words = sql`' ' || translate(${clients.name}, '-''’./(', '      ')`
   const rank = sql<number>`case
     when (' ' || ${clients.name}) ilike ${wordStart} or (${words}) ilike ${wordStart} then 0
-    when ${clients.name} ilike ${`%${term}%`} then 1
+    when ${clients.name} ilike ${anywhere} then 1
     else 2
   end`.mapWith(Number)
-  const byPhone = or(ilike(clients.phone, `%${term}%`), phoneMatches(term))!
+  const byPhone = or(ilike(clients.phone, anywhere), phoneMatches(term))!
   const found = await db
     .select({
       id: clients.id,
@@ -321,7 +324,13 @@ export async function findMembers(
       byPhone: sql<boolean>`coalesce(${byPhone}, false)`.mapWith(Boolean),
     })
     .from(clients)
-    .where(and(eq(clients.tenantId, tenantId), isNull(clients.deletedAt), matchesTerm(term)))
+    .where(
+      and(
+        eq(clients.tenantId, tenantId),
+        isNull(clients.deletedAt),
+        or(ilike(clients.name, anywhere), ilike(clients.email, anywhere), byPhone),
+      ),
+    )
     .orderBy(asc(rank), asc(sql`lower(${clients.name})`), asc(clients.id))
     .limit(limit + 1)
   return {

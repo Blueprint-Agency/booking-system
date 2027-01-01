@@ -251,7 +251,10 @@ export function memberSearchNotice(s: {
   return s.searching ? "searching" : "none";
 }
 
-/** Members matching `q`, for Add member. Each role searches through its own surface. */
+/**
+ * Members matching `q`, to seat on a private session. Each role searches through
+ * its own surface. A class's Add member has its own search (`./member-search`).
+ */
 export async function searchMembers(api: Api, role: StaffRole, q: string): Promise<MemberMatch[]> {
   if (role === "admin") {
     const res = await api.get<{ clients: MemberMatch[] }>("/portal/admin/clients", {

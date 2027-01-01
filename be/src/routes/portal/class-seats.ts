@@ -72,7 +72,7 @@ export function classMembersJson(res: { members: ClassMemberMatch[]; more: boole
       on_class: m.onClass,
       // What would pay if nobody picks, and how many could.
       package: m.package && serializeMemberPackageForClass(m.package),
-      eligible_packages: m.eligible,
+      eligible_packages: m.eligibleCount,
       reason: m.reason,
     })),
     more: res.more,
