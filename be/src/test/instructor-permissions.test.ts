@@ -787,6 +787,28 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
     await worksTheRoster(studio, admin, tara)
   })
 
+  test('BKG-60 on a class that has ended, an Instructor with Manage rosters off still adds nobody', async () => {
+    const studio = await freshStudio()
+    const admin = await adminAt(studio)
+    const tara = await inviteInstructor(studio, admin, 'tara')
+    const { classId, packageId } = await rosterClass(studio, admin, tara)
+    const walkIn = await memberOf(studio, packageId)
+    const startsAt = new Date(Date.now() - 3 * HOUR)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+    const act = rosterActions(tara, classId)
+
+    await json(await setPermissions(admin, tara.id, ['schedule_classes', 'take_pt_bookings']), 200)
+    await refused(await act.packages(walkIn), 'manage_rosters')
+    await refused(await act.book(walkIn), 'manage_rosters')
+
+    await json(await setPermissions(admin, tara.id, ['manage_rosters']), 200)
+    await json(await act.packages(walkIn), 200)
+    await json(await act.book(walkIn), 201)
+  })
+
   test('STF-40 with Manage rosters off, search, book, waitlist join, promote, remove and booking cancel are refused 403 forbidden_permission and change nothing; the roster, the waitlist read and check-in stay; the admin mounts answer; back on, they work again', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)

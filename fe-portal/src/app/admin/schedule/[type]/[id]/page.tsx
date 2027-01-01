@@ -23,7 +23,7 @@ import {
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { payProblem, rosterEdit } from "@/lib/pay";
 import { PayInput } from "@/components/schedule/pay-input";
-import { bookingsToCancel } from "@/lib/class-seats";
+import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -212,7 +212,7 @@ function ClassDetail({ id }: { id: string }) {
         attendees={data.attendees ?? []}
         cancelledBookings={data.cancelled_bookings ?? []}
         cancelled={data.lifecycle === "cancelled"}
-        canAdd={state === "scheduled"}
+        canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
         canCancel
         onChanged={changed}
       />

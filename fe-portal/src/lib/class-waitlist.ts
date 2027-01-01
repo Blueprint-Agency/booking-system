@@ -118,10 +118,15 @@ export type StaffBookingPrompt =
  * A refused staff booking, as the Add member prompt asks it (§7). A full class
  * whose line is open offers the waitlist: an admin is asked "Overbook, or add
  * to the waitlist?", an instructor "Add to the waitlist?". A closed line leaves
- * the plain full-class question.
+ * the plain full-class question, as it always is once the class has `started`.
  */
-export function staffBookingPrompt(err: unknown, role: StaffRole, timezone: string): StaffBookingPrompt {
-  const refusal = staffBookingRefusal(err, role, timezone);
+export function staffBookingPrompt(
+  err: unknown,
+  role: StaffRole,
+  timezone: string,
+  when: { started?: boolean } = {},
+): StaffBookingPrompt {
+  const refusal = staffBookingRefusal(err, role, timezone, when);
   if (refusal.kind !== "full") return refusal;
   const open = err instanceof ApiError && (err.body as { waitlist_open?: boolean } | null)?.waitlist_open === true;
   if (!open) return { ...refusal, canWaitlist: false };

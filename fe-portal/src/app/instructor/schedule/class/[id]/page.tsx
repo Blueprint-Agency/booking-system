@@ -15,7 +15,7 @@ import {
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
-import { bookingsToCancel } from "@/lib/class-seats";
+import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
 import { useClassDetail } from "@/lib/use-class-detail";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
@@ -41,7 +41,8 @@ function classError(err: unknown): string {
  * An instructor's own class (spec-waitlist.md §10), drawn as the Admin's class
  * page is: its details, the seats, the roster with each member's seat and
  * check-in, Add member into a free online seat, else a buffer seat (or the
- * waitlist), and the Waitlist panel. Without Manage rosters the roster and the
+ * waitlist) before, during or after the class, and the Waitlist panel. Without
+ * Manage rosters the roster and the
  * line stay; Add member, Cancel and the line's actions go. With Schedule
  * classes they may cancel the class. No pay and no editing — those are the
  * admin's.
@@ -141,7 +142,7 @@ function ClassPage({ data, onChanged }: { data: InstructorClassDetail; onChanged
         attendees={data.attendees}
         cancelledBookings={data.cancelled_bookings}
         cancelled={data.lifecycle === "cancelled"}
-        canAdd={managesRosters && state === "scheduled"}
+        canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
         canCancel={managesRosters}
         onChanged={onChanged}
       />

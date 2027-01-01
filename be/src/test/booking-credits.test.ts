@@ -415,6 +415,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     const staff = sql`SELECT id FROM staff_users WHERE email LIKE ${ours}`
     const workshops = sql`SELECT id FROM workshops WHERE name = ${WORKSHOP_NAME}`
     await harness.db.execute(sql`DELETE FROM audit_log WHERE actor_staff_id IN (${staff})`)
+    await harness.db.execute(sql`DELETE FROM check_ins WHERE booking_id IN (SELECT id FROM bookings WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM cancellations WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM manual_adjustments WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM pt_session_clients WHERE client_id IN (${clients})`)
@@ -854,22 +855,123 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await assertLedger(bundle)
   })
 
-  test('BKG-53 staff adding a walk-in to a class that has started or ended are refused as the member would be, and nothing is debited', async () => {
+  /** Add member, from the class page or the check-in desk. */
+  const staffBook = (audience: 'admin' | 'instructor', as: Staff, classId: string, who: Member, body: Record<string, unknown> = {}) =>
+    harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/bookings`, {
+      method: 'POST',
+      headers: { ...as.headers, ...json },
+      body: JSON.stringify({ client_id: who.clientId, ...body }),
+    })
+
+  const confirmationsTo = (name: string) =>
+    harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(
+        and(
+          eq(schema.emailLog.recipientEmail, emailFor(`${name}-${one.slug}`)),
+          eq(schema.emailLog.templateSlug, 'class_booking_confirmed'),
+        ),
+      )
+
+  test('BKG-53 an Admin or its Instructor adds a walk-in to a class that is running, ended or weeks past: debited as any booking, not checked in, and not emailed', async () => {
     const wes = await member(one, 'wes-walkin')
-    const bundle = await give(one, wes, 'credit_bundle', { credits: 5 })
-    for (const startsIn of [-10 * 60 * 1000, -2 * HOUR]) {
+    const bundle = await give(one, wes, 'credit_bundle', { credits: 10 })
+    let left = 10
+    for (const [audience, as, startsIn] of [
+      ['admin', one.admin, -10 * 60 * 1000],
+      ['instructor', one.instructor, -2 * HOUR],
+      ['admin', one.admin, -4 * HOUR],
+      ['instructor', one.instructor, -40 * DAY],
+    ] as const) {
       const classId = await addClass(one, { startsIn, capacityBuffer: 2 })
-      for (const [audience, as] of [['admin', one.admin], ['instructor', one.instructor]] as const) {
-        const res = await harness.app.request(`/api/v1/portal/${audience}/schedule/classes/${classId}/bookings`, {
-          method: 'POST',
-          headers: { ...as.headers, ...json },
-          body: JSON.stringify({ client_id: wes.clientId }),
-        })
-        await expectStatus(res, 400, 'class_already_started')
-      }
-      assert.equal((await bookingsOf(wes, classId)).length, 0)
+      const res = await expectStatus(await staffBook(audience, as, classId, wes), 201)
+      assert.equal(res.seat, 'online')
+
+      const row = await bookingRow(res.booking_id as string)
+      assert.equal(row.state, 'confirmed')
+      assert.equal(row.checkInState, 'pending', 'adding them does not check them in')
+      assert.equal(row.clientPackageId, bundle)
+      assert.equal(row.creditsOrSessionsUsed, 1)
+      assert.equal(await balanceOf(bundle), --left)
+
+      await expectStatus(await staffBook(audience, as, classId, wes), 409, 'already_booked')
+      // The desk then marks them, on whatever day the class was.
+      const marked = await harness.app.request(`/api/v1/portal/${audience}/check-in/manual`, {
+        method: 'POST',
+        headers: { ...as.headers, ...json },
+        body: JSON.stringify({ booking_id: res.booking_id, attended: true }),
+      })
+      await expectStatus(marked, 200)
+      assert.equal((await bookingRow(res.booking_id as string)).checkInState, 'attended')
     }
+    assert.equal(await balanceOf(bundle), left)
+    await assertLedger(bundle)
+    assert.equal((await confirmationsTo('wes-walkin')).length, 0, 'no "you’re booked" for a class that has started')
+
+    // The same booking on a class still to come is emailed, as ever.
+    await expectStatus(await staffBook('admin', one.admin, await addClass(one), wes), 201)
+    assert.equal((await confirmationsTo('wes-walkin')).length, 1)
+  })
+
+  test('BKG-57 a past class still refuses staff when it was cancelled, is another instructor’s, or overlaps what the member holds', async () => {
+    const pam = await member(one, 'pam-past')
+    const bundle = await give(one, pam, 'credit_bundle', { credits: 5 })
+
+    const cancelled = await addClass(one, { startsIn: -2 * HOUR })
+    await harness.db.update(schema.classes).set({ lifecycle: 'cancelled', cancelledAt: new Date() }).where(eq(schema.classes.id, cancelled))
+    await expectStatus(await staffBook('admin', one.admin, cancelled, pam), 404, 'class_not_found')
+    await expectStatus(await staffBook('instructor', one.instructor, cancelled, pam), 404, 'class_not_found')
+
+    const theirs = await addClass(one, { startsIn: -5 * HOUR })
+    const colleague = await staffAt(one, 'colleague', 'instructor')
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: colleague.id })
+    await harness.db.update(schema.classes).set({ mainInstructorId: colleague.id }).where(eq(schema.classes.id, theirs))
+    await expectStatus(await staffBook('instructor', one.instructor, theirs, pam), 403, 'not_your_session')
     assert.equal(await balanceOf(bundle), 5)
+
+    await expectStatus(await staffBook('admin', one.admin, theirs, pam), 201)
+    const overlapping = await addClass(one, { startsIn: -5 * HOUR })
+    await expectStatus(await staffBook('admin', one.admin, overlapping, pam), 409, 'time_clash')
+    await expectStatus(await staffBook('admin', one.admin, overlapping, pam, { allow_clash: true }), 201)
+    assert.equal(await balanceOf(bundle), 3)
+    await assertLedger(bundle)
+  })
+
+  test('BKG-62 a member marked a no-show is not added and charged a second time: staff undo the no-show instead', async () => {
+    const nia = await member(one, 'nia-late')
+    const bundle = await give(one, nia, 'credit_bundle', { credits: 5 })
+    const classId = await addClass(one, { startsIn: -30 * 60 * 1000 })
+    const added = await expectStatus(await staffBook('instructor', one.instructor, classId, nia), 201)
+    await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/bookings/${added.booking_id}/no-show`, { method: 'POST', headers: one.admin.headers }),
+      200,
+    )
+
+    await expectStatus(await staffBook('admin', one.admin, classId, nia), 409, 'already_no_show')
+    await expectStatus(await staffBook('instructor', one.instructor, classId, nia), 409, 'already_no_show')
+    assert.equal((await bookingsOf(nia, classId)).length, 1)
+    assert.equal(await balanceOf(bundle), 4)
+    await assertLedger(bundle)
+  })
+
+  test('BKG-58 a past class is paid by what the member holds now: a package that has since ended pays nothing, a Dormant one starts its clock today', async () => {
+    // Running when the class ran, ended yesterday.
+    const lou = await member(one, 'lou-lapsed')
+    const lapsed = await give(one, lou, 'credit_bundle', { credits: 5, expiresAt: new Date(Date.now() - DAY) })
+    const classId = await addClass(one, { startsIn: -3 * DAY })
+    await expectStatus(await staffBook('admin', one.admin, classId, lou), 409, 'insufficient_credits')
+    assert.equal((await bookingsOf(lou, classId)).length, 0)
+    assert.equal(await balanceOf(lapsed), 5)
+
+    // A Dormant bundle they hold today pays, its 90 days counted from now and not from the class.
+    const dormant = await give(one, lou, 'credit_bundle', { credits: 5 })
+    const before = Date.now()
+    await expectStatus(await staffBook('admin', one.admin, classId, lou), 201)
+    const row = await pkg(dormant)
+    assert.equal(row.creditsOrSessionsRemaining, 4)
+    assert.ok(row.expiresAt && row.expiresAt.getTime() >= before + 89 * DAY, `starts today, not on the class: ${row.expiresAt}`)
+    assert.equal(await balanceOf(lapsed), 5)
   })
 
   test('CRD-05, CRD-10 a PT request debits the package with a ledger row; cancelling it returns the session and the package is usable again', async () => {
