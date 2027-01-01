@@ -1035,7 +1035,9 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       await read()
       queries.mock.resetCalls()
       await read()
-      return queries.mock.callCount()
+      // The maintenance switch is read again every few seconds whatever the page
+      // (services/platform/maintenance.ts), so it can fall on either read.
+      return queries.mock.calls.filter(c => !(c.arguments[0] as { sql: string }).sql.includes('"platform_settings"')).length
     }
     try {
       const page = await counted(() => classPage(one, few))
