@@ -4,10 +4,14 @@ import {
   addPackagePayload,
   addPackageSummary,
   isWorkshopSale,
+  merchChoices,
   priceCents,
   saleOption,
+  saleRequest,
+  submitLabel,
   workshopChoices,
   type AddPackageForm,
+  type CatalogMerch,
   type PackageChoice,
 } from "./add-package";
 import { fetchWorkshopsToSell, type PricedWorkshop } from "./workshop-prices";
@@ -156,6 +160,55 @@ test("WSP-87 a workshop sale names its tier and nothing a package needs, and obe
   assert.equal(addPackagePayload({ ...sale, method: "gift", note: "Prize" })?.price_sgd, "0.00");
   assert.equal(addPackagePayload({ ...sale, chosen: day!, price: "180.00" }), null, "a full tier");
   assert.equal(isWorkshopSale(addPackagePayload(form())!), false);
+});
+
+const mat: CatalogMerch = { id: "m1", title: "Cork Mat", price_sgd: "45.00", archived_at: null };
+
+test("MRC-20 Merch is listed under its own heading with its name and price, and an archived item is left out", () => {
+  const old: CatalogMerch = { ...mat, id: "m2", title: "Old towel", archived_at: "2026-12-01T00:00:00Z" };
+  assert.deepEqual(merchChoices([mat, old]).map(saleOption), [
+    { value: "merch:m1", label: "Cork Mat", group: "Merch", trailing: "S$45" },
+  ]);
+});
+
+test("MRC-20 a Merch sale names its item and nothing a package needs, and obeys the same price, note and gift rules", () => {
+  const [item] = merchChoices([mat]);
+  const sale = form({ chosen: item!, price: "45.00", locationId: "l1", crossLocation: true, instructorId: "i1" });
+  assert.deepEqual(addPackagePayload(sale), {
+    request_id: "r1",
+    merch_id: "m1",
+    price_sgd: "45.00",
+    total_sgd: "45.00",
+    payment_method: "card",
+    note: null,
+  });
+  assert.equal(addPackagePayload({ ...sale, method: null }), null, "how it was paid is never assumed");
+  assert.equal(addPackagePayload({ ...sale, price: "40" }), null, "a changed price waits for a note");
+  assert.equal(addPackagePayload({ ...sale, price: "40", note: "Display piece" })?.total_sgd, "40.00");
+  assert.equal(addPackagePayload({ ...sale, method: "gift" }), null, "a gift says why");
+  const gift = addPackagePayload({ ...sale, method: "gift", note: "Prize" });
+  assert.deepEqual([gift?.price_sgd, gift?.payment_method], ["0.00", "gift"]);
+});
+
+test("MRC-20 the button and the reply are worded for what is picked, and each sale goes to its own route", () => {
+  const [item] = merchChoices([mat]);
+  const [shared] = workshopChoices(SG, [retreat]);
+  assert.deepEqual(
+    [null, bundle, item!, shared!].map((chosen) => submitLabel(chosen, false)),
+    ["Add sale", "Add package", "Add merch", "Add and book place"],
+  );
+  assert.equal(submitLabel(shared!, true), "Add anyway");
+
+  const sent = [
+    form(),
+    form({ chosen: item!, price: "45.00" }),
+    form({ chosen: shared!, price: "780.00" }),
+  ].map((f) => saleRequest(addPackagePayload(f)!));
+  assert.deepEqual(
+    sent.map((s) => s.path),
+    ["packages", "merch-orders", "workshop-bookings"],
+  );
+  assert.match(sent[1]!.done, /^Merch added\./);
 });
 
 test("WSP-87 every upcoming workshop is offered, however many pages they come in", async () => {

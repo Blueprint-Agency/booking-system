@@ -103,11 +103,13 @@ export const REFUND_RECORDED_BY_HAND =
 
 export const GIFT_TAKEN_BACK = "Gift taken back. The package has ended and its Receipt is marked refunded.";
 
+/** For a gift with no package behind it: a workshop place or Merch. */
 export const WORKSHOP_GIFT_TAKEN_BACK = "Gift taken back. Its Receipt is marked refunded.";
 
-/** A gift staff added: the only package or workshop place that can be taken back with nothing to return. */
+/** A gift staff added: the only package, workshop place or Merch that can be taken back with nothing to return. */
 export const isGiftRefund = (f: RefundFacts): boolean =>
-  (f.kind === "package" || f.kind === "workshop") && Number(f.amountSgd) === 0;
+  (f.kind === "package" || f.kind === "workshop" || (f.kind === "sale" && f.sold === "merch")) &&
+  Number(f.amountSgd) === 0;
 
 /** The button's words. A sale from before the studio came to the platform was never held here, so all this does is mark it. */
 export const refundActionLabel = (p: { paid_elsewhere?: boolean; gift?: boolean }): string =>
@@ -160,6 +162,8 @@ export interface PaymentStanding {
   /** What went back in Part Refunds; absent from a server not yet redeployed. */
   part_refunded_sgd?: string | null;
   dispute?: "open" | "lost" | null;
+  /** Merch staff gave free. Absent from a server not yet redeployed. */
+  gift?: boolean;
 }
 
 const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
@@ -176,6 +180,8 @@ const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "
  * refunded it need to know why it says so.
  */
 export function paymentBadge(p: PaymentStanding): { label: string; tone: "sage" | "warning" | "error" | "neutral" } {
+  // Nothing was paid, so neither "Paid" nor "Refunded": the row dates it once taken back.
+  if (p.gift) return { label: "Gift", tone: "neutral" };
   if (p.refund_processing) return { label: REFUND_PROCESSING_LABEL, tone: "warning" };
   if (p.dispute === "open") return { label: PAYMENT_DISPUTED_LABEL, tone: "warning" };
   if (p.dispute === "lost" && p.status === "refunded") return { label: "Lost to dispute", tone: "error" };
