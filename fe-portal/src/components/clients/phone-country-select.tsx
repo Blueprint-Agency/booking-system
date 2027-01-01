@@ -36,6 +36,8 @@ export function PhoneCountrySelect({
       onChange={(v) => onChange(v === INTERNATIONAL ? undefined : (v as Country))}
       disabled={disabled || readOnly}
       className="w-auto shrink-0"
+      // As tall as the number beside it.
+      triggerClassName="max-md:min-h-10"
       triggerContent={<Flag country={value} label={chosen?.label ?? ""} />}
       options={countries.map((o) => ({
         value: o.value ?? INTERNATIONAL,

@@ -185,7 +185,8 @@ export function SelectMenu({
     if (popup.showPopover && !popup.matches(":popover-open")) popup.showPopover();
     popup.style.width = "";
     popup.style.maxWidth = "";
-    const natural = popup.offsetWidth;
+    // Rounded up: a fraction short, and the longest option wraps.
+    const natural = popup.offsetWidth + 1;
     // The class's limit is on what the options ask for; a wider trigger has a list as wide.
     popup.style.maxWidth = "none";
     let side: boolean | undefined;

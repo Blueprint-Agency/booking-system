@@ -70,6 +70,16 @@ Every staff page looks and measures the same, from a phone to a wide monitor:
 - **No descriptions.** A page is its title and its actions, and a section its title: labels, column names and empty states have to say what a thing is. What stays is a hint under one field, where the label can't carry it (a unit, what blank means), and what a dialog's action will do before it is done.
 - **One look for each part:** `FilterChips` for a list's filter, `Tabs` for Active and Archived, `EmptyState` for a list with nothing in it.
 
+### Dropdowns
+
+Every dropdown in the staff and super portals is a `SelectMenu` (`components/ui/select-menu.tsx`), which draws its own list. A native `<select>` leaves the list to the browser, so `npm run check` fails on one (`native-selects.test.ts`, with a list of documented exceptions that is empty). That includes the country picker of a phone field (`PhoneCountrySelect`).
+
+- **An option** is a `label`, with an optional `detail` under it, a `trailing` figure on the right (a price, the dates a period covers) and a `group` heading. A `disabled` option is shown greyed, with its reason as the `detail` where there is one (a package that cannot pay).
+- **Search.** A list of 10 options or more has a search box, matched against label and detail; `search` turns it on or off. On a touch screen it waits to be tapped, so the keyboard doesn't come up over the list.
+- **Placing.** The list opens under its trigger, or over it near the foot of the screen, and is never cut off by a dialog, a drawer or a scrolling panel. Escape, or a press on a dialog's backdrop, closes the list and leaves the dialog.
+- **Nothing chosen.** Text such as "Select…" is the `placeholder`, not an option, so a pick can be changed but not emptied. Where nothing is an answer (All entities, No room, Not set) it is an option of its own.
+- **Forms.** `required` stops the submit, says so under the field and moves the focus there. A pick counts as a change to the dialog it is in.
+
 ### Sidebar structure
 
 The admin's sidebar keeps what the front desk uses all day in view, and folds the rest into four groups that open one at a time. The group holding the page in front opens by itself, and the open one is kept for the tab. **A closed group shows the total waiting inside it**, so folding never hides work. In the icon rail a group opens as a panel beside its icon.

@@ -820,6 +820,10 @@ The names and addresses the member's Receipts are made out to: up to **three** s
   - **Part Payment.** A failed read of the studio's checkout options is a third answer, apart from on and off: wherever Part Payment would be offered (checkout, and an Open Purchase on Account, My packages and the confirmation page) the page says it couldn't check whether this payment can be split, with Try again. Part Payment is never offered then, and the whole Balance can still be paid. The Corporate tab of Packages likewise says "Couldn't load corporate packages." with Try again, never "No corporate packages on offer right now."
   - **Partner lookup and booking window.** A failed partner lookup on a 2-on-1 request says "Couldn't check that email." with Try again, and the request is refused ("Check your partner's email again.") until a lookup answers; "Not a member yet" is shown only when the studio said so. An email the backend refuses as badly formed (a `400`) is not a failed lookup: it says "Please enter a valid email." with no Try again, and the request is refused ("Enter a valid email for your partner.") until the email is corrected. The private session booking window is a studio rule read like the cancellation policy, so a failed read is the page's error state, not a form that states no limit.
 
+### 9.4 Dropdowns (as built)
+
+Every dropdown in the member app is a `Select` (`components/ui/select.tsx`), which draws its own list; `npm run check` fails on a native `<select>` (`native-selects.test.ts`), and a phone field's country picker is one of ours too (`PhoneCountrySelect`). The list opens under its trigger, or over it near the foot of the screen, and is never cut off by a sheet or a scrolling panel. Escape, or a press on a sheet's backdrop, closes the list and leaves the sheet. A list of 10 options or more (countries, half-hour times) has a search box, which on a phone waits to be tapped. Rows are 44px on a phone. Pure rules: `lib/select-list.ts` (ACC-70).
+
 ---
 
 ## 10. Admin-side surface map (derived)
