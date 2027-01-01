@@ -1,0 +1,247 @@
+"use client";
+
+/**
+ * The pay on one row of Report: the amount in a box, and what became of the last
+ * edit under it.
+ *
+ * The box's state is the row's own (`lib/pay-box.ts`). Saving one row touches no
+ * other, moves no focus and draws nothing again but itself, so amounts can be
+ * typed down the list as fast as somebody can type them.
+ */
+import { useId, useRef, useState } from "react";
+import { useWorkspace } from "@/lib/workspace-context";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import {
+  fetchPayHistory,
+  financeErrorMessage,
+  financeNeedsReload,
+  payChangedTo,
+  saveInstructorPay,
+  type FinanceRow,
+  type PayChange,
+} from "@/lib/finance";
+import { rowKey, signedSgd } from "@/lib/finance-view";
+import { formatDateTime } from "@/lib/formatters";
+import { useRead } from "@/lib/use-read";
+import { cn } from "@/lib/utils";
+import {
+  commit,
+  conflicted,
+  failed,
+  RESTING,
+  saved,
+  shownAmount,
+  typeInto,
+  undone,
+  unsaved,
+  type PayBox,
+} from "@/lib/pay-box";
+
+/** Every pay box, in the order the page shows them: Enter goes to the next. */
+const PAY_BOX = "data-pay-box";
+
+/** The box Enter goes to: with `onlyUnset`, the next that still needs an amount. */
+function boxAfter(box: HTMLInputElement, onlyUnset: boolean): HTMLInputElement | undefined {
+  const boxes = [...document.querySelectorAll<HTMLInputElement>(`[${PAY_BOX}]`)].filter((b) => b.getClientRects().length > 0);
+  const after = boxes.slice(boxes.indexOf(box) + 1);
+  return onlyUnset ? after.find((b) => b.value === "") : after[0];
+}
+
+export const LINK =
+  "rounded font-semibold text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+const amountText = (amount: number | null) => (amount === null ? "no amount" : signedSgd(amount));
+
+/** What was typed in a box and not saved, by row: a row that leaves the page and comes back still has it. */
+export type PayDrafts = Map<string, PayBox>;
+
+export function PayAmount({
+  row,
+  what,
+  drafts,
+  onlyUnset,
+  onStored,
+  onGone,
+}: {
+  row: FinanceRow;
+  /** The row in words, for the box's name: "Hatha, Anya, 10 Dec". */
+  what: string;
+  drafts: PayDrafts;
+  onlyUnset: boolean;
+  /** Another amount is stored now: this row's own save, or somebody else's found on the way. */
+  onStored: (row: FinanceRow, amount: number | null) => void;
+  /** The session, or this person's place on it, is no longer there. */
+  onGone: (why: string) => void;
+}) {
+  const { api } = useWorkspace();
+  const key = rowKey(row);
+  const [box, setBox] = useState<PayBox>(() => drafts.get(key) ?? RESTING);
+  // Read by the handlers in place of the state: Enter commits and then moves
+  // focus, and the blur that follows must find the save already begun.
+  const now = useRef(box);
+  const statusId = useId();
+  const manual = row.pay_kind === "manual";
+  const stored = row.pay_sgd;
+
+  function put(next: PayBox) {
+    now.current = next;
+    if (unsaved(next)) drafts.set(key, next);
+    else drafts.delete(key);
+    setBox(next);
+  }
+
+  async function store(amount: number | null, typed: string, isUndo = false) {
+    if (!api) return;
+    try {
+      await saveInstructorPay(api, row, amount, stored);
+      put(isUndo ? undone : saved(stored));
+      onStored(row, amount);
+    } catch (err) {
+      const theirs = payChangedTo(err);
+      if (theirs !== undefined) {
+        put(conflicted(typed));
+        onStored(row, theirs);
+        return;
+      }
+      const why = financeErrorMessage(err);
+      put(failed(typed, why));
+      if (financeNeedsReload(err)) onGone(why);
+    }
+  }
+
+  /** Saves what is typed when it is an amount and a new one. False when it is no amount. */
+  function leave(again = false): boolean {
+    const next = commit(now.current, stored, { manual, again });
+    put(next.box);
+    if (next.save) void store(next.save.amount, next.box.text ?? "");
+    return next.box.status !== "invalid";
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // Back to the stored amount, and the box is left with nothing to save.
+    if (e.key === "Escape" && box.text !== null && box.status !== "saving") put(RESTING);
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    // Selected, as Tab would: the next digits typed are its amount, not added to it.
+    if (leave(true)) boxAfter(e.currentTarget, onlyUnset)?.select();
+  }
+
+  const undo = () => {
+    const before = box.before ?? null;
+    put({ text: shownAmount(RESTING, before), status: "saving" });
+    void store(before, shownAmount(RESTING, before), true);
+  };
+
+  const status = (() => {
+    switch (box.status) {
+      case "saving":
+        return <span className="text-muted">Saving…</span>;
+      case "saved":
+        return (
+          <span className="text-sage">
+            Saved{box.before != null && `, was ${signedSgd(box.before)}`}. <Act onClick={undo}>Undo</Act>
+          </span>
+        );
+      case "undone":
+        return <span className="text-sage">Change undone.</span>;
+      case "invalid":
+        return <span className="text-error">Not saved. {box.problem}</span>;
+      case "failed":
+        return (
+          <span className="text-error">
+            Not saved. {box.problem} <Act onClick={() => leave(true)}>Try again</Act>
+          </span>
+        );
+      case "conflict":
+        return (
+          <span className="text-error">
+            Not saved. Someone else changed this to {amountText(stored)}. <Act onClick={() => put(RESTING)}>Keep theirs</Act>{" "}
+            <Act onClick={() => leave(true)}>Save mine</Act>
+          </span>
+        );
+      default:
+        return null;
+    }
+  })();
+
+  return (
+    <div className="ml-auto w-36">
+      <span className="relative block">
+        <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
+          S$
+        </span>
+        <input
+          {...{ [PAY_BOX]: "" }}
+          type="text"
+          // A phone's decimal keypad has no minus key, which a deduction needs.
+          inputMode={manual ? undefined : "decimal"}
+          autoComplete="off"
+          placeholder="Amount"
+          aria-label={`Pay for ${what}`}
+          aria-describedby={statusId}
+          aria-invalid={unsaved(box)}
+          aria-busy={box.status === "saving"}
+          // Not `disabled`, which would throw the focus away: read-only holds
+          // the box while its save is on the way.
+          readOnly={box.status === "saving"}
+          value={shownAmount(box, stored)}
+          onChange={(e) => put(typeInto(e.target.value))}
+          onBlur={() => leave()}
+          onKeyDown={onKeyDown}
+          className={cn(
+            "h-11 w-full rounded-lg border bg-card pl-9 pr-3 text-right text-sm font-semibold tabular-nums text-ink placeholder:font-medium placeholder:text-warning-ink read-only:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9",
+            unsaved(box) ? "border-error bg-error/5" : row.unpriced && box.text === null ? "border-warning bg-warning/10" : "border-border",
+          )}
+        />
+      </span>
+      <span id={statusId} role="status" className={cn("block text-right text-xs", status && "mt-1")}>
+        {status}
+      </span>
+    </div>
+  );
+}
+
+const Act = ({ onClick, children }: { onClick: () => void; children: string }) => (
+  <button type="button" className={cn(LINK, "tap-area")} onClick={onClick}>
+    {children}
+  </button>
+);
+
+/** Who changed this amount, when, from what and to what. */
+export function PayHistory({ row }: { row: FinanceRow }) {
+  const timezone = useStudioZone();
+  // Read again when the amount moves under it.
+  const { read, retry } = useRead<PayChange[]>(`pay-history:${rowKey(row)}:${row.pay_sgd}`, (api) => fetchPayHistory(api, row), {
+    scope: "finance-pay-history",
+  });
+  if (read.status === "loading") return <p className="text-muted">Loading the changes…</p>;
+  if (read.status === "failed") {
+    return (
+      <p>
+        Couldn&apos;t load the changes.{" "}
+        <button type="button" className={LINK} onClick={retry}>
+          Try again
+        </button>
+      </p>
+    );
+  }
+  if (read.data.length === 0) return <p>None</p>;
+  return (
+    <ul className="space-y-1">
+      {read.data.map((c, i) => (
+        <li key={`${c.at}:${i}`}>
+          <span className="tabular-nums">
+            {c.event === "added"
+              ? `${row.pay_kind === "manual" ? "Added at" : "Scheduled with"} ${amountText(c.to_sgd)}`
+              : `${capital(amountText(c.from_sgd))} to ${amountText(c.to_sgd)}`}
+          </span>
+          <span className="font-normal text-muted">
+            , {formatDateTime(timezone, c.at)}, by {c.by ?? "platform support"}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

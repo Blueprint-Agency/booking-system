@@ -1,17 +1,14 @@
 import test from "node:test";
 import assert from "node:assert";
 import {
-  FINANCE_TABS,
   NO_ENTITY,
   UNATTRIBUTED,
   createManualEntry,
   downloadFinanceCsv,
   entityFilterOptions,
-  entityScopeName,
   fetchFinance,
   fetchFinanceOverview,
-  financeSearch,
-  parseFinanceSearch,
+  parseFinancePeriod,
   parseFinanceTab,
   payChangedTo,
   saveInstructorPay,
@@ -95,6 +92,16 @@ test("the Unattributed bucket is sent as a value", async () => {
   assert.strictEqual((seen.query as { location?: string }).location, UNATTRIBUTED);
 });
 
+test("FIN-130 through Stripe or not is sent beside the method, and a blank one is omitted", async () => {
+  const seen: { query?: unknown } = {};
+  await fetchFinance(spyApi(seen), SG, { through: "not_stripe", method: "paynow", side: "customers", range: null });
+  const { through, method, side } = seen.query as Record<string, string>;
+  assert.deepStrictEqual({ through, method, side }, { through: "not_stripe", method: "paynow", side: "customers" });
+
+  await fetchFinance(spyApi(seen), SG, { through: "", range: null });
+  assert.ok(!("through" in (seen.query as object)));
+});
+
 // The Entity is the one filter that narrows the summary as well as the table, so
 // the same value has to reach all three reads. "none" is a value, like
 // Unattributed; a blank one (the picker's "All entities") is not sent.
@@ -157,21 +164,16 @@ test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark
   });
 });
 
-test("FIN-65 the Entity filter offers each Entity and No entity, and the figures name the one chosen", () => {
+test("FIN-65 the company filter offers each Entity and the rows filed under none", () => {
   const entities = [
     { id: "e-1", name: "Yoga" },
     { id: "e-2", name: "Pilates" },
   ];
   assert.deepStrictEqual(entityFilterOptions(entities), [
-    { val: "e-1", label: "Yoga" },
-    { val: "e-2", label: "Pilates" },
-    { val: "none", label: "No entity" },
+    { value: "e-1", label: "Yoga" },
+    { value: "e-2", label: "Pilates" },
+    { value: NO_ENTITY, label: "No company" },
   ]);
-  assert.strictEqual(entityScopeName("", entities), null);
-  assert.strictEqual(entityScopeName("e-2", entities), "Pilates");
-  assert.strictEqual(entityScopeName(NO_ENTITY, entities), "No entity");
-  // An archived Entity opened from a link is not in the live list, and still is not the whole studio.
-  assert.strictEqual(entityScopeName("e-9", entities), "this entity");
 });
 
 test("needs-pay is only sent when it is on", async () => {
@@ -221,47 +223,34 @@ test("a row with no pay kind refuses to be saved", () => {
 // ── The Needs-pay filter and the period live in the URL ──────────────
 const MONTH = { from: "2026-10-01", to: "2026-10-15" };
 
-test("ATN-106 a bell link opens Finance on Needs pay over its date range", () => {
-  assert.deepEqual(parseFinanceSearch("?needs_pay=1&from=2026-09-01&to=2026-10-15", MONTH), {
-    needsPay: true,
-    range: { from: "2026-09-01", to: "2026-10-15" },
-  });
+test("ATN-106 a bell link opens Finance over its date range", () => {
+  assert.deepEqual(parseFinancePeriod("?needs_pay=1&from=2026-09-01&to=2026-10-15", MONTH), { from: "2026-09-01", to: "2026-10-15" });
 });
 
-test("a bare Finance URL keeps today's defaults: this month, every row", () => {
-  assert.deepEqual(parseFinanceSearch("", MONTH), { needsPay: false, range: MONTH });
+test("a bare Finance URL keeps today's default: this month", () => {
+  assert.deepEqual(parseFinancePeriod("", MONTH), MONTH);
 });
 
 test("a malformed range falls back to the default rather than querying nonsense", () => {
-  assert.deepEqual(parseFinanceSearch("?from=soon&to=2026-10-15&needs_pay=1", MONTH), {
-    needsPay: true,
-    range: MONTH,
-  });
+  assert.deepEqual(parseFinancePeriod("?from=soon&to=2026-10-15&needs_pay=1", MONTH), MONTH);
 });
 
 test("an empty from and to is All time", () => {
-  assert.equal(parseFinanceSearch("?from=&to=", MONTH).range, null);
+  assert.equal(parseFinancePeriod("?from=&to=", MONTH), null);
 });
 
-test("the filter and range write back so a reload or a shared link reads the same", () => {
-  assert.equal(
-    financeSearch({ needsPay: true, range: { from: "2026-09-01", to: "2026-10-15" } }),
-    "?needs_pay=1&from=2026-09-01&to=2026-10-15",
-  );
-  assert.equal(financeSearch({ needsPay: false, range: MONTH }), "?from=2026-10-01&to=2026-10-15");
-  assert.equal(financeSearch({ needsPay: false, range: null }), "?from=&to=");
-});
-
-test("FIN-92 a bell link opens on Instructor pay, and a reload keeps the tab and the period", () => {
-  assert.equal(parseFinanceTab("?needs_pay=1&from=2026-09-01&to=2026-10-15"), "pay");
+test("FIN-92 a bell link and the older tabs' addresses open on Report, and any other on Summary", () => {
+  assert.equal(parseFinanceTab("?needs_pay=1&from=2026-09-01&to=2026-10-15"), "report");
+  for (const tab of ["report", "pay", "transactions"]) assert.equal(parseFinanceTab(`?tab=${tab}`), "report");
   assert.equal(parseFinanceTab(""), "summary");
   assert.equal(parseFinanceTab("?tab=profit"), "summary");
-  for (const tab of FINANCE_TABS) {
-    const written = financeSearch({ needsPay: false, range: MONTH, tab });
-    assert.equal(parseFinanceTab(written), tab);
-    assert.deepEqual(parseFinanceSearch(written, { from: "2020-01-01", to: "2020-01-02" }), { needsPay: false, range: MONTH });
-  }
-  assert.equal(parseFinanceTab(financeSearch({ needsPay: true, range: MONTH, tab: "pay" })), "pay");
+});
+
+test("FIN-141 the order on screen is sent with the filters, to the list and the export alike", async () => {
+  const seen: { query?: unknown } = {};
+  await fetchFinance(spyApi(seen), SG, { sort: { by: "amount", down: true }, category: "classes", range: null });
+  const { sort, dir, category } = seen.query as Record<string, string>;
+  assert.deepStrictEqual({ sort, dir, category }, { sort: "amount", dir: "desc", category: "classes" });
 });
 
 test("FIN-86 the side of the money is sent when one is chosen", async () => {
@@ -283,11 +272,6 @@ test("PAYR-24 a pay edit sends the amount it was made against, and a refusal han
   assert.equal(payChangedTo(new ApiError(409, { error: "pay_changed", current_pay_sgd: null })), null);
   assert.equal(payChangedTo(new ApiError(409, { error: "instructor_not_assigned" })), undefined);
   assert.equal(payChangedTo(new Error("offline")), undefined);
-});
-
-test("what is written is read back unchanged", () => {
-  const state = { needsPay: true, range: { from: "2026-09-01", to: "2026-10-15" } };
-  assert.deepEqual(parseFinanceSearch(financeSearch(state), MONTH), state);
 });
 
 test("TEN-135 the Finance period is sent as the studio's midnights, and a manual entry's day is the studio's midnight of it", async () => {

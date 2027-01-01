@@ -1,6 +1,6 @@
 # Finance has three tabs over one period
 
-**Status**: accepted (2026-12-30). Supersedes the layout in `0003-finance-reads-as-a-general-ledger.md`
+**Status**: its layout is superseded by `0018-finance-is-a-summary-and-a-report.md` (2027-01-02). Accepted (2026-12-30). Supersedes the layout in `0003-finance-reads-as-a-general-ledger.md`
 (§ The overview sits above the filters). What a Money Event is, Type and Variant, and that the money
 half is never queried twice, stand as 0002 and 0003 left them.
 

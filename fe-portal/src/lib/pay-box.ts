@@ -60,7 +60,7 @@ export const typeInto = (text: string): PayBox => ({ text, status: "idle" });
 export function shownAmount(box: PayBox, stored: number | null): string {
   if (box.text !== null) return box.text;
   if (stored === null) return "";
-  return Number.isInteger(stored) ? String(stored) : stored.toFixed(2);
+  return stored.toFixed(2);
 }
 
 /**

@@ -36,6 +36,11 @@ function ev(p: Partial<MoneyEvent> & { kind: MoneyEvent['kind'] }): MoneyEvent {
 }
 
 const lines = (csv: string) => csv.split('\r\n')
+/** A line's cells by heading. Only for lines with nothing quoted. */
+const cells = (csv: string) => {
+  const [header, ...rows] = lines(csv)
+  return rows.map(row => Object.fromEntries(row.split(',').map((cell, i) => [header!.split(',')[i]!, cell])))
+}
 
 // -- a variant containing a comma cannot shift every later column ------------
 {
@@ -51,46 +56,67 @@ const lines = (csv: string) => csv.split('\r\n')
     ]),
   )
   const [header, row] = lines(csv)
-  // The Entity column joined the thirteen the screen had.
-  // And Processed by, after how it was paid.
-  assert.strictEqual(header?.split(',').length, 16)
-  assert.ok(header?.includes(',method,processed_by,money_out_sgd,'), header)
-  assert.ok(row?.includes('"10-Class Pack, 6 months"'))
-  assert.ok(row?.includes('"Tan, Wei Ming"'))
+  assert.strictEqual(
+    header,
+    'Date,Time,Receipt no.,Customer,Item,Type,Location,Company,Paid with,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Conducted by,Added by,Refunded,Free',
+  )
   // The quoted fields are one cell each, so the figures still land in the right
-  // places — check those rather than counting commas.
-  assert.ok(row?.endsWith('300,Unattributed,No entity,30,,270,,,,,'), row)
+  // places: check those rather than counting commas.
+  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No company,,0,270,300,30,,270,,,,,'), row)
 }
 
-// -- the Entity column names the Entity, or says "No entity" -------
+// -- the Company column names the Entity, or says "No company" -------
 {
-  const body = lines(
+  const body = cells(
     financeCsv(
       summarizeFinance([
         ev({ kind: 'purchase', id: 'p', listPriceSgd: '1.00', paidSgd: '1.00', entityId: 'e-1', entityName: 'Pilates' }),
         ev({ kind: 'merch', type: 'merch', id: 'm', listPriceSgd: '1.00', paidSgd: '1.00' }),
       ]),
     ),
-  ).slice(1)
-  assert.ok(body.some(l => l.includes(',Unattributed,Pilates,')), body.join('\n'))
-  assert.ok(body.some(l => l.includes(',Unattributed,No entity,')), body.join('\n'))
+  )
+  assert.deepStrictEqual(body.map(l => [l.Type, l.Company]), [['Credit', 'Pilates'], ['Merch', 'No company']])
 }
 
-// -- who processed a sale is said beside how it was paid, and not at all on pay ---
+// -- who conducted each: a sale's own, and on pay the instructor ---
 {
   const sale = { of: 'purchase' as const, id: 's-1' }
-  const body = lines(
+  const csv = financeCsv(
+    summarizeFinance([
+      ev({ kind: 'merch', type: 'merch', paidSgd: '1.00', processedBy: { by: 'staff', staff_id: 'st-1', name: 'Lee, Jordan', sale } }),
+      ev({ kind: 'merch', type: 'merch', paidSgd: '2.00', processedBy: { by: 'not_set', staff_id: null, name: 'Not set', sale } }),
+      ev({ kind: 'instructor_pay', type: 'class', paySgd: '30.00', payKind: 'class', instructorId: 'i-1', instructorName: 'Mei' }),
+      ev({ kind: 'instructor_pay', type: 'class', paySgd: null, payKind: 'class', instructorId: 'i-1', instructorName: 'Mei' }),
+      ev({ kind: 'manual', type: 'manual', paySgd: '-20.00', payKind: 'manual', instructorId: 'i-1', instructorName: 'Mei' }),
+    ]),
+  )
+  assert.ok(lines(csv)[1]?.endsWith(',1,,"Lee, Jordan",,,'), csv)
+  // Money out is below zero, so the column adds up. No amount yet is words, not nought.
+  assert.deepStrictEqual(
+    cells(csv).slice(1).map(l => [l.Type, l.Customer, l.Amount, l['Conducted by']]),
+    [
+      ['Merch', '', '2', 'Not set'],
+      ['Class pay', '', '-30', 'Mei'],
+      ['Class pay', '', 'Not set', 'Mei'],
+      ['Deduction', '', '20', 'Mei'],
+    ],
+  )
+}
+
+// -- a fee, and one that is not recorded -------------------------------------
+{
+  const stripe = [{ through: 'stripe' as const, method: 'card' as const, amount_sgd: 10 }]
+  const paid = { kind: 'merch' as const, type: 'merch' as const, listPriceSgd: '10.00', paidSgd: '10.00', paidThrough: stripe }
+  const body = cells(
     financeCsv(
       summarizeFinance([
-        ev({ kind: 'merch', type: 'merch', paidSgd: '1.00', processedBy: { by: 'staff', staff_id: 'st-1', name: 'Lee, Jordan', sale } }),
-        ev({ kind: 'merch', type: 'merch', paidSgd: '2.00', processedBy: { by: 'not_set', staff_id: null, name: 'Not set', sale } }),
-        ev({ kind: 'instructor_pay', type: 'class', paySgd: '30.00', payKind: 'class' }),
+        ev({ ...paid, stripeFee: { sgd: 0.84, missing: 0 } }),
+        ev({ ...paid, stripeFee: { sgd: null, missing: 1 } }),
+        ev({ kind: 'merch', type: 'merch', listPriceSgd: '10.00', paidSgd: '10.00' }),
       ]),
     ),
-  ).slice(1)
-  assert.ok(body.some(l => l.endsWith(',1,,"Lee, Jordan",,,')), body.join('\n'))
-  assert.ok(body.some(l => l.endsWith(',2,,Not set,,,')), body.join('\n'))
-  assert.ok(body.some(l => l.endsWith(',,,30,,')), body.join('\n'))
+  )
+  assert.deepStrictEqual(body.map(l => [l['Amount through Stripe'], l['Stripe fee']]), [['10', '0.84'], ['10', 'Not recorded'], ['0', '']])
 }
 
 // -- a quote in a variant is doubled, not left to break the field ------------
@@ -101,7 +127,7 @@ const lines = (csv: string) => csv.split('\r\n')
   assert.ok(lines(csv)[1]?.includes('"The ""Grip"" Mat"'), lines(csv)[1])
 }
 
-// -- Unattributed is spelled out, never left blank ---------------------------
+// -- no Location is spelled out, never left blank ----------------------------
 // A blank Location cell reads as "we forgot"; the whole point of the bucket is
 // that the gap is stated.
 {
@@ -119,7 +145,7 @@ const lines = (csv: string) => csv.split('\r\n')
     ]),
   )
   const body = lines(csv).slice(1)
-  assert.ok(body.some(l => l.includes('Unattributed')))
+  assert.ok(body.some(l => l.includes(',No location,')))
   assert.ok(body.some(l => l.includes('Parkside Studio')))
 }
 

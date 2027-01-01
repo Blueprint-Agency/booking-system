@@ -63,7 +63,7 @@ test("PAYR-29 a save that did not land keeps the typing, says so, and is tried a
 
 test("PAYR-29 a saved box shows what is stored and knows the amount it replaced", () => {
   const box = saved(40);
-  assert.equal(shownAmount(box, 60), "60");
+  assert.equal(shownAmount(box, 60), "60.00");
   assert.equal(shownAmount(box, 60.5), "60.50");
   assert.equal(box.before, 40);
   assert.equal(shownAmount(saved(null), null), "");

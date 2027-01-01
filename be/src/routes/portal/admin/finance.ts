@@ -2,14 +2,15 @@ import { Hono, type Context } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { UNATTRIBUTED } from '../../../services/finance/list'
-import { getLedger, readLedger, LEDGER_SIDES, type LedgerFilter } from '../../../services/finance/ledger'
+import { readLedger, LEDGER_SIDES, type LedgerFilter } from '../../../services/finance/ledger'
 import { financeAttention } from '../../../services/finance/attention'
 import { NO_ENTITY } from '../../../services/finance/entity'
-import { getFinanceOverview } from '../../../services/finance/overview'
-import { financeCsv } from '../../../services/finance/csv'
-import { tenantTimezone } from '../../../services/tenants/tenants'
+import { getFinanceOverview, SALE_CATEGORIES } from '../../../services/finance/overview'
+import { exportLedger } from '../../../services/finance/csv'
+import { LEDGER_SORTS } from '../../../services/finance/sort'
 import { MONEY_EVENT_TYPES } from '../../../services/finance/events'
 import { METHOD_CATEGORIES } from '../../../services/finance/methods'
+import { PAID_THROUGH } from '../../../services/finance/paid-through'
 import {
   updatePayrollAmount,
   createManualPayroll,
@@ -68,7 +69,9 @@ const listQuery = z.object({
   class_type_id: z.string().uuid().optional(),
   /** What kind of transaction, in the studio's words. */
   type: financeType.optional(),
-  /** One side of the money: what sold, what sold for less, what went back, or what instructors are owed. */
+  /** What was sold, as the summary groups it. */
+  category: z.enum(SALE_CATEGORIES).optional(),
+  /** One side of the money: all but instructor pay, what sold, what sold for less, what went back, or instructor pay. */
   side: z.enum(LEDGER_SIDES).optional(),
   /** Free-text over the member's or the instructor's name, and what the row was for. */
   q: z.string().trim().min(1).optional(),
@@ -78,10 +81,15 @@ const listQuery = z.object({
   needs_pay: z.enum(['true', 'false']).optional(),
   /** How it was paid, by category. Money out is never paid any way, so it drops out. */
   method: z.enum(METHOD_CATEGORIES).optional(),
-  /** Who processed the sale: the customer, a staff id, or nobody recorded. A Refund goes with its sale; money out drops out. */
+  /** Through Stripe, not through it, or not through it with no method recorded. Money out drops out. */
+  through: z.enum(PAID_THROUGH).optional(),
+  /** Who conducted it: the customer, a staff id, or nobody recorded. A Refund goes with its sale, instructor pay with the instructor. */
   processed_by: z.union([z.enum([CUSTOMER, NOT_SET]), z.string().uuid().toLowerCase()]).optional(),
   from: dateTime('A from time').optional(),
   to: dateTime('A to time').optional(),
+  /** The order of the rows, here and in the export alike. Newest first when left out. */
+  sort: z.enum(LEDGER_SORTS).optional(),
+  dir: z.enum(['asc', 'desc']).optional(),
 })
 
 // The summary follows the period and the Entity alone: every other table filter
@@ -143,15 +151,18 @@ const filterFrom = (q: z.infer<typeof listQuery>): LedgerFilter => ({
   instructorId: q.instructor_id,
   classTypeId: q.class_type_id,
   types: q.type ? [q.type] : undefined,
+  category: q.category,
   side: q.side,
   q: q.q,
   location: q.location,
   entity: q.entity,
   needsPayOnly: q.needs_pay === 'true',
   methods: q.method ? [q.method] : undefined,
+  through: q.through,
   processedBy: q.processed_by,
   from: q.from ? new Date(q.from) : undefined,
   to: q.to ? new Date(q.to) : undefined,
+  sort: q.sort && { by: q.sort, down: q.dir === 'desc' },
 })
 
 const app = new Hono()
@@ -164,8 +175,8 @@ const app = new Hono()
   // What is waiting on an admin before the money is settled: studio-wide and as
   // of now, whatever period and Entity the figures beside it are for.
   .get('/attention', async c => c.json(await financeAttention(tenantId(c))))
-  // The period's headline figures: sales by category, members and class
-  // popularity. Its own period, independent of the ledger's filters — an
+  // The period as a statement: Revenue by what was sold and how it was paid,
+  // Expenses and Profit. Its own period, independent of the ledger's filters — an
   // "overview" narrowed to one instructor is not an overview — except the
   // Entity, which narrows it as it narrows the table.
   .get('/overview', zValidator('query', overviewQuery), async c => {
@@ -181,9 +192,10 @@ const app = new Hono()
   // The same rows the table got, as a file. Same filters, same read — so the
   // bookkeeper's CSV can never disagree with what the admin was looking at.
   .get('/export', zValidator('query', listQuery), async c => {
-    const summary = await getLedger(tenantId(c), filterFrom(c.req.valid('query')))
-    return c.body(csvFile(financeCsv(summary, await tenantTimezone(tenantId(c)))), 200, {
+    return c.body(csvFile(await exportLedger(tenantId(c), filterFrom(c.req.valid('query')))), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
+      // Made from the rows as they are now: never a copy from before an edit.
+      'Cache-Control': 'private, no-store',
       'Content-Disposition': 'attachment; filename="finance.csv"',
     })
   })

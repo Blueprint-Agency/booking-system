@@ -1,50 +1,44 @@
 "use client";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Badge, Button, LoadFailure, PageHeader, SelectMenu, tabPanelProps, UnderlineTabs } from "@/components/ui";
+import { Button, FilterSelect, LoadFailure, PageHeader, PeriodControl, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import { presetRange, type DateRange } from "@/lib/date-range";
 import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
 import { answeredElsewhere } from "@/lib/failed-read";
 import {
-  FINANCE_TABS,
   downloadFinanceCsv,
   entityFilterOptions,
-  entityScopeName,
+  FINANCE_TABS,
   fetchFinanceAttention,
   fetchFinanceOverview,
   financeErrorMessage,
-  financeSearch,
-  parseFinanceSearch,
+  parseFinancePeriod,
   parseFinanceTab,
-  type FinanceFilters,
   type FinanceOverview,
-  type FinanceRow,
   type FinanceTab,
-  type LedgerSide,
+  type LedgerSort,
 } from "@/lib/finance";
-import { manualEntryAdded, plural, rowKey } from "@/lib/finance-view";
+import { financeSearch, NEEDS_AMOUNT, NO_FILTER, parseReportFilter, toLedger, type ReportFilter } from "@/lib/finance-report";
+import { manualEntryAdded } from "@/lib/finance-view";
 import { localDay } from "@/lib/local-day";
 import { getPortalToken } from "@/lib/portal-auth";
 import { useEntities } from "@/lib/use-entities";
 import { useRead } from "@/lib/use-read";
 import { useWorkspace } from "@/lib/workspace-context";
-import { InstructorPay, type PayTarget } from "./instructor-pay";
 import { ManualEntryDialog } from "./manual-entry-dialog";
-import { PeriodSelect } from "./period-select";
+import { NEWEST, Report } from "./report";
 import { CARD, Summary } from "./summary";
-import { NOTHING_NARROWED, Transactions, type LedgerNarrowing } from "./transactions";
 
 /**
- * Finance: what the period earned, what instructors are owed in it, and every
- * transaction in it, on three tabs that read one period and one Entity
- * (be/docs/adr/0017-finance-has-three-tabs.md).
+ * Finance: what the period earned, as a statement, and every sale, refund and
+ * session's pay in it, as one list (be/docs/adr/0018-finance-is-a-summary-and-a-report.md).
  *
- * The header holds what the whole page is about. What narrows the transactions
- * sits on their own tab, where the figures it moves are beside it and no
- * headline is in sight for it to seem to change.
+ * The period and the company are what both tabs are about, and sit above them.
+ * What narrows the list is on its own tab, where no headline is in sight for it
+ * to seem to change.
  */
 
 // `useSearchParams` needs a Suspense boundary above it, or the build bails out
@@ -57,11 +51,7 @@ export default function FinancePage() {
   );
 }
 
-const TAB_LABEL: Record<FinanceTab, string> = {
-  summary: "Summary",
-  pay: "Instructor pay",
-  transactions: "Transactions",
-};
+const TAB_LABEL: Record<FinanceTab, string> = { summary: "Summary", report: "Report" };
 
 function FinanceScreen() {
   const { api } = useWorkspace();
@@ -70,25 +60,26 @@ function FinanceScreen() {
   const searchParams = useSearchParams();
   const [initial] = useState(() => {
     const search = searchParams.toString();
-    return { ...parseFinanceSearch(search, presetRange(timezone, "month")), tab: parseFinanceTab(search) };
+    return {
+      tab: parseFinanceTab(search),
+      range: parseFinancePeriod(search, presetRange(timezone, "month")),
+      filter: parseReportFilter(search),
+    };
   });
 
   const [tab, setTab] = useState<FinanceTab>(initial.tab);
   const [range, setRange] = useState<DateRange>(initial.range);
   const [entity, setEntity] = useState(ALL_ENTITIES);
   const { entities, status: entitiesStatus, reload: reloadEntities } = useEntities();
-  const [onlyUnset, setOnlyUnset] = useState(initial.needsPay);
-  const [narrowing, setNarrowing] = useState<LedgerNarrowing>(NOTHING_NARROWED);
-  // Whether the search box says something the list has not been asked for yet.
-  const [searchWaiting, setSearchWaiting] = useState(false);
-  const [rowCount, setRowCount] = useState<number | null>(null);
+  const [filter, setFilter] = useState<ReportFilter>(initial.filter);
+  const [sort, setSort] = useState<LedgerSort>(NEWEST);
 
-  // The tab, Needs an amount and the period live in the address bar, so a bell
-  // link opens on them and a reload keeps them. After commit, not in an updater:
+  // The tab, the period and the filters live in the address bar, so a bell link
+  // opens on them and a reload keeps them. After commit, not in an updater:
   // Next patches `replaceState` to update its Router.
   useEffect(() => {
-    window.history.replaceState(null, "", financeSearch({ needsPay: tab === "pay" && onlyUnset, range, tab }));
-  }, [tab, onlyUnset, range]);
+    window.history.replaceState(null, "", financeSearch({ tab, range, filter }));
+  }, [tab, range, filter]);
 
   // Only the newest read may land: a slow answer for the period just left must
   // not be drawn under the one now shown.
@@ -127,66 +118,36 @@ function FinanceScreen() {
     scope: "finance-attention",
   });
 
-  // Instructor pay stays mounted once opened, so amounts typed there outlive a
-  // look at another tab.
-  const [payOpened, setPayOpened] = useState(tab === "pay");
-  if (tab === "pay" && !payOpened) setPayOpened(true);
-  const [target, setTarget] = useState<PayTarget | null>(null);
-  const [payReload, setPayReload] = useState(0);
+  const [reportReload, setReportReload] = useState(0);
+  const [focusFirst, setFocusFirst] = useState(0);
+  const [reportReady, setReportReady] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  const filters: FinanceFilters = useMemo(() => ({ ...narrowing, range, entity }), [narrowing, range, entity]);
-
-  const send = (to: PayTarget extends infer T ? (T extends unknown ? Omit<T, "n"> : never) : never) =>
-    setTarget((t) => ({ ...to, n: (t?.n ?? 0) + 1 }) as PayTarget);
-
-  function openSide(side: LedgerSide) {
-    if (side === "pay") {
-      setOnlyUnset(false);
-      setTab("pay");
-      return;
-    }
-    // The line's own rows and nothing narrower left over from before.
-    setNarrowing({ ...NOTHING_NARROWED, side });
-    setSearchWaiting(false);
-    setTab("transactions");
-  }
-
-  function setPay() {
-    setOnlyUnset(true);
-    send({ to: "first-unset" });
-    setTab("pay");
-  }
-
-  function editPay(row: FinanceRow) {
-    setOnlyUnset(false);
-    send({ to: "row", key: rowKey(row), instructorId: row.instructor_id ?? "" });
-    setTab("pay");
+  /** A line's own rows, and nothing narrower left over from before. */
+  function open(to: Partial<ReportFilter>) {
+    setFilter({ ...NO_FILTER, ...to });
+    setSort(NEWEST);
+    if (to.show === NEEDS_AMOUNT) setFocusFirst((n) => n + 1);
+    setTab("report");
+    window.scrollTo({ top: 0 });
   }
 
   function added({ instructorId, day }: { instructorId: string; day: string }) {
     setAdding(false);
-    const today = localDay(timezone);
-    toast.success(manualEntryAdded(day, range, today));
+    toast.success(manualEntryAdded(day, range, localDay(timezone)));
     refreshFigures();
-    setPayReload((n) => n + 1);
     // Shown where it is, when it is in the period on screen.
-    if (!range || (day >= range.from && day <= range.to)) {
-      setOnlyUnset(false);
-      send({ to: "instructor", instructorId });
-      setTab("pay");
-    }
+    if (!range || (day >= range.from && day <= range.to)) setFilter({ ...NO_FILTER, show: "pay", by: instructorId });
+    setReportReload((n) => n + 1);
   }
 
   const [exporting, setExporting] = useState(false);
-  /** What Export gives: exactly the rows of the tab on screen, under its filters. */
-  const exported: FinanceFilters =
-    tab === "transactions" ? filters : tab === "pay" ? { side: "pay", needsPay: onlyUnset, range, entity } : { range, entity };
+  /** Exactly the rows listed, in the order they stand in. */
   async function handleExport() {
     if (!api) return;
     setExporting(true);
     try {
-      await downloadFinanceCsv(getPortalToken, timezone, exported);
+      await downloadFinanceCsv(getPortalToken, timezone, { ...toLedger(filter), sort, range, entity });
     } catch (err) {
       toast.error(financeErrorMessage(err, "Couldn't export"));
     } finally {
@@ -194,69 +155,66 @@ function FinanceScreen() {
     }
   }
 
-  const unpriced = overview?.unpriced_count ?? 0;
-
   return (
     <div>
-      <PageHeader
-        title="Finance"
-        overTabs
-        actions={
-          <>
-            <PeriodSelect value={range} onChange={setRange} />
-            {/* Only a studio with two or more Entities has one to choose: with
-                one it would narrow nothing. */}
-            {showEntityFilter(entities) && (
-              <SelectMenu
-                ariaLabel="Entity"
-                value={entity}
-                onChange={setEntity}
-                className="sm:w-auto"
-                fitOptions
-                options={[
-                  { value: ALL_ENTITIES, label: "All entities" },
-                  ...entityFilterOptions(entities).map((o) => ({ value: o.val, label: o.label })),
-                ]}
-              />
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={exporting || (tab === "transactions" && (searchWaiting || !rowCount))}
-              onClick={() => void handleExport()}
-            >
-              {exporting && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
-              Export CSV
-            </Button>
-            <Button type="button" onClick={() => setAdding(true)}>
-              Add pay entry
-            </Button>
-          </>
-        }
+      <PageHeader title="Finance" overTabs />
+      <UnderlineTabs
+        id="finance"
+        label="Finance"
+        value={tab}
+        onChange={setTab}
+        onPage
+        tabs={FINANCE_TABS.map((t) => ({ value: t, label: TAB_LABEL[t] }))}
       />
 
+      <div className="flex flex-wrap items-center gap-2.5 py-4 md:py-5">
+        <PeriodControl value={range} onChange={setRange} />
+        {/* Only a studio with two or more has one to choose: with one it would narrow nothing. */}
+        {showEntityFilter(entities) && (
+          <div className="min-w-32 flex-1 md:flex-none">
+            <FilterSelect
+              label="Company"
+              value={entity}
+              onChange={setEntity}
+              rest={ALL_ENTITIES}
+              options={[{ value: ALL_ENTITIES, label: "All companies" }, ...entityFilterOptions(entities)]}
+            />
+          </div>
+        )}
+        {tab === "report" && (
+          <div className="contents md:ml-auto md:flex md:gap-2.5">
+            <Button type="button" variant="secondary" className="max-md:min-w-32 max-md:flex-1" disabled={exporting || !reportReady} onClick={() => void handleExport()}>
+              {exporting ? "Exporting…" : "Export CSV"}
+            </Button>
+            <Button type="button" className="max-md:w-full max-md:min-w-0 max-md:whitespace-normal" onClick={() => setAdding(true)}>
+              Add extra pay or deduction
+            </Button>
+          </div>
+        )}
+      </div>
+
       {entitiesStatus === "failed" && (
-        <LoadFailure
-          what="the entity list"
-          variant="inline"
-          detail="The Entity filter is unavailable."
-          onRetry={reloadEntities}
-          className="mb-4"
-        />
+        <LoadFailure what="the companies" variant="inline" detail="Showing all of them." onRetry={reloadEntities} className="mb-4" />
       )}
 
-      <TabBar tab={tab} onTab={setTab} unpriced={unpriced} />
-
-      <Panel of="summary" tab={tab}>
-        {overview && attention.status !== "loading" ? (
-          <Summary
-            overview={overview}
-            attention={attention}
-            onRetryAttention={retryAttention}
-            entityName={entityScopeName(entity, entities)}
-            onOpenSide={openSide}
-            onSetPay={setPay}
+      <div {...tabPanelProps("finance", tab)}>
+        {tab === "report" ? (
+          <Report
+            range={range}
+            entity={entity}
+            filter={filter}
+            onFilter={setFilter}
+            sort={sort}
+            onSort={setSort}
+            unset={overview?.unpriced_count ?? 0}
+            focusFirst={focusFirst}
+            reloadKey={reportReload}
+            nameOf={(id) => overview?.by_instructor.find((i) => i.instructor_id === id)?.instructor_name}
+            onChanged={refreshFigures}
+            onReady={setReportReady}
           />
+        ) : overview && attention.status !== "loading" ? (
+          <Summary overview={overview} attention={attention} onRetryAttention={retryAttention} onOpen={open} />
         ) : overviewFailed ? (
           <div className={CARD}>
             <LoadFailure what="the period's figures" onRetry={() => loadOverview()} />
@@ -264,35 +222,9 @@ function FinanceScreen() {
         ) : (
           <Waiting />
         )}
-      </Panel>
-      <Panel of="pay" tab={tab}>
-        {payOpened && (
-          <InstructorPay
-            active={tab === "pay"}
-            range={range}
-            entity={entity}
-            onlyUnset={onlyUnset}
-            onOnlyUnset={setOnlyUnset}
-            target={target}
-            reloadKey={payReload}
-            onChanged={refreshFigures}
-          />
-        )}
-      </Panel>
-      <Panel of="transactions" tab={tab}>
-        {tab === "transactions" && (
-          <Transactions
-            filters={filters}
-            narrowing={narrowing}
-            onNarrow={setNarrowing}
-            onSearchWaiting={setSearchWaiting}
-            onRows={setRowCount}
-            onEditPay={editPay}
-          />
-        )}
-      </Panel>
+      </div>
 
-      {adding && <ManualEntryDialog onClose={() => setAdding(false)} onCreated={added} />}
+      {adding && <ManualEntryDialog instructorId={filter.show === "pay" ? filter.by : ""} onClose={() => setAdding(false)} onCreated={added} />}
     </div>
   );
 }
@@ -300,39 +232,7 @@ function FinanceScreen() {
 function Waiting() {
   return (
     <div className="flex min-h-96 items-center justify-center text-muted">
-      <Loader2 className="h-5 w-5 animate-spin" />
-    </div>
-  );
-}
-
-/* ----------------------------------- Tabs ---------------------------------- */
-
-function TabBar({ tab, onTab, unpriced }: { tab: FinanceTab; onTab: (t: FinanceTab) => void; unpriced: number }) {
-  return (
-    <UnderlineTabs
-      id="finance"
-      label="Finance"
-      value={tab}
-      onChange={onTab}
-      onPage
-      tabs={FINANCE_TABS.map((t) => ({
-        value: t,
-        label: TAB_LABEL[t],
-        badge: t === "pay" && unpriced > 0 && (
-          <Badge tone="warning">
-            <span aria-hidden>{unpriced}</span>
-            <span className="sr-only">, {plural(unpriced, "session")} with no amount</span>
-          </Badge>
-        ),
-      }))}
-    />
-  );
-}
-
-function Panel({ of, tab, children }: { of: FinanceTab; tab: FinanceTab; children: React.ReactNode }) {
-  return (
-    <div {...tabPanelProps("finance", of)} hidden={of !== tab} className="pt-4 md:pt-6">
-      {children}
+      <Loader2 aria-label="Loading" className="h-5 w-5 animate-spin" />
     </div>
   );
 }

@@ -214,7 +214,7 @@ test('FIN-28 rows come back newest first, by date and time', () => {
   )
 })
 
-test('FIN-43 an Unattributed row exports its Location as Unattributed, not blank', () => {
+test('FIN-43 an Unattributed row exports its Location as No location, not blank', () => {
   const s = summarizeFinance([
     purchase('50.00', '50.00', { party: 'Mia', occurredAt: at('2026-06-10T02:00:00.000Z') }),
     pay('i-1', 'Anya', '20.00', {
@@ -224,12 +224,12 @@ test('FIN-43 an Unattributed row exports its Location as Unattributed, not blank
     }),
   ])
   const [header, unattributed, located] = financeCsv(s, 'Asia/Singapore').split('\r\n')
-  const column = header!.split(',').indexOf('location')
-  assert.equal(unattributed!.split(',')[column], 'Unattributed')
+  const column = header!.split(',').indexOf('Location')
+  assert.equal(unattributed!.split(',')[column], 'No location')
   assert.equal(located!.split(',')[column], 'Riverside')
 })
 
-test('FIN-44 purchase, Add-On, workshop ticket, corporate sale and Refund rows are marked immutable; pay rows are not', () => {
+test('FIN-44, FIN-113 purchase, Add-On, workshop ticket, corporate sale and Refund rows are marked immutable; pay rows are not', () => {
   const s = summarizeFinance([
     purchase('10.00', '10.00', { id: 'purchase' }),
     ev({ kind: 'addon', type: 'addon', id: 'addon', listPriceSgd: '5.00', paidSgd: '5.00' }),

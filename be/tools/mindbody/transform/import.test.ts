@@ -875,15 +875,18 @@ describe('a Mindbody studio, transformed and imported', { skip: integrationTests
     assert.equal(janeRow?.phone, '+6591234567')
   })
 
-  test('Class Popularity counts the imported check-ins, and Finance the pay payroll actually gave', async () => {
+  test('the imported check-ins are on the classes they were at, and Finance has the pay payroll actually gave', async () => {
     const studio = await importedStudio(withHistory())
     const owner = await harness.signInAs('staff', 'owner@example.test', studio)
 
-    const overview = await get('/api/v1/portal/admin/finance/overview?from=2026-08-01&to=2026-09-17', owner)
-    assert.equal(overview.status, 200, await overview.clone().text())
-    const popularity = ((await overview.json()) as { classes: Record<string, any>[] }).classes
+    const attended = await harness.db.execute<{ name: string; n: number }>(sql`
+      SELECT ct.name, count(*)::int AS n
+      FROM bookings b JOIN classes c ON c.id = b.class_id JOIN class_types ct ON ct.id = c.class_type_id
+      WHERE b.tenant_id = ${studio.tenantId} AND b.check_in_state = 'attended'
+        AND c.starts_at >= '2026-08-01' AND c.starts_at < '2026-09-17'
+      GROUP BY ct.name`)
     assert.deepEqual(
-      popularity.map(c => `${c.name}: ${c.attended}`),
+      attended.map(c => `${c.name}: ${c.n}`),
       ['Hatha: 3'],
       'three members were signed in at a Hatha in that window, and nobody at a Vinyasa Flow',
     )
