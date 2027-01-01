@@ -77,6 +77,8 @@ export const NAV_ITEMS: NavItem[] = [
   // --- Packages: what the studio sells, shared across locations ---
   { group: "Packages", label: "Class Packages", href: "/admin/classes", scope: "global" },
   { group: "Packages", label: "Private Sessions", href: "/admin/private-sessions", scope: "global" },
+  // What each costs, at every location. Their days are on the Schedule too.
+  { group: "Packages", label: "Workshops & Retreats", href: "/admin/workshops", scope: "global" },
   { group: "Packages", label: "Corporate Packages", href: "/admin/packages/corporate", scope: "global" },
   // Merch is shop-floor stock with no location: one shelf, every location hands it over.
   { group: "Packages", label: "Merch", href: "/admin/merch", scope: "both" },
