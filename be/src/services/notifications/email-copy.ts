@@ -196,7 +196,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['When', v.date!],
       ['With', v.instructor_name!],
       ['Where', v.location!],
-      ['Check-in code', v.code!],
+      ['Attendance code', v.code!],
     ],
     outcome: v.credits_line,
     button: { label: 'Show your QR code', url: v.qr_url! },
@@ -437,14 +437,16 @@ const COPY: Record<StudioEmailSlug, Copy> = {
   // A gift taken back returns no money, so it never says "refunded".
   purchase_refunded: (v, { studio, clientUrl }) => {
     const free = v.amount_refunded === 'S$0.00'
+    // What a gift was, where it wasn't a package.
+    const given = v.given || 'package'
     const subject = free ? `${v.package_name} has been removed from your account` : 'Your purchase has been refunded'
     return {
       subject,
       heading: subject,
       name: v.client_name,
-      line: free ? `${studio} has taken back this free package.` : undefined,
+      line: free ? `${studio} has taken back this free ${given}.` : undefined,
       details: [
-        [free ? 'Package' : 'Purchase', v.package_name!],
+        [free && given === 'package' ? 'Package' : 'Purchase', v.package_name!],
         ...(free ? [] : [['Refunded', v.amount_refunded!] as [string, string]]),
       ],
       outcome: [v.refund_line, v.cancelled_line].filter(Boolean).join(' '),
@@ -506,8 +508,8 @@ const COPY: Record<StudioEmailSlug, Copy> = {
   /* Staff */
 
   checkin_nag: v => ({
-    subject: `Check-in is still open for ${v.session_label}`,
-    heading: 'Check-in is still open',
+    subject: `Attendance is still open for ${v.session_label}`,
+    heading: 'Attendance is still open',
     name: v.recipient_name,
     line: 'Mark who came and who did not. Credits and pay depend on it.',
     details: [
@@ -516,7 +518,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['Instructor', v.instructor_name!],
       ['Not marked', plural(v.pending_count ?? '', 'member', 'members')],
     ],
-    button: { label: 'Open check-in', url: v.checkin_url! },
+    button: { label: 'Open attendance', url: v.checkin_url! },
   }),
   instructor_cancel_class: (v, { portalUrl }) => ({
     subject: `${v.instructor_name} cancelled ${v.class_name}`,

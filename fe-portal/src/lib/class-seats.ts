@@ -11,6 +11,7 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import { NOT_ACCEPTED_COPY } from "@/lib/package-rule";
 import { formatDate } from "@/lib/formatters";
+import type { SelectMenuOption } from "@/lib/select-menu";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 
 export type BookingSeat = "online" | "buffer" | "overbook";
@@ -46,8 +47,8 @@ export function seatsSummary(c: ClassSeats): SeatsSummary {
  * How many bookings cancelling the class would end. A no-show stands as it is —
  * their seat still counts as booked, but the cancel neither ends nor returns it.
  */
-export function bookingsToCancel(roster: readonly { check_in_state: string }[]): number {
-  return roster.filter((r) => r.check_in_state !== "no_show").length;
+export function bookingsToCancel(totals: { booked: number; attended: number }): number {
+  return totals.booked + totals.attended;
 }
 
 /** The roster tag for a seat. Online seats are the ordinary case and carry none. */
@@ -70,6 +71,20 @@ export function sourceBadge(source: BookingSource): string | null {
 
 /* ------------------------------ Staff booking ------------------------------ */
 
+/**
+ * Whether a roster offers Add member: on a class, for staff who may work its
+ * roster (Manage rosters; an admin always may), at any time before, during or
+ * after it. Never on a cancelled class, nor on a private session, whose members
+ * are managed on its own page.
+ */
+export function offersAddMember(s: {
+  kind: "class" | "pt";
+  cancelled: boolean;
+  managesRosters: boolean;
+}): boolean {
+  return s.kind === "class" && !s.cancelled && s.managesRosters;
+}
+
 /** Add member's confirmation, naming the seat the booking actually took. */
 export function addedMemberLine(name: string, seat: BookingSeat): string {
   if (seat === "overbook") return `${name} was added as an overbooking.`;
@@ -84,7 +99,7 @@ export interface StaffBookingResult {
 }
 
 /**
- * Book a member onto a class from the session page: a free online seat, else a
+ * Book a member onto a class, from its page or the desk: a free online seat, else a
  * buffer seat, as the response's `seat` says. An admin's `overbook` takes a
  * seat past a full room; the instructor route ignores it. `clientPackageId`
  * is staff's pick of the member's packages; null lets the Default payer pay.
@@ -169,6 +184,15 @@ export interface PackagePick {
   defaultId: string;
 }
 
+/** The "Pay with" dropdown: a package that cannot pay stays in it, greyed over its reason. */
+export const payingPackageOptions = (packages: readonly PackageOption[]): SelectMenuOption[] =>
+  packages.map((p) => ({
+    value: p.id,
+    label: p.label,
+    disabled: p.disabled,
+    detail: (p.disabled && p.note) || undefined,
+  }));
+
 /** Why a greyed package can't pay, under its name in the select. */
 const REFUSAL_NOTE: Record<PackageRefusal, (p: StaffMemberPackage) => string> = {
   not_accepted: () => "Not accepted for this class",
@@ -237,7 +261,10 @@ export function memberSearchNotice(s: {
   return s.searching ? "searching" : "none";
 }
 
-/** Members matching `q`, for Add member. Each role searches through its own surface. */
+/**
+ * Members matching `q`, to seat on a private session. Each role searches through
+ * its own surface. A class's Add member has its own search (`./member-search`).
+ */
 export async function searchMembers(api: Api, role: StaffRole, q: string): Promise<MemberMatch[]> {
   if (role === "admin") {
     const res = await api.get<{ clients: MemberMatch[] }>("/portal/admin/clients", {
@@ -266,6 +293,7 @@ const REFUSAL_COPY: Record<string, string> = {
   package_refund_in_progress: "This member's package is being refunded, so it can't be used.",
   package_payment_disputed: "This member's bank is disputing the payment for this package, so it can't be used until that's settled.",
   already_booked: "This member is already booked on this class.",
+  already_no_show: "This member is on the roster as a no-show. Undo the no-show instead of adding them again.",
   class_already_started: "This class has already started.",
   class_not_found: "This class is no longer running.",
   client_not_found: "That member can't be found.",
@@ -300,8 +328,16 @@ export function staffRefusalCopy(code: string | undefined): string | undefined {
  * What to tell staff when a booking is refused. A full class is a question, not
  * an error: an admin may overbook, an instructor may not. Offering the waitlist
  * as well is `staffBookingPrompt` in `./class-waitlist`.
+ *
+ * `started`: the class is running or over, so there is no waitlist to fall back
+ * on, and a package is judged as it stands today, not as it stood at the class.
  */
-export function staffBookingRefusal(err: unknown, role: StaffRole, timezone: string): StaffBookingRefusal {
+export function staffBookingRefusal(
+  err: unknown,
+  role: StaffRole,
+  timezone: string,
+  { started = false }: { started?: boolean } = {},
+): StaffBookingRefusal {
   if (!(err instanceof ApiError)) return { kind: "error", message: "Network error" };
   const refused = permissionRefusal(err);
   if (refused) return { kind: "error", message: refused };
@@ -312,7 +348,17 @@ export function staffBookingRefusal(err: unknown, role: StaffRole, timezone: str
   if (code === "class_full") {
     return role === "admin"
       ? { kind: "full", message: "No seats left. Overbook?", canOverbook: true }
-      : { kind: "full", message: "No seats left.", canOverbook: false };
+      : {
+          kind: "full",
+          message: started ? "No seats left. Ask an admin to overbook them in." : "No seats left.",
+          canOverbook: false,
+        };
+  }
+  if (started && code === "insufficient_credits") {
+    return {
+      kind: "error",
+      message: "This member has no package today that can pay for this class. One that has already ended can't be used.",
+    };
   }
   return { kind: "error", message: refusalReason(err) ?? `Couldn't add the member (HTTP ${err.status}).` };
 }

@@ -9,6 +9,7 @@ import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { waitingTag } from "@/lib/class-waitlist";
 import { listWeeks, weeksOpenAtFirst, type ListWeek } from "@/lib/schedule-list";
+import { toMarkTag } from "@/lib/schedule-entry";
 import type { ScheduleEntry } from "@/lib/use-schedule";
 import { KIND, kindClasses, type CalendarResolver } from "./schedule-calendar";
 
@@ -102,13 +103,13 @@ function WeekSection({
             className={cn("h-4 w-4 shrink-0 text-muted transition-transform", !open && "-rotate-90")}
             aria-hidden
           />
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink">{range}</span>
+          <span className="text-xs font-semibold text-ink md:text-sm">{range}</span>
           {thisWeek && (
-            <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
               This week
             </span>
           )}
-          <span className="ml-auto text-xs tabular-nums text-muted">
+          <span className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
             {week.count === 0 ? "Nothing on" : week.count === 1 ? "1 session" : `${week.count} sessions`}
           </span>
         </button>
@@ -121,11 +122,11 @@ function WeekSection({
             week.days.map((d) => (
               <div key={d.day} className="border-t border-border">
                 <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  <h3 className="text-xs font-semibold text-muted">
                     {formatPlainDay(d.day, "EEEE d MMM")}
                   </h3>
                   {d.day === today && (
-                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
                       Today
                     </span>
                   )}
@@ -175,11 +176,12 @@ function ListRow({
     entry.capacity !== null && entry.bookedCount !== null
       ? `${entry.bookedCount} booked of ${entry.capacity} places`
       : null;
+  const toMark = toMarkTag(entry);
   const dayChip =
     entry.kind === "workshop" && entry.dayCount > 1 ? `Day ${entry.dayIndex}/${entry.dayCount}` : null;
 
   const title = (
-    <span className={cn("truncate font-semibold text-ink", cancelled && "line-through")}>
+    <span className={cn("break-words font-semibold text-ink sm:truncate", cancelled && "line-through")}>
       {entry.kind === "pt" ? entry.fullLabel : entry.label}
     </span>
   );
@@ -199,7 +201,7 @@ function ListRow({
               href={href}
               // The overlay covers the chips, so the places tooltip rides on the link.
               title={places ?? undefined}
-              className="min-w-0 truncate rounded-sm after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
+              className="min-w-0 rounded-sm after:absolute sm:truncate after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
             >
               {title}
             </Link>
@@ -212,7 +214,7 @@ function ListRow({
           {dayChip && (
             <span
               className={cn(
-                "shrink-0 rounded px-1 py-px text-[11px] font-bold uppercase tracking-wide text-white",
+                "shrink-0 rounded-sm px-1 text-label font-bold uppercase tracking-wide text-white",
                 kind.solid,
               )}
             >
@@ -224,9 +226,10 @@ function ListRow({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {cancelled && <StatusBadge status="cancelled" />}
-        {entry.capacity !== null && entry.bookedCount !== null && (
+        {toMark && <span className="text-xs font-bold tabular-nums text-warning-ink">{toMark}</span>}
+        {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
           <span
-            className="rounded bg-ink/[0.07] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-ink/75"
+            className="rounded-sm bg-ink/[0.07] px-1.5 py-0.5 text-label font-bold tabular-nums text-ink/75"
             title={places ?? undefined}
           >
             {entry.bookedCount}/{entry.capacity}

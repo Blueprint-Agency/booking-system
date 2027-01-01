@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
-import { Select } from "./select";
+import { SelectMenu } from "./select-menu";
 
 /** The one set of page sizes every list in the portal offers. 100 is the ceiling. */
 export const PAGE_SIZES = [25, 50, 75, 100] as const;
@@ -67,26 +67,24 @@ export function Pagination({
         </span>{" "}
         of {total.toLocaleString()}
       </span>
-      <label className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5">
         <span>Show</span>
-        <Select
-          value={pageSize}
-          onChange={(e) => onPageSizeChange(Number(e.target.value))}
-          className="h-9 w-auto py-0 pl-2 pr-7 text-xs sm:h-7"
-          aria-label={`${noun[0].toUpperCase()}${noun.slice(1)} per page`}
-        >
-          {pageSizes.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <div className="ml-auto flex items-center gap-1">
+        <SelectMenu
+          value={String(pageSize)}
+          onChange={(size) => onPageSizeChange(Number(size))}
+          className="w-auto"
+          size="sm"
+          triggerClassName="px-2 tabular-nums"
+          fitOptions
+          ariaLabel={`${noun[0].toUpperCase()}${noun.slice(1)} per page`}
+          options={pageSizes.map((n) => ({ value: String(n), label: String(n) }))}
+        />
+      </div>
+      <div className="ml-auto flex items-center gap-1 max-[259px]:gap-0">
         <Button
           size="sm"
           variant="ghost"
-          className="h-9 w-9 p-0 sm:h-7 sm:w-7"
+          className="w-11 p-0 md:w-8"
           disabled={page <= 1 || loading}
           onClick={() => onPageChange(page - 1)}
           aria-label="Previous page"
@@ -99,7 +97,7 @@ export function Pagination({
         <Button
           size="sm"
           variant="ghost"
-          className="h-9 w-9 p-0 sm:h-7 sm:w-7"
+          className="w-11 p-0 md:w-8"
           disabled={page >= pageCount || loading}
           onClick={() => onPageChange(page + 1)}
           aria-label="Next page"

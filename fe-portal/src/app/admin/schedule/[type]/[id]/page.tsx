@@ -3,28 +3,26 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
-import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";
+import { Badge, Button, buttonStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
-import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
+import { SeatStats, Stat } from "@/components/schedule/seat-stats";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
-import { WaitlistPanel } from "@/components/schedule/waitlist-panel";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   EDIT_RULE_HINT,
   packageRuleProblem,
-  ruleSentence,
   wouldCancelCopy,
   type PackageRuleDraft,
 } from "@/lib/package-rule";
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { payProblem, rosterEdit } from "@/lib/pay";
 import { PayInput } from "@/components/schedule/pay-input";
-import { bookingsToCancel } from "@/lib/class-seats";
-import { useClassDetail } from "@/lib/use-class-detail";
+import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
+import { useSessionDetail } from "@/lib/use-session-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
@@ -33,7 +31,7 @@ import {
   type SupportingRow,
 } from "@/components/schedule/supporting-instructors-field";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -78,9 +76,11 @@ import {
   DetailSection,
   ErrorDetail,
   LoadingDetail,
+  StateBadge,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { PtSessionMembers } from "@/components/schedule/pt-session-members";
+import { SessionPage } from "@/components/schedule/session-page";
 import {
   fetchActiveClassTypes,
   fetchActiveInstructors,
@@ -91,7 +91,9 @@ import {
 } from "@/lib/catalog";
 import type { Capacity } from "@/types";
 
-const BACK: DetailBack = { href: "/admin/schedule", label: "Back to Schedule" };
+const BACK: DetailBack = { href: "/admin/schedule", label: "Schedule" };
+/** The Details tab's cards, one under the other. */
+const DETAILS = "flex flex-col gap-4 [&>section]:my-0";
 
 export default function SessionDetailPage({
   params,
@@ -122,16 +124,27 @@ const readFormOptions = async (api: Api) => {
 
 const classError = (err: unknown) => detailError(err, "Class not found.");
 
+/** What the Edit private session form's pickers list. */
+const readPtOptions = async (api: Api) => {
+  const [instructors, rooms] = await Promise.all([fetchActiveInstructors(api), fetchActiveRooms(api)]);
+  return { instructors, rooms };
+};
+
+const ptError = (err: unknown) => detailError(err, "Private session not found.");
+
 function ClassDetail({ id }: { id: string }) {
   const timezone = useStudioZone();
   const [cancelOpen, setCancelOpen] = useState(false);
+  /** The edit form holds something not saved: its tab says so from the others. */
+  const [edited, setEdited] = useState(false);
   const {
     data,
     alongside: options,
     firstLoad,
     error,
+    stale,
     changed,
-  } = useClassDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
+  } = useSessionDetail({ id, read: fetchClassDetail, readAlongside: readFormOptions, describeError: classError });
 
   if (firstLoad) return <LoadingDetail back={BACK} label="class" />;
   if (error || !data || !options) return <ErrorDetail back={BACK} kind="Class" message={error ?? "Class not found."} />;
@@ -142,17 +155,54 @@ function ClassDetail({ id }: { id: string }) {
     lifecycle: data.lifecycle,
   });
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={<Badge tone="cyan">Class</Badge>}
-        state={state}
-        title={data.class_type?.name ?? "Class"}
-        meta={[
-          formatDate(timezone, data.starts_at),
-          `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`,
-        ]}
-      />
-
+    <SessionPage
+      role="admin"
+      back={BACK}
+      kind="class"
+      title={data.class_type?.name ?? "Class"}
+      data={data}
+      stale={stale}
+      edited={edited}
+      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
+      waitlist={data}
+      canWorkWaitlist={state === "scheduled"}
+      onChanged={changed}
+      details={
+        <div className={DETAILS}>
+          <ClassEditor
+            data={data}
+            instructors={options.instructors}
+            classTypes={options.classTypes}
+            rooms={options.rooms}
+            onSaved={changed}
+            onEdited={setEdited}
+            // An ended class can't be cancelled, as on the instructor's class page.
+            onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
+          />
+          <div className="grid grid-cols-2 gap-3 max-[259px]:grid-cols-1 lg:grid-cols-4">
+            <SeatStats seats={data} />
+            <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
+          </div>
+          {data.series_id && (
+            <SeriesPanel seriesId={data.series_id} classDate={localDay(timezone, data.starts_at)} onChanged={changed} />
+          )}
+          {/* What the form above does not say. */}
+          <DetailSection title={null}>
+            <DetailField label="Status">
+              <StateBadge state={state} />
+            </DetailField>
+            <DetailField label="Difficulty">
+              <DifficultyBadge difficulty={data.difficulty} />
+            </DetailField>
+            <DetailField
+              label="Scheduled by"
+              value={data.scheduled_by?.name ?? "—"}
+              sub={`on ${formatDateTime(timezone, data.created_at)}`}
+            />
+          </DetailSection>
+        </div>
+      }
+    >
       <CancelClassDialog
         role="admin"
         target={
@@ -161,7 +211,7 @@ function ClassDetail({ id }: { id: string }) {
                 id: data.id,
                 label: data.class_type?.name ?? "Class",
                 startsAt: data.starts_at,
-                bookedCount: bookingsToCancel(data.attendees),
+                bookedCount: bookingsToCancel(data.attendance.totals),
                 waitingCount: data.waiting,
               }
             : null
@@ -173,71 +223,7 @@ function ClassDetail({ id }: { id: string }) {
         }}
       />
 
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField
-          label="Time"
-          value={`${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`}
-        />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-        <DetailField label="Difficulty">
-          <DifficultyBadge difficulty={data.difficulty} />
-        </DetailField>
-        <DetailField
-          label="Scheduled by"
-          value={data.scheduled_by?.name ?? "—"}
-          sub={`on ${formatDateTime(timezone, data.created_at)}`}
-        />
-        <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
-      </DetailSection>
-
-      {data.series_id && (
-        <SeriesPanel
-          seriesId={data.series_id}
-          classDate={localDay(timezone, data.starts_at)}
-          onChanged={changed}
-        />
-      )}
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <SeatStats seats={data} />
-        <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
-      </div>
-      <ClassRoster
-        role="admin"
-        classId={data.id}
-        startsAt={data.starts_at}
-        locationId={data.location?.id ?? null}
-        attendees={data.attendees ?? []}
-        cancelledBookings={data.cancelled_bookings ?? []}
-        cancelled={data.lifecycle === "cancelled"}
-        canAdd={state === "scheduled"}
-        canCancel
-        onChanged={changed}
-      />
-      <WaitlistPanel
-        role="admin"
-        classId={data.id}
-        data={data}
-        canAct={state === "scheduled"}
-        onChanged={changed}
-        noLineHint={
-          state === "scheduled"
-            ? "set a Waitlist size under Capacity in Edit class to let members queue once it's full."
-            : undefined
-        }
-      />
-      <ClassEditor
-        data={data}
-        instructors={options.instructors}
-        classTypes={options.classTypes}
-        rooms={options.rooms}
-        onSaved={changed}
-        // An ended class can't be cancelled, as on the instructor's class page.
-        onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
-      />
-    </DetailFrame>
+    </SessionPage>
   );
 }
 
@@ -247,6 +233,7 @@ function ClassEditor({
   classTypes,
   rooms,
   onSaved,
+  onEdited,
   onCancelClass,
 }: {
   data: ScheduleClassDetail;
@@ -254,6 +241,8 @@ function ClassEditor({
   classTypes: CatalogClassType[];
   rooms: CatalogRoom[];
   onSaved: () => void | Promise<void>;
+  /** Whether the form holds something not saved. */
+  onEdited: (edited: boolean) => void;
   /** Opens the whole-class cancel — omitted once it is no longer active. */
   onCancelClass?: () => void;
 }) {
@@ -318,7 +307,9 @@ function ClassEditor({
   const cannotSave = started ? !typed.mainInstructorId || !draftEdited(timezone, typed, filledFrom) : incomplete;
   const storedPlace = { locationId: filledFrom.location?.id ?? "", roomId: filledFrom.room?.id ?? "" };
   const edited = { ...typed, roomId: roomEntered(typed.roomId, storedPlace, rooms) };
-  const unsaved = useUnsavedChanges(!disabled && draftEdited(timezone, edited, filledFrom));
+  const dirty = !disabled && draftEdited(timezone, edited, filledFrom);
+  const unsaved = useUnsavedChanges(dirty);
+  useEffect(() => onEdited(dirty), [dirty, onEdited]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -413,6 +404,19 @@ function ClassEditor({
   }
 
   const cancelCopy = confirmCancel ? wouldCancelCopy(confirmCancel.count) : null;
+  const cancelButton = onCancelClass && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={onCancelClass}
+      disabled={saving}
+      className="text-error hover:text-error"
+    >
+      <Ban className="h-4 w-4" />
+      Cancel class
+    </Button>
+  );
 
   return (
     <section
@@ -430,42 +434,25 @@ function ClassEditor({
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="cls-type">Class type</Label>
-          <select
+          <SelectMenu
             id="cls-type"
             value={typed.classTypeId}
             disabled={locked || saving}
-            onChange={(e) => setClassTypeId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {classTypes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            onChange={setClassTypeId}
+            options={namedOptions(classTypes)}
+          />
         </div>
         {/* Empty right column on a wide screen; a blank gap on a phone. */}
         <div className="hidden sm:block" />
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-ins">Main instructor</Label>
-          <select
+          <SelectMenu
             id="cls-main-ins"
             value={mainInstructorId}
             disabled={disabled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-pay">Main instructor pay (S$)</Label>
@@ -508,25 +495,28 @@ function ClassEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cls-s">Start time</Label>
-          <Input
-            id="cls-s"
-            type="time"
-            value={typed.startTime}
-            disabled={locked || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cls-e">End time</Label>
-          <Input
-            id="cls-e"
-            type="time"
-            value={typed.endTime}
-            disabled={locked || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        {/* Side by side on a phone too, here and in the forms below. */}
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="cls-s">Start time</Label>
+            <Input
+              id="cls-s"
+              type="time"
+              value={typed.startTime}
+              disabled={locked || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cls-e">End time</Label>
+            <Input
+              id="cls-e"
+              type="time"
+              value={typed.endTime}
+              disabled={locked || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
         <fieldset disabled={locked || saving} className="min-w-0 disabled:opacity-50 sm:col-span-2">
           <CapacityFields value={typed.capacity} onChange={setCapacity} waitlistsOn={waitlistsOn} />
@@ -542,26 +532,16 @@ function ClassEditor({
           />
         </div>
       </div>
+      {/* Ending the class is not the form's main action: on a phone it is not pinned with Save. */}
+      {!disabled && cancelButton && <div className="mt-4 flex justify-end md:hidden">{cancelButton}</div>}
       {err && (
         <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
           {err}
         </p>
       )}
       {!disabled && (
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          {onCancelClass && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onCancelClass}
-              disabled={saving}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel class
-            </Button>
-          )}
+        <FormActions className="mt-4 flex-wrap">
+          {cancelButton && <div className="max-md:hidden">{cancelButton}</div>}
           <Button
             size="sm"
             onClick={handleSave}
@@ -574,7 +554,7 @@ function ClassEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
       {cancelCopy && (
         <Dialog
@@ -603,37 +583,17 @@ function ClassEditor({
 function PtDetail({ id }: { id: string }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const [data, setData] = useState<SchedulePtDetail | null>(null);
-  const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
-  const [rooms, setRooms] = useState<CatalogRoom[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data,
+    alongside: options,
+    firstLoad,
+    error,
+    stale,
+    changed,
+  } = useSessionDetail({ id, read: fetchPtDetail, readAlongside: readPtOptions, describeError: ptError });
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [edited, setEdited] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const [d, ins, rm] = await Promise.all([
-        fetchPtDetail(api, id),
-        fetchActiveInstructors(api),
-        fetchActiveRooms(api),
-      ]);
-      setData(d);
-      setInstructors(ins);
-      setRooms(rm);
-    } catch (err) {
-      setError(detailError(err, "Private session not found."));
-    } finally {
-      setLoading(false);
-    }
-  }, [api, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function handleCancelPt() {
     if (!api || !data) return;
@@ -649,11 +609,11 @@ function PtDetail({ id }: { id: string }) {
     if (!api || !data?.pt_request_id) return;
     // Cancellation is against the PT request, not this session.
     await cancelSession(api, "admin", data.pt_request_id, note);
-    await load();
+    await changed();
   }
 
-  if (loading) return <LoadingDetail back={BACK} label="private session" />;
-  if (error || !data)
+  if (firstLoad) return <LoadingDetail back={BACK} label="private session" />;
+  if (error || !data || !options)
     return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
 
   const state = computeEventState({
@@ -662,42 +622,47 @@ function PtDetail({ id }: { id: string }) {
     lifecycle: data.lifecycle,
   });
   const typeLabel = data.session_type === "2on1" ? "2-on-1" : "1-on-1";
-  const meta = [
-    formatDate(timezone, data.starts_at),
-    `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`,
-    data.instructor?.name,
-    data.location?.name,
-    data.room?.name,
-  ].filter((x): x is string => Boolean(x));
 
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={
-          <>
-            <Badge tone="accent">Private session</Badge>
-            {isManual(data) && <Badge tone="neutral">Manual</Badge>}
-          </>
-        }
-        state={state}
-        title={`Private session · ${typeLabel}`}
-        meta={meta}
-        action={
-          canCancelSession(data) ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleCancelPt}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel session
-            </Button>
-          ) : undefined
-        }
-      />
-
+    <SessionPage
+      role="admin"
+      back={BACK}
+      kind="pt"
+      title={`Private session · ${typeLabel}`}
+      badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
+      data={data}
+      edited={edited}
+      stale={stale}
+      onChanged={changed}
+      details={
+        <div className={DETAILS}>
+          {actionError && (
+            <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+              {actionError}
+            </p>
+          )}
+          <PtEditor data={data} instructors={options.instructors} rooms={options.rooms} onSaved={changed} onEdited={setEdited} />
+          <PtSessionMembers role="admin" data={data} onChanged={changed} />
+          {/* What the form above does not say. */}
+          <DetailSection
+            title={null}
+            action={
+              canCancelSession(data) && (
+                <Button type="button" variant="ghost" size="sm" onClick={handleCancelPt} className="text-error hover:text-error">
+                  <Ban className="h-4 w-4" />
+                  Cancel session
+                </Button>
+              )
+            }
+          >
+            <DetailField label="Status">
+              <StateBadge state={state} />
+            </DetailField>
+            <DetailField label="Format" value={typeLabel} />
+          </DetailSection>
+        </div>
+      }
+    >
       <CancelPtDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
@@ -707,45 +672,30 @@ function PtDetail({ id }: { id: string }) {
         errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the session", timezone)}
       />
 
-      {actionError && (
-        <p className="mb-4 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {actionError}
-        </p>
-      )}
-
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField
-          label="Time"
-          value={`${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`}
-        />
-        <DetailField label="Format" value={typeLabel} />
-        <DetailField label="Instructor" value={data.instructor?.name ?? "—"} />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-      </DetailSection>
-
-      <PtSessionMembers role="admin" data={data} onChanged={load} />
-
-      <PtEditor data={data} instructors={instructors} rooms={rooms} onSaved={load} />
-    </DetailFrame>
+    </SessionPage>
   );
 }
 
 function PtEditor({
-  data,
+  data: read,
   instructors,
   rooms,
   onSaved,
+  onEdited,
 }: {
   data: SchedulePtDetail;
   instructors: CatalogInstructor[];
   rooms: CatalogRoom[];
   onSaved: () => void | Promise<void>;
+  /** Whether the form holds something not saved. */
+  onEdited: (edited: boolean) => void;
 }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const disabled = data.lifecycle === "cancelled";
+  // The session the form was last filled from: what is not saved is told apart
+  // from it, not from the newest read (as in `ClassEditor`).
+  const [data, setFilledFrom] = useState(read);
+  const disabled = read.lifecycle === "cancelled";
   const manual = isManual(data);
 
   const [sessionType, setSessionType] = useState<"1on1" | "2on1">(data.session_type);
@@ -794,25 +744,32 @@ function PtEditor({
     startTime,
     endTime,
   };
-  const unsaved = useUnsavedChanges(!disabled && !sameValue(entered, stored));
+  const dirty = !disabled && !sameValue(entered, stored);
+  const unsaved = useUnsavedChanges(dirty);
+  useEffect(() => onEdited(dirty), [dirty, onEdited]);
 
-  // Re-sync when the parent reloads the session.
+  // Re-fill when the session is read again, unless staff are part way through
+  // an edit, which stays as typed. A save of their own is always read back.
+  const justSaved = useRef(false);
   useEffect(() => {
-    setSessionType(data.session_type);
-    setMainInstructorId(data.main_instructor_id);
-    setMainPay(data.instructor_pay_sgd == null ? "" : String(data.instructor_pay_sgd));
+    if (read === data || (dirty && !justSaved.current)) return;
+    justSaved.current = false;
+    setFilledFrom(read);
+    setSessionType(read.session_type);
+    setMainInstructorId(read.main_instructor_id);
+    setMainPay(read.instructor_pay_sgd == null ? "" : String(read.instructor_pay_sgd));
     setSupporting(
-      data.supporting_instructors.map((s) => ({
+      read.supporting_instructors.map((s) => ({
         instructorId: s.id,
         pay: s.pay_sgd == null ? "" : String(s.pay_sgd),
       })),
     );
-    setLocationId(data.location?.id ?? "");
-    setRoomId(data.room?.id ?? "");
-    setDate(localDay(timezone, data.starts_at));
-    setStartTime(toHHMM(timezone, data.starts_at));
-    setEndTime(toHHMM(timezone, data.ends_at));
-  }, [data, timezone]);
+    setLocationId(read.location?.id ?? "");
+    setRoomId(read.room?.id ?? "");
+    setDate(localDay(timezone, read.starts_at));
+    setStartTime(toHHMM(timezone, read.starts_at));
+    setEndTime(toHHMM(timezone, read.ends_at));
+  }, [read, data, dirty, timezone]);
 
   async function handleSave() {
     if (!api) return;
@@ -849,6 +806,7 @@ function PtEditor({
         room_id: roomId,
         ...changedTimes(timezone, data, { date, startTime, endTime }),
       });
+      justSaved.current = true;
       await onSaved();
     } catch (e) {
       setErr(scheduleErrorMessage(e, "Save failed", timezone));
@@ -866,42 +824,34 @@ function PtEditor({
           <>
             <div className="space-y-1.5">
               <Label htmlFor="pt-type">Format</Label>
-              <select
+              <SelectMenu
                 id="pt-type"
                 value={sessionType}
                 disabled={disabled || saving}
-                onChange={(e) => setSessionType(e.target.value as "1on1" | "2on1")}
-                className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-              >
-                {/* A started 2-on-1 can't be changed to 1-on-1: the backend refuses it as it does a cancel. */}
-                <option value="1on1" disabled={data.session_type === "2on1" && !canCancelSession(data)}>
-                  1-on-1
-                </option>
-                <option value="2on1">2-on-1</option>
-              </select>
+                onChange={(v) => setSessionType(v as "1on1" | "2on1")}
+                options={[
+                  // A started 2-on-1 can't be changed to 1-on-1: the backend refuses it as it does a cancel.
+                  {
+                    value: "1on1",
+                    label: "1-on-1",
+                    disabled: data.session_type === "2on1" && !canCancelSession(data),
+                  },
+                  { value: "2on1", label: "2-on-1" },
+                ]}
+              />
             </div>
             <div className="hidden sm:block" />
           </>
         )}
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-ins">Main instructor</Label>
-          <select
+          <SelectMenu
             id="pt-main-ins"
             value={mainInstructorId}
             disabled={disabled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-pay">Main instructor pay (S$)</Label>
@@ -950,25 +900,27 @@ function PtEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pt-s">Start time</Label>
-          <Input
-            id="pt-s"
-            type="time"
-            value={startTime}
-            disabled={disabled || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pt-e">End time</Label>
-          <Input
-            id="pt-e"
-            type="time"
-            value={endTime}
-            disabled={disabled || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="pt-s">Start time</Label>
+            <Input
+              id="pt-s"
+              type="time"
+              value={startTime}
+              disabled={disabled || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pt-e">End time</Label>
+            <Input
+              id="pt-e"
+              type="time"
+              value={endTime}
+              disabled={disabled || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
       </div>
       {err && (
@@ -977,7 +929,7 @@ function PtEditor({
         </p>
       )}
       {!disabled && (
-        <div className="mt-4 flex justify-end">
+        <FormActions className="mt-4">
           <Button
             size="sm"
             onClick={handleSave}
@@ -990,7 +942,7 @@ function PtEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
     </section>
   );
@@ -1090,7 +1042,7 @@ function CorporateDetail({ id }: { id: string }) {
           pkg && (
             <Link
               href={`/admin/packages/corporate/${pkg.id}/edit`}
-              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs text-muted hover:border-accent/40 hover:text-ink sm:h-8"
+              className={buttonStyles({ variant: "secondary", size: "sm" })}
             >
               View package
             </Link>
@@ -1107,7 +1059,7 @@ function CorporateDetail({ id }: { id: string }) {
         />
       )}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Customer" value={data.client_name} />
+        <Stat label="Customer" value={data.client_name} name />
         <Stat
           label="Supporting instructors"
           value={
@@ -1123,7 +1075,7 @@ function CorporateDetail({ id }: { id: string }) {
               : undefined
           }
         />
-        <Stat label="Room" value={roomName} sub={locationName} />
+        <Stat label="Room" value={roomName} sub={locationName} name />
       </div>
       <CorporateEditor
         session={data}
@@ -1293,27 +1245,18 @@ function CorporateEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cor-main">Main instructor</Label>
-          <select
+          <SelectMenu
             id="cor-main"
             value={mainInstructorId}
             disabled={cancelled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Far enough apart on a touch screen that one × never answers for the next. */}
+          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
             {supportingInstructorIds.map((sid) => {
               const name = instructors.find((i) => i.id === sid)?.name ?? "Unknown";
               return (
@@ -1324,13 +1267,14 @@ function CorporateEditor({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     disabled={cancelled || saving}
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
                     aria-label={`Remove ${name}`}
                   >
                     ×
@@ -1339,29 +1283,18 @@ function CorporateEditor({
               );
             })}
             {!cancelled && availableForSupporting.length > 0 && (
-              <select
+              <SelectMenu
+                ariaLabel="Add supporting instructor"
                 value=""
                 disabled={saving}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v) setSupportingInstructorIds((prev) => [...prev, v]);
-                }}
-                className="flex h-9 rounded-lg border border-border bg-card px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-              >
-                <option value="">
-                  {supportingInstructorIds.length === 0
-                    ? "+ Add supporting instructor"
-                    : "+ Add another"}
-                </option>
-                {availableForSupporting.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </select>
+                onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
+                className="w-auto"
+                size="sm"
+                placeholder={
+                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
+                }
+                options={availableForSupporting.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             )}
             {supportingInstructorIds.length === 0 && availableForSupporting.length === 0 && (
               <span className="text-xs text-muted">No additional instructors available.</span>
@@ -1388,25 +1321,27 @@ function CorporateEditor({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cor-s">Start time</Label>
-          <Input
-            id="cor-s"
-            type="time"
-            value={startTime}
-            disabled={cancelled || saving}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cor-e">End time</Label>
-          <Input
-            id="cor-e"
-            type="time"
-            value={endTime}
-            disabled={cancelled || saving}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
+        <div className="grid grid-cols-2 gap-4 sm:contents">
+          <div className="space-y-1.5">
+            <Label htmlFor="cor-s">Start time</Label>
+            <Input
+              id="cor-s"
+              type="time"
+              value={startTime}
+              disabled={cancelled || saving}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cor-e">End time</Label>
+            <Input
+              id="cor-e"
+              type="time"
+              value={endTime}
+              disabled={cancelled || saving}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
         </div>
       </div>
       {err && (
@@ -1415,7 +1350,7 @@ function CorporateEditor({
         </p>
       )}
       {!cancelled && (
-        <div className="mt-4 flex justify-end">
+        <FormActions className="mt-4">
           <Button
             size="sm"
             onClick={handleSave}
@@ -1430,7 +1365,7 @@ function CorporateEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
     </section>
   );

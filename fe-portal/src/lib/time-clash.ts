@@ -8,7 +8,7 @@
 // words the warning and runs that ask-then-retry; the backend decides.
 
 import { ApiError } from "@/lib/api";
-import { zoneFormat } from "@/lib/studio-time";
+import { formatInZone, zoneFormat } from "@/lib/studio-time";
 
 /** What a `time_clash` refusal carries. */
 export interface TimeClash {
@@ -56,6 +56,13 @@ function held(timezone: string, c: TimeClash["clash"]): string {
 export function timeClashPrompt(t: TimeClash, noun: ClashNoun, timezone: string): string {
   const who = t.clientName || "This member";
   return `${who} is already booked into ${held(timezone, t.clash)}, which overlaps this ${noun}. Book anyway?`;
+}
+
+/** The same for a workshop, whose days may be several: it names the day too. The form's own button goes on. */
+export function workshopClashWarning(t: TimeClash, timezone: string): string {
+  const who = t.clientName || "This customer";
+  const day = formatInZone(timezone, t.clash.starts_at, "EEE d MMM");
+  return `${who} is already booked into ${held(timezone, t.clash)} on ${day}, which overlaps this workshop.`;
 }
 
 /** What staff read when they chose not to book anyway. */

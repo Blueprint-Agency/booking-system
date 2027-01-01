@@ -67,7 +67,7 @@ be/
     │   │   │                          #   workshop_tier_days, workshop_images, workshop_instructors,
     │   │   │                          #   pt_requests, pt_sessions, pt_session_clients
     │   │   ├── # availability.ts      # REMOVED in v1 — see §4f (replaced by pt_requests)
-    │   │   ├── bookings.ts            # bookings, cancellations, check_ins
+    │   │   ├── bookings.ts            # bookings, cancellations, check_ins, scan_refusals
     │   │   ├── ledger.ts              # manual_adjustments, credit_movements, audit_log, audit_log_archive, stripe_payments
     │   │   ├── content.ts             # email_templates, email_switches, email_log, marketing_content
     │   │   ├── ops.ts                 # feature_flags
@@ -834,6 +834,7 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 | source | enum | `client`, `admin`, `instructor`, `system` (a Void, a Remove, a Package rule change; #350), `classpass` (ClassPass's cancellation email for a ClassPass booking, refund outcome `n_a`; #412, migration 0125) — only `client` counts toward the cap |
 | cancelled_by_staff_id | uuid | FK → staff_users.id; the staff member behind an `admin` / `instructor` cancel, null for `client`, `system` and rows before #350 |
 | was_within_window, was_within_cap, refund_fired | boolean | not null |
+| late_cancel | boolean | Whether it stands as a **Late cancel** (be/CONTEXT.md § Booking status); false once staff return the credit. Null on rows before migration 0167, read from the outcome instead |
 | cancelled_at | timestamptz | not null |
 
 **Indexes:** `(client_id, cancelled_at)` — primary query is "count where source='client' AND cancelled_at >= cycle_anchor."
@@ -842,6 +843,19 @@ Workshop bookings cover **the tier**, not individual days. Per-day attendance / 
 
 id, booking_id (FK), checked_in_at, checked_in_by_staff_id (FK), method enum (`qr`, `code`, `manual`).
 **Indexes:** `(booking_id) unique` — at most one check-in per booking.
+
+#### `booking_status_changes` (migration 0167)
+
+A class or private session booking's **Status history**: one row for every change of its Status, whoever or whatever made it, written by `services/bookings/status-history.ts` in the same transaction as the change and never edited. `check_ins` loses a mark that is taken back, and `audit_log` holds only which route staff called.
+
+tenant_id, id, booking_id (FK, `ON DELETE cascade` — the booking's own history), from_status and to_status enum `booking_status` (`booked`, `attended`, `no_show`, `late_cancel`, `cancelled`; `from_status` null on the row that made the booking), method enum `booking_change_method` (`qr`, `code`, `manual`, `client_app`, `system`), actor enum `booking_change_actor` (`client`, `staff`, `system`), acted_by_staff_id (FK nullable), created_at (`clock_timestamp()`).
+**Indexes:** `(booking_id, created_at)`, and one per other FK. Row-Level Security like every Tenant-scoped table.
+
+Nothing was backfilled. A booking from before it reads what its `check_ins`, `cancellations` and `credit_movements` rows still say, and no name where they give none; an imported visit's check-in names the studio's owner as a stand-in (mindbody-import), so it is not read as one.
+
+#### `scan_refusals`
+
+tenant_id, booking_id (PK, FK `ON DELETE cascade`), code (the refusal's error code), refused_at. The last time the desk refused a booking's QR or typed code, for the member's open QR (be-client § `/bookings/:id/attendance`). One row a booking, overwritten, so it never grows past the bookings; kept apart from the booking, which a refused scan leaves as it was. Row-Level Security like every Tenant-scoped table.
 
 ### 4i. Ledger
 
@@ -958,7 +972,7 @@ id, slug (text unique per Tenant), subject (text), body_html (text), updated_at,
 
 | Slug | Sent by | To | Says |
 |---|---|---|---|
-| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead); `services/waitlist/staff.ts`, staff's Add to class inside the Cancellation Window | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
+| `class_booking_confirmed` | `services/bookings/book.ts`, member or staff booking (a waitlist promotion sends `class_waitlist_promoted` instead; staff adding to a class that has started sends nothing); `services/waitlist/staff.ts`, staff's Add to class inside the Cancellation Window | the member | `credits_line`: the credits used and what remains, or that an Unlimited Plan covered it |
 | `class_cancelled_credit_returned`, `pt_cancelled_session_returned` | `services/bookings/cancel.ts` (a member's own cancel whose refund fired), and a member leaving a manual session in time (`pt-sessions/manual.ts`) | the member | `refund_line`: what came back |
 | `class_cancelled_forfeited`, `pt_cancelled_forfeited` | `services/bookings/cancel.ts` (a member's own cancel that spent something and kept it, in place of the returned email), a member leaving a manual session past the cap (`pt-sessions/manual.ts`), and a member cancelling their own scheduled request past the cap (`pt-sessions/cancel.ts`, in place of `pt_request_cancelled`, NTF-60) | the member | `reason_line`: `policy/evaluate-cancellation.ts:forfeitLine`, the window, the cap or both. A cancel that spent nothing (an Unlimited Plan) sends none |
 | `pt_request_submitted` | `services/pt-sessions/request.ts`, after the request commits (`notifications/send-pt-request-email.ts`) | the requester | `starts_at`: every time the member proposed, as typed; `instructor_name` is "the studio", as a request names none |

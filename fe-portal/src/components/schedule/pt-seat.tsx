@@ -7,10 +7,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Search, X } from "lucide-react";
-import { Button, Input, LoadFailure } from "@/components/ui";
+import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { memberSearchNotice, searchMembers, type MemberMatch, type StaffRole } from "@/lib/class-seats";
+import {
+  memberSearchNotice,
+  payingPackageOptions,
+  searchMembers,
+  type MemberMatch,
+  type StaffRole,
+} from "@/lib/class-seats";
 import { answeredElsewhere } from "@/lib/failed-read";
 import {
   fetchSeatCandidates,
@@ -78,8 +84,8 @@ export function SeatRowView({
     <li className="space-y-2 px-3 py-2.5 text-sm">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-ink">{row.member.name}</div>
-          <div className="truncate text-xs text-muted">{row.member.email}</div>
+          <div className="break-words text-ink sm:truncate">{row.member.name}</div>
+          <div className="break-words text-xs text-muted sm:truncate">{row.member.email}</div>
         </div>
         <Button
           type="button"
@@ -125,18 +131,12 @@ export function SeatRowView({
               <label htmlFor={selectId} className="text-xs font-medium text-muted">
                 Pay with
               </label>
-              <select
+              <SelectMenu
                 id={selectId}
                 value={chosen ?? ""}
-                onChange={(e) => onChoose(e.target.value)}
-                className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm sm:h-8 sm:py-1"
-              >
-                {choice.options.map((o) => (
-                  <option key={o.id} value={o.id} disabled={o.disabled}>
-                    {o.disabled ? `${o.label} — ${o.note}` : o.label}
-                  </option>
-                ))}
-              </select>
+                onChange={onChoose}
+                options={payingPackageOptions(choice.options)}
+              />
             </>
           ) : (
             <p className="text-xs text-muted">
@@ -256,14 +256,13 @@ export function MemberSearch({
           return (
             <li key={m.id} className="flex items-center justify-between gap-3 py-2 text-sm">
               <div className="min-w-0">
-                <div className="truncate text-ink">{m.name}</div>
-                <div className="truncate text-xs text-muted">{m.email}</div>
+                <div className="break-words text-ink sm:truncate">{m.name}</div>
+                <div className="break-words text-xs text-muted sm:truncate">{m.email}</div>
               </div>
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                className="h-10 sm:h-8"
                 disabled={already}
                 onClick={() => {
                   onAdd(m);

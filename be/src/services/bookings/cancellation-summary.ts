@@ -15,7 +15,8 @@
  *     host's cancel — the caller says who (`by`).
  *   - Late: a member's cancel inside the Cancellation Window (a **Late
  *     cancel**). A studio cancel is never the member's late cancel, nor is the
- *     member's cancel of a class the studio had moved to another time.
+ *     member's cancel of a class the studio had moved to another time, nor one
+ *     whose credit staff have since returned.
  *   - Outcome: the credit came back (`credit_returned`; a private session's
  *     session counts as its credit); money was refunded (`refunded`, a
  *     workshop); nothing was spent, or there is nowhere to return it
@@ -31,6 +32,7 @@
  *     member read as theirs to keep when the studio was keeping it.
  */
 import type { CancellationSource, RefundOutcome } from '../../db/enums'
+import type { PlaceMoney } from '../billing/gift-sale'
 
 export type CancelKind = 'class' | 'pt' | 'workshop' | 'corporate'
 
@@ -62,6 +64,8 @@ export interface CancellationRecord {
   staffName?: string | null
   /** The booking's `class_moved_at` was set: free to cancel until the class started. Classes only. */
   classMoved?: boolean
+  /** `cancellations.late_cancel`: false once staff returned a Late cancel's credit. Null on an older row. */
+  lateCancel?: boolean | null
 }
 
 export interface CancellationFacts {
@@ -81,6 +85,8 @@ export interface CancellationFacts {
    * booking. `expired` is nobody's cancel.
    */
   request?: 'cancelled' | 'expired'
+  /** Who held a workshop place's money, so who gives it back (`billing/gift-sale.ts:placeMoney`). Absent is a card. */
+  money?: PlaceMoney
 }
 
 export interface CancellationLines {
@@ -125,7 +131,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
   // A member who cancelled before the studio cancelled the whole class keeps
   // their own row: a whole-class cancel touches only confirmed bookings.
   const byMember = f.record?.source === 'client'
-  const late = byMember && !f.record!.wasWithinWindow && !f.record!.classMoved
+  const late = byMember && !f.record!.wasWithinWindow && !f.record!.classMoved && f.record!.lateCancel !== false
   let outcome: CancellationOutcome
   if (f.refundOutcome === 'credit_returned' || f.refundOutcome === 'session_returned') outcome = 'credit_returned'
   else if (f.refundOutcome === 'stripe_refunded') outcome = 'refunded'
@@ -143,6 +149,7 @@ export function summarizeCancellation(f: CancellationFacts): CancellationSummary
     late,
     expired,
     request: !!f.request,
+    money: f.money ?? 'card',
     outcome,
   }
   return {
@@ -166,6 +173,7 @@ type Said = {
   late: boolean
   expired: boolean
   request: boolean
+  money: PlaceMoney
   outcome: CancellationOutcome
 }
 
@@ -173,7 +181,7 @@ function memberWho(s: Said): string {
   if (s.expired) return 'Expired'
   if (s.actor === 'member') return 'You cancelled'
   // The one outcome line that does not say who.
-  if (s.kind === 'workshop' && s.outcome === 'refunded') return 'Cancelled by the studio'
+  if (s.kind === 'workshop' && s.outcome === 'refunded' && s.money !== 'gift') return 'Cancelled by the studio'
   return 'Cancelled'
 }
 
@@ -197,8 +205,11 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 function outcomeLine(s: Said, whose: 'your' | 'their'): string {
   if (s.kind === 'corporate') return 'Cancelled by the studio'
   if (s.kind === 'workshop') {
+    if (s.money === 'gift') return 'Cancelled by the studio · the place was free'
     return s.outcome === 'refunded'
-      ? `Refunded to ${whose} card`
+      ? s.money === 'studio'
+        ? 'Refunded by the studio'
+        : `Refunded to ${whose} card`
       : 'Cancelled by the studio · any refund is arranged by the studio'
   }
   const unit = s.kind === 'pt' ? 'session' : 'credit'
@@ -257,6 +268,7 @@ export function cancellationRecord(r: {
   cancelledAt: Date | string | null
   staffName?: string | null
   classMovedAt?: Date | string | null
+  lateCancel?: boolean | null
 }): CancellationRecord | null {
   if (r.source === null) return null
   return {
@@ -266,6 +278,7 @@ export function cancellationRecord(r: {
     cancelledAt: new Date(r.cancelledAt!),
     staffName: r.staffName ?? null,
     classMoved: !!r.classMovedAt,
+    lateCancel: r.lateCancel ?? null,
   }
 }
 

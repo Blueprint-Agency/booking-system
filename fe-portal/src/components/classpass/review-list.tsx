@@ -6,10 +6,12 @@ import { toast } from "sonner";
 import {
   Badge,
   Button,
+  buttonStyles,
   LoadFailure,
+  namedOptions,
   Pagination,
   RadioGroup,
-  Select,
+  SelectMenu,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -271,7 +273,7 @@ function ReviewRow({
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
-          <p className="truncate font-medium text-ink">{who}</p>
+          <p className="break-words font-medium text-ink sm:truncate">{who}</p>
           {what && <p className="text-sm text-muted">{what}</p>}
         </div>
         <Badge tone={item.reason === "unparsed" || item.reason === "import_error" ? "error" : "warning"}>
@@ -317,20 +319,18 @@ function ReviewRow({
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {primary === "map" && (
             <>
-              <Select
-                aria-label={`Location for ${item.location_name}`}
+              <SelectMenu
+                ariaLabel={`Location for ${item.location_name}`}
                 value={locationId}
                 disabled={busy}
-                onChange={(e) => setLocationId(e.target.value)}
-                className="h-9 w-auto min-w-48 py-1 sm:h-8"
-              >
-                <option value="">Choose a location…</option>
-                {options.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </Select>
+                onChange={setLocationId}
+                className="w-auto min-w-48"
+                size="sm"
+                triggerClassName="text-sm"
+                fitOptions
+                placeholder="Choose a location…"
+                options={namedOptions(options)}
+              />
               <Button size="sm" disabled={busy || !locationId} onClick={() => onMap(locationId)}>
                 Map location
               </Button>
@@ -342,7 +342,7 @@ function ReviewRow({
             <>
               <Link
                 href={createHref}
-                className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 sm:h-8"
+                className={buttonStyles({ size: "sm" })}
               >
                 Create class
               </Link>

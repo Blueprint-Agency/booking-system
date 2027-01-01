@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { StudioLogoField } from "@/components/brand/studio-logo-field";
-import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Textarea } from "@/components/ui";
+import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Textarea, FormActions } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -212,21 +212,21 @@ export default function BusinessDetailsPage() {
             </div>
             <div className="space-y-1.5">
               <span className="block text-sm font-medium text-ink">Next receipt</span>
-              <p className="font-mono text-lg tabular-nums text-ink" aria-live="polite">
+              <p className="text-base font-semibold tabular-nums text-ink" aria-live="polite">
                 {receiptNumberPreview(draft.prefix, nextSequence)}
               </p>
             </div>
           </FieldGrid>
         </FormSection>
 
-        <div className="flex justify-end gap-2">
+        <FormActions>
           <Button type="button" variant="ghost" disabled={!dirty || saving} onClick={() => setDraft(saved)}>
             Reset
           </Button>
           <Button type="submit" disabled={!dirty || saving || Boolean(prefixError) || Boolean(nameError) || Boolean(displayError)}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
           </Button>
-        </div>
+        </FormActions>
       </form>
     </div>
   );

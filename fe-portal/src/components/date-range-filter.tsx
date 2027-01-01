@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { CHIP_ROW, FilterChip } from "@/components/ui/filter-chips";
+import { cn } from "@/lib/utils";
 import { dropDrafts, noDrafts, shownDay, typeDay } from "@/lib/date-range-draft";
 import { presetRange, sameRange, type DateRange, type PresetKey } from "@/lib/date-range";
 import { EARLIEST_DATE, LATEST_DATE } from "@/lib/formatters";
@@ -57,40 +59,24 @@ export function DateRangeFilter({
   return (
     <div className="space-y-2">
       <span className="block text-xs font-medium text-muted">Period</span>
-      <div className="flex flex-wrap gap-1.5 text-xs">
-        {PRESETS.map((p) => {
-          const active = activeKey === p.key;
-          return (
-            <button
-              key={p.key}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setCustomOpen(false);
-                setDrafts(dropDrafts(value));
-                onChange(presetRange(timezone, p.key));
-              }}
-              className={`min-h-9 rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
-                active
-                  ? "bg-accent text-white"
-                  : "bg-paper text-muted hover:text-ink"
-              }`}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-pressed={isCustom}
-          aria-expanded={showDates}
-          onClick={() => setCustomOpen(true)}
-          className={`min-h-9 rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
-            isCustom ? "bg-accent text-white" : "bg-paper text-muted hover:text-ink"
-          }`}
-        >
+      {/* One row that scrolls sideways on a phone: ten chips wrapped took a third of the screen. */}
+      <div className={cn(CHIP_ROW, "md:flex-wrap")}>
+        {PRESETS.map((p) => (
+          <FilterChip
+            key={p.key}
+            pressed={activeKey === p.key}
+            onClick={() => {
+              setCustomOpen(false);
+              setDrafts(dropDrafts(value));
+              onChange(presetRange(timezone, p.key));
+            }}
+          >
+            {p.label}
+          </FilterChip>
+        ))}
+        <FilterChip pressed={isCustom} aria-expanded={showDates} onClick={() => setCustomOpen(true)}>
           Custom
-        </button>
+        </FilterChip>
       </div>
       {showDates && (
         // On a phone the two dates share the row equally; a date input's
@@ -104,7 +90,7 @@ export function DateRangeFilter({
             value={shownDay(value, drafts, "from")}
             onChange={(e) => setEndpoint("from", e.target.value)}
             onBlur={() => setDrafts(dropDrafts(value))}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-paper px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-9 sm:flex-none"
+            className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:flex-none md:h-10"
           />
           <span className="shrink-0 text-xs text-muted">to</span>
           <input
@@ -115,7 +101,7 @@ export function DateRangeFilter({
             value={shownDay(value, drafts, "to")}
             onChange={(e) => setEndpoint("to", e.target.value)}
             onBlur={() => setDrafts(dropDrafts(value))}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-paper px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-9 sm:flex-none"
+            className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:flex-none md:h-10"
           />
         </div>
       )}

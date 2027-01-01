@@ -159,6 +159,7 @@ The promoted booking is a normal booking: it cancels under the normal policy and
 
 - 409 `class_full { waitlist_open, waiting, capacity_waitlist }` when online and buffer are full and `overbook` is not set or the caller is an instructor. The portal turns this into the Mindbody prompt: admin sees "No seats left. Overbook, or add to the waitlist?"; instructor sees "No seats left. Add to the waitlist?".
 - Package selection errors as for members; a staff booking still debits (there is no "unpaid reservation" in v1).
+- A class that has started or ended can still be added to, unlike by a member. Its line is over (§6), so `waitlist_open` is false: a full one offers an admin Overbook alone, and an instructor "No seats left. Ask an admin to overbook them in.". A member's own entry still `waiting` on it is left to the expiry sweep. "Add to class" stays refused `class_already_started`.
 
 `POST …/waitlist/:entryId/promote` → books the member exactly as §5 does for one entry, regardless of the window, into an online seat if one is free, else a buffer seat, else 409 `class_full` unless `overbook: true` from an admin — the same order as "Add member", so the two staff actions agree. This is Mindbody's "Add to class" button.
 
@@ -212,9 +213,9 @@ My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: cl
 Session detail (`[type]/[id]/page.tsx`):
 
 - Stats: **Booked** `attending / attendance_capacity` (e.g. 8 / 16); **Seats** `online_used / capacity_online online · buffer_used / capacity_buffer buffer` and, if any, `N overbooked`; **Waitlist** `waiting / capacity_waitlist`.
-- Roster: unchanged, plus a seat tag per row (`buffer` / `overbook`; online rows carry no tag) and a "Promoted from waitlist" hint on rows whose booking has a `waitlist_entries.booking_id`.
+- Roster: the client list (`admin-restructure.md` §11), on the page's Attendance tab. A booking's seat (Online, Buffer, Overbook), and "Promoted from waitlist" where it has a `waitlist_entries.booking_id`, are in its history, opened from the client's details.
 - New **Add member** control: client search → book → the prompt in §7 when full.
-- New **Waitlist** panel under the roster, in order: position, name, joined time, payment status "Pending: <package name>" or "Can't pay: <reason>" (computed read-time with `selectPackage`, no writes), and per row **Add to class** / **Remove**.
+- **Waitlist**, a filter of the same list (a panel under the roster until January 2027), on the Attendance page too, in order: position, name, joined time, payment status "Pending: <package name>" or "Can't pay: <reason>" (computed read-time with `selectPackage`, no writes), and per row **Add to class** / **Remove**.
 
 Timetable cells read `attending / attendance_capacity`, with a small "+N waiting" when the line is non-empty. `capacity-fields.tsx` keeps its three inputs and shows "Attendance capacity: N · Waitlist: M" instead of "Max capacity: N+M+…".
 

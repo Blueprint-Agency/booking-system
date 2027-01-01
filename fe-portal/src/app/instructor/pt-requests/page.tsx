@@ -6,6 +6,7 @@ import { CalendarCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import { formatRelative } from "@/lib/formatters";
 import { type PtProposedSlot, ptClassTypeName, ptSlotLabel } from "@/lib/pt-requests";
@@ -48,6 +49,7 @@ export default function InstructorPtRequestsPage() {
  */
 function InstructorPtRequestsView() {
   const { api, accessibleLocations, loading: wsLoading } = useWorkspace();
+  const timezone = useStudioZone();
   // The bell's count follows what this page resolves, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
   const [requests, setRequests] = useState<InstructorPtRequest[]>([]);
@@ -127,13 +129,13 @@ function InstructorPtRequestsView() {
                     {r.message && <p className="mt-1 break-words text-xs text-ink/80">“{r.message}”</p>}
                     {r.slots.length > 0 && (
                       <div className="mt-1 break-words text-xs text-muted">
-                        Prefers: {r.slots.map(ptSlotLabel).join("; ")}
+                        Prefers: {r.slots.map((s) => ptSlotLabel(timezone, s)).join("; ")}
                       </div>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
                     <span className="text-xs text-muted">{formatRelative(r.created_at)}</span>
-                    <Button size="sm" className="h-10 sm:h-8" onClick={() => setSchedId(r.id)}>
+                    <Button size="sm" onClick={() => setSchedId(r.id)}>
                       <CalendarCheck className="h-3.5 w-3.5" /> Schedule
                     </Button>
                   </div>

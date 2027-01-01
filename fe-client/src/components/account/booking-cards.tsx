@@ -10,7 +10,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronRight, MessageCircle, X } from "lucide-react";
-import { QrBadge } from "@/components/account/qr-badge";
+import { QrBadge, type WatchedBooking } from "@/components/account/qr-badge";
 import { DateStub } from "@/components/account/date-stub";
 import type { ApiBooking } from "@/components/account/class-bookings";
 import type { ApiWorkshopBooking } from "@/components/account/workshop-bookings";
@@ -114,7 +114,7 @@ function BookingCard({
   when?: React.ReactNode;
   /** Falsy entries (a detail the booking lacks) are skipped. */
   details: (string | null | false | undefined)[];
-  qr?: { value: string; label: string; subLabel: string } | null;
+  qr?: { value: string; label: string; subLabel: string; booking?: WatchedBooking } | null;
   /** The booking code, in the footer beside the action. */
   code?: string | null;
   action?: React.ReactNode;
@@ -167,7 +167,7 @@ function BookingCard({
             </div>
             {qr && (
               <div className="pointer-events-auto shrink-0">
-                <QrBadge value={qr.value} label={qr.label} subLabel={qr.subLabel} />
+                <QrBadge value={qr.value} label={qr.label} subLabel={qr.subLabel} booking={qr.booking} />
               </div>
             )}
             {open && !qr && <ChevronRight className="h-4 w-4 shrink-0 text-ink/25" aria-hidden />}
@@ -215,7 +215,7 @@ export function ClassBookingCard({
   const status: Status | null = cancelled
     ? { label: "Cancelled", tone: "muted" }
     : attended
-      ? { label: "Checked in", tone: "ok" }
+      ? { label: "Attended", tone: "ok" }
       : ongoing
         ? { label: "In progress", tone: "live" }
         : noShow
@@ -239,7 +239,12 @@ export function ClassBookingCard({
       qr={
         past || cancelled
           ? null
-          : { value: b.qr_token, label: b.name, subLabel: `${formatDate(tz, b.starts_at)} · ${b.code}` }
+          : {
+              value: b.qr_token,
+              label: b.name,
+              subLabel: `${formatDate(tz, b.starts_at)} · ${b.code}`,
+              booking: { bookingId: b.booking_id, name: b.name, startsAt: b.starts_at, kind: "class" },
+            }
       }
       code={past || cancelled ? null : b.code}
       highlight={ongoing}
@@ -274,7 +279,7 @@ function ptStatus(r: RawPtRequest): Status | null {
     case "pending":
       return { label: "Pending", tone: "info" };
     case "confirmed":
-      return { label: "Confirmed", tone: "ok" };
+      return { label: "Booked", tone: "ok" };
     case "attended":
       return { label: "Attended", tone: "ok" };
     case "no_show":
@@ -335,7 +340,14 @@ export function PtBookingCard({
       ]}
       qr={
         scheduled && r.booking && r.status === "scheduled"
-          ? { value: r.booking.qr_token, label: `${kind} session`, subLabel: `${formatDate(tz, scheduled.starts_at)} · ${r.booking.code}` }
+          ? {
+              value: r.booking.qr_token,
+              label: `${kind} session`,
+              subLabel: `${formatDate(tz, scheduled.starts_at)} · ${r.booking.code}`,
+              booking: r.booking.id
+                ? { bookingId: r.booking.id, name: `${kind} session`, startsAt: scheduled.starts_at, kind: "pt" }
+                : undefined,
+            }
           : null
       }
       code={r.status === "scheduled" ? r.booking?.code : null}

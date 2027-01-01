@@ -1,6 +1,11 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+/** A page's name: the one `h1`, at the one size a title has. */
+export function PageTitle({ children, className }: { children: ReactNode; className?: string }) {
+  return <h1 className={cn("min-w-0 break-words text-title font-semibold text-ink", className)}>{children}</h1>;
+}
+
 export interface PageHeaderProps {
   title: string;
   actions?: ReactNode;
@@ -14,12 +19,12 @@ export function PageHeader({ title, actions, overTabs }: PageHeaderProps) {
     // Wraps: one action sits beside the title even on a phone, and more than fit drop under it.
     <header
       className={cn(
-        "flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-3",
-        overTabs ? "mb-1" : "mb-5 border-b border-border pb-4 sm:mb-6",
+        "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-3 md:min-h-14",
+        overTabs ? "mb-1" : "mb-4 border-b border-border pb-3 md:mb-6 md:pb-4",
       )}
     >
-      <h1 className="min-w-0 break-words text-xl font-semibold text-ink sm:text-2xl">{title}</h1>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      <PageTitle>{title}</PageTitle>
+      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

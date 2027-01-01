@@ -5,10 +5,14 @@ import {
   type BookClassResult,
   type MemberPackagesForClass,
 } from '../../services/bookings/book'
+import type { ClassMemberMatch } from '../../services/bookings/class-members'
+import { publicObjectUrl } from '../../lib/r2'
 import type { ClassDetail } from '../../services/schedule/detail'
 import type { ScheduleEntryRow } from '../../services/schedule/timetable'
+import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { staffCancelPreviewJson } from '../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../services/bookings/cancellation-summary'
+import { attendanceTableJson } from './attendance-view'
 
 /**
  * The seat shapes the admin and instructor portals share (spec-waitlist.md §2,
@@ -51,6 +55,31 @@ export function staffPackagesJson(res: MemberPackagesForClass) {
   }
 }
 
+/** `GET …/schedule/classes/:id/members?q=`: part of a name, email or phone. */
+export const classMembersQuery = z.object({ q: z.string().trim().min(1).max(100) })
+
+/**
+ * Add member's search results. A phone is the Admin's alone. An email is nobody's:
+ * a member only it found says `matched_by: 'email'`.
+ */
+export function classMembersJson(res: { members: ClassMemberMatch[]; more: boolean }, opts: { admin: boolean }) {
+  return {
+    members: res.members.map(m => ({
+      id: m.id,
+      name: m.name,
+      photo_url: publicObjectUrl(m.photoR2Key),
+      ...(opts.admin ? { phone: m.phone } : {}),
+      matched_by: m.matchedBy,
+      on_class: m.onClass,
+      // What would pay if nobody picks, and how many could.
+      package: m.package && serializeMemberPackageForClass(m.package),
+      eligible_packages: m.eligibleCount,
+      reason: m.reason,
+    })),
+    more: res.more,
+  }
+}
+
 /** A timetable entry's seats. Null on every kind but a class. */
 export function seatFields(e: ScheduleEntryRow) {
   return {
@@ -63,8 +92,11 @@ export function seatFields(e: ScheduleEntryRow) {
   }
 }
 
-/** A class detail's seat counts, its roster (each row tagged with its seat) and its waitlist. */
-export function classSeatsJson(d: ClassDetail) {
+/**
+ * A class detail's seat counts, its roster (each row tagged with its seat) and
+ * its waitlist. How to reach each attendee is the Admin's alone.
+ */
+export function classSeatsJson(d: ClassDetail, opts: { admin: boolean }) {
   return {
     booked_count: d.bookedCount,
     attendance_capacity: d.attendanceCapacity,
@@ -72,10 +104,16 @@ export function classSeatsJson(d: ClassDetail) {
     buffer_used: d.seats.bufferUsed,
     overbook_used: d.seats.overbookUsed,
     attending: d.seats.attending,
+    attendance: attendanceTableJson(d.attendance),
+    // TRANSITIONAL — `attendees` and `cancelled_bookings` are what a portal
+    // bundle from before the attendance table draws its roster from. Remove once
+    // none is open.
     attendees: d.attendees.map(a => ({
       booking_id: a.bookingId,
       client: a.client,
+      ...(opts.admin ? { contact: a.contact } : {}),
       package_kind: a.packageKind,
+      package: rosterPackageJson(a.package),
       credits_used: a.creditsUsed,
       check_in_state: a.checkInState,
       code: a.code,

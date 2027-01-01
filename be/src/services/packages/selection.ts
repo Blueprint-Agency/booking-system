@@ -180,7 +180,7 @@ function covers(p: CandidatePackage, classLocationId: string): boolean {
  * for), each in the order bought. A running package is always preferred to a
  * Dormant one, so a booking never starts a new clock the member did not ask for.
  */
-function defaultOrder(a: CandidatePackage, b: CandidatePackage): number {
+export function defaultOrder(a: CandidatePackage, b: CandidatePackage): number {
   const aRunning = !isDormant(a)
   const bRunning = !isDormant(b)
   if (aRunning !== bRunning) return aRunning ? -1 : 1
@@ -200,7 +200,7 @@ function defaultOrder(a: CandidatePackage, b: CandidatePackage): number {
  * order. What the Book sheet lists, and what `selectPackage` chooses from.
  */
 export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
-  const { packages, classLocationId, classStartsAt, creditCost, classEntityId, rule, now } = input
+  const { packages, classEntityId, now } = input
 
   // PT packages pay for private sessions, never classes — a different Family.
   // A package spent to zero has ended as surely as an expired one: the ledger
@@ -219,25 +219,35 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
       (!isCreditKind(p) || (p.creditsOrSessionsRemaining ?? 0) > 0),
   )
 
-  return [...live].sort(defaultOrder).map(p => {
-    const running = !isDormant(p)
-    // A Dormant package's test is prospective — `now + its length` — or a member
-    // with a three-month plan booking four months out would activate it and
-    // instantly invalidate it for the very class that activated it.
-    const activateUntil = running ? null : activationExpiry(p, now)
-    const coverEnd = effectiveExpiry(p, now)
-    const credit = isCreditKind(p)
+  return [...live].sort(defaultOrder).map(p => readAgainstClass(p, input))
+}
 
-    let reason: SelectionRefusal | null = null
-    if (!acceptsPackage(rule, p.sourceClassPackageId)) reason = 'not_accepted'
-    else if (p.refundInProgress) reason = 'package_refund_in_progress'
-    else if (p.paymentDisputed) reason = 'package_payment_disputed'
-    else if (p.kind === 'unlimited' && !covers(p, classLocationId)) reason = 'location_not_covered'
-    else if (!coverEnd || coverEnd < classStartsAt) reason = 'plan_expires_before_class'
-    else if (credit && (p.creditsOrSessionsRemaining ?? 0) < creditCost) reason = 'insufficient_credits'
+/**
+ * One package read against one class: the rule itself, apart from which
+ * packages it is asked of. `classifyPackages` asks it of the live ones. A
+ * Package change (`bookings/package-change-rules.ts`) asks it of a package that
+ * has ended since the class too: it paid on the day if it was valid then, which
+ * is what the expiry test reads.
+ */
+export function readAgainstClass(p: CandidatePackage, cls: Omit<ClassifyInput, 'packages'>): ClassifiedPackage {
+  const { classLocationId, classStartsAt, creditCost, rule, now } = cls
+  const running = !isDormant(p)
+  // A Dormant package's test is prospective — `now + its length` — or a member
+  // with a three-month plan booking four months out would activate it and
+  // instantly invalidate it for the very class that activated it.
+  const activateUntil = running ? null : activationExpiry(p, now)
+  const coverEnd = effectiveExpiry(p, now)
+  const credit = isCreditKind(p)
 
-    return { pkg: p, running, reason, creditsUsed: credit ? creditCost : 0, activateUntil }
-  })
+  let reason: SelectionRefusal | null = null
+  if (!acceptsPackage(rule, p.sourceClassPackageId)) reason = 'not_accepted'
+  else if (p.refundInProgress) reason = 'package_refund_in_progress'
+  else if (p.paymentDisputed) reason = 'package_payment_disputed'
+  else if (p.kind === 'unlimited' && !covers(p, classLocationId)) reason = 'location_not_covered'
+  else if (!coverEnd || coverEnd < classStartsAt) reason = 'plan_expires_before_class'
+  else if (credit && (p.creditsOrSessionsRemaining ?? 0) < creditCost) reason = 'insufficient_credits'
+
+  return { pkg: p, running, reason, creditsUsed: credit ? creditCost : 0, activateUntil }
 }
 
 /**
@@ -247,7 +257,7 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
  * member can fix. `not_accepted` only when that is true of every package, and a
  * member holding nothing at all is out of credits.
  */
-function refusalOf(classified: ClassifiedPackage[]): SelectionRefusal {
+export function refusalOf(classified: ClassifiedPackage[]): SelectionRefusal {
   const fixable = classified.find(c => c.reason !== 'not_accepted')
   if (fixable) return fixable.reason!
   return classified.length > 0 ? 'not_accepted' : 'insufficient_credits'

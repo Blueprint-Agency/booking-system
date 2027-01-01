@@ -7,13 +7,29 @@
   --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
 
-  /* The two small sizes, set against the 90% root (14.4px) so they land on
-     12px and 13px. The root stays at 90% because the spacing scale hangs off
-     it. Line boxes are 16px and 18px, so rows keep their height. */
+  /* The type scale: one size for each thing text does, and no other. Tailwind's
+     own sizes are cleared, so `text-lg` is nothing, and `type-scale.test.ts`
+     fails on a size written by hand. A phone has its own set, further down.
+
+       text-title  the page's name, one a page; the figure a card is there for
+       text-base   what leads: a section's or a dialog's heading, a name
+       text-sm     the body: cells, fields, buttons, tabs, values
+       text-xs     what supports it: second lines, field labels, pills, heads of columns
+       text-label  badges, counts, initials, the calendar's grid, the tab bar
+
+     Set against the 90% root (14.4px), so here they are 22, 16, 14, 12 and
+     12px. The root stays at 90% because the spacing scale hangs off it. */
+  --text-*: initial;
+  --text-title: calc(22rem / 14.4);
+  --text-title--line-height: calc(28 / 22);
+  --text-base: calc(16rem / 14.4);
+  --text-base--line-height: calc(24 / 16);
+  --text-sm: calc(14rem / 14.4);
+  --text-sm--line-height: calc(20 / 14);
   --text-xs: calc(12rem / 14.4);
   --text-xs--line-height: calc(16 / 12);
-  --text-sm: calc(13rem / 14.4);
-  --text-sm--line-height: calc(18 / 13);
+  --text-label: calc(12rem / 14.4);
+  --text-label--line-height: calc(16 / 12);
 
   /* Neutral foundation — cool off-white paired with navy brand */
   --color-paper: #f5f6fa;
@@ -49,16 +65,36 @@
   /* Photo overlay for hero legibility */
   --color-overlay: rgba(13, 26, 62, 0.5);
 
-  /* Radius — tighter than before */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
+  /* Radius, one for each kind of thing: 12px for a control and for a panel
+     inside a card, 16px for a card, a dialog and a sheet, 8px for what sits
+     inside a control (a switch's segment, a chip on the calendar). A pill is
+     `rounded-full`. Two names a size, since both are in use. */
+  --radius-*: initial;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 16px;
 
   /* Shadow — lighter, more layered */
   --shadow-soft: 0 1px 3px rgba(31, 29, 26, 0.06), 0 8px 24px rgba(31, 29, 26, 0.04);
   --shadow-hover: 0 4px 12px rgba(31, 29, 26, 0.08), 0 16px 40px rgba(31, 29, 26, 0.06);
   --shadow-modal: 0 16px 64px rgba(31, 29, 26, 0.18);
+}
+
+/* ── A phone's scale ────────────────────────────────────────────────────────
+   Four sizes, each a step up from a desktop's: 22/28, 16/24, 14/20 and 12/16.
+   The spacing step is 4px rather than the root's 3.6, so `p-4` is the 16px edge
+   of every page and `h-11` a 44px control. Out of the layers, to outrank
+   `@theme`. */
+@media (max-width: 767px) {
+  :root {
+    --spacing: calc(4rem / 14.4);
+    --text-sm: calc(16rem / 14.4);
+    --text-sm--line-height: calc(24 / 16);
+    --text-xs: calc(14rem / 14.4);
+    --text-xs--line-height: calc(20 / 14);
+  }
 }
 
 @layer base {
@@ -71,23 +107,18 @@
     font-family: var(--font-sans);
     background: var(--color-paper);
     color: var(--color-ink);
-    line-height: 1.6;
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
     font-weight: 400;
-    font-size: 1rem;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Clear of the notch on a phone held sideways. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-sans);
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-  }
-
-  h3, h4 {
-    font-weight: 700;
-    line-height: 1.25;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
 
@@ -97,26 +128,19 @@
     border-radius: 4px;
   }
 
-  /* iOS Safari zooms the whole page when a focused field is under 16px, and
-     here `text-sm` is 13px and even `text-base` is 14.4px (the 90% root).
-     On phones, floor the small text sizes at 16px on form controls only, so
-     focusing a field never zooms. Done through the size tokens rather than
-     `font-size` because a `text-sm` utility outranks this layer, and so that
-     larger sizes (the OTP digits' `text-lg`) are left alone. */
-  @media (max-width: 767px) {
+  /* iOS Safari zooms the whole page when a focused field is under 16px. Floor
+     the sizes at that on form controls, so focusing a field never zooms. Done
+     through the size tokens rather than `font-size` because a `text-sm` utility
+     outranks this layer. A tablet is wider than a phone, and zooms just the
+     same. */
+  @media (max-width: 767px), (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]),
-    select,
     textarea {
-      font-size: max(16px, 1em);
-      --text-xs: max(16px, 0.75rem);
-      --text-sm: max(16px, 0.875rem);
-      --text-base: max(16px, 1rem);
-    }
-
-    /* A browser centres a select's text itself. At 16px the fields' own
-       vertical padding leaves it too short a box, and cuts the tails off. */
-    select {
-      padding-block: 0 !important;
+      --text-xs: max(16px, var(--text-base));
+      --text-xs--line-height: var(--text-base--line-height);
+      --text-sm: max(16px, var(--text-base));
+      --text-sm--line-height: var(--text-base--line-height);
+      font-size: var(--text-sm);
     }
   }
 
@@ -142,6 +166,218 @@
     }
   }
 }
+
+/* ── Under a thumb ──────────────────────────────────────────────────────────
+   44px is the smallest target a thumb hits reliably. The 90% root makes every
+   rem size a tenth shorter than its name (`h-10` is 36px, `h-9` 32px), so a
+   control on a touch screen is floored here, in px, rather than one by one. A
+   mouse keeps the compact sizes at every width. Out of the layers on purpose: a
+   control's own `sm:min-h-0` must not undo it on a tablet.
+
+   `data-compact` opts out a button whose size is its meaning (a half-hour slot
+   of the timetable) or that widens its own hit area. Links are not floored: most
+   are words in a sentence. One drawn as a button takes
+   `pointer-coarse:min-h-tap`. */
+@theme {
+  --spacing-tap: 44px;
+}
+
+/* A name in a line of text, or a date in a grid: it stays the size it is, and
+   answers a touch 14px past its edge. */
+@utility tap-area {
+  @media (pointer: coarse) {
+    position: relative;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -14px;
+    }
+  }
+}
+
+/* A pill drawn shorter than a thumb needs: its press is 44px however tall it is
+   drawn. What it stands in leaves it the room (`CHIP_ROW`). A mouse presses what
+   it sees. */
+@utility press-area {
+  position: relative;
+  @media (max-width: 767px), (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block: min(0px, calc((100% - var(--spacing-tap)) / 2));
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  button:not([role="switch"], [data-compact]),
+  summary,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+  label:has(> :is([type="checkbox"], [type="radio"], [role="switch"])) {
+    min-height: var(--spacing-tap);
+  }
+
+  /* An icon, or a word as short as "All". */
+  button:not([role="switch"], [data-compact]) {
+    min-width: var(--spacing-tap);
+  }
+
+  /* The `before:` box every switch widens its hit area with, as far as 44px. */
+  [role="switch"]::before {
+    inset: -13px;
+  }
+
+  /* One tap, never the wait for a second. */
+  button,
+  a,
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* A field brought into view stops clear of the tab bar. */
+  html {
+    scroll-padding-bottom: calc(var(--spacing) * 20 + env(safe-area-inset-bottom));
+  }
+}
+
+/* ── A phone zoomed to 200% ─────────────────────────────────────────────────
+   Some 195px across. A button's words wrap and a row of buttons drops onto
+   more lines, rather than run off the screen. */
+@media (max-width: 259px) {
+  /* `buttonStyles`, on a button or a link: a tab or a pill is in a row that scrolls. */
+  main :is(button, a)[class*="justify-center"][class*="whitespace-nowrap"] {
+    flex-shrink: 1;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+
+  main [class*="flex-wrap"]:has(> button) {
+    flex-shrink: 1;
+  }
+
+  main [data-pinned-actions] > :is(button, a) {
+    min-width: min-content;
+  }
+}
+
+/* A toast is drawn by a library at sizes of its own. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  :is([data-title], [data-description]) {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+
+  [data-button] {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+  }
+}
+
+/* ── Actions that stay on screen on a phone ──────────────────────────────────
+   `FormActions` keeps a long form's Save at the foot of the screen, above the
+   instructor's tab bar and the home bar, and `DialogFooter` does the same in a
+   dialog long enough to scroll (`data-scrolls`). Out of the layers, to outrank
+   the utilities on what they move. */
+@media (max-width: 767px) {
+  html {
+    --tab-bar-height: 0px;
+  }
+
+  html:has([data-tab-bar]) {
+    --tab-bar-height: calc(var(--spacing) * 16 + 1px + env(safe-area-inset-bottom));
+  }
+
+  /* The page is what scrolls. A scroll box of its own, `main` would hold the bar. */
+  main:has([data-pinned-actions]) {
+    overflow: visible;
+  }
+
+  /* A focused field, or a new error, is brought clear of the bar. */
+  html:has([data-pinned-actions]) {
+    scroll-padding-bottom: calc(max(var(--tab-bar-height), env(safe-area-inset-bottom)) + 6rem);
+  }
+
+  [data-pinned-actions] {
+    position: sticky;
+    bottom: var(--tab-bar-height);
+    z-index: 20;
+    margin-inline: calc(var(--spacing) * -4);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+    padding-bottom: calc(var(--spacing) * 3 + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
+    background: var(--color-card);
+    border-top: 1px solid var(--color-border);
+  }
+
+  /* Its buttons share the width: Save alone has all of it. Where their words
+     don't fit side by side they stack. */
+  [data-pinned-actions] {
+    flex-wrap: wrap;
+  }
+
+  [data-pinned-actions] > :is(button, a) {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
+
+  [data-pinned-actions] > a > button {
+    width: 100%;
+  }
+
+  [data-pinned-actions] > :empty {
+    display: none;
+  }
+
+  /* Stacked buttons are two high. */
+  [data-scrolls] {
+    scroll-padding-bottom: 9rem;
+  }
+
+  /* The negative insets are the dialog body's own padding. */
+  [data-scrolls] [data-pinned-footer] {
+    position: sticky;
+    bottom: calc(var(--spacing) * -4);
+    z-index: 10;
+    margin: calc(var(--spacing) * 3) calc(var(--spacing) * -4) calc(var(--spacing) * -4);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+    background: var(--color-card);
+    border-top: 1px solid var(--color-border);
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  }
+}
+
+/* While a field is typed in, the keyboard is up: the actions go back to their
+   place at the end, where they can't cover the field. Date and time fields open
+   a picker instead, and keep focus after it. */
+@media (max-width: 767px) and (pointer: coarse) {
+  body:has(
+      :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"], [type="time"], [type="datetime-local"])):focus
+    )
+    [data-pinned-actions] {
+    position: static;
+  }
+}
+
+/* A dialog often opens on its first field with no keyboard up, so its footer
+   only lets go once the keyboard has left the screen short. */
+@media (max-width: 767px) and (max-height: 500px) and (pointer: coarse) {
+  [data-scrolls]:has(
+      :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"], [type="time"], [type="datetime-local"])):focus
+    )
+    [data-pinned-footer] {
+    position: static;
+  }
+}
+
+/* Unpinned as it was pressed, it stays so until the tap is over (`useHeldWhilePressed`). */
+@media (max-width: 767px) {
+  :is([data-pinned-actions], [data-pinned-footer])[data-held] {
+    position: static;
+  }
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;

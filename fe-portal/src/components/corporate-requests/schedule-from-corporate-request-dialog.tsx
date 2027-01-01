@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { todayIso, currentHourTime } from "@/lib/formatters";
@@ -190,38 +190,31 @@ export function ScheduleFromCorporateRequestDialog({
             />
           </div>
           <div className="space-y-1.5">
-            <Label>Main instructor</Label>
-            <select
+            <Label htmlFor="corporate-main-instructor">Main instructor</Label>
+            <SelectMenu
+              id="corporate-main-instructor"
               value={mainInstructorId}
-              onChange={(e) => setMainInstructorId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >
-              <option value="">Select…</option>
-              {instructors.map((i) => (
-                <InstructorOption
-                  key={i.id}
-                  instructor={i}
-                  onLeave={onLeave}
-                  startTime={startTime}
-                />
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Start time</Label>
-            <Input
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
+              onChange={setMainInstructorId}
+              options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label>End time</Label>
-            <Input
-              type="time"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3 sm:contents">
+            <div className="space-y-1.5">
+              <Label>Start time</Label>
+              <Input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>End time</Label>
+              <Input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
         </div>
 
@@ -229,13 +222,13 @@ export function ScheduleFromCorporateRequestDialog({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Label>Location</Label>
-            <div className="inline-flex rounded-md border border-border p-0.5 text-xs">
+            <div className="inline-flex rounded-md border border-border bg-paper p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setLocationMode("studio")}
                 className={cn(
-                  "h-8 rounded px-2.5 transition-colors sm:h-7",
-                  !isCustomLocation ? "bg-ink text-paper" : "text-muted hover:text-ink",
+                  "h-8 rounded-sm px-3 transition-colors md:h-7",
+                  !isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
                 )}
               >
                 Studio
@@ -244,8 +237,8 @@ export function ScheduleFromCorporateRequestDialog({
                 type="button"
                 onClick={() => setLocationMode("custom")}
                 className={cn(
-                  "h-8 rounded px-2.5 transition-colors sm:h-7",
-                  isCustomLocation ? "bg-ink text-paper" : "text-muted hover:text-ink",
+                  "h-8 rounded-sm px-3 transition-colors md:h-7",
+                  isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
                 )}
               >
                 Custom venue
@@ -285,7 +278,8 @@ export function ScheduleFromCorporateRequestDialog({
 
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Far enough apart on a touch screen that one × never answers for the next. */}
+          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
             {supportingInstructorIds.map((sid) => {
               const name =
                 instructors.find((i) => i.id === sid)?.name ?? "Unknown";
@@ -297,12 +291,13 @@ export function ScheduleFromCorporateRequestDialog({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
                     aria-label={`Remove ${name}`}
                   >
                     ×
@@ -311,29 +306,17 @@ export function ScheduleFromCorporateRequestDialog({
               );
             })}
             {availableForSupporting.length > 0 && (
-              <select
+              <SelectMenu
+                ariaLabel="Add supporting instructor"
                 value=""
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v)
-                    setSupportingInstructorIds((prev) => [...prev, v]);
-                }}
-                className="flex h-9 rounded-lg border border-border bg-card px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <option value="">
-                  {supportingInstructorIds.length === 0
-                    ? "+ Add supporting instructor"
-                    : "+ Add another"}
-                </option>
-                {availableForSupporting.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </select>
+                onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
+                className="w-auto"
+                size="sm"
+                placeholder={
+                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
+                }
+                options={availableForSupporting.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             )}
             {supportingInstructorIds.length === 0 &&
               availableForSupporting.length === 0 && (

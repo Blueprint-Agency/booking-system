@@ -12,21 +12,18 @@ import { CorporateRequestPickerDialog } from "@/components/schedule/corporate-re
 import {
   Legend,
   ScheduleCalendar,
-  ViewToggle,
   WeekStrip,
   type CalendarResolver,
 } from "@/components/schedule/schedule-calendar";
 import {
   AddKindButtons,
-  FilterPill,
-  FiltersButton,
-  FiltersRow,
   PickSlotBanner,
-  PrevTodayNext,
-  SCHEDULE_VIEW_OPTIONS,
+  ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
   stepCursor,
+  type AddKind,
+  type ScheduleFilter,
 } from "@/components/schedule/schedule-toolbar";
 import { ScheduleListView } from "@/components/schedule/schedule-list-view";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -36,8 +33,9 @@ import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
 import { entityFilterOptions, entityFilterQuery } from "@/lib/schedule-entity-filter";
 import { useSchedulePosition } from "@/lib/use-schedule-position";
 import { slotHref, type Slot } from "@/lib/schedule";
+import { activeFilterCount } from "@/lib/schedule-filters";
 
-type AddKind = "class" | "workshop" | "corporate" | "pt";
+type Kind = "class" | "workshop" | "corporate" | "pt";
 type FilterType = "all" | "class" | "workshop" | "pt" | "corporate";
 
 interface ApiInstructor {
@@ -47,15 +45,15 @@ interface ApiInstructor {
   archived_at: string | null;
 }
 
-const ADD_KINDS: { kind: AddKind; label: string; noun: string }[] = [
+const ADD_KINDS: (AddKind<Kind> & { noun: string })[] = [
   { kind: "class", label: "Class", noun: "class" },
-  { kind: "workshop", label: "Workshop", noun: "workshop" },
-  { kind: "corporate", label: "Corporate", noun: "corporate session" },
-  { kind: "pt", label: "PT Session", noun: "PT session" },
+  { kind: "workshop", label: "Workshop", noun: "workshop", inMenu: true },
+  { kind: "corporate", label: "Corporate", noun: "corporate session", inMenu: true },
+  { kind: "pt", label: "PT Session", short: "PT", noun: "PT session" },
 ];
 
 /** Kinds created on their own page; the rest open a picker over the grid. */
-const NEW_PAGE: Partial<Record<AddKind, string>> = {
+const NEW_PAGE: Partial<Record<Kind, string>> = {
   // A weekly series starts here too, with Repeat weekly: the slot picked becomes
   // its first date (and so its weekday) and times.
   class: "/admin/schedule/new/class",
@@ -75,17 +73,16 @@ export default function SchedulePage() {
   const [instructorId, setInstructorId] = useState<string>("all");
   // An Entity id, or ALL_ENTITIES. The filter is offered with two or more Entities.
   const [entityPick, setEntityPick] = useState(ALL_ENTITIES);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   // Picking a "+ …" button arms the grid: slots light up on hover and the next
   // click chooses when the thing goes. Nothing is placeable until then.
-  const [addMode, setAddMode] = useState<AddKind | null>(null);
+  const [addMode, setAddMode] = useState<Kind | null>(null);
   const [pickedSlot, setPickedSlot] = useState<Slot | null>(null);
   // The box the day and week grids scroll in.
   const scrollBox = useRef<HTMLDivElement>(null);
   const list = view === "list";
 
   // A slot is picked on a grid, so arming a "+" from the List opens the week.
-  const arm = (kind: AddKind | null) => {
+  const arm = (kind: Kind | null) => {
     setAddMode(kind);
     if (kind && list) setView("week");
   };
@@ -186,7 +183,24 @@ export default function SchedulePage() {
     [entries, range]
   );
 
-  const activeFilters = [type !== "all", instructorId !== "all", entityId !== undefined].filter(Boolean).length;
+  const activeFilters = activeFilterCount({ type, instructorId, entityId });
+  const clearFilters = () => {
+    setType("all");
+    setInstructorId("all");
+    setEntityPick(ALL_ENTITIES);
+  };
+  const filters: ScheduleFilter[] = [
+    { label: "Type", value: type, options: TYPE_FILTER_OPTIONS, onChange: (v) => setType(v as FilterType) },
+    {
+      label: "Instructor",
+      value: instructorId,
+      options: [{ val: "all", label: "All" }, ...filterInstructors.map((i) => ({ val: i.id, label: i.name }))],
+      onChange: setInstructorId,
+    },
+    ...(showEntityFilter(entityChoices)
+      ? [{ label: "Entity", value: entityId ?? ALL_ENTITIES, options: entityFilterOptions(entityChoices), onChange: setEntityPick }]
+      : []),
+  ];
 
   const clearAdd = () => {
     setAddMode(null);
@@ -214,71 +228,18 @@ export default function SchedulePage() {
       />
 
       <div className="rounded-xl border border-border bg-card shadow-soft">
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border p-3 sm:flex-nowrap sm:p-4">
-          <PrevTodayNext onStep={(dir) => setCursor(stepCursor(view, cursor, todayKey, dir))} />
-
-          {/* On a phone the date takes the row beside the arrows; the view and
-              filter controls drop under both at full width. */}
-          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-ink sm:text-base">
-            {gridHeading(view, cursor, range.first, range.last)}
-          </div>
-
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <ViewToggle
-              value={view}
-              options={SCHEDULE_VIEW_OPTIONS}
-              onChange={(v) => {
-                setView(v);
-                if (v === "list") setAddMode(null);
-              }}
-            />
-            <FiltersButton
-              open={filtersOpen}
-              active={activeFilters}
-              onToggle={() => setFiltersOpen((v) => !v)}
-            />
-          </div>
-        </div>
-
-        {/* Filters row */}
-        {filtersOpen && (
-          <FiltersRow
-            onClear={
-              activeFilters > 0
-                ? () => {
-                    setType("all");
-                    setInstructorId("all");
-                    setEntityPick(ALL_ENTITIES);
-                  }
-                : null
-            }
-          >
-            <FilterPill
-              label="Type"
-              value={type}
-              options={TYPE_FILTER_OPTIONS}
-              onChange={(v) => setType(v as FilterType)}
-            />
-            <FilterPill
-              label="Instructor"
-              value={instructorId}
-              options={[
-                { val: "all", label: "All" },
-                ...filterInstructors.map((i) => ({ val: i.id, label: i.name })),
-              ]}
-              onChange={setInstructorId}
-            />
-            {showEntityFilter(entityChoices) && (
-              <FilterPill
-                label="Entity"
-                value={entityId ?? ALL_ENTITIES}
-                options={entityFilterOptions(entityChoices)}
-                onChange={setEntityPick}
-              />
-            )}
-          </FiltersRow>
-        )}
+        <ScheduleToolbar
+          view={view}
+          heading={gridHeading(view, cursor, range.first, range.last)}
+          onStep={(dir) => setCursor(stepCursor(view, cursor, todayKey, dir))}
+          onView={(v) => {
+            setView(v);
+            if (v === "list") setAddMode(null);
+          }}
+          filters={filters}
+          active={activeFilters}
+          onClear={clearFilters}
+        />
 
         {addMode && (
           <PickSlotBanner

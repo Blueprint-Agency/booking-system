@@ -19,8 +19,8 @@ const THROWAWAY_SLUG = `matrix-${run}`
 
 /**
  * The authorization matrix: every `/me`, `/public` and `/platform` route
- * the app has, and the portal's admin Receipts routes, called as every
- * kind of caller, each answered by its gate as declared below.
+ * the app has, and the portal's surfaces named in `UNDER_THE_MATRIX`, called as
+ * every kind of caller, each answered by its gate as declared below.
  *
  * The routes come from the app's own route table, never from a list kept here,
  * so a route added without an expectation fails the first test, and an
@@ -187,6 +187,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/bookings/cancelled': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/bookings/:id/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'DELETE /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/bookings/class': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/cards': { gate: MEMBER_OF_THE_STUDIO },
@@ -310,6 +311,8 @@ const EXPECTATIONS: Record<string, Expectation> = {
   // Resending a Receipt and exporting the list.
   'POST /api/v1/portal/admin/receipts/:id/resend': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/receipts/export.csv': { gate: STUDIO_ADMIN },
+  // Selling Merch from a customer's page: it records money the studio took.
+  'POST /api/v1/portal/admin/clients/:id/merch-orders': { gate: STUDIO_ADMIN },
   // The ClassPass page: the studio's ClassPass address and its switch, admins only.
   'GET /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN },
   'PATCH /api/v1/portal/admin/classpass': { gate: STUDIO_ADMIN, probe: { body: { enabled: false } } },
@@ -364,6 +367,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/portal/admin/schedule': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/schedule/classes/:id': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/schedule/pt/:id': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/schedule/classes/:id/members': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/schedule/classes/:id/packages': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/schedule/classes': { gate: STUDIO_ADMIN },
   'PATCH /api/v1/portal/admin/schedule/classes/:id': { gate: STUDIO_ADMIN },
@@ -380,6 +384,16 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'POST /api/v1/portal/admin/schedule/series/:id/extend': { gate: STUDIO_ADMIN },
   'PUT /api/v1/portal/admin/schedule/series/:id/package-rule': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/schedule/series/:id/end': { gate: STUDIO_ADMIN },
+
+  // One booking: cancel, no-show, its Status and its history.
+  'POST /api/v1/portal/admin/bookings/:id/cancel': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/no-show': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/status': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/history': { gate: STUDIO_ADMIN },
+  // Which package pays for it: the Admin's alone, so the Instructor's bookings have no such route.
+  'GET /api/v1/portal/admin/bookings/:id/package-options': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
 
   // The Admin's private session (PT Request) surface.
   'GET /api/v1/portal/admin/pt-sessions': { gate: STUDIO_ADMIN },
@@ -399,6 +413,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/portal/instructor/schedule': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/schedule/studio': { gate: STUDIO_STAFF },
   'POST /api/v1/portal/instructor/schedule/classes': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/schedule/classes/:id/members': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/schedule/classes/:id/packages': { gate: STUDIO_STAFF },
   'POST /api/v1/portal/instructor/schedule/classes/:id/bookings': { gate: STUDIO_STAFF },
   'POST /api/v1/portal/instructor/schedule/classes/:id/cancel': { gate: STUDIO_STAFF },
@@ -422,11 +437,17 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/portal/instructor/sessions/pt/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/sessions/workshop/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/clients': { gate: STUDIO_STAFF },
+
+  // One booking on a session they lead: which, and Manage rosters, is the service's to judge.
+  'POST /api/v1/portal/instructor/bookings/:id/cancel': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/bookings/:id/no-show': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/bookings/:id/status': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/bookings/:id/history': { gate: STUDIO_STAFF },
 }
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
 const UNDER_THE_MATRIX =
-  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/clients\/:id\/merch-orders|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/bookings|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {

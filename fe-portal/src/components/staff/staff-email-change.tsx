@@ -91,7 +91,7 @@ export function StaffEmailChange({
       }}
     >
       <div className="rounded-lg border border-border bg-paper px-3 py-2.5 text-sm">
-        <p className="text-xs uppercase tracking-wider text-muted">Current email</p>
+        <p className="text-xs text-muted">Current email</p>
         <p className="mt-0.5 break-all text-ink">
           {noEmailYet ? "No email — imported without one" : staff.email}
         </p>

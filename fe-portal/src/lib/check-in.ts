@@ -11,30 +11,14 @@
  */
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
+import type { AttendanceTable } from "@/lib/attendance-table";
+import { formatDate, formatTime } from "@/lib/formatters";
+import type { RosterPackage } from "@/lib/roster-package";
 
 /** Which mount of the surface the page talks to. */
 export type CheckInAudience = "admin" | "instructor";
 
-export type CheckInState = "pending" | "attended" | "no_show" | "n_a";
 export type CheckInMethod = "qr" | "code" | "manual";
-
-export interface CheckInRosterRow {
-  booking_id: string;
-  client_id: string;
-  name: string;
-  photo_url: string | null;
-  code: string;
-  state: "confirmed" | "no_show";
-  check_in_state: CheckInState;
-  method: CheckInMethod | null;
-  checked_in_at: string | null;
-  /** The seat a class booking holds; null on a private session. */
-  seat?: "online" | "buffer" | "overbook" | null;
-  /** The booking came from the class's waitlist. */
-  promoted_from_waitlist?: boolean;
-  /** `classpass` for a booking ClassPass paid for. */
-  source?: "direct" | "classpass";
-}
 
 /** A member still waiting for a seat on a class, in queue order. */
 export interface CheckInWaitingRow {
@@ -54,7 +38,7 @@ export interface CheckInSession {
   location: { id: string; name: string } | null;
   room: { id: string; name: string } | null;
   instructor: { id: string; name: string } | null;
-  roster: CheckInRosterRow[];
+  attendance: AttendanceTable;
   /** The class's live waitlist — empty once the class has started, and on a private session. */
   waitlist?: CheckInWaitingRow[];
 }
@@ -78,6 +62,34 @@ export interface ScanResult {
     starts_at: string;
     location: { id: string; name: string } | null;
   };
+  /** The package that paid, on the scan that marked them. Optional: a server not yet redeployed does not send it. */
+  package?: RosterPackage | null;
+}
+
+/**
+ * The line under a scan's headline: the session and its time, then the package
+ * that paid and when it ends. The Location is named where the studio has more
+ * than one, since a code can find a session at another.
+ */
+export function scanDetail(timezone: string, res: ScanResult, { showLocation }: { showLocation: boolean }): string {
+  const session = [
+    res.session.name,
+    formatTime(timezone, res.session.starts_at),
+    showLocation ? res.session.location?.name : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  if (!res.package) return session;
+  const { name, expires_at } = res.package;
+  const expires = expires_at ? `, expires ${formatDate(timezone, expires_at, "d MMM yyyy")}` : "";
+  return `${session}. ${name}${expires}`;
+}
+
+/** A refused scan's headline: by name when the server said whose booking it was. */
+export function notMarkedTitle(err: unknown): string {
+  const body = err instanceof ApiError ? (err.body as { member?: { name?: unknown } } | null) : null;
+  const name = body?.member?.name;
+  return typeof name === "string" && name ? `${name} was not marked` : "Not marked attended";
 }
 
 export const checkInBase = (audience: CheckInAudience) => `/portal/${audience}/check-in`;
@@ -107,33 +119,9 @@ export function parseDeskParams(search: string | URLSearchParams): DeskParams {
   return { date, session };
 }
 
-/**
- * The desk's own link: no query for today, else the day and the session.
- * `location` is the shell's to read, which switches to it and drops it.
- */
-export function deskHref(
-  path: string,
-  { date, session, location }: Partial<DeskParams> & { location?: string | null },
-): string {
-  const q = [
-    date ? `date=${date}` : "",
-    session ? `session=${session}` : "",
-    location ? `location=${location}` : "",
-  ]
-    .filter(Boolean)
-    .join("&");
-  return q ? `${path}?${q}` : path;
-}
-
-export type SessionPhase = "not_open" | "open" | "ongoing" | "ended";
-
-/** Where a session stands against the clock, for its badge. */
-export function sessionPhase(s: CheckInSession, now: Date): SessionPhase {
-  const t = now.getTime();
-  if (t >= new Date(s.ends_at).getTime()) return "ended";
-  if (t >= new Date(s.starts_at).getTime()) return "ongoing";
-  if (t >= new Date(s.check_in_opens_at).getTime()) return "open";
-  return "not_open";
+/** Whether the address opens the scan panel (`&view=scan`). */
+export function isScanView(search: string | URLSearchParams): boolean {
+  return (typeof search === "string" ? new URLSearchParams(search) : search).get("view") === "scan";
 }
 
 /**
@@ -199,19 +187,26 @@ export function createScanGate(quietMs = RESCAN_QUIET_MS) {
   };
 }
 
-/**
- * Where the "now" line sits in a day's sessions, sorted by start: after every
- * session that has started, before the first still to come. 0 puts it above
- * the day; `sessions.length` below it.
- */
-export function nowLineIndex(sessions: Pick<CheckInSession, "starts_at">[], now: Date): number {
-  const t = now.getTime();
-  return sessions.filter((s) => new Date(s.starts_at).getTime() <= t).length;
+/** Where a session is: its room, and its location where the studio has more than one or no room is set. */
+export function sessionPlace(
+  s: { room: { name: string } | null; location: { name: string } | null },
+  { manyLocations }: { manyLocations: boolean },
+): string | null {
+  return [s.room?.name, manyLocations || !s.room ? s.location?.name : null].filter(Boolean).join(", ") || null;
 }
 
-/** Whether a roster row answers the desk's search: any part of the name, or the booking code. */
-export function rosterRowMatches(row: Pick<CheckInRosterRow, "name" | "code">, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
+/**
+ * What tells a session from the others when its time and name may not: the
+ * teacher while another runs at the same time, and the location on a day that
+ * spans more than one. Null when neither is needed.
+ */
+export function toldApartBy(s: CheckInSession, day: readonly CheckInSession[]): string | null {
+  const from = (x: CheckInSession) => new Date(x.starts_at).getTime();
+  const to = (x: CheckInSession) => new Date(x.ends_at).getTime();
+  // A teacher on both tells neither from the other.
+  const sharesItsTime = day.some((o) => o.instructor?.id !== s.instructor?.id && from(o) < to(s) && from(s) < to(o));
+  const manyLocations = new Set(day.map((o) => o.location?.id ?? "")).size > 1;
+  return (
+    [sharesItsTime ? s.instructor?.name : null, manyLocations ? s.location?.name : null].filter(Boolean).join(", ") || null
+  );
 }

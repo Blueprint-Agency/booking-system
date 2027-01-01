@@ -9,15 +9,18 @@ import {
   type CheckInSource,
   type ScanCheckInResult,
 } from '../../services/bookings/check-in'
+import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { BadRequestError } from '../../shared/errors'
 import { tenantId } from '../../middleware/tenant'
 import { plainDate } from '../../shared/plain-date'
+import { attendanceTableJson } from './attendance-view'
 
 /**
  * The check-in surface, mounted twice: at `/admin/check-in` and at
  * `/instructor/check-in`. The two differ only in `source`, and what that
- * changes — an instructor reaches their own sessions only — is decided in the
- * service, so the two mounts cannot drift.
+ * changes — an instructor reaches their own sessions only, and is not given
+ * members' phone or email — is decided in the service, so the two mounts
+ * cannot drift.
  */
 
 // Exactly one of the two: the token a QR encodes, or the code printed under it.
@@ -51,6 +54,7 @@ function scanView(r: ScanCheckInResult) {
       starts_at: r.session.startsAt.toISOString(),
       location: r.session.location,
     },
+    package: rosterPackageJson(r.package),
   }
 }
 
@@ -68,6 +72,10 @@ function dayView(d: CheckInDay) {
       location: s.location,
       room: s.room,
       instructor: s.instructor,
+      attendance: attendanceTableJson(s.attendance),
+      // TRANSITIONAL — remove once no open portal is from before the attendance
+      // table. Such a bundle draws its roster from this and marks it through
+      // `/manual` and `/bookings/:id/no-show`.
       roster: s.roster.map(r => ({
         booking_id: r.bookingId,
         client_id: r.clientId,
@@ -81,6 +89,10 @@ function dayView(d: CheckInDay) {
         seat: r.seat,
         promoted_from_waitlist: r.promotedFromWaitlist,
         source: r.bookingSource,
+        package: rosterPackageJson(r.package),
+        covered_by: r.coveredBy,
+        // Absent, not null, on an Instructor's desk.
+        ...(r.contact ? { contact: r.contact } : {}),
       })),
       waitlist: s.waitlist.map(w => ({
         entry_id: w.entryId,
@@ -99,6 +111,7 @@ export function checkInRoutes(source: CheckInSource) {
       const day = await listCheckInDay(tenantId(c), {
         staffId: c.get('staffUserId'),
         source,
+        managesRosters: c.get('staffPermissions').has('manage_rosters'),
         ...(location_id ? { locationId: location_id } : {}),
         ...(date ? { date } : {}),
       })

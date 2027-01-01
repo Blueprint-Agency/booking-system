@@ -3,7 +3,7 @@ import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
 import { Save, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FieldGrid, FormSection, Input, Label, PageHeader, Select } from "@/components/ui";
+import { Button, FieldGrid, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -136,7 +136,7 @@ function PolicySwitch({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex w-fit cursor-pointer items-center gap-3">
+    <label className="flex w-fit cursor-pointer items-center gap-3 max-[259px]:gap-1">
       <button
         type="button"
         role="switch"
@@ -281,7 +281,7 @@ export default function PolicyPage() {
     !Number.isInteger(draft.checkInOpensMinutesBefore) ||
     draft.checkInOpensMinutesBefore < 0 ||
     draft.checkInOpensMinutesBefore > 1440
-      ? "Check-in must open a whole number of minutes between 0 and 1440 before the start."
+      ? "Attendance must open a whole number of minutes between 0 and 1440 before the start."
       : null;
 
   async function handleSave(e: React.FormEvent) {
@@ -339,6 +339,10 @@ export default function PolicyPage() {
       />
     );
   }
+
+  const lastUpdated = policy.updatedAt
+    ? `Last updated ${formatDateTime(timezone, policy.updatedAt)}`
+    : "Not yet saved.";
 
   return (
     <div>
@@ -459,7 +463,7 @@ export default function PolicyPage() {
           />
         </FormSection>
 
-        <FormSection title="Check-in">
+        <FormSection title="Attendance">
           <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="check-in-opens">Opens (minutes before start)</Label>
@@ -592,39 +596,29 @@ export default function PolicyPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-a">Instructor</Label>
-                <Select
+                <SelectMenu
                   id="conflict-a"
                   className="sm:w-56"
                   value={pickA}
-                  onChange={(e) => {
-                    setPickA(e.target.value);
+                  onChange={(a) => {
+                    setPickA(a);
                     setPickB("");
                   }}
-                >
-                  <option value="">Choose…</option>
-                  {pairable.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </Select>
+                  placeholder="Choose…"
+                  options={namedOptions(pairable)}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="conflict-b">Cannot be away with</Label>
-                <Select
+                <SelectMenu
                   id="conflict-b"
                   className="sm:w-56"
                   value={pickB}
                   disabled={pickA === ""}
-                  onChange={(e) => setPickB(e.target.value)}
-                >
-                  <option value="">Choose…</option>
-                  {pairableWith(pickA).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </Select>
+                  onChange={setPickB}
+                  placeholder="Choose…"
+                  options={namedOptions(pairableWith(pickA))}
+                />
               </div>
               <Button
                 type="button"
@@ -642,42 +636,38 @@ export default function PolicyPage() {
           )}
         </FormSection>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-xs text-muted">
-            {policy.updatedAt
-              ? `Last updated ${formatDateTime(timezone, policy.updatedAt)}`
-              : "Not yet saved."}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={!dirty || saving}
-              onClick={() => {
-                setDraft(policy);
-                setConflicts(savedConflicts);
-                setPickA("");
-                setPickB("");
-              }}
-            >
-              Reset
-            </Button>
-            <Button
-              type="submit"
-              disabled={!dirty || saving || capError !== null || checkInError !== null || ptWindowError !== null}
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Saving…
-                </>
-              ) : (
-                <>
-                  <Save className="h-4 w-4" /> Save policy
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        {/* On a phone it sits above the pinned buttons rather than in the bar with them. */}
+        <p className="text-xs text-muted md:hidden">{lastUpdated}</p>
+        <FormActions className="items-center">
+          <span className="mr-auto text-xs text-muted max-md:hidden">{lastUpdated}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!dirty || saving}
+            onClick={() => {
+              setDraft(policy);
+              setConflicts(savedConflicts);
+              setPickA("");
+              setPickB("");
+            }}
+          >
+            Reset
+          </Button>
+          <Button
+            type="submit"
+            disabled={!dirty || saving || capError !== null || checkInError !== null || ptWindowError !== null}
+          >
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" /> Saving…
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4" /> Save policy
+              </>
+            )}
+          </Button>
+        </FormActions>
       </form>
     </div>
   );

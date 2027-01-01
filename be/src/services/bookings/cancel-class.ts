@@ -20,6 +20,7 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { bookings, cancellations } from '../../db/schema/bookings'
+import { byStaff, recordStatusChange } from './status-history'
 import { lockPackages, refundCredits } from '../packages/ledger'
 import { computeEventState } from '../policy/event-state'
 import { staffCancelInTime } from '../policy/evaluate-cancellation'
@@ -140,7 +141,7 @@ export async function cancelClassInTx(
   if (state === 'ongoing' && checkedInCount > acknowledged) {
     throw new ConflictError('class_has_check_ins', {
       message:
-        `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} checked in to this class. ` +
+        `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} marked attended for this class. ` +
         'Cancelling gives them their credits back, and the instructor is not owed for the class.',
       checked_in: checkedInCount,
     })
@@ -170,6 +171,8 @@ export async function cancelClassInTx(
   // Whether the cancel came before the class window, as a staff cancel of
   // one booking records it: never acted on, every credit comes back.
   const wasWithinWindow = await staffCancelInTime(tenantId, 'class', cls.startsAt, now)
+
+  await recordStatusChange(tx, tenantId, confirmed.map(b => b.id), 'cancelled', byStaff(actorStaffId))
 
   let refundedCount = 0
   const notices: StudioCancelNotice[] = []
@@ -210,6 +213,7 @@ export async function cancelClassInTx(
       wasWithinWindow,
       wasWithinCap: true,
       refundFired,
+      lateCancel: false,
       cancelledAt: now,
     })
 

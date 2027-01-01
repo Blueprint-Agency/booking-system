@@ -10,11 +10,13 @@ import {
   Badge,
   Button,
   DEFAULT_PAGE_SIZE,
+  FilterChips,
   Input,
   isPageSize,
+  namedOptions,
   PageHeader,
   Pagination,
-  Select,
+  SelectMenu,
 } from "@/components/ui";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -43,15 +45,6 @@ type SortKey = "joined" | "name";
 
 /** Wait this long after the last keystroke before searching the whole studio. */
 const SEARCH_DEBOUNCE_MS = 300;
-
-/**
- * Bring the chosen filter chip into its row: a link to `?filter=bouncing` (the
- * bell's) picks the last one, which a phone starts with off the edge.
- */
-function showChip(chip: HTMLButtonElement | null) {
-  const row = chip?.parentElement;
-  if (chip && row) row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
-}
 
 /** Nothing outside the Trials filter has a trial date, so nothing else asks. */
 function trialStarted(timezone: string, c: ApiClient): string {
@@ -294,57 +287,38 @@ function CustomersList() {
 
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
         <SearchBox key={searchBox} q={state.q} onSearch={search} />
-        {/* A thumb-sized row on a phone: scrolls sideways rather than wrapping
-            one chip onto a line of its own. */}
-        <div
-          role="group"
-          aria-label="Filter customers"
-          className="-mx-1 flex max-w-full gap-1.5 overflow-x-auto px-1 text-xs [scrollbar-width:none]"
-        >
-          {((isAdmin
+        <FilterChips
+          label="Filter customers"
+          value={status}
+          onChange={(s) => update({ status: s, entity: customerEntityFor(s, state.entity) })}
+          options={((isAdmin
             ? ["all", "active", "trials", "blocked", "no_email", "bouncing"]
-            : ["all", "active", "trials"]) as StatusFilter[]).map((s) => (
-            <button
-              key={s}
-              ref={status === s ? showChip : undefined}
-              type="button"
-              aria-pressed={status === s}
-              onClick={() => update({ status: s, entity: customerEntityFor(s, state.entity) })}
-              className={`h-9 shrink-0 rounded-full border px-3.5 font-medium capitalize transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-8 ${
-                status === s
-                  ? "border-accent bg-accent text-white"
-                  : "border-border bg-card text-muted hover:bg-paper hover:text-ink"
-              }`}
-            >
-              {CUSTOMER_FILTER_LABEL[s]}
-            </button>
-          ))}
-        </div>
+            : ["all", "active", "trials"]) as StatusFilter[]).map((s) => ({ value: s, label: CUSTOMER_FILTER_LABEL[s] }))}
+        />
         {showCustomerEntityFilter(status, entities.length) && (
-          <Select
+          <SelectMenu
             value={entities.some((e) => e.id === state.entity) ? state.entity : ""}
-            onChange={(e) => update({ entity: e.target.value })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter trials by entity"
-          >
-            <option value="">All entities</option>
-            {entities.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </Select>
+            onChange={(entity) => update({ entity })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter trials by entity"
+            options={[{ value: "", label: "All entities" }, ...namedOptions(entities)]}
+          />
         )}
         <div className="flex w-full items-center gap-3 sm:ml-auto sm:w-auto">
-          <Select
+          <SelectMenu
             value={state.sort}
-            onChange={(e) => update({ sort: e.target.value as SortKey })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Sort customers"
-          >
-            <option value="joined">Newest first</option>
-            <option value="name">Name A–Z</option>
-          </Select>
+            onChange={(sort) => update({ sort: sort as SortKey })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Sort customers"
+            options={[
+              { value: "joined", label: "Newest first" },
+              { value: "name", label: "Name A–Z" },
+            ]}
+          />
           <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
             {result ? `${total.toLocaleString()} customer${total === 1 ? "" : "s"}` : ""}
           </span>
@@ -374,7 +348,7 @@ function CustomersList() {
           // does not jump under the admin's cursor.
           <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
             {/* Mobile cards */}
-            <ul className="divide-y divide-border sm:hidden">
+            <ul className="divide-y divide-border md:hidden">
               {rows.map((c) => (
                 <li key={c.id} className="flex items-center gap-2 pr-3 hover:bg-paper">
                   <Link
@@ -383,13 +357,13 @@ function CustomersList() {
                   >
                     <Avatar name={c.name} src={c.photo_url} size={36} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-medium text-ink">{c.name}</span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-words font-medium text-ink">{c.name}</span>
                         <span className="shrink-0">
                           <StatusCell client={c} showTrials={showTrials} />
                         </span>
                       </div>
-                      <div className="truncate text-xs text-muted">{c.email}</div>
+                      <div className="break-words text-xs text-muted">{c.email}</div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
                         <span className="tabular-nums">{c.phone || "—"}</span>
                         {showTrials && (
@@ -398,7 +372,10 @@ function CustomersList() {
                           </span>
                         )}
                         <span>
-                          {showTrials ? trialStarted(timezone, c) : formatDate(timezone, c.joined_at, "d MMM yyyy")}
+                          {/* Its column says which date it is; here the line has to. */}
+                          {showTrials
+                            ? `Trial ${trialStarted(timezone, c)}`
+                            : `Joined ${formatDate(timezone, c.joined_at, "d MMM yyyy")}`}
                         </span>
                       </div>
                     </div>
@@ -419,29 +396,29 @@ function CustomersList() {
             </ul>
 
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto sm:block">
+            <div className="hidden overflow-x-auto md:block">
               {/* Tablet width still needs the scroll: min-w gives the wrapper
                   something to scroll rather than crushing the columns. */}
               <table className="w-full min-w-[720px]">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-5 py-3 font-medium">Customer</th>
-                    <th className="px-5 py-3 font-medium">Phone</th>
-                    <th className="px-5 py-3 font-medium">
+                    <th className="px-3 py-3 xl:px-5 font-medium">Customer</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Phone</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">
                       {showTrials ? "Trial started" : "Joined"}
                     </th>
-                    {showTrials && <th className="px-5 py-3 font-medium">Attended</th>}
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    {isAdmin && <th className="px-5 py-3 font-medium" />}
+                    {showTrials && <th className="px-3 py-3 xl:px-5 font-medium">Attended</th>}
+                    <th className="px-3 py-3 xl:px-5 font-medium">Status</th>
+                    {isAdmin && <th className="px-3 py-3 xl:px-5 font-medium" />}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((c) => (
                     <tr key={c.id} className="hover:bg-paper">
-                      <td className="px-5 py-3">
+                      <td className="px-3 py-3 xl:px-5">
                         <Link
                           href={`/admin/customers/${c.id}`}
-                          className="flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] max-xl:max-w-[18rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Avatar name={c.name} src={c.photo_url} size={32} />
                           <div className="min-w-0">
@@ -452,26 +429,26 @@ function CustomersList() {
                           </div>
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-sm tabular-nums text-muted">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm tabular-nums text-muted">
                         {c.phone || "—"}
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-sm text-muted">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm text-muted">
                         {showTrials ? trialStarted(timezone, c) : formatDate(timezone, c.joined_at, "d MMM yyyy")}
                       </td>
                       {showTrials && (
                         <td
-                          className={`px-5 py-3 text-sm tabular-nums ${
+                          className={`px-3 py-3 xl:px-5 text-sm tabular-nums ${
                             c.attended === 0 ? "text-warning-ink" : "text-ink"
                           }`}
                         >
                           {c.attended}
                         </td>
                       )}
-                      <td className="px-5 py-3">
+                      <td className="px-3 py-3 xl:px-5">
                         <StatusCell client={c} showTrials={showTrials} />
                       </td>
                       {isAdmin && (
-                        <td className="px-5 py-3 text-right">
+                        <td className="px-3 py-3 xl:px-5 text-right">
                           {!c.deleted_at && (
                             <Button
                               variant="secondary"
@@ -557,7 +534,8 @@ function SearchBox({ q, onSearch }: { q: string; onSearch: (q: string) => void }
     return () => clearTimeout(t);
   }, [query, q, onSearch]);
   return (
-    <div className="relative w-full sm:max-w-md sm:flex-1">
+    // The filters take a line of their own before they squeeze it.
+    <div className="relative w-full sm:max-w-md sm:flex-[1_0_14rem]">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
       <Input
         type="search"
@@ -611,7 +589,7 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
         <div key={s.label} className="rounded-xl border border-border bg-card p-3 shadow-soft">
           <div className="text-xs text-muted">{s.label}</div>
           <div className="mt-0.5 flex items-baseline gap-2">
-            <span className="text-lg font-semibold tabular-nums text-ink">
+            <span className="text-title font-semibold tabular-nums text-ink">
               {s.value.toLocaleString()}
             </span>
             {/* Share of trials, not of the previous step — an owner asks "how
@@ -623,7 +601,7 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
               </span>
             )}
           </div>
-          {s.hint && <div className="mt-0.5 text-xs leading-tight text-muted">{s.hint}</div>}
+          {s.hint && <div className="mt-0.5 text-xs text-muted">{s.hint}</div>}
         </div>
       ))}
       </div>

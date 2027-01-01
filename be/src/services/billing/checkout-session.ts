@@ -8,7 +8,7 @@
  * and hands the lines over already priced.
  */
 import type Stripe from 'stripe'
-import { requireProviderAccount, stripeForTenant } from '../../lib/stripe'
+import { CHECKOUT_SESSION_API_VERSION, requireProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { outbound } from '../../lib/outbound'
 import { BadRequestError } from '../../shared/errors'
 import { sgdText } from '../../shared/money'
@@ -116,10 +116,9 @@ export interface CheckoutSessionInput {
   /**
    * Did the member tick "save this card"?
    *
-   * Consent, carried from our own checkout page rather than assumed. This API
-   * version has no checkbox of Stripe's own — `saved_payment_method_options`
-   * arrived after it — so the box is ours, and this is what it said. False, and
-   * the card pays and is forgotten.
+   * Consent, carried from our own checkout page rather than assumed. The box is
+   * ours, not Stripe's own (`saved_payment_method_options`, never asked for),
+   * and this is what it said. False, and the card pays and is forgotten.
    */
   saveCard?: boolean
 }
@@ -150,11 +149,13 @@ export function partPaymentLine(
 }
 
 /**
- * The provider's session parameters, plus `adaptive_pricing`, which the Stripe
- * API accepts but this SDK version's types do not yet declare.
+ * The provider's session parameters, plus `adaptive_pricing` and
+ * `wallet_options`, which the Stripe API accepts but this SDK version's types
+ * do not yet declare.
  */
 export type CheckoutSessionParams = Stripe.Checkout.SessionCreateParams & {
   adaptive_pricing?: { enabled: boolean }
+  wallet_options?: { link: { display: 'auto' | 'never' } }
 }
 
 /**
@@ -205,10 +206,19 @@ export function checkoutSessionParams(
     // straight to the studio by its own QR instead (`services/paynow`), so it is
     // never offered here, whatever the account's dashboard says.
     payment_method_types: ['card'],
+    // **No Link, on every sale.** Link is Stripe's own wallet, and `card` alone
+    // does not turn it off: a member whose email is enrolled in it is met by a
+    // code sent to their phone before they can type a card — at the studio's
+    // desk as much as at home. This is not 3-D Secure: the card's bank may still
+    // ask the member to confirm a payment, and nothing here changes that.
+    wallet_options: { link: { display: 'never' } },
     // Metadata does not flow from a session to its intent on its own, and the
     // intent is what a refund, a dispute and a bank statement point at.
     payment_intent_data: {
       metadata: tenantMetadata,
+      // The default of `STRIPE_API_VERSION`, said out loud because the version
+      // sessions are created with defaults to `automatic_async` instead.
+      capture_method: 'automatic',
       // `on_session`, not `off_session`. This platform never charges a
       // saved card with nobody watching — the member picks it on the provider's
       // own page, every time — so the bank is told to authenticate then rather
@@ -232,6 +242,17 @@ export function checkoutSessionParams(
     cancel_url: input.cancelUrl,
   }
 }
+
+/** Ask the provider for the session: the one call both checkouts make. */
+export const requestCheckoutSession = (
+  stripe: Stripe,
+  input: CheckoutSessionInput,
+): Promise<Stripe.Checkout.Session> =>
+  outbound('stripe', 'checkout.sessions.create', () =>
+    stripe.checkout.sessions.create(checkoutSessionParams(input), {
+      apiVersion: CHECKOUT_SESSION_API_VERSION,
+    }),
+  )
 
 /**
  * Which kind of Purchase a set of checkout metadata describes.
@@ -373,18 +394,12 @@ export async function createCheckoutSession(input: CheckoutSessionRequest): Prom
   const session = await createSessionSurvivingStaleCustomer(
     { tenantId: input.tenantId, clientId: buyer, customerId },
     customer =>
-      outbound('stripe', 'checkout.sessions.create', () =>
-        stripe.checkout.sessions.create(
-          checkoutSessionParams(
-            {
-              ...input,
-              metadata: { ...input.metadata, purchase_id: purchase.id },
-              partPaymentCents: charge,
-              customerId: customer,
-            },
-          ),
-        ),
-      ),
+      requestCheckoutSession(stripe, {
+        ...input,
+        metadata: { ...input.metadata, purchase_id: purchase.id },
+        partPaymentCents: charge,
+        customerId: customer,
+      }),
   )
   await attachCheckoutSession(input.tenantId, purchase.id, session.id)
   return session.url

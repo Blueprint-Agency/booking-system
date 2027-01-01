@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { buttonStyles } from "./button";
 
 export interface EmptyStateProps {
   icon?: LucideIcon;
@@ -17,7 +18,7 @@ export function EmptyState({ icon: Icon, title, description, cta, bare }: EmptyS
   const ctaNode = isLinkCta ? (
     <Link
       href={(cta as { href: string }).href}
-      className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white hover:bg-accent-deep"
+      className={buttonStyles()}
     >
       {(cta as { label: string }).label}
     </Link>

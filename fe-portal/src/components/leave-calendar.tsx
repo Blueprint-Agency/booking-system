@@ -193,7 +193,6 @@ export function LeaveCalendar() {
               variant="ghost"
               size="icon"
               aria-label={view === "month" ? "Previous month" : "Previous week"}
-              className="h-10 w-10 sm:h-8 sm:w-8"
               onClick={() => navigate(-1)}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -205,13 +204,12 @@ export function LeaveCalendar() {
               variant="ghost"
               size="icon"
               aria-label={view === "month" ? "Next month" : "Next week"}
-              className="h-10 w-10 sm:h-8 sm:w-8"
               onClick={() => navigate(1)}
             >
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
-          <Button variant="secondary" size="sm" className="h-9 sm:h-8" onClick={() => setCursor(localDay(timezone))}>
+          <Button variant="secondary" size="sm" onClick={() => setCursor(localDay(timezone))}>
             Today
           </Button>
           <ViewToggle value={view} onChange={setView} />
@@ -227,7 +225,7 @@ export function LeaveCalendar() {
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
         {/* The roster: who is away in this period, in the colour they are drawn
             in. Hover to light someone up; click to keep them lit and on top. */}
-        <div className="flex min-h-11 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+        <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border px-3 py-2 md:pointer-coarse:gap-y-3">
           {people.length === 0 ? (
             !loading &&
             !error && (
@@ -243,6 +241,7 @@ export function LeaveCalendar() {
                 <button
                   key={p.id}
                   type="button"
+                  data-compact
                   aria-pressed={on}
                   title={on ? `Stop highlighting ${p.name}` : `Highlight ${p.name}`}
                   onClick={() => setPinned(on ? null : p.id)}
@@ -251,7 +250,7 @@ export function LeaveCalendar() {
                   onFocus={() => setPreviewed(p.id)}
                   onBlur={() => setPreviewed(null)}
                   className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7",
+                    "press-area inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium text-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-8 md:pointer-coarse:h-9",
                     on ? "border-transparent" : "border-border bg-card hover:bg-paper",
                   )}
                   style={on ? { backgroundColor: tint(colour, 18), borderColor: colour } : undefined}
@@ -274,13 +273,13 @@ export function LeaveCalendar() {
                 return (
                   <div
                     key={WEEKDAYS[i]}
-                    className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted sm:text-xs"
+                    className="flex items-center gap-1.5 px-2 py-1.5 text-label font-semibold uppercase tracking-wider text-muted"
                   >
                     {WEEKDAYS[i]}
                     {view === "week" && (
                       <span
                         className={cn(
-                          "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-xs font-semibold normal-case tracking-normal",
+                          "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-label font-semibold",
                           isToday ? "bg-accent text-white" : "text-ink",
                         )}
                       >
@@ -386,11 +385,12 @@ function WeekRow({
               <button
                 key={d}
                 type="button"
+                data-compact
                 onClick={() => onOpenWeek(d)}
                 aria-label={`See the week of ${formatPlainDay(d, "d MMMM")}`}
                 style={{ gridColumn: i + 1, gridRow: 1 }}
                 className={cn(
-                  "m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
+                  "tap-area m-1.5 inline-flex h-6 w-6 items-center justify-center justify-self-start rounded-full text-label font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:m-2",
                   isToday ? "bg-accent text-white" : out ? "text-muted hover:bg-paper" : "text-ink hover:bg-paper",
                 )}
               >
@@ -417,9 +417,10 @@ function WeekRow({
                 <button
                   key={i}
                   type="button"
+                  data-compact
                   onClick={() => onOpenWeek(days[i])}
                   style={{ gridColumn: i + 1, gridRow: laneRow(layout.laneCount) }}
-                  className="mx-1 justify-self-start rounded px-1 py-0.5 text-[11px] font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="tap-area mx-1 justify-self-start rounded-sm px-1 py-0.5 text-label font-semibold text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   +{n} more
                 </button>
@@ -460,26 +461,32 @@ function Bar({
       title={tooltip(e)}
       style={{ ...style, ...barStyle(colour, pending, s.continuesBefore, s.continuesAfter) }}
       className={cn(
-        "flex min-w-0 rounded-md text-ink transition-opacity duration-150",
+        "flex min-w-0 rounded-sm text-ink transition-opacity duration-150",
         s.continuesBefore ? "ml-0 rounded-l-none pl-2" : "ml-1 pl-2.5",
         s.continuesAfter ? "mr-0 rounded-r-none pr-2" : "mr-1 pr-2",
-        view === "month" ? "h-[22px] items-center gap-1 text-[11px] font-medium" : "flex-col justify-center py-1.5",
+        view === "month" ? "h-[22px] items-center gap-1 text-label font-medium" : "flex-col justify-center py-1.5",
         dimmed && "opacity-25",
       )}
     >
-      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold")}>
+      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold pointer-coarse:hidden")}>
         {/* Only ever on a row whose detail this viewer may see. */}
         {e.detail?.over_cap && (
           <span aria-label="Breaches a leave conflict or the study leave cap">⚠️</span>
         )}
         {s.continuesBefore && <span aria-hidden className="text-muted">‹</span>}
         <span className="truncate">{e.staff.name}</span>
-        {half && <span className="shrink-0 text-[11px] font-medium text-ink/75">{half}</span>}
+        {half && <span className="shrink-0 text-label font-medium text-ink/75">{half}</span>}
       </span>
       {view === "week" && detailLine && (
-        <span className="truncate text-xs text-ink/75">{detailLine}</span>
+        <span className="truncate text-xs text-ink/75 pointer-coarse:hidden">{detailLine}</span>
       )}
-      <span className="sr-only">
+      {/* No hover on a touch screen, so the week writes the tooltip out. A date in the month opens its week. */}
+      {view === "week" && (
+        <span className="hidden whitespace-pre-line first-line:font-semibold first-line:text-ink wrap-anywhere text-xs text-ink/75 pointer-coarse:block">
+          {tooltip(e)}
+        </span>
+      )}
+      <span className={cn("sr-only", view === "week" && "pointer-coarse:hidden")}>
         {`, ${pending ? "pending" : "approved"}, ${formatLeaveDayRange(e.start_date, e.end_date)}`}
       </span>
     </div>
@@ -500,7 +507,7 @@ function ViewToggle({ value, onChange }: { value: View; onChange: (v: View) => v
           aria-pressed={value === o.v}
           onClick={() => onChange(o.v)}
           className={cn(
-            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7",
+            "h-8 rounded-sm px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-7",
             value === o.v ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
           )}
         >

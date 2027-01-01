@@ -4,6 +4,7 @@ import {
   isGiftRefund,
   paymentBadge,
   REFUND_PROCESSING_LABEL,
+  refundActionLabel,
   refundEffects,
   refundFailureMessage,
   refundIntro,
@@ -99,6 +100,38 @@ test("RFD-55 taking back a gift promises no money and never waits for Stripe", (
   assert.equal(said.length, 4);
   assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$/);
   assert.equal(isGiftRefund({ ...facts, amountSgd: "10.00" }), false);
+});
+
+test("RFD-92 taking back a workshop place given free says so, promises no money and never waits for Stripe", () => {
+  const facts = { kind: "workshop", amountSgd: "0.00", promoCode: null } as const;
+  const said = [
+    refundActionLabel({ gift: true }),
+    refundIntro(false, isGiftRefund(facts)),
+    ...refundEffects(facts),
+    refundReplyToast("workshop", { complete: true, requested_count: 0, covered_payment_count: 0, by_hand: false }).message,
+  ];
+  assert.deepEqual(said.slice(2), [
+    "Their place on the workshop is cancelled.",
+    "Gift taken back. Its Receipt is marked refunded.",
+  ]);
+  assert.equal(said[0], "Take back gift…");
+  assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$|package/);
+  assert.equal(isGiftRefund({ ...facts, amountSgd: "80.00" }), false);
+});
+
+test("MRC-21 Merch given free is badged Gift, and taking it back promises no money and never waits for Stripe", () => {
+  const facts = { kind: "sale", amountSgd: "0.00", sold: "merch" } as const;
+  const said = [
+    refundIntro(false, isGiftRefund(facts)),
+    ...refundEffects(facts),
+    refundReplyToast("sale", { complete: true, requested_count: 0, covered_payment_count: 0, by_hand: false }).message,
+  ];
+  assert.deepEqual(said.slice(1), ["The sale and its Receipt are marked refunded.", "Gift taken back. Its Receipt is marked refunded."]);
+  assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$|package|workshop/);
+  assert.equal(isGiftRefund({ ...facts, amountSgd: "45.00" }), false);
+  for (const status of ["succeeded", "refunded"] as const) {
+    assert.deepEqual(paymentBadge({ status, refund_processing: false, gift: true }), { label: "Gift", tone: "neutral" });
+  }
 });
 
 test("RFD-84 an unfinished purchase's Refund names what is left to give back, not what was paid", () => {

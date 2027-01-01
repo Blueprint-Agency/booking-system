@@ -9,6 +9,7 @@ import { localDay } from "@/lib/local-day";
 import { minutesFromMidnight, startsOnDay, type GridView } from "@/lib/schedule-grid";
 import { laterToday, openingMinute } from "@/lib/schedule-opening";
 import { addDays, isoWeekday, localDate, startOfMonth, startOfWeek } from "@/lib/studio-time";
+import { toMarkTag } from "@/lib/schedule-entry";
 import type { ScheduleEntry } from "@/lib/use-schedule";
 import type { Slot } from "@/lib/schedule";
 import { waitingTag } from "@/lib/class-waitlist";
@@ -138,9 +139,11 @@ function gridTop(box: HTMLElement, grid: HTMLElement): number {
   return grid.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
 }
 
-/** How much of the day fits in the box under its headers. */
+/** How much of the day fits in the box under its headers, which a phone's day has none of. */
 function minutesShown(box: HTMLElement): number {
-  return ((box.clientHeight - HEADER_HEIGHT) / HOUR_HEIGHT) * 60;
+  const header = box.querySelector<HTMLElement>("[data-hours] > :first-child");
+  const covered = header?.offsetHeight === 0 ? 0 : HEADER_HEIGHT;
+  return ((box.clientHeight - covered) / HOUR_HEIGHT) * 60;
 }
 
 /** Puts a time of day at the top of the grid's own box, right under the headers. */
@@ -294,7 +297,7 @@ export function ViewToggle<V extends string = View>({
 }) {
   const opts = options ?? (GRID_VIEW_OPTIONS as readonly { v: string; label: string }[] as readonly { v: V; label: string }[]);
   return (
-    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5">
+    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5 max-[259px]:flex-wrap">
       {opts.map((o) => (
         <button
           key={o.v}
@@ -302,7 +305,7 @@ export function ViewToggle<V extends string = View>({
           aria-pressed={value === o.v}
           onClick={() => onChange(o.v)}
           className={cn(
-            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7",
+            "h-8 rounded-sm px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:px-2 md:h-7",
             value === o.v
               ? "bg-card text-ink shadow-soft"
               : "text-muted hover:text-ink"
@@ -327,7 +330,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-3 sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;
@@ -340,7 +343,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
             aria-pressed={selected}
             aria-label={formatPlainDay(d, "EEEE d MMMM")}
             className={cn(
-              "flex min-h-11 flex-col items-center justify-center rounded-lg text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              "flex min-h-11 flex-col items-center justify-center rounded-lg text-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               selected
                 ? "bg-accent text-white shadow-soft"
                 : today
@@ -350,7 +353,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
           >
             <span
               className={cn(
-                "text-[11px] font-semibold uppercase tracking-wider",
+                "text-label font-semibold uppercase tracking-wider",
                 selected ? "text-white/80" : "text-muted",
               )}
             >
@@ -384,9 +387,11 @@ function DayView({
   const dayEntries = entries.filter((e) => startsOnDay(timezone, e.startsAt, day));
   return (
     <div className="flex">
-      <TimeGutter />
+      {/* On a phone the date and the strip of days above already say which day:
+          the header would only take a row from the timetable. */}
+      <TimeGutter headerClass="max-md:hidden" />
       <div className="relative min-w-0 flex-1 border-l border-border">
-        <DayHeader day={day} />
+        <DayHeader day={day} className="max-md:hidden" />
         <div className="relative" style={{ height: TOTAL_HEIGHT }}>
           {onPickSlot && <SlotLayer day={day} onPick={onPickSlot} />}
           <HourLines />
@@ -474,7 +479,7 @@ function MonthView({
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
           <div
             key={d}
-            className="px-1 py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-2 sm:text-left sm:text-xs"
+            className="px-1 py-2 text-center text-label font-semibold uppercase tracking-wider text-muted sm:px-2 sm:text-left"
           >
             <span className="sm:hidden">{d.slice(0, 1)}</span>
             <span className="hidden sm:inline">{d}</span>
@@ -508,7 +513,7 @@ function MonthView({
                   title={formatPlainDay(day, "EEE d MMM")}
                   className="group absolute inset-0 z-20 flex items-center justify-center transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 focus-visible:outline-none"
                 >
-                  <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-label font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                     <Plus className="h-3 w-3" />
                     {formatPlainDay(day, "d MMM")}
                   </span>
@@ -526,7 +531,7 @@ function MonthView({
               <div className="pointer-events-none relative mb-1 flex flex-col items-center gap-1 sm:flex-row sm:justify-between">
                 <span
                   className={cn(
-                    "inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium",
+                    "inline-flex h-6 w-6 items-center justify-center rounded-full text-label font-medium",
                     today
                       ? "bg-accent text-white"
                       : inMonth
@@ -537,7 +542,7 @@ function MonthView({
                   {formatPlainDay(day, "d")}
                 </span>
                 {dayEntries.length > 0 && (
-                  <span className="rounded-full bg-paper px-1.5 text-[11px] font-semibold tabular-nums text-muted">
+                  <span className="rounded-full bg-paper px-1.5 text-label font-semibold tabular-nums text-muted">
                     {dayEntries.length}
                   </span>
                 )}
@@ -546,19 +551,20 @@ function MonthView({
                 {visible.map((e) => {
                   const href = resolver.href(e);
                   const chip = cn(
-                    "flex items-center gap-1 truncate rounded-sm border-l-[3px] px-1.5 py-1 text-[11px] font-semibold text-ink",
+                    "flex items-center gap-1 truncate rounded-sm border-l-[3px] px-1.5 py-1 text-label font-semibold text-ink",
                     kindClasses(e)
                   );
                   const body = (
                     <>
-                      <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink/75">
+                      <span className="shrink-0 text-label font-bold tabular-nums text-ink/75">
                         {formatTime(timezone, e.startsAt).replace("m", "")}
                       </span>
                       <span className="truncate">{e.label}</span>
                       {e.kind === "class" && e.seriesId && <SeriesMark />}
                     </>
                   );
-                  const title = `${formatTime(timezone, e.startsAt)} · ${e.label}`;
+                  // No room on the chip, so how many are left to mark is in its tooltip.
+                  const title = [formatTime(timezone, e.startsAt), e.label, toMarkTag(e)].filter(Boolean).join(" · ");
                   return (
                     <li key={`${e.kind}-${e.id}`}>
                       {href ? (
@@ -583,7 +589,7 @@ function MonthView({
                   );
                 })}
                 {overflow > 0 && (
-                  <li className="px-1 text-[11px] font-medium text-muted">
+                  <li className="px-1 text-label font-medium text-muted">
                     +{overflow} more
                   </li>
                 )}
@@ -598,11 +604,11 @@ function MonthView({
 
 /* ---------- Shared pieces ---------- */
 
-function TimeGutter() {
+function TimeGutter({ headerClass }: { headerClass?: string }) {
   const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => HOUR_START + i);
   return (
     <div data-hours className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
-      <div className="sticky top-0 z-10 h-11 border-b border-border bg-paper" />
+      <div className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
       <div className="relative" style={{ height: TOTAL_HEIGHT }}>
         {hours.map((h, idx) => (
           <div
@@ -615,7 +621,7 @@ function TimeGutter() {
             )}
             style={idx > 0 && idx < hours.length - 1 ? { top: idx * HOUR_HEIGHT } : undefined}
           >
-            <span className="text-[11px] font-semibold tabular-nums text-ink/70">
+            <span className="text-label font-semibold tabular-nums text-ink/70">
               {formatHour(h)}
             </span>
             <span className="h-px w-1.5 bg-border" />
@@ -648,12 +654,13 @@ function SlotLayer({ day, onPick }: { day: string; onPick: (slot: Slot) => void 
           <button
             key={slot.start}
             type="button"
+            data-compact
             onClick={() => onPick(slot)}
             title={`${formatPlainDay(day, "EEE d MMM")} · ${formatSlot(minutes)}`}
             className="group absolute left-0 right-0 flex items-center justify-center transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 focus-visible:outline-none"
             style={{ top: i * SLOT_HEIGHT, height: SLOT_HEIGHT }}
           >
-            <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span className="pointer-events-none flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-label font-semibold text-white opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
               <Plus className="h-3 w-3" />
               {formatSlot(minutes)}
             </span>
@@ -686,7 +693,7 @@ function formatSlot(minutes: number): string {
   return m === 0 ? `${hour12}${suffix}` : `${hour12}:${pad(m)}${suffix}`;
 }
 
-function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
+function DayHeader({ day, compact, className }: { day: string; compact?: boolean; className?: string }) {
   const today = day === useToday();
   return (
     <div
@@ -694,12 +701,13 @@ function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
         "sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-border px-2 sm:px-3",
         // Mixed rather than see-through: the grid scrolls under it.
         today ? "bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-card))]" : "bg-card",
-        compact ? "justify-center" : "justify-start"
+        compact ? "justify-center" : "justify-start",
+        className
       )}
     >
       <span
         className={cn(
-          "text-[11px] font-semibold uppercase tracking-wider",
+          "text-label font-semibold uppercase tracking-wider",
           today ? "text-accent" : "text-muted"
         )}
       >
@@ -707,7 +715,7 @@ function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
       </span>
       <span
         className={cn(
-          "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-semibold",
+          "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-label font-semibold",
           today ? "bg-accent text-white" : "text-ink"
         )}
       >
@@ -928,49 +936,51 @@ function EventBlock({
   const className = cn(
     // Pointer events on either way, so the title tooltip shows on a block too
     // short to print its time.
-    "pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-md border border-l-4 px-2 py-1 leading-tight shadow-sm",
+    "@container pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-sm border border-l-4 px-1.5 py-0.5 shadow-sm",
     href && "transition-all duration-150 hover:z-20 hover:-translate-y-px hover:shadow-hover",
     kindClasses(entry)
   );
-  const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}`;
+  // In the tooltip too: a block too short or too narrow for it drops it.
+  const toMark = toMarkTag(entry);
+  const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}${toMark ? ` · ${toMark}` : ""}`;
 
   const body = (
     <>
       <div className="flex items-start gap-1.5">
         <span
           className={cn(
-            "truncate text-[12px] font-bold tracking-tight text-ink",
-            entry.eventState === "cancelled" && "line-through",
-            tiny && "text-[11px]"
+            "truncate text-label font-bold text-ink",
+            entry.eventState === "cancelled" && "line-through"
           )}
         >
           {entry.label}
         </span>
         {entry.kind === "class" && entry.seriesId && <SeriesMark />}
         {tiny && (
-          <span className="ml-auto shrink-0 text-[11px] font-semibold tabular-nums text-ink/75">
+          <span className="ml-auto shrink-0 text-label font-semibold tabular-nums text-ink/75">
             {formatTime(timezone, entry.startsAt)}
           </span>
         )}
         {dayChip && !tiny && (
-          <span className={cn("shrink-0 rounded px-1 py-px text-[11px] font-bold uppercase tracking-wide text-white", kind.solid)}>
+          <span className={cn("shrink-0 rounded-sm px-1 text-label font-bold uppercase tracking-wide text-white", kind.solid)}>
             {dayChip}
           </span>
         )}
       </div>
 
       {!tiny && (
-        <div className="text-[11px] font-medium tabular-nums text-ink/75">
-          {formatTime(timezone, entry.startsAt)} – {formatTime(timezone, entry.endsAt)}
+        <div className="text-label font-medium tabular-nums text-ink/75">
+          {/* Close together, as in the List: a week's column has just the room for it. */}
+          {formatTime(timezone, entry.startsAt)}–{formatTime(timezone, entry.endsAt)}
         </div>
       )}
 
       {showSubtitle && subtitle && (
-        <div className="truncate text-[11px] text-ink/75">{subtitle}</div>
+        <div className="truncate text-label text-ink/75">{subtitle}</div>
       )}
 
       {showFooter && (
-        <div className="mt-auto flex shrink-0 items-center justify-between gap-1 pt-0.5">
+        <div className="mt-auto flex shrink-0 items-center justify-between gap-1">
           {/* Narrow week columns have no room for both, so they drop the kind
               (the colour already encodes it) and keep the instructor. Day view
               keeps both until the subtitle row takes the instructor over. */}
@@ -978,7 +988,7 @@ function EventBlock({
             {!(dense && instructors && !showSubtitle) && (
               <span
                 className={cn(
-                  "truncate text-[11px] font-bold uppercase tracking-[0.06em]",
+                  "truncate text-label font-bold uppercase tracking-[0.06em]",
                   kind.text
                 )}
               >
@@ -986,18 +996,22 @@ function EventBlock({
               </span>
             )}
             {instructors && !showSubtitle && (
-              <span className="truncate text-[11px] font-medium text-ink/70">
+              <span className="truncate text-label font-medium text-ink/70">
                 {instructors}
               </span>
             )}
           </span>
-          {entry.capacity !== null && entry.bookedCount !== null && (
-            <span className="shrink-0 rounded bg-ink/[0.07] px-1 text-[11px] font-bold tabular-nums text-ink/75">
+          {/* Whole or not at all: beside others at its time a block can be narrower than the words. */}
+          {toMark && (
+            <span className="shrink-0 whitespace-nowrap text-label font-bold tabular-nums text-warning-ink @max-[70px]:hidden">{toMark}</span>
+          )}
+          {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
+            <span className="shrink-0 rounded-sm bg-ink/[0.07] px-1 text-label font-bold tabular-nums text-ink/75">
               {entry.bookedCount}/{entry.capacity}
             </span>
           )}
           {entry.kind === "class" && waitingTag(entry.waiting) && (
-            <span className="shrink-0 text-[11px] font-medium tabular-nums text-warning-ink">
+            <span className="shrink-0 text-label font-medium tabular-nums text-warning-ink">
               {waitingTag(entry.waiting)}
             </span>
           )}

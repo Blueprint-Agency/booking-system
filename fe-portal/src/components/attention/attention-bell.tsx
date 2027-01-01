@@ -27,14 +27,14 @@ export function AttentionBell() {
         aria-haspopup="dialog"
         aria-expanded={panelOpen}
         data-testid="attention-bell"
-        className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-ink hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-10 md:w-10"
       >
-        <Bell className="h-5 w-5" aria-hidden="true" />
+        <Bell className="h-6 w-6 md:h-5 md:w-5" aria-hidden="true" />
         {text && (
           <span
             data-testid="attention-bubble"
             aria-hidden="true"
-            className={`absolute -right-0.5 -top-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-[18px] tabular-nums ring-2 ring-card ${
+            className={`absolute left-6 top-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-label font-semibold tabular-nums ring-2 ring-card md:left-5 md:top-0.5 ${
               // Dark ink on the amber (about 6.8:1); white on the red (about 4.9:1).
               unchecked ? "bg-warning text-ink" : "bg-error text-white"
             }`}

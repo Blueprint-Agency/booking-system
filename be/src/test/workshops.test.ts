@@ -321,6 +321,176 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.ok(!ids.includes(elsewhere.id), "another studio's workshop is not")
   })
 
+  /* ── the Workshops & Retreats page ─────────────────────────────────── */
+
+  type Listed = {
+    id: string
+    name: string
+    location_name: string
+    starts_at: string | null
+    ends_at: string | null
+    days_count: number
+    tiers: {
+      name: string
+      regular_price_sgd: string
+      price_sgd: string
+      reduction: { by: string; until: string } | null
+      places_left: number | null
+    }[]
+  }
+  /** Every workshop in a view, a page at a time, as the portal reads them. */
+  async function priceList(view: string, who = adminAtOne, pageSize = 100): Promise<Listed[]> {
+    const all: Listed[] = []
+    for (let page = 1; ; page++) {
+      const res = await call(`/api/v1/portal/admin/workshops/price-list?view=${view}&page=${page}&page_size=${pageSize}`, who.headers)
+      assert.equal(res.status, 200, res.text)
+      assert.equal(res.body.total, res.body.counts[view])
+      assert.ok(res.body.workshops.length <= pageSize)
+      all.push(...res.body.workshops)
+      if (res.body.workshops.length === 0) {
+        assert.equal(all.length, res.body.total)
+        return all
+      }
+    }
+  }
+  const listedIn = async (view: string, w: Workshop) => (await priceList(view)).find(x => x.id === w.id)
+
+  test('WSP-72 the price list shows each tier at the price checkout charges now: early bird until its cutoff, then a promotion, then the regular price, and free at 0', async () => {
+    const cutoff = new Date(Math.floor((Date.now() + 5 * DAY) / 60_000) * 60_000)
+    const promotionEnds = new Date(cutoff.getTime() + 2 * DAY)
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Priced retreat',
+      days: [{ capacity: 10 }],
+      tiers: [
+        { name: 'Shared room', price: '200.00', days: [0], earlyBird: { price: '150.00', cutoff } },
+        { name: 'Own room', price: '300.00', days: [0] },
+        { name: 'Helper', price: '0.00', days: [0] },
+      ],
+    })
+    const promos = await call(`/api/v1/portal/admin/workshops/${w.id}/promotions`, adminAtOne.headers, {
+      method: 'PUT',
+      body: {
+        promotions: [
+          {
+            label: 'Tenth off',
+            kind: 'percent',
+            percent_off: 10,
+            starts_at: new Date(Date.now() - DAY).toISOString(),
+            ends_at: promotionEnds.toISOString(),
+          },
+        ],
+      },
+    })
+    assert.equal(promos.status, 200, promos.text)
+
+    const prices = async () =>
+      (await listedIn('upcoming', w))!.tiers.map(t => [t.name, t.regular_price_sgd, t.price_sgd, t.reduction])
+    const byPromotion = { by: 'promotion', until: promotionEnds.toISOString() }
+    const ownRoom = ['Own room', '300.00', '270.00', byPromotion]
+    const helper = ['Helper', '0.00', '0.00', null]
+    try {
+      harness.clock.set(new Date(cutoff.getTime() - 1000))
+      assert.deepEqual(await prices(), [
+        ['Shared room', '200.00', '150.00', { by: 'early_bird', until: cutoff.toISOString() }],
+        ownRoom,
+        helper,
+      ])
+      harness.clock.set(cutoff)
+      assert.deepEqual(await prices(), [['Shared room', '200.00', '180.00', byPromotion], ownRoom, helper])
+      harness.clock.set(new Date(promotionEnds.getTime() + 1000))
+      assert.deepEqual(await prices(), [
+        ['Shared room', '200.00', '200.00', null],
+        ['Own room', '300.00', '300.00', null],
+        helper,
+      ])
+    } finally {
+      harness.clock.reset()
+    }
+  })
+
+  test('WSP-73 the price list files a workshop under upcoming until its last day ends, then past, and under cancelled once it is, at every location and never another studio’s', async () => {
+    // Beyond every slot `nextStart` hands out, so its second day takes nobody's.
+    const first = new Date(Date.now() + 200 * DAY)
+    const second = new Date(first.getTime() + DAY)
+    const tiers = [{ name: 'Full', price: '100.00', days: [0] }]
+    const twoDays = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Two-day retreat',
+      days: [{ capacity: 10, startsAt: first }, { capacity: 10, startsAt: second }],
+      tiers,
+    })
+    const annex = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Annex evening',
+      locationId: one.otherLocationId,
+      days: [{ capacity: 10, roomId: one.otherRoomId, startsAt: new Date(first.getTime() + HOUR) }],
+      tiers,
+    })
+    const calledOff = await workshop(one, adminAtOne, teacherAtOne, { name: 'Called off', days: [{ capacity: 10 }], tiers })
+    const cancelled = await call(`/api/v1/portal/admin/workshops/${calledOff.id}/cancel`, adminAtOne.headers, { method: 'POST' })
+    assert.equal(cancelled.status, 200, cancelled.text)
+    const unscheduled = await workshop(one, adminAtOne, teacherAtOne, { name: 'No day yet', days: [], tiers: [] })
+    const elsewhere = await workshop(two, adminAtTwo, teacherAtTwo, { name: 'Not ours', days: [{ capacity: 10 }], tiers })
+
+    const ours = new Set([twoDays.id, annex.id, calledOff.id, unscheduled.id, elsewhere.id])
+    const filed = async () => {
+      const views: Record<string, string[]> = {}
+      for (const view of ['upcoming', 'past', 'cancelled']) {
+        views[view] = (await priceList(view)).map(w => w.id).filter(id => ours.has(id))
+      }
+      return views
+    }
+    assert.deepEqual(await filed(), {
+      upcoming: [twoDays.id, annex.id, unscheduled.id],
+      past: [],
+      cancelled: [calledOff.id],
+    })
+    const shown = (await listedIn('upcoming', twoDays))!
+    assert.deepEqual(
+      [shown.starts_at, shown.ends_at, shown.days_count, shown.location_name],
+      [first.toISOString(), new Date(second.getTime() + 2 * HOUR).toISOString(), 2, `Workshop hall ${run}`],
+    )
+    assert.equal((await listedIn('upcoming', annex))!.location_name, `Workshop annex ${run}`)
+    assert.ok((await priceList('upcoming', adminAtTwo)).some(w => w.id === elsewhere.id))
+
+    try {
+      // Between its days it is still to come, and sorted by the day that is next.
+      harness.clock.set(new Date(first.getTime() + 2 * HOUR + 1000))
+      assert.deepEqual((await filed()).upcoming, [annex.id, twoDays.id, unscheduled.id])
+      harness.clock.set(new Date(second.getTime() + 2 * HOUR))
+      assert.deepEqual(await filed(), {
+        upcoming: [unscheduled.id],
+        past: [twoDays.id, annex.id],
+        cancelled: [calledOff.id],
+      })
+    } finally {
+      harness.clock.reset()
+    }
+
+    // A page at a time, the same list in the same order.
+    assert.deepEqual(await priceList('upcoming', adminAtOne, 1), await priceList('upcoming'))
+  })
+
+  test('WSP-74 the price list counts the places left on the fullest day a tier covers, across every tier on that day', async () => {
+    const w = await workshop(one, adminAtOne, teacherAtOne, {
+      name: 'Filling retreat',
+      days: [{ capacity: 1 }, { capacity: 5 }],
+      tiers: [
+        { name: 'Both days', price: '0.00', days: [0, 1] },
+        { name: 'Second day', price: '0.00', days: [1] },
+      ],
+    })
+    const left = async () => (await listedIn('upcoming', w))!.tiers.map(t => t.places_left)
+    assert.deepEqual(await left(), [1, 5])
+    const booked = await checkout(await member(one, 'Ana Filling'), w)
+    assert.equal(booked.status, 201, booked.text)
+    assert.deepEqual(await left(), [0, 4])
+  })
+
+  test('WSP-75 only an admin reads the price list, and a view that is not one is refused', async () => {
+    const path = '/api/v1/portal/admin/workshops/price-list'
+    assert.equal((await call(path, teacherAtOne.headers)).status, 403)
+    assert.equal((await call(`${path}?view=deleted`, adminAtOne.headers)).status, 400)
+  })
+
   test('an instructor and a member are refused the admin workshop routes', async () => {
     const asInstructor = await call('/api/v1/portal/admin/workshops', teacherAtOne.headers)
     assert.equal(asInstructor.status, 403, asInstructor.text)

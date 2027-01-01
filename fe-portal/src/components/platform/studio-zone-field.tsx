@@ -1,10 +1,10 @@
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
+import { SelectMenu } from "@/components/ui/select-menu";
 import type { StudioZoneChoices } from "@/lib/studio-time-zones";
 
 /**
- * A new studio's time zone: a select over the runtime's IANA zones, or
+ * A new studio's time zone: a searchable select over the runtime's IANA zones, or
  * a text field where the browser has no such list (the API then checks what is
  * typed). Its help text is tied to it for screen readers.
  */
@@ -32,20 +32,16 @@ export function StudioZoneField({
           aria-describedby="tenant-timezone-help"
         />
       ) : (
-        <Select
+        <SelectMenu
           id="tenant-timezone"
           value={zone}
-          onChange={e => onChange(e.target.value)}
+          onChange={onChange}
           required
+          requiredMessage="Choose a time zone."
           aria-describedby="tenant-timezone-help"
-        >
-          {!zone && <option value="">Choose a time zone</option>}
-          {choices.zones.map(name => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </Select>
+          placeholder="Choose a time zone"
+          options={choices.zones.map(name => ({ value: name, label: name }))}
+        />
       )}
       <p id="tenant-timezone-help" className="text-xs text-muted">
         {choices.initial

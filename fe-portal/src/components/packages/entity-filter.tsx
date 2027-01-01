@@ -1,5 +1,5 @@
 "use client";
-import { Badge, Select } from "@/components/ui";
+import { Badge, namedOptions, SelectMenu } from "@/components/ui";
 import { showEntityFilter, type Entity } from "@/lib/entities";
 
 /**
@@ -17,19 +17,13 @@ export function EntityFilter({
 }) {
   if (!showEntityFilter(entities)) return null;
   return (
-    <Select
-      aria-label="Filter by entity"
+    <SelectMenu
+      ariaLabel="Filter by entity"
       value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="mb-4 w-full sm:w-56"
-    >
-      <option value="">All entities</option>
-      {entities.map((e) => (
-        <option key={e.id} value={e.id}>
-          {e.name}
-        </option>
-      ))}
-    </Select>
+      onChange={onChange}
+      className="mb-4 sm:w-56"
+      options={[{ value: "", label: "All entities" }, ...namedOptions(entities)]}
+    />
   );
 }
 

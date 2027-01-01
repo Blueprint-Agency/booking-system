@@ -1,6 +1,6 @@
 "use client";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
-import { Button, Label } from "@/components/ui";
+import { Button, chipStyles, FilterChip, Label } from "@/components/ui";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { localDay, localDayRange } from "@/lib/local-day";
 import { overlappingPromotionIds } from "@/lib/promotions";
@@ -19,10 +19,13 @@ export function PromotionsEditor({
   basePriceSgd,
   value,
   onChange,
+  titled = true,
 }: {
   basePriceSgd: number;
   value: Promotion[];
   onChange: (next: Promotion[]) => void;
+  /** False in a section already headed "Promotions". */
+  titled?: boolean;
 }) {
   const timezone = useStudioZone();
   function add() {
@@ -58,7 +61,7 @@ export function PromotionsEditor({
 
   return (
     <div className="space-y-3">
-      <div className="text-xs font-semibold uppercase tracking-wider text-muted">Promotions</div>
+      {titled && <div className="text-sm font-semibold text-ink">Promotions</div>}
       {value.length === 0 && (
         <div className="text-xs text-muted">No promotions.</div>
       )}
@@ -91,17 +94,17 @@ export function PromotionsEditor({
             <button
               type="button"
               onClick={() => remove(p.id)}
-              className="shrink-0 rounded p-2.5 text-muted hover:text-error"
+              className="inline-flex shrink-0 items-center justify-center rounded p-2.5 text-muted hover:text-error"
               aria-label="Remove promotion"
             >
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(["percent", "price"] as PromotionMode[]).map((m) => (
-              <button
+              <FilterChip
                 key={m}
-                type="button"
+                pressed={p.mode === m}
                 onClick={() =>
                   update(p.id, {
                     mode: m,
@@ -109,24 +112,20 @@ export function PromotionsEditor({
                     priceSgd: m === "price" ? (p.priceSgd ?? 0) : null,
                   })
                 }
-                className={`rounded-full border px-3 py-1.5 text-xs transition ${
-                  p.mode === m
-                    ? "border-accent bg-accent/10 text-ink"
-                    : "border-border bg-card text-muted"
-                }`}
               >
                 {m === "percent" ? "Percentage" : "Special price"}
-              </button>
+              </FilterChip>
             ))}
           </div>
           {p.mode === "percent" ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
               {QUICK_PERCENTS.map((qp) => (
                 <button
                   key={qp}
                   type="button"
+                  data-compact
                   onClick={() => update(p.id, { percent: qp })}
-                  className="rounded-full border border-border bg-card px-2.5 py-1.5 text-xs hover:border-accent/40"
+                  className={chipStyles()}
                 >
                   {qp}%
                 </button>
@@ -163,7 +162,7 @@ export function PromotionsEditor({
               dialog clip their own text at that width. */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label htmlFor={`${p.id}-starts`} className="text-xs">
+              <Label htmlFor={`${p.id}-starts`}>
                 Starts
               </Label>
               <input
@@ -184,7 +183,7 @@ export function PromotionsEditor({
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor={`${p.id}-ends`} className="text-xs">
+              <Label htmlFor={`${p.id}-ends`}>
                 Ends
               </Label>
               <input

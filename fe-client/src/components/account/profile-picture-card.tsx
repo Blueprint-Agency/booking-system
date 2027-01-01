@@ -96,7 +96,7 @@ export function ProfilePictureCard() {
   return (
     <section className={`${CARD} p-5 sm:p-6`} aria-labelledby="profile-picture-heading">
       <h2 id="profile-picture-heading" className="text-base font-bold text-ink">Profile picture</h2>
-      <p className="mt-1 text-sm text-muted">The studio sees it when you book and check in.</p>
+      <p className="mt-1 text-sm text-muted">The studio sees it when you book and attend.</p>
       <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
         <Avatar
           name={name}

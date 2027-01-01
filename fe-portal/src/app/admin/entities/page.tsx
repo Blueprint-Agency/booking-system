@@ -18,6 +18,8 @@ import {
   type Entity,
 } from "@/lib/entities";
 
+const LAST_ENTITY = "A studio needs at least one entity.";
+
 type DialogState = { kind: "create" } | { kind: "edit"; entity: Entity } | null;
 
 export default function EntitiesPage() {
@@ -124,9 +126,14 @@ export default function EntitiesPage() {
               key={entity.id}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
             >
-              <div className="min-w-0 flex-1">
+              {/* The four actions drop under the name before they break it. */}
+              <div className="min-w-0 flex-1 basis-32">
                 <div className="break-words text-sm font-medium text-ink">{entity.name}</div>
                 <div className="mt-0.5 text-xs text-muted">/{entity.slug}</div>
+                {/* Why Archive is off: its tooltip, where nothing hovers. */}
+                {entities.length === 1 && (
+                  <div className="mt-0.5 hidden text-xs text-muted pointer-coarse:block">{LAST_ENTITY}</div>
+                )}
               </div>
               <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
                 <Button
@@ -154,7 +161,7 @@ export default function EntitiesPage() {
                   size="sm"
                   variant="ghost"
                   disabled={entities.length === 1}
-                  title={entities.length === 1 ? "A studio needs at least one entity." : undefined}
+                  title={entities.length === 1 ? LAST_ENTITY : undefined}
                   onClick={() => void archive(entity)}
                 >
                   <Archive className="h-3.5 w-3.5" /> Archive

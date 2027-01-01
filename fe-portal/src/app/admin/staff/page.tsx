@@ -28,6 +28,8 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
+  tabPanelProps,
+  UnderlineTabs,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -475,29 +477,25 @@ function StaffView() {
             </Button>
           ) : null
         }
+        overTabs
       />
 
-      <div className="mb-6 flex gap-1 overflow-x-auto border-b border-border no-scrollbar">
-        <TabButton
-          active={tab === "admin"}
-          onClick={() => {
-            setTab("admin");
-            setView("active");
-          }}
-        >
-          Admin {everLoaded && <TabCount n={adminCount} active={tab === "admin"} />}
-        </TabButton>
-        <TabButton
-          active={tab === "instructors"}
-          onClick={() => {
-            setTab("instructors");
-            setView("active");
-          }}
-        >
-          Instructors {everLoaded && <TabCount n={instructorCount} active={tab === "instructors"} />}
-        </TabButton>
-      </div>
+      <UnderlineTabs
+        id="staff"
+        label="Staff"
+        value={tab}
+        onChange={(next) => {
+          setTab(next);
+          setView("active");
+        }}
+        onPage
+        tabs={[
+          { value: "admin", label: "Admin", count: everLoaded ? adminCount : undefined },
+          { value: "instructors", label: "Instructors", count: everLoaded ? instructorCount : undefined },
+        ]}
+      />
 
+      <div {...tabPanelProps("staff", tab)} className="pt-4 md:pt-6">
       {loading ? (
         <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
           Loading staff…
@@ -592,9 +590,12 @@ function StaffView() {
           )}
 
           <section>
-            <h2 className="mb-3 text-base font-semibold text-ink">
-              {tab === "instructors" ? "Instructors" : "Admins"}
-            </h2>
+            {/* The tab has said it; only under the invitations does the list need its name back. */}
+            {pendingInvites.length > 0 && (
+              <h2 className="mb-3 text-base font-semibold text-ink">
+                {tab === "instructors" ? "Instructors" : "Admins"}
+              </h2>
+            )}
             {active.length === 0 ? (
               <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
                 {tab === "instructors"
@@ -627,9 +628,6 @@ function StaffView() {
             <EmptyState title="No archived staff" />
           ) : (
             <section>
-              <h2 className="mb-3 text-base font-semibold text-ink">
-                Archived
-              </h2>
               <div className="rounded-xl border border-border bg-card opacity-90 shadow-soft">
                 <ul className="divide-y divide-border">
                   {archived.map(s => (
@@ -653,6 +651,7 @@ function StaffView() {
           )}
         </>
       )}
+      </div>
 
       {inviteDialog && (
         <InviteAdminDialog
@@ -671,7 +670,7 @@ function StaffView() {
           description={
             stillAssigned
               ? `${archiveTarget.name} can't be archived yet. Give each of these to someone else or cancel it, then try again.`
-              : `This will archive ${archiveTarget.name} (${archiveTarget.email}) and immediately sign them out. Their audit trail is preserved — this cannot be hard-deleted.`
+              : `${archiveTarget.name} (${archiveTarget.email}) is signed out straight away.`
           }
         >
           {stillAssigned && (
@@ -680,7 +679,7 @@ function StaffView() {
                 <li key={`${s.kind}-${s.id}`}>
                   <Link
                     href={assignedSessionHref(s)}
-                    className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm hover:bg-warm"
+                    className="flex flex-wrap content-center items-baseline justify-between gap-x-3 px-3 py-2 text-sm hover:bg-warm pointer-coarse:min-h-tap"
                   >
                     <span className="min-w-0 break-words text-ink">{assignedSessionLabel(s)}</span>
                     <span className="text-xs text-muted">{formatDateTime(timezone, s.starts_at)}</span>
@@ -754,7 +753,7 @@ function StaffView() {
           onOpenChange={o => !o && setRevokeTarget(null)}
           busy={busyInviteId === revokeTarget.id}
           title={`Revoke invitation?`}
-          description={`This will cancel the pending invitation to ${revokeTarget.email}. They will not be able to sign up using the link.`}
+          description={`The link sent to ${revokeTarget.email} will stop working.`}
         >
           <DialogFooter>
             <Button
@@ -830,12 +829,12 @@ function StaffRow({
           {isPending && <Badge tone="warning">Pending invite</Badge>}
           {isSelf && <span className="text-xs text-muted">(you)</span>}
         </div>
-        <div className="truncate text-xs text-muted">
+        <div className="break-words text-xs text-muted sm:truncate">
           {isPlaceholderEmail(staff.email) ? "No email — no login" : staff.email}
         </div>
         {staff.pending_email && (
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="truncate text-ink">{staff.pending_email.email}</span>
+            <span className="min-w-0 break-words text-ink sm:truncate">{staff.pending_email.email}</span>
             {staff.pending_email.expired ? (
               <Badge tone="error">Link expired</Badge>
             ) : (
@@ -887,7 +886,8 @@ function StaffRow({
       </div>
       {/* An Admin's row has none: the switches never gate an Admin. */}
       {staff.role === "instructor" && onPermissionsChange && (
-        <div className="basis-full sm:pl-12">
+        // Clear of View and Archive on a touch screen, where a switch answers 13px past its edge.
+        <div className="basis-full pointer-coarse:pt-2 sm:pl-12">
           <PermissionSwitches
             compact
             idPrefix={`perm-${staff.id}`}
@@ -898,44 +898,6 @@ function StaffRow({
         </div>
       )}
     </li>
-  );
-}
-
-// ---------------- Tabs ----------------
-
-function TabButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-        active
-          ? "border-accent text-ink"
-          : "border-transparent text-muted hover:text-ink"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function TabCount({ n, active }: { n: number; active: boolean }) {
-  return (
-    <span
-      className={`inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-        active ? "bg-accent/15 text-accent" : "bg-paper text-muted"
-      }`}
-    >
-      {n}
-    </span>
   );
 }
 

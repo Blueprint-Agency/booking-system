@@ -51,7 +51,10 @@ export function useRailTip(label: string) {
   return {
     onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showTip(label, e.currentTarget),
     onMouseLeave: hideTip,
-    onFocus: (e: React.FocusEvent<HTMLElement>) => showTip(label, e.currentTarget),
+    // Only the keyboard's: a dialog closed with the mouse puts focus back here too.
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (e.currentTarget.matches(":focus-visible")) showTip(label, e.currentTarget);
+    },
     onBlur: hideTip,
   };
 }
@@ -71,7 +74,7 @@ function WaitingCount({ count, active }: { count: number; active: boolean }) {
   return (
     <span
       className={cn(
-        "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+        "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-label font-semibold tabular-nums",
         active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning-ink"
       )}
     >
@@ -109,6 +112,8 @@ export function SidebarLink({
       className={cn(
         "group relative flex items-center rounded-lg text-sm transition-all duration-150",
         collapsed ? "h-9 justify-center" : "gap-3 px-3 py-2",
+        // The rows of the phone's drawer, and of a tablet's rail.
+        "pointer-coarse:min-h-tap",
         active
           ? "bg-accent/10 font-medium text-accent"
           : "text-ink/90 hover:bg-warm/70 hover:text-ink"
@@ -263,7 +268,7 @@ export function SidebarBrand({ href, children }: { href: string; children: React
       href={href}
       onSight
       className={cn(
-        "group flex items-center gap-2.5 py-4 text-sm font-semibold tracking-tight text-ink",
+        "group flex items-center gap-2.5 py-4 text-sm font-semibold text-ink",
         // StudioMark renders the mark then the name; the rail keeps the mark, no wider than itself.
         collapsed ? "justify-center px-0 [&>span+span]:sr-only [&_img]:max-w-12" : "px-4"
       )}

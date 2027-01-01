@@ -1,9 +1,8 @@
 "use client";
 import { use, useEffect, useState } from "react";
-import Link from "next/link";
-import { ChevronLeft, Download, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui";
+import { BackLink, Button } from "@/components/ui";
 import { ReceiptDocument } from "@/components/receipts/receipt-document";
 import { ReceiptStatusBadge } from "@/components/receipts/receipt-status-badge";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -60,13 +59,7 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
 
   return (
     <div>
-      <Link
-        href="/admin/receipts"
-        className="-ml-1 mb-3 inline-flex min-h-9 items-center gap-0.5 rounded-md pr-2 text-sm font-medium text-muted hover:text-ink"
-      >
-        <ChevronLeft className="h-4 w-4" />
-        Receipts
-      </Link>
+      <BackLink href="/admin/receipts">Receipts</BackLink>
 
       {!receipt && !failure && (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">

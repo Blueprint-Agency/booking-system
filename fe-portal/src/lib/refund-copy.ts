@@ -90,7 +90,9 @@ export function refundReplyToast(
   }
   if (reply.by_hand) return { tone: "success", message: REFUND_RECORDED_BY_HAND };
   // A gift: no payment to return, so the backend has already finished.
-  if (reply.covered_payment_count === 0) return { tone: "success", message: GIFT_TAKEN_BACK };
+  if (reply.covered_payment_count === 0) {
+    return { tone: "success", message: kind === "package" ? GIFT_TAKEN_BACK : WORKSHOP_GIFT_TAKEN_BACK };
+  }
   const issued = refundIssuedMessage(kind);
   return { tone: "success", message: lead ? `${lead}. ${issued}` : issued };
 }
@@ -101,12 +103,17 @@ export const REFUND_RECORDED_BY_HAND =
 
 export const GIFT_TAKEN_BACK = "Gift taken back. The package has ended and its Receipt is marked refunded.";
 
-/** A gift staff added: the only package that can be taken back with nothing to return. */
-export const isGiftRefund = (f: RefundFacts): boolean => f.kind === "package" && Number(f.amountSgd) === 0;
+/** For a gift with no package behind it: a workshop place or Merch. */
+export const WORKSHOP_GIFT_TAKEN_BACK = "Gift taken back. Its Receipt is marked refunded.";
+
+/** A gift staff added: the only package, workshop place or Merch that can be taken back with nothing to return. */
+export const isGiftRefund = (f: RefundFacts): boolean =>
+  (f.kind === "package" || f.kind === "workshop" || (f.kind === "sale" && f.sold === "merch")) &&
+  Number(f.amountSgd) === 0;
 
 /** The button's words. A sale from before the studio came to the platform was never held here, so all this does is mark it. */
-export const refundActionLabel = (p: { paid_elsewhere?: boolean }): string =>
-  p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
+export const refundActionLabel = (p: { paid_elsewhere?: boolean; gift?: boolean }): string =>
+  p.gift ? "Take back gift…" : p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
 
 /** What the dialog says before anything else: when the money moves, and who moves it. */
 export function refundIntro(byHand: boolean, gift = false): string {
@@ -155,6 +162,8 @@ export interface PaymentStanding {
   /** What went back in Part Refunds; absent from a server not yet redeployed. */
   part_refunded_sgd?: string | null;
   dispute?: "open" | "lost" | null;
+  /** Merch staff gave free. Absent from a server not yet redeployed. */
+  gift?: boolean;
 }
 
 const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
@@ -171,6 +180,8 @@ const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "
  * refunded it need to know why it says so.
  */
 export function paymentBadge(p: PaymentStanding): { label: string; tone: "sage" | "warning" | "error" | "neutral" } {
+  // Nothing was paid, so neither "Paid" nor "Refunded": the row dates it once taken back.
+  if (p.gift) return { label: "Gift", tone: "neutral" };
   if (p.refund_processing) return { label: REFUND_PROCESSING_LABEL, tone: "warning" };
   if (p.dispute === "open") return { label: PAYMENT_DISPUTED_LABEL, tone: "warning" };
   if (p.dispute === "lost" && p.status === "refunded") return { label: "Lost to dispute", tone: "error" };
@@ -260,7 +271,7 @@ export function refundEffects(f: RefundFacts): string[] {
   if (f.kind === "workshop") {
     lines.push(
       f.placeKept
-        ? "Their place stays on record, because they were checked in or marked a no-show."
+        ? "Their place stays on record, because they were marked attended or a no-show."
         : "Their place on the workshop is cancelled.",
     );
   } else {

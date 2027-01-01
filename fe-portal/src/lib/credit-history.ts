@@ -26,6 +26,8 @@ export interface CreditMovement {
     starts_at: string | null;
     cancelled_late: boolean | null;
   } | null;
+  /** A return or a booking made by staff changing which package pays for the class. Absent from an older backend. */
+  package_changed?: boolean;
   staff_name: string | null;
   note: string | null;
 }
@@ -64,9 +66,9 @@ export function movementLine(m: CreditMovement, unit: "credit" | "session"): Mov
   const line = (label: string): MovementLine => ({ label, amount: signed(m.delta), balance: m.balance_after });
   switch (m.cause) {
     case "booked":
-      return line("Booked");
+      return line(m.package_changed ? "Moved from another package" : "Booked");
     case "returned":
-      return line("Returned");
+      return line(m.package_changed ? "Moved to another package" : "Returned");
     case "kept":
       if (m.actor === "staff") return line(`Staff cancel · ${kept}`);
       return line(m.booking?.cancelled_late ? `Late cancel · ${kept}` : `Over the cancellation limit · ${kept}`);

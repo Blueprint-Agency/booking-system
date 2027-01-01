@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { Button, buttonStyles } from "@/components/ui/button";
 import { reportError } from "@/lib/report-error";
 
 /**
@@ -26,8 +26,8 @@ export default function Error({
   return (
     <div className="flex min-h-dvh items-center justify-center px-6 py-16">
       <div className="max-w-md text-center">
-        <p className="text-xs uppercase tracking-widest text-muted">Error</p>
-        <h1 className="mt-3 text-2xl font-bold text-ink">Something went wrong</h1>
+        <p className="text-xs text-muted">Error</p>
+        <h1 className="mt-1 text-title font-semibold text-ink">Something went wrong</h1>
         <p className="mt-2 text-sm text-muted">
           An unexpected error occurred while loading this page.
         </p>
@@ -38,7 +38,7 @@ export default function Error({
           <Button onClick={() => retry()}>Try again</Button>
           <Link
             href="/"
-            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-ink transition-colors hover:bg-paper"
+            className={buttonStyles({ variant: "secondary" })}
           >
             Go home
           </Link>

@@ -107,7 +107,7 @@ test('ADM-12 a changed form asks before a link leaves the page; an edit put back
     const menu = page.getByRole('dialog', { name: 'Menu' })
     const overflow = () => page.evaluate(() => document.body.style.overflow)
     await field.fill(changed)
-    await page.getByRole('button', { name: 'Open menu' }).click()
+    await page.getByRole('button', { name: /More$/ }).click()
     await menu.getByRole('link', { name: 'Customers' }).click()
     await expect(question).toBeVisible()
 

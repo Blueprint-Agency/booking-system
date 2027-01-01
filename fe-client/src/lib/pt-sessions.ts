@@ -92,6 +92,8 @@ export interface RawPtRequest {
     room_name: string | null;
   } | null;
   booking?: {
+    /** Absent from an older server: the QR then shows without watching for the scan. */
+    id?: string;
     qr_token: string;
     code: string;
     check_in_state: "pending" | "attended" | "no_show" | "n_a";

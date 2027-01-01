@@ -76,7 +76,7 @@ export function MaintenanceCard({ api }: { api: Api }) {
   const blank = message.trim() === "";
 
   return (
-    <section className="mb-6 rounded-lg border border-border bg-white p-4">
+    <section className="mb-6 rounded-xl border border-border bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium text-ink">Maintenance mode</h2>
         <StatusBadge status={state.enabled ? "suspended" : "active"} label={state.enabled ? "On" : "Off"} />

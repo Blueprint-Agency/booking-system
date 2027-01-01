@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
-import { Button, FormSection, Input, Label, PageHeader } from "@/components/ui";
+import { Loader2, Repeat, Save } from "lucide-react";
+import { BackLink, Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -69,14 +69,7 @@ export default function InstructorNewClassPage() {
 }
 
 function BackToSchedule() {
-  return (
-    <Link
-      href="/instructor/schedule"
-      className="mb-2 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-ink sm:min-h-0"
-    >
-      <ArrowLeft className="h-3.5 w-3.5" /> Back to My schedule
-    </Link>
-  );
+  return <BackLink href="/instructor/schedule">Back to My schedule</BackLink>;
 }
 
 function InstructorNewClassForm() {
@@ -258,12 +251,12 @@ function InstructorNewClassForm() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="ct">Class type</Label>
-              <SelectField
+              <SelectMenu
                 id="ct"
+                required
                 value={classTypeId}
                 onChange={setClassTypeId}
-                placeholder="Select…"
-                options={classTypes.map((c) => ({ val: c.id, label: c.name }))}
+                options={namedOptions(classTypes)}
               />
             </div>
             <LocationRoomFields
@@ -347,7 +340,7 @@ function InstructorNewClassForm() {
           </div>
         )}
 
-        <div className="flex justify-end gap-2">
+        <FormActions>
           <Link href="/instructor/schedule">
             <Button type="button" variant="ghost">
               Cancel
@@ -364,43 +357,9 @@ function InstructorNewClassForm() {
             )}
             {createClassesLabel(repeat, series.creating)}
           </Button>
-        </div>
+        </FormActions>
       </form>
       {unsaved.dialog}
     </div>
-  );
-}
-
-function SelectField({
-  id,
-  value,
-  onChange,
-  placeholder,
-  options,
-  disabled,
-}: {
-  id?: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  options: { val: string; label: string }[];
-  disabled?: boolean;
-}) {
-  return (
-    <select
-      id={id}
-      value={value}
-      disabled={disabled}
-      required
-      onChange={(e) => onChange(e.target.value)}
-      className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-    >
-      <option value="">{placeholder}</option>
-      {options.map((o) => (
-        <option key={o.val} value={o.val}>
-          {o.label}
-        </option>
-      ))}
-    </select>
   );
 }

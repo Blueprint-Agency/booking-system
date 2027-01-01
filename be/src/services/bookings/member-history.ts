@@ -23,6 +23,7 @@ import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
 import { classCancelWindow } from '../policy/cancel-window'
 import { packageEndedBy } from './refund-outcome'
+import { lateCancelSql } from './status'
 import { staffCancelPreview,type StaffCancelPreview } from './staff-cancel-preview'
 import type { BookingSource, CancellationSource } from '../../db/enums'
 import {
@@ -32,6 +33,7 @@ import {
   type CancellationFacts,
   type CancellationSummary,
 } from './cancellation-summary'
+import { placeMoney, type PlaceMoney } from '../billing/gift-sale'
 import { ptSessionCost } from '../pt-sessions/cost'
 import { pendingRefundOutcome, withheldPendingReturns } from '../pt-sessions/list'
 
@@ -93,11 +95,13 @@ type Raw = {
   record_source: CancellationSource | null
   record_within_window: boolean | null
   record_within_cap: boolean | null
+  record_late_cancel: boolean | null
   record_cancelled_at: string | Date | null
   record_staff_name: string | null
   class_moved_at: string | Date | null
   workshop_cancelled: boolean | null
   workshop_cancelled_by: string | null
+  workshop_money: PlaceMoney
 }
 
 export interface MemberCancelledRow extends Omit<MemberBookingRow, 'bookingId' | 'code'> {
@@ -159,8 +163,10 @@ export async function listCancelledMemberBookings(
           cancelledAt: raw.record_cancelled_at,
           staffName: raw.record_staff_name,
           classMovedAt: raw.class_moved_at,
+          lateCancel: raw.record_late_cancel,
         }),
         by: workshopCanceller(raw),
+        money: raw.workshop_money,
       }),
     })),
     ...requests,
@@ -327,12 +333,15 @@ async function readBookings(
       x.source as record_source,
       x.was_within_window as record_within_window,
       x.was_within_cap as record_within_cap,
+      x.late_cancel as record_late_cancel,
       x.cancelled_at as record_cancelled_at,
       xs.name as record_staff_name,
       b.class_moved_at,
       w.lifecycle = 'cancelled' as workshop_cancelled,
-      ws.name as workshop_cancelled_by
+      ws.name as workshop_cancelled_by,
+      ${placeMoney} as workshop_money
     from bookings b
+    left join purchases on purchases.id = b.purchase_id
     left join classes c on c.id = b.class_id
     left join class_types ct on ct.id = c.class_type_id
     left join pt_sessions ps on ps.id = b.pt_session_id
@@ -426,14 +435,16 @@ export async function memberAttendanceSummary(
     select
       count(*) filter (where b.check_in_state = 'attended')::int as attended,
       count(*) filter (where b.check_in_state = 'no_show' or b.state = 'no_show')::int as no_shows,
-      -- A Late cancel is a class's (be/CONTEXT.md): a private session's forfeit is not one.
-      count(*) filter (where b.kind = 'class' and b.state = 'cancelled' and b.refund_outcome = 'forfeited')::int as late_cancels,
+      -- The bookings the attendance table shows as Late cancel, so the two agree:
+      -- one whose credit staff returned since is no longer counted.
+      count(*) filter (where ${lateCancelSql('b', 'x')})::int as late_cancels,
       min(${visitedAt}) filter (where b.check_in_state = 'attended') as first_attended_at,
       max(${visitedAt}) filter (where b.check_in_state = 'attended') as last_attended_at
     from bookings b
     left join classes c on c.id = b.class_id
     left join pt_sessions ps on ps.id = b.pt_session_id
     left join check_ins ci on ci.booking_id = b.id and ci.tenant_id = b.tenant_id
+    left join cancellations x on x.booking_id = b.id and x.tenant_id = b.tenant_id
     where b.tenant_id = ${tenantId}::uuid and b.client_id = ${clientId}::uuid
   `)
   const r = rows[0]

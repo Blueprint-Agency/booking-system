@@ -28,7 +28,7 @@ import { ticketHref } from "@/lib/workshop-places";
 export const CARD = "min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-soft";
 const TITLE = "text-base font-semibold text-ink";
 const ACTION =
-  "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+  "inline-flex min-h-9 pointer-coarse:min-h-tap shrink-0 items-center gap-1 rounded-md text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export function Summary({
   overview,
@@ -50,7 +50,7 @@ export function Summary({
 }) {
   return (
     <div className="@container space-y-5">
-      <div className="grid items-start gap-5 @[760px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-5 @[760px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Statement overview={overview} onOpenSide={onOpenSide} />
         <div className="space-y-5">
           <NeedsAttention
@@ -88,7 +88,7 @@ function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpen
     <section className={CARD} aria-label="Net">
       <div className="p-5">
         <h2 className={TITLE}>Net</h2>
-        <p className="mt-1 break-words text-4xl font-bold tracking-tight tabular-nums text-ink">{signedSgd(totals.net_sgd)}</p>
+        <p className="mt-1 break-words text-title font-semibold tabular-nums text-ink">{signedSgd(totals.net_sgd)}</p>
         <p className={cn("mt-1 text-sm", unpriced > 0 ? "text-warning-ink" : "text-muted")}>
           {unpriced > 0
             ? `Not final: ${plural(unpriced, "session")} still ${unpriced === 1 ? "needs" : "need"} a pay amount`
@@ -310,21 +310,21 @@ function StudioActivity({ overview, entityName }: { overview: FinanceOverview; e
   return (
     <section aria-label="Studio activity" className="border-t border-border pt-5">
       <h2 className="text-sm font-semibold text-muted">Studio activity</h2>
-      <div className="mt-3 grid items-start gap-x-10 gap-y-5 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="mt-3 grid grid-cols-1 items-start gap-x-10 gap-y-5 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <dl className="space-y-2 text-sm">
           {/* The one count here that does not move with the period, so it says when it is read. */}
           <Fact label="Members with a live package today" hint={entityName} value={members.active} />
           <Fact label="Members who joined in the period" hint={entityName ? "Whole studio" : null} value={members.joined} />
         </dl>
         <div>
-          <h3 className="text-sm font-medium text-ink">Check-ins by class</h3>
+          <h3 className="text-sm font-medium text-ink">Attendance by class</h3>
           {classes.length === 0 ? (
             <p className="mt-2 text-sm text-muted">No classes were attended in this period.</p>
           ) : (
-            <ul className="mt-2 grid gap-x-10 gap-y-1.5 @[560px]:grid-cols-2">
+            <ul className="mt-2 grid grid-cols-1 gap-x-10 gap-y-1.5 @[560px]:grid-cols-2">
               {(all ? classes : classes.slice(0, MOST_CLASSES)).map((c) => (
-                <li key={c.class_type_id} className="flex items-baseline gap-3 text-sm">
-                  <span className="min-w-0 flex-1 break-words text-ink">{c.name}</span>
+                <li key={c.class_type_id} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                  <span className="min-w-0 flex-1 basis-24 break-words text-ink">{c.name}</span>
                   {c.previous !== null && <Trend row={{ ...c, previous: c.previous }} />}
                   <span className="min-w-8 shrink-0 text-right tabular-nums text-ink">{c.attended}</span>
                 </li>
@@ -367,6 +367,8 @@ function Trend({ row }: { row: ClassPopularity & { previous: number } }) {
     >
       <Icon aria-hidden className="h-3 w-3" />
       {delta === 0 ? "level" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)}`}
+      {/* The tooltip's figure, where nothing hovers. */}
+      {delta !== 0 && <span className="hidden text-muted pointer-coarse:inline">from {row.previous}</span>}
     </span>
   );
 }

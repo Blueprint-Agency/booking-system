@@ -152,7 +152,7 @@ function UnfinishedPurchases() {
                     <p className="mt-1 text-xs text-muted">
                       <Link
                         href={`/admin/customers/${p.client_id}`}
-                        className="underline underline-offset-2 hover:text-ink"
+                        className="tap-area underline underline-offset-2 hover:text-ink"
                       >
                         {p.client_name}
                       </Link>{" "}
@@ -168,8 +168,8 @@ function UnfinishedPurchases() {
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-lg font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
-                    <p className="text-[11px] uppercase tracking-wider text-muted">
+                    <p className="text-base font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
+                    <p className="text-xs text-muted">
                       Held · S${p.outstanding_sgd} unpaid
                     </p>
                   </div>

@@ -1,0 +1,557 @@
+import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test'
+import { adminHeaders, holdAdminSession, staffHeaders, studio, studioTimezone } from '../src/studio'
+
+/**
+ * Journeys: a class's client list, on a class of sixteen that is over, so every
+ * change of Status is open on it. It is one list, on the class page's
+ * Attendance tab and on the Attendance page; what each change does with the
+ * credit, and who may make it, is the backend suite's to prove
+ * (be/src/test/booking-status.test.ts).
+ */
+
+/** The widths it is used at, a phone's first. At 768 the list is as narrow as it is with columns. */
+const WIDTHS = [360, 390, 690, 768, 1024, 1280, 1440, 1600]
+
+/** One sign-in for the whole file: sign-ins are limited over every journey in the run. */
+let admin!: Record<string, string>
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext({ extraHTTPHeaders: { 'x-forwarded-for': '198.18.77.79' } })
+  try {
+    admin = await adminHeaders(request)
+  } finally {
+    await request.dispose()
+  }
+})
+
+const rows = (page: Page) => page.getByTestId('attendance-row')
+const rowOf = (page: Page, name: string): Locator => rows(page).filter({ has: page.getByRole('button', { name, exact: true }) })
+const names = (page: Page) => rows(page).evaluateAll(all => all.map(r => r.querySelector('button')!.textContent!))
+
+/** One of the filters over the list, by its name. */
+const filter = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'Show' }).getByRole('button', { name: new RegExp(`^${name}\\s*\\d+$`) })
+
+/** Opens a row's Status and chooses one of what it offers. */
+async function choose(row: Locator, to: string) {
+  await row.getByRole('combobox').click()
+  await row.page().getByRole('option', { name: new RegExp(`^${to}`) }).click()
+}
+
+/** The client's details, from their name. */
+async function openPanel(page: Page, name: string): Promise<Locator> {
+  await rowOf(page, name).getByRole('button', { name, exact: true }).click()
+  const panel = page.getByRole('dialog', { name })
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+const classPath = (who: 'admin' | 'instructor' = 'admin') =>
+  `${studio().urls.portal}/${who}/schedule/class/${studio().classes.attendance.id}`
+
+async function openClassPage(page: Page, who: 'admin' | 'instructor' = 'admin') {
+  await page.goto(`${classPath(who)}?tab=attendance`)
+  await expect(rows(page).first()).toBeVisible()
+}
+
+/** The class's own day at the studio. It is over by now, and may be yesterday. */
+async function classDay(request: APIRequestContext) {
+  const timeZone = await studioTimezone(request)
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(studio().classes.attendance.startsAt))
+}
+
+/** The Attendance page on that day, with the class picked. */
+async function openAttendancePage(page: Page, request: APIRequestContext, who: 'admin' | 'instructor' = 'admin') {
+  const { urls, classes } = studio()
+  await page.goto(`${urls.portal}/${who}/check-in?date=${await classDay(request)}&session=class:${classes.attendance.id}`)
+  await expect(rows(page).first()).toBeVisible()
+}
+
+test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance page and the schedule alike, and its history says who made it', async ({
+  page,
+  request,
+}) => {
+  const { catalogue, staff, urls } = studio()
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await expect(filter(page, 'All')).toHaveText(/All\s*16/)
+  await expect(filter(page, 'Booked')).toHaveText(/Booked\s*16/)
+  // A filter that holds nobody is not there.
+  await expect(filter(page, 'Attended')).toHaveCount(0)
+
+  const alex = rowOf(page, 'Alex Morgan')
+  await expect(alex.getByRole('combobox')).toHaveAccessibleName('Booked, status for Alex Morgan')
+  await choose(alex, 'Attended')
+  await expect(alex).toHaveAttribute('data-status', 'attended')
+  await expect(filter(page, 'Booked')).toHaveText(/Booked\s*15/)
+  await expect(filter(page, 'Attended')).toHaveText(/Attended\s*1/)
+
+  // A no-show asks first, and says the credit stays used.
+  await choose(alex, 'No-show')
+  const ask = page.getByRole('dialog', { name: 'Mark Alex Morgan as a no-show?' })
+  await expect(ask).toContainText('The credit stays used')
+  await ask.getByRole('button', { name: 'Not now' }).click()
+  await expect(alex).toHaveAttribute('data-status', 'attended')
+  await choose(alex, 'No-show')
+  await ask.getByTestId('status-confirm').click()
+  await expect(alex).toHaveAttribute('data-status', 'no_show')
+
+  // The same list from the Attendance page, on the class's own day.
+  await openAttendancePage(page, request)
+  await expect(page.getByTestId('client-list')).toHaveAccessibleName(`Clients of ${catalogue.attendanceClassType}`)
+  await expect(alex).toHaveAttribute('data-status', 'no_show')
+  const panel = await openPanel(page, 'Alex Morgan')
+  await panel.getByRole('button', { name: 'History' }).click()
+  const history = page.getByTestId('booking-history')
+  await expect(history.getByRole('listitem')).toHaveText([/^Attended to No-show/, /^Booked to Attended/, /^Booked/])
+  await expect(history.getByRole('listitem').first()).toContainText(`Manual, ${staff.admin.name}`)
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+
+  // Taken back here at once, since an undo asks nothing, and the class page has it.
+  await choose(alex, 'Booked')
+  await expect(alex).toHaveAttribute('data-status', 'booked')
+  await page.getByRole('link', { name: `Details of ${catalogue.attendanceClassType}` }).click()
+  await page.waitForURL(/\/schedule\/class\//)
+  await page.getByRole('tab', { name: 'Attendance' }).click()
+  await expect(alex).toHaveAttribute('data-status', 'booked')
+
+  // And the schedule says how many are left to mark.
+  await page.goto(`${urls.portal}/admin/schedule?date=${await classDay(request)}`)
+  await expect(page.getByRole('link', { name: new RegExp(catalogue.attendanceClassType) }).first()).toContainText('16 to mark')
+})
+
+test('CXL-95 a late cancel stays where it is until the list is asked for again, and its returned credit puts it under Cancelled', async ({
+  page,
+}) => {
+  const { catalogue } = studio()
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  const before = await names(page)
+  const bea = rowOf(page, 'Bea Lindqvist')
+
+  await bea.getByRole('combobox').click()
+  await expect(page.getByRole('option')).toHaveText(['Attended', 'No-showCredit used', 'Late cancelCredit used', 'CancelledCredit returned'])
+  await page.getByRole('option', { name: /^Late cancel/ }).click()
+  await page.getByTestId('status-confirm').click()
+  await expect(bea).toHaveAttribute('data-status', 'late_cancel')
+  expect(await names(page), 'nobody has moved').toEqual(before)
+  // Asked for again, late cancels are last.
+  await filter(page, 'All').click()
+  await expect(bea).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(rows(page).last()).toHaveAttribute('data-status', 'late_cancel')
+
+  await choose(bea, 'Cancelled')
+  const ask = page.getByRole('dialog', { name: "Return Bea Lindqvist's credit?" })
+  await expect(ask).toContainText(`1 credit goes back to ${catalogue.packageName}`)
+  await ask.getByTestId('status-confirm').click()
+  await expect(bea).toHaveAttribute('data-status', 'cancelled')
+  await expect(filter(page, 'All')).toHaveText(/All\s*15/)
+
+  await filter(page, 'Cancelled').click()
+  await expect(rows(page)).toHaveCount(1)
+  await expect(bea.getByRole('combobox')).toHaveCount(0)
+  const panel = await openPanel(page, 'Bea Lindqvist')
+  await expect(panel).toContainText('credit returned')
+  await page.keyboard.press('Escape')
+
+  // Back on the class the only way there is: added again, the live booking is her row.
+  await page.getByRole('button', { name: 'Add member' }).click()
+  await page.getByLabel('Search members').fill('Bea Lind')
+  await page.getByRole('button', { name: 'Add Bea Lindqvist' }).click()
+  await expect(bea).toHaveAttribute('data-status', 'booked')
+  await expect(filter(page, 'All')).toHaveAttribute('aria-pressed', 'true')
+  await expect(filter(page, 'All')).toHaveText(/All\s*16/)
+})
+
+/** At every width, nothing runs past the page or the list, and no cell holds more than it shows. */
+async function expectNothingCutOff(page: Page) {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const wrong: string[] = []
+            const list = document.querySelector('[data-testid=client-list]')!
+            const edge = list.getBoundingClientRect().right
+            for (const el of [document.documentElement, document.querySelector('main')!, list, ...list.querySelectorAll('tr, td, th')]) {
+              if (!el.getClientRects().length) continue
+              if (el.scrollWidth - el.clientWidth > 1) wrong.push(`${el.tagName} "${el.textContent?.slice(0, 30)}" is ${el.scrollWidth - el.clientWidth}px too wide`)
+              if (list.contains(el) && el.getBoundingClientRect().right > edge + 1) wrong.push(`${el.tagName} runs past the list`)
+            }
+            return wrong
+          }),
+        { message: `${width}px` },
+      )
+      .toEqual([])
+  }
+}
+
+test('CHK-92 the list has seven columns on a desktop and two lines a client on a phone, and nothing is cut off or scrolls sideways between', async ({
+  page,
+  request,
+}) => {
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await expectNothingCutOff(page)
+  await openAttendancePage(page, request)
+  await expectNothingCutOff(page)
+
+  const heads = page.getByRole('columnheader').locator('visible=true')
+  for (const width of [1440, 1600]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(heads).toHaveText(['Client', 'Booking code','Package', 'Expires', 'Left', 'Status', 'Updated'])
+    const heights = await rows(page).evaluateAll(all => all.map(r => r.getBoundingClientRect().height))
+    expect(Math.max(...heights), `${width}px`).toBeLessThan(64)
+  }
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(heads).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status'])
+  // Always with its year.
+  await expect(rowOf(page, 'Cleo Marsh').getByRole('cell').nth(3)).toHaveText(/^\d{1,2} \w{3} \d{4}$/)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(heads).toHaveCount(0)
+  const cleo = rowOf(page, 'Cleo Marsh')
+  await expect(cleo.getByRole('cell').locator('visible=true')).toHaveText([/^Cleo Marsh.*, \d+ left$/, /^Booked$/])
+  const [name, status] = [(await cleo.getByRole('cell').first().boundingBox())!, (await cleo.getByRole('combobox').boundingBox())!]
+  expect(status.x).toBeGreaterThanOrEqual(name.x + name.width)
+  expect(status.height).toBeGreaterThanOrEqual(43.5)
+  // The whole left of the row opens the client, the line under the name too.
+  await page.mouse.click(name.x + 40, name.y + name.height - 14)
+  await expect(page.getByRole('dialog', { name: 'Cleo Marsh' })).toBeVisible()
+})
+
+test('CHK-94 a filter narrows the list to its status, and a row changed meanwhile stays, with the keyboard on it, until the filter is pressed again', async ({
+  page,
+}) => {
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  const dev = rowOf(page, 'Dev Anand')
+  await expect(dev).toHaveAttribute('data-status', 'booked')
+  const booked = filter(page, 'Booked')
+  await booked.click()
+  await expect(booked).toHaveAttribute('aria-pressed', 'true')
+  await expect(filter(page, 'All')).toHaveAttribute('aria-pressed', 'false')
+  const count = Number((await booked.innerText()).match(/\d+/)![0])
+  const before = await names(page)
+
+  // By the keyboard alone: open the status, pick the first choice.
+  const status = dev.getByRole('combobox')
+  await status.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option').first()).toHaveText(/^Attended/)
+  await page.keyboard.press('Enter')
+  await expect(dev).toHaveAttribute('data-status', 'attended')
+  await expect(status).toBeFocused()
+  await expect(booked).toHaveText(new RegExp(`Booked\\s*${count - 1}$`))
+  expect(await names(page)).toEqual(before)
+  await booked.click()
+  await expect(dev).toHaveCount(0)
+
+  // Nothing found says so. The code is what the search takes too.
+  const search = page.getByRole('searchbox')
+  await search.fill('nobody by this name')
+  await expect(page.getByText('No one matches “nobody by this name”.')).toBeVisible()
+  await filter(page, 'All').click()
+  await search.fill('Dev An')
+  await expect(rows(page)).toHaveCount(1)
+  await search.fill((await dev.getAttribute('data-booking-code'))!.toLowerCase())
+  await expect(rows(page)).toHaveCount(1)
+  await expect(dev).toBeVisible()
+})
+
+test('CHK-95 the headings sort the list, and press again to turn it round', async ({ page }) => {
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const search = page.getByRole('searchbox')
+  // Marked in an order that is not the alphabet's.
+  for (const name of ['Nia Okafor', 'Kit Nakamura']) {
+    await search.fill(name)
+    await choose(rowOf(page, name), 'Attended')
+    await expect(rowOf(page, name)).toHaveAttribute('data-status', 'attended')
+  }
+  await search.fill('')
+  await filter(page, 'Attended').click()
+  const byName = page.getByRole('columnheader', { name: 'Client' })
+  const byUpdate = page.getByRole('columnheader', { name: 'Updated' })
+  await expect(byName).toHaveAttribute('aria-sort', 'ascending')
+  await expect(byUpdate).toHaveAttribute('aria-sort', 'none')
+  const two = async () => (await names(page)).filter(n => n === 'Nia Okafor' || n === 'Kit Nakamura')
+  expect(await two()).toEqual(['Kit Nakamura', 'Nia Okafor'])
+
+  await byUpdate.getByRole('button').focus()
+  await page.keyboard.press('Enter')
+  await expect(byUpdate).toHaveAttribute('aria-sort', 'ascending')
+  await expect(byName).toHaveAttribute('aria-sort', 'none')
+  expect(await two()).toEqual(['Nia Okafor', 'Kit Nakamura'])
+  await page.keyboard.press('Enter')
+  await expect(byUpdate).toHaveAttribute('aria-sort', 'descending')
+  expect(await two()).toEqual(['Kit Nakamura', 'Nia Okafor'])
+})
+
+test('CHK-100 a list past ten has pages: a change keeps the page, and a filter, a search or another order goes back to the first', async ({
+  page,
+}) => {
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const pages = page.getByTestId('client-pages')
+  await expect(rows(page)).toHaveCount(10)
+  await expect(pages).toHaveText('1–10 of 16')
+  const [back, next] = [pages.getByRole('button', { name: 'Previous page' }), pages.getByRole('button', { name: 'Next page' })]
+  await expect(back).toBeDisabled()
+
+  await next.click()
+  await expect(pages).toHaveText('11–16 of 16')
+  await expect(rows(page)).toHaveCount(6)
+  await expect(next).toBeDisabled()
+  const theo = rowOf(page, 'Theo Ash')
+  await choose(theo, 'Attended')
+  await expect(theo).toHaveAttribute('data-status', 'attended')
+  await expect(pages).toHaveText('11–16 of 16')
+  await choose(theo, 'Booked')
+  await expect(theo).toHaveAttribute('data-status', 'booked')
+  await expect(pages).toHaveText('11–16 of 16')
+
+  await page.getByRole('columnheader', { name: 'Package' }).getByRole('button').click()
+  await expect(pages).toHaveText('1–10 of 16')
+  await next.click()
+  await filter(page, 'Booked').click()
+  await expect(pages).toHaveText(/^1–10 of \d+$/)
+  await filter(page, 'All').click()
+  await next.click()
+  await page.getByRole('searchbox').fill('a')
+  await expect(rows(page).first()).toBeVisible()
+  await expect(pages).not.toContainText('11–')
+  // Ten or fewer need no pages.
+  await page.getByRole('searchbox').fill('Theo')
+  await expect(rows(page)).toHaveCount(1)
+  await expect(pages).toHaveCount(0)
+})
+
+test('CHK-101 a client’s name opens their details: the status can be changed there, and the keyboard goes in and comes back', async ({ page }) => {
+  const { catalogue } = studio()
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const gus = rowOf(page, 'Gus Oyelaran')
+  const name = gus.getByRole('button', { name: 'Gus Oyelaran', exact: true })
+  await name.focus()
+  await page.keyboard.press('Enter')
+  const panel = page.getByRole('dialog', { name: 'Gus Oyelaran' })
+  await expect(panel).toBeFocused()
+  await expect(panel.getByRole('term')).toHaveText(['Status', 'Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Phone', 'Email', 'Updated'])
+  await expect(panel).toContainText(catalogue.packageName)
+  await expect(panel).toContainText((await gus.getAttribute('data-booking-code'))!)
+  await expect(panel.getByRole('link', { name: /^Call/ })).toHaveAttribute('href', /^tel:\+?\d+$/)
+  await expect(panel.getByRole('link', { name: 'Send email' })).toHaveAttribute('href', /^mailto:/)
+  await expect(panel.getByRole('link', { name: /^Profile/ })).toHaveAttribute('href', /^\/admin\/customers\//)
+  // From the right, the height of the screen, over a page that stays still.
+  const side = (await panel.boundingBox())!
+  expect(side.x + side.width).toBeCloseTo(1440, 0)
+  expect(side.height).toBeCloseTo(900, 0)
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden')
+
+  await panel.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'Attended' }).click()
+  await expect(panel.getByRole('combobox')).toHaveAccessibleName('Attended, status for Gus Oyelaran')
+  await expect(panel.getByRole('combobox')).toBeFocused()
+  await expect(panel).toContainText('Manual, ')
+  // Tab stays in it.
+  for (let i = 0; i < 9; i++) await page.keyboard.press('Tab')
+  expect(await panel.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(name).toBeFocused()
+  await expect(gus).toHaveAttribute('data-status', 'attended')
+
+  // On a phone it rises from the foot of the screen.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await name.click()
+  const sheet = (await panel.boundingBox())!
+  expect(sheet.width).toBeCloseTo(390, 0)
+  expect(sheet.y).toBeGreaterThan(60)
+  await panel.getByRole('button', { name: 'Close' }).click()
+  await expect(panel).toHaveCount(0)
+})
+
+test('CHK-106 on a phone a class whose clients fit one page shows how many there are and Add; a longer one, or one with a waitlist, keeps Search and the filters', async ({
+  page,
+}) => {
+  const { classes } = studio()
+  await holdAdminSession(page, admin)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const search = page.getByRole('searchbox')
+  const filters = page.getByTestId('client-filters')
+  const open = async (id: string) => {
+    await page.goto(`${studio().urls.portal}/admin/schedule/class/${id}?tab=attendance`)
+    await expect(rows(page).first()).toBeVisible()
+  }
+
+  await open(classes.checkIn.id)
+  const shown = await rows(page).count()
+  await expect(page.getByTestId('client-list').getByText(`${shown} client${shown === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
+  await expect(search).toBeHidden()
+  await expect(filters).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible()
+  // A desktop has the room for them.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(search).toBeVisible()
+  await expect(filters).toBeVisible()
+  // One in use stays, and emptying it does not take it from under the keyboard.
+  await search.fill('nobody by this name')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText('No one matches “nobody by this name”.')).toBeVisible()
+  await expect(filters).toBeVisible()
+  await search.fill('')
+  await expect(filters).toBeHidden()
+  await expect(search).toBeFocused()
+  await expect(search).toBeVisible()
+  await search.blur()
+  await expect(search).toBeHidden()
+
+  for (const id of [classes.attendance.id, classes.staffWaitlist.id]) {
+    await open(id)
+    await expect(search).toBeVisible()
+    await expect(filters).toBeVisible()
+  }
+})
+
+test('CHK-96 the class page opens on its details, the address names the tab, and an edit begun there is not lost by looking at the list', async ({
+  page,
+}) => {
+  const { urls, catalogue, classes, staff } = studio()
+  await holdAdminSession(page, admin)
+  const path = `${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`
+  await page.goto(path)
+  await expect(page.getByRole('heading', { level: 1, name: catalogue.staffWaitlistClassType })).toBeVisible()
+  await expect(page.getByTestId('session-facts')).toContainText(staff.instructor.name)
+  const details = page.getByRole('tab', { name: /^Details/ })
+  const attendance = page.getByRole('tab', { name: 'Attendance' })
+  await expect(details).toHaveAttribute('aria-selected', 'true')
+  for (const fact of ['Scheduled by', 'Credit cost', 'Online', 'Buffer', 'Accepted packages']) {
+    await expect(page.getByRole('tabpanel').getByText(fact, { exact: true }).first()).toBeVisible()
+  }
+  await expect(page.getByRole('button', { name: 'Cancel class' }).locator('visible=true')).toBeVisible()
+
+  const pay = page.getByLabel('Main instructor pay (S$)')
+  await pay.fill('123')
+  await expect(details).toHaveText('Details, not saved')
+  // By the arrow keys, as tabs are.
+  await details.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(attendance).toBeFocused()
+  await expect(page).toHaveURL(/\?tab=attendance$/)
+  await expect(page.getByTestId('client-list')).toBeVisible()
+  await expect(pay).toBeHidden()
+  // Days away, there is nothing to scan.
+  await expect(page.getByTestId('scan-open')).toHaveCount(0)
+
+  // Leaving the page asks; looking back finds the edit as it was.
+  const back = page.getByRole('main').getByRole('link', { name: 'Schedule' })
+  await back.click()
+  const ask = page.getByRole('dialog', { name: /Discard/ })
+  await ask.getByRole('button', { name: /Keep/ }).click()
+  await details.click()
+  await expect(page).toHaveURL(new RegExp(`/class/${classes.staffWaitlist.id}$`))
+  await expect(pay).toHaveValue('123')
+  await back.click()
+  await ask.getByRole('button', { name: /Discard/ }).click()
+  await page.waitForURL(/\/admin\/schedule$/)
+  await page.goto(path)
+  await expect(pay).not.toHaveValue('123')
+})
+
+/** Every read of `path` fails from now on, until `stop`. */
+async function failReads(page: Page, path: string) {
+  const matches = (url: URL) => url.pathname.endsWith(path)
+  const handler = (route: Route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          headers: { 'access-control-allow-origin': route.request().headers().origin ?? '*', vary: 'Origin' },
+          body: JSON.stringify({ error: 'internal_error' }),
+        })
+      : route.fallback()
+  await page.route(matches, handler)
+  return { stop: () => page.unroute(matches, handler) }
+}
+
+test('CHK-104 when the class cannot be read again after a change, its page stays with the change and the edit not saved, and says it may be out of date', async ({
+  page,
+}) => {
+  const { classes } = studio()
+  // Its doors are open and it has not started: it can be both marked and edited.
+  const { id } = classes.checkIn
+  await holdAdminSession(page, admin)
+  await page.goto(`${studio().urls.portal}/admin/schedule/class/${id}`)
+  const pay = page.getByLabel('Main instructor pay (S$)')
+  await pay.fill('321')
+  await page.getByRole('tab', { name: 'Attendance' }).click()
+
+  const reads = await failReads(page, `/portal/admin/schedule/classes/${id}`)
+  const who = page.locator('[data-testid="attendance-row"][data-status="booked"]').first()
+  const row = page.locator(`[data-booking-id="${await who.getAttribute('data-booking-id')}"]`)
+  await choose(row, 'Attended')
+  const stale = page.getByText("Couldn't refresh. This may be out of date.")
+  await expect(stale).toBeVisible()
+  await expect(row).toHaveAttribute('data-status', 'attended')
+  await expect(pay).toHaveValue('321')
+
+  await reads.stop()
+  await page.getByRole('button', { name: 'Try the page again' }).click()
+  await expect(stale).toHaveCount(0)
+  await expect(row).toHaveAttribute('data-status', 'attended')
+  await expect(pay).toHaveValue('321')
+  await choose(row, 'Booked')
+  await expect(row).toHaveAttribute('data-status', 'booked')
+})
+
+test('CHK-105 a private session’s page reads itself again when staff come back to it, and an edit not saved stays', async ({ page, request }) => {
+  const { urls } = studio()
+  const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const to = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+  const listed = await request.get(`${urls.api}/portal/admin/schedule?type=pt&from=${from}&to=${to}`, { headers: admin })
+  const { entries } = (await listed.json()) as { entries: { id: string; kind: string }[] }
+  const id = entries.find(e => e.kind === 'pt')!.id
+
+  await holdAdminSession(page, admin)
+  await page.goto(`${urls.portal}/admin/schedule/pt/${id}`)
+  const pay = page.getByLabel('Main instructor pay (S$)')
+  await pay.fill('321')
+  await page.getByRole('tab', { name: 'Attendance' }).click()
+  await expect(rows(page)).toHaveCount(1)
+
+  const again = page.waitForResponse(res => res.request().method() === 'GET' && res.url().endsWith(`/schedule/pt/${id}`))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect((await again).ok()).toBe(true)
+  await expect(rows(page)).toHaveCount(1)
+  await page.getByRole('tab', { name: 'Details, not saved' }).click()
+  await expect(pay).toHaveValue('321')
+})
+
+test('CHK-97 an instructor has the same list and pages without a client’s email, phone, profile or package change, or the edit form', async ({
+  page,
+  request,
+}) => {
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
+  await openClassPage(page, 'instructor')
+  await expectNothingCutOff(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+  await page.getByRole('tab', { name: 'Details' }).click()
+  await expect(page.getByText('Accepts', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
+
+  await openAttendancePage(page, request, 'instructor')
+  const panel = await openPanel(page, 'Cleo Marsh')
+  await expect(panel.getByRole('term')).toHaveText(['Status', 'Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Updated'])
+  await expect(panel.getByRole('link')).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Change package' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'History' })).toBeVisible()
+})

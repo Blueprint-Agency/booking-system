@@ -3,8 +3,9 @@
  * See be-client.md §4a.
  *
  * A member (`bookClass`) and staff booking a member (`staffBookClass`) are the
- * same booking; they differ only in which seat they may take, which is
- * `./seats` (spec-waitlist.md §2).
+ * same booking; they differ in which seat they may take, which is `./seats`
+ * (spec-waitlist.md §2), and in that only staff may book a class that has
+ * started.
  *
  * Which package pays is `services/packages/selection` — a pure module, so the
  * Location, ordering and prospective-expiry rules are testable without a
@@ -28,9 +29,17 @@ import { countSeats, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
 import { debitCredits, withPackageHolds } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
-import { classifyPackages, selectPackage, type CandidatePackage, type SelectionRefusal } from '../packages/selection'
+import { isActivated, isDormant } from '../packages/validity'
+import {
+  classifyPackages,
+  refusalOf,
+  selectPackage,
+  type CandidatePackage,
+  type SelectionRefusal,
+} from '../packages/selection'
 import { lineState, settleWaitingOnBooking, waitingLine } from '../waitlist/line'
 import { clashError, lockMemberTime, memberClash, type HeldWindow } from './member-time'
+import { byBooker, recordBooked } from './status-history'
 import { readClassRule } from '../schedule/package-rules'
 import type { PackageRuleMode } from '../../db/enums'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
@@ -100,6 +109,10 @@ export interface StaffBookClassInput {
  * (`seatFor`). Everything else — package selection
  * (staff's pick or the Default payer), the debit, Activation, the QR code — is
  * the member's booking, unchanged.
+ *
+ * Unlike a member, staff may still add someone once the class has started or
+ * ended. The package is judged, and a Dormant one Activated, as of now and not
+ * as of the class; the member is not checked in by it and is sent no email.
  */
 export async function staffBookClass(
   tenantId: string,
@@ -126,13 +139,16 @@ async function bookIntoClass(
   // selection and the Activation stamp all agree on what "now" is.
   const now = clockNow()
 
-  const booking = await db.transaction(async tx => {
+  const { booking, started } = await db.transaction(async tx => {
     // 1. Lock the class row so capacity is evaluated race-free.
     const cls = await lockClass(tx, tenantId, classId)
 
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertStaffReaches(cls, input.role, input.actorStaffId)
-    if (cls.startsAt <= now) throw new BadRequestError('class_already_started')
+    // Only a member is too late. Staff record who came to a class at any time
+    // after it, however long ago it ended.
+    const started = cls.startsAt <= now
+    if (started && input.role === 'member') throw new BadRequestError('class_already_started')
 
     // A member booked by staff must be one of this studio's members. RLS would
     // refuse the insert anyway; this makes it a 404 rather than a 500.
@@ -142,6 +158,11 @@ async function bookIntoClass(
 
     // 2. Already booked? (one confirmed booking per client per class)
     if (await holdsSeat(tx, tenantId, clientId, classId)) throw new ConflictError('already_booked')
+    // A no-show is paid for and keeps its seat. Someone who came after all is
+    // that booking undone, not a second one.
+    if (input.role !== 'member' && (await holdsSeat(tx, tenantId, clientId, classId, 'no_show'))) {
+      throw new ConflictError('already_no_show')
+    }
 
     // 3. Which seat — counted under the class lock, decided by the seat rules.
     const counts = await countSeats(tx, tenantId, classId)
@@ -170,22 +191,27 @@ async function bookIntoClass(
     })
     if (!paid.ok) throw await refusalError(tx, tenantId, clientId, paid)
 
-    // Booked by hand while waiting in the line: the place in it is spent.
-    await settleWaitingOnBooking(tx, tenantId, {
-      classId,
-      clientId,
-      by: input.role === 'member' ? 'client' : input.actorStaffId!,
-      now,
-    })
+    // Booked by hand while waiting in the line: the place in it is spent. A
+    // class that has started is past its line, which the expiry sweep marks
+    // `expired` (spec-waitlist.md §6).
+    if (!started) {
+      await settleWaitingOnBooking(tx, tenantId, {
+        classId,
+        clientId,
+        by: input.role === 'member' ? 'client' : input.actorStaffId!,
+        now,
+      })
+    }
 
-    return paid.booking
+    return { booking: paid.booking, started }
   })
 
   // NTF-08: once the request's transaction has committed (`afterCommit`), so
   // the class lock is not held across the send and a mail fault cannot undo a
   // seat that is already the member's. A waitlist promotion books through
-  // `payAndBook` and sends its own email (../waitlist/promote.ts).
-  afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
+  // `payAndBook` and sends its own email (../waitlist/promote.ts). Nobody is
+  // told "you're booked" for a class that has already started.
+  if (!started) afterCommit(() => sendClassBookingEmail(tenantId, booking.bookingId))
   return booking
 }
 
@@ -194,6 +220,8 @@ export interface ClassPassBookClassInput {
   classId: string
   /** ClassPass's reservation ID: one booking per reservation in a studio. */
   reservationId: string
+  /** The Admin who placed it from ClassPass review; absent for the import, which placed it itself. */
+  actorStaffId?: string
 }
 
 /**
@@ -245,7 +273,7 @@ export async function classPassBookClass(tenantId: string, input: ClassPassBookC
         classPass: { reservationId: input.reservationId },
         allowClash: true,
         now,
-        by: 'system',
+        by: input.actorStaffId ? { staffId: input.actorStaffId } : 'system',
       })
       if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
 
@@ -288,6 +316,8 @@ export async function bookClassPassEntry(
   entry: { clientId: string; reservationId: string },
   seat: BookingSeat,
   now: Date,
+  /** The staff member who added them to the class; `system` when a freed seat did. */
+  by: { staffId: string } | 'system' = 'system',
 ): Promise<BookClassResult | null> {
   const [taken] = await tx
     .select({ id: bookings.id })
@@ -302,7 +332,7 @@ export async function bookClassPassEntry(
     classPass: { reservationId: entry.reservationId },
     allowClash: true,
     now,
-    by: 'system',
+    by,
   })
   if (!paid.ok) throw new Error('invariant: the ClassPass payer never refuses')
   return paid.booking
@@ -364,7 +394,7 @@ async function waitClassPass(
 }
 
 /** An instructor reaches their own classes only — the same rule as check-in. */
-function assertStaffReaches(cls: { mainInstructorId: string }, role: SeatRole, actorStaffId?: string) {
+export function assertStaffReaches(cls: { mainInstructorId: string }, role: SeatRole, actorStaffId?: string) {
   if (role === 'instructor' && cls.mainInstructorId !== actorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This class is not one you are teaching.' })
   }
@@ -429,8 +459,14 @@ export async function lockClass(tx: Tx, tenantId: string, classId: string): Prom
   return cls
 }
 
-/** Whether the member already holds a confirmed booking on the class — one per member per class. */
-export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, classId: string): Promise<boolean> {
+/** Whether the member already holds a confirmed booking on the class — one per member per class — or, asked, a no-show. */
+export async function holdsSeat(
+  tx: Tx,
+  tenantId: string,
+  clientId: string,
+  classId: string,
+  state: 'confirmed' | 'no_show' = 'confirmed',
+): Promise<boolean> {
   const [row] = await tx
     .select({ id: bookings.id })
     .from(bookings)
@@ -439,7 +475,7 @@ export async function holdsSeat(tx: Tx, tenantId: string, clientId: string, clas
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
+        eq(bookings.state, state),
       ),
     )
     .limit(1)
@@ -470,15 +506,26 @@ export function serializePaidWith(p: PaidWith | null) {
  * about to spend one: the rows are then held before whether each is being
  * refunded is read.
  */
-export async function candidatePackages(
+export function candidatePackages(
   reader: Tx | typeof db,
   tenantId: string,
   clientId: string,
   opts: { lock?: boolean } = {},
 ) {
+  return candidatePackagesOf(reader, tenantId, [clientId], opts)
+}
+
+/** `candidatePackages` of several members in one read, each row saying whose it is. */
+async function candidatePackagesOf(
+  reader: Tx | typeof db,
+  tenantId: string,
+  clientIds: readonly string[],
+  opts: { lock?: boolean } = {},
+) {
   const query = reader
     .select({
       id: clientPackages.id,
+      clientId: clientPackages.clientId,
       kind: clientPackages.kind,
       sourceClassPackageId: clientPackages.sourceClassPackageId,
       // A held package belongs to the Entity of the catalogue package it was
@@ -500,7 +547,7 @@ export async function candidatePackages(
         // The credit-isolation rule, at the one place credits are chosen to be
         // spent: a plan sold by another studio is not a candidate here.
         eq(clientPackages.tenantId, tenantId),
-        eq(clientPackages.clientId, clientId),
+        inArray(clientPackages.clientId, [...clientIds]),
         eq(clientPackages.active, true),
       ),
     )
@@ -556,7 +603,7 @@ export async function payAndBook(
     /** Staff were shown the member's clash and booked anyway. */
     allowClash?: boolean
     now: Date
-    /** Who booked, for the Credit movement: a staff member's id, or no one (the member, or a waitlist promotion). */
+    /** Who booked, for the Credit movement and the Status history: a staff member's id, or no one (the member, or a waitlist promotion). */
     by: { staffId: string } | 'member' | 'system'
   },
 ): Promise<PayAndBookResult> {
@@ -596,6 +643,7 @@ export async function payAndBook(
         code,
       })
       .returning({ id: bookings.id })
+    await recordBooked(tx, tenantId, row!.id, byBooker(input.by))
     return { ok: true, booking: { bookingId: row!.id, qrToken, code, seat: input.seat, paidWith: null } }
   }
 
@@ -651,6 +699,7 @@ export async function payAndBook(
       code,
     })
     .returning({ id: bookings.id })
+  await recordBooked(tx, tenantId, row!.id, byBooker(input.by))
 
   // Paid after the booking exists, so the debit's Credit movement can name it;
   // an overdraw refused here rolls the booking back with it.
@@ -739,12 +788,19 @@ export interface MemberPackagesForClass {
   packages: MemberPackageForClass[]
   /** The first Eligible package — what pays when nobody picks. */
   defaultPayerId: string | null
+  /** With nothing Eligible, what a booking would be refused with; null otherwise. */
+  refusal: SelectionRefusal | null
+  /**
+   * Whether the member holds any live package, one that pays for no class at all
+   * (a PT package, another Entity's) included: `packages` leaves those out.
+   */
+  holdsAny: boolean
 }
 
 type BookableClass = NonNullable<Awaited<ReturnType<typeof readBookableClass>>>
 
 /** A class as the package reads need it; null unless it is still running. */
-async function readBookableClass(tenantId: string, classId: string) {
+export async function readBookableClass(tenantId: string, classId: string) {
   const [cls] = await db
     .select({
       id: classes.id,
@@ -764,8 +820,17 @@ async function readBookableClass(tenantId: string, classId: string) {
 }
 
 async function classifyForClass(tenantId: string, clientId: string, cls: BookableClass): Promise<MemberPackagesForClass> {
+  return (await classifyMembersForClass(tenantId, [clientId], cls)).get(clientId)!
+}
+
+/** The same read for several members at once, in as many queries as for one. Every id given has an answer. */
+export async function classifyMembersForClass(
+  tenantId: string,
+  clientIds: readonly string[],
+  cls: BookableClass,
+): Promise<Map<string, MemberPackagesForClass>> {
   const now = clockNow()
-  const pkgs = await candidatePackages(db, tenantId, clientId)
+  const pkgs = await candidatePackagesOf(db, tenantId, clientIds)
   const locationIds = [...new Set(pkgs.flatMap(p => (p.locationId ? [p.locationId] : [])))]
   const locationNames = new Map(
     locationIds.length === 0
@@ -778,31 +843,41 @@ async function classifyForClass(tenantId: string, clientId: string, cls: Bookabl
         ).map(l => [l.id, l.name] as const),
   )
 
-  const classified = classifyPackages({
-    packages: pkgs,
-    classLocationId: cls.locationId,
-    classStartsAt: cls.startsAt,
-    creditCost: cls.creditCost,
-    classEntityId: cls.entityId,
-    rule: await readClassRule(db, tenantId, cls),
-    now,
-  })
-  const packages = classified.map(({ pkg, running, reason, activateUntil }) => {
-    const p = pkgs.find(x => x.id === pkg.id)!
+  const rule = await readClassRule(db, tenantId, cls)
+  const forMember = (held: typeof pkgs): MemberPackagesForClass => {
+    const classified = classifyPackages({
+      packages: held,
+      classLocationId: cls.locationId,
+      classStartsAt: cls.startsAt,
+      creditCost: cls.creditCost,
+      classEntityId: cls.entityId,
+      rule,
+      now,
+    })
+    const packages = classified.map(({ pkg, running, reason, activateUntil }) => {
+      const p = held.find(x => x.id === pkg.id)!
+      return {
+        id: p.id,
+        name: packageDisplayName(p.kind, p.catalogueName),
+        kind: p.kind,
+        running,
+        remaining: p.kind === 'unlimited' ? null : p.creditsOrSessionsRemaining,
+        expiresAt: p.expiresAt,
+        activationEndIfPicked: activateUntil,
+        location: p.locationId ? { id: p.locationId, name: locationNames.get(p.locationId) ?? 'another studio' } : null,
+        eligible: reason === null,
+        reason,
+      }
+    })
+    const defaultPayerId = packages.find(p => p.eligible)?.id ?? null
     return {
-      id: p.id,
-      name: packageDisplayName(p.kind, p.catalogueName),
-      kind: p.kind,
-      running,
-      remaining: p.kind === 'unlimited' ? null : p.creditsOrSessionsRemaining,
-      expiresAt: p.expiresAt,
-      activationEndIfPicked: activateUntil,
-      location: p.locationId ? { id: p.locationId, name: locationNames.get(p.locationId) ?? 'another studio' } : null,
-      eligible: reason === null,
-      reason,
+      packages,
+      defaultPayerId,
+      refusal: defaultPayerId ? null : refusalOf(classified),
+      holdsAny: held.some(p => isDormant(p) || isActivated(p, now)),
     }
-  })
-  return { packages, defaultPayerId: packages.find(p => p.eligible)?.id ?? null }
+  }
+  return new Map(clientIds.map(id => [id, forMember(pkgs.filter(p => p.clientId === id))]))
 }
 
 /** One classified package as the member's Book sheet and the staff roster both read it. */

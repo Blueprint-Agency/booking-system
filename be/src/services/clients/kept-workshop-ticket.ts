@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
+import { isGift } from '../billing/gift-sale'
 
 /**
  * A workshop ticket's money, once the member who held it is permanently
@@ -23,15 +24,18 @@ export interface KeptWorkshopTicket {
   list_price_sgd: string
   amount_paid_sgd: string
   promo_code_id: string | null
+  /** Given free by the studio (`workshops/staff-sale.ts`), so in no Finance total. Absent from one kept before gifts could be workshops. */
+  gift?: boolean
 }
 
 /** The metadata a deleted member's workshop Purchase keeps, read off its booking `b`. */
-const metadataOf = sql`jsonb_build_object('workshop_ticket', jsonb_build_object(
+const metadataOf = (gift: SQL) => sql`jsonb_build_object('workshop_ticket', jsonb_build_object(
   'workshop_id', b.workshop_id,
   'booked_at', b.booked_at,
   'list_price_sgd', b.list_price_sgd::text,
   'amount_paid_sgd', b.amount_paid_sgd::text,
-  'promo_code_id', b.applied_promo_code_id))`
+  'promo_code_id', b.applied_promo_code_id,
+  'gift', ${gift}))`
 
 /**
  * What `purchases.metadata` becomes when its member is deleted: the ticket the
@@ -39,7 +43,7 @@ const metadataOf = sql`jsonb_build_object('workshop_ticket', jsonb_build_object(
  * is still there, which `MEMBER_TABLES`' order makes so.
  */
 export const erasedPurchaseMetadata: SQL = sql`coalesce(
-  (SELECT ${metadataOf} FROM bookings b WHERE b.tenant_id = purchases.tenant_id AND b.purchase_id = purchases.id AND b.kind = 'workshop'),
+  (SELECT ${metadataOf(isGift)} FROM bookings b WHERE b.tenant_id = purchases.tenant_id AND b.purchase_id = purchases.id AND b.kind = 'workshop'),
   '{}'::jsonb)`
 
 /**
@@ -54,6 +58,6 @@ export const erasedPurchaseMetadata: SQL = sql`coalesce(
  */
 export const openPurchasesForBareTickets = (tenantId: string, clientId: string): SQL => sql`
   INSERT INTO purchases (tenant_id, client_id, kind, total_sgd, amount_paid_sgd, status, settled_at, created_at, source_sale_id, metadata)
-  SELECT b.tenant_id, NULL, 'workshop', b.amount_paid_sgd, 0, 'paid', b.booked_at, b.booked_at, b.id::text, ${metadataOf}
+  SELECT b.tenant_id, NULL, 'workshop', b.amount_paid_sgd, 0, 'paid', b.booked_at, b.booked_at, b.id::text, ${metadataOf(sql`false`)}
   FROM bookings b
   WHERE b.tenant_id = ${tenantId} AND b.client_id = ${clientId} AND b.kind = 'workshop' AND b.purchase_id IS NULL`

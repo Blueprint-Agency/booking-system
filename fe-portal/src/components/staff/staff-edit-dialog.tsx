@@ -22,7 +22,7 @@ import {
   DialogFooter,
   Input,
   Label,
-  Select,
+  SelectMenu,
   StatusBadge,
   Textarea,
 } from "@/components/ui";
@@ -260,7 +260,7 @@ export function StaffEditDialog({
             {isSelf ? (
               <>
                 Change your picture on{" "}
-                <Link href="/admin/profile" className="text-accent underline-offset-2 hover:underline">
+                <Link href="/admin/profile" className="tap-area text-accent underline-offset-2 hover:underline">
                   My profile
                 </Link>
                 .
@@ -432,7 +432,7 @@ function Field({
 }) {
   return (
     <div className={`flex flex-col gap-1 ${full ? "col-span-2" : ""}`}>
-      <dt className="text-xs uppercase tracking-wider text-muted">{label}</dt>
+      <dt className="text-xs text-muted">{label}</dt>
       {/* An empty optional field reads as an em dash, never as blank space. */}
       <dd className="text-ink">{children || <span className="text-muted">—</span>}</dd>
     </div>
@@ -475,13 +475,13 @@ function LeaveView({ staff }: { staff: StaffEditableFields }) {
         <>
           <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-1.5 text-sm">
             <div />
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Annual
             </div>
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Medical
             </div>
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Study
             </div>
             <LeaveRow
@@ -716,17 +716,12 @@ function StaffProfileForm({
       {canChangeRole && (
         <div className="space-y-1.5">
           <Label htmlFor="edit-role">Role</Label>
-          <Select
+          <SelectMenu
             id="edit-role"
             value={role}
-            onChange={e => setRole(e.target.value as typeof role)}
-          >
-            {(["admin", "instructor"] as const).map(r => (
-              <option key={r} value={r}>
-                {ROLE_LABEL[r]}
-              </option>
-            ))}
-          </Select>
+            onChange={v => setRole(v as typeof role)}
+            options={(["admin", "instructor"] as const).map(r => ({ value: r, label: ROLE_LABEL[r] }))}
+          />
           {staff.role === "admin" && role === "instructor" && (
             <p className="text-xs text-muted">
               Their instructor permissions can be set once this is saved.
@@ -761,17 +756,12 @@ function StaffProfileForm({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="edit-gender">Gender</Label>
-          <Select
+          <SelectMenu
             id="edit-gender"
             value={gender}
-            onChange={e => setGender(e.target.value as typeof gender)}
-          >
-            {GENDER_OPTIONS.map(opt => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </Select>
+            onChange={v => setGender(v as typeof gender)}
+            options={GENDER_OPTIONS}
+          />
         </div>
       </div>
 

@@ -2,9 +2,8 @@
 import { LoadFailure } from "@/components/ui/load-failure";
 import { Link } from "@/components/ui/link";
 import { useRouter } from "next/navigation";
-import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
   Mail,
   Pencil,
   Phone,
@@ -23,6 +22,7 @@ import { toast } from "sonner";
 import {
   ActionsMenu,
   Avatar,
+  BackLink,
   Badge,
   Button,
   Dialog,
@@ -31,6 +31,7 @@ import {
   Input,
   LIST_TOP,
   Label,
+  PageTitle,
   Pagination,
   Textarea,
   UnderlineTabs,
@@ -49,7 +50,10 @@ import { customerEditFailure } from "@/lib/customer-refusals";
 import { MAX_PACKAGE_BALANCE } from "@/lib/package-balance";
 import { isWantedPurchase, purchaseParam, withWantedFirst } from "@/lib/attention";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
+import { packageFields } from "@/lib/package-fields";
 import { AddPackageDialog } from "@/components/clients/add-package-dialog";
+import { saleRequest, type SalePayload } from "@/lib/add-package";
+import { timeClashOf, type TimeClash } from "@/lib/time-clash";
 import { RemovePackageDialog } from "@/components/clients/remove-package-dialog";
 import { CreditHistoryPanel } from "@/components/clients/credit-history-panel";
 import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog";
@@ -63,6 +67,7 @@ import { SendSetPasswordButton } from "@/components/access/send-set-password-but
 import { SessionsRows } from "@/components/access/sessions-panel";
 import { ActionRow } from "@/components/access/action-row";
 import { attendanceLine, leftToUse } from "@/lib/profile-glance";
+import { telHref } from "@/lib/roster-package";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useBusy } from "@/lib/use-busy";
@@ -134,6 +139,8 @@ interface ApiPackage {
    * is still allowed.
    */
   refund_notice: string | null;
+  /** Classes attended or a no-show, as the notice counts them. Optional: a server not yet redeployed does not send it. */
+  used_count?: number;
   /** How many refunds the Refund will put on the statement. */
   refund_payment_count: number;
   /** Whether a Refund is already on its way — the action is withheld while one is. */
@@ -164,11 +171,13 @@ interface ApiPackage {
 
 type PackageStanding = "running" | "dormant" | "expired" | "used_up" | "ended";
 
-/** Running needs no badge — it is the normal state of a current package. */
+/**
+ * Running needs no badge: it is the normal state of a current package. A
+ * dormant one says Not started where its end date would be.
+ */
 const STANDING_BADGE: Partial<
   Record<PackageStanding, { label: string; tone: "neutral" | "warning" | "error" }>
 > = {
-  dormant: { label: "Not started", tone: "neutral" },
   expired: { label: "Expired", tone: "neutral" },
   used_up: { label: "Used up", tone: "neutral" },
   ended: { label: "Ended", tone: "error" },
@@ -272,6 +281,8 @@ interface ApiWorkshopPurchase {
   refund_by_hand?: boolean;
   /** Paid for before the studio came to the platform; absent from a server not yet redeployed. */
   paid_elsewhere?: boolean;
+  /** Given free by the studio: the Refund button takes it back. Absent from a server not yet redeployed. */
+  gift?: boolean;
 }
 
 /**
@@ -524,7 +535,12 @@ export default function ClientProfilePage({
     void load();
   }, [load]);
 
-  async function runEdit(action: () => Promise<unknown>, successMsg: string) {
+  /** `answered` is for a refusal the open dialog shows itself: true, and nothing more is said of it. */
+  async function runEdit(
+    action: () => Promise<unknown>,
+    successMsg: string,
+    answered: (err: unknown) => boolean = () => false,
+  ) {
     try {
       await action();
       toast.success(successMsg);
@@ -545,8 +561,20 @@ export default function ClientProfilePage({
       setOpenPurchaseRefundFor(null);
       await load();
     } catch (err) {
-      toast.error(customerEditFailure(err));
+      if (!answered(err)) toast.error(customerEditFailure(err));
     }
+  }
+
+  /** Sell what the Add sale form holds. Answers the booking a workshop place overlaps, for the form to warn of. */
+  async function runSale(sale: SalePayload): Promise<TimeClash | null> {
+    let clash: TimeClash | null = null;
+    const { path, done } = saleRequest(sale);
+    await runEdit(
+      () => api!.post(`/portal/admin/clients/${id}/${path}`, sale),
+      done,
+      (err) => (clash = timeClashOf(err)) !== null,
+    );
+    return clash;
   }
 
   /**
@@ -589,12 +617,7 @@ export default function ClientProfilePage({
 
   return (
     <div>
-      <Link
-        href="/admin/customers"
-        className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" /> All customers
-      </Link>
+      <BackLink href="/admin/customers">All customers</BackLink>
 
       {loading && !profile ? (
         <div className="flex items-center justify-center gap-2 py-20 text-sm text-muted">
@@ -605,7 +628,7 @@ export default function ClientProfilePage({
           what="the customer"
           detail={error ?? undefined}
           onRetry={load}
-          className="rounded-lg border border-border bg-card"
+          className="rounded-xl border border-border bg-card"
         />
       ) : (
         <div className="space-y-6">
@@ -704,14 +727,12 @@ export default function ClientProfilePage({
           {/* Who they are, what they have left, what is next and how they turn up:
               what the front desk reads first. Everything that changes their
               account sits in the side column, away from the name. */}
-          <header className="overflow-hidden rounded-lg border border-border bg-card shadow-soft">
+          <header className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
             <div className="flex flex-wrap items-center gap-4 p-4 sm:p-5">
               <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl font-semibold break-words text-ink sm:text-2xl">
-                    {profile.name}
-                  </h1>
+                  <PageTitle>{profile.name}</PageTitle>
                   {profile.deleted_at ? (
                     <Badge tone="error">
                       <ShieldOff className="mr-1 h-3 w-3" /> Blocked
@@ -726,17 +747,17 @@ export default function ClientProfilePage({
                     </Badge>
                   )}
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted">
+                <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted pointer-coarse:gap-y-0">
                   <a
                     href={`mailto:${profile.email}`}
-                    className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink"
+                    className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-ink pointer-coarse:min-h-tap"
                   >
                     <Mail className="h-3.5 w-3.5 shrink-0" /> {profile.email}
                   </a>
                   {profile.phone ? (
                     <a
-                      href={`tel:${profile.phone.replace(/[^+\d]/g, "")}`}
-                      className="inline-flex items-center gap-1.5 hover:text-ink"
+                      href={telHref(profile.phone)}
+                      className="inline-flex items-center gap-1.5 hover:text-ink pointer-coarse:min-h-tap"
                     >
                       <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone}
                     </a>
@@ -755,7 +776,7 @@ export default function ClientProfilePage({
                 <Button
                   variant="secondary"
                   size="sm"
-                  className="w-full max-sm:min-h-[44px] sm:w-auto"
+                  className="w-full sm:w-auto"
                   onClick={() => setProfileOpen(true)}
                 >
                   <Pencil className="h-3.5 w-3.5" /> Edit profile
@@ -800,10 +821,9 @@ export default function ClientProfilePage({
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="max-sm:min-h-[44px]"
                       onClick={() => setAddOpen(true)}
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add package
+                      <Plus className="h-3.5 w-3.5" /> Add sale
                     </Button>
                   ) : null
                 }
@@ -837,7 +857,6 @@ export default function ClientProfilePage({
                         )}
                       />
                       Past packages ({profile.past_packages.length})
-                      <span className="hidden font-normal sm:inline">· expired, used up or refunded</span>
                     </button>
                     {showPastPackages && (
                       <div className="border-t border-border">
@@ -861,7 +880,7 @@ export default function ClientProfilePage({
                 id="activity"
                 aria-label="Activity"
                 // Not clipped on Credit history: its package picker opens past the card's edge.
-                className={cn("scroll-mt-20 rounded-lg border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
+                className={cn("scroll-mt-20 rounded-xl border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
               >
                 <UnderlineTabs
                   label="Activity"
@@ -1161,13 +1180,9 @@ export default function ClientProfilePage({
 
       {canEdit && addOpen && profile && (
         <AddPackageDialog
+          clientId={id}
           memberName={profile.name}
-          onAdd={(payload) =>
-            runEdit(
-              () => api!.post(`/portal/admin/clients/${id}/packages`, payload),
-              "Package added. The receipt is in the customer’s account.",
-            )
-          }
+          onAdd={runSale}
           onClose={() => setAddOpen(false)}
         />
       )}
@@ -1346,13 +1361,13 @@ function Section({
 }) {
   return (
     // Not overflow-hidden: a row's menu opens past the card's edge.
-    <section className={cn(!bare && "rounded-lg border border-border bg-card shadow-soft")}>
+    <section className={cn(!bare && "rounded-xl border border-border bg-card shadow-soft")}>
       <header
-        className={cn("flex items-center gap-2", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
+        className={cn("flex items-center gap-2 max-[259px]:flex-wrap", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
       >
         <h2 className="text-base font-semibold text-ink">{title}</h2>
         {!!count && (
-          <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
+          <span className="rounded-full bg-warm px-2 py-0.5 text-label font-medium tabular-nums text-muted">
             {count}
           </span>
         )}
@@ -1458,7 +1473,7 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
       value: (
         <Link
           href={`/admin/customers/${profile.referred_by.id}`}
-          className="text-accent underline-offset-2 hover:underline"
+          className="tap-area text-accent underline-offset-2 hover:underline"
         >
           {profile.referred_by.name}
         </Link>
@@ -1471,7 +1486,7 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
         {rows.map((r) => (
           <div key={r.label} className="flex items-baseline justify-between gap-3 py-1.5">
             <dt className="text-muted">{r.label}</dt>
-            <dd className="min-w-0 truncate text-right text-ink">{r.value}</dd>
+            <dd className="min-w-0 break-words text-right text-ink sm:truncate">{r.value}</dd>
           </div>
         ))}
       </dl>
@@ -1498,6 +1513,19 @@ function PackageList({
   return (
     <>
       <div ref={top} className={LIST_TOP} />
+      {/* Over the rows where they line up in columns. Each row carries its own
+          labels, so a screen reader skips these. */}
+      <div
+        aria-hidden
+        className={cn(
+          "hidden border-b border-border px-4 py-2 text-xs font-medium text-muted @[44rem]:grid sm:px-5",
+          PACKAGE_COLUMNS,
+        )}
+      >
+        {["Package", "Left", "Valid until", "Used", "Bought", "Paid"].map((l) => (
+          <span key={l}>{l}</span>
+        ))}
+      </div>
       <ul className="divide-y divide-border">
         {visible.map((p) => (
           <PackageRow
@@ -1515,12 +1543,33 @@ function PackageList({
   );
 }
 
-const KIND_BADGE: Record<PackageKind, { label: string; tone: "accent" | "warning" | "sage" | "cyan" }> = {
-  credit_bundle: { label: "Credit", tone: "accent" },
-  unlimited: { label: "Unlimited", tone: "warning" },
+/**
+ * A package's columns, its header's and its rows': the fields, then History and
+ * the menu. From 44rem, which the card has on a 1280px laptop with the sidebar
+ * open and the side column beside it.
+ */
+const PACKAGE_COLUMNS =
+  "gap-x-3 @[44rem]:gap-x-2 @[44rem]:grid-cols-[minmax(0,1fr)_4.5rem_5.625rem_2.25rem_5.625rem_6.25rem_3.75rem_2.25rem] @4xl:gap-x-4";
+
+/**
+ * Only what the row does not say itself. Unlimited is under Left, and credits
+ * are named beside their count; that sessions are private ones is said nowhere
+ * else.
+ */
+const KIND_BADGE: Partial<Record<PackageKind, { label: string; tone: "sage" | "cyan" }>> = {
   trial: { label: "Trial", tone: "sage" },
   pt: { label: "PT", tone: "cyan" },
 };
+
+/** One labelled value: beside its label where the row stacks, under the header where it is in columns. */
+function PackageField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="relative grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 @[44rem]:block">
+      <dt className="text-muted @[44rem]:sr-only">{label}</dt>
+      <dd className="min-w-0 break-words tabular-nums text-ink">{children}</dd>
+    </div>
+  );
+}
 
 function PackageRow({
   p,
@@ -1540,136 +1589,83 @@ function PackageRow({
   const kind = KIND_BADGE[p.kind];
   const standing = STANDING_BADGE[p.standing];
   const current = p.standing === "running" || p.standing === "dormant";
+  const { about, left, validUntil, used, bought, paid } = packageFields(p, timezone);
 
   const remaining = p.credits_or_sessions_remaining;
   const total = p.credits_or_sessions_total;
   const share = remaining !== null && total ? Math.max(0, Math.min(1, remaining / total)) : null;
-  const unit = p.kind === "pt" ? "sessions" : "credits";
-
-  const validity = p.expires_at
-    ? `${p.standing === "expired" ? "Expired" : "Valid until"} ${formatDate(timezone, p.expires_at, "d MMM yyyy")}`
-    : p.dormant
-      ? "Starts at first booking"
-      : "No expiry";
 
   return (
-    // What it is, then what is left, then what can be done; the last two drop
-    // under the first where the column is narrow.
+    // In columns where there is room for them; else the name with the menu
+    // beside it, then each field on a line of its own, then History.
     <li
       id={p.purchase_id ? `purchase-${p.purchase_id}` : undefined}
       className={cn(
-        "flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 @xl:flex-nowrap sm:px-5",
+        "grid grid-cols-[minmax(0,1fr)_auto] items-start px-4 py-3.5 text-sm sm:px-5",
+        PACKAGE_COLUMNS,
         isWantedPurchase(p.purchase_id, wanted) && WANTED_ROW,
       )}
     >
-      <div className="min-w-0 flex-1 basis-full @xl:basis-auto">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <div className="mr-0.5 min-w-0 break-words text-sm font-semibold text-ink">{p.package_name}</div>
-          <Badge tone={kind.tone}>{kind.label}</Badge>
-          {/* An Unlimited or PT trial: its kind badge says what it is, this
-              that it was sold as a trial. A Credit Bundle trial's kind badge
-              already says Trial. */}
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="min-w-0 break-words font-semibold text-ink">{p.package_name}</div>
+          {kind && <Badge tone={kind.tone}>{kind.label}</Badge>}
+          {/* An Unlimited or PT trial: this says it was sold as a trial. A
+              Credit Bundle trial's kind badge already does. */}
           {p.is_trial && p.kind !== "trial" && <Badge tone="sage">Trial</Badge>}
-          {/* Said here, because "paid S$0" below reads as a full
-              discount otherwise, and this one was a gift. */}
+          {/* Said here, because S$0.00 under Paid reads as a full discount
+              otherwise, and this one was a gift. */}
           {p.complimentary && <Badge tone="neutral">Gift</Badge>}
           {standing && <Badge tone={standing.tone}>{standing.label}</Badge>}
           {refundProgressBadge(p.refund_progress)}
           {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
         </div>
-        <div className="mt-1 space-y-0.5 text-xs text-muted">
-          <div>
-            {validity}
-            {p.unlimited_location ? ` · ${p.unlimited_location.name}` : ""}
-            {p.cross_location_paid_sgd !== null
-              ? ` · both studios (Add-On S$${p.cross_location_paid_sgd})`
-              : ""}
-          </div>
-          {/* Stated on every PT Package, open ones included — "open to any
-              instructor" is a fact about the package, and an absent line would
-              read as one nobody had checked. */}
-          {p.kind === "pt" && (
-            <div>
-              {p.bound_instructor
-                ? `Sessions with ${p.bound_instructor.name}`
-                : "Open to any instructor"}
-            </div>
-          )}
-          {/* List Price and the money off derived from it. That figure is NOT
-              stored and NOT sent — a third number would be free to disagree with
-              the two that matter. A package with no online payment behind it and
-              not given free (one brought over when the studio moved here) shows
-              what the old system recorded, with no discount derived. */}
-          {!p.paid_online && !p.complimentary ? (
-            <div>
-              Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · paid S${p.amount_paid_sgd} · no
-              online payment on record
-            </div>
-          ) : (
-            <div>
-              Bought {formatDate(timezone, p.purchased_at, "d MMM yyyy")} · List S${p.list_price_sgd} · paid S$
-              {p.amount_paid_sgd}
-              {discountOff(p.list_price_sgd, p.amount_paid_sgd) && (
-                <span className="text-ink">
-                  {" "}
-                  · {discountOff(p.list_price_sgd, p.amount_paid_sgd)} off
-                </span>
-              )}
-              {p.promo_code && (
-                <span>
-                  {" "}
-                  · code <span className="text-ink">{p.promo_code}</span>
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* The attended notice sits on the row itself, beside the Refund action,
-            and again in the dialog. It is a notice and not a gate (§14). */}
-        {p.refundable && p.refund_notice && (
-          <div className="mt-1 flex items-start gap-1 text-xs text-warning-ink">
-            <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> {p.refund_notice}
-          </div>
-        )}
+        {about && <div className="mt-0.5 break-words text-xs text-muted">{about}</div>}
       </div>
 
-      {/* The balance is what the front desk came here for, so it is the
-          largest thing on the row. */}
-      <div className="min-w-0 flex-1 @xl:w-36 @xl:flex-none">
-        {remaining !== null ? (
-          <div className="flex items-baseline gap-1">
-            <span className="text-xl font-semibold tabular-nums text-ink">{remaining}</span>
-            {total !== null && <span className="text-sm tabular-nums text-muted">/ {total}</span>}
-            <span className="ml-1 text-xs text-muted">{unit} left</span>
-          </div>
-        ) : (
-          <div className="text-xl font-semibold text-ink">Unlimited</div>
-        )}
-        {share !== null && (
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-warm">
-            <div
-              className={cn(
-                "h-full rounded-full",
-                !current ? "bg-muted/40" : remaining !== null && remaining <= 1 ? "bg-warning" : "bg-accent",
-              )}
-              style={{ width: `${share * 100}%` }}
-            />
-          </div>
-        )}
-      </div>
+      {/* Steps aside in columns, so each field is a cell of the row. */}
+      <dl className="col-span-2 mt-2 space-y-1 @[44rem]:contents">
+        <PackageField label="Left">
+          <span className="font-semibold">{left.value}</span>
+          {left.total !== null && <span className="text-muted"> / {left.total}</span>}
+          {left.unit && <span className="text-xs text-muted @[44rem]:block"> {left.unit}</span>}
+          {share !== null && (
+            <div className="mt-1 h-1.5 max-w-32 overflow-hidden rounded-full bg-warm">
+              <div
+                className={cn(
+                  "h-full rounded-full",
+                  !current ? "bg-muted/40" : remaining !== null && remaining <= 1 ? "bg-warning" : "bg-accent",
+                )}
+                style={{ width: `${share * 100}%` }}
+              />
+            </div>
+          )}
+        </PackageField>
+        <PackageField label="Valid until">{validUntil}</PackageField>
+        <PackageField label="Used">{used}</PackageField>
+        <PackageField label="Bought">{bought}</PackageField>
+        <PackageField label="Paid">
+          {paid.amount}
+          {paid.notes.map((note) => (
+            <Fragment key={note}>
+              <span className="text-xs text-muted @[44rem]:hidden"> · </span>
+              <span className="inline-block max-w-full text-xs text-muted @[44rem]:block">{note}</span>
+            </Fragment>
+          ))}
+        </PackageField>
+      </dl>
 
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-accent max-sm:min-h-[44px]"
-          aria-label={`Credit history of ${p.package_name}`}
-          onClick={() => onHistory(p)}
-        >
-          History
-        </Button>
-        {actions.length > 0 && (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="col-span-2 -ml-3 justify-self-start text-accent @[44rem]:col-span-1 @[44rem]:-mt-1.5 @[44rem]:ml-0 @[44rem]:px-1"
+        aria-label={`Credit history of ${p.package_name}`}
+        onClick={() => onHistory(p)}
+      >
+        History
+      </Button>
+      {actions.length > 0 && (
+        <div className="col-start-2 row-start-1 -mb-4 -mr-2 -mt-2 @[44rem]:col-start-8 @[44rem]:mr-0">
           <ActionsMenu
             label={`Actions for ${p.package_name}`}
             actions={actions.map((a) => ({
@@ -1679,8 +1675,8 @@ function PackageRow({
               onSelect: () => onAction(a.action, p),
             }))}
           />
-        )}
-      </div>
+        </div>
+      )}
     </li>
   );
 }
@@ -1713,7 +1709,7 @@ function OpenPurchaseList({
           >
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink">{p.item_name}</p>
+                <p className="break-words text-sm font-medium text-ink @lg:truncate">{p.item_name}</p>
                 {p.refund_progress !== "none" && (
                   <div className="mt-1">{refundProgressBadge(p.refund_progress)}</div>
                 )}
@@ -1723,8 +1719,8 @@ function OpenPurchaseList({
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <p className="text-lg font-semibold text-ink">S${p.outstanding_sgd}</p>
-                <p className="text-xs uppercase tracking-wider text-muted">Outstanding</p>
+                <p className="text-base font-semibold text-ink">S${p.outstanding_sgd}</p>
+                <p className="text-xs text-muted">Outstanding</p>
               </div>
             </div>
             <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
@@ -1788,13 +1784,14 @@ function WorkshopPurchaseList({
                 {w.cancelled && w.refund_progress === "none" && (
                   <Badge tone="warning">Cancelled · not refunded</Badge>
                 )}
+                {w.gift && <Badge tone="neutral">Gift</Badge>}
                 {w.refunded && <Badge tone="neutral">Refunded</Badge>}
                 {refundProgressBadge(w.refund_progress)}
                 {w.tier_name && <span className="text-xs text-muted">{w.tier_name}</span>}
               </div>
               <div className="mt-1 text-xs text-muted">
                 List S${w.list_price_sgd} · paid S${w.amount_paid_sgd}
-                {discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
+                {!w.gift && discountOff(w.list_price_sgd, w.amount_paid_sgd) && (
                   <span className="text-ink">
                     {" "}
                     · {discountOff(w.list_price_sgd, w.amount_paid_sgd)} off
@@ -1812,7 +1809,7 @@ function WorkshopPurchaseList({
               <Button
                 size="sm"
                 variant="ghost"
-                className="ml-auto text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+                className="ml-auto text-error hover:bg-error/10 hover:text-error"
                 onClick={() => onRefund(w)}
               >
                 {refundActionLabel(w)}
@@ -2082,8 +2079,8 @@ function bookingOutcome(b: ApiBooking, upcoming: boolean): { label: string; tone
   if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
   if (b.state === "no_show" || b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
   if (upcoming) return null;
-  // In the past, still confirmed and never checked in — nobody marked it.
-  return { label: "Not checked in", tone: "neutral" };
+  // In the past, still confirmed and never marked attended.
+  return { label: "Not marked", tone: "neutral" };
 }
 
 function BookingRow({
@@ -2118,7 +2115,7 @@ function BookingRow({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="truncate text-sm font-medium text-ink">{bookingTitle(b)}</div>
+            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{bookingTitle(b)}</div>
             <SourceBadge source={b.source} />
           </div>
           {detail && (
@@ -2134,7 +2131,7 @@ function BookingRow({
           <Button
             size="sm"
             variant="ghost"
-            className="-mr-3 text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+            className="-mr-3 text-error hover:bg-error/10 hover:text-error"
             aria-label={`Cancel booking: ${bookingWhat(timezone, b)}`}
             onClick={() => onCancel(b)}
           >
@@ -2188,7 +2185,7 @@ function CancelledRow({ b }: { b: ApiCancelledBooking }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="truncate text-sm font-medium text-ink">{title}</div>
+            <div className="min-w-0 break-words text-sm font-medium text-ink @lg:truncate">{title}</div>
             <SourceBadge source={b.source} />
           </div>
           <div className="break-words text-xs text-muted @lg:truncate" title={cancelled}>
@@ -2297,7 +2294,7 @@ function PaymentsPanel({
     <>
       <div ref={top} className={LIST_TOP} />
       {payments.length === 0 ? (
-        <EmptyLine>No payments. Imported packages and gifts are under Packages.</EmptyLine>
+        <EmptyLine>No payments. Imported and gifted packages are under Packages.</EmptyLine>
       ) : (
         <>
           <CutShort count={payments.length} className="border-b border-border px-4 py-2.5 sm:px-5" />
@@ -2318,12 +2315,12 @@ function PaymentsPanel({
                       {formatDate(timezone, p.created_at, "d MMM yyyy")}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-ink" title={p.item_name}>
+                      <div className="break-words text-sm font-medium text-ink @lg:truncate" title={p.item_name}>
                         {p.item_name}
                       </div>
                       {p.refunded_at && (
                         <div className="text-xs text-muted">
-                          Refunded {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
+                          {p.gift ? "Taken back" : "Refunded"} {formatDate(timezone, p.refunded_at, "d MMM yyyy")}
                         </div>
                       )}
                       {!p.refunded_at && p.part_refunded_sgd && (
@@ -2338,16 +2335,16 @@ function PaymentsPanel({
                       <button
                         type="button"
                         onClick={() => onRefund(p)}
-                        aria-label={`Refund ${p.item_name}`}
-                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-error underline underline-offset-2 hover:text-ink"
+                        aria-label={`${p.gift ? "Take back gift" : "Refund"} ${p.item_name}`}
+                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-error underline underline-offset-2 hover:text-ink"
                       >
-                        Refund…
+                        {p.gift ? "Take back gift…" : "Refund…"}
                       </button>
                     )}
                     {p.receipt_id ? (
                       <Link
                         href={`/admin/receipts/${p.receipt_id}`}
-                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
+                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
                       >
                         Receipt
                       </Link>
@@ -2359,7 +2356,7 @@ function PaymentsPanel({
                           href={p.receipt_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
+                          className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
                         >
                           Card receipt
                         </a>

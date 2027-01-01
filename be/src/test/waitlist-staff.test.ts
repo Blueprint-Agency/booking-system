@@ -565,6 +565,42 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.equal(acrossStudios.body.error, 'client_not_found')
   })
 
+  test('BKG-59 a full class that has started offers no waitlist: an admin may overbook, an instructor is refused, and a place still waiting is left to the expiry sweep', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 0, waitlist: 3 })
+    const waiter = await member(one)
+    const { entry_id } = await joined(waiter, classId)
+    const startsAt = new Date(Date.now() - 2 * HOUR)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+
+    const add = (role: 'admin' | 'instructor', staff: Staff, body: object = {}) =>
+      send('POST', `/portal/${role}/schedule/classes/${classId}/bookings`, staff.headers, { client_id: waiter.clientId, ...body })
+
+    const byInstructor = await add('instructor', one.instructor, { overbook: true })
+    assert.equal(byInstructor.status, 409, JSON.stringify(byInstructor.body))
+    assert.equal(byInstructor.body.error, 'class_full')
+    assert.equal(byInstructor.body.waitlist_open, false)
+
+    const byAdmin = await add('admin', one.admin)
+    assert.equal(byAdmin.status, 409, JSON.stringify(byAdmin.body))
+    assert.equal(byAdmin.body.error, 'class_full')
+    assert.equal(byAdmin.body.waitlist_open, false)
+    assert.equal(await creditsLeft(waiter), 10)
+
+    const over = await add('admin', one.admin, { overbook: true })
+    assert.equal(over.status, 201, JSON.stringify(over.body))
+    assert.equal(over.body.seat, 'overbook')
+    assert.equal(await creditsLeft(waiter), 9)
+
+    assert.equal((await entryRow(entry_id)).status, 'waiting')
+    const { scheduledJobs } = await import('../jobs')
+    await scheduledJobs.expireWaitlists()
+    const swept = await entryRow(entry_id)
+    assert.deepEqual([swept.status, swept.resolvedBy], ['expired', 'system'])
+  })
+
   /* ── The studio switch, and the timetable ────────────────────────── */
 
   test('WTL-23 with the studio switch off, staff still see the line and can act on it', async () => {

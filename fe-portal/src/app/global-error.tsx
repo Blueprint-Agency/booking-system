@@ -25,7 +25,7 @@ export default function GlobalError({
       <body className="font-sans antialiased bg-paper text-ink">
         <div className="flex min-h-screen items-center justify-center px-6">
           <div className="max-w-md text-center">
-            <h1 className="text-2xl font-bold text-ink">Something went wrong</h1>
+            <h1 className="text-title font-semibold text-ink">Something went wrong</h1>
             <p className="mt-2 text-sm text-muted">
               The console hit an unexpected error. Please try again.
             </p>
@@ -35,7 +35,7 @@ export default function GlobalError({
             <button
               type="button"
               onClick={() => retry()}
-              className="mt-6 inline-flex h-10 items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-white transition-colors hover:bg-accent-deep"
+              className="mt-6 inline-flex h-10 pointer-coarse:min-h-tap items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-white transition-colors hover:bg-accent-deep"
             >
               Try again
             </button>

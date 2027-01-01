@@ -44,7 +44,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   // --- At the active location: every page the switcher filters, and no other ---
   { group: "Location", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace" },
-  { group: "Location", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", badge: "check_in" },
+  { group: "Location", label: "Attendance", href: "/admin/check-in", icon: QrCode, scope: "workspace", badge: "check_in" },
   // PT Requests IS location-scoped: pt_requests.location_id is set at request time
   // (the client picks a studio), so both this list and its count filter by the
   // active location. Contrast Corporate Requests, which has none until scheduled.
@@ -77,6 +77,8 @@ export const NAV_ITEMS: NavItem[] = [
   // --- Packages: what the studio sells, shared across locations ---
   { group: "Packages", label: "Class Packages", href: "/admin/classes", scope: "global" },
   { group: "Packages", label: "Private Sessions", href: "/admin/private-sessions", scope: "global" },
+  // What each costs, at every location. Their days are on the Schedule too.
+  { group: "Packages", label: "Workshops & Retreats", href: "/admin/workshops", scope: "global" },
   { group: "Packages", label: "Corporate Packages", href: "/admin/packages/corporate", scope: "global" },
   // Merch is shop-floor stock with no location: one shelf, every location hands it over.
   { group: "Packages", label: "Merch", href: "/admin/merch", scope: "both" },
@@ -125,7 +127,8 @@ export function groupOf(pathname: string): NavGroup | null {
 
 /**
  * Whether the page at `pathname` shows only the location picked in the switcher.
- * On a phone the switcher is in the top bar on these pages only.
+ * On a phone the switcher is in the menu on every page, and in the top bar on
+ * these only.
  */
 export function followsLocation(pathname: string): boolean {
   return NAV_ITEMS.some((item) => item.group === "Location" && isCurrent(item, pathname));

@@ -3,7 +3,7 @@ import { useRef } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { Avatar, Badge, Button } from "@/components/ui";
-import { formatDateTime, formatRelative } from "@/lib/formatters";
+import { formatRelative, formatShortDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import {
@@ -38,20 +38,20 @@ export function PtRequestDrawer({
   const panel = useRef<HTMLDivElement>(null);
   useModalFocus(panel, { onEscape: onClose });
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
+    <div className="fixed inset-0 z-40 flex justify-end pr-[env(safe-area-inset-right)]">
+      <div className="absolute inset-0 bg-overlay" onClick={onClose} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={`${manual ? "Private session with" : "PT request from"} ${request.client.name}`}
         tabIndex={-1}
-        className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 shadow-xl outline-none sm:p-6"
+        className="relative z-50 h-full w-full max-w-md overflow-y-auto overscroll-contain bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl outline-none sm:p-6"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-2 top-2 rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink sm:right-4 sm:top-4 sm:p-1"
+          className="absolute right-2 top-2 inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink sm:right-4 sm:top-4 sm:p-1"
           aria-label="Close"
         >
           <X className="h-4 w-4" />
@@ -96,7 +96,7 @@ export function PtRequestDrawer({
               <ul className="space-y-0.5">
                 {request.slots.map((s, i) => (
                   <li key={i} className="text-ink">
-                    {ptSlotLabel(s)}
+                    {ptSlotLabel(timezone, s)}
                   </li>
                 ))}
               </ul>
@@ -122,8 +122,8 @@ export function PtRequestDrawer({
           {request.session && (
             <Row label="Scheduled session">
               <div className="text-ink">
-                {formatDateTime(timezone, request.session.starts_at)} –{" "}
-                {formatDateTime(timezone, request.session.ends_at)}
+                {formatShortDateTime(timezone, request.session.starts_at)} –{" "}
+                {formatShortDateTime(timezone, request.session.ends_at)}
               </div>
               <div className="text-xs text-muted">
                 {[request.session.instructor_name, request.session.room_name]
@@ -132,7 +132,7 @@ export function PtRequestDrawer({
               </div>
               <Link
                 href={`/admin/schedule/pt/${request.session.id}`}
-                className="mt-1 inline-block text-xs text-accent hover:underline"
+                className="tap-area mt-1 inline-block text-xs text-accent hover:underline"
               >
                 Open session
               </Link>
@@ -161,7 +161,7 @@ export function PtRequestDrawer({
           <div className="mt-6 space-y-3">
             {request.resolved_at && (
               <div className="rounded-md bg-paper p-3 text-xs text-muted">
-                Scheduled on {formatDateTime(timezone, request.resolved_at)}.
+                Scheduled on {formatShortDateTime(timezone, request.resolved_at)}.
               </div>
             )}
             {cancelOffer === "started" ? (
@@ -180,7 +180,7 @@ export function PtRequestDrawer({
           request.status === "attended") &&
           request.resolved_at && (
             <div className="mt-6 rounded-md bg-paper p-3 text-xs text-muted">
-              {ptStatusLabel(request)} on {formatDateTime(timezone, request.resolved_at)}.
+              {ptStatusLabel(request)} on {formatShortDateTime(timezone, request.resolved_at)}.
             </div>
           )}
       </div>
@@ -191,7 +191,7 @@ export function PtRequestDrawer({
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <dt className="text-xs uppercase tracking-wider text-muted">{label}</dt>
+      <dt className="text-xs text-muted">{label}</dt>
       <dd className="text-ink">{children}</dd>
     </div>
   );

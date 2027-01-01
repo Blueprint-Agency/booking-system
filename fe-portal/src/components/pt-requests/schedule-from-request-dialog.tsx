@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";
+import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
@@ -23,7 +23,7 @@ import { withClashConfirm } from "@/lib/time-clash";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem } from "@/lib/pay";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import {
@@ -328,26 +328,27 @@ export function ScheduleFromRequestDialog({
           </div>
         )}
         {currentRequest.slots.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
             <span className="text-xs text-muted">Proposed slots:</span>
             {currentRequest.slots.map((s, i) => (
               <button
                 key={i}
                 type="button"
+                data-compact
                 onClick={() => {
                   setDate(s.proposed_date);
                   setStartTime(ptSlotStart(s));
                   setEndTime(ptSlotEnd(s));
                 }}
-                className="min-h-9 rounded-full border border-border bg-card px-2.5 py-1 text-xs hover:border-accent/40 sm:min-h-0"
+                className={chipStyles()}
               >
-                {ptSlotLabel(s)}
+                {ptSlotLabel(timezone, s)}
               </button>
             ))}
           </div>
         )}
-        {/* One column on a phone: two date/time inputs side by side in a
-            dialog that narrow clip their own values. */}
+        {/* One column on a phone, but for the two times: a date beside another
+            field in a dialog that narrow clips its own value. */}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Date</Label>
@@ -365,47 +366,39 @@ export function ScheduleFromRequestDialog({
               {currentRequest.session_type === "1on1" ? "1-on-1" : "2-on-1"}
             </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>Start time</Label>
-            <Input
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>End time</Label>
-            <Input
-              type="time"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3 sm:contents">
+            <div className="space-y-1.5">
+              <Label>Start time</Label>
+              <Input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>End time</Label>
+              <Input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
           {isAdmin && (
           <>
           <div className="space-y-1.5">
             <Label htmlFor="pt-instructor">Instructor</Label>
-            <select
+            <SelectMenu
               id="pt-instructor"
               value={instructorId}
               disabled={refLoading}
               aria-required
-              onChange={(e) => {
-                setInstructorId(e.target.value);
+              onChange={(id) => {
+                setInstructorId(id);
                 setErr(null);
               }}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="">Select…</option>
-              {instructors.map((i) => (
-                <InstructorOption
-                  key={i.id}
-                  instructor={i}
-                  onLeave={onLeave}
-                  startTime={startTime}
-                />
-              ))}
-            </select>
+              options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+            />
             {currentRequest.bound_instructor && (
               <p
                 className={`text-xs ${boundInstructorArchived ? "text-warning-ink" : "text-muted"}`}
@@ -433,35 +426,24 @@ export function ScheduleFromRequestDialog({
           </>
           )}
           <div className="space-y-1.5">
-            <Label>Location</Label>
-            <select
+            <Label htmlFor="pt-location">Location</Label>
+            <SelectMenu
+              id="pt-location"
               value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >
-              <option value="">Select…</option>
-              {activeLocations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+              onChange={setLocationId}
+              options={namedOptions(activeLocations)}
+            />
           </div>
           <div className="space-y-1.5">
-            <Label>Room</Label>
-            <select
+            <Label htmlFor="pt-room">Room</Label>
+            <SelectMenu
+              id="pt-room"
               value={roomId}
               disabled={refLoading || !locationId}
-              onChange={(e) => setRoomId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="">{locationId ? "Select room…" : "Pick a location first"}</option>
-              {roomsForLocation.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+              onChange={setRoomId}
+              placeholder={locationId ? "Select room…" : "Pick a location first"}
+              options={namedOptions(roomsForLocation)}
+            />
           </div>
         </div>
         {refFailed && (

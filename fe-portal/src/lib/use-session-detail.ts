@@ -1,19 +1,23 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAttention } from "@/components/attention/attention-provider";
-import type { Api } from "@/lib/api";
+import { ApiError, type Api } from "@/lib/api";
 import { useQuietRefresh } from "@/lib/use-quiet-refresh";
 import { useWorkspace } from "@/lib/workspace-context";
 
+/** The server's own word that there is nothing here for this reader, now if not before. */
+const notTheirs = (err: unknown) => err instanceof ApiError && (err.status === 403 || err.status === 404);
+
 /**
- * How both class pages (admin and instructor) read their class: on opening,
- * again after anything done on the page (`changed`), and quietly behind it.
+ * How a session's page (a class or a private session, the admin's and the
+ * instructor's, and the instructor's workshop) reads it: on opening, again
+ * after anything done on the page (`changed`), and quietly behind it.
  *
  * `read`, `readAlongside` and `describeError` must keep their identity between
- * renders. `readAlongside` is what the page needs beside the class; it is read
- * with it, but not on a quiet refresh.
+ * renders. `readAlongside` is what the page needs beside the session; it is
+ * read with it, but not on a quiet refresh.
  */
-export function useClassDetail<T extends { id: string }, A = null>({
+export function useSessionDetail<T extends { id: string }, A = null>({
   id,
   read,
   readAlongside,
@@ -28,7 +32,10 @@ export function useClassDetail<T extends { id: string }, A = null>({
   alongside: A | null;
   /** Only the first read shows the spinner; a re-read keeps the page, and any dialog open on it. */
   firstLoad: boolean;
+  /** Why there is no page to show: the first read failed, or the session is no longer there for them. */
   error: string | null;
+  /** The page is up but reading it again failed, so it may be out of date. What is typed on it stays. */
+  stale: boolean;
   changed: () => Promise<void>;
 } {
   const { api } = useWorkspace();
@@ -36,6 +43,9 @@ export function useClassDetail<T extends { id: string }, A = null>({
   const [alongside, setAlongside] = useState<A | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  /** The session on screen, if one is. */
+  const shown = useRef<string | null>(null);
 
   // The latest load wins: a refresh begun before an action must not land after
   // it and put the old roster back.
@@ -48,10 +58,14 @@ export function useClassDetail<T extends { id: string }, A = null>({
     try {
       const [d, a] = await Promise.all([read(api, id), readAlongside ? readAlongside(api) : null]);
       if (seq !== loadSeq.current) return;
+      shown.current = id;
       setData(d);
       setAlongside(a);
+      setStale(false);
     } catch (err) {
-      if (seq === loadSeq.current) setError(describeError(err));
+      if (seq !== loadSeq.current) return;
+      if (shown.current === id && !notTheirs(err)) setStale(true);
+      else setError(describeError(err));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -66,7 +80,9 @@ export function useClassDetail<T extends { id: string }, A = null>({
     const seq = loadSeq.current;
     try {
       const d = await read(api, id);
-      if (seq === loadSeq.current) setData(d);
+      if (seq !== loadSeq.current) return;
+      setData(d);
+      setStale(false);
     } catch {
       // A missed refresh keeps the page as it is; the next one tries again.
     }
@@ -81,5 +97,5 @@ export function useClassDetail<T extends { id: string }, A = null>({
     return load();
   }, [load, refreshAttention]);
 
-  return { data, alongside, firstLoad: loading && data?.id !== id, error, changed };
+  return { data, alongside, firstLoad: loading && data?.id !== id, error, stale, changed };
 }

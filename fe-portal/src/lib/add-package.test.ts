@@ -3,10 +3,18 @@ import assert from "node:assert/strict";
 import {
   addPackagePayload,
   addPackageSummary,
+  isWorkshopSale,
+  merchChoices,
   priceCents,
+  saleOption,
+  saleRequest,
+  submitLabel,
+  workshopChoices,
   type AddPackageForm,
+  type CatalogMerch,
   type PackageChoice,
 } from "./add-package";
+import { fetchWorkshopsToSell, type PricedWorkshop } from "./workshop-prices";
 
 const bundle: PackageChoice = {
   value: "class:b1",
@@ -80,6 +88,143 @@ test("PKG-100 the Add-On is charged on top for the plan's months, and is free wi
   // Still something to pay, so not a gift.
   assert.equal(addPackagePayload({ ...withAddOn, price: "0", note: "Free plan" })?.payment_method, "card");
   assert.equal(addPackagePayload({ ...withAddOn, locationId: "" }), null, "a plan names its home studio");
+});
+
+const SG = "Asia/Singapore";
+const days = (starts_at: string, ends_at: string, days_count: number) => ({ starts_at, ends_at, days_count });
+const retreat: PricedWorkshop = {
+  id: "w1",
+  name: "Island Retreat",
+  location_name: "Harbour",
+  ...days("2027-01-09T01:00:00Z", "2027-01-11T09:00:00Z", 3),
+  already_booked: false,
+  tiers: [
+    {
+      id: "t1",
+      name: "Shared room",
+      regular_price_sgd: "880.00",
+      price_sgd: "780.00",
+      reduction: { by: "early_bird", until: "2027-01-05T10:00:00Z" },
+      places_left: 4,
+      ...days("2027-01-09T01:00:00Z", "2027-01-11T09:00:00Z", 3),
+    },
+    {
+      id: "t2",
+      name: "Day pass",
+      regular_price_sgd: "180.00",
+      price_sgd: "180.00",
+      reduction: null,
+      places_left: 0,
+      ...days("2027-01-10T01:00:00Z", "2027-01-10T09:00:00Z", 1),
+    },
+  ],
+};
+
+test("WSP-87 a workshop is listed tier by tier under its own heading, at the price now, with the days that tier covers and where", () => {
+  const [shared, day] = workshopChoices(SG, [retreat]);
+  assert.deepEqual(saleOption(shared!), {
+    value: "workshop:t1",
+    label: "Island Retreat · Shared room",
+    group: "Workshops & retreats",
+    trailing: "S$780",
+    detail: "9 Jan – 11 Jan 2027 · 3 days · Harbour",
+    disabled: false,
+  });
+  const full = saleOption(day!);
+  assert.deepEqual([full.disabled, full.detail], [true, "Full · Sun 10 Jan 2027, 9:00am – 5:00pm · Harbour"]);
+  const held = workshopChoices(SG, [{ ...retreat, already_booked: true }]).map(saleOption);
+  assert.ok(held.every((o) => o.disabled && o.detail?.startsWith("Already booked · ")));
+  assert.deepEqual(saleOption(bundle), {
+    value: "class:b1",
+    label: "Bundle of 10",
+    group: "Class packages",
+    trailing: "S$180",
+  });
+});
+
+test("WSP-87 a workshop sale names its tier and nothing a package needs, and obeys the same price, note and gift rules", () => {
+  const [shared, day] = workshopChoices(SG, [retreat]);
+  const sale = form({ chosen: shared!, price: "780.00", locationId: "l1", crossLocation: true, instructorId: "i1" });
+  const sent = addPackagePayload(sale)!;
+  assert.ok(isWorkshopSale(sent));
+  assert.deepEqual(sent, {
+    request_id: "r1",
+    workshop_id: "w1",
+    workshop_tier_id: "t1",
+    price_sgd: "780.00",
+    total_sgd: "780.00",
+    payment_method: "card",
+    note: null,
+  });
+  assert.equal(addPackagePayload({ ...sale, price: "880" }), null, "the regular price is not the price now");
+  assert.equal(addPackagePayload({ ...sale, method: "gift", note: "Prize" })?.price_sgd, "0.00");
+  assert.equal(addPackagePayload({ ...sale, chosen: day!, price: "180.00" }), null, "a full tier");
+  assert.equal(isWorkshopSale(addPackagePayload(form())!), false);
+});
+
+const mat: CatalogMerch = { id: "m1", title: "Cork Mat", price_sgd: "45.00", archived_at: null };
+
+test("MRC-20 Merch is listed under its own heading with its name and price, and an archived item is left out", () => {
+  const old: CatalogMerch = { ...mat, id: "m2", title: "Old towel", archived_at: "2026-12-01T00:00:00Z" };
+  assert.deepEqual(merchChoices([mat, old]).map(saleOption), [
+    { value: "merch:m1", label: "Cork Mat", group: "Merch", trailing: "S$45" },
+  ]);
+});
+
+test("MRC-20 a Merch sale names its item and nothing a package needs, and obeys the same price, note and gift rules", () => {
+  const [item] = merchChoices([mat]);
+  const sale = form({ chosen: item!, price: "45.00", locationId: "l1", crossLocation: true, instructorId: "i1" });
+  assert.deepEqual(addPackagePayload(sale), {
+    request_id: "r1",
+    merch_id: "m1",
+    price_sgd: "45.00",
+    total_sgd: "45.00",
+    payment_method: "card",
+    note: null,
+  });
+  assert.equal(addPackagePayload({ ...sale, method: null }), null, "how it was paid is never assumed");
+  assert.equal(addPackagePayload({ ...sale, price: "40" }), null, "a changed price waits for a note");
+  assert.equal(addPackagePayload({ ...sale, price: "40", note: "Display piece" })?.total_sgd, "40.00");
+  assert.equal(addPackagePayload({ ...sale, method: "gift" }), null, "a gift says why");
+  const gift = addPackagePayload({ ...sale, method: "gift", note: "Prize" });
+  assert.deepEqual([gift?.price_sgd, gift?.payment_method], ["0.00", "gift"]);
+});
+
+test("MRC-20 the button and the reply are worded for what is picked, and each sale goes to its own route", () => {
+  const [item] = merchChoices([mat]);
+  const [shared] = workshopChoices(SG, [retreat]);
+  assert.deepEqual(
+    [null, bundle, item!, shared!].map((chosen) => submitLabel(chosen, false)),
+    ["Add sale", "Add package", "Add merch", "Add and book place"],
+  );
+  assert.equal(submitLabel(shared!, true), "Add anyway");
+
+  const sent = [
+    form(),
+    form({ chosen: item!, price: "45.00" }),
+    form({ chosen: shared!, price: "780.00" }),
+  ].map((f) => saleRequest(addPackagePayload(f)!));
+  assert.deepEqual(
+    sent.map((s) => s.path),
+    ["packages", "merch-orders", "workshop-bookings"],
+  );
+  assert.match(sent[1]!.done, /^Merch added\./);
+});
+
+test("WSP-87 every upcoming workshop is offered, however many pages they come in", async () => {
+  const asked: unknown[] = [];
+  const api = {
+    get: async <T>(path: string, query?: Record<string, string | number>): Promise<T> => {
+      asked.push([path, query]);
+      return { workshops: [{ ...retreat, id: `w${query!.page}` }], total: 2 } as T;
+    },
+  };
+  assert.deepEqual((await fetchWorkshopsToSell(api, "c1")).map((w) => w.id), ["w1", "w2"]);
+  const page = (n: number) => [
+    "/portal/admin/workshops/price-list",
+    { view: "upcoming", client_id: "c1", page: n, page_size: 100 },
+  ];
+  assert.deepEqual(asked, [page(1), page(2)]);
 });
 
 test("PKG-100 a price is dollars, to at most the cent", () => {

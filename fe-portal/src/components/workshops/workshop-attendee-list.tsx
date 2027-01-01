@@ -39,11 +39,11 @@ export function WorkshopAttendeeList({
                 <Avatar name={a.client.name} src={a.client.photo_url} size={32} />
                 <div className="min-w-0 flex-1">
                   {role === "admin" ? (
-                    <Link href={`/admin/customers/${a.client.id}`} className="block truncate text-ink hover:text-accent">
+                    <Link href={`/admin/customers/${a.client.id}`} className="flex items-center wrap-anywhere text-ink hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate">
                       {a.client.name}
                     </Link>
                   ) : (
-                    <span className="block truncate text-ink">{a.client.name}</span>
+                    <span className="block break-words text-ink sm:truncate">{a.client.name}</span>
                   )}
                   <div className="break-words text-xs text-muted">{attendeeLine(a)}</div>
                 </div>
@@ -58,7 +58,14 @@ export function WorkshopAttendeeList({
 }
 
 /** The Admin's, which reads itself: the workshop page is an edit form, and must open whether or not this does. */
-export function AdminWorkshopAttendees({ workshopId }: { workshopId: string }) {
+export function AdminWorkshopAttendees({
+  workshopId,
+  onShown,
+}: {
+  workshopId: string;
+  /** Called once the list, or its failure, has taken its place and moved what is below it. */
+  onShown?: () => void;
+}) {
   const { api } = useWorkspace();
   const [data, setData] = useState<WorkshopAttendees | null>(null);
   const [failed, setFailed] = useState(false);
@@ -76,6 +83,11 @@ export function AdminWorkshopAttendees({ workshopId }: { workshopId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const shown = failed || data !== null;
+  useEffect(() => {
+    if (shown) onShown?.();
+  }, [shown, onShown]);
 
   if (failed) return <LoadFailure what="who is coming" onRetry={load} />;
   if (!data) {

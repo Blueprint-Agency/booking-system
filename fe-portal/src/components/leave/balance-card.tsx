@@ -7,7 +7,7 @@ export function BalanceCard({ balance }: { balance: ApiLeaveBalance }) {
     <div className="rounded-xl border border-border bg-card p-4 shadow-soft">
       <div className="text-xs text-muted">{LEAVE_TYPE_LABEL[balance.type]} leave</div>
       <div className="mt-1 flex items-baseline gap-1.5">
-        <span className="text-2xl font-semibold tabular-nums text-ink">
+        <span className="text-title font-semibold tabular-nums text-ink">
           {balance.remaining_days}
         </span>
         <span className="text-sm text-muted">of {balance.pool_days} days left</span>

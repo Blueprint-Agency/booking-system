@@ -37,11 +37,26 @@ const req = (over: Partial<ApiPtRequest>): ApiPtRequest => ({
   ...over,
 });
 
+const SINGAPORE = "Asia/Singapore";
+
+/** Runs `check` with the clock at `now`, so "the current year" is the test's own. */
+function on(now: string, check: () => void) {
+  const realNow = Date.now;
+  Date.now = () => Date.parse(now);
+  try {
+    check();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
 test("PT-110 a member's request lists its type, class type, first proposed slot and partner", () => {
-  assert.strictEqual(
-    ptRequestSummary(req({})),
-    "2ON1 · Mobility · 2031-04-02 09:00 +1 more · partner: needs account · with Ana",
-  );
+  on("2031-03-01T00:00:00Z", () => {
+    assert.strictEqual(
+      ptRequestSummary(SINGAPORE, req({})),
+      "2-on-1 · Mobility · Wed 2 Apr, 09:00 +1 more · partner: needs account · with Ana",
+    );
+  });
 });
 
 test("PT-110 a manual session is marked Manual, with no proposed slot, class type or partner hint", () => {
@@ -61,7 +76,7 @@ test("PT-110 a manual session is marked Manual, with no proposed slot, class typ
       room_name: "Room 1",
     },
   });
-  assert.strictEqual(ptRequestSummary(manual), "2ON1 · Manual · partner: Kim · Ana · Room 1");
+  assert.strictEqual(ptRequestSummary(SINGAPORE, manual), "2-on-1 · Manual · partner: Kim · Ana · Room 1");
 });
 
 test("PT-121 a time on none of the member's proposals offers a note; one of them, or a request with none, does not", () => {
@@ -110,11 +125,21 @@ test("PT-194 a session is not scheduled until an admin picks who runs it, and th
 });
 
 test("PT-212 a proposed slot reads as a day and a time, not a raw date", () => {
-  assert.strictEqual(ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null }), "Sun 3 Jan, 10:00");
-  assert.strictEqual(
-    ptSlotLabel({ proposed_date: "2027-01-03", start_time: "10:00:00", end_time: "11:00:00" }),
-    "Sun 3 Jan, 10:00–11:00",
-  );
+  on("2027-01-01T00:00:00Z", () => {
+    const slot = { proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null };
+    assert.strictEqual(ptSlotLabel(SINGAPORE, slot), "Sun 3 Jan, 10:00");
+    assert.strictEqual(ptSlotLabel(SINGAPORE, { ...slot, end_time: "11:00:00" }), "Sun 3 Jan, 10:00–11:00");
+  });
+});
+
+test("PT-223 a proposed slot says its year when it is not the studio's current one", () => {
+  // 14:30 UTC on 31 December: 2027 already in Sydney, still 2026 in Singapore.
+  on("2026-12-31T14:30:00Z", () => {
+    const slot = { proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null };
+    assert.strictEqual(ptSlotLabel("Australia/Sydney", slot), "Sun 3 Jan, 10:00");
+    assert.strictEqual(ptSlotLabel(SINGAPORE, slot), "Sun 3 Jan 2027, 10:00");
+    assert.match(ptRequestSummary(SINGAPORE, req({ session_type: "1on1" })), /^1-on-1 · Mobility · Wed 2 Apr 2031, 09:00/);
+  });
 });
 
 test("PT-121 a note of only spaces is no note", () => {

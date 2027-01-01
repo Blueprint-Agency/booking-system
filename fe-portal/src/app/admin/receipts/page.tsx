@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Download, Loader2, ReceiptText, Search } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, Select } from "@/components/ui";
+import { Button, EmptyState, Input, LoadFailure, PageHeader, Pagination, SelectMenu } from "@/components/ui";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { ReceiptStatusBadge as StatusBadge } from "@/components/receipts/receipt-status-badge";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -151,36 +151,38 @@ function ReceiptsList() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
             <Input
               type="search"
-              placeholder="Search by receipt number, name or email…"
+              placeholder="Search number, name or email…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="pl-9"
               aria-label="Search receipts"
             />
           </div>
-          <Select
+          <SelectMenu
             value={state.kind}
-            onChange={(e) => update({ kind: e.target.value as ReceiptKind | "all" })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter by kind"
-          >
-            <option value="all">Every kind</option>
-            {RECEIPT_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {receiptKindLabel(k)}
-              </option>
-            ))}
-          </Select>
-          <Select
+            onChange={(kind) => update({ kind: kind as ReceiptKind | "all" })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter by kind"
+            options={[
+              { value: "all", label: "Every kind" },
+              ...RECEIPT_KINDS.map((k) => ({ value: k, label: receiptKindLabel(k) })),
+            ]}
+          />
+          <SelectMenu
             value={state.status}
-            onChange={(e) => update({ status: e.target.value as ReceiptStatus | "all" })}
-            className="h-9 w-auto py-1 text-xs sm:h-8"
-            aria-label="Filter by status"
-          >
-            <option value="all">Issued and refunded</option>
-            <option value="issued">Issued</option>
-            <option value="refunded">Refunded</option>
-          </Select>
+            onChange={(status) => update({ status: status as ReceiptStatus | "all" })}
+            className="w-auto"
+            size="sm"
+            fitOptions
+            ariaLabel="Filter by status"
+            options={[
+              { value: "all", label: "Issued and refunded" },
+              { value: "issued", label: "Issued" },
+              { value: "refunded", label: "Refunded" },
+            ]}
+          />
           <span className="ml-auto text-xs tabular-nums text-muted" aria-live="polite">
             {result ? `${total.toLocaleString()} receipt${total === 1 ? "" : "s"}` : ""}
           </span>
@@ -207,54 +209,55 @@ function ReceiptsList() {
         ) : (
           <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
             {/* Mobile cards */}
-            <ul className="divide-y divide-border sm:hidden">
+            <ul className="divide-y divide-border md:hidden">
               {rows.map((r) => (
                 <li key={r.id}>
                   <Link
                     href={detailHref(r.id)}
                     className="block px-4 py-3.5 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2">
                       <span className="font-medium tabular-nums text-ink">{r.number}</span>
                       <StatusBadge status={r.status} />
                       <span className="ml-auto text-sm font-medium tabular-nums text-ink">{receiptAmount(r.total_sgd)}</span>
                     </div>
-                    <div className="mt-1 truncate text-sm text-ink">{r.item}</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
-                      <span className="truncate">{buyerOf(r)}</span>
-                      <span>{formatDate(timezone, r.issued_at, "d MMM yyyy")}</span>
+                    <div className="mt-1 break-words text-sm text-ink">{r.item}</div>
+                    <div className="mt-0.5 text-xs text-muted">
+                      {receiptKindLabel(r.kind)} · {formatDate(timezone, r.issued_at, "d MMM yyyy")}
                     </div>
+                    <div className="mt-1 break-words text-xs text-ink">{r.buyer_name ?? "Deleted member"}</div>
+                    {r.buyer_email && <div className="break-words text-xs text-muted">{r.buyer_email}</div>}
                   </Link>
                 </li>
               ))}
             </ul>
 
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto sm:block">
-              <table className="w-full min-w-[760px]">
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[700px]">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-5 py-3 font-medium">Receipt</th>
-                    <th className="px-5 py-3 font-medium">Date</th>
-                    <th className="px-5 py-3 font-medium">Member</th>
-                    <th className="px-5 py-3 font-medium">Item</th>
-                    <th className="px-5 py-3 text-right font-medium">Total</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Receipt</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Date</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Member</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Item</th>
+                    <th className="px-3 py-3 xl:px-5 text-right font-medium">Total</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((r) => (
                     <tr key={r.id} className="hover:bg-paper">
-                      <td className="whitespace-nowrap px-5 py-3">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5">
                         <Link
                           href={detailHref(r.id)}
-                          className="rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="tap-area rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           {r.number}
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
-                      <td className="max-w-[16rem] px-5 py-3">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
+                      <td className="max-w-[13rem] px-3 py-3 xl:max-w-[18rem] xl:px-5">
                         <div className="truncate text-sm text-ink">{r.buyer_name ?? "Deleted member"}</div>
                         {r.buyer_email && (
                           <div className="truncate text-xs text-muted" title={r.buyer_email}>
@@ -262,16 +265,16 @@ function ReceiptsList() {
                           </div>
                         )}
                       </td>
-                      <td className="max-w-[16rem] px-5 py-3">
+                      <td className="max-w-[13rem] px-3 py-3 xl:max-w-[18rem] xl:px-5">
                         <div className="truncate text-sm text-ink" title={r.item}>
                           {r.item}
                         </div>
                         <div className="text-xs text-muted">{receiptKindLabel(r.kind)}</div>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-right text-sm font-medium tabular-nums text-ink">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-right text-sm font-medium tabular-nums text-ink">
                         {receiptAmount(r.total_sgd)}
                       </td>
-                      <td className="px-5 py-3">
+                      <td className="px-3 py-3 xl:px-5">
                         <StatusBadge status={r.status} />
                       </td>
                     </tr>
@@ -317,8 +320,4 @@ function ReceiptsList() {
       </div>
     </div>
   );
-}
-
-function buyerOf(r: { buyer_name: string | null; buyer_email: string | null }): string {
-  return r.buyer_name ?? r.buyer_email ?? "Deleted member";
 }

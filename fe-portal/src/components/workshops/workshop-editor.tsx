@@ -1,9 +1,8 @@
 "use client";
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Save, Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, Input, Label, LoadFailure, PageHeader, StatusBadge } from "@/components/ui";
+import { BackLink, Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
@@ -21,11 +20,11 @@ import {
 } from "@/lib/catalog";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { refusalMessage } from "@/lib/refusal-message";
-import { dayFromApi, dayTimesOk, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
+import { dayFromApi, dayTimesOk, dayToApi, inferMode, PRICING_ANCHOR, workshopEnded } from "@/lib/workshop-form";
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
-import { InstructorOption, useInstructorsOnLeaveOver } from "@/components/schedule/instructor-leave";
+import { instructorOption, useInstructorsOnLeaveOver } from "@/components/schedule/instructor-leave";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem, rosterEdit, type RosterDraft } from "@/lib/pay";
 import { WORKSHOP_CANCEL_CONFIRM } from "@/lib/workshop-cancel";
@@ -299,6 +298,22 @@ export function WorkshopEditor({
 
   const isEdit = !!initial;
 
+  // Opened at its prices ("Edit prices"). The browser looked for the section
+  // before the workshop had loaded, so it is brought into view here, and again
+  // once the attendees above it have, unless the admin is already moving about.
+  const pricing = useRef<HTMLDivElement>(null);
+  const moving = useRef(false);
+  const showPricing = useCallback(() => {
+    if (!moving.current && window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
+  }, []);
+  useEffect(() => {
+    showPricing();
+    const moved = () => (moving.current = true);
+    const signs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    signs.forEach((sign) => window.addEventListener(sign, moved, { passive: true }));
+    return () => signs.forEach((sign) => window.removeEventListener(sign, moved));
+  }, [showPricing]);
+
   // The locations, instructors or rooms could not be read: the form says so
   // instead of drawing empty selects, "Unknown" coaches and "No rooms".
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -466,12 +481,7 @@ export function WorkshopEditor({
   return (
     <div className="space-y-6">
       <div>
-        <Link
-          href={back.href}
-          className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
-        </Link>
+        <BackLink href={back.href}>{back.label}</BackLink>
         <PageHeader
           title={initial ? "Edit workshop" : "New workshop"}
           actions={
@@ -488,14 +498,14 @@ export function WorkshopEditor({
                 </Button>
               )
             ) : (
-              // Opened straight from the timetable, the editor is where a cancelled workshop says so.
+              // A workshop has no page of its own, so the editor is where a cancelled workshop says so.
               <StatusBadge status="cancelled" />
             )
           }
         />
       </div>
 
-      {initial && <AdminWorkshopAttendees workshopId={initial.id} />}
+      {initial && <AdminWorkshopAttendees workshopId={initial.id} onShown={showPricing} />}
 
       <Section title="Basics" step="1">
         {catalogFailed && (
@@ -517,42 +527,27 @@ export function WorkshopEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="ws-location">Location</Label>
-          <select
+          <SelectMenu
             id="ws-location"
             value={locationId}
-            onChange={(e) => {
-              const next = e.target.value;
+            onChange={(next) => {
               setLocationId(next);
-              if (next !== locationId) {
-                // Rooms are scoped per location — clear stale picks so the BE
-                // can't reject the save with room_location_mismatch.
-                setDays((cur) => cur.map((d) => ({ ...d, roomId: "" })));
-              }
+              // Rooms are scoped per location — clear stale picks so the BE
+              // can't reject the save with room_location_mismatch.
+              setDays((cur) => cur.map((d) => ({ ...d, roomId: "" })));
             }}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-          >
-            <option value="">— select —</option>
-            {catalog.locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+            options={namedOptions(catalog.locations)}
+          />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="ws-main-instructor">Main instructor</Label>
-            <select
+            <SelectMenu
               id="ws-main-instructor"
               value={mainInstructorId}
-              onChange={(e) => setMainInstructorId(e.target.value)}
-              className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <option value="">— select —</option>
-              {catalog.instructors.map((i) => (
-                <InstructorOption key={i.id} instructor={i} onLeave={onLeave} />
-              ))}
-            </select>
+              onChange={setMainInstructorId}
+              options={catalog.instructors.map((i) => instructorOption(i, onLeave))}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
@@ -587,7 +582,7 @@ export function WorkshopEditor({
                   <button
                     type="button"
                     onClick={() => removeSupporting(sid)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-lg leading-none text-muted hover:bg-warm hover:text-ink"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-base text-muted hover:bg-warm hover:text-ink"
                     aria-label={`Remove ${ins?.name ?? "instructor"}`}
                   >
                     ×
@@ -596,24 +591,16 @@ export function WorkshopEditor({
               );
             })}
             {availableForSupporting.length > 0 && (
-              <select
+              <SelectMenu
                 id="ws-add-supporting"
                 value=""
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v) setSupportingInstructorIds((prev) => [...prev, v]);
-                }}
-                className="flex h-10 w-full rounded-lg border border-border bg-card px-2 py-1 text-xs focus-visible:outline-none sm:h-9 sm:w-auto focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <option value="">
-                  {supportingInstructorIds.length === 0
-                    ? "+ Add supporting instructor"
-                    : "+ Add another"}
-                </option>
-                {availableForSupporting.map((i) => (
-                  <InstructorOption key={i.id} instructor={i} onLeave={onLeave} />
-                ))}
-              </select>
+                onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
+                className="sm:w-64"
+                placeholder={
+                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
+                }
+                options={availableForSupporting.map((i) => instructorOption(i, onLeave))}
+              />
             )}
             {supportingInstructorIds.length === 0 && availableForSupporting.length === 0 && (
               <span className="text-xs text-muted">
@@ -655,17 +642,21 @@ export function WorkshopEditor({
         />
       </Section>
 
-      <Section title="Pricing tiers" step="3">
-        <WorkshopTiersEditor
-          workshopId={initial?.id ?? "new"}
-          days={days}
-          tiers={tiers}
-          onChange={setTiers}
-        />
-      </Section>
+      {/* The margin clears the sticky top bar. */}
+      <div id={PRICING_ANCHOR} ref={pricing} className="scroll-mt-20">
+        <Section title="Pricing tiers" step="3">
+          <WorkshopTiersEditor
+            workshopId={initial?.id ?? "new"}
+            days={days}
+            tiers={tiers}
+            onChange={setTiers}
+          />
+        </Section>
+      </div>
 
       <Section title="Promotions" step="4">
         <PromotionsEditor
+          titled={false}
           basePriceSgd={Math.max(0, ...tiers.map((t) => t.priceSgd))}
           value={promotions}
           onChange={setPromotions}
@@ -678,7 +669,7 @@ export function WorkshopEditor({
         </div>
       )}
 
-      <div className="flex flex-wrap justify-end gap-2">
+      <FormActions className="flex-wrap">
         <Button variant="ghost" onClick={() => unsaved.leave(onCancel)}>
           Cancel
         </Button>
@@ -693,7 +684,7 @@ export function WorkshopEditor({
             </>
           )}
         </Button>
-      </div>
+      </FormActions>
       {unsaved.dialog}
     </div>
   );

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import { choose } from '../src/dropdown'
 import { signInStaff, studio, studioTimezone } from '../src/studio'
 
 /**
@@ -118,11 +119,10 @@ test('ATN-16, ATN-13 a member requests a private session, the admin sees the bel
   // proposed time; the admin picks who teaches and where.
   await page.getByRole('button', { name: 'Schedule', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  const selects = dialog.locator('select')
-  await selects.nth(0).selectOption({ index: 1 })
-  await selects.nth(1).selectOption({ index: 1 })
-  await expect(selects.nth(2)).toBeEnabled()
-  await selects.nth(2).selectOption({ index: 1 })
+  await choose(dialog.getByLabel('Instructor', { exact: true }), 0)
+  await choose(dialog.getByLabel('Location', { exact: true }), 0)
+  await expect(dialog.getByLabel('Room', { exact: true })).toBeEnabled()
+  await choose(dialog.getByLabel('Room', { exact: true }), 0)
   await dialog.getByRole('button', { name: 'Schedule session' }).click()
   await expect(dialog).toBeHidden()
 

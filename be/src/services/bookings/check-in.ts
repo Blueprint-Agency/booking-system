@@ -15,21 +15,26 @@
  * "No automatic no-show flip. Forfeits only fire when admin/instructor manually
  * marks the row `no-show`." A member who was simply never ticked stays `pending`.
  */
-import { and, asc, eq, gte, inArray, lt, lte, ne, or } from 'drizzle-orm'
+import { and, eq, gte, inArray, lt, lte, or } from 'drizzle-orm'
 import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
-import type { BookingSource } from '../../db/enums'
-import { bookings, checkIns, waitlistEntries } from '../../db/schema/bookings'
+import { bookings, checkIns } from '../../db/schema/bookings'
 import { classes, ptSessions, workshops } from '../../db/schema/schedule'
 import { classTypes, locations, rooms } from '../../db/schema/catalog'
 import { clients, staffUsers } from '../../db/schema/identity'
-import { auditLog } from '../../db/schema/ledger'
+import { auditLog, purchases } from '../../db/schema/ledger'
+import { classPackages, clientPackages, ptPackages } from '../../db/schema/packages'
 import { globalPolicy } from '../../db/schema/policy'
 import { loadTenantById } from '../tenants/tenants'
 import { zoneFormat } from '../../lib/studio-time'
 import { addDays, localDateOf, zonedInstant } from '../schedule/series-dates'
+import { formatDayNamingYear } from '../attention/format'
+import { attendanceTable, readRosterBookings, type AttendanceTable, type RosterBooking } from './attendance-table'
 import { checkInOpensAt, checkInWindow } from './check-in-window'
+import { rosterPackage, rosterPackageColumns, rosterPackageJoins, type RosterPackage } from './roster-member'
+import { recordScanRefusal } from './scan-refusal'
+import { BY_SYSTEM, byStaff, recordStatusChange } from './status-history'
 import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
 import {
@@ -132,7 +137,10 @@ async function refuseWorkshop(
     : bk.state === 'cancelled'
       ? `This was ${row.member || 'a member'}’s booking for the workshop ${row.workshop}, and it has been cancelled.`
       : `This is ${row.member || 'a member'}’s booking for the workshop ${row.workshop}.`
-  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshops aren’t checked in here.` })
+  throw new BadRequestError('workshop_check_in_unsupported', {
+    message: `${what} Workshop attendance isn’t marked here.`,
+    ...(mayKnow && row.member ? { member: { name: row.member } } : {}),
+  })
 }
 
 /** Class and PT carry the same facts under different column names; a workshop is refused. */
@@ -185,7 +193,7 @@ const DEFAULT_WINDOW_MINUTES = 30
  * The studio's Check-in Window, in minutes. A studio with no policy row gets
  * the same window a new row would, rather than a refusal at the door.
  */
-async function windowMinutes(tx: Tx | typeof db, tenantId: string): Promise<number> {
+export async function windowMinutes(tx: Tx | typeof db, tenantId: string): Promise<number> {
   const [row] = await tx
     .select({ minutes: globalPolicy.checkInOpensMinutesBefore })
     .from(globalPolicy)
@@ -200,9 +208,12 @@ async function timezoneOf(tenantId: string): Promise<string> {
   return tenant.timezone
 }
 
-/** "09:30", in the studio's own time. */
+/** "9:30am", in the studio's own time. */
 const clockIn = (instant: Date, timezone: string) =>
-  zoneFormat(timezone, 'en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(instant)
+  zoneFormat(timezone, 'en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    .format(instant)
+    .replace(/\s+/g, '')
+    .toLowerCase()
 
 /**
  * The refusals every way in shares, in the order a person at the desk needs
@@ -237,20 +248,21 @@ async function refuseOutsideWindow(
     const sameDay = localDateOf(opensAt, timezone) === localDateOf(now, timezone)
     throw new AppError(422, 'check_in_not_open', {
       message: sameDay
-        ? `Check-in for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
-        : `This booking is for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}, not today.`,
+        ? `Attendance for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
+        : `This booking is for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}, not today.`,
       opens_at: opensAt.toISOString(),
     })
   }
   if (state === 'closed') {
     throw new AppError(422, 'check_in_closed', {
-      message: `This booking was for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}. Tick it on that day's roster instead.`,
+      message: `This booking was for ${ses.name} on ${formatDayNamingYear(ses.startsAt, timezone, now)}. Mark it attended on that day's roster instead.`,
     })
   }
 }
 
 /** Writes the check-in. A booking already attended keeps its first row. */
 async function writeCheckIn(tx: Tx, tenantId: string, bookingId: string, staffId: string, method: CheckInMethod) {
+  await recordStatusChange(tx, tenantId, [bookingId], 'attended', byStaff(staffId, method))
   await tx
     .insert(checkIns)
     .values({ tenantId, bookingId, checkedInByStaffId: staffId, method })
@@ -298,6 +310,7 @@ export async function markAttendance(
     // undone whole: the booking is held and undecided again, as one never
     // marked is, so no count reads it as a no-show and nothing as forfeited.
     // The credit it spent stays spent either way.
+    await recordStatusChange(tx, tenantId, [bk.id], 'booked', byStaff(staffId))
     await tx
       .delete(checkIns)
       .where(and(eq(checkIns.tenantId, tenantId), eq(checkIns.bookingId, bk.id)))
@@ -345,6 +358,14 @@ export async function resetEarlyCheckIns(
   const marked = seats.filter(s => s.checkInState === 'attended').map(s => s.id)
   if (marked.length === 0) return
 
+  // The move took the marks back, not anybody by hand; whoever moved it is named.
+  await recordStatusChange(
+    tx,
+    tenantId,
+    marked,
+    'booked',
+    actorStaffId ? { ...BY_SYSTEM, actor: 'staff', staffId: actorStaffId } : BY_SYSTEM,
+  )
   const taken = await tx
     .delete(checkIns)
     .where(and(eq(checkIns.tenantId, tenantId), inArray(checkIns.bookingId, marked)))
@@ -398,6 +419,22 @@ export interface ScanCheckInResult {
     location: { id: string; name: string } | null
   }
   message: string
+  /** The package that paid, on the scan that marked them; null when none did. */
+  package: RosterPackage | null
+}
+
+/** The package behind one booking, as the roster reads it (`./roster-member.ts`). */
+async function paidWith(tx: Tx, tenantId: string, bookingId: string): Promise<RosterPackage | null> {
+  const [row] = await tx
+    .select({ package: rosterPackageColumns })
+    .from(bookings)
+    .leftJoin(clientPackages, rosterPackageJoins.clientPackages)
+    .leftJoin(classPackages, rosterPackageJoins.classPackages)
+    .leftJoin(ptPackages, rosterPackageJoins.ptPackages)
+    .leftJoin(purchases, rosterPackageJoins.purchases)
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .limit(1)
+  return row ? rosterPackage(row.package, await timezoneOf(tenantId), clockNow()) : null
 }
 
 /** Codes are read aloud and typed; case and stray spaces are not meaningful. */
@@ -409,6 +446,10 @@ const normaliseBookingCode = (code: string) => code.trim().toUpperCase()
  *
  * Idempotent: a second scan of the same booking answers `already_checked_in`,
  * writes nothing, and keeps the first scan's row as the record.
+ *
+ * A refusal of a booking that was found is kept for the member's own phone
+ * (`./scan-refusal.ts`), and names them to staff who may know whose it is: an
+ * Admin, or the session's Instructor.
  */
 export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Promise<ScanCheckInResult> {
   const { staffId, source } = input
@@ -424,7 +465,6 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
   return db.transaction(async tx => {
     const bk = await lockBooking(tx, tenantId, key)
     const ses = await loadSession(tx, tenantId, bk, source, staffId)
-    refuseIneligible(bk, ses, source, staffId)
 
     const [client] = await tx
       .select({ id: clients.id, name: clients.name, photoKey: clients.photoR2Key })
@@ -434,6 +474,21 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
     const member = { id: bk.clientId, name: client?.name ?? 'Member', photo_url: publicObjectUrl(client?.photoKey) }
     const session = { kind: ses.kind, id: ses.id, name: ses.name, startsAt: ses.startsAt, location: ses.location }
 
+    const refused = (err: unknown): never => {
+      if (err instanceof AppError) {
+        recordScanRefusal(tenantId, bk.id, ses.lifecycle === 'active' ? err.code : 'session_cancelled')
+        if (client?.name && (source === 'admin' || ses.mainInstructorId === staffId)) {
+          err.details = { ...err.details, member: { name: client.name } }
+        }
+      }
+      throw err
+    }
+    try {
+      refuseIneligible(bk, ses, source, staffId)
+    } catch (err) {
+      refused(err)
+    }
+
     if (bk.checkInState === 'attended') {
       return {
         outcome: 'already_checked_in',
@@ -441,11 +496,12 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
         method,
         member,
         session,
-        message: `${member.name} is already checked in to ${ses.name}.`,
+        message: `${member.name} is already marked attended for ${ses.name}.`,
+        package: null,
       }
     }
 
-    await refuseOutsideWindow(tx, tenantId, ses, true)
+    await refuseOutsideWindow(tx, tenantId, ses, true).catch(refused)
     await writeCheckIn(tx, tenantId, bk.id, staffId, method)
     return {
       outcome: 'checked_in',
@@ -453,30 +509,13 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
       method,
       member,
       session,
-      message: `${member.name} is checked in to ${ses.name}.`,
+      message: `${member.name} is marked attended for ${ses.name}.`,
+      package: await paidWith(tx, tenantId, bk.id),
     }
   })
 }
 
 // ── Today's sessions ──────────────────────────────────────────────────────
-
-export interface CheckInRosterEntry {
-  bookingId: string
-  clientId: string
-  name: string
-  photoUrl: string | null
-  code: string
-  state: 'confirmed' | 'no_show'
-  checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
-  method: CheckInMethod | null
-  checkedInAt: Date | null
-  /** The seat a class booking holds (spec-waitlist.md §2); null on a PT booking. */
-  seat: 'online' | 'buffer' | 'overbook' | null
-  /** The booking came from the class's waitlist. */
-  promotedFromWaitlist: boolean
-  /** `classpass` for a ClassPass booking, which ClassPass paid for. */
-  bookingSource: BookingSource
-}
 
 /** A member still waiting for a seat on a class, in queue order (spec-waitlist.md §10). */
 export interface CheckInWaitingEntry {
@@ -496,7 +535,9 @@ export interface CheckInSession {
   location: { id: string; name: string } | null
   room: { id: string; name: string } | null
   instructor: { id: string; name: string } | null
-  roster: CheckInRosterEntry[]
+  /** Every booking not cancelled, in name order: what a portal bundle from before the table lists. */
+  roster: RosterBooking[]
+  attendance: AttendanceTable
   /** The class's live waitlist, empty for a PT session or a class with no line. */
   waitlist: CheckInWaitingEntry[]
 }
@@ -509,7 +550,7 @@ export interface CheckInDay {
 }
 
 /**
- * Today's classes and PT sessions, each with its roster and check-in state —
+ * Today's classes and PT sessions, each with its attendance table —
  * what the front desk works from. "Today" is the studio's own day, plus the
  * sessions after midnight whose Check-in Window is already open: a scan or a
  * tick checks a member into a 00:05 class at 23:50, so the roster the desk
@@ -517,12 +558,22 @@ export interface CheckInDay {
  *
  * An Admin sees every Location (there are no per-location grants; see
  * CONTEXT.md § Admin), narrowed by `locationId` when the desk stands at one.
- * An Instructor sees only the sessions they teach. Cancelled sessions and
- * cancelled bookings are left out: nobody is arriving for them.
+ * An Instructor sees only the sessions they teach, and no member's phone or
+ * email. Cancelled sessions are left out: nobody is arriving for them.
+ *
+ * `managesRosters` is whether the reader may cancel a booking: an Admin always,
+ * an Instructor with Manage rosters.
  */
 export async function listCheckInDay(
   tenantId: string,
-  input: { staffId: string; source: CheckInSource; locationId?: string; now?: Date; date?: string },
+  input: {
+    staffId: string
+    source: CheckInSource
+    managesRosters?: boolean
+    locationId?: string
+    now?: Date
+    date?: string
+  },
 ): Promise<CheckInDay> {
   const now = input.now ?? clockNow()
   const timezone = await timezoneOf(tenantId)
@@ -593,64 +644,22 @@ export async function listCheckInDay(
       ),
     )
 
+  const listed = [
+    ...classRows.map(r => ({ kind: 'class' as const, ...r, name: r.name ?? 'Class' })),
+    ...ptRows.map(r => ({ kind: 'pt' as const, ...r, name: PT_SESSION_NAME })),
+  ]
+  const booked = await readRosterBookings(
+    tenantId,
+    listed.map(s => ({
+      kind: s.kind,
+      id: s.id,
+      startsAt: s.startsAt,
+      attendanceOpensAt: checkInOpensAt(s.startsAt, minutes),
+      active: true,
+    })),
+    { now, timezone, mayCancel: input.managesRosters ?? !mine, withContact: !mine },
+  )
   const classIds = classRows.map(r => r.id)
-  const ptIds = ptRows.map(r => r.id)
-  const rosterRows =
-    classIds.length + ptIds.length === 0
-      ? []
-      : await db
-          .select({
-            bookingId: bookings.id,
-            classId: bookings.classId,
-            ptSessionId: bookings.ptSessionId,
-            clientId: bookings.clientId,
-            name: clients.name,
-            photoKey: clients.photoR2Key,
-            code: bookings.code,
-            state: bookings.state,
-            checkInState: bookings.checkInState,
-            method: checkIns.method,
-            checkedInAt: checkIns.checkedInAt,
-            seat: bookings.seat,
-            bookingSource: bookings.source,
-            promotedEntryId: waitlistEntries.id,
-          })
-          .from(bookings)
-          .innerJoin(clients, eq(clients.id, bookings.clientId))
-          .leftJoin(checkIns, eq(checkIns.bookingId, bookings.id))
-          .leftJoin(
-            waitlistEntries,
-            and(eq(waitlistEntries.tenantId, bookings.tenantId), eq(waitlistEntries.bookingId, bookings.id)),
-          )
-          .where(
-            and(
-              eq(bookings.tenantId, tenantId),
-              ne(bookings.state, 'cancelled'),
-              or(
-                classIds.length ? inArray(bookings.classId, classIds) : undefined,
-                ptIds.length ? inArray(bookings.ptSessionId, ptIds) : undefined,
-              ),
-            ),
-          )
-          .orderBy(asc(clients.name))
-
-  const rosterOf = (sessionId: string): CheckInRosterEntry[] =>
-    rosterRows
-      .filter(r => r.classId === sessionId || r.ptSessionId === sessionId)
-      .map(r => ({
-        bookingId: r.bookingId,
-        clientId: r.clientId,
-        name: r.name,
-        photoUrl: publicObjectUrl(r.photoKey),
-        code: r.code,
-        state: r.state as 'confirmed' | 'no_show',
-        checkInState: r.checkInState,
-        method: r.method,
-        checkedInAt: r.checkedInAt,
-        seat: r.classId ? r.seat : null,
-        promotedFromWaitlist: r.promotedEntryId !== null,
-        bookingSource: r.bookingSource,
-      }))
 
   // A line on a class that has started is expired (spec-waitlist.md §6), so a
   // class already under way shows none.
@@ -664,10 +673,7 @@ export async function listCheckInDay(
     }))
 
   const ref = (id: string | null, name: string | null) => (id && name ? { id, name } : null)
-  const sessions: CheckInSession[] = [
-    ...classRows.map(r => ({ kind: 'class' as const, ...r, name: r.name ?? 'Class' })),
-    ...ptRows.map(r => ({ kind: 'pt' as const, ...r, name: PT_SESSION_NAME })),
-  ]
+  const sessions: CheckInSession[] = listed
     .map(r => ({
       kind: r.kind,
       id: r.id,
@@ -678,7 +684,8 @@ export async function listCheckInDay(
       location: ref(r.locationId, r.locationName),
       room: ref(r.roomId, r.roomName),
       instructor: ref(r.instructorId, r.instructorName),
-      roster: rosterOf(r.id),
+      roster: booked.get(r.id)!.filter(b => b.state !== 'cancelled'),
+      attendance: attendanceTable(booked.get(r.id)!),
       waitlist: r.kind === 'class' ? waitlistOf(r.id) : [],
     }))
     .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())

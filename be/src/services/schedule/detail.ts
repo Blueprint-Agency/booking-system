@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
 import {
@@ -13,13 +13,9 @@ import {
   staffUsers,
   clients,
   bookings,
-  cancellations,
-  checkIns,
   clientPackages,
-  classPackages,
   ptPackages,
   ptRequests,
-  waitlistEntries,
 } from '../../db/schema'
 import type { BookingSeat, BookingSource, ClassDifficulty, ClientPackageKind } from '../../db/enums'
 import { ForbiddenError, NotFoundError } from '../../shared/errors'
@@ -27,12 +23,15 @@ import { ptSeats, sessionCheckInState, type SessionCheckInState } from '../booki
 import { attendanceCapacity, countSeats, type SeatCounts } from '../bookings/seats'
 import { waitlistEnabled } from '../waitlist/line'
 import { waitlistPanel, type WaitlistPanelRow } from '../waitlist/staff'
-import { packageEndedBy } from '../bookings/refund-outcome'
 import { staffCancelPreview,type StaffCancelPreview } from '../bookings/staff-cancel-preview'
-import { cancellationRecord, summarizeCancellation, type CancellationSummary } from '../bookings/cancellation-summary'
+import type { CancellationSummary } from '../bookings/cancellation-summary'
+import type { RosterContact, RosterPackage } from '../bookings/roster-member'
+import { attendanceTable, readRosterBookings, type AttendanceTable } from '../bookings/attendance-table'
+import { windowMinutes } from '../bookings/check-in'
+import { checkInOpensAt } from '../bookings/check-in-window'
 import { classCancelWindow } from '../policy/cancel-window'
+import { tenantTimezone } from '../tenants/tenants'
 import { now as clockNow } from '../../lib/clock'
-import { publicObjectUrl } from '../../lib/r2'
 import { nameRule, readClassRule, type NamedPackageRule } from './package-rules'
 
 export interface NamedRef {
@@ -43,7 +42,11 @@ export interface NamedRef {
 export interface ClassAttendee {
   bookingId: string
   client: NamedRef & { photo_url: string | null }
+  /** How to reach them. For Admins only: null on the Instructor's read. */
+  contact: RosterContact | null
   packageKind: ClientPackageKind | null
+  /** The package that paid, as it stands now; null when none did. */
+  package: RosterPackage | null
   creditsUsed: number
   checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
   code: string
@@ -94,6 +97,9 @@ export interface ClassDetail {
   /** Online plus buffer seats; the waitlist is not a seat. */
   attendanceCapacity: number
   seats: SeatCounts
+  /** Every booking of it, as the attendance table shows them. */
+  attendance: AttendanceTable
+  // The two lists a portal bundle from before the table reads.
   attendees: ClassAttendee[]
   /** Bookings cancelled off it, newest cancellation first. */
   cancelledBookings: ClassCancelledBooking[]
@@ -108,7 +114,14 @@ export interface ClassDetail {
   seriesId: string | null
 }
 
-export async function getClassDetail(tenantId: string, id: string): Promise<ClassDetail> {
+/** What the reader of a class may be given and may do; an Admin, all of it. */
+type ClassReader = { withContact: boolean; mayCancel: boolean }
+
+export async function getClassDetail(
+  tenantId: string,
+  id: string,
+  reader: ClassReader = { withContact: true, mayCancel: true },
+): Promise<ClassDetail> {
   // staffUsers is joined twice (instructor + creator) so the creator side is aliased.
   const creator = alias(staffUsers, 'creator')
   const [row] = await db
@@ -150,74 +163,68 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
 
   const seats = await countSeats(db, tenantId, id)
 
-  // Roster (admin-restructure.md §10): the confirmed attendees and the no-shows.
+  const windowHours = await classCancelWindow(tenantId)
+  const timezone = await tenantTimezone(tenantId)
+  const now = clockNow()
+  const session = {
+    kind: 'class' as const,
+    id,
+    startsAt: row.startsAt,
+    attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
+    active: row.lifecycle === 'active',
+  }
+  const booked = (await readRosterBookings(tenantId, [session], { now, timezone, ...reader })).get(id)!
+  const attendance = attendanceTable(booked)
+
+  // The confirmed attendees and the no-shows, in the order they booked.
   // A no-show is a decision on the roster, not a departure from it — leaving it
   // off would hide the row it was made on.
-  const attendeeRows = await db
-    .select({
-      bookingId: bookings.id,
-      clientId: bookings.clientId,
-      clientName: clients.name,
-      clientPhotoKey: clients.photoR2Key,
-      packageKind: clientPackages.kind,
-      packageName: classPackages.name,
-      creditsUsed: bookings.creditsOrSessionsUsed,
-      state: bookings.state,
-      checkInState: bookings.checkInState,
-      code: bookings.code,
-      seat: bookings.seat,
-      source: bookings.source,
-      classMovedAt: bookings.classMovedAt,
-      promotedEntryId: waitlistEntries.id,
-    })
-    .from(bookings)
-    .innerJoin(clients, eq(clients.id, bookings.clientId))
-    .leftJoin(clientPackages, eq(clientPackages.id, bookings.clientPackageId))
-    .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
-    .leftJoin(
-      waitlistEntries,
-      and(eq(waitlistEntries.tenantId, bookings.tenantId), eq(waitlistEntries.bookingId, bookings.id)),
-    )
-    .where(
-      and(
-        eq(bookings.tenantId, tenantId),
-        eq(bookings.classId, id),
-        inArray(bookings.state, ['confirmed', 'no_show']),
-      ),
-    )
-    .orderBy(bookings.bookedAt)
-  const windowHours = await classCancelWindow(tenantId)
-  const now = clockNow()
-  const attendees: ClassAttendee[] = attendeeRows.map(r => {
-    const checkInState = r.checkInState as ClassAttendee['checkInState']
-    return {
-      bookingId: r.bookingId,
-      client: { id: r.clientId, name: r.clientName ?? 'Member', photo_url: publicObjectUrl(r.clientPhotoKey) },
-      packageKind: (r.packageKind as ClientPackageKind | null) ?? null,
-      creditsUsed: r.creditsUsed ?? 0,
-      checkInState,
-      code: r.code,
-      seat: r.seat,
-      source: r.source,
-      promotedFromWaitlist: r.promotedEntryId !== null,
+  const attendees: ClassAttendee[] = booked
+    .filter(b => b.state !== 'cancelled')
+    .sort((a, b) => a.bookedAt.getTime() - b.bookedAt.getTime())
+    .map(b => ({
+      bookingId: b.bookingId,
+      client: { id: b.clientId, name: b.name, photo_url: b.photoUrl },
+      contact: b.contact,
+      packageKind: b.packageKind,
+      package: b.package,
+      creditsUsed: b.creditsUsed ?? 0,
+      checkInState: b.checkInState,
+      code: b.code,
+      seat: b.seat!,
+      source: b.bookingSource,
+      promotedFromWaitlist: b.promotedFromWaitlist,
       cancelPreview: staffCancelPreview(
         {
           kind: 'class',
-          state: r.state as 'confirmed' | 'no_show',
-          checkInState,
-          creditsUsed: r.creditsUsed,
-          packageName: r.packageName,
-          packageKind: r.packageKind,
+          state: b.state,
+          checkInState: b.checkInState,
+          creditsUsed: b.creditsUsed,
+          packageName: b.classPackageName,
+          packageKind: b.packageKind,
           startsAt: row.startsAt,
-          classMoved: r.classMovedAt !== null,
+          classMoved: b.classMoved,
         },
         windowHours,
         now,
       ),
-    }
-  })
+    }))
 
-  const cancelledBookings = await classCancelledBookings(tenantId, id)
+  const cancelledBookings: ClassCancelledBooking[] = booked
+    .flatMap(b =>
+      b.cancellation
+        ? [
+            {
+              bookingId: b.bookingId,
+              client: { id: b.clientId, name: b.name },
+              creditsUsed: b.creditsUsed ?? 0,
+              checkedInAt: b.checkedInAt,
+              cancellation: b.cancellation,
+            },
+          ]
+        : [],
+    )
+    .sort((a, b) => (b.cancellation.cancelledAt?.getTime() ?? 0) - (a.cancellation.cancelledAt?.getTime() ?? 0))
 
   const rule = await readClassRule(db, tenantId, row)
   const waitlist = await waitlistPanel(tenantId, {
@@ -275,6 +282,7 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
     packageRule: await nameRule(db, tenantId, rule),
     attendanceCapacity: attendanceCapacity(row),
     seats,
+    attendance,
     attendees,
     cancelledBookings,
     waitlist,
@@ -289,61 +297,19 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
   }
 }
 
-/** The class's cancelled bookings, each with the shared summary of its cancellation. */
-async function classCancelledBookings(tenantId: string, classId: string): Promise<ClassCancelledBooking[]> {
-  const rows = await db
-    .select({
-      bookingId: bookings.id,
-      clientId: bookings.clientId,
-      clientName: clients.name,
-      creditsUsed: bookings.creditsOrSessionsUsed,
-      refundOutcome: bookings.refundOutcome,
-      bookingCancelledAt: bookings.cancelledAt,
-      classMovedAt: bookings.classMovedAt,
-      source: cancellations.source,
-      wasWithinWindow: cancellations.wasWithinWindow,
-      wasWithinCap: cancellations.wasWithinCap,
-      cancelledAt: cancellations.cancelledAt,
-      staffName: staffUsers.name,
-      checkedInAt: checkIns.checkedInAt,
-      packageExpiresAt: clientPackages.expiresAt,
-    })
-    .from(bookings)
-    .innerJoin(clients, eq(clients.id, bookings.clientId))
-    .leftJoin(clientPackages, and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)))
-    .leftJoin(checkIns, and(eq(checkIns.tenantId, bookings.tenantId), eq(checkIns.bookingId, bookings.id)))
-    .leftJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
-    .leftJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, cancellations.cancelledByStaffId)))
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, classId), eq(bookings.state, 'cancelled')))
-  return rows
-    .map(r => ({
-      bookingId: r.bookingId,
-      client: { id: r.clientId, name: r.clientName ?? 'Member' },
-      creditsUsed: r.creditsUsed ?? 0,
-      checkedInAt: r.checkedInAt,
-      cancellation: summarizeCancellation({
-        kind: 'class',
-        refundOutcome: r.refundOutcome,
-        creditsUsed: r.creditsUsed ?? 0,
-        packageEnded: packageEndedBy(r.packageExpiresAt, r.bookingCancelledAt),
-        bookingCancelledAt: r.bookingCancelledAt,
-        record: cancellationRecord(r),
-      }),
-    }))
-    .sort((a, b) => (b.cancellation.cancelledAt?.getTime() ?? 0) - (a.cancellation.cancelledAt?.getTime() ?? 0))
-}
-
 /**
- * A class's detail for the instructor teaching it — the same read as the
- * admin's, refused for a class the caller is not the main instructor of (the
- * ownership rule check-in and class cancellation use).
+ * A class's detail for the instructor teaching it — the admin's read without how
+ * to reach its members, refused for a class the caller is not the main instructor
+ * of (the ownership rule check-in and class cancellation use). `managesRosters` is their
+ * Manage rosters permission, which a booking's cancel needs.
  */
 export async function getOwnClassDetail(
   tenantId: string,
   id: string,
   instructorStaffId: string,
+  managesRosters = false,
 ): Promise<ClassDetail> {
-  const detail = await getClassDetail(tenantId, id)
+  const detail = await getClassDetail(tenantId, id, { withContact: false, mayCancel: managesRosters })
   if (detail.mainInstructorId !== instructorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This class is not one you are teaching.' })
   }
@@ -382,16 +348,18 @@ export interface PtSessionDetail {
   capacityWaitlist: number
   capacityBuffer: number
   clients: PtSessionAttendee[]
+  /** Every booking of it, as the client list shows them: the class page's own. */
+  attendance: AttendanceTable
   checkInState: SessionCheckInState
 }
 
-/** A private session the caller runs, for the instructor's session page. */
+/** A private session the caller runs, for the instructor's session page, without how to reach its members. */
 export async function getOwnPtSessionDetail(
   tenantId: string,
   id: string,
   instructorStaffId: string,
 ): Promise<PtSessionDetail> {
-  const detail = await getPtSessionDetail(tenantId, id)
+  const detail = await getPtSessionDetail(tenantId, id, { withContact: false })
   if (detail.mainInstructorId !== instructorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This session is not one you are teaching.' })
   }
@@ -401,6 +369,8 @@ export async function getOwnPtSessionDetail(
 export async function getPtSessionDetail(
   tenantId: string,
   id: string,
+  /** `withContact`: whether the reader is given members' phones and emails (Admins). */
+  reader: { withContact: boolean } = { withContact: true },
 ): Promise<PtSessionDetail> {
   const [row] = await db
     .select({
@@ -490,6 +460,21 @@ export async function getPtSessionDetail(
     .sort((a, b) => a.id.localeCompare(b.id))
   const supportingInstructorIds = supportingInstructors.map(s => s.id)
 
+  const session = {
+    kind: 'pt' as const,
+    id,
+    startsAt: row.startsAt,
+    attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
+    active: row.lifecycle === 'active',
+  }
+  const booked = await readRosterBookings(tenantId, [session], {
+    now: clockNow(),
+    timezone: await tenantTimezone(tenantId),
+    // A private session is never cancelled from its list.
+    mayCancel: false,
+    ...reader,
+  })
+
   return {
     id: row.id,
     ptRequestId: row.ptRequestId,
@@ -509,6 +494,7 @@ export async function getPtSessionDetail(
     capacityWaitlist: row.capacityWaitlist,
     capacityBuffer: row.capacityBuffer,
     clients: attendees,
+    attendance: attendanceTable(booked.get(id)!),
     checkInState: sessionCheckInState(attendees.map(a => a.checkInState)),
   }
 }
