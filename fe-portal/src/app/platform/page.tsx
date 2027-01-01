@@ -1,25 +1,40 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Building2,
   CalendarClock,
   CreditCard,
   Download,
-  ExternalLink,
   Loader2,
-  MoreHorizontal,
+  MoreVertical,
   Pause,
   PenLine,
   Play,
-  Plus,
   Replace,
   Trash2,
   Upload,
-  UserPlus,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, LoadFailure, PageHeader, StatusBadge } from "@/components/ui";
+import {
+  ActionsHead,
+  ActionsMenu,
+  Button,
+  Cell,
+  ColumnHead,
+  confirmAction,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  LoadFailure,
+  NARROW,
+  PageHeader,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  WIDE,
+} from "@/components/ui";
 import { CreateFromArchiveDialog } from "@/components/platform/create-from-archive-dialog";
 import { CreateTenantDialog } from "@/components/platform/create-tenant-dialog";
 import { DeleteTenantDialog } from "@/components/platform/delete-tenant-dialog";
@@ -49,6 +64,9 @@ import {
   type ImportRequest,
   type PlatformTenant,
 } from "@/lib/platform";
+import { getPortalToken, usePortalSession } from "@/lib/portal-auth";
+import { STATUS, type StatusKey } from "@/lib/status";
+import { cn } from "@/lib/utils";
 
 /** How often a running import is asked for its progress. */
 const POLL_MS = 1500;
@@ -56,14 +74,27 @@ const POLL_MS = 1500;
 /** A refusal from the import routes: a sentence, and the job in the way if any. */
 type RefusalBody = { error?: string; message?: string; job?: ImportJob } | null;
 
-/** One line saying how long a studio is paid for, and whether that has run out. */
+/** How long a studio is paid for, and whether that has run out. */
 function termLine(tenant: PlatformTenant): string {
   const from = formatTermDate(tenant.term.start_date);
-  if (!tenant.term.end_date) return `Term from ${from} · no end date`;
-  const to = formatTermDate(tenant.term.end_date);
-  return tenant.term.ended ? `Term ${from} – ${to} · ended` : `Term ${from} – ${to}`;
+  if (!tenant.term.end_date) return `From ${from}, no end date`;
+  return `${from} to ${formatTermDate(tenant.term.end_date)}${tenant.term.ended ? ", ended" : ""}`;
 }
-import { getPortalToken, usePortalSession } from "@/lib/portal-auth";
+
+/** The one state a studio's row names: what most needs doing about it. */
+function studioStatus(tenant: PlatformTenant): StatusKey {
+  if (tenant.status === "archived") return "archived";
+  // A studio with no staff is one nobody can sign in to. It is a legitimate step
+  // (one created to receive an archive starts here, suspended for that reason),
+  // but it must never be a resting place.
+  if (tenant.staff_count === 0) return "noWayIn";
+  // The Term runs out before the sweep writes `suspended`; the studio is already refused.
+  if (tenant.status === "active" && tenant.term.ended) return "termEnded";
+  return tenant.status;
+}
+
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1.3fr)_6.5rem_minmax(0,0.9fr)_minmax(0,1fr)_9.5rem]";
 
 /**
  * Every studio on the platform, and the few things that are done to one from
@@ -115,13 +146,18 @@ export default function PlatformPage() {
   const [uploads, setUploads] = useState<Record<string, { sent: number; total: number }>>({});
   const fileInput = useRef<HTMLInputElement>(null);
 
+  /** Only the newest read may land: an import that ends while another read is out asks again. */
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++latestLoad.current;
     try {
       const { tenants: rows } = await listTenants(api);
+      if (seq !== latestLoad.current) return;
       setTenants(rows);
       setRefused(false);
       setListFailed(false);
     } catch (err) {
+      if (seq !== latestLoad.current) return;
       if (err instanceof ApiError && err.status === 404) {
         setRefused(true);
         setTenants([]);
@@ -155,7 +191,7 @@ export default function PlatformPage() {
 
   /** Why a new import cannot start for this studio right now, if it cannot. */
   function importBlocked(id: string): string | undefined {
-    if (uploads[id]) return "Uploading — wait for it to finish";
+    if (uploads[id]) return "Uploading. Wait for it to finish.";
     if (isImportRunning(imports[id])) return "An import is running";
     return undefined;
   }
@@ -164,9 +200,11 @@ export default function PlatformPage() {
     const next = tenant.status === "active" ? "suspended" : "active";
     if (
       next === "suspended" &&
-      !window.confirm(
-        `Suspend ${tenant.name}? Its staff and members will be refused until it is reactivated. No data is deleted.`,
-      )
+      !(await confirmAction({
+        title: `Suspend ${tenant.name}?`,
+        body: "Its staff and members will be refused until it is reactivated. No data is deleted.",
+        action: "Suspend studio",
+      }))
     ) {
       return;
     }
@@ -216,18 +254,18 @@ export default function PlatformPage() {
   }, []);
 
   /** The file picker's choice: a restore, confirmed. */
-  function restoreFromPicker(file: File) {
+  async function restoreFromPicker(file: File) {
     const tenant = importTarget;
     if (!tenant) return;
     setImportTarget(null);
 
-    if (
-      !window.confirm(
-        `Restore ${file.name} into ${tenant.name}? It must have no data of its own yet, and everything in the file is written exactly as it was.`,
-      )
-    ) {
-      return;
-    }
+    const agreed = await confirmAction({
+      title: `Restore ${file.name} into ${tenant.name}?`,
+      body: "It must have no data of its own yet, and everything in the file is written exactly as it was.",
+      action: "Restore archive",
+      danger: false,
+    });
+    if (!agreed) return;
     void uploadArchive(tenant, file, { mode: "restore" });
   }
 
@@ -367,32 +405,22 @@ export default function PlatformPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [uploadingNow]);
 
-  if (isLoaded && tenants === null && listFailed) {
+  if (!isLoaded || tenants === null) {
     return (
       <>
         <PageHeader title="Studios" />
-        <LoadFailure what="the studio list" onRetry={() => load()} />
+        {isLoaded && listFailed ? (
+          <TableCard>
+            <LoadFailure what="the studio list" onRetry={() => load()} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the studios" />
+        )}
       </>
     );
   }
 
-  if (!isLoaded || tenants === null) {
-    return (
-      <div className="flex items-center gap-2 py-16 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading studios…
-      </div>
-    );
-  }
-
-  if (refused) {
-    return (
-      <EmptyState
-        title="Not available"
-        description="This address isn’t available for your account."
-      />
-    );
-  }
+  if (refused) return <EmptyState title="This address isn’t available for your account." />;
 
   return (
     <>
@@ -400,17 +428,29 @@ export default function PlatformPage() {
         title="Studios"
         actions={
           <>
-            <Button variant="secondary" onClick={() => setCreatingFromArchive(true)}>
-              <Upload className="h-4 w-4" />
-              New from archive
+            <Button variant="secondary" className="max-md:hidden" onClick={() => setCreatingFromArchive(true)}>
+              Add from archive
             </Button>
-            <Button onClick={() => setCreating(true)}>
-              <Plus className="h-4 w-4" />
-              New studio
-            </Button>
+            <div className="md:hidden">
+              <ActionsMenu
+                label="More ways to add a studio"
+                actions={[{ key: "archive", label: "Add from archive", onSelect: () => setCreatingFromArchive(true) }]}
+              />
+            </div>
+            <Button onClick={() => setCreating(true)}>Add studio</Button>
           </>
         }
       />
+
+      {listFailed && (
+        <LoadFailure
+          what="the studio list"
+          variant="inline"
+          detail="Showing what loaded earlier."
+          onRetry={() => load()}
+          className="mb-3"
+        />
+      )}
 
       {importsUnchecked && (
         <LoadFailure
@@ -424,181 +464,178 @@ export default function PlatformPage() {
       )}
 
       {tenants.length === 0 ? (
-        <EmptyState
-          title="No studios yet"
-          description="Create the first one, or bring one back from an archive."
-        />
+        <EmptyState title="No studios yet." />
       ) : (
-        <ul className="flex flex-col gap-2">
-          {tenants.map(tenant => (
-            <li
-              key={tenant.id}
-              className="flex flex-col gap-3 rounded-xl border border-border bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* `tenants.name`: the Domain name, the platform's own label
-                      for the studio, not the Business name members see. */}
-                  <span className="min-w-0 break-words font-medium text-ink" title="Domain name">
-                    <span className="sr-only">Domain name: </span>
-                    {tenant.name}
-                  </span>
-                  <StatusBadge status={tenant.status} />
-                  {/* A studio with no staff is one nobody can sign in to. It is
-                      a legitimate step — a studio created to receive an archive
-                      starts here, and is created suspended for exactly this
-                      reason — but it must never be a resting place, so it is
-                      said out loud next to the name. */}
-                  {tenant.staff_count === 0 && (
-                    <StatusBadge status="incomplete" label="No way in" />
-                  )}
-                  {/* The Term runs out before the sweep writes `suspended`; the
-                      studio is already refused, so the list says so too. */}
-                  {tenant.term.ended && tenant.status === "active" && (
-                    <StatusBadge status="suspended" label="Term ended" />
-                  )}
-                </div>
-                <p className="mt-1 truncate text-sm text-muted">
-                  {tenant.slug} · {tenant.timezone}
-                </p>
-                <p
-                  className={`mt-0.5 break-words text-sm sm:truncate ${tenant.term.ended ? "text-error" : "text-muted"}`}
-                >
-                  {termLine(tenant)}
-                </p>
-                {/* Whose account this studio's money lands in. Worth a line of
-                    its own rather than a badge: "not set up" is an ordinary
-                    state — every studio starts there, and takes no online
-                    payments until it leaves it — and the account id is
-                    the only thing anyone can ever see about a studio's own
-                    credentials, so it is the only way to spot the wrong ones. */}
-                {/* Wraps rather than truncates on a phone: the account id is
-                    the part that would be cut, and it is the part to check. */}
-                <p className="mt-0.5 wrap-anywhere text-sm text-muted sm:truncate">
-                  {tenant.payments.configured
-                    ? `Charges on its own account · ${tenant.payments.account_id}`
-                    : "Payments not set up"}
-                </p>
-                <ImportProgress
-                  studioName={tenant.name}
-                  job={imports[tenant.id] ?? null}
-                  localUpload={uploads[tenant.id] ?? null}
-                  // A failed replace is retried as a replace: it asks for the
-                  // address again rather than falling back to a restore.
-                  onChooseFile={() =>
-                    imports[tenant.id]?.mode === "replace" ? setReplacing(tenant) : pickArchiveFor(tenant)
-                  }
-                  onDismiss={job => void dismiss(job)}
-                />
-                <div className="mt-2 flex flex-wrap gap-3 text-sm">
-                  {tenant.urls.client && (
-                    <a
-                      className="inline-flex items-center gap-1 text-ink underline underline-offset-2"
-                      href={tenant.urls.client}
-                      target="_blank"
-                      rel="noreferrer"
+        // Visible past its edge, so a row's menu is not cut off by the card.
+        <TableCard className="overflow-visible">
+          <DataTable label="Studios">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>Studio</ColumnHead>
+              <ColumnHead>Status</ColumnHead>
+              <ColumnHead>Term</ColumnHead>
+              <ColumnHead>Payments</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {tenants.map(tenant => {
+              const status = studioStatus(tenant);
+              const term = <p className={tenant.term.ended ? "text-error" : undefined}>{termLine(tenant)}</p>;
+              const job = imports[tenant.id] ?? null;
+              const localUpload = uploads[tenant.id] ?? null;
+              return (
+                <Fragment key={tenant.id}>
+                  <TableRow columns={COLUMNS}>
+                    <Cell>
+                      {/* `tenants.name`: the Domain name, the platform's own label
+                          for the studio, not the Business name members see. */}
+                      <p className="font-semibold" title="Domain name">
+                        <span className="sr-only">Domain name: </span>
+                        {tenant.name}
+                      </p>
+                      <p className="text-xs text-muted">
+                        {tenant.slug}, {tenant.timezone}
+                      </p>
+                      <div className={cn(NARROW, "mt-1 text-xs text-muted")}>
+                        {term}
+                        <p className="wrap-anywhere">
+                          {tenant.payments.configured
+                            ? `Charges on its own account, ${tenant.payments.account_id}`
+                            : "Payments not set up"}
+                        </p>
+                      </div>
+                      {(tenant.urls.client || tenant.urls.portal) && (
+                        <div className="mt-0.5 flex flex-wrap gap-x-4 text-xs">
+                          {tenant.urls.client && <SiteLink href={tenant.urls.client}>Members</SiteLink>}
+                          {tenant.urls.portal && <SiteLink href={tenant.urls.portal}>Portal</SiteLink>}
+                        </div>
+                      )}
+                    </Cell>
+                    <Cell className="text-right @[640px]:text-left">
+                      <StatusTag status={status} />
+                      {/* Who may not get in says nothing of whether the studio is open. */}
+                      {status === "noWayIn" && (
+                        <p className="mt-0.5 text-xs text-muted">{STATUS[tenant.status].label}</p>
+                      )}
+                    </Cell>
+                    <Cell className={WIDE}>{term}</Cell>
+                    {/* Whose account this studio's money lands in. The account id is
+                        the only thing anyone can ever see about a studio's own
+                        credentials, so it is the only way to spot the wrong ones:
+                        it wraps, and is never cut. */}
+                    <Cell className={WIDE}>
+                      {tenant.payments.configured ? (
+                        <>
+                          Own account
+                          <p className="wrap-anywhere text-xs text-muted">{tenant.payments.account_id}</p>
+                        </>
+                      ) : (
+                        <span className="text-muted">Not set up</span>
+                      )}
+                    </Cell>
+                    {/* One visible action at most, the thing this studio is waiting
+                        on, and everything else behind the menu. Right-aligned on a
+                        phone too, beside the links: the menu opens leftwards, and
+                        needs the row's width. Not `RowActions`, which stands over the page: the next row's
+                        would be drawn over this one's open menu. */}
+                    <Cell
+                      className={cn(
+                        "col-span-full w-fit justify-self-end @[640px]:col-span-1 @[640px]:mt-0",
+                        (tenant.urls.client || tenant.urls.portal) && "-mt-8",
+                      )}
                     >
-                      Members <ExternalLink className="h-3 w-3" />
-                    </a>
+                      <div className="flex items-center justify-end gap-1 @[640px]:-my-1.5">
+                        {/* Offered only while the studio has nobody, because that is the
+                            only case the backend accepts: adding the rest of a working
+                            studio's staff is that studio's own job. */}
+                        {tenant.staff_count === 0 && tenant.status !== "archived" && (
+                          <Button size="sm" onClick={() => setInviting(tenant)}>
+                            Invite admin
+                          </Button>
+                        )}
+                        <RowMenu
+                          label={`Actions for ${tenant.name}`}
+                          busy={isBusy(tenant.id)}
+                          groups={[
+                            // An archived studio is terminal here: it takes no money,
+                            // keeps its name, and bringing it back is a decision with
+                            // data-retention consequences, not a toggle.
+                            tenant.status !== "archived"
+                              ? [
+                                  { icon: PenLine, label: "Rename", onSelect: () => setRenaming(tenant) },
+                                  { icon: Building2, label: "Business details", onSelect: () => setBusinessFor(tenant) },
+                                  { icon: CalendarClock, label: "Set term", onSelect: () => setTermFor(tenant) },
+                                  { icon: CreditCard, label: "Payments", onSelect: () => setPayingFor(tenant) },
+                                ]
+                              : [],
+                            // Export available whatever the studio's status — taking a
+                            // copy is the one action that is always safe, and the moment
+                            // an operator most wants it is right before they do
+                            // something they might regret.
+                            [
+                              { icon: Download, label: "Export archive", onSelect: () => setExporting(tenant) },
+                              {
+                                icon: Upload,
+                                label: "Restore archive",
+                                // One import per studio at a time; the backend refuses a
+                                // second too, but the menu should not offer it.
+                                disabledReason: importBlocked(tenant.id),
+                                onSelect: () => pickArchiveFor(tenant),
+                              },
+                              {
+                                icon: Replace,
+                                label: "Replace from archive",
+                                danger: true,
+                                disabledReason: importBlocked(tenant.id),
+                                onSelect: () => setReplacing(tenant),
+                              },
+                            ],
+                            [
+                              ...(tenant.status !== "archived"
+                                ? [
+                                    {
+                                      icon: tenant.status === "active" ? Pause : Play,
+                                      label: tenant.status === "active" ? "Suspend" : "Reactivate",
+                                      // A studio whose Term has ended is reactivated by
+                                      // extending the Term first; the item says why.
+                                      disabledReason:
+                                        tenant.status !== "active" && tenant.term.ended
+                                          ? "Term has ended. Extend it first."
+                                          : undefined,
+                                      onSelect: () => void toggleSuspension(tenant),
+                                    },
+                                  ]
+                                : []),
+                              // Only once the studio is closed: the backend refuses to
+                              // delete an active studio, and suspending first is the
+                              // reversible step that proves nobody is working in it.
+                              ...(tenant.status !== "active"
+                                ? [{ icon: Trash2, label: "Delete studio", danger: true, onSelect: () => setDeleting(tenant) }]
+                                : []),
+                            ],
+                          ]}
+                        />
+                      </div>
+                    </Cell>
+                  </TableRow>
+                  {(job || localUpload) && (
+                    <div role="row">
+                      <div role="cell" className="px-4 pb-4 @[640px]:px-6">
+                        <ImportProgress
+                          studioName={tenant.name}
+                          job={job}
+                          localUpload={localUpload}
+                          // A failed replace is retried as a replace: it asks for the
+                          // address again rather than falling back to a restore.
+                          onChooseFile={() => (job?.mode === "replace" ? setReplacing(tenant) : pickArchiveFor(tenant))}
+                          onDismiss={done => void dismiss(done)}
+                        />
+                      </div>
+                    </div>
                   )}
-                  {tenant.urls.portal && (
-                    <a
-                      className="inline-flex items-center gap-1 text-ink underline underline-offset-2"
-                      href={tenant.urls.portal}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Portal <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              {/* One visible action at most — the thing this studio is waiting
-                  on — and everything else behind the menu. Most of these are
-                  done once in a studio's life; eight equal buttons on every row
-                  made the rare, dangerous ones as loud as the routine ones. */}
-              {/* Right-aligned when the row stacks on a phone, so the menu —
-                  which opens leftwards from the trigger — has the row's width
-                  to open into instead of running off the left edge. */}
-              <div className="flex items-center justify-end gap-2">
-                {/* Offered only while the studio has nobody, because that is the
-                    only case the backend accepts: adding the rest of a working
-                    studio's staff is that studio's own job. For a studio in this
-                    state it is the only action that changes anything. */}
-                {tenant.staff_count === 0 && tenant.status !== "archived" && (
-                  <Button onClick={() => setInviting(tenant)}>
-                    <UserPlus className="h-4 w-4" />
-                    Invite admin
-                  </Button>
-                )}
-
-                <RowMenu
-                  label={`Actions for ${tenant.name}`}
-                  busy={isBusy(tenant.id)}
-                  groups={[
-                    // An archived studio is terminal here: it takes no money,
-                    // keeps its name, and bringing it back is a decision with
-                    // data-retention consequences, not a toggle.
-                    tenant.status !== "archived"
-                      ? [
-                          { icon: PenLine, label: "Rename", onSelect: () => setRenaming(tenant) },
-                          { icon: Building2, label: "Business details", onSelect: () => setBusinessFor(tenant) },
-                          { icon: CalendarClock, label: "Set term", onSelect: () => setTermFor(tenant) },
-                          { icon: CreditCard, label: "Payments", onSelect: () => setPayingFor(tenant) },
-                        ]
-                      : [],
-                    // Export available whatever the studio's status — taking a
-                    // copy is the one action that is always safe, and the moment
-                    // an operator most wants it is right before they do
-                    // something they might regret.
-                    [
-                      { icon: Download, label: "Export archive", onSelect: () => setExporting(tenant) },
-                      {
-                        icon: Upload,
-                        label: "Restore archive",
-                        // One import per studio at a time; the backend refuses a
-                        // second too, but the menu should not offer it.
-                        disabledReason: importBlocked(tenant.id),
-                        onSelect: () => pickArchiveFor(tenant),
-                      },
-                      {
-                        icon: Replace,
-                        label: "Replace from archive",
-                        danger: true,
-                        disabledReason: importBlocked(tenant.id),
-                        onSelect: () => setReplacing(tenant),
-                      },
-                    ],
-                    [
-                      ...(tenant.status !== "archived"
-                        ? [
-                            {
-                              icon: tenant.status === "active" ? Pause : Play,
-                              label: tenant.status === "active" ? "Suspend" : "Reactivate",
-                              // A studio whose Term has ended is reactivated by
-                              // extending the Term first; the item says why.
-                              disabledReason:
-                                tenant.status !== "active" && tenant.term.ended
-                                  ? "Term has ended — extend it first"
-                                  : undefined,
-                              onSelect: () => void toggleSuspension(tenant),
-                            },
-                          ]
-                        : []),
-                      // Only once the studio is closed: the backend refuses to
-                      // delete an active studio, and suspending first is the
-                      // reversible step that proves nobody is working in it.
-                      ...(tenant.status !== "active"
-                        ? [{ icon: Trash2, label: "Delete studio", danger: true, onSelect: () => setDeleting(tenant) }]
-                        : []),
-                    ],
-                  ]}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
+                </Fragment>
+              );
+            })}
+          </DataTable>
+        </TableCard>
       )}
 
       {/* One picker for every row. Reset on each choice so re-picking the same
@@ -611,7 +648,7 @@ export default function PlatformPage() {
         onChange={event => {
           const file = event.target.files?.[0];
           event.target.value = "";
-          if (file) restoreFromPicker(file);
+          if (file) void restoreFromPicker(file);
         }}
       />
 
@@ -754,6 +791,19 @@ export default function PlatformPage() {
   );
 }
 
+function SiteLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center rounded-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:min-h-tap"
+    >
+      {children}
+    </a>
+  );
+}
+
 type RowAction = {
   icon: LucideIcon;
   label: string;
@@ -764,7 +814,8 @@ type RowAction = {
 };
 
 /**
- * The ⋯ menu on a studio row. Groups are separated by a rule and empty ones
+ * The ⋮ menu on a studio row: `ActionsMenu` has no groups, no reason for an
+ * item that is off, and no waiting. Groups are separated by a rule and empty ones
  * dropped, so the same call serves an active, suspended and archived studio.
  * While anything is in flight for the studio the trigger spins and refuses to
  * open — a second click during an import would upload the same archive twice.
@@ -798,22 +849,23 @@ function RowMenu({ label, busy, groups }: { label: string; busy: boolean; groups
     <div ref={root} className="relative">
       <Button
         ref={trigger}
-        variant="secondary"
+        variant="ghost"
         size="icon"
+        className="text-muted hover:text-ink"
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={busy}
         onClick={() => setOpen(o => !o)}
       >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreVertical className="h-4 w-4" />}
       </Button>
 
       {open && (
         <div
           role="menu"
           aria-label={label}
-          className="absolute right-0 top-full z-20 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card p-1 shadow-soft"
+          className="absolute right-0 top-full z-20 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-card p-1 shadow-modal"
         >
           {shown.map((group, i) => (
             <div key={i} className={i > 0 ? "mt-1 border-t border-border pt-1" : undefined}>

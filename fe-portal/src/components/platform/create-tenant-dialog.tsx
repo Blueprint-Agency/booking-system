@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label, SelectMenu, Textarea } from "@/components/ui";
 import type { Api } from "@/lib/api";
@@ -146,7 +145,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New studio"
+      title="Add studio"
       busy={submitting}
       description="Creates the studio, and invites a first admin if you name one. Its URLs work immediately."
     >
@@ -328,12 +327,11 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </details>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button type="button" variant="ghost"onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSubmit}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Create studio
+            {submitting ? "Adding…" : "Add studio"}
           </Button>
         </DialogFooter>
       </form>

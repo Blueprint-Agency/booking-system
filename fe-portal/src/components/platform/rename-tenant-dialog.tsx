@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
@@ -118,12 +118,11 @@ export function RenameTenantDialog({ api, tenant, onOpenChange, onRenamed }: Ren
           <AddressMove label="Members" from={tenant.urls.client} to={verdict?.urls?.client ?? null} />
           <AddressMove label="Portal" from={tenant.urls.portal} to={verdict?.urls?.portal ?? null} />
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setConfirming(false)} disabled={submitting}>
+            <Button type="button" variant="ghost" onClick={() => setConfirming(false)} disabled={submitting}>
               Back
             </Button>
             <Button type="button" disabled={submitting} onClick={() => void submit()}>
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Rename
+              {submitting ? "Renaming…" : "Rename"}
             </Button>
           </DialogFooter>
         </div>
@@ -161,7 +160,7 @@ export function RenameTenantDialog({ api, tenant, onOpenChange, onRenamed }: Ren
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button type="submit" disabled={!canContinue}>
@@ -180,9 +179,9 @@ function AddressMove({ label, from, to }: { label: string; from: string | null; 
     <div className="flex flex-col gap-1">
       <span className="text-xs font-medium text-muted">{label}</span>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="break-all text-muted line-through">{from ?? "—"}</span>
+        <span className="break-all text-muted line-through">{from ?? "–"}</span>
         <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />
-        <span className="break-all font-medium text-ink">{to ?? "—"}</span>
+        <span className="break-all font-medium text-ink">{to ?? "–"}</span>
       </div>
     </div>
   );
