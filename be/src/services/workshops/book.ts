@@ -13,9 +13,9 @@ import { logger } from '../../shared/logger'
 import { now as clockNow } from '../../lib/clock'
 import { generateBookingCodes } from '../bookings/qr'
 import { lockMemberTime, memberClash, type HeldWindow } from '../bookings/member-time'
-import { openSettledPurchase } from '../billing/purchases'
+import { openSettledPurchase, type OpenPurchaseInput } from '../billing/purchases'
 import type { BillingAddress } from '../billing-details/billing-details'
-import type { PurchaseLine } from '../billing/purchase-lines'
+import { promotionReduction, type LineReduction, type PurchaseLine } from '../billing/purchase-lines'
 import { bestPrice, listActivePromotionsFor } from '../packages/promotions'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
@@ -86,6 +86,26 @@ export function tierEffectivePrice(
 }
 
 /**
+ * What `tierEffectivePrice` lowered the regular price by, as the sale's line
+ * says it: the Promotion it chose, or else the early-bird price, which wins
+ * while its cutoff is live. At the regular price it lowers nothing, and the
+ * line leaves it out.
+ */
+export function tierReduction(
+  eff: ReturnType<typeof tierEffectivePrice>,
+  promos: Parameters<typeof bestPrice>[1],
+): LineReduction {
+  return (
+    promotionReduction(promos, eff.appliedPromotionId, eff.baseSgd) ?? {
+      source: 'early_bird',
+      id: null,
+      label: 'Early bird',
+      priceSgd: eff.baseSgd,
+    }
+  )
+}
+
+/**
  * A workshop is on sale while it is active and its last day has not ended
  * (fe-client-features §4.1: a past workshop is "Workshop Ended"). Both the
  * checkout and the free-register path ask this before anything is charged or
@@ -130,6 +150,20 @@ async function holdTierDays(tenantId: string, workshopId: string, workshopTierId
     .orderBy(workshopDays.id)
     .for('no key update')
   return workshop
+}
+
+/**
+ * What every path that books a place holds before it reads what it decides on,
+ * in this order: the member's time (bookings/member-time), as every other
+ * booking path does, then the tier's days. The workshop as it stands until the
+ * caller commits, or undefined where this studio has none.
+ */
+export async function holdPlace(
+  tenantId: string,
+  place: { clientId: string; workshopId: string; workshopTierId: string },
+): Promise<typeof workshops.$inferSelect | undefined> {
+  await lockMemberTime(db, tenantId, [place.clientId])
+  return holdTierDays(tenantId, place.workshopId, place.workshopTierId)
 }
 
 /** 409 `workshop_full` when any day the tier covers has no online place left, across every tier covering it. */
@@ -291,7 +325,7 @@ async function insertWorkshopBooking(
 }
 
 /** The booking already made for a Purchase, if any (§13 idempotency). */
-async function bookingForPurchase(
+export async function bookingForPurchase(
   tenantId: string,
   purchaseId: string,
 ): Promise<{ bookingId: string; qrToken: string; code: string } | undefined> {
@@ -325,11 +359,9 @@ export async function bookWorkshopPaid(
   },
 ): Promise<{ bookingId: string; qrToken: string; code: string; created: boolean }> {
   const { frozenListPriceSgd, ...booking } = input
-  // The member's time before the days, in the order `bookWorkshopFree` takes
-  // them, so two sales of theirs landing at once take turns and the second sees
-  // the first one's place.
-  await lockMemberTime(db, tenantId, [input.clientId])
-  const workshop = await holdTierDays(tenantId, input.workshopId, input.workshopTierId)
+  // So two sales of theirs landing at once take turns and the second sees the
+  // first one's place.
+  const workshop = await holdPlace(tenantId, input)
   const [tier] = await db
     .select({ regularPriceSgd: workshopTiers.regularPriceSgd })
     .from(workshopTiers)
@@ -398,29 +430,14 @@ export async function bookWorkshopFree(
     throw new BadRequestError('workshop_is_not_free')
   }
 
-  const booked = await db.transaction(async tx => {
-    // A free place has no provider session to be idempotent on: its Purchase
-    // is opened below, by this call, so duplicates (and capacity) are gated
-    // explicitly, before a Purchase exists to be orphaned by the refusal.
-    //
-    // The gate is a read followed by a write, so it holds the member's time
-    // first (./bookings/member-time), as every other booking path does: a
-    // second Register from the same member at the same moment (a double tap)
-    // waits here until this one commits, then sees its place and is refused
-    // `already_booked` before it opens a Purchase of its own. Then the tier's
-    // days, so another member after the last place waits here too and is
-    // refused `workshop_full`.
-    await lockMemberTime(tx, tenantId, [args.clientId])
-    await holdTierDays(tenantId, args.workshopId, args.workshopTierId)
-    await assertWorkshopBookable(tenantId, args)
-
-    // A free place is still a sale: its Purchase opens and closes here, because
-    // a total of zero leaves nothing outstanding, and the booking points at it
-    // as a paid place points at the Purchase its payment settled.
-    const purchase = await openSettledPurchase({
-      tenantId,
-      clientId: args.clientId,
-      kind: 'workshop',
+  return bookSettledPlace(tenantId, {
+    clientId: args.clientId,
+    workshopId: args.workshopId,
+    workshopTierId: args.workshopTierId,
+    listPriceSgd: tier.regularPriceSgd,
+    appliedPromotionId: eff.appliedPromotionId,
+    appliedPromoCodeId: args.appliedPromoCodeId ?? null,
+    sale: {
       metadata: {
         kind: 'workshop',
         workshop_id: args.workshopId,
@@ -431,20 +448,47 @@ export async function bookWorkshopFree(
       },
       lines: args.lines,
       billTo: args.billTo ?? null,
-    })
+    },
+  })
+}
+
+/**
+ * Book a place that costs nothing, and the S$0.00 sale it is: a member's free
+ * place, or a gift from the studio (`./staff-sale.ts`). Whoever calls it has
+ * decided it is free; this asks only whether there is a place to give.
+ */
+export async function bookSettledPlace(
+  tenantId: string,
+  args: Pick<
+    BookWorkshopInput,
+    'clientId' | 'workshopId' | 'workshopTierId' | 'listPriceSgd' | 'appliedPromotionId' | 'appliedPromoCodeId'
+  > & { sale: Pick<OpenPurchaseInput, 'id' | 'metadata' | 'lines' | 'billTo'> },
+): Promise<{ bookingId: string; qrToken: string; code: string }> {
+  const { sale, ...place } = args
+  const booked = await db.transaction(async () => {
+    // A free place has no provider session to be idempotent on: its Purchase
+    // is opened below, by this call, so duplicates (and capacity) are gated
+    // explicitly, before a Purchase exists to be orphaned by the refusal. Held
+    // first, so a second Register from the same member at the same moment (a
+    // double tap) waits until this one commits, then sees its place and is
+    // refused `already_booked` before it opens a Purchase of its own, and
+    // another member after the last place is refused `workshop_full`.
+    await holdPlace(tenantId, args)
+    await assertWorkshopBookable(tenantId, args)
+
+    // A free place is still a sale: its Purchase opens and closes here, because
+    // a total of zero leaves nothing outstanding, and the booking points at it
+    // as a paid place points at the Purchase its payment settled.
+    const purchase = await openSettledPurchase({ ...sale, tenantId, clientId: args.clientId, kind: 'workshop' })
 
     return insertWorkshopBooking(tenantId, {
-      clientId: args.clientId,
-      workshopId: args.workshopId,
-      workshopTierId: args.workshopTierId,
+      ...place,
       paymentIntentId: null,
       purchaseId: purchase.id,
       amountSgd: '0.00',
       // The List Price its own Purchase line was priced at, decided in the
       // request that priced it, so the place and its S$0.00 Receipt agree.
-      listPriceSgd: args.lines[0]?.listPriceSgd ?? tier.regularPriceSgd,
-      appliedPromotionId: eff.appliedPromotionId,
-      appliedPromoCodeId: args.appliedPromoCodeId ?? null,
+      listPriceSgd: sale.lines[0]?.listPriceSgd ?? place.listPriceSgd,
     })
   })
 

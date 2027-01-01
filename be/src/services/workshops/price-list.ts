@@ -1,11 +1,13 @@
 /**
  * The studio's workshops with what each tier costs now, for the Admin's
- * Workshops & Retreats page: every location, one page at a time. A price is the
+ * Workshops & Retreats page and for selling a place from a customer's page:
+ * every location, one page at a time. A price is the
  * one checkout would charge (`tierEffectivePrice`), so the page never offers a
  * second opinion of it.
  */
 import { and, asc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
+import { bookings } from '../../db/schema/bookings'
 import { locations } from '../../db/schema/catalog'
 import { workshopDays, workshops, workshopTierDays, workshopTiers } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
@@ -26,6 +28,10 @@ export interface PricedTier {
   reduction: { by: 'early_bird' | 'promotion'; until: Date } | null
   /** Places left on the fullest day it covers; null when it covers none. */
   placesLeft: number | null
+  /** The days it covers: its first one's start, its last one's end, and how many. Null where it covers none. */
+  startsAt: Date | null
+  endsAt: Date | null
+  daysCount: number
 }
 
 export interface PricedWorkshop {
@@ -36,12 +42,14 @@ export interface PricedWorkshop {
   startsAt: Date | null
   endsAt: Date | null
   daysCount: number
+  /** Whether the member asked about holds a place in it, so can be sold no other; false when none was asked about. */
+  alreadyBooked: boolean
   tiers: PricedTier[]
 }
 
 export async function listWorkshopPrices(
   tenantId: string,
-  { view, page, pageSize }: { view: PriceListView; page: number; pageSize: number },
+  { view, page, pageSize, clientId }: { view: PriceListView; page: number; pageSize: number; clientId?: string },
 ): Promise<{ workshops: PricedWorkshop[]; counts: Record<PriceListView, number> }> {
   const now = clockNow()
   const dates = db
@@ -95,11 +103,35 @@ export async function listWorkshopPrices(
       .offset((page - 1) * pageSize),
   ])
 
-  const tiers = await pricedTiers(tenantId, rows.map(r => r.id), now)
+  const ids = rows.map(r => r.id)
+  const [tiers, held] = await Promise.all([pricedTiers(tenantId, ids, now), placesHeldBy(tenantId, clientId, ids)])
   return {
-    workshops: rows.map(r => ({ ...r, daysCount: r.daysCount ?? 0, tiers: tiers.get(r.id) ?? [] })),
+    workshops: rows.map(r => ({
+      ...r,
+      daysCount: r.daysCount ?? 0,
+      alreadyBooked: held.has(r.id),
+      tiers: tiers.get(r.id) ?? [],
+    })),
     counts: counts!,
   }
+}
+
+/** Which of these workshops the member has a place in now. */
+async function placesHeldBy(tenantId: string, clientId: string | undefined, workshopIds: string[]): Promise<Set<string>> {
+  if (!clientId || workshopIds.length === 0) return new Set()
+  const rows = await db
+    .select({ workshopId: bookings.workshopId })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.clientId, clientId),
+        eq(bookings.kind, 'workshop'),
+        eq(bookings.state, 'confirmed'),
+        inArray(bookings.workshopId, workshopIds),
+      ),
+    )
+  return new Set(rows.map(r => r.workshopId!))
 }
 
 /** Each workshop's tiers in their own order, priced as of `now`. */
@@ -113,10 +145,17 @@ async function pricedTiers(tenantId: string, workshopIds: string[], now: Date): 
       .where(and(eq(workshopTiers.tenantId, tenantId), inArray(workshopTiers.workshopId, workshopIds)))
       .orderBy(asc(workshopTiers.ord), asc(workshopTiers.id)),
     db
-      .select({ tierId: workshopTierDays.workshopTierId, dayId: workshopDays.id, cap: workshopDays.capacityOnline })
+      .select({
+        tierId: workshopTierDays.workshopTierId,
+        dayId: workshopDays.id,
+        cap: workshopDays.capacityOnline,
+        startsAt: workshopDays.startsAt,
+        endsAt: workshopDays.endsAt,
+      })
       .from(workshopTierDays)
       .innerJoin(workshopDays, eq(workshopDays.id, workshopTierDays.workshopDayId))
-      .where(and(eq(workshopTierDays.tenantId, tenantId), inArray(workshopDays.workshopId, workshopIds))),
+      .where(and(eq(workshopTierDays.tenantId, tenantId), inArray(workshopDays.workshopId, workshopIds)))
+      .orderBy(workshopDays.startsAt),
     listActivePromotionsFor(tenantId, 'workshop', workshopIds, now),
   ])
   const booked = await confirmedPlacesByDay(tenantId, [...new Set(covered.map(d => d.dayId))])
@@ -125,6 +164,7 @@ async function pricedTiers(tenantId: string, workshopIds: string[], now: Date): 
     const live = promotions[tier.workshopId] ?? []
     const { baseSgd, appliedPromotionId } = tierEffectivePrice(tier, live, now)
     const promotion = live.find(p => p.id === appliedPromotionId)
+    const days = covered.filter(d => d.tierId === tier.id)
     const list = priced.get(tier.workshopId) ?? []
     list.push({
       id: tier.id,
@@ -136,7 +176,10 @@ async function pricedTiers(tenantId: string, workshopIds: string[], now: Date): 
         : promotion
           ? { by: 'promotion', until: promotion.endsAt }
           : null,
-      placesLeft: tierPlacesLeft(covered.filter(d => d.tierId === tier.id), booked),
+      placesLeft: tierPlacesLeft(days, booked),
+      startsAt: days[0]?.startsAt ?? null,
+      endsAt: days.at(-1)?.endsAt ?? null,
+      daysCount: days.length,
     })
     priced.set(tier.workshopId, list)
   }
